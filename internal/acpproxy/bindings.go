@@ -90,7 +90,7 @@ func (p *proxy) holdColdLoad(line []byte, sid string, cold SessionBinding) bool 
 	}
 	known := p.sessions[sid] != nil
 	restarting := p.restarting
-	_, duplicate := p.restartHeld[sid]
+	_, duplicate := p.restartHeld[restartHeldKey{id: sid}]
 	p.mu.Unlock()
 	if known || duplicate || (provider == cold.Provider && !restarting) {
 		return false
@@ -103,7 +103,7 @@ func (p *proxy) holdColdLoad(line []byte, sid string, cold SessionBinding) bool 
 	p.mu.Lock()
 	held := !p.reloading.Load() && len(p.restartHeld) < maxRestartHeldPrompts && p.restartHeldLen+len(line) <= maxRestartHeldBytes
 	if held {
-		p.restartHeld[sid] = clientLine{line: clone(line), origin: originEditor}
+		p.restartHeld[restartHeldKey{id: sid}] = clientLine{line: clone(line), origin: originEditor}
 		p.restartHeldLen += len(line)
 	}
 	p.mu.Unlock()

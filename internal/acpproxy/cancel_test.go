@@ -16,7 +16,7 @@ func TestProxyCancelHeldPrompt(t *testing.T) {
 			p := &proxy{
 				out:         &editor,
 				sessions:    map[string]*sess{"editor": {adapterID: "native", provider: "codex"}},
-				restartHeld: map[string]clientLine{},
+				restartHeld: map[restartHeldKey]clientLine{},
 				pending:     map[string]bool{},
 				forceBySess: map[string]*forceChain{},
 			}

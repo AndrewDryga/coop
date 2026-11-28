@@ -1952,7 +1952,7 @@ func TestFailAllPendingFailsRestartHeldPrompts(t *testing.T) {
 	p := &proxy{
 		out:        &out,
 		restarting: true,
-		restartHeld: map[string]clientLine{"S1": {
+		restartHeld: map[restartHeldKey]clientLine{{id: "S1"}: {
 			line: []byte(`{"jsonrpc":"2.0","id":8,"method":"session/prompt","params":{"sessionId":"S1","prompt":[]}}` + "\n"),
 		}},
 		restartHeldLen: 1,
@@ -1975,7 +1975,7 @@ func TestProxyRestartPromptQueueRejectsDuplicateAndOversize(t *testing.T) {
 	p := &proxy{
 		out:         &out,
 		restarting:  true,
-		restartHeld: map[string]clientLine{},
+		restartHeld: map[restartHeldKey]clientLine{},
 		sessions: map[string]*sess{
 			"S1": {adapterID: "S1"},
 			"S2": {adapterID: "S2"},
@@ -2444,7 +2444,7 @@ func TestProxyLifecycleDuringPublishedReplayCleansCurrentNativeSession(t *testin
 				byAdapter: map[string]string{}, sessionReqs: map[string]sessionRequest{}, pending: map[string]bool{},
 				retired: map[string]bool{}, unavailable: map[string]bool{}, reactivating: map[string]string{},
 				injected: map[string][]byte{}, forceByID: map[string]*forceChain{}, forceBySess: map[string]*forceChain{}, forceFailed: map[string]string{},
-				restarting: true, restartHeld: map[string]clientLine{},
+				restarting: true, restartHeld: map[restartHeldKey]clientLine{},
 			}
 			fake := newFakeChild()
 			child := fake.child()
@@ -2502,7 +2502,7 @@ func TestProxyPublishedReplayLifecycleCleanupIDsAreUnique(t *testing.T) {
 		byAdapter: map[string]string{"NATIVE": "E1"}, sessionReqs: map[string]sessionRequest{}, pending: map[string]bool{},
 		retired: map[string]bool{}, unavailable: map[string]bool{}, reactivating: map[string]string{},
 		injected: map[string][]byte{}, forceByID: map[string]*forceChain{}, forceBySess: map[string]*forceChain{}, forceFailed: map[string]string{},
-		restartHeld: map[string]clientLine{},
+		restartHeld: map[restartHeldKey]clientLine{},
 	}
 	reader := bufio.NewReader(fake.inR)
 	cleanups := make(chan header, 3)
@@ -2683,7 +2683,7 @@ func TestProxyLocalSessionRejectionRunsControllerResponseHook(t *testing.T) {
 		byAdapter: map[string]string{"CLAUDE-NATIVE": "S1"}, sessionReqs: map[string]sessionRequest{}, pending: map[string]bool{},
 		retired: map[string]bool{}, unavailable: map[string]bool{}, reactivating: map[string]string{},
 		injected: map[string][]byte{}, forceByID: map[string]*forceChain{}, forceBySess: map[string]*forceChain{}, forceFailed: map[string]string{},
-		restartHeld: map[string]clientLine{},
+		restartHeld: map[restartHeldKey]clientLine{},
 	}
 	p.fromClient([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"S1","configId":"model","value":"x"}}` + "\n"))
 	if called != 1 || !strings.Contains(out.String(), "not available on provider codex") {
@@ -3634,7 +3634,7 @@ func TestProxyNewThreadWithNoBoxSaysWhereTheReasonIs(t *testing.T) {
 		out: &out, sessions: map[string]*sess{}, byAdapter: map[string]string{}, sessionReqs: map[string]sessionRequest{},
 		pending: map[string]bool{}, retired: map[string]bool{}, unavailable: map[string]bool{}, reactivating: map[string]string{},
 		injected: map[string][]byte{}, forceByID: map[string]*forceChain{}, forceBySess: map[string]*forceChain{}, forceFailed: map[string]string{},
-		restartHeld: map[string]clientLine{},
+		restartHeld: map[restartHeldKey]clientLine{},
 	}
 	p.fromClient([]byte(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/repo","mcpServers":[]}}` + "\n"))
 	got := out.String()

@@ -12,7 +12,7 @@ func TestProxyHeldPromptStatusDoesNotAdmitPrompt(t *testing.T) {
 	p := &proxy{
 		out: &editor, restarting: true,
 		sessions:    map[string]*sess{"S": {adapterID: "native"}},
-		restartHeld: map[string]clientLine{},
+		restartHeld: map[restartHeldKey]clientLine{},
 		hooks: &Hooks{
 			PromptHeld: func(sid string) []byte {
 				preamble := []byte("queued status\n")

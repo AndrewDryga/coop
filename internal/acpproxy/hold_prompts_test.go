@@ -262,7 +262,7 @@ func TestFramesThatCouldStartATurnNeverReachAHoldingChild(t *testing.T) {
 			in := &recordingWriteCloser{}
 			var editor bytes.Buffer
 			p := &proxy{out: &editor, child: &Child{In: in, HoldPrompts: true},
-				sessions: map[string]*sess{"S1": {adapterID: "native"}}, restartHeld: map[string]clientLine{},
+				sessions: map[string]*sess{"S1": {adapterID: "native"}}, restartHeld: map[restartHeldKey]clientLine{},
 				pending: map[string]bool{}, sessionReqs: map[string]sessionRequest{}}
 			p.fromClient([]byte(frame + "\n"))
 			if in.Len() != 0 {
@@ -279,14 +279,14 @@ func TestSyntheticPromptNeverReachesAHoldingChild(t *testing.T) {
 	p := &proxy{
 		out: &editor, child: &Child{In: in, HoldPrompts: true},
 		sessions:    map[string]*sess{"S1": {adapterID: "native"}},
-		restartHeld: map[string]clientLine{},
+		restartHeld: map[restartHeldKey]clientLine{},
 		pending:     map[string]bool{}, sessionReqs: map[string]sessionRequest{},
 	}
 	p.forwardClient([]byte(`{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"S1","prompt":[]}}`+"\n"), originSynthetic)
 	if in.Len() != 0 {
 		t.Fatalf("the holding child got %s", in.String())
 	}
-	if held, ok := p.restartHeld["S1"]; !ok || held.origin != originSynthetic {
+	if held, ok := p.restartHeld[restartHeldKey{id: "S1"}]; !ok || held.origin != originSynthetic {
 		t.Fatalf("the prompt was not held as it came: %+v (held: %v)", held, ok)
 	}
 }

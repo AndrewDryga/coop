@@ -87,7 +87,7 @@ func TestRestarterRestartsOnlyAQuietChild(t *testing.T) {
 func TestRestarterIdleNeedsEveryConditionQuiet(t *testing.T) {
 	quiet := func() *proxy {
 		return &proxy{child: &Child{}, initResult: []byte(`{}`), generation: 3, initGeneration: 3,
-			pending: map[string]bool{}, restartHeld: map[string]clientLine{}, injected: map[string][]byte{},
+			pending: map[string]bool{}, restartHeld: map[restartHeldKey]clientLine{}, injected: map[string][]byte{},
 			forceByID: map[string]*forceChain{}, forceBySess: map[string]*forceChain{}}
 	}
 	if !quiet().idleLocked() {
@@ -102,7 +102,7 @@ func TestRestarterIdleNeedsEveryConditionQuiet(t *testing.T) {
 		"reloading":                func(p *proxy) { p.reloading.Store(true) },
 		"shutting down":            func(p *proxy) { p.shuttingDown = true },
 		"editor request":           func(p *proxy) { p.pending["7"] = true },
-		"held prompt":              func(p *proxy) { p.restartHeld["S"] = clientLine{} },
+		"held prompt":              func(p *proxy) { p.restartHeld[restartHeldKey{id: "S"}] = clientLine{} },
 		"coop request":             func(p *proxy) { p.injected["coop-1"] = nil },
 		"setting request":          func(p *proxy) { p.forceByID["coop-2"] = &forceChain{} },
 		"setting chain":            func(p *proxy) { p.forceBySess["S"] = &forceChain{} },

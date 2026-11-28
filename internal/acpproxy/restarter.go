@@ -158,9 +158,9 @@ func (r *Restarter) TellHeld() {
 	defer p.controlMu.Unlock()
 	p.mu.Lock()
 	ids := make([]string, 0, len(p.restartHeld))
-	for sid := range p.restartHeld {
-		if sid != "" { // an initialize, which belongs to no thread
-			ids = append(ids, sid)
+	for key := range p.restartHeld {
+		if key.method == "" && key.id != "" { // setup requests belong to no thread yet
+			ids = append(ids, key.id)
 		}
 	}
 	p.mu.Unlock()

@@ -14,6 +14,8 @@
   running boxes could miss a box whose record was being updated, or call the list unreadable while
   a box ended. Listing and updating the list no longer overlap, and a record that is being removed
   no longer makes fork and session commands fail with "kept changing while Coop was reading it".
+- A new editor thread opened during a provider switch waits for the replacement box, so it works
+  without opening another thread or retrying the request.
 - When an editor session stops waiting for its project's box, for example after `coop approve`, a
   thread with a message waiting now says the box is starting, instead of showing the old reason
   until the box answers.

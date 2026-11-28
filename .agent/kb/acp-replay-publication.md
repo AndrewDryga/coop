@@ -2,8 +2,8 @@
 name: acp-replay-publication
 description: ACP replacement sessions become authoritative as one generation before held editor work is released
 subsystem: acp
-sources: [internal/acpproxy/proxy.go, internal/acpproxy/proxy_test.go, internal/acpproxy/cancel.go, internal/acpproxy/cancel_test.go, internal/acpproxy/factory.go, internal/acpproxy/factory_test.go, internal/acpctl/cancel.go, internal/acpctl/cancel_test.go, internal/acpctl/control.go, internal/acpctl/switch_setting_test.go, internal/cli/acp_cmd.go]
-updated: 2026-11-27
+sources: [internal/acpproxy/proxy.go, internal/acpproxy/proxy_test.go, internal/acpproxy/new_during_switch_test.go, internal/acpproxy/restart_queue_test.go, internal/acpproxy/bindings.go, internal/acpproxy/restarter.go, internal/acpproxy/cancel.go, internal/acpproxy/cancel_test.go, internal/acpproxy/factory.go, internal/acpproxy/factory_test.go, internal/acpctl/cancel.go, internal/acpctl/cancel_test.go, internal/acpctl/control.go, internal/acpctl/switch_setting_test.go, internal/cli/acp_cmd.go]
+updated: 2026-11-28
 ---
 
 Across SIGHUP, the proxy serializes exactly one initialize request plus explicit editor, adapter,
@@ -34,10 +34,17 @@ or the post-swap tail retires local state and sends a generation-checked lifecyc
 native update cannot resurrect the editor thread (`forwardClientControlled` and
 `writeLifecycleCleanup` in `internal/acpproxy/proxy.go`).
 
-A selector acknowledgement confirms selection, not replacement readiness. While the previous child
-is retired and `restarting` is true, setup requests are refused with switching/wait/retry guidance,
-not permanent thread-unavailability advice. The existing native binding remains intact; retrying
-`session/load` after replacement config publication uses that same binding.
+A selector acknowledgement confirms selection, not replacement readiness. Editor `session/new`
+requests wait behind `restarting`, including the published child's replay tail, before controller
+admission and shared-tool projection. Initialize requests arriving without a child wait too. Both
+share the held prompts' count and byte caps; `restartHeldKey` separates their method and raw JSON
+request ID from arbitrary session IDs. The drain puts initialize first, admits new threads without
+a prior session, and re-enters normal forwarding so the replacement's tools are used. Reload and
+terminal replacement failure answer held setup requests through the same drains as held prompts.
+
+Other unhandled requests still receive switching/wait/retry guidance while no child is available.
+This includes `session/load|resume` unless the cold-binding path holds it. The existing native
+binding remains intact; retrying after replacement config publication uses that same binding.
 
 A model or effort picked in that window goes to `Hooks.SwitchSetting` instead of the retry error,
 because Zed does not show that error: its dropdown just snaps back. The controller keeps a value the
@@ -72,6 +79,8 @@ request can hold controlMu while blocked writing to a child, so `beginReload` st
 it answers, and `snapshot` waits for those answers so none is lost to the re-exec.
 
 ## Changelog
+- 2026-11-28 - new threads wait through replacement replay with typed queue keys, shared limits,
+  fresh tools and explicit terminal/reload errors; initialize holds are also counted and preserved.
 - 2026-11-27 - a second SIGHUP between the reload's exec and the new process listening killed the session; SIGHUP is now ignored across the exec
 - 2026-11-26 - model/effort picks during a switch are kept and applied by the replacement, not refused
 - 2026-11-04 - proxy-owned failures reach the controller; reload stops children first and the snapshot waits

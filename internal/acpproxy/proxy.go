@@ -304,7 +304,7 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 		forceByID:      map[string]*forceChain{},
 		forceBySess:    map[string]*forceChain{},
 		forceFailed:    map[string]string{},
-		restartHeld:    map[string]clientLine{},
+		restartHeld:    map[restartHeldKey]clientLine{},
 	}
 	if opts.RestrictedNetwork {
 		p.out = newImageGuard(clientOut)
@@ -620,6 +620,13 @@ type clientLine struct {
 	origin clientOrigin
 }
 
+// An empty method keys a prompt or cold load by editor session. Setup requests have no session yet;
+// their method and raw JSON request ID keep them separate from every possible session ID.
+type restartHeldKey struct {
+	method string
+	id     string
+}
+
 type proxy struct {
 	out io.Writer
 
@@ -636,7 +643,7 @@ type proxy struct {
 	restartEpoch   uint64                                      // increments for every selection/restart request, even during replay
 	lifecycleSeq   uint64                                      // unique id source for native cleanup requests within/across replay epochs
 	restarting     bool                                        // replacement replay tail is incomplete; editor prompts wait for publication
-	restartHeld    map[string]clientLine                       // at most one post-ack prompt (or a reopened thread's load) per editor session
+	restartHeld    map[restartHeldKey]clientLine               // one prompt/load per session; setup requests by method and request ID
 	restartHeldLen int                                         // total queued bytes, bounded against a stalled replacement
 	shuttingDown   bool                                        // editor gone / ctx cancelled: a concurrent swap must stop the child it publishes
 	initialize     []byte                                      // the editor's initialize request
@@ -978,6 +985,25 @@ func (p *proxy) forwardClientControlled(line []byte, origin clientOrigin, contro
 		p.cancelPrompt(sessionID(original.Params), line)
 		return
 	}
+	if origin == originEditor && original.isRequest() && (original.Method == "session/new" || original.Method == "initialize") {
+		p.mu.Lock()
+		// A published child can still be finishing replay. Hold new threads until its hooks and
+		// config are ready, before either the controller or shared-tool projection sees the request.
+		if p.restarting && (original.Method == "session/new" || p.child == nil) {
+			key := restartHeldKey{method: original.Method, id: string(original.ID)}
+			_, duplicate := p.restartHeld[key]
+			if duplicate || len(p.restartHeld) >= maxRestartHeldPrompts || p.restartHeldLen+len(line) > maxRestartHeldBytes {
+				p.mu.Unlock()
+				p.writeControllerResponse(switchPendingResponse(string(original.ID)))
+				return
+			}
+			p.restartHeld[key] = clientLine{line: clone(line), origin: origin}
+			p.restartHeldLen += len(line)
+			p.mu.Unlock()
+			return
+		}
+		p.mu.Unlock()
+	}
 	if notAPromptRequest(original, line) {
 		// A prompt with no id to answer, or a batch that could hide one: nothing to hold, and no turn
 		// runs on a child that holds prompts.
@@ -1006,7 +1032,7 @@ func (p *proxy) forwardClientControlled(line []byte, origin clientOrigin, contro
 			sid := sessionID(original.Params)
 			s := p.sessions[sid]
 			known := sid != "" && s != nil && !s.closed
-			_, duplicate := p.restartHeld[sid]
+			_, duplicate := p.restartHeld[restartHeldKey{id: sid}]
 			tooMany := len(p.restartHeld) >= maxRestartHeldPrompts
 			tooLarge := p.restartHeldLen+len(line) > maxRestartHeldBytes
 			if known && !duplicate && !tooLarge {
@@ -1015,7 +1041,7 @@ func (p *proxy) forwardClientControlled(line []byte, origin clientOrigin, contro
 					_, _ = p.out.Write(restartPromptRejectedResponse(string(original.ID), while, "too many sessions already have a prompt waiting; "+waitFor+", then send it again"))
 					return
 				}
-				p.restartHeld[sid] = clientLine{line: clone(line), origin: origin}
+				p.restartHeld[restartHeldKey{id: sid}] = clientLine{line: clone(line), origin: origin}
 				p.restartHeldLen += len(line)
 				p.mu.Unlock()
 				Trace("holding editor prompt for session %s while replacement replays", sid)
@@ -1219,13 +1245,6 @@ func (p *proxy) forwardClientControlled(line []byte, origin clientOrigin, contro
 			}
 			_, _ = p.out.Write(successResponse(string(h.ID)))
 			p.writeLifecycleCleanup(cleanupChild, cleanupGeneration, cleanup)
-			return
-		}
-		if childMissing && restarting && h.Method == "initialize" && origin == originEditor {
-			// An editor that asks while the first child is being replaced gets the replacement's answer:
-			// an error here reads as a dead server. The empty name holds it apart from every thread.
-			p.restartHeld[""] = clientLine{line: clone(line), origin: origin}
-			p.mu.Unlock()
 			return
 		}
 		if childMissing {
@@ -1820,11 +1839,11 @@ func (p *proxy) dropSessionForceLocked(sid string) []clientLine {
 // dropRestartHeldLocked removes a post-switch prompt when its editor session closes or is deleted.
 // p.mu must be held.
 func (p *proxy) dropRestartHeldLocked(sid string) []clientLine {
-	prompt, ok := p.restartHeld[sid]
+	prompt, ok := p.restartHeld[restartHeldKey{id: sid}]
 	if !ok {
 		return nil
 	}
-	delete(p.restartHeld, sid)
+	delete(p.restartHeld, restartHeldKey{id: sid})
 	p.restartHeldLen -= len(prompt.line)
 	return []clientLine{prompt}
 }
@@ -2811,7 +2830,7 @@ func (p *proxy) releaseRestartHeld(c *Child, epoch uint64) error {
 		// A reopened thread's held session/load has no session yet by definition: it is re-resolved
 		// against its durable binding on the way back through forwardClientControlled.
 		reopen := frame.Method == "session/load" || frame.Method == "session/resume"
-		if s := p.sessions[sid]; frame.Method == "initialize" || sid != "" && (reopen || s != nil && !s.closed && !p.unavailable[sid]) {
+		if s := p.sessions[sid]; frame.Method == "initialize" || frame.Method == "session/new" || sid != "" && (reopen || s != nil && !s.closed && !p.unavailable[sid]) {
 			held = append(held, prompt)
 		} else {
 			rejected = append(rejected, prompt)
@@ -2826,18 +2845,28 @@ func (p *proxy) releaseRestartHeld(c *Child, epoch uint64) error {
 	return nil
 }
 
-// takeRestartHeldLocked drains queued prompts in deterministic editor-session order. p.mu must be held.
+// takeRestartHeldLocked drains setup and session requests in deterministic order, with initialize
+// first so a replacement with no prior handshake can answer new threads too. p.mu must be held.
 func (p *proxy) takeRestartHeldLocked() []clientLine {
-	ids := make([]string, 0, len(p.restartHeld))
-	for sid := range p.restartHeld {
-		ids = append(ids, sid)
+	keys := make([]restartHeldKey, 0, len(p.restartHeld))
+	for key := range p.restartHeld {
+		keys = append(keys, key)
 	}
-	sort.Strings(ids)
-	held := make([]clientLine, 0, len(ids))
-	for _, sid := range ids {
-		held = append(held, p.restartHeld[sid])
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		if a.method != b.method {
+			if a.method == "initialize" || b.method == "initialize" {
+				return a.method == "initialize"
+			}
+			return a.method < b.method
+		}
+		return a.id < b.id
+	})
+	held := make([]clientLine, 0, len(keys))
+	for _, key := range keys {
+		held = append(held, p.restartHeld[key])
 	}
-	p.restartHeld = map[string]clientLine{}
+	p.restartHeld = map[restartHeldKey]clientLine{}
 	p.restartHeldLen = 0
 	return held
 }
