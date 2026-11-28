@@ -31,8 +31,9 @@ placements that fail silently:
   Final verify returns to signoff when it observes one. If the controller crashes first, startup
   replay returns the journal's concurrent ids and excludes them from the new run baseline.
   A non-subject that newly reached done WITHOUT a receipt (a folder moved by hand) is never
-  accepted either, but it does not fail the review: the review box mounts every queue read-only,
-  so a process outside the loop moved it. `FinishReview` restores it to in progress with its notes
+  accepted either, but under `writes: tasks` it does not fail the review: that box mounts the whole
+  repository read-only, so a process outside the loop moved it. Under `writes: repo` the box's
+  project services bind the real workspace, so the audit stays strict there (`QueueSealed`). `FinishReview` restores it to in progress with its notes
   and a log note saying so, and names it in `MovedOutside`; the verdict on the subjects stands.
   Before 2026-11-28 the review failed, its tasks stayed pending, and the note blamed the provider.
   A work box can move folders, so the same move there is still rejected as the box's. A changed

@@ -114,6 +114,19 @@ type CompletionWindowSet struct {
 	// movedOutside are the tasks FinishReview returned to in progress after a process outside the
 	// loop moved them to done; they outlive Close so the loop can name them.
 	movedOutside []string
+	// queueSealed says the review box could not write any task queue (QueueSealed).
+	queueSealed bool
+}
+
+// QueueSealed tells FinishReview that the review box could not write any task queue: its whole
+// repository was mounted read-only (writes: tasks). Only then is a task that newly reached done
+// during the review known to be a move by a process outside the loop. A review with a writable
+// repository (writes: repo) mounts the queues read-only in its own box, but its project services
+// bind the real workspace, so it could reach a queue through them, and its audit stays strict.
+func (s *CompletionWindowSet) QueueSealed() {
+	if s != nil {
+		s.queueSealed = true
+	}
 }
 
 // MovedOutside names the tasks FinishReview returned to in progress because a process outside the
@@ -881,12 +894,13 @@ func (s *CompletionWindowSet) pendingReviewPlan() (PendingReviewPlan, bool, erro
 // reviewErr is a completed comparison that found lifecycle or ownership churn. moved are the tasks
 // a process outside the loop put in done, restored without failing the review.
 func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectScoped bool) (concurrent, moved []string, scanErr, reviewErr error) {
-	// Under a subject contract, a task restored here that reached done during the review was moved
-	// by a process outside the loop: a review box mounts every queue read-only and gets no task
-	// tools. The verdict covers only the subjects, which stay strict, so it stands and the task is
-	// named. A window without subjects (preflight, rebase) stays strict for every task.
+	// Under a subject contract, a task restored here that reached done during a review whose box
+	// could not write any queue (QueueSealed) was moved by a process outside the loop: that box
+	// mounts the repository read-only and gets no task tools. The verdict covers only the subjects,
+	// which stay strict, so it stands and the task is named. A window without subjects (preflight,
+	// rebase) or a review with a writable repository stays strict for every task.
 	var outside func(QueuedTask) bool
-	if subjectScoped {
+	if subjectScoped && s.queueSealed {
 		outside = func(task QueuedTask) bool { return !slices.Contains(subjectIDs, task.Item.ID) && s.arrived(task) }
 	}
 	candidates, rejected, err := s.auditDoneCandidates(QueuedTask{}, subjectIDs, outside)
@@ -955,8 +969,9 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 // so a completion crossing that handoff publishes its own debt before its receipt.
 // Tolerance exists ONLY under an explicit subject contract: a window with no recorded subjects
 // and no persisted subject-scoped marker (preflight, a subject-free verify) stays fully strict.
-// Under that contract a task moved to done without host authority is restored and named in
-// MovedOutside, not failed: the review box cannot have moved it.
+// Under that contract, and when the review box could not write the queue (QueueSealed), a task
+// moved to done without host authority is restored and named in MovedOutside, not failed: the
+// review box cannot have moved it.
 func (s *CompletionWindowSet) FinishReview() ([]string, error) {
 	hosts, subjectIDs, subjectScoped := s.reviewScope()
 	concurrent, moved, scanErr, reviewErr := s.auditReview(hosts, subjectIDs, subjectScoped)

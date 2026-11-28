@@ -509,7 +509,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		assertProcessTraceGone(t, trace)
 	})
 
-	t.Run("signoff cannot complete an unowned task", func(t *testing.T) {
+	t.Run("a task moved to done during a read-only signoff goes back and the review stands", func(t *testing.T) {
 		resetLoopProcessRepo(t, suite)
 		taskID := "signoff-unowned-completion"
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)

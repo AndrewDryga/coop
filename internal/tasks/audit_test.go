@@ -590,6 +590,7 @@ func TestReviewCompletionWindowNamesAnArchiveThatChangedDuringTheReview(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	windows.QueueSealed() // writes: tasks: the review box could not move the rogue task
 	if err := AppendTaskLogStrict(archived.Dir, "host gate: make check passed"); err != nil {
 		t.Fatal(err)
 	}
@@ -862,6 +863,7 @@ func TestCompletionWindowReturnsAHandMoveWithoutBlamingAReview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		windows.QueueSealed() // writes: tasks, the default: the box mounted the repository read-only
 		if err := MoveTaskDir(root, moved, StateDone); err != nil {
 			t.Fatal(err)
 		}
@@ -880,6 +882,34 @@ func TestCompletionWindowReturnsAHandMoveWithoutBlamingAReview(t *testing.T) {
 			t.Fatalf("review subject = %+v, ok=%v; want it archived with its receipt", kept, ok)
 		}
 	})
+}
+
+// A review whose box could write the repository (writes: repo) reaches the real workspace through
+// its project services, so a move during it may be the reviewer's own: the audit stays strict, the
+// review fails and the moved task is restored as after a work box.
+func TestReviewWithAWritableRepositoryStaysStrictForAMoveToDone(t *testing.T) {
+	root := t.TempDir()
+	subject := taskWithCompletedChecklist(t, root, StateDone, "writable-subject")
+	if err := CompleteTrustedTask("", root, subject); err != nil {
+		t.Fatal(err)
+	}
+	moved := taskWithCompletedChecklist(t, root, StateTodo, "moved-during-writable-review")
+	windows, err := BeginReviewCompletionWindows([]string{root}, []string{subject.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MoveTaskDir(root, moved, StateDone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := windows.FinishReview(); err == nil || !strings.Contains(err.Error(), "unleased task(s) "+moved.ID) {
+		t.Fatalf("review audit with a writable repository = %v, want the move rejected", err)
+	}
+	if got := windows.MovedOutside(); len(got) != 0 {
+		t.Fatalf("a writable review named %v as moved outside the loop", got)
+	}
+	if current, ok := mustCurrentTask(t, root, moved.ID); !ok || current.State != StateInProgress {
+		t.Fatalf("moved task = %+v, ok=%v; want it back in progress", current, ok)
+	}
 }
 
 // Only a task that reached done during a review with subjects is a move from outside the loop. An

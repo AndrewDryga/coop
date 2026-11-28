@@ -237,6 +237,9 @@ func (c *Control) runReview(ctx context.Context, repo, img string, rev *ladder.R
 		if stopsTheRun(runErr) {
 			return last, errors.Join(runErr, windows.Close()) // nothing ran in the box to audit
 		}
+		if repoReadOnly {
+			windows.QueueSealed()
+		}
 		observed, completionErr := windows.FinishReview()
 		noteMovedOutside(windows.MovedOutside())
 		if len(observed) > 0 {
@@ -565,6 +568,9 @@ func (c *Control) runReviewCorrection(ctx context.Context, repo, img string, rev
 	}
 	if stopsTheRun(runErr) {
 		return result, errors.Join(runErr, windows.Close()) // nothing ran in the box to audit
+	}
+	if reviewRepoReadOnly(writes) {
+		windows.QueueSealed()
 	}
 	observed, completionErr := windows.FinishReview()
 	noteMovedOutside(windows.MovedOutside())
