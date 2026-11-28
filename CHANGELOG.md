@@ -35,9 +35,10 @@
   or a fork's record that another Coop command rewrites or removes at the same moment. They used to
   report it as `not a single-link regular file`, or as an empty record (`EOF`).
 - `coop fork rm`, `coop fork merge` and a fork's own run no longer stop with `not a single-link
-  regular file` or `no such file or directory` when a task proposal or a task file is saved or
-  removed at the same moment. A note for a task's `log.md` is also no longer refused when another
-  command replaces that file just then.
+  regular file` when a task proposal or a task file is saved at the same moment, and `coop fork rm`
+  no longer fails with `no such file or directory` on a proposal that was imported meanwhile. A
+  note for a task's `log.md` is also no longer refused when another command replaces that file
+  just then.
 - A service bind mount must be written as a path inside the project. `coop up` refuses one that
   reaches the project through a link to it before it asks anything, and names the spelling to use,
   such as `../data`. `coop down` still stops services from such a file.

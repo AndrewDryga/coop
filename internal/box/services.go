@@ -283,6 +283,10 @@ func refuseRunningServiceWriters(ctx context.Context, rt runtime.Runtime, worksp
 // this file; the explicit project directory preserves relative binds and ownership labels.
 // hidden names the repo-relative secret-looking bind sources the services get decoys for — empty
 // when there are none or when a human approved this exact file (ReviewServiceSecrets).
+//
+// For inspection and teardown only (ports, down): it leaves out a bind a start refuses. Nothing
+// that starts or recreates a container may take its arguments from here; a start uses
+// snapshotComposeArgsForStartPinned, and the running check snapshotComposeArgsForStartData.
 func snapshotComposeArgs(workspace, file string, repoReadOnly bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
 	return snapshotComposeArgsForInspect(workspace, file, "", repoReadOnly, exposedRoots...)
 }

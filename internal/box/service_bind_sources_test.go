@@ -228,6 +228,24 @@ func TestInspectionAndTeardownLeaveOutABindAStartRefuses(t *testing.T) {
 	assertComposeSnapshotCall(t, strings.Split(string(calls), "\n")[0], repo, "down --remove-orphans")
 }
 
+// The snapshot that asks whether a project's services already run is a start's own, the strict one.
+// Built the way inspection's is, it would leave the refused bind out and find the stack running, and
+// a box would then join services whose file no start accepts.
+func TestTheRunningCheckUsesAStartsSnapshot(t *testing.T) {
+	repo, file, alias, _ := aliasedRepo(t)
+	body := "services:\n  db:\n    image: postgres:18\n    volumes:\n      - " + alias + "/data:/aliased\n"
+	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// What stackRunning builds before it asks Compose anything (service_observation.go).
+	if _, cleanup, _, err := snapshotComposeArgsForStartData(repo, file, "", []byte(body), true); err == nil {
+		cleanup()
+		t.Fatal("the snapshot of the running check left a refused bind out; it must refuse the file as a start does")
+	} else if !strings.Contains(err.Error(), "not spelled inside the workspace") {
+		t.Fatalf("the snapshot of the running check = %v; want the bind refused for its spelling", err)
+	}
+}
+
 // A missing bind source is named by Coop, in a start and in coop up's review, before any Compose
 // command runs, and nothing is created in its place. Stopping the same services still works.
 func TestAMissingBindSourceIsNamedBeforeComposeRuns(t *testing.T) {
