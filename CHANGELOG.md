@@ -22,8 +22,8 @@
   problem (`has another name (a hard link)`).
 - An editor session no longer stalls for ten seconds at each readiness check while Docker does not
   answer. It asks Docker again every ten seconds instead.
-- A host command that inspects an isolated fork while its box commits no longer refuses now and
-  then with `isolated Git metadata is not independently owned`.
+- A host command such as `coop fork ls` that inspects an isolated fork at the moment its box
+  commits is far less likely to refuse with `isolated Git metadata is not independently owned`.
 - Stopping a box by signalling `coop` itself, with `kill` or by closing its terminal, now removes
   the box as a normal exit does. Its filesystem helper container used to keep running until the
   next launch in that project.

@@ -92,16 +92,23 @@ published tree, preserving HEAD...COOP_REVIEW_REF without handing over the model
 - 2026-11-27 — `ValidateIndependentGit` refused a `.git` file at the first link count that was not
   one. Git itself gives a new object or pack its name by hard link and removes the temporary name
   afterwards, so a host command that inspected a fork while its box committed could refuse with
-  "isolated Git metadata is not independently owned". Measured with the box image's Git (2.39.5)
-  committing and repacking over the file share: 65 of 277050 inspections. Such a file now makes
-  the whole inspection run again, three passes at most, as a vanished entry already did; a link
-  that stays is met by every pass and still refused by name. After: 3 of 335870 under the same
-  load, since three passes back to back can all fall inside one of Git's publications. An exact
-  rule (count each file's names inside `.git` and compare with its link count) would remove the
-  rest, but it would also accept a lasting hard link between two files of the same `.git`, which
-  is a change to what this boundary refuses and was not made (task
-  2026-11-27-check-whether-isolated-fork-git-metadata-checks). The launch check in
-  `internal/box/isolated_launch.go` has the same link-count rule and was not changed.
+  "isolated Git metadata is not independently owned". Such a file, and a listed folder that
+  vanished, now make the whole inspection run again after a short pause, three passes at most, as
+  a vanished entry already did. A link that every pass meets is still refused by name. One that
+  is gone by a later pass is accepted, whoever made it: a pass never was a snapshot, so that is
+  what a single pass a moment later would have said. Anything else unsafe (a symlink, a pipe,
+  `commondir`, alternates) is refused at once and never looked at twice. Measured with the box
+  image's Git (2.39.5) making 400 commits of 12 files with a `gc` every 100, over the file share,
+  while the host inspected in a tight loop for 75 s (one run each): 65 of 277050 inspections
+  refused a two-name file before; 3 of 335870 with back-to-back passes; 0 of 329269 with the
+  pause. In ordinary use (a commit every few minutes, an inspection a second) the old rate works
+  out to about one false refusal per fork in two months, so the gain is small. Two independent
+  reviews judged the boundary not weakened. An exact rule, each file's names found inside `.git`
+  compared with its link count, was considered and not made: it still needs the retry, and it
+  accepts a lasting link between two files of one `.git`. The probe is in the artifacts of task
+  2026-11-27-check-whether-isolated-fork-git-metadata-checks. Not changed: the launch scan in
+  `internal/box/isolated_launch.go` has the same rule and refuses at first sight, so a second
+  box can fail to start while the first commits (task filed).
 - 2026-11-19 — an isolated workspace kept `remote.origin.url` = the parent's host path, so a person's
   `git fetch` there pulled later parent commits; creation now removes the remote section (task
   2026-11-19-stop-an-isolated-fork-s-workspace-naming-the-par).

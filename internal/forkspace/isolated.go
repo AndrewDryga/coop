@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
@@ -154,20 +155,30 @@ func ValidateIndependentGit(workspace string) error {
 
 var errIndependentGitChanged = errors.New("isolated Git metadata changed during inspection")
 
-// sharedGitFile is a file under .git whose link count is not one. It is refused, but only after
-// every pass met one: Git itself gives a new object or pack its name by hard link and removes the
-// temporary name afterwards, so its own files have two names for a moment, and a file it replaces
-// by rename can answer a lookup with none. Beside a box that commits and repacks, 65 of 277050
-// inspections met such a file. A link that stays is met by every pass.
+// sharedGitFile is a file under .git whose link count is not one. It is refused, but only when
+// every pass meets one. Git itself gives a new object or pack its name by hard link and removes
+// the temporary name afterwards, so its own files have two names for a moment: beside a box that
+// commits and repacks, 65 of 277050 inspections met such a file. A link that stays is met by every
+// pass. One that is gone by a later pass is accepted whoever made it, which is what a single pass
+// a moment later would have said too: a pass never was a snapshot, only "each file had one name
+// when it was looked at".
 type sharedGitFile struct{ path string }
 
 func (e sharedGitFile) Error() string {
 	return "isolated Git metadata is not independently owned: " + e.path
 }
 
+// independentGitPause is how long the inspection waits before another pass. Without it a small
+// .git is walked again within the same moment, and all the passes meet the one file Git has not
+// finished publishing.
+var independentGitPause = 2 * time.Millisecond
+
 func validateIndependentGit(workspace string, walk func(string, fs.WalkDirFunc) error) error {
 	var err error
-	for range 3 {
+	for pass := range 3 {
+		if pass > 0 {
+			time.Sleep(time.Duration(pass) * independentGitPause)
+		}
 		err = validateIndependentGitOnce(workspace, walk)
 		if !errors.Is(err, errIndependentGitChanged) && !errors.As(err, new(sharedGitFile)) {
 			return err
@@ -198,6 +209,11 @@ func validateIndependentGitOnce(workspace string, walk func(string, fs.WalkDirFu
 		}
 	}
 	return walk(metadata, func(path string, entry fs.DirEntry, err error) error {
+		// A folder Git removed after it was listed (an emptied objects folder, a quarantine) is a
+		// change like an entry that vanished before Info.
+		if errors.Is(err, os.ErrNotExist) && path != metadata && path != objects {
+			return errors.Join(errIndependentGitChanged, err)
+		}
 		if err != nil {
 			return err
 		}

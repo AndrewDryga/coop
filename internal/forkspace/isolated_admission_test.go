@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -162,6 +163,109 @@ func TestIndependentGitRefusesALinkThatStays(t *testing.T) {
 	})
 	if err == nil || errors.Is(err, errIndependentGitChanged) || err.Error() != "isolated Git metadata is not independently owned: "+planted || passes != 3 {
 		t.Fatalf("a hard link that stays: passes=%d, %v; want it refused by name after three", passes, err)
+	}
+}
+
+// A second name that is gone by the next pass is accepted, whoever made it and wherever it pointed:
+// a single pass a moment later would have said the same. What the check refuses is a link it keeps
+// meeting.
+func TestIndependentGitAcceptsALinkThatIsGoneByTheNextPass(t *testing.T) {
+	workspace, lock := independentAdmissionFixture(t)
+	foreign := filepath.Join(t.TempDir(), "foreign")
+	if err := os.WriteFile(foreign, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	planted := filepath.Join(filepath.Dir(lock), "planted")
+	if err := os.Link(foreign, planted); err != nil {
+		t.Fatal(err)
+	}
+	passes := 0
+	err := validateIndependentGit(workspace, func(root string, visit fs.WalkDirFunc) error {
+		passes++
+		if passes == 2 {
+			if err := os.Remove(planted); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return filepath.WalkDir(root, visit)
+	})
+	if err != nil || passes != 2 {
+		t.Fatalf("a link gone by the second pass: passes=%d, %v", passes, err)
+	}
+}
+
+// The pass after a two-name file inspects everything again: whatever else turned up meanwhile is
+// refused at once, and is never looked at a second time.
+func TestIndependentGitInspectsEverythingAgainAfterATwoNameFile(t *testing.T) {
+	for _, attack := range []string{"symlink", "alternate", "commondir", "socket"} {
+		t.Run(attack, func(t *testing.T) {
+			workspace, lock := independentAdmissionFixture(t)
+			metadata := filepath.Join(workspace, ".git")
+			twin := filepath.Join(filepath.Dir(lock), "tmp_obj_twin")
+			if err := os.Link(lock, twin); err != nil {
+				t.Fatal(err)
+			}
+			passes := 0
+			err := validateIndependentGit(workspace, func(root string, visit fs.WalkDirFunc) error {
+				passes++
+				walked := filepath.WalkDir(root, visit)
+				if passes == 1 { // before the next pass the twin goes, and something unsafe appears
+					var err error
+					switch attack {
+					case "symlink":
+						err = os.Symlink("/etc/hosts", filepath.Join(metadata, "redirect"))
+					case "alternate":
+						err = os.MkdirAll(filepath.Join(metadata, "objects", "info"), 0o700)
+						if err == nil {
+							err = os.WriteFile(filepath.Join(metadata, "objects", "info", "alternates"), []byte("/elsewhere"), 0o600)
+						}
+					case "commondir":
+						err = os.WriteFile(filepath.Join(metadata, "commondir"), []byte("/elsewhere"), 0o600)
+					case "socket":
+						err = syscall.Mkfifo(filepath.Join(metadata, "pipe"), 0o600)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Remove(twin); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return walked
+			})
+			// A redirector is refused before the second walk starts, the others during it; either
+			// way there is no third pass.
+			if err == nil || errors.Is(err, errIndependentGitChanged) || errors.As(err, new(sharedGitFile)) || passes > 2 {
+				t.Fatalf("%s that appeared before the second pass: walks=%d, %v; want it refused there, at once", attack, passes, err)
+			}
+		})
+	}
+}
+
+// Git removes an emptied objects folder, or a quarantine, between the listing that named it and
+// the read of what it holds. That is a change like a vanished entry: the inspection starts again.
+func TestIndependentGitRestartsAfterAListedFolderDisappears(t *testing.T) {
+	workspace, lock := independentAdmissionFixture(t)
+	emptied := filepath.Join(filepath.Dir(lock), "4f")
+	if err := os.Mkdir(emptied, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	passes := 0
+	err := validateIndependentGit(workspace, func(root string, visit fs.WalkDirFunc) error {
+		passes++
+		return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if path == emptied && passes == 1 && err == nil {
+				if err := os.Remove(emptied); err != nil {
+					t.Fatal(err)
+				}
+				// What WalkDir reports when it then cannot read the folder it listed.
+				return visit(path, entry, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist})
+			}
+			return visit(path, entry, err)
+		})
+	})
+	if err != nil || passes != 2 {
+		t.Fatalf("a listed folder that disappeared: passes=%d, %v; want a second, clean pass", passes, err)
 	}
 }
 
