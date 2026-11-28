@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"golang.org/x/sys/unix"
 )
@@ -89,6 +90,15 @@ func (l *lifeline) network(runID string) {
 	l.send("network " + runID)
 }
 
+// execution tells the lifeline the activity record this launch published in repo's registry
+// (forkspace.BeginExecution), so it retires that record once the launch's boxes are gone.
+func (l *lifeline) execution(repo, id string) {
+	if l == nil || id == "" || repo == "" || strings.ContainsAny(id, " \r\n") || strings.ContainsAny(repo, "\r\n") {
+		return
+	}
+	l.send("execution " + id + " " + repo)
+}
+
 // stop ends the lifeline: the launch is over and its own cleanup ran.
 func (l *lifeline) stop() {
 	if l == nil {
@@ -141,8 +151,12 @@ func closeInheritedFiles() {
 	}
 }
 
-// lifelineOwner is what one lifeline may remove: containers carrying these exact supervisor labels.
-type lifelineOwner struct{ box, services, workspace string }
+// lifelineOwner is what one lifeline may remove: containers carrying these exact supervisor labels,
+// and the activity record the launch published, which the pipe names (execution).
+type lifelineOwner struct {
+	box, services, workspace string
+	activityRepo, activity   string
+}
 
 // watchLifeline reads the pipe until coop says quit or the pipe ends. An end without quit means the
 // coop holding the write end is gone, but only the kernel's word that the box's supervisor is gone
@@ -163,6 +177,9 @@ func watchLifeline(pipe io.Reader, rt runtime.Runtime, owner lifelineOwner, wait
 		if id, ok := strings.CutPrefix(line, "network "); ok {
 			networkRun = id
 		}
+		if rest, ok := strings.CutPrefix(line, "execution "); ok {
+			owner.activity, owner.activityRepo, _ = strings.Cut(rest, " ")
+		}
 	}
 	host, _ := thisHost()
 	for deadline := time.Now().Add(waits.owner); !supervisorProvablyDead(ref, host); time.Sleep(50 * time.Millisecond) {
@@ -176,14 +193,17 @@ func watchLifeline(pipe io.Reader, rt runtime.Runtime, owner lifelineOwner, wait
 }
 
 // reapLifeline removes what a dead coop's launch left, each step the same exact-label removal the
-// sweep runs: its boxes and broker helpers, then its run's services, then its filtered run.
+// sweep runs: its boxes and broker helpers, then its run's services, then its filtered run, and last
+// the launch's activity record once both passes removed every box.
 func reapLifeline(ctx context.Context, rt runtime.Runtime, owner lifelineOwner, networkRun string, late time.Duration) int {
 	orphans := []OrphanBox{{Evidence: owner.box}}
 	removed := 0
+	var passErr error // the last pass's: a box it could not remove may still run
 	pass := func() {
-		n, _ := removeBySupervisor(ctx, rt, LabelBox, orphans)
+		n, boxErr := removeBySupervisor(ctx, rt, LabelBox, orphans)
 		removed += n
-		_, _ = removeBySupervisor(ctx, rt, LabelBroker, orphans)
+		_, brokerErr := removeBySupervisor(ctx, rt, LabelBroker, orphans)
+		passErr = errors.Join(boxErr, brokerErr)
 	}
 	pass()
 	// The runtime client coop started outlives it, and may finish creating the box after the first
@@ -192,6 +212,7 @@ func reapLifeline(ctx context.Context, rt runtime.Runtime, owner lifelineOwner, 
 	case <-time.After(late):
 		pass()
 	case <-ctx.Done():
+		passErr = ctx.Err()
 	}
 	if owner.services != "" {
 		// Judged on the services' own label: an editor session's services name the session, which may live.
@@ -201,5 +222,28 @@ func reapLifeline(ctx context.Context, rt runtime.Runtime, owner lifelineOwner, 
 	if networkRun != "" {
 		_, _ = RecoverNetworkRuns(ctx, rt, networkRun) // proves the run's supervisor gone itself
 	}
+	if passErr == nil {
+		retireLaunchActivity(owner)
+	}
 	return removed
+}
+
+// retireLaunchActivity ends the activity record the dead coop's launch published, now that its boxes
+// are gone. A loop or a box in a terminal has no parent process to do that, as coop fork stop does
+// for a fork's sandboxes, so without this the project snapshot listed a box nobody runs for good.
+// Only that one record, only while it names the very supervisor proved dead, and never a fork's:
+// coop fork stop and the session service retire those as part of the fork's own cleanup.
+func retireLaunchActivity(owner lifelineOwner) {
+	ref, ok := parseSupervisorLabel(owner.box)
+	if !ok || owner.activity == "" {
+		return
+	}
+	// A record that does not read is the snapshot's to report; it does not hide this one.
+	observations, _ := forkspace.Executions(owner.activityRepo)
+	for _, observation := range observations {
+		record := observation.Record
+		if record.ID == owner.activity && record.Fork == nil && record.PID == ref.pid && record.Token == ref.token {
+			_ = forkspace.EndExecution(owner.activityRepo, record)
+		}
+	}
 }

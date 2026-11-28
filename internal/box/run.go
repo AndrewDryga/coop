@@ -1749,6 +1749,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return finish(-1, fmt.Errorf("publish sandbox activity: %w", err))
 		}
 		spec.activityID = execution.ID
+		if filtered == nil {
+			// As finish ends it: a filtered run's record ends only in its own teardown, once the
+			// network cleanup has confirmed the workload gone.
+			spec.lifeline.execution(spec.ActivityRepo, execution.ID)
+		}
 	}
 	if filtered != nil {
 		// Publication and the services were decided when the launch was prepared, so the agent's

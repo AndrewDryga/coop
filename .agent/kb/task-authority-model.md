@@ -35,7 +35,12 @@ with the process holding it. An unheld flock is definitionally unleased — `obs
 (`internal/tasks/lease.go`) states this outright: "An unlocked or missing lock is unleased even
 if a crashed controller left stale metadata behind; only a HELD lock means another controller owns
 the work." PID, run-id, and heartbeat are recovery evidence and UI only, never authority
-(the `TaskLeaseOwner` comment in `internal/tasks/lease.go`).
+(the `TaskLeaseOwner` comment in `internal/tasks/lease.go`). That evidence is what `coop tasks ls`
+reads on a done row: lease metadata left with nothing holding the lock and no completion receipt
+means a loop moved the task and stopped before Coop accepted it, so the row says "Its loop stopped
+before Coop accepted it · finish it: coop loop" until the next loop's start settles it
+(`unacceptedCompletion` in `internal/tasks/cmd.go`, `ReconcileInterruptedCompletions`). No record
+keeps that loop's own command before the acceptance, so the row names plain `coop loop`.
 
 Authority 1 (owner) is deliberately NOT a process lock, because `coop tasks claim` exits
 immediately — there is no process left to hold anything. A human's ownership has to outlive the
@@ -167,6 +172,7 @@ but never replace — the folder is still the only source of a task's lifecycle 
 decide who may act on it.
 
 ## Changelog
+- 2026-11-28 — `coop tasks ls` marks a done task whose loop stopped before Coop accepted it, from the lease metadata left behind and the missing receipt (task 2026-11-28-clear-a-killed-loop-s-execution-record-and-its-d). Checked cmd.go, lease.go and audit.go.
 - 2026-11-28 — a claim the adoption leaves because somebody holds a lease on its task is tried again by the same waiter, on its schedule, until it moves or stops being the old supervisor's (`LeasedClaim`, `RetryLeasedClaims`); the "skipped once" gap is gone (task 2026-11-28-retry-an-adopted-claim-that-a-lease-held-back).
 - 2026-11-28 — follow-up to the adoption after two reviews: it notes each adopted task's `log.md`, leaves a leased task, reads queues through real folders only, and waits with one waiter per old supervisor for as long as the new one lives (the two-minute end is gone). The card now says the scope is the supervisor, not the thread, and that a `SIGHUP` reload during the wait loses the adoption.
 - 2026-11-28 — a supervisor that reloads an editor thread adopts the claims of the gone supervisor that last served it (`AdoptSessionClaims`); the thread binding names its supervisor. Three tasks of a Codex thread had read as stopped for hours after an editor restart, and a sweep took one (task 2026-11-28-a-restarted-editor-session-takes-its-tasks-claim).

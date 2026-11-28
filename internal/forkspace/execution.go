@@ -543,7 +543,8 @@ func forgetExecutionNote(repo, folder, id string) {
 
 // BeginExecution publishes one execution before its sandbox starts. The caller must EndExecution
 // with the returned exact record; a crash leaves a stale, visibly non-running observation rather
-// than making ongoing project work disappear from the unified view.
+// than making ongoing project work disappear from the unified view, until whatever removes the
+// crashed launch's box ends the record too (the launch's lifeline, coop fork stop).
 func BeginExecution(repo string, spec ExecutionSpec) (ExecutionRecord, error) {
 	if spec.Role == "" {
 		spec.Role = ExecutionRoleSandbox

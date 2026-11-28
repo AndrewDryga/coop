@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop tasks` marks a done task whose loop was killed before Coop accepted it, with the command
+  that finishes it, and that loop's box no longer stays listed in `coop tasks watch --json`.
 - `coop tasks claim`, a box's `tasks_claim` and `coop tasks unblock` say when a task was reopened,
   by a final review or by your answer to a task that had already committed: its fix goes in as one
   commit without a `Coop-Task` trailer, since a commit with the trailer leaves the task stuck.

@@ -637,6 +637,82 @@ func TestListShowsAHeldLeaseBesideTheClaim(t *testing.T) {
 	}
 }
 
+// A loop killed after its worker moved the task to done, and before Coop accepted the move, leaves
+// the lease record behind with no receipt: the listing says so on that row and names the command
+// that finishes it. A task being finished right now, an accepted one and an ordinary done one say
+// nothing.
+func TestListMarksADoneTaskItsLoopStoppedBeforeCoopAcceptedIt(t *testing.T) {
+	const marker = "Its loop stopped before Coop accepted it · finish it: coop loop"
+	root := t.TempDir()
+	leasedToDone := func(id string) (*TaskLease, Item) {
+		t.Helper()
+		item := taskForLease(t, root, StateInProgress, id)
+		lease, _, err := TryTaskLease(root, item, testLeaseOwner())
+		if err != nil || lease == nil {
+			t.Fatalf("lease %s: %v", id, err)
+		}
+		if err := MoveTaskDir(root, item, StateDone); err != nil {
+			t.Fatal(err)
+		}
+		done, _ := mustCurrentTask(t, root, id)
+		return lease, done
+	}
+	// The controller dies holding the lease: the kernel drops the lock, the metadata stays.
+	killed := func(lease *TaskLease) {
+		t.Helper()
+		lease.Quiesce()
+		if err := unlockLeaseFile(lease.authority); err != nil {
+			t.Fatal(err)
+		}
+		lease.authority = nil
+	}
+	rowOf := func(out, id string) string { // the line above the id, which is last in its row
+		t.Helper()
+		lines := strings.Split(out, "\n")
+		for i := len(lines) - 1; i > 0; i-- {
+			if strings.TrimSpace(lines[i]) == id {
+				return strings.TrimSpace(lines[i-1])
+			}
+		}
+		t.Fatalf("no row for %s:\n%s", id, out)
+		return ""
+	}
+
+	unaccepted, _ := leasedToDone("a-unaccepted")
+	killed(unaccepted)
+	held, _ := leasedToDone("b-being-finished")
+	defer held.Release()
+	accepted, acceptedDone := leasedToDone("c-accepted-then-killed")
+	if err := accepted.MarkCompleted(acceptedDone.Dir); err != nil {
+		t.Fatal(err)
+	}
+	killed(accepted)
+	released, releasedDone := leasedToDone("d-accepted")
+	if err := released.MarkCompleted(releasedDone.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := released.Release(); err != nil {
+		t.Fatal(err)
+	}
+	writeTaskFile(t, filepath.Join(root, StateDone, "e-done-by-hand", "task.md"), "# e-done-by-hand\n")
+
+	out := captureStdout(t, func() { _, _ = tasksFolderList(root, false) })
+	if got := rowOf(out, "a-unaccepted"); got != marker {
+		t.Errorf("the unaccepted task's marker = %q, want %q:\n%s", got, marker, out)
+	}
+	if strings.Count(out, marker) != 1 {
+		t.Errorf("only the unaccepted task is marked:\n%s", out)
+	}
+
+	// Its next loop restores the task to in progress for a new attempt, and the marker goes with it.
+	if err := ReconcileInterruptedCompletions([]string{root}); err != nil {
+		t.Fatal(err)
+	}
+	if out := captureStdout(t, func() { _, _ = tasksFolderList(root, false) }); strings.Contains(out, marker) {
+		t.Errorf("the marker outlived the loop that settled the task:\n%s", out)
+	}
+}
+
 func TestLeaseBindsToTheTasksClaimantWhenItsOwnAncestryIsGone(t *testing.T) {
 	root := t.TempDir()
 	me := selfActor(t, "claude")

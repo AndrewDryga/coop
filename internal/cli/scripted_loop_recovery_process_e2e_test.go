@@ -574,6 +574,9 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 				process := startLoopRecovery(t, suite, target)
 				defer process.Cleanup()
 				awaitProcessEvent(t, suite.layout.Trace, "provider", "ready")
+				if len(taskExecutionIDs(t, suite, taskID)) != 1 {
+					t.Fatalf("the running box of %s has no execution record to follow", taskID)
+				}
 				// Crash the CONTROLLER between the provider's completion and host
 				// finalization — kill only coop (a graceful stop signal would now finalize
 				// cleanly), then reap the surviving box as the container runtime would.
@@ -594,6 +597,16 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 				if !fileExists(metadataPath) {
 					t.Fatal("interrupted done task did not retain host lease metadata")
 				}
+				// The killed controller's lifeline removes its box, and with it the box's record.
+				suite.awaitOrphanedLifelines(t)
+				if ids := taskExecutionIDs(t, suite, taskID); len(ids) != 0 {
+					t.Fatalf("the killed controller's execution record %v outlived its box", ids)
+				}
+				// The folder sits in done, but Coop has not accepted it: the listing says so on its row.
+				row := unacceptedCompletionMarker + "\n    " + taskID + "\n"
+				if listing := runQueueCommand(t, suite, "tasks"); listing.ExitCode != 0 || !strings.Contains(listing.Stdout, row) {
+					t.Fatalf("coop tasks after the kill = exit %d, want the row to end with %q:\n%s", listing.ExitCode, row, listing.Stdout)
+				}
 				crashHead := loopProcessGit(t, suite, "rev-parse", "HEAD")
 				crashParent := loopProcessGit(t, suite, "rev-parse", crashHead+"^")
 
@@ -609,12 +622,48 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 				if pathExists(metadataPath) {
 					t.Fatal("resumed interrupted completion retained host lease metadata")
 				}
+				if listing := runQueueCommand(t, suite, "tasks"); listing.ExitCode != 0 || strings.Contains(listing.Stdout, unacceptedCompletionMarker) {
+					t.Fatalf("coop tasks after the restart = exit %d, still marks the accepted task:\n%s", listing.ExitCode, listing.Stdout)
+				}
+				if ids := taskExecutionIDs(t, suite, taskID); len(ids) != 0 {
+					t.Fatalf("execution records %v remain after the restart", ids)
+				}
 				parsed, _ := agents.ParseTarget(target)
 				assertLoopProcessResult(t, suite, "codex", taskID, parsed.Model, parsed.Effort, parsed.Account(), crashParent, 1, tc.name == "bound", crashHead)
 				assertProcessTraceGone(t, trace)
 			})
 		}
 	})
+}
+
+// unacceptedCompletionMarker is how coop tasks marks a done task a killed loop moved before Coop
+// accepted it.
+const unacceptedCompletionMarker = "Its loop stopped before Coop accepted it · finish it: coop loop"
+
+// taskExecutionIDs lists the execution records coop tasks watch --json binds to taskID.
+func taskExecutionIDs(t *testing.T, suite *directProcessSuite, taskID string) []string {
+	t.Helper()
+	watch := runQueueCommand(t, suite, "tasks", "watch", "--json")
+	var board struct {
+		Executions []struct {
+			Record struct {
+				ID   string `json:"id"`
+				Task *struct {
+					ID string `json:"id"`
+				} `json:"task"`
+			}
+		} `json:"executions"`
+	}
+	if err := json.Unmarshal([]byte(watch.Stdout), &board); watch.ExitCode != 0 || err != nil {
+		t.Fatalf("coop tasks watch --json = exit %d, %v\n%s", watch.ExitCode, err, watch.Stdout)
+	}
+	var ids []string
+	for _, execution := range board.Executions {
+		if execution.Record.Task != nil && execution.Record.Task.ID == taskID {
+			ids = append(ids, execution.Record.ID)
+		}
+	}
+	return ids
 }
 
 var processANSI = regexp.MustCompile(`\x1b\[[0-9;]*[[:alpha:]]`)

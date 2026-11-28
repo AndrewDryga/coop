@@ -3,7 +3,7 @@ name: box-supervisor-label-and-orphan-sweep
 description: Every box records the host process supervising it, and only a provably dead one authorizes a reap — scoped to the workspace that launched it
 subsystem: box
 sources: [internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
-updated: 2026-11-21
+updated: 2026-11-28
 ---
 A box outlives the coop that started it whenever that coop dies by SIGKILL: `--rm` is the docker
 CLIENT's promise, no Go `defer` runs, and no PID 1 inside the box can help (that limit, and why a
@@ -26,7 +26,13 @@ this box" with the label below, by the same proof and the same exact-label remov
   it fails closed and exits), removes `coop=box`/`coop=broker` with that exact label twice, 2 s apart
   (the orphaned `docker run` client can still create the box after coop died), reaps services
   narrowed to the services' own label (`reapOrphanServices(..., only)`: an ACP child's services name
-  its supervisor, which may live), and `RecoverNetworkRuns(runID)` for the gateway pair. All under a
+  its supervisor, which may live), and `RecoverNetworkRuns(runID)` for the gateway pair. Last, when
+  both box passes succeeded, it ends the launch's activity record (`retireLaunchActivity`): an
+  unfiltered launch writes `execution <id> <activity repo>` right after `BeginExecution`, and the
+  lifeline ends only that record, only while it still names the supervisor it proved dead, and never
+  a fork's (`coop fork stop` and the session service retire those with the fork's cleanup). Nothing
+  else ended a killed loop's or terminal box's record, so `coop tasks watch --json` listed it as
+  `Stale` for good; a filtered run's record still ends only in its own teardown. All under a
   30 s budget, then it exits. It does not touch task-channel volumes, filesystem helpers or networks:
   the next sweep still does. Nor does it catch a container a leftover `docker` client creates after
   its second pass, or services a leftover `compose` creates later: those wait for the next sweep too.
@@ -298,6 +304,10 @@ Traps:
   point at a fresh temp root.
 
 ## Changelog
+- 2026-11-28 — the lifeline also ends its launch's activity record once both box passes succeed
+  (task 2026-11-28-clear-a-killed-loop-s-execution-record-and-its-d): a killed loop's record stayed
+  listed as stale for good, since no parent process retires it. Checked lifeline.go, run.go,
+  forkspace/execution.go and every EndExecution caller; fork and filtered records keep their owners.
 - 2026-11-21 — narrowed the lifeline's promise for editor sessions (their services keep the outer
   supervisor's label, which has no lifeline) and named what a leftover client creates late.
 - 2026-11-21 — added the launch lifeline: a killed coop's box, broker, run services and filtered run

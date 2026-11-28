@@ -2,17 +2,21 @@ package box
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/starttoken"
 	"golang.org/x/sys/unix"
 )
 
@@ -96,6 +100,101 @@ func TestLifelineKeepsServicesALiveSupervisorOwns(t *testing.T) {
 	if got := remainingFakeBoxes(t, boxes); !slices.Equal(got, []string{"session-service"}) {
 		t.Fatalf("left %v, want the live session's service", got)
 	}
+}
+
+// writeActivityRecord puts an execution record in repo's registry as the coop with pid and token
+// published it, for a box of kind.
+func writeActivityRecord(t *testing.T, repo, id string, kind forkspace.ExecutionKind, fork *forkspace.Identity, pid int, token string) {
+	t.Helper()
+	record := forkspace.ExecutionRecord{
+		Version: 1, ID: id, Kind: kind, Role: forkspace.ExecutionRoleSandbox, Workspace: repo, Fork: fork,
+		Task: &forkspace.ExecutionTaskRef{ID: "the-task"}, SourceID: "run-" + id[:4], PID: pid, Token: token, StartedAt: time.Now().UTC(),
+	}
+	body, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(forkspace.StateDir(repo), "executions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, id+".json"), append(body, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func activityRecordIDs(t *testing.T, repo string) []string {
+	t.Helper()
+	observations, problems := forkspace.Executions(repo)
+	if len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	var ids []string
+	for _, observation := range observations {
+		ids = append(ids, observation.Record.ID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// A killed loop's box record would otherwise stay in the project snapshot for good: a loop has no
+// parent process to retire it, as coop fork stop does for a fork's. Once both passes removed the
+// launch's boxes, its lifeline ends the one record the pipe named, and only while that record names
+// the dead supervisor. Another dead run's record, and a fork's record, stay for their own cleanup.
+func TestLifelineRetiresItsLaunchsActivityRecordOnceItsBoxIsGone(t *testing.T) {
+	repo := t.TempDir()
+	pid := gonePID(t)
+	dead := supervisorLabel(repo, pid)
+	own, otherRun, forkRun, otherPID := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32), strings.Repeat("d", 32)
+	fork := &forkspace.Identity{Name: "perf", Generation: forkspace.Generation(strings.Repeat("e", 32))}
+	writeActivityRecord(t, repo, own, forkspace.ExecutionLocalLoop, nil, pid, starttoken.Stale())
+	writeActivityRecord(t, repo, otherRun, forkspace.ExecutionLocalLoop, nil, gonePID(t), starttoken.Stale())
+	writeActivityRecord(t, repo, forkRun, forkspace.ExecutionForkLoop, fork, pid, starttoken.Stale())
+	writeActivityRecord(t, repo, otherPID, forkspace.ExecutionLocalLoop, nil, gonePID(t), starttoken.Stale())
+	told := func(id string) io.Reader {
+		return strings.NewReader("execution " + id + " " + repo + "\n")
+	}
+
+	t.Run("its box removal fails", func(t *testing.T) {
+		rt, boxes := fakeRuntime(t)
+		addFakeBox(t, boxes, "killed-run", map[string]string{LabelHost: dead})
+		t.Setenv("COOP_TEST_FAILURE", "rm")
+		watchLifeline(told(own), rt, lifelineOwner{box: dead, workspace: repo}, quickWaits)
+		if got := activityRecordIDs(t, repo); !slices.Contains(got, own) {
+			t.Fatalf("records %v: the record of a box that may still run was retired", got)
+		}
+	})
+	t.Run("its second pass never runs", func(t *testing.T) {
+		rt, _ := fakeRuntime(t)
+		watchLifeline(told(own), rt, lifelineOwner{box: dead, workspace: repo}, lifelineWaits{owner: quickWaits.owner, late: 5 * time.Second, total: 300 * time.Millisecond})
+		if got := activityRecordIDs(t, repo); !slices.Contains(got, own) {
+			t.Fatalf("records %v: retired before the pass that takes a late box", got)
+		}
+	})
+	t.Run("a fork's record", func(t *testing.T) {
+		rt, _ := fakeRuntime(t)
+		watchLifeline(told(forkRun), rt, lifelineOwner{box: dead, workspace: repo}, quickWaits)
+		if got := activityRecordIDs(t, repo); !slices.Contains(got, forkRun) {
+			t.Fatalf("records %v: a fork's record was retired behind coop fork stop", got)
+		}
+	})
+	t.Run("a record of another supervisor", func(t *testing.T) {
+		rt, _ := fakeRuntime(t)
+		watchLifeline(told(otherPID), rt, lifelineOwner{box: dead, workspace: repo}, quickWaits)
+		if got := activityRecordIDs(t, repo); !slices.Contains(got, otherPID) {
+			t.Fatalf("records %v: a record another coop published was retired", got)
+		}
+	})
+	t.Run("its box is gone", func(t *testing.T) {
+		rt, boxes := fakeRuntime(t)
+		addFakeBox(t, boxes, "killed-run", map[string]string{LabelHost: dead})
+		if n := watchLifeline(told(own), rt, lifelineOwner{box: dead, workspace: repo}, quickWaits); n != 1 {
+			t.Fatalf("lifeline removed %d boxes, want 1:\n%s", n, fakeRuntimeEvents(t))
+		}
+		if got, want := activityRecordIDs(t, repo), []string{otherRun, forkRun, otherPID}; !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Fatalf("records = %v, want %v", got, want)
+		}
+	})
 }
 
 // A pipe that ends while its owner lives (or cannot be proved gone) removes nothing, and the

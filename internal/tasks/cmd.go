@@ -3540,12 +3540,12 @@ func decisionDividerWidth() int {
 }
 
 // listMarkers renders what is EXCEPTIONAL about a task, on its own line between the title and the
-// id: a high or low priority, subtask progress, a blocked task's waiting answer, an in-progress
-// task's owner or reservation, and a wait for another task that is not done or, on a todo task, for
-// a time still ahead (waits, as the loop and the board read it) — joined with " · ", or "" when
-// there is nothing to say. An ordinary todo task, and an in-progress task nobody has claimed or
-// reserved, carry no marker at all: a row that always says something says nothing (see rule
-// tag-exceptions-not-every-row).
+// id: a high or low priority, subtask progress, a blocked task's waiting answer, a done task whose
+// loop stopped before Coop accepted it, an in-progress task's owner or reservation, and a wait for
+// another task that is not done or, on a todo task, for a time still ahead (waits, as the loop and
+// the board read it) — joined with " · ", or "" when there is nothing to say. An ordinary todo
+// task, and an in-progress task nobody has claimed or reserved, carry no marker at all: a row that
+// always says something says nothing (see rule tag-exceptions-not-every-row).
 func listMarkers(p ui.Palette, t Item, waits queueIndex) string {
 	var parts []string
 	if t.State != StateDone {
@@ -3567,6 +3567,11 @@ func listMarkers(p ui.Palette, t Item, waits queueIndex) string {
 		parts = append(parts, p.Yellow("Answered · finish it: coop tasks unblock "+ui.SafeInline(t.ID)))
 	} else if t.State == StateBlocked {
 		parts = append(parts, p.Red("Needs your answer"))
+	}
+	if unacceptedCompletion(t) {
+		// No record keeps the stopped loop's own command before Coop accepts the task (a final
+		// review's plan is written with the acceptance), so the plain command stands in.
+		parts = append(parts, p.Yellow("Its loop stopped before Coop accepted it · finish it: coop loop"))
 	}
 	if t.State == StateInProgress {
 		if m := inProgressMarker(t); m != "" {
@@ -3601,6 +3606,20 @@ func inProgressMarker(t Item) string {
 		return TaskOwnerLabel(rec)
 	}
 	return leaseReservation(lease)
+}
+
+// unacceptedCompletion reports a done task that a loop moved to done and then stopped before Coop
+// accepted the move: the loop's lease record is still there, nothing holds the lease, and no
+// completion receipt names the folder. The next loop's start settles it
+// (ReconcileInterruptedCompletions). Only a task with a lease record left behind pays for more than
+// one look, and the lock probe never waits: a running loop's own task reads as held and says nothing.
+func unacceptedCompletion(t Item) bool {
+	root := filepath.Dir(filepath.Dir(t.Dir))
+	if t.State != StateDone || !leaseAuthorityMetadataExists(root, t.ID) {
+		return false
+	}
+	_, accepted, busy := inspectTaskCompletionReceipt(root, t)
+	return !accepted && !busy
 }
 
 // leaseReservation says who is holding the task's work lock right now — a RESERVATION, not a claim
