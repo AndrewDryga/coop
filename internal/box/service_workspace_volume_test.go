@@ -69,7 +69,7 @@ func TestComposeSnapshotMountsRepositoryBindsAsWorkspaceSubpaths(t *testing.T) {
 volumes:
   pgdata: {}
 `
-	data, err := composeSnapshot(repo, file, []byte(body))
+	data, err := composeSnapshot(repo, file, []byte(body), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestComposeSnapshotReadsNoLinkSwappedInAfterValidation(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(repo, "data")); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := composeSnapshot(repo, file, data)
+	snapshot, err := composeSnapshot(repo, file, data, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,12 +127,12 @@ func TestComposeSnapshotReadsNoLinkSwappedInAfterValidation(t *testing.T) {
 func TestComposeSnapshotAddsTheWorkspaceVolumeOnlyWhenUsed(t *testing.T) {
 	repo, file := writeCompose(t, "")
 	plain := "services:\n  db:\n    image: postgres:18\n    volumes: [\"pgdata:/data\"]\nvolumes:\n  pgdata: {}\n"
-	data, err := composeSnapshot(repo, file, []byte(plain))
+	data, err := composeSnapshot(repo, file, []byte(plain), false)
 	if err != nil || string(data) != plain {
 		t.Fatalf("snapshot = %q, %v; want the file unchanged", data, err)
 	}
 	for _, source := range []string{t.TempDir(), "../..", "../../elsewhere"} {
-		data, err = composeSnapshot(repo, file, []byte("services:\n  db:\n    image: postgres:18\n    volumes: [\""+source+":/x\"]\n"))
+		data, err = composeSnapshot(repo, file, []byte("services:\n  db:\n    image: postgres:18\n    volumes: [\""+source+":/x\"]\n"), false)
 		if err == nil || !strings.Contains(err.Error(), "not spelled inside the workspace") {
 			t.Fatalf("%s: snapshot = %q, %v; want a refusal", source, data, err)
 		}

@@ -38,6 +38,9 @@
   regular file` or `no such file or directory` when a task proposal or a task file is saved or
   removed at the same moment. A note for a task's `log.md` is also no longer refused when another
   command replaces that file just then.
+- A service bind mount must be written as a path inside the project. `coop up` refuses one that
+  reaches the project through a link to it before it asks anything, and names the spelling to use,
+  such as `../data`. `coop down` still stops services from such a file.
 
 ## 15.5.0
 

@@ -287,13 +287,14 @@ func snapshotComposeArgs(workspace, file string, repoReadOnly bool, exposedRoots
 	return snapshotComposeArgsForInspect(workspace, file, "", repoReadOnly, exposedRoots...)
 }
 
-// Inspection and teardown need the same Compose project definition, but never start containers.
+// Inspection and teardown need the same Compose project definition, but never start containers, so
+// they leave out a bind a start would refuse for its spelling (composeSnapshot) instead of failing.
 func snapshotComposeArgsForInspect(workspace, file, owner string, repoReadOnly bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
 	data, err := readValidatedCompose(file, workspace, repoReadOnly)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return snapshotComposeArgsForStartData(workspace, file, owner, data, true, exposedRoots...)
+	return snapshotComposeArgsForStartDataMode(nil, workspace, file, owner, data, true, true, true, exposedRoots...)
 }
 
 func snapshotComposeArgsForStartPinned(ctx context.Context, rt runtime.Runtime, workspace, file, owner string, data []byte, selected []string, allowOutsideData bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
@@ -307,7 +308,7 @@ func snapshotComposeArgsForStartPinned(ctx context.Context, rt runtime.Runtime, 
 		return nil, nil, nil, err
 	}
 	deferred, _ := ctx.Value(deferServiceShadowsKey{}).(bool)
-	args, cleanup, hidden, err = snapshotComposeArgsForStartDataMode(shadowPlansFrom(ctx), workspace, file, owner, data, allowOutsideData, !deferred, exposedRoots...)
+	args, cleanup, hidden, err = snapshotComposeArgsForStartDataMode(shadowPlansFrom(ctx), workspace, file, owner, data, allowOutsideData, !deferred, false, exposedRoots...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -321,10 +322,10 @@ func snapshotComposeArgsForStartPinned(ctx context.Context, rt runtime.Runtime, 
 }
 
 func snapshotComposeArgsForStartData(workspace, file, owner string, data []byte, allowOutsideData bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
-	return snapshotComposeArgsForStartDataMode(nil, workspace, file, owner, data, allowOutsideData, true, exposedRoots...)
+	return snapshotComposeArgsForStartDataMode(nil, workspace, file, owner, data, allowOutsideData, true, false, exposedRoots...)
 }
 
-func snapshotComposeArgsForStartDataMode(plans *shadowPlans, workspace, file, owner string, data []byte, allowOutsideData, shadows bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
+func snapshotComposeArgsForStartDataMode(plans *shadowPlans, workspace, file, owner string, data []byte, allowOutsideData, shadows, inspect bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
 	if !allowOutsideData {
 		volumes, err := outsideServiceVolumes(data)
 		if err != nil {
@@ -345,7 +346,7 @@ func snapshotComposeArgsForStartDataMode(plans *shadowPlans, workspace, file, ow
 	cleanup = func() { _ = os.RemoveAll(dir) }
 	path := filepath.Join(dir, "compose.yml")
 	beforeComposeSnapshot()
-	snapshot, err := composeSnapshot(workspace, abs, data)
+	snapshot, err := composeSnapshot(workspace, abs, data, inspect)
 	if err != nil {
 		cleanup()
 		return nil, nil, nil, err

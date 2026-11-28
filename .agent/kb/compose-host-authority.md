@@ -15,7 +15,7 @@ YAML scalar decoding precedes the import check, including `!!binary`; mapping ke
 aliases used as values are checked. Escaped `$$` container variables and literal environment values
 remain supported. Bind and port strings retain their stricter no-dollar rule.
 
-`snapshotComposeArgs` writes a snapshot with automatic bind directory creation disabled into a
+`snapshotComposeArgs` writes a snapshot, its binds turned into workspace-volume subpaths (below), into a
 private directory whose canonical path must be outside the workspace, even when `TMPDIR` points inside it. Discovery and launch share that file,
 the original `--project-directory`, and an empty `--env-file`; the generated port override has the
 same placement requirement. Callers also exclude credential configuration and ACP transcript mount
@@ -47,8 +47,16 @@ resolved), never by following a link: a link read at snapshot time was swappable
 would be read by nobody again. Docker resolves the subpath under the volume root on every container
 start, restarts included, and refuses a link out of it ("path concatenation escapes the base
 directory"); a plain bind re-resolved whatever path was there. A source spelled outside the workspace
-is refused, never left a plain bind: validation keeps them out of a project's file, and Coop's own
-mounts (decoys, guard control) live in its override files. A link that stays inside is followed, so a
+is refused, never left a plain bind, and Coop's own mounts (decoys, guard control) live in its override
+files. Validation (`checkBindSource`) asks only where a source resolves, so one that reaches the
+workspace through a link to it (`/Users/a/link-to-repo/data`) validates and has no subpath.
+`checkServiceBindSpellings`, the first step of `checkServiceBindSources`, refuses it before review and at
+every pinned start, for any service of the file since the snapshot rewrites them all, and names the
+spelling to use (`repoBindSpelling`: relative to the compose file's folder). It is not mapped: that
+needs a read of the link, which may sit where a box can write. Another letter case of the workspace's
+own path fails validation's string containment and gets the same message there. The inspect snapshot
+(`snapshotComposeArgsForInspect`: port discovery and `DownServicesFile`) starts nothing, so it leaves
+such a bind out instead of refusing the file; `stackRunning` uses the strict one. A link that stays inside is followed, so a
 box could still point a checked folder at a file it sees as a decoy: only kernel filesystem protection
 denies that read. On a start that fell back to mount-based protection the barrier covers only that start: a `restart:` service reopens its subpath later with no barrier, so an in-repo link swapped onto a hidden file passes the decoy then, as it always could before. `$` in the workspace path is escaped. The project's file may not declare, name or
 mount the volume (`checkReservedVolumes`), and it is not an outside volume for review. Engine 26 is the
@@ -100,7 +108,8 @@ mounts. Every start requires selected services' bind sources and their dependenc
 `services.require_real_files` must be regular files. `checkServiceBindSources` runs before review
 and at the shared pinned-start boundary, including both filtered preparation and final start.
 Default starts skip inactive profiles; explicit service selection still checks their dependencies.
-Inspection and teardown still tolerate missing sources; a subpath mount never creates its source.
+Inspection and teardown still tolerate missing sources, and a source spelled where a start cannot
+mount it; a subpath mount never creates its source.
 Without the barrier,
 `refuseRunningServiceWriters` asks nothing: a writable sidecar is no worse than a box, and refusing
 there refused every second session of a project with a writable bind. Explicit long-form `type: bind` sources are host
@@ -204,6 +213,18 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+- 2026-11-27 — a bind that reaches the workspace through a link to it validated, then was refused when
+  the snapshot was built: by `coop up` after its review, and by `DownServicesFile`, which `coop down`
+  survived only through its stop by label (task 2026-11-27-service-binds-spelled-through-another-alias-of-t).
+  A start now refuses it first and names the spelling, and the inspect snapshot leaves it out. The
+  refusal is not in `validateComposeData`: its callers spell the root their own way
+  (`CopyForkServiceFiles` resolves the parent first), and fork copying reads such a bind
+  (`TestForkServiceFilesAbsoluteSiblingThroughParentAlias`). Swept the snapshot's callers: starts and
+  `stackRunning` strict, `SessionServicePorts`, `discoverObservedServicePorts` and `DownServicesFile`
+  tolerant. A missing source was already named before Compose ran; its tests had been dropped and
+  `TestAMissingBindSourceIsNamedBeforeComposeRuns` pins it again. The first paragraph no longer says
+  the snapshot disables bind directory creation, which stopped with the subpaths. Unit tests only,
+  nothing run against a real Docker.
 - 2026-11-27 — a daemon that does not answer the protection question (`dockerProtections`) is
   remembered as without protection for ten seconds, then asked again; before, every two-second
   readiness check waited up to ten seconds on it. A daemon's own answer is still kept for the

@@ -87,6 +87,10 @@ func validateComposeData(data []byte, path, repoRoot string, repoReadOnly bool) 
 		return err
 	}
 	composeDir := filepath.Dir(path)
+	repo, err := filepath.Abs(repoRoot)
+	if err != nil {
+		return err
+	}
 	realRepo, err := resolveExisting(repoRoot)
 	if err != nil {
 		return err
@@ -117,7 +121,7 @@ func validateComposeData(data []byte, path, repoRoot string, repoReadOnly bool) 
 			}
 		}
 		for _, v := range svc.Volumes {
-			if err := checkVolume(name, v, composeDir, realRepo, repoReadOnly); err != nil {
+			if err := checkVolume(name, v, composeDir, repo, realRepo, repoReadOnly); err != nil {
 				return err
 			}
 			if source, _ := bindSourceTarget(v); serviceVolumeIsBind(v, source) {
@@ -499,7 +503,7 @@ func checkReservedVolumes(doc composeDoc) error {
 // `name:/target` (or an anonymous `/target`) is a docker-managed named volume — always safe; a
 // source that looks like a path is a bind and must resolve within repoRoot. Both the short string
 // form and the long `{type,source,target}` form are handled.
-func checkVolume(svc string, entry any, composeDir, realRepo string, repoReadOnly bool) error {
+func checkVolume(svc string, entry any, composeDir, repo, realRepo string, repoReadOnly bool) error {
 	var source string
 	writable := true
 	switch v := entry.(type) {
@@ -538,7 +542,7 @@ func checkVolume(svc string, entry any, composeDir, realRepo string, repoReadOnl
 	if !serviceVolumeIsBind(entry, source) {
 		return nil // a named volume token (e.g. "pgdata"), not a host bind
 	}
-	if err := checkBindSource(svc, source, composeDir, realRepo); err != nil {
+	if err := checkBindSource(svc, source, composeDir, repo, realRepo); err != nil {
 		return err
 	}
 	if repoReadOnly && writable {
@@ -638,7 +642,11 @@ func serviceVolumeIsBind(entry any, source string) bool {
 // but escape at run time), `~` (a home-relative path), then joins a relative source onto the
 // compose file's dir and resolves symlinks on the longest existing prefix — so a symlinked
 // ancestor pointing outside the repo, an absolute path, or a `..`-escape all fail containment.
-func checkBindSource(svc, source, composeDir, realRepo string) error {
+//
+// A source in another letter case of the repo's own path, on a disk that ignores case, fails that
+// containment too, yet it is in the repo: its refusal names the spelling to use instead of calling it
+// outside. repo is the root as the caller spells it, which that spelling is worked out from.
+func checkBindSource(svc, source, composeDir, repo, realRepo string) error {
 	if strings.Contains(source, "$") {
 		return fmt.Errorf("service %q: bind mount %q uses variable interpolation, which can escape the repo — not allowed", svc, source)
 	}
@@ -654,6 +662,9 @@ func checkBindSource(svc, source, composeDir, realRepo string) error {
 		return fmt.Errorf("service %q: bind mount %q: %v", svc, source, err)
 	}
 	if real != realRepo && !strings.HasPrefix(real, realRepo+string(filepath.Separator)) {
+		if spelling, ok := repoBindSpelling(composeDir, repo, realRepo, real); ok {
+			return fmt.Errorf(bindByAnotherPath, svc, source, spelling)
+		}
 		return fmt.Errorf("service %q: bind mount %q resolves outside the repo (%s) — only paths within the repo may be mounted", svc, source, realRepo)
 	}
 	return nil

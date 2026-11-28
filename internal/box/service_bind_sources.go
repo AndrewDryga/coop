@@ -2,6 +2,7 @@ package box
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,11 +20,15 @@ func serviceBindPath(file, source string) string {
 	return filepath.Join(filepath.Dir(file), source)
 }
 
-// Inspecting and stopping services must still work after a bind source disappears. Starts alone
-// require sources, including dependencies of the selected services, before contacting Compose.
+// Inspecting and stopping services must still work after a bind source disappears, or when one is
+// spelled where a start cannot mount it. Starts alone require sources, including dependencies of the
+// selected services, and their spelling, before contacting Compose.
 func checkServiceBindSources(workspace, file string, data []byte, selected []string) error {
 	var doc composeDoc
 	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	if err := checkServiceBindSpellings(workspace, file, doc.Services); err != nil {
 		return err
 	}
 	if len(selected) == 0 {
@@ -78,6 +83,86 @@ func checkServiceBindSources(workspace, file string, data []byte, selected []str
 	return nil
 }
 
+// bindByAnotherPath refuses a bind source that is in the repo but not written as a path inside it, and
+// names the spelling to use: the service, the source as written, the spelling.
+const bindByAnotherPath = "service %q: bind mount %q reaches the repo by another path — write it as %q"
+
+// checkServiceBindSpellings refuses a bind a start cannot mount: validation accepts a source that
+// resolves into the workspace, but the snapshot places each one by its spelling and follows no link, so
+// a source that reaches the workspace through a link to it has no place there. Every service counts,
+// started or not, because the snapshot rewrites every bind of the file. The roots are the snapshot's
+// own (workspaceRoots), so the two cannot disagree, and the refusal names the spelling that works.
+func checkServiceBindSpellings(workspace, file string, services map[string]serviceSpec) error {
+	file, err := filepath.Abs(file)
+	if err != nil {
+		return err
+	}
+	var spelled, root string
+	for _, name := range slices.Sorted(maps.Keys(services)) {
+		for _, volume := range services[name].Volumes {
+			source, _ := bindSourceTarget(volume)
+			if !serviceVolumeIsBind(volume, source) {
+				continue
+			}
+			if spelled == "" {
+				if spelled, root, err = workspaceRoots(workspace); err != nil {
+					return err
+				}
+			}
+			path := serviceBindPath(file, source)
+			if _, ok := workspaceSubpath(path, spelled, root); ok {
+				continue
+			}
+			// Reading links is safe here: the answer only words a refusal.
+			if real, err := resolveExisting(path); err == nil {
+				if spelling, ok := repoBindSpelling(filepath.Dir(file), spelled, root, real); ok {
+					return fmt.Errorf(bindByAnotherPath, name, source, spelling)
+				}
+			}
+			return bindOutsideWorkspace(name, source, spelled)
+		}
+	}
+	return nil
+}
+
+// repoBindSpelling is how a Compose file in composeDir writes a bind source that resolves to real, when
+// real is in the repo: relative to the file's own folder, and opening with a dot so Compose reads a path
+// and not a volume's name. It matches folders, not spellings (RepoRelative), so it places a source that
+// reaches the repo through a link to it or in another letter case. ok is false outside the repo.
+func repoBindSpelling(composeDir, repo, realRepo, real string) (spelling string, ok bool) {
+	rel, err := RepoRelative(realRepo, real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	path := filepath.Join(repo, rel)
+	spelling, err = filepath.Rel(composeDir, path)
+	if err != nil {
+		return path, true // no relative form; the path under the repo is spelled inside it too
+	}
+	if spelling != "." && spelling != ".." && !strings.HasPrefix(spelling, ".."+string(filepath.Separator)) {
+		spelling = "." + string(filepath.Separator) + spelling
+	}
+	return spelling, true
+}
+
+func bindOutsideWorkspace(service, source, workspace string) error {
+	return fmt.Errorf("service %q: bind mount %q is not spelled inside the workspace (%s)", service, source, workspace)
+}
+
+// workspaceRoots is the workspace as spelled and as resolved: the two roots a bind source may be spelled
+// under (workspaceSubpath).
+func workspaceRoots(workspace string) (spelled, root string, err error) {
+	spelled, err = filepath.Abs(workspace)
+	if err != nil {
+		return "", "", err
+	}
+	root, err = filepath.EvalSymlinks(spelled)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve the workspace for its services: %w", err)
+	}
+	return spelled, root, nil
+}
+
 // serviceWorkspaceVolume is the volume every private Compose snapshot adds: a local volume bound to the
 // canonical workspace, which each repository bind becomes a subpath of (composeSnapshot). Compose names
 // it after the project (<project>_coop-workspace), so each Compose project, a session's or a loop's
@@ -92,58 +177,68 @@ const serviceWorkspaceVolume = "coop-workspace"
 // from its spelling alone, as Compose does (relative to the file's folder), and never by following a
 // link: a link read here would be read again by nobody, and a box can swap one between the check and this
 // snapshot. A plain bind would be resolved by whatever path was there at each start. A source spelled
-// outside the workspace is refused: validation keeps them out of a project's file, and the mounts Coop
-// adds itself (decoys, guard control) live in its own override files, not here. nocopy keeps an image's
-// files out of an empty source folder. Approval and secret shadowing keep reading the original bytes.
-// file must be absolute.
-func composeSnapshot(workspace, file string, data []byte) ([]byte, error) {
+// outside the workspace is refused: a start checks the spelling first (checkServiceBindSpellings), and
+// the mounts Coop adds itself (decoys, guard control) live in its own override files, not here. nocopy
+// keeps an image's files out of an empty source folder. Approval and secret shadowing keep reading the
+// original bytes. file must be absolute.
+//
+// inspect is for a snapshot nothing starts from (port discovery, teardown). Such a source is then left
+// out of it, never kept as a bind, so stopping services does not depend on how a source is spelled.
+func composeSnapshot(workspace, file string, data []byte, inspect bool) ([]byte, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
-	spelled, err := filepath.Abs(workspace)
+	spelled, root, err := workspaceRoots(workspace)
 	if err != nil {
 		return nil, err
 	}
-	root, err := filepath.EvalSymlinks(spelled)
-	if err != nil {
-		return nil, fmt.Errorf("resolve the workspace for its services: %w", err)
-	}
 	services, _ := doc["services"].(map[string]any)
-	changed := false
+	mounted, omitted := false, false
 	for name, value := range services {
 		service, _ := value.(map[string]any)
 		volumes, _ := service["volumes"].([]any)
-		for i, entry := range volumes {
+		kept := volumes[:0]
+		for _, entry := range volumes {
 			source, target := bindSourceTarget(entry)
 			if !serviceVolumeIsBind(entry, source) {
+				kept = append(kept, entry)
 				continue
 			}
 			rel, ok := workspaceSubpath(serviceBindPath(file, source), spelled, root)
+			if !ok && inspect {
+				omitted = true
+				continue
+			}
 			if !ok {
-				return nil, fmt.Errorf("service %q: bind mount %q is not spelled inside the workspace (%s)", name, source, spelled)
+				return nil, bindOutsideWorkspace(name, source, spelled)
 			}
 			_, writable := serviceVolumeTargetAccess(entry)
 			options := map[string]any{"nocopy": true}
 			if rel != "." {
 				options["subpath"] = composeLiteral(filepath.ToSlash(rel))
 			}
-			volumes[i] = map[string]any{"type": "volume", "source": serviceWorkspaceVolume, "target": target, "read_only": !writable, "volume": options}
-			changed = true
+			kept = append(kept, map[string]any{"type": "volume", "source": serviceWorkspaceVolume, "target": target, "read_only": !writable, "volume": options})
+			mounted = true
+		}
+		if len(kept) < len(volumes) {
+			service["volumes"] = kept
 		}
 	}
-	if !changed {
+	if !mounted && !omitted {
 		return data, nil
 	}
-	declared, _ := doc["volumes"].(map[string]any)
-	if declared == nil {
-		declared = map[string]any{}
+	if mounted {
+		declared, _ := doc["volumes"].(map[string]any)
+		if declared == nil {
+			declared = map[string]any{}
+		}
+		if _, taken := declared[serviceWorkspaceVolume]; taken {
+			return nil, fmt.Errorf("the volume name %q is Coop's own", serviceWorkspaceVolume)
+		}
+		declared[serviceWorkspaceVolume] = map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": composeLiteral(root)}}
+		doc["volumes"] = declared
 	}
-	if _, taken := declared[serviceWorkspaceVolume]; taken {
-		return nil, fmt.Errorf("the volume name %q is Coop's own", serviceWorkspaceVolume)
-	}
-	declared[serviceWorkspaceVolume] = map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": composeLiteral(root)}}
-	doc["volumes"] = declared
 	return yaml.Marshal(doc)
 }
 

@@ -123,6 +123,56 @@ func TestDownWithoutAValidComposeFile(t *testing.T) {
 	}
 }
 
+// A bind that reaches the repository through a link to it cannot be mounted by a start. coop up says
+// so before it announces a start or asks anything, naming the spelling to use, and coop down still
+// stops the services through the same file.
+func TestUpRefusesAndDownStopsABindThatReachesTheRepoByAnotherPath(t *testing.T) {
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	for _, dir := range []string{filepath.Join(repo, ".agent"), filepath.Join(repo, "data")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := filepath.Join(parent, "link-to-repo", "data")
+	if err := os.Symlink(repo, filepath.Dir(source)); err != nil {
+		t.Fatal(err)
+	}
+	body := "services:\n  db:\n    image: postgres:18\n    volumes: [\"" + source + ":/data\"]\n"
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "compose.yml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(command func(*app) (int, error)) (int, string, string) {
+		t.Helper()
+		log := filepath.Join(t.TempDir(), "runtime.log")
+		a := &app{cfg: &config.Config{RepoOverride: repo}, rt: composeShim{services: []string{"db"}, log: log}.build(t), rtSet: true}
+		var code int
+		out := captureTerminal(t, func() { code, _ = command(a) })
+		calls, _ := os.ReadFile(log)
+		return code, out, string(calls)
+	}
+
+	code, out, calls := run(func(a *app) (int, error) { return a.cmdUp(nil) })
+	want := "✗ Could not start services from .agent/compose.yml\n\n" +
+		"      Service \"db\": bind mount \"" + source + "\" reaches the repo by another path — write it as \"../data\".\n\n" +
+		"  Fix .agent/compose.yml, then run coop up again.\n"
+	if code != 1 || !strings.Contains(out, want) || strings.Contains(out, "Starting services") {
+		t.Errorf("coop up = %d:\n%s\nwant, before any start:\n%s", code, out, want)
+	}
+	if strings.Contains(calls, "compose ") {
+		t.Errorf("coop up ran Compose for a file it refused:\n%s", calls)
+	}
+
+	code, out, calls = run(func(a *app) (int, error) { return a.cmdDown(nil) })
+	if code != 0 || !strings.Contains(out, "✓ Services stopped") || strings.Contains(out, "Could not use") {
+		t.Errorf("coop down = %d:\n%s", code, out)
+	}
+	if !strings.Contains(calls, " down --remove-orphans\n") {
+		t.Errorf("coop down did not stop the services through the Compose file:\n%s", calls)
+	}
+}
+
 // A failed service's output is its own text: it cannot drive the terminal or forge a line.
 func TestFailedServicesReasonKeepsServiceOutputInert(t *testing.T) {
 	got := failedServicesReason([]runtime.FailedService{
