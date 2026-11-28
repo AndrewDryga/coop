@@ -164,9 +164,21 @@ func TestRecordReaderLooksAgainWhenTheNameChangedUnderIt(t *testing.T) {
 	if data, err := readRecord(pointer, "record", "git pointer", 64, false); err != nil || string(data) != "{}" || pointer.looked != 1 {
 		t.Fatalf("a git pointer whose lookup shows no link = %q, %v after %d lookups; want it read at once", data, err, pointer.looked)
 	}
-	restless := &changingFolder{path: path, lookups: make([]error, recordLookups+1)}
+	looks := recordLookups + recordWaits
+	restless := &changingFolder{path: path, lookups: make([]error, looks+1)}
+	started := time.Now()
 	_, err := read(restless)
-	if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "kept changing") || restless.looked != recordLookups {
-		t.Fatalf("a record that never settles = %v after %d lookups; want a refusal that is not absence after %d", err, restless.looked, recordLookups)
+	if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "kept changing") || restless.looked != looks {
+		t.Fatalf("a record that never settles = %v after %d lookups; want a refusal that is not absence after %d", err, restless.looked, looks)
+	}
+	// The waits are what outlasts a btrfs removal, which answers with no link for milliseconds.
+	if waited := time.Since(started); waited < recordWaitFirst*(1<<recordWaits-1) {
+		t.Fatalf("a record that never settles was refused after %v, before its waits ran", waited)
+	}
+	// A record that settles during the waits is read: here the name keeps answering with no link
+	// past every instant look, then shows the record.
+	slow := &changingFolder{path: path, lookups: make([]error, recordLookups+2)}
+	if data, err := read(slow); err != nil || string(data) != "{}" || slow.looked != recordLookups+3 {
+		t.Fatalf("a record that settles after the instant looks = %q, %v after %d lookups; want it read", data, err, slow.looked)
 	}
 }

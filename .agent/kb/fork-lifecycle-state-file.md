@@ -349,7 +349,10 @@ overlay and on a plain volume; tmpfs never did it). A directory read that began 
 over a name skips that name, because btrfs gives the new entry a new directory index: 208 of about
 95,000 listings of the execution registry came back with no entries at all during role updates.
 And a record being removed answers for milliseconds with a file that has no link left, longer than
-`ReadSettled` looks again without sleeping. So the execution registry is locked: a scan
+eight instant looks: so after them `ReadSettled` keeps looking with a doubling pause from 1 ms
+(`recordWaits`, about a quarter second in all), which settles every reader that looks a record up
+by name (reservations, generation records, the task registries). The listing gap needs a lock, and
+only the execution registry renames records over while it is listed, so only it is locked: a scan
 (`executionsInRegistry`) holds a shared `flock` on the registry folder's own descriptor while it
 lists and reads, and opens the folder it reads only after it holds it, while
 `publishExecutionRecord`, `replaceExecutionRole` and `EndExecution` hold it exclusively for their
@@ -358,6 +361,9 @@ for one rename. A binary from before the lock still races. The other registries 
 over while something lists them have not been checked against btrfs yet.
 
 ## Changelog
+- 2026-11-28 — `ReadSettled` waits with a doubling pause after its instant looks, so a record
+  being removed on btrfs no longer reads as "kept changing" (the workspace-reservation test failed
+  in a loop box's gate; task 2026-11-28-check-the-other-registries-coop-lists-while-it-r).
 - 2026-11-28 — btrfs skips a renamed-over name in a directory read begun earlier, and shows a
   removed record with no link for milliseconds; the execution registry's scans and writers now
   share a folder lock (task 2026-11-28-keep-execution-registry-scans-complete-on-btrfs).

@@ -12,7 +12,8 @@
   [project secrets](docs/networking.md#project-secrets).
 - On btrfs (the default on Fedora and openSUSE, and in OrbStack's Linux VM), a list of a project's
   running boxes could miss a box whose record was being updated, or call the list unreadable while
-  a box ended. Listing and updating the list no longer overlap.
+  a box ended. Listing and updating the list no longer overlap, and a record that is being removed
+  no longer makes fork and session commands fail with "kept changing while Coop was reading it".
 - When an editor session stops waiting for its project's box, for example after `coop approve`, a
   thread with a message waiting now says the box is starting, instead of showing the old reason
   until the box answers.

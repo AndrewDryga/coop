@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+	"time"
 )
 
 // RecordFolder is where a record is read: an os.Root, or ByPath for a full path.
@@ -36,25 +37,39 @@ func ReadRecordIn(folder RecordFolder, name, what string, limit int64) ([]byte, 
 	return readRecord(folder, name, what, limit, true)
 }
 
-// recordLookups is how many times ReadSettled looks a record up before it gives up on a name that
-// keeps changing under the read. Each change is one writer's rename or removal, so the second look
-// all but always settles.
+// recordLookups is how many times ReadSettled looks a record up at once before it starts to wait
+// between looks. Each change is one writer's rename or removal, so the second look all but always
+// settles.
 const recordLookups = 8
+
+// recordWaits are the pauses ReadSettled takes, doubling from recordWaitFirst, before it gives up
+// on a name that still has not settled: about a quarter of a second in all. On btrfs a record being
+// removed, or renamed over, answers for milliseconds with the file that has no link left, longer
+// than the instant looks last (measured in OrbStack's Linux VM on 2026-11-28).
+const (
+	recordWaits     = 8
+	recordWaitFirst = time.Millisecond
+)
 
 // ErrRecordChanged is one read attempt's answer when the name was removed or replaced during the
 // attempt, so the attempt says nothing about the record.
 var ErrRecordChanged = errors.New("record changed during the read")
 
 // ReadSettled runs attempt, one whole read of what by its name, again while it answers
-// ErrRecordChanged: recordLookups times in all, without sleeping. A name that never settles is
-// refused, and that refusal is not os.ErrNotExist.
+// ErrRecordChanged: recordLookups times at once, then recordWaits more times with a doubling pause
+// before each. A name that never settles is refused, and that refusal is not os.ErrNotExist.
 //
 // A writer may replace a record by rename, or remove it, while it is read. The read then looks
 // the name up again instead of answering from a file the name no longer has: only a fresh lookup
 // tells a removed record (absent) from a replaced one (the new file). Every attempt reads only a
 // file that passed all the checks in that same attempt.
 func ReadSettled(what string, attempt func() ([]byte, error)) ([]byte, error) {
-	for range recordLookups {
+	pause := recordWaitFirst
+	for look := range recordLookups + recordWaits {
+		if look >= recordLookups {
+			time.Sleep(pause)
+			pause *= 2
+		}
 		data, err := attempt()
 		if !errors.Is(err, ErrRecordChanged) {
 			return data, err
