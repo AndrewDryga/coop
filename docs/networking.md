@@ -169,6 +169,11 @@ A session that only answers a prompt should produce no blocked requests from the
 features. If the agent or your project requests one of these hosts directly, co:op records the
 blocked request as usual and never hides it from the report. You can inspect it and approve access.
 
+Grok may also ask whether it can keep your coding data. That choice is stored on your Grok account,
+not in the box, so co:op doesn't set it. A box can't save it either: the
+[provider broker](#provider-credentials-stay-outside-the-box) passes only the requests Grok needs
+to run, and co:op records the refused one. Set the choice in Grok outside co:op.
+
 ## Provider credentials stay outside the box
 
 API keys and OAuth or subscription accounts both use a provider broker for each Docker run, whether
