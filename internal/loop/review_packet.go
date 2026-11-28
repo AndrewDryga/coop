@@ -135,8 +135,9 @@ func commitTrees(repo, base, head string) [][2]string {
 	return commits
 }
 
-// reviewPatch is the start of the range's commit diffs. The subjects' commits come first: the diff
-// is cut to fit, and in a long range the other tasks' commits would fill all of it.
+// reviewPatch is the start of the range's commit diffs. The subjects' commits come first, then the
+// commits with no task (a reopened subject's rework is one), then the other tasks': the diff is cut
+// to fit, and in a long range the other tasks' commits would fill all of it.
 func reviewPatch(repo string, cs loopChangeSet, subjects []string) string {
 	var commits, others []string
 	for _, task := range cs.tasks {
@@ -148,10 +149,10 @@ func reviewPatch(repo string, cs loopChangeSet, subjects []string) string {
 			}
 		}
 	}
-	commits = append(commits, others...)
 	for _, commit := range cs.misc {
 		commits = append(commits, commit.sha)
 	}
+	commits = append(commits, others...)
 	if len(commits) == 0 {
 		return ""
 	}

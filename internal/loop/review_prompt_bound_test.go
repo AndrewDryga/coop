@@ -35,7 +35,7 @@ func TestFinalReviewPromptOfALongRangeFitsOneProgramArgument(t *testing.T) {
 		}
 	}
 	// Other sessions' work since the base: many tasks and far more files than one prompt can list.
-	const otherTasks, filesPerTask = 60, 40
+	const otherTasks, filesPerTask = 60, 50
 	for task := range otherTasks {
 		for file := range filesPerTask {
 			write(fmt.Sprintf("area%02d/component/generated_source_file_%04d.txt", task%12, task*filesPerTask+file), "line\n")
@@ -146,6 +146,61 @@ func TestReviewBlockBoundsWhatABoxWrote(t *testing.T) {
 	}
 }
 
+// A task that is not listed can still have edited a gate file. Its entry goes, its warning does not:
+// one line names the gate files such tasks edited.
+func TestReviewBlockNamesGateFilesOfTasksItDoesNotList(t *testing.T) {
+	filler := strings.Repeat("y", 150)
+	cs := loopChangeSet{rng: "base..head"}
+	for i := range 200 {
+		cs.tasks = append(cs.tasks, taskChanges{id: fmt.Sprintf("task-%03d", i), commits: []commitInfo{{"c0", filler}}, files: []string{filler + ".go"}})
+	}
+	cs.tasks = append(cs.tasks,
+		// Larger than the room the listed entries leave, so it cannot slip in behind them.
+		taskChanges{id: "unknown-to-the-queue", commits: []commitInfo{{"c1", filler}}, files: []string{"Makefile", filler + "1.go", filler + "2.go"}},
+		taskChanges{id: "task-under-review", commits: []commitInfo{{"c2", "the reviewed change"}}, files: []string{"app.go"}})
+	block := cs.reviewBlock(newLoopHealth(), []string{"task-under-review"})
+	if strings.Contains(block, "unknown-to-the-queue") {
+		t.Fatal("the fixture is too small: the task that edits the gate file is still listed")
+	}
+	if want := "tasks not listed above: edited gate file(s) Makefile — confirm the gate wasn't weakened to pass"; !strings.Contains(block, want) {
+		t.Fatalf("the block lost the gate warning of a task it does not list; want %q in:\n%.800s", want, block[max(0, len(block)-800):])
+	}
+}
+
+// A diffstat whose file lines fit says nothing was left out, even when its totals line is cut.
+func TestBoundedStatOnlyCountsFilesItLeftOut(t *testing.T) {
+	stat := " a.go | 1 +\n b.go | 1 +\n " + strings.Repeat("9", reviewStatBudget) + " files changed"
+	got := boundedStat(stat, "base..head")
+	if strings.Contains(got, "not listed") || !strings.HasPrefix(got, " a.go | 1 +\n b.go | 1 +\n") || len(got) > reviewStatBudget {
+		t.Fatalf("a diffstat with every file listed = %d bytes:\n%.200s", len(got), got)
+	}
+	if got := boundedStat(" a.go | 1 +\n 1 file changed", "base..head"); got != " a.go | 1 +\n 1 file changed" {
+		t.Fatalf("a small diffstat changed: %q", got)
+	}
+}
+
+// The diff is cut to fit, so its order decides what the reviewer sees: the subjects' commits, then
+// commits bound to no task (a reopened subject's rework is one), then everything else.
+func TestReviewPatchShowsSubjectsThenUnboundCommitsFirst(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	commit := func(subject string) string {
+		t.Helper()
+		git("commit", "-q", "--allow-empty", "-m", subject)
+		return forkspace.GitOut(repo, "rev-parse", "--short", "HEAD")
+	}
+	other, subject, rework := commit("other task's change"), commit("subject's change"), commit("rework after review")
+	cs := loopChangeSet{
+		tasks: []taskChanges{{id: "other", commits: []commitInfo{{sha: other}}}, {id: "subject", commits: []commitInfo{{sha: subject}}}},
+		misc:  []commitInfo{{sha: rework}},
+	}
+	patch := reviewPatch(repo, cs, []string{"subject"})
+	first, second, third := strings.Index(patch, "subject's change"), strings.Index(patch, "rework after review"), strings.Index(patch, "other task's change")
+	if first < 0 || !(first < second && second < third) {
+		t.Fatalf("commit order in the diff (subject %d, rework %d, other %d):\n%s", first, second, third, patch)
+	}
+}
+
 func TestSeedReviewPromptLeavesOutWholeOptionalBlocksUntilItFits(t *testing.T) {
 	const base = "Review these tasks.\n\nFINAL RESPONSE FORMAT: one line."
 	changes := reviewContext{text: "\n\n## What this loop changed\n- task-a\n"}
@@ -176,6 +231,12 @@ func TestSeedReviewPromptLeavesOutWholeOptionalBlocksUntilItFits(t *testing.T) {
 	got, err = seedReviewPrompt(base, bigEvidence, changes, packet)
 	if err != nil || !strings.Contains(got, auditEvidenceStandIn) || !strings.Contains(got, reviewPacketStandIn) || !strings.Contains(got, "## What this loop changed") {
 		t.Fatalf("with both optional blocks too large: %d bytes, %v", len(got), err)
+	}
+
+	// The host's own response format is the last one: text a project prompt quoted does not move it.
+	quoted, err := seedReviewPrompt("Quote: FINAL RESPONSE FORMAT: none.\n\nFINAL RESPONSE FORMAT: one line.", changes)
+	if err != nil || quoted != "Quote: FINAL RESPONSE FORMAT: none.\n\n"+changes.text+"\n\nFINAL RESPONSE FORMAT: one line." {
+		t.Fatalf("with the marker quoted earlier = %q, %v", quoted, err)
 	}
 
 	// What the review cannot do without is never left out: no reviewer starts on less.

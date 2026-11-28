@@ -598,9 +598,10 @@ const (
 // run flagged), the affected areas, the aggregate diffstat, and a "look harder at" callout. Empty
 // string for an empty range, so an unchanged loop appends nothing.
 //
-// subjects are the tasks under review this pass; nil means every task in the set. Their entries and
-// warnings always appear, whole. The other tasks of the range and the diffstat are shown while they
-// fit their budgets, and the block says what it left out and how to read it.
+// subjects are the tasks under review this pass; none means every task in the set. Their entries
+// and warnings always appear. The other tasks of the range and the diffstat are shown while they
+// fit their budgets, and the block says what it left out and how to read it. A gate file a task
+// that is not listed edited is still named.
 func (cs loopChangeSet) reviewBlock(h *loopHealth, subjects []string) string {
 	if cs.empty() {
 		return ""
@@ -615,26 +616,31 @@ func (cs loopChangeSet) reviewBlock(h *loopHealth, subjects []string) string {
 	var b, others strings.Builder
 	b.WriteString("\n\n## What this loop changed — verify against THIS\n")
 	b.WriteString("Each entry is a task this loop completed (bound by its Coop-Task trailer); \"affected features\" means these tasks.\n")
-	var shaky []string
+	var shaky, unlistedGateFiles []string
 	unlisted := 0
 	for _, t := range cs.tasks {
 		subs := make([]string, len(t.commits))
 		for i, c := range t.commits {
 			subs[i] = c.subject
 		}
-		entry := fmt.Sprintf("- %s — %s\n    files: %s\n", t.id, abbrev(columns(subs), 3), abbrev(columns(t.files), 6))
-		if subjects == nil || slices.Contains(subjects, t.id) {
-			b.WriteString(entry)
-		} else if others.Len()+len(entry) <= reviewOtherTasksBudget {
-			others.WriteString(entry)
-		} else {
-			unlisted++
-			continue // its warning goes with its entry
-		}
 		th := h.byTask[t.id]
 		gateFiles := tasks.ProtectedGateFiles(t.files, cs.gateSources)
 		if th != nil {
 			gateFiles = tasks.ProtectedGateFiles(append(gateFiles, th.gateFiles...), cs.gateSources)
+		}
+		id := t.id
+		if len(subjects) == 0 || slices.Contains(subjects, t.id) {
+			fmt.Fprintf(&b, "- %s — %s\n    files: %s\n", id, abbrev(columns(subs), 3), abbrev(columns(t.files), 6))
+		} else {
+			// Not a task of this queue's review, so its name is whatever its commit's trailer says.
+			id = truncate(id, reviewFieldColumns)
+			entry := fmt.Sprintf("- %s — %s\n    files: %s\n", id, abbrev(columns(subs), 3), abbrev(columns(t.files), 6))
+			if others.Len()+len(entry) > reviewOtherTasksBudget {
+				unlisted++
+				unlistedGateFiles = append(unlistedGateFiles, gateFiles...)
+				continue
+			}
+			others.WriteString(entry)
 		}
 		if (th != nil && th.shaky()) || len(gateFiles) > 0 {
 			var flags []string
@@ -644,8 +650,11 @@ func (cs loopChangeSet) reviewBlock(h *loopHealth, subjects []string) string {
 			if len(gateFiles) > 0 {
 				flags = append(flags, "edited gate file(s) "+abbrev(columns(gateFiles), 3)+" — confirm the gate wasn't weakened to pass")
 			}
-			shaky = append(shaky, "  • "+t.id+": "+strings.Join(flags, "; "))
+			shaky = append(shaky, "  • "+id+": "+strings.Join(flags, "; "))
 		}
+	}
+	if gateFiles := tasks.ProtectedGateFiles(unlistedGateFiles, cs.gateSources); len(gateFiles) > 0 {
+		shaky = append(shaky, "  • tasks not listed above: edited gate file(s) "+abbrev(columns(gateFiles), 6)+" — confirm the gate wasn't weakened to pass")
 	}
 	if others.Len() > 0 || unlisted > 0 {
 		b.WriteString("Also in this range, not under review this pass:\n" + others.String())
@@ -689,7 +698,9 @@ func boundedStat(stat, rng string) string {
 		b.WriteString(line + "\n")
 		shown++
 	}
-	fmt.Fprintf(&b, " … %d more file(s) not listed. Read them with: git diff --stat %s\n", len(files)-shown, rng)
+	if shown < len(files) {
+		fmt.Fprintf(&b, " … %d more file(s) not listed. Read them with: git diff --stat %s\n", len(files)-shown, rng)
+	}
 	b.WriteString(truncateBytes(totals, 400))
 	return b.String()
 }

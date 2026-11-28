@@ -1602,9 +1602,6 @@ reviewAgain:
 							reviewContext{text: stepChanges.reviewBlock(health, nil)},
 							reviewContext{text: reviewPacket(repo, projectPolicy, finishedDirs, stepChanges), standIn: reviewPacketStandIn},
 						)
-						if promptErr != nil {
-							return 1, fmt.Errorf("review %s: %w; shorten between.prompt in .agent/loop.yaml", assignedCompletion.Item.Title, promptErr)
-						}
 						// An ordinary configured audit warns and continues. A protected audit is mandatory:
 						// failure stops before another task can trust the changed gate.
 						stage := "between audit"
@@ -1617,7 +1614,13 @@ reviewAgain:
 						observe := func(run reviewRunResult, start time.Time, headBefore string) {
 							c.recordStage(repo, runid, "between", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, auditGateFiles, run.usage)
 						}
-						btRun, rerr := c.runReviewVerdict(iterCtx, repo, img, activeRotations.between, forkName, prompt, reviewActivity(stage, finishedIDs), reviewCmd, hosts, finishedIDs, "", &reviewPlan, lc.Between.Writes, sink, peers, hardStop, observe)
+						// A prompt that does not fit a box starts no reviewer: the review could not run,
+						// which an ordinary audit reports and a protected one stops on, as below.
+						var btRun reviewRunResult
+						rerr := promptErr
+						if promptErr == nil {
+							btRun, rerr = c.runReviewVerdict(iterCtx, repo, img, activeRotations.between, forkName, prompt, reviewActivity(stage, finishedIDs), reviewCmd, hosts, finishedIDs, "", &reviewPlan, lc.Between.Writes, sink, peers, hardStop, observe)
+						}
 						reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, nil, nil, btRun.concurrent)
 						reopenedIDs := btRun.reopened
 						if len(reopenedIDs) > 0 {
@@ -1860,7 +1863,7 @@ reviewAgain:
 			// No reviewer could start on this prompt, so none is tried: the pending review stays
 			// recorded for the next run, as when the changes cannot be read.
 			ui.Failure("The final review prompt is too long",
-				fmt.Sprintf("%v.\nThe final review did not run; the completed tasks still need it.\nIt names %d tasks. Shorten signoff.prompt in .agent/loop.yaml if it is long.", promptErr, len(subjects)),
+				fmt.Sprintf("%v.\nIt names %d tasks.\nThe final review did not run; the completed tasks still need it.", promptErr, len(subjects)),
 				[2]string{"Continue:", continueCmd})
 			return 1, ui.Reported(fmt.Errorf("build final-review round %d prompt: %w", signoffRound, promptErr))
 		}
@@ -2005,6 +2008,16 @@ reviewAgain:
 		if changeErr == nil {
 			cs, changeErr = withEarlierReviewCommits(repo, "HEAD", cs, verifyRecords)
 		}
+		// A prompt that does not fit a box starts no checks either: the work stays unverified.
+		var vPrompt string
+		if changeErr == nil && !cs.empty() {
+			projectPolicy, _ := project.Load(repo)
+			vPrompt, changeErr = seedReviewPrompt(
+				substituteLoopVars(lc.Verify.Prompt, cs, health, verifyIDs)+"\n\n"+auditEvidencePrompt(verifyIDs)+"\n\n"+reviewContextFooter(repo, queues),
+				reviewContext{text: cs.reviewBlock(health, verifyIDs)},
+				reviewContext{text: reviewPacket(repo, projectPolicy, nil, cs), standIn: reviewPacketStandIn},
+			)
+		}
 		if changeErr != nil {
 			verificationFailed = true
 			ui.Alert("The final checks could not run",
@@ -2023,15 +2036,6 @@ reviewAgain:
 				goto reviewAgain
 			}
 		} else {
-			projectPolicy, _ := project.Load(repo)
-			vPrompt, promptErr := seedReviewPrompt(
-				substituteLoopVars(lc.Verify.Prompt, cs, health, nil)+"\n\n"+auditEvidencePrompt(verifyIDs)+"\n\n"+reviewContextFooter(repo, queues),
-				reviewContext{text: cs.reviewBlock(health, nil)},
-				reviewContext{text: reviewPacket(repo, projectPolicy, nil, cs), standIn: reviewPacketStandIn},
-			)
-			if promptErr != nil {
-				return 1, fmt.Errorf("build the final checks' prompt: %w; shorten verify.prompt in .agent/loop.yaml", promptErr)
-			}
 			printVerification(activeRotations.verify.Active().String(), len(verifyIDs))
 			if len(cs.subsystems) > 0 {
 				ui.Note("Affected areas: %s", strings.Join(cs.subsystems, ", "))

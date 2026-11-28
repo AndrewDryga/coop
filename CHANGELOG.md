@@ -23,7 +23,7 @@
 - An editor session no longer stalls for ten seconds at each readiness check while Docker does not
   answer. It asks Docker again every ten seconds instead.
 - A final review resumed after a lot of other work no longer fails to start with `argument list
-  too long`. Its prompt lists the tasks under review in full and bounds the rest of the range,
+  too long`. Its prompt always lists the tasks under review and bounds the rest of the range,
   saying what it left out and the `git` command that shows it.
 
 ## 15.5.0

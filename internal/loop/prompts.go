@@ -352,8 +352,9 @@ func seedReviewPrompt(prompt string, blocks ...reviewContext) (string, error) {
 		for _, block := range blocks {
 			context.WriteString(block.text)
 		}
+		// The last one is the host's: an earlier one can only be text a project prompt quoted.
 		const marker = "FINAL RESPONSE FORMAT:"
-		at := strings.Index(prompt, marker)
+		at := strings.LastIndex(prompt, marker)
 		if at < 0 {
 			return prompt + context.String()
 		}
