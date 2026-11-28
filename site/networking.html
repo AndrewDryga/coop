@@ -528,8 +528,8 @@ order. It also saves each service&#39;s definition, so a later edit asks again.<
 <li>With no terminal, the command asks nothing and writes nothing. It shows the rules and
 <code>box.network: false</code>, and exits non-zero.</li>
 </ul>
-<p>A filtered run that needs project services waits for every other box in the project to stop before
-starting those services. Each loop run and editor session gets its own Compose project, network and
+<p>A filtered run starts the project services it needs without waiting for other boxes, except where
+co:op&#39;s filesystem protection can&#39;t run (see <a href="box.html#project-services">Project services</a>). Each loop run and editor session gets its own Compose project, network and
 volumes. A run started directly uses the project&#39;s development stack. The box gets
 <code>COOP_SERVICE_&lt;NAME&gt;_URL</code> with the service&#39;s name and port, such as <code>postgres://db:5432</code>, for the
 first <code>expose</code> port a rule allows, or the one its <code>coop.service.port</code> label names. The scheme is the service&#39;s <code>coop.service.scheme</code> label, else the

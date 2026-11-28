@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -176,8 +177,9 @@ func (r Runtime) BindMountsByLabels(ctx context.Context, labels map[string]strin
 		}
 		ids = nil
 	}
+	var volumes []volumeMount
 	for _, id := range ids {
-		args := []string{"inspect", "--format", "{{json .Mounts}}", id}
+		args := []string{"inspect", "--format", `{"Mounts":{{json .Mounts}},"Requested":{{json (index .HostConfig "Mounts")}}}`, id}
 		out, err := contextCommand(ctx, r.Name, args...).CombinedOutput()
 		if err != nil {
 			if ctx.Err() == nil {
@@ -187,21 +189,41 @@ func (r Runtime) BindMountsByLabels(ctx context.Context, labels map[string]strin
 			}
 			return nil, fmt.Errorf("inspect running Compose container %s: %w", id, commandOutputError(err, out))
 		}
-		var mounts []struct {
-			Type   string `json:"Type"`
-			Source string `json:"Source"`
-			RW     bool   `json:"RW"`
+		var record struct {
+			Mounts []struct {
+				Type   string `json:"Type"`
+				Name   string `json:"Name"`
+				Source string `json:"Source"`
+				Target string `json:"Destination"`
+				Driver string `json:"Driver"`
+				RW     bool   `json:"RW"`
+			} `json:"Mounts"`
+			Requested []requestedMount `json:"Requested"`
 		}
-		if err := json.Unmarshal(bytes.TrimSpace(out), &mounts); err != nil {
+		if err := json.Unmarshal(bytes.TrimSpace(out), &record); err != nil {
 			return nil, fmt.Errorf("decode running Compose mounts for %s: %w", id, err)
 		}
-		for _, mount := range mounts {
+		for _, mount := range record.Mounts {
+			if mount.Type == "volume" && (!writable || mount.RW) && mount.Driver == "local" && mount.Name != "" {
+				volumes = append(volumes, volumeMount{name: mount.Name, subpath: requestedSubpath(record.Requested, mount.Name, mount.Target), container: id})
+			}
 			if mount.Type == "bind" && (!writable || mount.RW) && mount.Source != "" {
 				seen[mount.Source] = false
 				if holders[mount.Source] == "" {
 					holders[mount.Source] = id
 				}
 			}
+		}
+	}
+	if len(volumes) > 0 {
+		run := func(args ...string) ([]byte, error) { return contextCommand(ctx, r.Name, args...).Output() }
+		if err := addVolumeBinds(volumes, run, func(source string, mount volumeMount) {
+			seen[source] = false
+			if holders[source] == "" {
+				holders[source] = mount.container
+			}
+		}); err != nil {
+			return nil, err
 		}
 	}
 	keys := make([]string, 0, len(seen))
@@ -222,6 +244,7 @@ func (r Runtime) BindMountsByLabels(ctx context.Context, labels map[string]strin
 func (d *Docker) collectBindSources(ctx context.Context, ids []string, writable bool, sources map[string]bool, holders map[string]string, list func() ([]string, error)) error {
 	const batchSize = 32
 	const mountsLimit = 1 << 20
+	var volumes []volumeMount
 	listed := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		if !dockerHexID(id) || listed[id] {
@@ -238,15 +261,16 @@ func (d *Docker) collectBindSources(ctx context.Context, ids []string, writable 
 		for _, id := range batch {
 			expected[id] = true
 		}
-		args := append([]string{"inspect", "--type", "container", "--format", `{"ID":{{json .Id}},"Status":{{json .State.Status}},"Mounts":{{json .Mounts}}}`}, batch...)
+		args := append([]string{"inspect", "--type", "container", "--format", `{"ID":{{json .Id}},"Status":{{json .State.Status}},"Mounts":{{json .Mounts}},"Requested":{{json (index .HostConfig "Mounts")}}}`}, batch...)
 		err := d.read(ctx, 15*time.Second, func(reader io.Reader) error {
 			scanner := bufio.NewScanner(reader)
 			scanner.Buffer(make([]byte, 4096), mountsLimit+256)
 			for scanner.Scan() {
 				var record struct {
-					ID     string          `json:"ID"`
-					Status string          `json:"Status"`
-					Mounts json.RawMessage `json:"Mounts"`
+					ID        string          `json:"ID"`
+					Status    string          `json:"Status"`
+					Mounts    json.RawMessage `json:"Mounts"`
+					Requested json.RawMessage `json:"Requested"`
 				}
 				decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
 				decoder.DisallowUnknownFields()
@@ -264,13 +288,21 @@ func (d *Docker) collectBindSources(ctx context.Context, ids []string, writable 
 				}
 				var mounts []struct {
 					Type   string `json:"Type"`
+					Name   string `json:"Name"`
 					Source string `json:"Source"`
+					Target string `json:"Destination"`
+					Driver string `json:"Driver"`
 					RW     *bool  `json:"RW"`
 				}
-				if err := json.Unmarshal(record.Mounts, &mounts); err != nil {
+				var requested []requestedMount
+				if err := json.Unmarshal(record.Mounts, &mounts); err != nil || len(record.Requested) > 0 && json.Unmarshal(record.Requested, &requested) != nil {
 					return fmt.Errorf("container mount inventory is malformed")
 				}
+				stopped := record.Status == "created" || record.Status == "exited"
 				for _, mount := range mounts {
+					if mount.Type == "volume" && mount.Driver == "local" && mount.Name != "" && mount.RW != nil && (!writable || *mount.RW) {
+						volumes = append(volumes, volumeMount{name: mount.Name, subpath: requestedSubpath(requested, mount.Name, mount.Target), container: record.ID, stopped: stopped})
+					}
 					if mount.Type != "bind" {
 						continue
 					}
@@ -319,7 +351,102 @@ func (d *Docker) collectBindSources(ctx context.Context, ids []string, writable 
 			return err
 		}
 	}
+	if len(volumes) > 0 {
+		run := func(args ...string) ([]byte, error) { return d.output(ctx, 4<<20, args...) }
+		err := addVolumeBinds(volumes, run, func(source string, mount volumeMount) {
+			stopped := mount.stopped
+			if previous, exists := sources[source]; exists {
+				stopped = stopped && previous
+			}
+			sources[source] = stopped
+			if holders[source] == "" {
+				holders[source] = mount.container
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
 	return d.Verify(ctx)
+}
+
+// volumeMount is a container's mount of a local volume, which is a bind in all but name when the volume
+// is bound to a host folder: Coop's own workspace volume, for one, which every repository bind of a
+// service start is a subpath of.
+type volumeMount struct {
+	name, subpath, container string
+	stopped                  bool
+}
+
+// requestedMount is one of the mounts a container was created with (HostConfig.Mounts). Only it keeps a
+// volume's subpath: the observed mount names the volume's own folder.
+type requestedMount struct {
+	Type          string `json:"Type"`
+	Source        string `json:"Source"`
+	Target        string `json:"Target"`
+	VolumeOptions *struct {
+		Subpath string `json:"Subpath"`
+	} `json:"VolumeOptions"`
+}
+
+func requestedSubpath(requested []requestedMount, name, target string) string {
+	for _, mount := range requested {
+		if mount.Type == "volume" && mount.Source == name && mount.Target == target && mount.VolumeOptions != nil {
+			return mount.VolumeOptions.Subpath
+		}
+	}
+	return ""
+}
+
+// addVolumeBinds reports each volume mount whose volume is bound to a host folder as the host path it
+// reaches: the folder, then the subpath. It reads every such volume once. A volume removed since the
+// containers were read is gone only when a fresh volume listing no longer shows it, as a container is
+// (MountSourcesByLabel); anything else fails the whole inventory.
+func addVolumeBinds(mounts []volumeMount, run func(args ...string) ([]byte, error), add func(source string, mount volumeMount)) error {
+	var names []string
+	for _, mount := range mounts {
+		if !slices.Contains(names, mount.name) {
+			names = append(names, mount.name)
+		}
+	}
+	sort.Strings(names)
+	devices := map[string]string{}
+	for attempt := 0; len(names) > 0; attempt++ {
+		out, err := run(append([]string{"volume", "inspect", "--format", `{"Name":{{json .Name}},"Driver":{{json .Driver}},"Options":{{json .Options}}}`}, names...)...)
+		if err == nil {
+			for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+				var volume struct {
+					Name, Driver string
+					Options      map[string]string
+				}
+				if json.Unmarshal([]byte(line), &volume) != nil || !slices.Contains(names, volume.Name) {
+					return fmt.Errorf("volume inventory is malformed")
+				}
+				if device := volume.Options["device"]; volume.Driver == "local" && device != "" && slices.ContainsFunc(strings.Split(volume.Options["o"], ","), func(option string) bool { return option == "bind" || option == "rbind" }) {
+					devices[volume.Name] = device
+				}
+			}
+			break
+		}
+		listed, listErr := run("volume", "ls", "-q")
+		if listErr != nil || attempt == 2 {
+			return fmt.Errorf("inspect volume inventory: %w", errors.Join(err, listErr))
+		}
+		present := strings.Fields(string(listed))
+		names = slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(present, name) })
+	}
+	for _, mount := range mounts {
+		device, ok := devices[mount.name]
+		if !ok {
+			continue
+		}
+		source := device
+		if mount.subpath != "" {
+			source = path.Join(device, mount.subpath)
+		}
+		add(source, mount)
+	}
+	return nil
 }
 
 // shortContainerID is the 12-character form Docker prints, or the whole value when shorter.

@@ -279,7 +279,7 @@ func TestAColdBoxThatWouldJoinIsNotPutOnHold(t *testing.T) {
 	if err := readiness(); err != nil {
 		t.Fatalf("a box that would join was put on hold: %v", err)
 	}
-	if err := EditorServiceLaunchBusy(spec); !errors.As(err, &busy) {
+	if err := EditorServiceLaunchBusy(runtime.Runtime{}, spec); !errors.As(err, &busy) {
 		t.Fatalf("a box already waiting for the exclusive side was told %v", err)
 	}
 	original := slices.Clone(data)

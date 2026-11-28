@@ -7,16 +7,15 @@
 - Remote session workers confirm the selected model and effort before starting work, including
   when they resume an existing thread.
 - Reopening an empty Codex or Gemini thread in Zed now starts a fresh session under the same thread ID.
-- `coop up` no longer waits for an open editor session or loop when this checkout's services
-  already run. It says they are running and how to apply Compose changes.
-- When only editor sessions keep `coop up` waiting, it asks at a terminal whether to restart them.
-  Their threads stay open, and their new boxes join the services it starts.
 - An editor session takes a serve port only while a server in its box listens on it, so a server on
   your host can use the same port while the box serves nothing.
 - The network helper image changed, so filtered projects may ask for `coop net setup` once.
 - A box that starts or ends while another Coop command lists the project's boxes no longer makes
   that command fail with `sandbox activity registry is unreadable`.
 - A second SIGHUP sent while an editor session reloads no longer ends the session and its threads.
+- Boxes in one project no longer wait for each other to close before they start services, and
+  neither does `coop up`: a start waits only for another start of the same services. Services now
+  need Docker Engine 26 or later.
 
 ## 15.5.0
 

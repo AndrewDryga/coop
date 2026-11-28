@@ -1548,7 +1548,8 @@ func TestAnUnfilteredSessionWaitsOnlyForTheLock(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, ".agent", "compose.yml"), []byte("services:\n  db:\n    image: postgres:18\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := &app{cfg: &config.Config{Egress: "open", AutoUp: true, Network: true}, rt: runtime.Runtime{Name: "docker"}}
+	// Not Docker, so a host that keeps the wait for running boxes, and no Docker to ask (serviceStartsNeedBarrier).
+	a := &app{cfg: &config.Config{Egress: "open", AutoUp: true, Network: true}, rt: runtime.Runtime{Name: "fake-compose-runtime"}}
 	w := a.newACPBoxWait(&acpctl.Control{}, &acpproxy.Restarter{}, box.RunSpec{Repo: repo}, func() {}, func() {})
 	cancelled = w.cancel
 	if w.childFailedHook() != nil {
@@ -1902,8 +1903,8 @@ func TestTwoSessionsOnHoldDoNotWaitOnEachOthersParkedBoxes(t *testing.T) {
 		forget := forkspace.NoteServiceLaunchHeld(repo, parked.ID)
 		h := newBoxWaitHarness(t)
 		var once sync.Once
-		h.w.check = func(context.Context) error { return box.EditorServiceLaunchBusy(spec) }
-		h.w.stamp = func() string { return box.EditorBoxStamp(nil, spec) }
+		h.w.check = func(context.Context) error { return box.EditorServiceLaunchBusy(runtime.Runtime{}, spec) }
+		h.w.stamp = func() string { return box.EditorBoxStamp(runtime.Runtime{}, nil, spec) }
 		h.w.yield = func() {
 			once.Do(func() {
 				forget()

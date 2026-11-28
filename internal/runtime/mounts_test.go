@@ -355,8 +355,8 @@ func TestBindInventorySkipsAContainerRemovedBeforeItsInspect(t *testing.T) {
 				script := "#!/bin/sh\ncase \"$*\" in\n*\"ps -q\"*)\n" +
 					"if [ -e " + strconv.Quote(listed) + " ]; then " + tc.relist + "; else : > " + strconv.Quote(listed) + "; printf '%s\\n%s\\n' " + live + " " + gone + "; fi ;;\n" +
 					"*\"inspect --type container --format\"*) printf '%s\\n' '" + record + "'; echo 'Error: No such container: " + gone + "' >&2; " + tc.inspectExit + " ;;\n" +
-					"*\"inspect --format {{json .Mounts}} " + live + "\"*) printf '%s\\n' '[{\"Type\":\"bind\",\"Source\":\"/live\",\"RW\":true}]' ;;\n" +
-					"*\"inspect --format {{json .Mounts}} " + gone + "\"*) echo 'Error: No such object: " + gone + "' >&2; exit 1 ;;\n" +
+					"*\"inspect --format \"*\" " + live + "\") printf '%s\\n' '{\"Mounts\":[{\"Type\":\"bind\",\"Source\":\"/live\",\"RW\":true}],\"Requested\":null}' ;;\n" +
+					"*\"inspect --format \"*\" " + gone + "\") echo 'Error: No such object: " + gone + "' >&2; exit 1 ;;\n" +
 					"*) exit 99 ;;\nesac\n"
 				if err := os.WriteFile(rt.Name, []byte(script), 0o700); err != nil {
 					t.Fatal(err)

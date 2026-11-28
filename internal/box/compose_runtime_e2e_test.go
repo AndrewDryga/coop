@@ -49,10 +49,16 @@ func TestRuntimeComposeSnapshot(t *testing.T) {
 	var doc struct {
 		Services map[string]struct {
 			Environment map[string]string
-			Volumes     []struct{ Source string }
-			Ports       []struct {
+			Volumes     []struct {
+				Type, Source string
+				Volume       struct{ Subpath string }
+			}
+			Ports []struct {
 				HostIP string `json:"host_ip"`
 			}
+		}
+		Volumes map[string]struct {
+			DriverOpts map[string]string `json:"driver_opts"`
 		}
 	}
 	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
@@ -63,8 +69,13 @@ func TestRuntimeComposeSnapshot(t *testing.T) {
 	if db.Environment["PASSWORD"] != "$$literal" || db.Environment["EMPTY"] != "" {
 		t.Fatalf("literal environment changed: %+v", db.Environment)
 	}
-	if len(db.Volumes) != 1 || db.Volumes[0].Source != filepath.Join(filepath.Dir(source), "data") {
+	// ./data is the compose file's folder's, a subpath of the volume bound to the canonical workspace.
+	realRepo, _ := filepath.EvalSymlinks(repo)
+	if len(db.Volumes) != 1 || db.Volumes[0].Type != "volume" || db.Volumes[0].Source != serviceWorkspaceVolume || db.Volumes[0].Volume.Subpath != ".agent/data" {
 		t.Fatalf("snapshot changed relative bind anchor: %+v", db.Volumes)
+	}
+	if device := doc.Volumes[serviceWorkspaceVolume].DriverOpts["device"]; device != realRepo {
+		t.Fatalf("workspace volume is bound to %q, want %q", device, realRepo)
 	}
 	if len(db.Ports) != 1 || db.Ports[0].HostIP != "127.0.0.1" {
 		t.Fatalf("automatic publication lost loopback: %+v", db.Ports)
@@ -97,7 +108,10 @@ func TestRuntimeComposeShadowsRepoSecretsIntoSidecars(t *testing.T) {
 	}
 	var doc struct {
 		Services map[string]struct {
-			Volumes []struct{ Source, Target, Type string }
+			Volumes []struct {
+				Source, Target, Type string
+				Volume               struct{ Subpath string }
+			}
 		}
 	}
 	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
@@ -106,6 +120,9 @@ func TestRuntimeComposeShadowsRepoSecretsIntoSidecars(t *testing.T) {
 	byTarget := map[string]string{}
 	for _, v := range doc.Services["db"].Volumes {
 		byTarget[v.Target] = v.Source
+		if v.Type == "volume" {
+			byTarget[v.Target] = v.Source + ":" + v.Volume.Subpath
+		}
 	}
 	realRepo, _ := filepath.EvalSymlinks(repo)
 	fromRepo := func(src string) bool { return strings.HasPrefix(src, repo) || strings.HasPrefix(src, realRepo) }
@@ -119,8 +136,8 @@ func TestRuntimeComposeShadowsRepoSecretsIntoSidecars(t *testing.T) {
 			t.Errorf("%s is bound from %q; want the decoy, never the repo's .env\n%s", target, src, out.String())
 		}
 	}
-	if src := byTarget["/repo"]; !fromRepo(src) {
-		t.Errorf("/repo is bound from %q; want the repo itself", src)
+	if src := byTarget["/repo"]; src != serviceWorkspaceVolume+":" {
+		t.Errorf("/repo is mounted from %q; want the workspace volume's root, the repo itself", src)
 	}
 }
 
@@ -146,8 +163,8 @@ volumes:
 	}
 	const loopOwner = "runtime-loop"
 	t.Cleanup(func() {
-		_ = StopServicesForOwner(t.Context(), rt, repo, repo, loopOwner, true)
-		_ = StopServicesForOwner(t.Context(), rt, repo, repo, "", true)
+		_ = StopServicesForOwner(context.Background(), rt, repo, repo, loopOwner, true)
+		_ = StopServicesForOwner(context.Background(), rt, repo, repo, "", true)
 	})
 
 	dev, err := startServicesFileContext(t.Context(), rt, repo, source, "", "", nil, io.Discard, io.Discard, false, false, nil, nil)

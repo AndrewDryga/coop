@@ -56,6 +56,13 @@ func sweepServiceLaunchLocks(dir string, limit int, now time.Time) (int, error) 
 		if !ok {
 			key, ok = strings.CutSuffix(name, projectLaunchLockName)
 		}
+		// A start lock is per Compose project, and every editor session has one of its own, so one
+		// that nobody holds goes after a day too: the next start of that project only makes it again.
+		start := false
+		if !ok && strings.HasSuffix(name, serviceStartLockSuffix) {
+			key, _, ok = strings.Cut(name, serviceStartLockInfix)
+			ok, start = ok && key != "", true
+		}
 		if !ok {
 			continue
 		}
@@ -63,7 +70,7 @@ func sweepServiceLaunchLocks(dir string, limit int, now time.Time) (int, error) 
 			break
 		}
 		examined++
-		gone, err := removeGoneServiceLaunchLock(locks, name, key, now)
+		gone, err := removeGoneServiceLaunchLock(locks, name, key, start, now)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -74,7 +81,7 @@ func sweepServiceLaunchLocks(dir string, limit int, now time.Time) (int, error) 
 	return removed, errors.Join(errs...)
 }
 
-func removeGoneServiceLaunchLock(locks *os.Root, name, key string, now time.Time) (bool, error) {
+func removeGoneServiceLaunchLock(locks *os.Root, name, key string, start bool, now time.Time) (bool, error) {
 	f, err := locks.OpenFile(name, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return false, nil // already gone, or not a plain file: nothing of the sweep's
@@ -93,7 +100,8 @@ func removeGoneServiceLaunchLock(locks *os.Root, name, key string, now time.Time
 	if (err != nil && !errors.Is(err, io.EOF)) || n == len(body) {
 		return false, nil
 	}
-	if !serviceLockRepositoryGone(strings.TrimSuffix(string(body[:n]), "\n"), key, info, now) {
+	stale := start && now.Sub(info.ModTime()) > 24*time.Hour
+	if !stale && !serviceLockRepositoryGone(strings.TrimSuffix(string(body[:n]), "\n"), key, info, now) {
 		return false, nil
 	}
 	if current, err := locks.Lstat(name); err != nil || !os.SameFile(info, current) {

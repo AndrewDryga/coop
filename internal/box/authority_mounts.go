@@ -253,8 +253,9 @@ func appendUniqueAuthorityPath(paths []string, path string) []string {
 // enterAuthorityMountWindow makes validation and the following runtime lifetime one shared
 // interval. A first project anchor takes the matching exclusive lock, so a launch validated before
 // that transition cannot start afterwards with mount authority the anchored policy would refuse.
-// The box holds two locks: its own workspace's (serviceStartRepo), so a service start there waits for
-// it while a start in any other workspace does not, and the project lock, which every box in the
+// The box holds two locks: its own workspace's (serviceStartRepo), so a fork's first service anchor
+// waits for it, and a service start there does where starts still wait for boxes
+// (serviceStartsNeedBarrier), and the project lock, which every box in the
 // project holds, so an approval change waits for all of them (lockApprovalTransition). The workspace
 // lock comes first, in the order every holder takes them.
 func enterAuthorityMountWindow(ctx context.Context, repo, workspace string, sections *launchSections, validate func() error) (func(), error) {

@@ -151,7 +151,8 @@ func TestStopSessionServicesUsesImmutableOwnershipLabels(t *testing.T) {
 		"rm -f owned-sidecar\n" +
 		"network ls --no-trunc --filter label=com.docker.compose.project=" + ComposeProject(repo) + " --format [{{json .ID}},{{json .Name}}]\n" +
 		"ps -q -a --filter network=net-1 --filter network=net-1-name\n" +
-		"network rm net-1\n"
+		"network rm net-1\n" +
+		workspaceVolumeListing(ComposeProject(repo)) + "\n"
 	if got := string(data); got != want {
 		t.Fatalf("service cleanup calls = %q, want %q", got, want)
 	}
@@ -338,11 +339,8 @@ func TestServiceLaunchRevalidatesBindAfterSandboxWindow(t *testing.T) {
 	rt := recorderRuntime(t, recorder)
 	done := make(chan error, 1)
 	go func() {
-		launch, err := forkspace.LockServiceLaunch(context.Background(), repo, true)
-		if err == nil {
-			_, err = startServicesFileContext(context.Background(), rt, repo, compose, "loop-one", "", nil, io.Discard, io.Discard, false, false, nil, nil)
-			launch()
-		}
+		// The start takes the launch lock itself, so it waits for the sandbox window to close.
+		_, err := startServicesFileContext(context.Background(), rt, repo, compose, "loop-one", "", nil, io.Discard, io.Discard, false, false, nil, nil)
 		done <- err
 	}()
 	if err := os.Remove(live); err != nil {
@@ -375,7 +373,7 @@ func TestServiceLaunchRefusesRunningWritableComposeBind(t *testing.T) {
 	recorder := filepath.Join(t.TempDir(), "runtime.log")
 	shim := filepath.Join(t.TempDir(), "runtime")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + strconv.Quote(recorder) + "\n" +
-		"case \"$1\" in ps) echo sidecar ;; inspect) echo '[{\"Type\":\"bind\",\"Source\":\"" + repo + "\",\"RW\":true}]' ;; esac\n"
+		"case \"$1\" in ps) echo sidecar ;; inspect) echo '{\"Mounts\":[{\"Type\":\"bind\",\"Source\":\"" + repo + "\",\"RW\":true}],\"Requested\":null}' ;; esac\n"
 	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -635,8 +633,8 @@ func TestDownServicesUsesCurrentProjectAndVolumePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(calls) != 2 {
-		t.Fatalf("runtime calls = %q, want Compose down then project network inventory", calls)
+	if len(calls) != 3 || calls[2] != workspaceVolumeListing(ComposeProject(repo)) {
+		t.Fatalf("runtime calls = %q, want Compose down, project network inventory and the workspace volume", calls)
 	}
 	assertComposeSnapshotCall(t, calls[0], repo, "down --remove-orphans --volumes")
 	if calls[1] != "network ls --no-trunc --filter label=com.docker.compose.project="+ComposeProject(repo)+" --format [{{json .ID}},{{json .Name}}]" {
@@ -699,7 +697,7 @@ func TestDownServicesCleansOnlyUnusedProjectNetworks(t *testing.T) {
 			if tc.failure == "" {
 				want := []string{want, "ps -q -a --filter network=unused --filter network=unused-name", "network rm unused",
 					"ps -q -a --filter network=running --filter network=running-name",
-					"ps -q -a --filter network=stopped --filter network=stopped-name"}
+					"ps -q -a --filter network=stopped --filter network=stopped-name", workspaceVolumeListing(ComposeProject(repo))}
 				if !slices.Equal(calls[1:], want) {
 					t.Fatalf("network cleanup = %q, want %q", calls[1:], want)
 				}
@@ -728,16 +726,21 @@ func TestDownServicesFileVolumesDeletesOnlyReviewedTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(calls) != 3 {
-		t.Fatalf("runtime calls = %q, want Compose down, project network inventory and one exact volume removal", calls)
+	if len(calls) != 4 || calls[2] != workspaceVolumeListing(ComposeProject(repo)) {
+		t.Fatalf("runtime calls = %q, want Compose down, project network inventory, the workspace volume and one exact volume removal", calls)
 	}
 	assertComposeSnapshotCall(t, calls[0], repo, "down --remove-orphans")
 	if calls[1] != "network ls --no-trunc --filter label=com.docker.compose.project="+ComposeProject(repo)+" --format [{{json .ID}},{{json .Name}}]" {
 		t.Fatalf("network inventory = %q, want the current project", calls[1])
 	}
-	if calls[2] != "volume rm reviewed-data" {
+	if calls[3] != "volume rm reviewed-data" {
 		t.Fatalf("volume removal = %q, want only the reviewed target", calls[2])
 	}
+}
+
+// workspaceVolumeListing is how a teardown looks for the project's workspace volume (removeWorkspaceVolume).
+func workspaceVolumeListing(project string) string {
+	return "volume ls -q --filter label=com.docker.compose.project=" + project + " --filter label=com.docker.compose.volume=coop-workspace"
 }
 
 func assertComposeSnapshotCall(t *testing.T, call, repo, action string) string {

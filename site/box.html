@@ -592,6 +592,12 @@ goes when the process running it dies, but its services wait for the next <code>
 That cleanup leaves alone the services of a session that is still running. Both stacks can run in
 one checkout without sharing service data or ports. They still share the source files, so edits are visible through both
 stacks&#39; mounts.</p>
+<p>Boxes in one checkout don&#39;t wait for each other to start services, and neither does <code>coop up</code>: a
+start waits only for another start of the same stack. Docker mounts each project folder a service
+binds through a volume bound to the checkout, and checks the path every time it starts the
+container, so a folder swapped for a link out of the checkout fails to mount. Services need Docker
+Engine 26 or later for this. Where co:op&#39;s <a href="#filesystem-protection-contract">filesystem protection</a>
+can&#39;t run, a service start still waits until the other boxes in the checkout have stopped.</p>
 <h3 id="starting-and-stopping">Starting and stopping</h3>
 <p>When services are ready, <code>coop up</code> prints a message such as <code>✓ Services ready: db, redis</code>, using the
 actual service names in Compose order, followed by each URL it published and the service and

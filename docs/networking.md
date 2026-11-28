@@ -358,8 +358,8 @@ to add and approve their rules:
 - With no terminal, the command asks nothing and writes nothing. It shows the rules and
   `box.network: false`, and exits non-zero.
 
-A filtered run that needs project services waits for every other box in the project to stop before
-starting those services. Each loop run and editor session gets its own Compose project, network and
+A filtered run starts the project services it needs without waiting for other boxes, except where
+co:op's filesystem protection can't run (see [Project services](box.md#project-services)). Each loop run and editor session gets its own Compose project, network and
 volumes. A run started directly uses the project's development stack. The box gets
 `COOP_SERVICE_<NAME>_URL` with the service's name and port, such as `postgres://db:5432`, for the
 first `expose` port a rule allows, or the one its `coop.service.port` label names. The scheme is the service's `coop.service.scheme` label, else the

@@ -5,13 +5,20 @@ import (
 	"os"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/teststate"
 )
 
 // TestMain keeps the package's tests out of the developer's real Coop state.
 var cleanupFilesystemRuntime func() error
 
+// realServiceStartsNeedBarrier is the host check TestMain replaces, for a test that asks it.
+var realServiceStartsNeedBarrier = serviceStartsNeedBarrier
+
 func TestMain(m *testing.M) {
+	// Whether a service start waits for the boxes in its workspace depends on the host (kernel filesystem
+	// protection); the package's tests pick it, and expect the wait unless a test says otherwise.
+	serviceStartsNeedBarrier = func(runtime.Runtime, string) bool { return true }
 	ownsState := os.Getenv("COOP_TEST_STATE_ROOT") == ""
 	os.Exit(teststate.Isolate(func() int {
 		if code, ok := runLifelineTestProcess(); ok {

@@ -3,7 +3,7 @@ name: test-state-isolation
 description: every test binary that can reach Coop's per-user state calls teststate.Isolate in TestMain; Coop refuses the real roots in a test binary, children inherit the folder, and live suites opt back into the real config and network state; the cli unit tests run with failing stubs for the host provider CLIs and runtimes
 subsystem: development
 sources: [internal/box/staleness.go, internal/box/toolchain_image_test.go, internal/testutil/teststate/teststate.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/cli/tempreap.go, internal/forkspace/gitview.go, internal/tasks/lease.go, internal/config/config.go, internal/config/runfiles.go, internal/box/network_admission.go, internal/box/serviceapproval.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/acpproxy/trace.go, internal/cli/provider_live_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/box/reap.go, internal/cli/main_test.go, internal/cli/hostclis_test.go, internal/sessionsvc/main_test.go, internal/sessionsvc/acp.go, internal/box/isolated_mounts_test.go, internal/box/mounts_test.go]
-updated: 2026-11-17
+updated: 2026-11-27
 ---
 
 Coop's per-user state lives under the home folder: the execution registry with its
@@ -111,7 +111,9 @@ day until test binaries were kept out on 2026-10-17; real launches still make on
 repository, such as each doctor fixture or eval trial). Each lock now records its repository's
 resolved path, and the daily temp sweep (`forkspace.SweepServiceLaunchLocks`, at most 10,000 locks
 a pass) removes, while holding it exclusively without waiting, a lock whose path is gone or is now
-another folder, and an unnamed one older than a day. `LockServiceLaunch` takes its lock again when
+another folder, and an unnamed one older than a day. A Compose project's start lock
+(`<key>.service-start-<project>.lock`, one per editor session) goes once nobody holds it and it is a
+day old, even while its repository lives. `LockServiceLaunch` takes its lock again when
 the file it locked is no longer the one at the path, so a removal never splits one lock in two.
 
 **The macOS git stub.** `/usr/bin/git` on macOS is a stub that asks xcrun where the developer
@@ -127,6 +129,7 @@ the two real roots, then read the denials with `/usr/bin/log show --predicate 's
 Nothing reaches the real folders, and every attempted write is named with its process.
 
 ## Changelog
+- 2026-11-27 — the sweep also removes day-old Compose start locks nobody holds (`forkspace.LockServiceStart`).
 - 2026-11-17 — the test-binary refusal is executionRegistryRoot (fallbackExecutionDir is gone); dropped the binary count (audit K6-3; checked internal/forkspace/execution.go).
 - 2026-11-10 — guarded missing-root image input/meta stamps and managed-base discovery, gave
   toolchain test configs private state, and removed the accidentally tracked generated stamp.

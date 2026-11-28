@@ -186,7 +186,7 @@ func TestAStoppedWaitIsACancelledSetup(t *testing.T) {
 	spec := RunSpec{OnServiceLaunchWait: func(waiting bool) { told = append(told, waiting); cancel() }}
 	var err error
 	got := captureStderr(t, func() {
-		_, err = lockServiceStart(ctx, repo, spec, nil)
+		_, err = lockServiceStart(ctx, runtime.Runtime{}, repo, "coop-repo-12345678", spec, nil)
 	})
 	if !errors.Is(err, context.Canceled) || !Interrupted(err) {
 		t.Fatalf("err = %#v, want a cancelled setup", err)
@@ -255,32 +255,32 @@ func TestLiveBoxNamesAreCoopsOwnWords(t *testing.T) {
 func TestEditorServiceLaunchBusyAsksAboutTheLockAndWhoHoldsIt(t *testing.T) {
 	repo := t.TempDir()
 	spec := RunSpec{Repo: repo, SupervisorID: "session"}
-	if err := EditorServiceLaunchBusy(spec); err != nil {
+	if err := EditorServiceLaunchBusy(runtime.Runtime{}, spec); err != nil {
 		t.Fatalf("a free lock read as %v", err)
 	}
 	var busy *ServiceLaunchBusy
 	holding := recordBox(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionACP, SourceID: "session", Role: forkspace.ExecutionRoleActive})
 	release := holdLaunchLock(t, repo)
 	defer release()
-	if err := EditorServiceLaunchBusy(spec); !errors.As(err, &busy) || len(busy.Boxes) != 0 {
+	if err := EditorServiceLaunchBusy(runtime.Runtime{}, spec); !errors.As(err, &busy) || len(busy.Boxes) != 0 {
 		t.Fatalf("a lock nobody names, beside the session's holding child, read as %v", err)
 	}
 	if err := forkspace.EndExecution(repo, holding); err != nil {
 		t.Fatal(err)
 	}
 	warm := recordHolder(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionACP, SourceID: "session", Role: forkspace.ExecutionRoleWarm})
-	if err := EditorServiceLaunchBusy(spec); err != nil {
+	if err := EditorServiceLaunchBusy(runtime.Runtime{}, spec); err != nil {
 		t.Fatalf("the session's own parked box read as a wait: %v", err)
 	}
 	recordHolder(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionLocalLoop, SourceID: "a loop run"})
-	if err := EditorServiceLaunchBusy(spec); !errors.As(err, &busy) || !slices.Equal(busy.Boxes, []string{"a loop"}) {
+	if err := EditorServiceLaunchBusy(runtime.Runtime{}, spec); !errors.As(err, &busy) || !slices.Equal(busy.Boxes, []string{"a loop"}) {
 		t.Fatalf("a loop beside the parked box read as %v", err)
 	}
 	if err := forkspace.EndExecution(repo, warm); err != nil {
 		t.Fatal(err)
 	}
 	release()
-	if err := EditorServiceLaunchBusy(spec); err != nil {
+	if err := EditorServiceLaunchBusy(runtime.Runtime{}, spec); err != nil {
 		t.Fatalf("a lock that came free read as %v", err)
 	}
 }
@@ -320,12 +320,12 @@ func TestEditorUnfilteredReadinessAsksOnlyWhenItsBoxStartsServices(t *testing.T)
 func TestEditorBoxStampChangesWhenTheLockComesFree(t *testing.T) {
 	repo := t.TempDir()
 	spec := RunSpec{Repo: repo}
-	free := EditorBoxStamp(nil, spec)
+	free := EditorBoxStamp(runtime.Runtime{}, nil, spec)
 	release := holdLaunchLock(t, repo)
-	taken := EditorBoxStamp(nil, spec)
+	taken := EditorBoxStamp(runtime.Runtime{}, nil, spec)
 	release()
-	if free == taken || EditorBoxStamp(nil, spec) != free {
-		t.Fatalf("free %q, taken %q, free again %q", free, taken, EditorBoxStamp(nil, spec))
+	if free == taken || EditorBoxStamp(runtime.Runtime{}, nil, spec) != free {
+		t.Fatalf("free %q, taken %q, free again %q", free, taken, EditorBoxStamp(runtime.Runtime{}, nil, spec))
 	}
 }
 
@@ -429,7 +429,7 @@ func TestTwoSessionsThatNeedTheLockDoNotWaitOnEachOther(t *testing.T) {
 	release := holdLaunchLock(t, repo)
 	recordBox(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionACP, SourceID: "B", Role: forkspace.ExecutionRoleActive})
 
-	if err := EditorServiceLaunchBusy(RunSpec{Repo: repo, SupervisorID: "A"}); err != nil {
+	if err := EditorServiceLaunchBusy(runtime.Runtime{}, RunSpec{Repo: repo, SupervisorID: "A"}); err != nil {
 		t.Fatalf("A's spawn is put on hold by a box that holds nothing: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -591,16 +591,16 @@ func TestEditorBoxStampChangesWhenTheLockChangesHands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	starting := EditorBoxStamp(nil, spec)
+	starting := EditorBoxStamp(runtime.Runtime{}, nil, spec)
 	exclusive()
 	release := holdLaunchLock(t, repo)
 	defer release()
-	shared := EditorBoxStamp(nil, spec)
+	shared := EditorBoxStamp(runtime.Runtime{}, nil, spec)
 	if starting == shared {
 		t.Fatalf("whoever started services finished, and the stamp stayed %q", shared)
 	}
 	recordHolder(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionLocalLoop})
-	if named := EditorBoxStamp(nil, spec); named == shared {
+	if named := EditorBoxStamp(runtime.Runtime{}, nil, spec); named == shared {
 		t.Fatalf("a new holder left the stamp at %q", named)
 	}
 }
@@ -671,7 +671,7 @@ func TestAServiceStartWaitsOnlyForBoxesInItsOwnWorkspace(t *testing.T) {
 	if !taken(LockServiceLaunch(short(), repo)) {
 		t.Error("the main checkout's coop up waited for a box in fork b")
 	}
-	if !taken(lockServiceStart(short(), serviceStartRepo(RunSpec{Repo: repo, ActivityRepo: repo}, repo), RunSpec{}, nil)) {
+	if !taken(lockServiceStart(short(), runtime.Runtime{}, serviceStartRepo(RunSpec{Repo: repo, ActivityRepo: repo}, repo), ComposeProject(repo), RunSpec{}, nil)) {
 		t.Error("a main-checkout box's service start waited for a box in fork b")
 	}
 	if approvalFree() {
@@ -728,6 +728,58 @@ func TestAWaitNamesOnlyBoxesInItsWorkspace(t *testing.T) {
 // The main checkout's first service anchor changes what every box in the project may mount, a fork's
 // too, so the approval that makes it waits for every box, though `coop up` no longer does just to start
 // services. An anchor already made, or a fork's own first one, waits for nobody.
+// A fork's first anchor changes only that fork's boxes' mount authority, so it waits for them, and for
+// nobody else's. Where `coop up` waits for the boxes itself it holds the fork's launch lock already, and
+// the anchor then takes nothing: a second exclusive lock would wait for the first for ever.
+func TestAForksFirstServiceAnchorWaitsForThatForksBoxes(t *testing.T) {
+	pinHome(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	repo := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fork, _ := newForkWorkspace(t, repo, "a")
+	mainBox, err := enterAuthorityMountWindow(t.Context(), repo, repo, nil, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mainBox()
+	held, err := LockServiceLaunch(t.Context(), fork)
+	if err != nil {
+		t.Fatalf("a fork's launch lock waited for the main checkout's box: %v", err)
+	}
+	if unlock, create, err := lockFirstServiceAnchor(fork, true); err != nil || !create {
+		t.Fatalf("a fork's first anchor under its own coop up lock: create %v, %v", create, err)
+	} else {
+		unlock()
+	}
+	held()
+	forkBox, err := enterAuthorityMountWindow(t.Context(), repo, fork, nil, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := make(chan error, 1)
+	go func() {
+		unlock, create, err := lockFirstServiceAnchor(fork, false)
+		if err == nil {
+			if !create {
+				err = errors.New("the first anchor may not be made")
+			}
+			unlock()
+		}
+		made <- err
+	}()
+	select {
+	case err := <-made:
+		t.Fatalf("a fork's first anchor went ahead while that fork's box ran: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	forkBox()
+	if err := <-made; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTheMainCheckoutsFirstServiceAnchorWaitsForEveryBox(t *testing.T) {
 	pinHome(t)
 	t.Setenv(ServiceStateRootEnv, t.TempDir())
@@ -741,14 +793,9 @@ func TestTheMainCheckoutsFirstServiceAnchorWaitsForEveryBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { unlockBox() }()
-	if unlock, create, err := lockFirstServiceAnchor(fork); err != nil || !create {
-		t.Fatalf("a fork's first anchor: create %v, %v", create, err)
-	} else {
-		unlock()
-	}
 	made := make(chan error, 1)
 	go func() {
-		unlock, create, err := lockFirstServiceAnchor(repo)
+		unlock, create, err := lockFirstServiceAnchor(repo, false)
 		if err == nil {
 			if !create {
 				err = errors.New("the first anchor may not be made")
@@ -773,7 +820,7 @@ func TestTheMainCheckoutsFirstServiceAnchorWaitsForEveryBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unlock, create, err := lockFirstServiceAnchor(repo)
+	unlock, create, err := lockFirstServiceAnchor(repo, false)
 	if err != nil || create {
 		t.Fatalf("an existing anchor: create %v, %v", create, err)
 	}
@@ -824,7 +871,7 @@ func TestAForkBoxWaitingToStartServicesShowsInTheForkListing(t *testing.T) {
 	started := make(chan error, 1)
 	captureStderr(t, func() {
 		go func() {
-			unlock, err := lockServiceStart(t.Context(), a, spec, nil)
+			unlock, err := lockServiceStart(t.Context(), runtime.Runtime{}, a, ComposeProject(a), spec, nil)
 			if err == nil {
 				unlock()
 			}

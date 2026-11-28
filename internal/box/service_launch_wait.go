@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -23,6 +24,72 @@ var serviceLaunchWaitNotice = 2 * time.Second
 // watches, and says so if it has to wait. Only the boxes working in that workspace hold it.
 func LockServiceLaunch(ctx context.Context, repo string) (func(), error) {
 	return lockServiceLaunch(ctx, repo, true, RunSpec{}, nil)
+}
+
+// serviceStartsNeedBarrier reports whether a service start in workspace still has to wait for every box
+// working there (the exclusive side of the workspace's launch lock, which each box holds shared for its
+// life). Docker resolves each repository bind of a start as a subpath of one volume bound to the
+// workspace (composeSnapshot), and refuses a path that a link sends outside it, at every start and
+// restart. A link that stays inside, to a file the box sees only as a decoy, is followed, though, and
+// only kernel filesystem protection keeps a service from reading the real file then. So a host without
+// it keeps the old barrier: validation and Docker opening the mounts happen while no box can swap a path.
+// Every box holds its workspace's lock shared either way, so a start and the boxes never disagree.
+var serviceStartsNeedBarrier = func(rt runtime.Runtime, workspace string) bool {
+	if !rt.IsDocker() || !filesystemProfileCandidate(workspace) || filesystemKernelReady() != nil {
+		return true
+	}
+	return !dockerRunsFilesystemProtection(rt)
+}
+
+// dockerRunsFilesystemProtection is whether rt's daemon has what kernel filesystem protection needs
+// (filesystemCgroups), asked once per daemon a process uses: a readiness check asks every two seconds.
+// A daemon that does not answer has not proved it, so it counts as one without.
+func dockerRunsFilesystemProtection(rt runtime.Runtime) bool {
+	endpoint, _ := rt.ComposeBinding()
+	key := rt.Name + " " + endpoint
+	if known, ok := qualifiedDockers.Load(key); ok {
+		return known.(bool)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	docker, err := runtime.InspectDocker(ctx, rt)
+	if err != nil {
+		return false // not remembered: Docker may be starting
+	}
+	defer docker.Close()
+	_, err = filesystemCgroups(docker.Info())
+	qualifiedDockers.Store(key, err == nil)
+	return err == nil
+}
+
+var qualifiedDockers sync.Map
+
+// lockComposeProject takes the lock that one Compose project's starts share (forkspace.LockServiceStart):
+// exclusively to start it, shared to read what a start left. It waits only for another start, which
+// ends by itself, so it says once that it waits and asks nobody to close anything.
+func lockComposeProject(ctx context.Context, repo, project string, exclusive bool, sections *launchSections) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	waited := false
+	for {
+		step, cancel := context.WithTimeout(ctx, serviceLaunchWaitNotice)
+		unlock, err := forkspace.LockServiceStart(step, repo, project, exclusive)
+		cancel()
+		switch {
+		case err == nil:
+			if waited {
+				sections.serviceLaunchWaitOver()
+			}
+			return unlock, nil
+		case !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil:
+			return nil, err
+		}
+		if !waited {
+			waited = true
+			sections.serviceLaunchWait(&ServiceLaunchBusy{}, exclusive)
+		}
+	}
 }
 
 // lockApprovalTransition is what an approval change that every box's mounts depend on takes, such as a
@@ -137,19 +204,6 @@ func serviceStartRepo(spec RunSpec, projectRepo string) string {
 	return projectRepo
 }
 
-// lockServiceStart is lockServiceLaunch for a box about to start its services. A supervisor stops a box
-// that waits as the ordinary way to stop waiting, so that reads as a cancelled setup, not a failure.
-func lockServiceStart(ctx context.Context, repo string, spec RunSpec, sections *launchSections) (func(), error) {
-	unlock, err := lockServiceLaunch(ctx, repo, true, spec, sections)
-	switch {
-	case err == nil:
-		return spec.noteLaunchHeld(repo, unlock), nil
-	case errors.Is(err, context.Canceled):
-		return nil, setupCanceled{step: "starting services", cause: err}
-	}
-	return nil, fmt.Errorf("wait for a safe service launch: %w", err)
-}
-
 // noteLaunchHeld says this box holds the lock that unlock releases, until it does, so that a wait can name
 // it. The note goes with the box's record, in its project's, where a wait on any of the project's locks
 // looks: noted with a fork's own records, a fork box starting services was never named. A box with no
@@ -243,20 +297,23 @@ func launchHolderBoxes(repo string, project bool, except, source string) (others
 // the project's services would wait for the lock now. It returns *ServiceLaunchBusy, or nil when the lock
 // is free or only the session's parked boxes hold it: those never stop by themselves and nobody can close
 // them, so a thread is not told to.
-func EditorServiceLaunchBusy(spec RunSpec) error {
-	return editorServiceLaunchBusy(spec, nil)
+func EditorServiceLaunchBusy(rt runtime.Runtime, spec RunSpec) error {
+	return editorServiceLaunchBusy(rt, spec, nil)
 }
 
 // editorServiceLaunchBusy is EditorServiceLaunchBusy for a box that may need only the shared side: joins,
 // when set, runs the check its launch will make, under that side. Whoever holds the exclusive side keeps
 // that launch out as well, so that wait is a real one. This is only a forecast: a box that turns out not to
 // join says it waits (RunSpec.OnServiceLaunchWait).
-func editorServiceLaunchBusy(spec RunSpec, joins func() bool) error {
+func editorServiceLaunchBusy(rt runtime.Runtime, spec RunSpec, joins func() bool) error {
 	project, _, err := forkspace.ResolveProjectBinding(projectPolicyRepo(spec))
 	if err != nil {
 		return err
 	}
 	repo := serviceStartRepo(spec, project)
+	if !serviceStartsNeedBarrier(rt, repo) {
+		return nil // a start waits only for another start, which ends by itself
+	}
 	taken, err := forkspace.ServiceLaunchTaken(repo)
 	if err != nil || !taken {
 		return err
@@ -285,7 +342,10 @@ func tryServiceLaunchShared(repo string) (func(), error) {
 
 // serviceLaunchStamp changes when a waiting session should ask again about the lock: it came free, whoever
 // was starting services finished, so a box could join them, or someone else holds it now.
-func serviceLaunchStamp(repo, source string) string {
+func serviceLaunchStamp(rt runtime.Runtime, repo, source string) string {
+	if !serviceStartsNeedBarrier(rt, repo) {
+		return "free"
+	}
 	taken, _ := forkspace.ServiceLaunchTaken(repo) // a failure to look reads as free: only a hint
 	if !taken {
 		return "free"
@@ -310,7 +370,7 @@ func EditorUnfilteredBoxReadiness(ctx context.Context, cfg *config.Config, rt ru
 	if file == "" || !EditorStartsServices(cfg, rt, p) {
 		return nil
 	}
-	return editorServiceLaunchBusy(spec, func() bool {
+	return editorServiceLaunchBusy(rt, spec, func() bool {
 		child := spec
 		child.ActivitySource = spec.SupervisorID
 		roots := compositionArtifactExposureRoots(applyProjectPolicy(cfg, p, &child), child)

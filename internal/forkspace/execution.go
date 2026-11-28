@@ -28,6 +28,8 @@ const (
 	executionRegistryV1    = "v1"
 	serviceLaunchLockName  = ".service-launch.lock"
 	projectLaunchLockName  = ".project-launch.lock"
+	serviceStartLockInfix  = ".service-start-"
+	serviceStartLockSuffix = ".lock"
 )
 
 // TestExecutionRegistryRootEnv is the user-state fallback a test binary must name; production
@@ -323,6 +325,17 @@ func LockServiceLaunch(ctx context.Context, repo string, exclusive bool) (func()
 // every fork's boxes.
 func LockProjectLaunch(ctx context.Context, repo string, exclusive bool) (func(), error) {
 	return lockLaunch(ctx, repo, projectLaunchLockName, exclusive)
+}
+
+// LockServiceStart serializes the starts of one Compose project (a name ComposeProjectFor gives),
+// and nothing else: a start waits for another start of the same stack, never for a box. Two `compose
+// up` runs of one project would otherwise recreate each other's containers. A caller that only reads
+// what a start leaves (a box joining its session's services) takes the shared side.
+func LockServiceStart(ctx context.Context, repo, project string, exclusive bool) (func(), error) {
+	if project == "" || strings.ContainsAny(project, "/\\\x00") || project == "." || project == ".." {
+		return nil, errors.New("service start lock needs a Compose project name")
+	}
+	return lockLaunch(ctx, repo, serviceStartLockInfix+project+serviceStartLockSuffix, exclusive)
 }
 
 func lockLaunch(ctx context.Context, repo, name string, exclusive bool) (func(), error) {

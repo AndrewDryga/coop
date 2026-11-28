@@ -1672,8 +1672,8 @@ func TestEditorBoxStampChangesWhenAPersonMayHaveActed(t *testing.T) {
 	x := newApprovedRebuildFixture(t)
 	capture := &CapturedEgress{Store: x.f.store, Project: x.repo, Fingerprint: "policy"}
 	spec := RunSpec{Repo: x.repo}
-	stamp := EditorBoxStamp(capture, spec)
-	if again := EditorBoxStamp(capture, spec); again != stamp {
+	stamp := EditorBoxStamp(runtime.Runtime{}, capture, spec)
+	if again := EditorBoxStamp(runtime.Runtime{}, capture, spec); again != stamp {
 		t.Fatalf("nothing changed, but the stamp did: %q, %q", stamp, again)
 	}
 	for name, change := range map[string]func(){
@@ -1703,7 +1703,7 @@ func TestEditorBoxStampChangesWhenAPersonMayHaveActed(t *testing.T) {
 		},
 	} {
 		change()
-		next := EditorBoxStamp(capture, spec)
+		next := EditorBoxStamp(runtime.Runtime{}, capture, spec)
 		if next == stamp {
 			t.Errorf("%s left the stamp at %q", name, stamp)
 		}

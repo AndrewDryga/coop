@@ -499,7 +499,7 @@ func CheckProjectBuild(cfg *config.Config, rt runtime.Runtime, spec RunSpec, opt
 
 // editorFilteredLaunchBusy asks about the lock for a filtered box, which may only have to join.
 func editorFilteredLaunchBusy(ctx context.Context, docker filteredDocker, rt runtime.Runtime, spec RunSpec, file string, approval *networkstate.Approval, grants []egress.Grant) error {
-	return editorServiceLaunchBusy(spec, func() bool {
+	return editorServiceLaunchBusy(rt, spec, func() bool {
 		child := spec
 		child.ActivitySource = spec.SupervisorID
 		return sessionServicesRunning(ctx, docker, rt, child, file, approval, grants) != nil
@@ -547,13 +547,13 @@ func ProjectServicesRefusal(ctx context.Context, cfg *config.Config, repo string
 // launch lock came free or changed hands. Reading the build's files on every poll would cost a large project about a
 // second; this costs a few stats and one small read. It proves nothing: a waiting session reads it to
 // know when to ask EditorBoxReadiness again. An open or offline session has only the lock to watch.
-func EditorBoxStamp(capture *CapturedEgress, spec RunSpec) string {
+func EditorBoxStamp(rt runtime.Runtime, capture *CapturedEgress, spec RunSpec) string {
 	repo := projectPolicyRepo(spec)
 	authority, _, err := forkspace.ResolveProjectBinding(repo)
 	if err != nil {
 		authority = repo
 	}
-	lock := serviceLaunchStamp(serviceStartRepo(spec, authority), spec.SupervisorID)
+	lock := serviceLaunchStamp(rt, serviceStartRepo(spec, authority), spec.SupervisorID)
 	if capture == nil {
 		return lock
 	}

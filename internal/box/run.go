@@ -1821,10 +1821,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			var err error
 			started, joined := joinOpenSessionServices(serviceCtx, rt, spec, projectRepo, cf, serviceOwner, sections, privateRoots...)
 			if !joined {
-				unlock, lockErr := lockServiceStart(serviceCtx, serviceStartRepo(spec, projectRepo), spec, sections)
+				startCtx, unlock, lockErr := beginServiceStart(serviceCtx, rt, serviceStartRepo(spec, projectRepo), ComposeProjectFor(spec.Repo, serviceOwner), spec, sections)
 				if lockErr != nil {
 					return finish(-1, lockErr)
 				}
+				serviceCtx = startCtx
 				serviceCtx = context.WithValue(serviceCtx, isolatedServiceParentKey{}, spec.IsolatedParent)
 				serviceCtx = context.WithValue(serviceCtx, serviceCaseExposureKey{}, cfg.AllowCaseExposedSecrets)
 				serviceCtx = context.WithValue(serviceCtx, markServiceDefinitionKey{}, spec.SupervisorID != "")

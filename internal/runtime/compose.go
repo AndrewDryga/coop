@@ -26,9 +26,13 @@ func (r Runtime) FreezeCompose(ctx context.Context) (Runtime, error) {
 		return Runtime{}, err
 	}
 	defer docker.Close()
-	r.composeEndpoint, r.composeDaemon = docker.Endpoint(), docker.Info().ID
+	r.composeEndpoint, r.composeDaemon, r.composeVersion = docker.Endpoint(), docker.Info().ID, docker.Info().ServerVersion
 	return r, nil
 }
+
+// ComposeEngineVersion is the engine version of the daemon FreezeCompose froze, or "" when nothing is
+// frozen (a runtime other than Docker).
+func (r Runtime) ComposeEngineVersion() string { return r.composeVersion }
 
 func (r Runtime) ComposeBinding() (endpoint, daemonID string) {
 	return r.composeEndpoint, r.composeDaemon

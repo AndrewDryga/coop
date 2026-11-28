@@ -83,6 +83,9 @@ func validateComposeData(data []byte, path, repoRoot string, repoReadOnly bool) 
 	if err := checkServiceVariableNames(doc); err != nil {
 		return err
 	}
+	if err := checkReservedVolumes(doc); err != nil {
+		return err
+	}
 	composeDir := filepath.Dir(path)
 	realRepo, err := resolveExisting(repoRoot)
 	if err != nil {
@@ -468,6 +471,28 @@ type volumeDecl struct {
 // (host networking) or an external network is rejected by KnownFields.
 type networkDecl struct {
 	Labels any `yaml:"labels"`
+}
+
+// checkReservedVolumes refuses Coop's workspace volume in a project's file (serviceWorkspaceVolume). A
+// service that named it would get the whole workspace with no secret file shadowed, and a declaration
+// of it, under its key or its Docker name, would take the place of Coop's.
+func checkReservedVolumes(doc composeDoc) error {
+	reserved := func(name string) bool {
+		return name == serviceWorkspaceVolume || strings.HasSuffix(name, "_"+serviceWorkspaceVolume)
+	}
+	for key, volume := range doc.Volumes {
+		if reserved(key) || reserved(volume.Name) {
+			return fmt.Errorf("volume %q: the name %s is Coop's own — rename the volume", key, serviceWorkspaceVolume)
+		}
+	}
+	for name, service := range doc.Services {
+		for _, entry := range service.Volumes {
+			if source := namedVolumeSource(entry); reserved(source) {
+				return fmt.Errorf("service %q: volume %q is Coop's own — use a bind of the folder instead", name, source)
+			}
+		}
+	}
+	return nil
 }
 
 // checkVolume rejects a service volume that binds a host path outside the repo. A bare

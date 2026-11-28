@@ -3,7 +3,7 @@ name: services-teardown-needs-the-workspace
 description: sibling-service teardown is driven by the workspace's own compose file, so stopping services after deleting the workspace is a silent no-op
 subsystem: box/services
 sources: [internal/box/run.go, internal/sessionsvc/workspace.go, internal/sessionsvc/service.go, internal/box/services.go, internal/box/repo.go, internal/box/controller_runtime.go, internal/forkctl/rm.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/forkspace/create.go, internal/cli/services_cmd.go]
-updated: 2026-11-19
+updated: 2026-11-27
 ---
 Sibling services are brought up per box (`box.Run` → `startServicesFileContext`) and are deliberately
 **not** brought down when a box exits: the stack is idempotent and reused across iterations, so a
@@ -69,6 +69,9 @@ inspection and non-forced removal honor that same endpoint/daemon. In-use networ
 data volumes remain; inspection/removal failures stay errors rather than false stop success.
 
 ## Changelog
+- 2026-11-27 — every teardown also removes the project's `coop-workspace` volume (the bind-backed volume
+  service binds are subpaths of; removing it leaves the checkout alone), and `coop down
+  --delete-volumes` does not list it as data.
 - 2026-11-19 — `coop down` stops the development stack by its project label when the Compose file is missing or refused; it used to ask for the file back while the containers kept running.
 - 2026-11-17 — corrected the destroy paths: `DestroyFork` serves `fork rm` and `fork --fresh` and
   keeps the fork when teardown fails without `--force`; merge's `destroyLandedFork` runs

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,7 +49,24 @@ func safeServicePaths(paths []string) string {
 	return strings.Join(safe, ", ")
 }
 
-func startServicesFileContext(ctx context.Context, rt runtime.Runtime, workspace, file, owner, network string, labels map[string]string, stdout, stderr io.Writer, repoReadOnly, noticeHidden bool, review *ServiceStartReview, selected []string, exposedRoots ...string) (out startedServices, result error) {
+func startServicesFileContext(ctx context.Context, rt runtime.Runtime, workspace, file, owner, network string, labels map[string]string, stdout, stderr io.Writer, repoReadOnly, noticeHidden bool, review *ServiceStartReview, selected []string, exposedRoots ...string) (startedServices, error) {
+	var out startedServices
+	err := runServiceStart(ctx, rt, workspace, ComposeProjectFor(workspace, owner), func(ctx context.Context) error {
+		var err error
+		out, err = startServicesFileOnce(ctx, rt, workspace, file, owner, network, labels, stdout, stderr, repoReadOnly, noticeHidden, review, selected, exposedRoots...)
+		return err
+	})
+	return out, err
+}
+
+// beforeComposeSnapshot is where a test swaps a checked path, after validation and before the snapshot.
+var beforeComposeSnapshot = func() {}
+
+// serviceFilesystemPrepare is prepareServiceFilesystemStart, unless a test stands in for a start that
+// keeps kernel filesystem protection, which needs a real Docker.
+var serviceFilesystemPrepare = prepareServiceFilesystemStart
+
+func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, file, owner, network string, labels map[string]string, stdout, stderr io.Writer, repoReadOnly, noticeHidden bool, review *ServiceStartReview, selected []string, exposedRoots ...string) (out startedServices, result error) {
 	if file == "" {
 		return startedServices{}, nil
 	}
@@ -151,7 +169,7 @@ func startServicesFileContext(ctx context.Context, rt runtime.Runtime, workspace
 	if review != nil {
 		allowCases = review.AllowCaseExposedSecrets
 	}
-	filesystem, err := prepareServiceFilesystemStart(ctx, rt, workspace, file, data, args, selected, allowCases, true)
+	filesystem, err := serviceFilesystemPrepare(ctx, rt, workspace, file, data, args, selected, allowCases, true)
 	if err != nil {
 		return started, &ComposeRefused{Verb: "run", File: filepath.Base(file), Err: err}
 	}
@@ -198,9 +216,36 @@ func startServicesFileContext(ctx context.Context, rt runtime.Runtime, workspace
 	return started, nil
 }
 
+// checkVolumeSubpaths refuses a start on a Docker that cannot mount a volume subpath, which every
+// repository bind of a start is (composeSnapshot). Engine 26 is the first. Falling back to plain binds
+// would bring back the swap of a checked folder for a link, so there is no fallback.
+func checkVolumeSubpaths(rt runtime.Runtime) error {
+	if !rt.IsDocker() {
+		return nil // nothing to ask; such a runtime has refused services before this
+	}
+	return volumeSubpathSupport(rt.ComposeEngineVersion())
+}
+
+func volumeSubpathSupport(version string) error {
+	major, _, _ := strings.Cut(version, ".")
+	if n, err := strconv.Atoi(major); err == nil && n >= 26 {
+		return nil
+	}
+	if version == "" {
+		version = "of an unknown version"
+	}
+	return fmt.Errorf("services need Docker Engine 26 or later, which mounts each project folder safely on every start; this Docker is %s. Update Docker, then start the services again", version)
+}
+
 // A running Compose sidecar with a writable bind can replace a source after Coop checked it.
 // The caller holds the exclusive launch lock; do not kill an existing service automatically.
+// Where a start does not wait for boxes (it holds no barrier, serviceStartLocks), a sidecar is no worse than a box:
+// Docker refuses the subpath a link sends outside the workspace, and kernel protection the file a link
+// inside reaches. Refusing there would refuse every second session of a project with a writable bind.
 func refuseRunningServiceWriters(ctx context.Context, rt runtime.Runtime, workspace string) error {
+	if locks := serviceStartFrom(ctx); locks != nil && !locks.workspace || locks == nil && !serviceStartsNeedBarrier(rt, workspace) {
+		return nil
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -252,6 +297,9 @@ func snapshotComposeArgsForInspect(workspace, file, owner string, repoReadOnly b
 }
 
 func snapshotComposeArgsForStartPinned(ctx context.Context, rt runtime.Runtime, workspace, file, owner string, data []byte, selected []string, allowOutsideData bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
+	if err := checkVolumeSubpaths(rt); err != nil {
+		return nil, nil, nil, err
+	}
 	if err := checkServiceBindSources(workspace, file, data, selected); err != nil {
 		return nil, nil, nil, err
 	}
@@ -296,7 +344,8 @@ func snapshotComposeArgsForStartDataMode(plans *shadowPlans, workspace, file, ow
 	}
 	cleanup = func() { _ = os.RemoveAll(dir) }
 	path := filepath.Join(dir, "compose.yml")
-	snapshot, err := composeWithoutBindCreation(data)
+	beforeComposeSnapshot()
+	snapshot, err := composeSnapshot(workspace, abs, data)
 	if err != nil {
 		cleanup()
 		return nil, nil, nil, err
@@ -493,8 +542,9 @@ func DownServicesFile(rt runtime.Runtime, workspace, file string, volumes bool, 
 	ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_, err = RemoveProjectNetworks(ctx, bound, ComposeProject(workspace))
+	volumeErr := removeWorkspaceVolume(ctx, bound, ComposeProject(workspace))
 	_, filesystemErr := RecoverFilesystemAdmissions(ctx, bound, workspace)
-	return errors.Join(err, filesystemErr)
+	return errors.Join(err, volumeErr, filesystemErr)
 }
 
 // DownServicesFileVolumes stops the Compose project, then deletes exactly the volumes the caller
@@ -518,8 +568,9 @@ func StopDevelopmentServices(ctx context.Context, rt runtime.Runtime, workspace 
 		return fmt.Errorf("remove the project's service containers: %w", err)
 	}
 	_, networkErr := RemoveProjectNetworks(ctx, rt, project)
+	volumeErr := removeWorkspaceVolume(ctx, rt, project)
 	_, filesystemErr := RecoverFilesystemAdmissions(ctx, rt, workspace)
-	if err := errors.Join(networkErr, filesystemErr); err != nil {
+	if err := errors.Join(networkErr, volumeErr, filesystemErr); err != nil {
 		return err
 	}
 	return removeServiceVolumes(rt, volumes, stdout, stderr)
@@ -543,7 +594,36 @@ func removeServiceVolumes(rt runtime.Runtime, volumes []ServiceVolume, stdout, s
 	return nil
 }
 
+// removeWorkspaceVolume removes a project's workspace volume (serviceWorkspaceVolume) once its containers
+// are gone. It holds no data of its own: it is the workspace, and removing a volume never touches the
+// folder it is bound to. So it goes with the project's containers, even when the data volumes stay.
+func removeWorkspaceVolume(ctx context.Context, rt runtime.Runtime, project string) error {
+	if !rt.SupportsCompose() {
+		return nil // no Compose, so no volume of its making
+	}
+	var out bytes.Buffer
+	code, err := rt.RunContext(ctx, nil, &out, io.Discard, "volume", "ls", "-q",
+		"--filter", "label="+composeProjectLabel+"="+project, "--filter", "label="+composeVolumeLabel+"="+serviceWorkspaceVolume)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("volume ls exited with status %d", code)
+	}
+	if err != nil {
+		return fmt.Errorf("list the project's workspace volume: %w", err)
+	}
+	// Only the one name Compose gives it: a volume of any other name holds data.
+	name := project + "_" + serviceWorkspaceVolume
+	if !slices.Contains(strings.Fields(out.String()), name) {
+		return nil
+	}
+	// A container this teardown did not remove still mounts it: it goes with that one.
+	if err := rt.RemoveVolume(ctx, name); err != nil && !strings.Contains(err.Error(), "volume is in use") {
+		return err
+	}
+	return nil
+}
+
 const (
+	composeVolumeLabel     = "com.docker.compose.volume"
 	composeProjectLabel    = "com.docker.compose.project"
 	composeWorkingDirLabel = "com.docker.compose.project.working_dir"
 )
@@ -592,6 +672,9 @@ func ServiceVolumes(rt runtime.Runtime, workspace string, stderr io.Writer) ([]S
 		if name == "" {
 			continue
 		}
+		if name == project+"_"+serviceWorkspaceVolume {
+			continue // the workspace itself, which deleting a volume never touches: not data to warn about
+		}
 		volumes = append(volumes, ServiceVolume{Name: name, Holds: scaffoldVolumeHolds[strings.TrimPrefix(name, project+"_")]})
 	}
 	return volumes, nil
@@ -639,6 +722,8 @@ func StopServicesForOwner(ctx context.Context, rt runtime.Runtime, workspace, po
 		if _, err := rt.RemoveVolumesByLabel(ctx, composeProjectLabel, project); err != nil {
 			volumeErr = fmt.Errorf("remove owned volumes: %w", err)
 		}
+	} else {
+		volumeErr = removeWorkspaceVolume(ctx, rt, project)
 	}
 	_, filesystemErr := RecoverFilesystemAdmissions(ctx, rt, workspace)
 	if err := errors.Join(networkErr, volumeErr, filesystemErr); err != nil {

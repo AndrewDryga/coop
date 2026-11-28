@@ -126,13 +126,13 @@ func sessionServiceDefinition(data []byte, services []string) string {
 // with, so it matches what the session itself started: the file's bytes and service list, on the label
 // that start wrote. Every service must still be up, with the ports it was given, or be a declared one-shot
 // that finished (declaredOneShots), or `up` has work to do and the full launch path does it, with its wait.
-// Reading the file opens no bind source, so the shared side of the lock is enough. It reports whether this
-// box joined.
+// Reading the file opens no bind source, so the shared side of what a start takes is enough
+// (lockServiceJoin). It reports whether this box joined.
 func joinOpenSessionServices(ctx context.Context, rt runtime.Runtime, spec RunSpec, projectRepo, file, owner string, sections *launchSections, exposedRoots ...string) (startedServices, bool) {
 	if spec.SupervisorID == "" || owner == "" || spec.IsolatedParent != "" || spec.Review {
 		return startedServices{}, false
 	}
-	unlock, err := lockServiceLaunch(ctx, serviceStartRepo(spec, projectRepo), false, RunSpec{}, sections)
+	unlock, err := lockServiceJoin(ctx, serviceStartRepo(spec, projectRepo), ComposeProjectFor(spec.Repo, owner), sections)
 	if err != nil {
 		return startedServices{}, false
 	}

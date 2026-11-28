@@ -78,16 +78,40 @@ func checkServiceBindSources(workspace, file string, data []byte, selected []str
 	return nil
 }
 
-// Disable Compose's short-form directory creation in the private snapshot too: a source can
-// disappear after the preflight. Approval and secret shadowing continue to use the original bytes.
-func composeWithoutBindCreation(data []byte) ([]byte, error) {
+// serviceWorkspaceVolume is the volume every private Compose snapshot adds: a local volume bound to the
+// canonical workspace, which each repository bind becomes a subpath of (composeSnapshot). Compose names
+// it after the project (<project>_coop-workspace), so each Compose project, a session's or a loop's
+// included, has its own, and it goes with the project's volumes. The name is Coop's: a project's file
+// may not declare or use it (checkReservedVolumes).
+const serviceWorkspaceVolume = "coop-workspace"
+
+// composeSnapshot is the file Compose runs instead of the project's own. Every bind becomes a subpath
+// of serviceWorkspaceVolume, so Docker itself resolves the path under the workspace each time it starts
+// the container, a restart included (Docker Engine 26 or later): it follows a link that stays inside and
+// refuses one that leads out. The subpath is the declared source's place in the workspace, worked out
+// from its spelling alone, as Compose does (relative to the file's folder), and never by following a
+// link: a link read here would be read again by nobody, and a box can swap one between the check and this
+// snapshot. A plain bind would be resolved by whatever path was there at each start. A source spelled
+// outside the workspace is refused: validation keeps them out of a project's file, and the mounts Coop
+// adds itself (decoys, guard control) live in its own override files, not here. nocopy keeps an image's
+// files out of an empty source folder. Approval and secret shadowing keep reading the original bytes.
+// file must be absolute.
+func composeSnapshot(workspace, file string, data []byte) ([]byte, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
+	spelled, err := filepath.Abs(workspace)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.EvalSymlinks(spelled)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the workspace for its services: %w", err)
+	}
 	services, _ := doc["services"].(map[string]any)
 	changed := false
-	for _, value := range services {
+	for name, value := range services {
 		service, _ := value.(map[string]any)
 		volumes, _ := service["volumes"].([]any)
 		for i, entry := range volumes {
@@ -95,27 +119,45 @@ func composeWithoutBindCreation(data []byte) ([]byte, error) {
 			if !serviceVolumeIsBind(entry, source) {
 				continue
 			}
-			volume, ok := entry.(map[string]any)
+			rel, ok := workspaceSubpath(serviceBindPath(file, source), spelled, root)
 			if !ok {
-				_, writable := serviceVolumeTargetAccess(entry)
-				volume = map[string]any{"type": "bind", "source": source, "target": target, "read_only": !writable}
-				parts := strings.SplitN(entry.(string), ":", 3)
-				if len(parts) == 3 {
-					for _, mode := range strings.Split(parts[2], ",") {
-						if slices.Contains([]string{"consistent", "cached", "delegated"}, mode) {
-							volume["consistency"] = mode
-						}
-					}
-				}
+				return nil, fmt.Errorf("service %q: bind mount %q is not spelled inside the workspace (%s)", name, source, spelled)
 			}
-			volume["type"] = "bind"
-			volume["bind"] = map[string]any{"create_host_path": false}
-			volumes[i] = volume
+			_, writable := serviceVolumeTargetAccess(entry)
+			options := map[string]any{"nocopy": true}
+			if rel != "." {
+				options["subpath"] = composeLiteral(filepath.ToSlash(rel))
+			}
+			volumes[i] = map[string]any{"type": "volume", "source": serviceWorkspaceVolume, "target": target, "read_only": !writable, "volume": options}
 			changed = true
 		}
 	}
 	if !changed {
 		return data, nil
 	}
+	declared, _ := doc["volumes"].(map[string]any)
+	if declared == nil {
+		declared = map[string]any{}
+	}
+	if _, taken := declared[serviceWorkspaceVolume]; taken {
+		return nil, fmt.Errorf("the volume name %q is Coop's own", serviceWorkspaceVolume)
+	}
+	declared[serviceWorkspaceVolume] = map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": composeLiteral(root)}}
+	doc["volumes"] = declared
 	return yaml.Marshal(doc)
 }
+
+// workspaceSubpath is path's place in the workspace by spelling alone: under the workspace as spelled
+// or as resolved (an absolute source may name either), "." for the root itself, or ok false outside.
+func workspaceSubpath(path string, roots ...string) (string, bool) {
+	path = filepath.Clean(path)
+	for _, root := range roots {
+		if rel, err := filepath.Rel(root, path); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			return rel, true
+		}
+	}
+	return "", false
+}
+
+// composeLiteral keeps a path Compose would otherwise interpolate: a folder may be named with a "$".
+func composeLiteral(value string) string { return strings.ReplaceAll(value, "$", "$$") }

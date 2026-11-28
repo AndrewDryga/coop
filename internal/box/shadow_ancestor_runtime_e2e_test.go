@@ -27,7 +27,7 @@ func TestRuntimeComposeHiddenAncestors(t *testing.T) {
 			defer cleanup()
 			defer func() {
 				var out bytes.Buffer
-				if err := runCompose(rt, &out, &out, "down", append(append([]string(nil), args...), "down")); err != nil {
+				if err := runCompose(rt, &out, &out, "down", append(append([]string(nil), args...), "down", "--volumes")); err != nil {
 					t.Errorf("fixture cleanup: %v\n%s", err, out.String())
 				}
 			}()

@@ -32,6 +32,7 @@ const leaderReapTimeout = time.Second
 type Runtime struct {
 	Name                           string
 	composeEndpoint, composeDaemon string // frozen local Docker target for one service operation
+	composeVersion                 string // that daemon's engine version, as it reported it
 	approvedBuild                  bool   // ForApprovedBuild: a project build no person started
 }
 

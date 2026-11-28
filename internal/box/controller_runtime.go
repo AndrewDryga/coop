@@ -146,6 +146,8 @@ func StopControllerServices(ctx context.Context, rt runtime.Runtime, workspace s
 	var volumeErr error
 	if volumes {
 		_, volumeErr = rt.RemoveVolumesByLabel(ctx, composeProjectLabel, project)
+	} else {
+		volumeErr = removeWorkspaceVolume(ctx, rt, project)
 	}
 	_, filesystemErr := RecoverFilesystemAdmissions(ctx, rt, workspace)
 	return errors.Join(networkErr, volumeErr, filesystemErr)

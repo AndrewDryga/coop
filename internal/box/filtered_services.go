@@ -362,10 +362,14 @@ func (s *preparedFilteredServices) check(ctx context.Context, docker filteredDoc
 	return nil
 }
 
-func (s *preparedFilteredServices) start(ctx context.Context) (result error) {
+func (s *preparedFilteredServices) start(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	return runServiceStart(ctx, s.runtime, s.repo, ComposeProjectFor(s.repo, s.owner), s.startOnce)
+}
+
+func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error) {
 	ctx = context.WithValue(ctx, isolatedServiceParentKey{}, s.isolatedParent)
 	ctx = context.WithValue(ctx, deferServiceShadowsKey{}, s.runtime.IsDocker() && filesystemProfileCandidate(s.repo))
 	ctx = withShadowPlans(ctx)
@@ -460,7 +464,7 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 		}
 		return joined.network, bindings, clients, &preparedFilteredServices{joined: true, addresses: joined.addresses}, nil
 	}
-	unlockLaunch, err := lockServiceStart(ctx, serviceStartRepo(spec, projectRepo), spec, sections)
+	ctx, unlockLaunch, err := beginServiceStart(ctx, rt, serviceStartRepo(spec, projectRepo), ComposeProjectFor(spec.Repo, runServiceOwner(spec)), spec, sections)
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
@@ -678,16 +682,16 @@ type joinedServices struct {
 }
 
 // joinSessionServices lets a box of an editor session use the services an earlier box of that session
-// started, if they still run what this box would start. Starting them again would need the exclusive
-// launch lock, which every running box holds shared for its life, and would recreate them under those
-// boxes. Joining opens no bind source, which is all the exclusive lock guards, so the shared side is
-// enough to keep a launch out while this looks. Anything else returns nil, and the full launch path
+// started, if they still run what this box would start. Starting them again would recreate them under
+// those boxes, and where starts still wait for boxes (serviceStartsNeedBarrier) it would wait for them
+// too. Joining opens no bind source, so the shared side of what a start takes (lockServiceJoin) is
+// enough to keep a start out while this looks. Anything else returns nil, and the full launch path
 // decides and reports.
 func joinSessionServices(ctx context.Context, docker filteredDocker, rt runtime.Runtime, spec RunSpec, projectRepo, composeFile string, approval *networkstate.Approval, grants []egress.Grant, sections *launchSections) *joinedServices {
 	if !sessionMayJoinServices(spec) {
 		return nil
 	}
-	unlock, err := lockServiceLaunch(ctx, serviceStartRepo(spec, projectRepo), false, RunSpec{}, sections)
+	unlock, err := lockServiceJoin(ctx, serviceStartRepo(spec, projectRepo), ComposeProjectFor(spec.Repo, runServiceOwner(spec)), sections)
 	if err != nil {
 		return nil
 	}

@@ -138,10 +138,13 @@ func serviceComposePath(workspace, file string) (canonical, rel string, err erro
 // lockFirstServiceAnchor is what an approval holds before it makes a workspace's first service anchor.
 // The main checkout's anchor changes the mount authority of every box in the project, a fork's included
 // (authorityProtection), so making it waits for them all, which `coop up` no longer does just to start
-// services. A fork's anchor is its own; that fork's boxes are held off by the `coop up` lock already.
+// services. A fork's anchor is its own and waits only for that fork's boxes: through the `coop up` lock
+// where a start still waits for them (serviceStartsNeedBarrier), through the anchor's own lock elsewhere.
+// holdsWorkspace says the start this approval belongs to holds that lock (ComposeStart): a second
+// exclusive lock would wait for the first for ever.
 // create is whether the scope may make the anchor: only when it was missing, so one that disappears
 // after this look fails instead of being made without the lock.
-func lockFirstServiceAnchor(workspace string) (unlock func(), create bool, err error) {
+func lockFirstServiceAnchor(workspace string, holdsWorkspace bool) (unlock func(), create bool, err error) {
 	if _, err := serviceApprovalAnchor(workspace, false); !errors.Is(err, os.ErrNotExist) {
 		return func() {}, false, nil // an anchor, or a broken one the scope reports
 	}
@@ -150,7 +153,16 @@ func lockFirstServiceAnchor(workspace string) (unlock func(), create bool, err e
 		return nil, false, err
 	}
 	if fork != nil {
-		return func() {}, true, nil
+		if holdsWorkspace {
+			return func() {}, true, nil
+		}
+		// A fork's boxes hold its workspace's lock shared for their lives, and a `coop up` that no longer
+		// waits for them has not taken it, so the anchor takes it itself. It is made once per fork.
+		unlock, err = lockServiceLaunch(context.Background(), workspace, true, RunSpec{}, nil)
+		if err != nil {
+			return nil, false, fmt.Errorf("wait for this fork's boxes before anchoring service approval: %w", err)
+		}
+		return unlock, true, nil
 	}
 	unlock, err = lockProjectLaunch(context.Background(), project, true, nil)
 	if err != nil {
@@ -179,6 +191,8 @@ func serviceApprovalKey(anchor, file, digest string) string {
 // ServiceSecretReview is what `coop up` puts in front of a human: the secret-looking files one
 // compose file binds into its services, which stay decoys until Approve is called.
 type ServiceSecretReview struct {
+	holdsWorkspace bool // the start it belongs to holds the workspace's barrier (ComposeStart)
+
 	File    string       // repo-relative compose path
 	Files   []ReviewFile // secret files eligible for read-only approval
 	Blocked []ReviewFile // sources kept hidden because a directory or writable bind cannot be approved
@@ -350,7 +364,7 @@ func (r *ServiceSecretReview) Approve() error {
 		paths = append(append([]string(nil), prior.Paths...), paths...)
 		sort.Strings(paths)
 	}
-	unlock, create, err := lockFirstServiceAnchor(r.workspace)
+	unlock, create, err := lockFirstServiceAnchor(r.workspace, r.holdsWorkspace)
 	if err != nil {
 		return err
 	}
@@ -382,6 +396,8 @@ func writeServiceApproval(root, key string, approval ServiceApproval) error {
 // ServiceStartReview freezes one validated Compose file for the terminal review and subsequent
 // start. Volume permission is mandatory; declining secret files instead keeps their decoys.
 type ServiceStartReview struct {
+	holdsWorkspace bool // the start it belongs to holds the workspace's barrier (ComposeStart)
+
 	// AllowCaseExposedSecrets is the existing one-launch operator override,
 	// consulted only when qualified kernel protection is unavailable.
 	AllowCaseExposedSecrets bool
@@ -567,7 +583,7 @@ func (r *ServiceStartReview) ApproveVolumes() error {
 	if err := r.prepareVolumes(); err != nil {
 		return err
 	}
-	unlock, create, err := lockFirstServiceAnchor(r.workspace)
+	unlock, create, err := lockFirstServiceAnchor(r.workspace, r.holdsWorkspace)
 	if err != nil {
 		return err
 	}
@@ -607,7 +623,7 @@ func (r *ServiceStartReview) ApproveRenewal() error {
 			return err
 		}
 	}
-	unlock, create, err := lockFirstServiceAnchor(r.workspace)
+	unlock, create, err := lockFirstServiceAnchor(r.workspace, r.holdsWorkspace)
 	if err != nil {
 		return err
 	}

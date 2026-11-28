@@ -2,8 +2,8 @@
 name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
-sources: [internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/box/spellings.go, internal/cli/services_cmd.go]
-updated: 2026-11-19
+sources: [internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
+updated: 2026-11-27
 ---
 
 Sibling service definitions are agent-writable but execute on the host daemon. `readValidatedCompose`
@@ -36,17 +36,56 @@ independent port inspection also validate a snapshot.
 Compose invokes a frozen local Docker endpoint with a private client config that copies only
 registry authentication settings; validated `DOCKER_AUTH_CONFIG` remains available to the trusted
 Compose client, while host proxy injection rules never reach a sidecar. This freezes
-configuration bytes, not bind-source filesystem identity. `LockServiceLaunch` uses
-the repository directory's filesystem identity (so moves retain the barrier) and holds its
-exclusive side from validation through Docker opening mounts. A writable sandbox holds the shared
-side while its agent can replace paths. A service start is keyed by the workspace its Compose file
-and bind sources come from (`serviceStartRepo`: the main checkout, or a fork's own workspace), and
-every box holds the shared side of its workspace's lock and of the project lock
-(`LockProjectLaunch`, a file of its own even though the main checkout's folder keys both). So a
-start waits only for boxes in its workspace, while project-wide approval changes
-(`lockApprovalTransition`, and the main checkout's first service anchor, `lockFirstServiceAnchor`)
-still wait for every box. Every holder takes the workspace lock first. Already-running Compose sidecars are outside that lock:
-before every new start, `RunningWritableBindSourcesByLabels` inspects all live Compose containers
+configuration bytes, not bind-source filesystem identity.
+
+Bind sources are pinned by Docker itself. `composeSnapshot` turns every bind into
+`{type: volume, source: coop-workspace, volume: {subpath, nocopy}}` and declares `coop-workspace` as a
+local volume (`type: none, o: bind, device: <canonical workspace>`). Compose names it
+`<project>_coop-workspace`, one per Compose project. The subpath is the declared source's place in the
+workspace by spelling alone (relative to the compose file's folder, against the workspace as spelled or
+resolved), never by following a link: a link read at snapshot time was swappable since validation and
+would be read by nobody again. Docker resolves the subpath under the volume root on every container
+start, restarts included, and refuses a link out of it ("path concatenation escapes the base
+directory"); a plain bind re-resolved whatever path was there. A source spelled outside the workspace
+is refused, never left a plain bind: validation keeps them out of a project's file, and Coop's own
+mounts (decoys, guard control) live in its override files. A link that stays inside is followed, so a
+box could still point a checked folder at a file it sees as a decoy: only kernel filesystem protection
+denies that read. On a start that fell back to mount-based protection the barrier covers only that start: a `restart:` service reopens its subpath later with no barrier, so an in-repo link swapped onto a hidden file passes the decoy then, as it always could before. `$` in the workspace path is escaped. The project's file may not declare, name or
+mount the volume (`checkReservedVolumes`), and it is not an outside volume for review. Engine 26 is the
+first with subpaths: `checkVolumeSubpaths` refuses a start on an older daemon, with no fallback to
+binds. Teardown removes the volume with the project's containers (`removeWorkspaceVolume`; removing it
+never touches the folder), `coop down --delete-volumes` does not list it, and
+`runtime.BindMountsByLabels` reads a mount of any bind-backed local volume as `<device>/<subpath>`
+(from `HostConfig.Mounts`, read with `index`, since a container without mounts has no key and
+`{{.HostConfig.Mounts}}` fails the whole inspect). Measured on OrbStack, Engine 29.8.2: dir and file
+subpaths, read-only, nocopy, escape refused at `up`, after a swap between validation and snapshot
+(`beforeComposeSnapshot` seam) and at a forced restart (`TestRuntimeComposeSubpath*`).
+
+Locks (`service_start_locks.go`). Every start of a Compose project takes that project's start lock
+(`forkspace.LockServiceStart`), on every host, so two starts of one stack never overlap whatever each
+decided; a join takes its shared side (`lockServiceJoin`). A start decides once, when it begins
+(`beginServiceStart`, `serviceStartsNeedBarrier`: not Docker, not APFS/ext4/xfs, no BPF LSM, or a daemon
+whose cgroups fail `filesystemCgroups`), whether it also needs the workspace barrier, and carries that
+decision and its holds in its context (`serviceStartLocks`); nothing later asks the host again. With the
+barrier it takes the workspace's `LockServiceLaunch` exclusively first (filesystem identity, so moves
+keep it; the wait for running boxes and its narration as before), from validation through Docker
+opening mounts. When `prepareServiceFilesystemStart` falls back to mount-based protection in a start
+without the barrier (cgroups, a volume profile or the controller fail), it returns
+`errServiceStartNeedsBarrier` before any mount is opened, and `runServiceStart` escalates: it lets go
+of the start lock, waits for the workspace lock with the box's narration (an editor session hears of
+it and drains its own parked boxes), takes the start lock again and runs the start from the beginning,
+validation and the writer inventory included. Lock order is workspace lock, then start lock, then
+project lock; nobody waits for the workspace lock while holding a start lock, and a box takes its
+lifetime shared hold only after its services started. `coop up` (`ComposeStart`) holds the barrier, when
+it needs one, from before its review; it takes the start lock only in `Up`, and an approval it saves
+knows whether this start holds the workspace lock. Every box still holds the shared side of its
+workspace's lock and of the project lock (`LockProjectLaunch`, a file of its own) for its life,
+whichever the host: approval changes (`lockApprovalTransition`, the main checkout's first anchor under
+the project lock, and a fork's first anchor, which takes the fork's workspace lock itself unless this
+start holds it) still wait for every box they affect. Start locks are per project, so the sweep removes
+one nobody holds after a day.
+
+Already-running Compose sidecars, where the barrier holds: before every new start, `RunningWritableBindSourcesByLabels` inspects all live Compose containers
 on the same frozen daemon as the eventual `compose up`, even if the operator changes Docker context,
 and refuses any writable bind overlapping this repository. It inspects every Compose container on the
 host, any project's, since a container started from another checkout or by hand can bind this one. A
@@ -61,9 +100,10 @@ mounts. Every start requires selected services' bind sources and their dependenc
 `services.require_real_files` must be regular files. `checkServiceBindSources` runs before review
 and at the shared pinned-start boundary, including both filtered preparation and final start.
 Default starts skip inactive profiles; explicit service selection still checks their dependencies.
-Inspection and teardown still tolerate missing sources. `composeWithoutBindCreation` converts
-binds in the private snapshot to long form with `create_host_path: false`, closing disappearance
-after validation without changing approval or shadowing inputs. Explicit long-form `type: bind` sources are host
+Inspection and teardown still tolerate missing sources; a subpath mount never creates its source.
+Without the barrier,
+`refuseRunningServiceWriters` asks nothing: a writable sidecar is no worse than a box, and refusing
+there refused every second session of a project with a writable bind. Explicit long-form `type: bind` sources are host
 paths even when spelled as bare relative names; validation, nested-bind checks, and secret
 shadowing all use that classification.
 
@@ -164,6 +204,17 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+- 2026-11-27 — repository binds became subpaths of a per-project `coop-workspace` volume, and a start
+  waits only for another start of its Compose project where kernel filesystem protection can run
+  (task 2026-11-27-boxes-in-one-checkout-never-wait-for-each-other). Swept the readers of `type:
+  bind`: the writer inventory reads volume subpaths, teardown removes the volume, `coop down`'s volume
+  list skips it, shadow overrides still win by target (checked with real `compose config`), the
+  filesystem admission's control mount stays a bind. Box-lifetime locks stay for approvals.
+  A start that falls back from kernel protection escalates to the workspace barrier and starts again
+  (`TestAStartThatFallsBackFromKernelProtectionWaitsForTheBoxes`, mutation-checked). After review:
+  subpaths are lexical (no link read at snapshot time), outside sources refused, the barrier decision
+  is made once per start and carried in its context, every start takes its start lock, escalation
+  releases the start lock while it waits.
 - 2026-11-19 — a failed start keeps the failed services' names and last output (`FailedServices`) before cleanup removes protected containers.
 - 2026-11-06 — a container removed mid-inventory failed every start with "container mount inventory
   is incomplete" on a busy host (task 2026-11-06-keep-busy-host-docker-inventories-from-failing-r);

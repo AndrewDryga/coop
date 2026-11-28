@@ -165,13 +165,13 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 			}
 			return box.EditorBoxReadiness(ctx, a.cfg, a.rt, capture, spec)
 		},
-		lockBusy: func() error { return box.EditorServiceLaunchBusy(spec) },
+		lockBusy: func() error { return box.EditorServiceLaunchBusy(a.rt, spec) },
 		rebuild: func(ctx context.Context, dfRel string) error {
 			build := spec
 			build.Ctx, build.Quiet, build.Stderr = ctx, true, os.Stderr // stdout is the editor's wire
 			return box.RebuildApprovedProject(a.cfg, a.rt, build, dfRel)
 		},
-		stamp: func() string { return box.EditorBoxStamp(a.currentACPCapture(), spec) },
+		stamp: func() string { return box.EditorBoxStamp(a.rt, a.currentACPCapture(), spec) },
 		prepareBuild: func(ctx context.Context) (acpPreparedBuild, error) {
 			return box.PrepareFilteredProjectBuild(ctx, a.cfg, spec)
 		},
