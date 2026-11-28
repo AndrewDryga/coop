@@ -164,6 +164,8 @@ func TestCodexModelsMenu(t *testing.T) {
 func TestCodexPeerRowShell(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+	// Each case must override an inherited loop run ID.
+	t.Setenv("COOP_RUN_ID", "outer-run")
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq not on PATH")
 	}
@@ -196,10 +198,7 @@ func TestCodexPeerRowShell(t *testing.T) {
 		}
 		cmd := exec.Command("sh", "-c", script+strings.Repeat(row, calls-1), "sh", stream)
 		cmd.Dir = nested
-		cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
-		if runID != "" {
-			cmd.Env = append(cmd.Env, "COOP_RUN_ID="+runID)
-		}
+		cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir(), "COOP_RUN_ID="+runID)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("shell failed: %v\n%s", err, out)

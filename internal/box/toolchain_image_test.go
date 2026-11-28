@@ -64,7 +64,7 @@ esac
 if [ "$1" = build ]; then
 	echo "build $*" >> "` + log + `"
 	for last; do :; done
-	ls -A "$last" >> "` + log + `"
+	LC_ALL=C ls -A "$last" >> "` + log + `"
 	touch "` + dir + `/built"
 fi
 exit 0
