@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- When an editor session stops waiting for its project's box, for example after `coop approve`, a
+  thread with a message waiting now says the box is starting, instead of showing the old reason
+  until the box answers.
 - `coop tasks` marks a done task whose loop was killed before Coop accepted it, with the command
   that finishes it, and that loop's box no longer stays listed in `coop tasks watch --json`.
 - `coop tasks claim`, a box's `tasks_claim` and `coop tasks unblock` say when a task was reopened,

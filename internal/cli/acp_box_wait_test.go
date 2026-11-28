@@ -281,14 +281,14 @@ func TestBoxWaitLeavesChangedFilesToAPerson(t *testing.T) {
 	// A person's build finishes.
 	h.set(func() { h.answer, h.sign = nil, "two" })
 	h.w.poll()
-	if h.w.blockedNow() || h.moves != 1 || h.opened != 0 || h.lastSaid() != "" {
+	if h.w.blockedNow() || h.moves != 1 || h.opened != 0 || h.lastSaid() != acpBoxStartingText {
 		t.Fatalf("blocked=%v moves=%d opened=%d said=%q", h.w.blockedNow(), h.moves, h.opened, h.lastSaid())
 	}
 	h.set(func() { h.holding, h.serving = false, true })
 	h.w.poll()
 	h.w.poll()
-	if h.opened != 1 {
-		t.Fatalf("opened=%d once the replacement answered, want the fan-out once", h.opened)
+	if h.opened != 1 || h.lastSaid() != "" {
+		t.Fatalf("opened=%d said=%q once the replacement answered, want the fan-out once and the wait over", h.opened, h.lastSaid())
 	}
 	if len(h.logged) != 1 {
 		t.Fatalf("the agent log got %v, want the reason once", h.logged)
@@ -527,7 +527,7 @@ func TestBoxWaitRebuildsApprovedFilesOnce(t *testing.T) {
 	})
 	h.set(func() { h.answer = nil })
 	h.w.poll()
-	if h.w.blockedNow() || h.moves != 1 || h.lastSaid() != "" {
+	if h.w.blockedNow() || h.moves != 1 || h.lastSaid() != acpBoxStartingText {
 		t.Fatalf("blocked=%v moves=%d said=%q after the rebuild", h.w.blockedNow(), h.moves, h.lastSaid())
 	}
 }
@@ -750,7 +750,7 @@ func TestBoxWaitLeavesPendingRulesToAPerson(t *testing.T) {
 	})
 	h.set(func() { h.answer = nil; h.sign = "approved" })
 	h.w.poll()
-	if h.w.blockedNow() || h.lastSaid() != "" {
+	if h.w.blockedNow() || h.lastSaid() != acpBoxStartingText {
 		t.Fatalf("blocked=%v said=%q after the approval", h.w.blockedNow(), h.lastSaid())
 	}
 	h.read(func() {
@@ -758,6 +758,86 @@ func TestBoxWaitLeavesPendingRulesToAPerson(t *testing.T) {
 			t.Fatalf("moves=%d opened=%d, want the session moved by itself, and no warm box ahead of it", h.moves, h.opened)
 		}
 	})
+}
+
+// After `coop approve`, a box can take minutes to start the project's services. A thread holding a
+// message hears at once that the box is starting, or the last thing it reads is the approval the person
+// already gave. It hears that once, however often a spawn looks again, and the word ends with the answer.
+func TestBoxWaitSaysTheBoxIsStartingUntilItAnswers(t *testing.T) {
+	h := newBoxWaitHarness(t)
+	h.w.started(&acpproxy.Child{HoldPrompts: true})
+	h.set(func() { h.answer, h.holding = &networkstate.PendingApproval{Reason: "rules changed"}, true })
+	if err := h.w.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.set(func() { h.answer, h.sign = nil, "approved" })
+	h.w.poll()
+	if said := h.lastSaid(); said != acpBoxStartingText {
+		t.Fatalf("the threads heard %q once the approval landed, want that the box is starting", said)
+	}
+	threadtext.Check(t, acpBoxStartingText)
+
+	h.set(func() { h.holding = false })
+	if err := h.w.refresh(t.Context()); err != nil { // the spawn of the box moved onto looks again
+		t.Fatal(err)
+	}
+	h.w.started(&acpproxy.Child{})
+	h.w.poll() // it is still starting its services
+	h.read(func() {
+		if n := slices.Index(h.said, acpBoxStartingText); n < 0 || n != len(h.said)-1 {
+			t.Fatalf("said=%q while the box started, want the starting word once, last", h.said)
+		}
+	})
+
+	h.set(func() { h.serving = true })
+	h.w.poll()
+	h.read(func() {
+		if h.said[len(h.said)-1] != "" || h.opened != 1 || !slices.Contains(h.notices, acpBoxReadyNotice) {
+			t.Fatalf("said=%q opened=%d notices=%q once the box answered", h.said, h.opened, h.notices)
+		}
+	})
+}
+
+// A box that cannot start says so over the word that it is starting, and nothing clears that but a box
+// that keeps running: not a retry that answers before it counts as started.
+func TestBoxWaitSaysAFailedStartOverTheStartingWord(t *testing.T) {
+	h := newBoxWaitHarness(t)
+	h.set(func() { h.answer, h.holding = errNeedsAPerson, true })
+	_ = h.w.refresh(t.Context())
+	h.set(func() { h.answer, h.sign, h.holding = nil, "built", false })
+	h.w.poll()
+	if said := h.lastSaid(); said != acpBoxStartingText {
+		t.Fatalf("the threads heard %q once the build landed, want that the box is starting", said)
+	}
+	failed := acpBoxFailedText(acpproxy.ChildNotReady)
+	h.w.childFailed(acpproxy.ChildNotReady)
+	if said := h.lastSaid(); said != failed {
+		t.Fatalf("the threads heard %q, want %q", said, failed)
+	}
+
+	h.w.retryFailedStart()
+	h.w.awaitAnswer() // a cold box in a project with services
+	if err := h.w.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.set(func() { h.serving = true })
+	h.w.poll()
+	if said := h.lastSaid(); said != failed {
+		t.Fatalf("the threads heard %q once the retry answered, want %q until it keeps running", said, failed)
+	}
+}
+
+// A box respawned with nothing to wait for says nothing: the thread it answers would open on the word
+// with the box already running.
+func TestBoxWaitSaysNothingForAPlainRespawn(t *testing.T) {
+	h := newBoxWaitHarness(t)
+	h.w.awaitAnswer() // the first cold box in a project with services, which then exits unanswered
+	if err := h.w.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.said) != 0 {
+		t.Fatalf("a respawn with nothing to wait for said %q", h.said)
+	}
 }
 
 // Services with no rules wait for that person too. The thread hears the remedy in parts it can show
@@ -779,7 +859,7 @@ func TestBoxWaitLeavesServiceRulesToAPerson(t *testing.T) {
 	})
 	h.set(func() { h.answer = nil; h.sign = "settled" })
 	h.w.poll()
-	if h.w.blockedNow() || h.lastSaid() != "" {
+	if h.w.blockedNow() || h.lastSaid() != acpBoxStartingText {
 		t.Fatalf("blocked=%v said=%q once it was settled", h.w.blockedNow(), h.lastSaid())
 	}
 	h.read(func() {
@@ -1381,7 +1461,7 @@ func TestBoxWaitSaysWhatIsWrongWithTheProjectFile(t *testing.T) {
 	unblocked := 0
 	h.w.unblocked = func() { unblocked++ }
 	h.w.poll()
-	if h.w.blockedNow() || h.lastSaid() != "" {
+	if h.w.blockedNow() || h.lastSaid() != acpBoxStartingText {
 		t.Fatalf("blocked=%v said=%q after the fix", h.w.blockedNow(), h.lastSaid())
 	}
 	h.read(func() {
@@ -1611,7 +1691,7 @@ func TestBoxWaitTellsEveryThreadAboutAnotherBox(t *testing.T) {
 	h.set(func() { h.answer, h.sign = nil, "lock free" })
 	h.w.poll()
 	h.read(func() {
-		if h.w.blockedNow() || h.moves != 1 || h.opened != 0 || h.said[len(h.said)-1] != "" {
+		if h.w.blockedNow() || h.moves != 1 || h.opened != 0 || h.said[len(h.said)-1] != acpBoxStartingText {
 			t.Fatalf("blocked=%v moves=%d opened=%d said=%q", h.w.blockedNow(), h.moves, h.opened, h.said)
 		}
 	})

@@ -240,11 +240,12 @@ never works without your project's tools.
   box reports waiting for another box. At that limit, the thread says the box took too long and
   co:op keeps trying.
 
-When the box can start, the session moves onto it and sends what was waiting. You can cancel a
-waiting message as usual. You don't need to reconnect, with one exception: a session started with
-filtered networking can't move to a project that ends up with unrestricted access or no network at
-all, so the thread asks you to reconnect. A message you sent is not delivered, so send it again
-after you reconnect.
+When the box can start, the session moves onto it, and a thread with a message waiting says the box
+is starting. Starting the project's services can take a minute or two. Once the box answers, co:op
+sends what was waiting. You can cancel a waiting message as usual. You don't need to reconnect, with one exception: a session
+started with filtered networking can't move to a project that ends up with unrestricted access or
+no network at all, so the thread asks you to reconnect. A message you sent is not delivered, so
+send it again after you reconnect.
 
 If even the waiting box can't start, as happens when Docker has stopped, the session ends and the
 thread says why. A session you start with `--egress offline` doesn't wait on a broken

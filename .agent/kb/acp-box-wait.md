@@ -3,7 +3,7 @@ name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
 sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/services.go, internal/cli/services_cmd.go]
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 A filtered `coop acp` no longer exits when its project box cannot start. Admission runs with
@@ -72,6 +72,16 @@ cancel, duplicate and size limits are the existing ones. They pass through `From
 release. A resend stays reserved: `ResumePrompt` is not fed to a holding child, and a reserved id does
 not stop the move (`movableOffHoldingLocked`). A replacement that dies during replay leaves held and
 reserved prompts for the next child; `failAllPending` answers them if the proxy gives up.
+
+Trap: the move can take minutes. The holding box has to stop, and the new one may start the project's
+services: 2026-11-28 in emisar, `coop approve` landed at 13:14:47 and the held prompt went out at 13:16:44,
+1m32s of it `compose up --wait` on keycloak. `started` queues `acpBoxReadyNotice` through `Notify`, which
+rides the next session update, so it shows only once the box answers. So the `settle` that clears a wait
+says `acpBoxStartingText`, later settles keep it while `moving`, and `confirmMove` clears it on the first
+poll after the box answers (up to 2 s late, as `confirmStart` is for a failed start's text). A plain
+respawn (`awaitAnswer` alone) does not start it, and `confirmMove` takes `checking` so a spawn's publish
+cannot land after its clear. A failed start replaces it with its own text. Without it, a held thread kept
+showing the approval request and read as if `coop approve` was ignored.
 
 `acpBoxWait` polls every 2 s. Asking the real question reads the build context, about 1.1 s on a 5,600
 entry project, so it asks only when `EditorBoxStamp` changes (the review record, which every finished
@@ -254,6 +264,8 @@ to keep this rather than start the adapter with hooks off. It reaches a project 
 a file that no longer loads too, since nothing can read that request.
 
 ## Changelog
+- 2026-11-28 — a thread with a held message hears `acpBoxStartingText` from the moment the wait
+  clears until the box answers; before, the last wait reason stayed up for the whole move.
 - 2026-11-27 — a start waits only for another start of its Compose project where kernel filesystem
   protection runs; removed `ServicesUpBehindBoxes` and the editor-session restart offer, which only
   existed for the box-lifetime wait.

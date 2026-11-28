@@ -80,6 +80,7 @@ func TestThreadMessagesAreStructured(t *testing.T) {
 		"box silent":         acpBoxFailedText(acpproxy.ChildSilent),
 		"box not ready":      acpBoxFailedText(acpproxy.ChildNotReady),
 		"box ready":          acpBoxReadyNotice,
+		"box starting":       acpBoxStartingText,
 		"rules moved":        acpRefreshMoved,
 		"wait: approval":     acpBoxWaitText(pending, nil, false),
 		"wait: reconnect":    acpBoxWaitText(errACPNetworkModeChanged, nil, false),

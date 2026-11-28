@@ -345,12 +345,21 @@ func (w *acpBoxWait) confirmMove() {
 	if !due || !w.serving() {
 		return
 	}
+	w.checking.Lock() // settle publishes under it, so a spawn's word cannot land after this one
 	w.mu.Lock()
 	moved := w.moving && w.blocked == nil
+	started := moved && w.said == acpBoxStartingText // not a failed start's word: confirmStart ends that
 	if moved {
 		w.moving = false
 	}
+	if started {
+		w.said = ""
+	}
 	w.mu.Unlock()
+	if started {
+		w.publish("")
+	}
+	w.checking.Unlock()
 	if moved {
 		w.opened()
 	}
@@ -437,6 +446,12 @@ func (w *acpBoxWait) settle(blocked error, required *box.ProjectBuildRequired, s
 	switch {
 	case text == "" && w.startFailed:
 		text = acpBoxFailedText(w.failedHow)
+	case text == "" && w.moving && (cleared || w.said == acpBoxStartingText):
+		// A box starting its project's services can take minutes, and with nothing new said, a thread
+		// still reads the last reason it waited, as if `coop approve` or the build had not landed. Only
+		// the end of a wait starts it. A plain respawn has nobody waiting to tell, and a thread it answers
+		// would open on the word with the box already running.
+		text = acpBoxStartingText
 	case buildable && w.building && w.reviewing:
 		text = acpReviewedBuildText
 	case buildable && w.building:
@@ -549,6 +564,9 @@ func acpBoxWaitText(blocked error, required *box.ProjectBuildRequired, failed bo
 
 // acpRebuildingText is what threads hear while Coop rebuilds from build files a person approved before.
 const acpRebuildingText = "**Rebuilding this project's box.**\n\nYour approved build files did not change, so this needs nothing from you. Your messages go out once it is ready."
+
+// acpBoxStartingText is what threads hear from the moment nothing stops the box until it answers.
+const acpBoxStartingText = "**Starting this project's box.**\n\nYour messages go out once it is ready."
 
 // acpServicesWaitText shows a services refusal so that it reads whole at any panel width. An editor does
 // not wrap a code block, so a sentence in one runs off the panel's edge. Coop knows the rules and the
