@@ -16,6 +16,8 @@
 - Boxes in one project no longer wait for each other to close before they start services, and
   neither does `coop up`: a start waits only for another start of the same services. Services now
   need Docker Engine 26 or later.
+- Creating a remote session while another one reserves its workspace no longer fails with that
+  reservation reported as a hard link.
 
 ## 15.5.0
 

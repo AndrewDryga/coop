@@ -28,6 +28,10 @@ const WorkspaceReservationVersion = workspaceReservationVersion
 // directory read and the read of the entry itself.
 var afterReservationDirectoryRead = func() {}
 
+// beforeReservationPublished lets a test read the registry while a reservation is written but not
+// yet published.
+var beforeReservationPublished = func() {}
+
 type WorkspaceReservationKind string
 
 const WorkspaceReservationRemoteSession WorkspaceReservationKind = "remote-session"
@@ -169,7 +173,17 @@ func publishWorkspaceReservation(root *os.Root, record WorkspaceReservation) err
 	if writeErr != nil {
 		return writeErr
 	}
-	if err := PublishNoReplace(root, tmp, name); err != nil {
+	beforeReservationPublished()
+	// Renamed, not hard-linked: a link gives the record a second name until the temporary one is
+	// removed, and a scan that meets it then refuses the record. What keeps the rename from
+	// replacing another owner's reservation is the caller's fork lock: nobody else publishes this
+	// name meanwhile. The check is for a caller that broke that rule.
+	if _, err := root.Lstat(name); err == nil {
+		return errors.New("fork workspace generation was reserved while this reservation was written")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := root.Rename(tmp, name); err != nil {
 		return err
 	}
 	tmp = ""
