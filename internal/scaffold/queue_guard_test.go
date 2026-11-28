@@ -11,6 +11,20 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// gnuDate is a GNU date on this machine, one whose -d reads a time, or "" when there is none.
+func gnuDate() string {
+	for _, name := range []string{"date", "gdate"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if out, err := exec.Command(path, "-d", "@0", "+%s").Output(); err == nil && strings.TrimSpace(string(out)) == "0" {
+			return path
+		}
+	}
+	return ""
+}
+
 func TestSweepQueueGuard(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
@@ -198,6 +212,67 @@ func TestSweepQueueGuard(t *testing.T) {
 		}
 		if err := os.RemoveAll(notDue); err != nil {
 			t.Fatal(err)
+		}
+	})
+
+	// A box has no coop, and its tasks_claim refuses a todo task before its not_before time, so the
+	// guard reads that one wait itself: an RFC 3339 time GNU date reads as still ahead, in the
+	// task.md front matter. Every other task counts: a time that has passed, one date cannot read,
+	// one Coop would not read as a time, a line outside the front matter, a wait for another task,
+	// and a task already in progress. The stub stands in for GNU date on a Mac, whose date has no
+	// -d; a real GNU date (Linux, or Homebrew's gdate) runs the same queue when there is one.
+	t.Run("no coop reads not_before itself", func(t *testing.T) {
+		todo := filepath.Join(".agent", "tasks", "00_todo")
+		for id, body := range map[string]string{
+			"ahead":        "---\nid: ahead\nnot_before: 2999-06-15T12:00:00Z\n---\n# Ahead\n",
+			"ahead-quoted": "---\nnot_before: \"2999-06-15T07:00:00-05:00\"  \n---\n# Ahead, quoted\n",
+			"passed":       "---\nnot_before: 2000-01-01T00:00:00Z\n---\n# Passed\n",
+			"no-such-day":  "---\nnot_before: 2026-02-30T10:00:00Z\n---\n# No such day\n",
+			"words":        "---\nnot_before: next tuesday\n---\n# Words\n",
+			"in-the-body":  "# In the body\n\nnot_before: 2999-06-15T12:00:00Z\n",
+			"unclosed":     "---\nnot_before: 2999-06-15T12:00:00Z\n# Unclosed\n",
+			"after":        "---\nwaits_on: ahead\n---\n# After\n",
+		} {
+			write(filepath.Join(todo, id, "task.md"), body)
+		}
+		write(filepath.Join("service", ".agent", "tasks", "10_in_progress", "started", "task.md"), "---\nnot_before: 2999-06-15T12:00:00Z\n---\n# Started\n")
+		defer func() {
+			for _, dir := range []string{filepath.Join(proj, todo), filepath.Join(serviceQueue, "10_in_progress", "started")} {
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}()
+		stub := filepath.Join(proj, "date-stub")
+		write(filepath.Join("date-stub", "date"), "#!/bin/bash\ncase \"$*\" in\n"+
+			"+%s) echo 1796134080 ;;\n"+ // 2026-12-01T14:08:00Z
+			"'-d 2999-06-15T12:00:00Z +%s' | '-d 2999-06-15T07:00:00-05:00 +%s' | '-d next tuesday +%s') echo 32486443200 ;;\n"+
+			"'-d 2000-01-01T00:00:00Z +%s') echo 946684800 ;;\n"+
+			"*) echo \"date: invalid date '$2'\" >&2; exit 1 ;;\nesac\n")
+		dates := map[string]string{"stub": stub}
+		if gnu := gnuDate(); gnu != "" {
+			real := filepath.Join(proj, "gnu-date")
+			if err := os.MkdirAll(real, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(gnu, filepath.Join(real, "date")); err != nil {
+				t.Fatal(err)
+			}
+			dates["GNU date"] = real
+		} else {
+			t.Log("no GNU date here: only the stub reads the times")
+		}
+		for name, dir := range dates {
+			// Counted: passed, no-such-day, words, in-the-body, unclosed, after, started, and the
+			// unconfigured queue's task, which only coop's queue list leaves out.
+			code, stderr := run(t, dir+string(os.PathListSeparator)+toolBin, "")
+			if code != 2 || !strings.HasPrefix(stderr, "8 actionable task(s)") || !strings.Contains(stderr, "(2 in todo that cannot start yet were left alone.)") {
+				t.Errorf("%s: exit=%d stderr=%q, want 8 counted and the two times still ahead left alone", name, code, stderr)
+			}
+		}
+		// With no date on PATH, nothing is left alone.
+		if code, stderr := run(t, toolBin, ""); code != 2 || !strings.HasPrefix(stderr, "10 actionable task(s)") || strings.Contains(stderr, "left alone") {
+			t.Errorf("no date: exit=%d stderr=%q, want every task counted", code, stderr)
 		}
 	})
 

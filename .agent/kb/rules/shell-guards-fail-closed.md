@@ -52,6 +52,16 @@ Related: [[fix-the-bug-not-the-feature]] (a guard that keeps firing is fixed at 
 loosening it) and [[static-bounded-supervision]].
 
 ## Changelog
+- 2026-11-28 — a box has no coop, so the guard still counted every todo task there, while the box's
+  `tasks_claim` refuses one before its `not_before` time: the sweep could neither finish it nor
+  stop. Where coop cannot print the waiting list, the guard now reads the task.md front matter
+  itself, which replaces "never reads task.md itself" below, and fails closed at every step: it
+  skips a task only for a closed front matter whose `not_before:` is RFC 3339 in shape (so "next
+  tuesday", which GNU `date -d` reads but Coop does not, counts) and that `date -d` reads as later
+  than `date +%s`. A missing `date`, a failed parse or a non-number counts the task, and `waits_on`
+  always counts. Both copies stay byte-identical. TestSweepQueueGuard's "no coop reads not_before
+  itself" subtest runs the guard with coop off PATH, against a stub `date` and, where one exists,
+  a real GNU date.
 - 2026-11-28 — the guard counted every todo task, so one that cannot start yet (it waits for another
   task, or for its `not_before` time) held a sweep that could neither finish nor block it. It now
   reads `coop tasks queues --waiting`, which applies the loop's own wait rule in Go, and never reads

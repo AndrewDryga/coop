@@ -2,6 +2,7 @@ package loop
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ import (
 func TestFinalVerdict(t *testing.T) {
 	reopened := []taskLine{{id: "fix-login", title: "Fix login retries", state: "in progress", reopened: true}}
 	got := captureStderr(t, func() {
-		printFinalVerdict(tasks.TaskCounts{Done: 2, Doing: 3}, reopened, nil, "coop loop claude", true)
+		printFinalVerdict(tasks.TaskCounts{Done: 2, Doing: 3}, reopened, nil, notYetDue{}, "coop loop claude", true)
 	})
 	for _, want := range []string{"⚠ Final review left 3 tasks to finish", "Fix login retries is back in progress.", "Continue: coop loop claude"} {
 		if !strings.Contains(got, want) {
@@ -32,7 +33,7 @@ func TestFinalVerdict(t *testing.T) {
 	// Reopened into todo: the sentence uses the state the task is ACTUALLY in.
 	todo := []taskLine{{id: "fix-login", title: "Fix login retries", state: "todo", reopened: true}}
 	got = captureStderr(t, func() {
-		printFinalVerdict(tasks.TaskCounts{Done: 4, Todo: 1}, todo, nil, "coop loop claude", true)
+		printFinalVerdict(tasks.TaskCounts{Done: 4, Todo: 1}, todo, nil, notYetDue{}, "coop loop claude", true)
 	})
 	if !strings.Contains(got, "Final review left 1 task to finish") || !strings.Contains(got, "is back in todo.") {
 		t.Errorf("todo reopen report = %q", got)
@@ -45,14 +46,14 @@ func TestFinalVerdict(t *testing.T) {
 		{id: "add-export", title: "Add export", state: "todo"},
 	}
 	got = captureStderr(t, func() {
-		printFinalVerdict(tasks.TaskCounts{Done: 4, Todo: 3}, mixed, nil, "coop loop claude", true)
+		printFinalVerdict(tasks.TaskCounts{Done: 4, Todo: 3}, mixed, nil, notYetDue{}, "coop loop claude", true)
 	})
 	if !strings.Contains(got, "Fix login retries is back in todo.") || !strings.Contains(got, "2 other tasks are still in the queue.") ||
 		strings.Contains(got, "Add search") {
 		t.Errorf("mixed report = %q", got)
 	}
 	got = captureStderr(t, func() {
-		printFinalVerdict(tasks.TaskCounts{Done: 4, Todo: 1}, mixed[2:], nil, "coop loop claude", true)
+		printFinalVerdict(tasks.TaskCounts{Done: 4, Todo: 1}, mixed[2:], nil, notYetDue{}, "coop loop claude", true)
 	})
 	if !strings.Contains(got, "1 task is still in the queue.") || strings.Contains(got, "is back") {
 		t.Errorf("untouched-queue report = %q", got)
@@ -61,7 +62,7 @@ func TestFinalVerdict(t *testing.T) {
 	// Nothing reopened, work parked on a decision: not a pass, and it names the task.
 	blocked := []taskLine{{id: "2026-09-11-choose-session-duration", title: "Choose how long sessions last"}}
 	got = captureStderr(t, func() {
-		printFinalVerdict(tasks.TaskCounts{Done: 2, Blocked: 1}, nil, blocked, "coop loop claude", true)
+		printFinalVerdict(tasks.TaskCounts{Done: 2, Blocked: 1}, nil, blocked, notYetDue{}, "coop loop claude", true)
 	})
 	for _, want := range []string{"Stopped for your decision · 2/3 tasks done", "Choose how long sessions last", "2026-09-11-choose-session-duration", "Answer it: coop tasks decisions -i"} {
 		if !strings.Contains(got, want) {
@@ -71,7 +72,7 @@ func TestFinalVerdict(t *testing.T) {
 
 	// A clean run is the ONLY case that may claim the review passed.
 	got = captureStderr(t, func() {
-		printFinalVerdict(tasks.TaskCounts{Done: 5}, nil, nil, "coop loop claude", true)
+		printFinalVerdict(tasks.TaskCounts{Done: 5}, nil, nil, notYetDue{}, "coop loop claude", true)
 	})
 	if !strings.Contains(got, "✓ All tasks passed final review · 5/5 done") {
 		t.Errorf("clean report = %q", got)
@@ -79,13 +80,13 @@ func TestFinalVerdict(t *testing.T) {
 
 	// No review ran (a custom work.command, or only no-change completions): never claim one passed.
 	got = captureStderr(t, func() {
-		printFinalVerdict(tasks.TaskCounts{Done: 5}, nil, nil, "coop loop claude", false)
+		printFinalVerdict(tasks.TaskCounts{Done: 5}, nil, nil, notYetDue{}, "coop loop claude", false)
 	})
 	if !strings.Contains(got, "✓ All tasks done · 5/5 · no final review ran") || strings.Contains(got, "final review ·") {
 		t.Errorf("unreviewed clean report = %q", got)
 	}
 	got = captureStderr(t, func() {
-		printFinalVerdict(tasks.TaskCounts{Done: 4, Todo: 1}, todo, nil, "coop loop claude", false)
+		printFinalVerdict(tasks.TaskCounts{Done: 4, Todo: 1}, todo, nil, notYetDue{}, "coop loop claude", false)
 	})
 	if !strings.Contains(got, "⚠ 1 task left to finish") || strings.Contains(got, "Final review") {
 		t.Errorf("unreviewed unfinished report = %q", got)
@@ -105,28 +106,113 @@ func TestLoopExitCode(t *testing.T) {
 		{tasks.TaskCounts{Todo: 2, Blocked: 1}, 1}, // actionable work takes precedence over blocked
 	}
 	for _, c := range cases {
-		if got := loopExitCode(c.cf); got != c.want {
+		if got := loopExitCode(c.cf, notYetDue{}); got != c.want {
 			t.Errorf("loopExitCode(%+v) = %d, want %d", c.cf, got, c.want)
 		}
 	}
 }
 
+// A todo task that only its not_before time holds back is not work left over: with nothing else
+// unfinished the run passed, and its closing lines say when the task can start, with no Continue
+// command. Beside unfinished work, or work parked for a decision, the verdict and exit status are
+// those of that work, and the task is named too.
+func TestATaskThatCannotStartYetIsNotWorkLeft(t *testing.T) {
+	start := time.Date(2999, 6, 15, 12, 0, 0, 0, time.UTC)
+	early := notYetDue{dirs: []string{"/queue/00_todo/later"}, next: start}
+	words := ui.DayAndTime(time.Now(), start)
+	for _, tc := range []struct {
+		name     string
+		cf       tasks.TaskCounts
+		left     []taskLine
+		blocked  []taskLine
+		early    notYetDue
+		want     string
+		code     int
+		verified bool
+	}{
+		{"only a task that cannot start yet", tasks.TaskCounts{Done: 1, Todo: 1}, nil, nil, early,
+			"\n✓ All tasks passed final review · 1/2 done\n  1 task cannot start yet. It can start " + words + ".\n", 0, true},
+		{"two of them", tasks.TaskCounts{Done: 1, Todo: 2}, nil, nil, notYetDue{dirs: []string{"a", "b"}, next: start},
+			"\n✓ All tasks passed final review · 1/3 done\n  2 tasks cannot start yet. The next one can start " + words + ".\n", 0, true},
+		{"beside unfinished work", tasks.TaskCounts{Done: 1, Todo: 2}, []taskLine{{id: "after", title: "After", state: "todo"}}, nil, early,
+			"\n⚠ Final review left 1 task to finish\n\n      1 task is still in the queue.\n      1 task cannot start yet. It can start " + words + ".\n\n  Continue: coop loop claude\n", 1, true},
+		{"beside a decision", tasks.TaskCounts{Done: 1, Todo: 1, Blocked: 1}, nil, []taskLine{{id: "choose", title: "Choose"}}, early,
+			"\nStopped for your decision · 1/3 tasks done\n  1 task cannot start yet. It can start " + words + ".\n\n  Choose\n    choose\n\n  Answer it: coop tasks decisions -i\n", 3, true},
+		// A wait for a task that is not done is not one of them: today's report, word for word.
+		{"a wait for an unfinished task", tasks.TaskCounts{Done: 1, Todo: 1}, []taskLine{{id: "after", title: "After", state: "todo"}}, nil, notYetDue{},
+			"\n⚠ Final review left 1 task to finish\n\n      1 task is still in the queue.\n\n  Continue: coop loop claude\n", 1, true},
+		{"failed final checks", tasks.TaskCounts{Done: 1, Todo: 1}, nil, nil, early,
+			"\n✗ Final verification failed · 1/2 done · completed work is unverified\n  1 task cannot start yet. It can start " + words + ".\n", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := captureStderr(t, func() {
+				if !tc.verified {
+					printFailedVerificationVerdict(tc.cf, tc.early)
+					return
+				}
+				printFinalVerdict(tc.cf, tc.left, tc.blocked, tc.early, "coop loop claude", true)
+			})
+			if got != tc.want {
+				t.Errorf("closing report:\n%q\nwant\n%q", got, tc.want)
+			}
+			if code := loopExitCodeAfterVerification(tc.cf, tc.early, !tc.verified); code != tc.code {
+				t.Errorf("exit = %d, want %d", code, tc.code)
+			}
+		})
+	}
+}
+
+// What the run's close reads from the queue: a task only its time holds back is counted apart from
+// the work left, and a task that also waits for an unfinished task is work left, whatever its time.
+func TestTheCloseCountsOnlyTasksTheirTimeHoldsBack(t *testing.T) {
+	root := t.TempDir()
+	writeTaskFile(t, filepath.Join(root, stateTodo, "alpha", "task.md"), "---\nnot_before: 2999-06-15T12:00:00Z\n---\n# Alpha\n")
+	writeTaskFile(t, filepath.Join(root, stateTodo, "beta", "task.md"), "---\nnot_before: 2999-01-01T00:00:00Z\n---\n# Beta\n")
+	writeTaskFile(t, filepath.Join(root, stateTodo, "gamma", "task.md"), "---\nwaits_on: delta\nnot_before: 2998-01-01T00:00:00Z\n---\n# Gamma\n")
+	writeTaskFile(t, filepath.Join(root, stateInProgress, "delta", "task.md"), "---\nnot_before: 2997-01-01T00:00:00Z\n---\n# Delta\n")
+	writeTaskFile(t, filepath.Join(root, stateTodo, "epsilon", "task.md"), "---\nnot_before: 2000-01-01T00:00:00Z\n---\n# Epsilon\n")
+	hosts := []string{root}
+	early, err := readNotYetDue(hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(root, stateTodo, "alpha"), filepath.Join(root, stateTodo, "beta")}; !slices.Equal(early.dirs, want) ||
+		!early.next.Equal(time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("not yet due = %+v, want %q and the earlier time", early, want)
+	}
+	cf, _, err := tasks.QueueProgress(hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actionable, _, err := queueTaskLines(hosts, nil, early)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, line := range actionable {
+		ids = append(ids, line.id)
+	}
+	if want := []string{"epsilon", "gamma", "delta"}; !slices.Equal(ids, want) || early.unfinished(cf) != len(want) {
+		t.Errorf("work left = %q (%d unfinished), want %q", ids, early.unfinished(cf), want)
+	}
+}
+
 func TestFailedFinalVerificationCannotReportSuccess(t *testing.T) {
 	cf := tasks.TaskCounts{Done: 5}
-	got := captureStderr(t, func() { printFailedVerificationVerdict(cf) })
+	got := captureStderr(t, func() { printFailedVerificationVerdict(cf, notYetDue{}) })
 	if !strings.Contains(got, "✗ Final verification failed · 5/5 done · completed work is unverified") {
 		t.Fatalf("failed verification verdict = %q", got)
 	}
 	if strings.Contains(got, "passed final review") {
 		t.Fatalf("failed verification reported success: %q", got)
 	}
-	if code := loopExitCodeAfterVerification(cf, true); code != 1 {
+	if code := loopExitCodeAfterVerification(cf, notYetDue{}, true); code != 1 {
 		t.Fatalf("failed verification exit = %d, want 1", code)
 	}
-	if code := loopExitCodeAfterVerification(cf, false); code != 0 {
+	if code := loopExitCodeAfterVerification(cf, notYetDue{}, false); code != 0 {
 		t.Fatalf("successful verification exit = %d, want 0", code)
 	}
-	if code := loopExitCodeAfterVerification(tasks.TaskCounts{Done: 4, Blocked: 1}, true); code != 3 {
+	if code := loopExitCodeAfterVerification(tasks.TaskCounts{Done: 4, Blocked: 1}, notYetDue{}, true); code != 3 {
 		t.Fatalf("blocked queue exit = %d, want existing decision exit 3", code)
 	}
 }
@@ -177,11 +263,11 @@ func TestLoopIntentionalAndInterruptedStopsAreDistinct(t *testing.T) {
 // An empty queue is reported as what it is. With work parked on a decision it says how much, and
 // where to answer it — never a checkmark.
 func TestNoActionableTasksReport(t *testing.T) {
-	got := captureStderr(t, func() { printNoActionableTasks(tasks.TaskCounts{Done: 4}) })
+	got := captureStderr(t, func() { printNoActionableTasks(tasks.TaskCounts{Done: 4}, notYetDue{}) })
 	if strings.TrimSpace(got) != "No tasks ready to work on." {
 		t.Errorf("empty report = %q", got)
 	}
-	got = captureStderr(t, func() { printNoActionableTasks(tasks.TaskCounts{Done: 4, Blocked: 2}) })
+	got = captureStderr(t, func() { printNoActionableTasks(tasks.TaskCounts{Done: 4, Blocked: 2}, notYetDue{}) })
 	if !strings.Contains(got, "No tasks ready to work on. 2 tasks need your decision.") ||
 		!strings.Contains(got, "Answer them: coop tasks decisions -i") {
 		t.Errorf("blocked empty report = %q", got)
@@ -426,7 +512,7 @@ func TestReviewBannersAreCompactBoundedAndGrammatical(t *testing.T) {
 func TestLoopResultTextNeutralizesTaskControls(t *testing.T) {
 	bad := "Fix \x1b[31mlogin\x1b[0m\nINJECT"
 	got := captureStderr(t, func() {
-		printFinalVerdict(tasks.TaskCounts{Todo: 1}, []taskLine{{title: bad, state: "todo", reopened: true}}, nil, "coop loop", true)
+		printFinalVerdict(tasks.TaskCounts{Todo: 1}, []taskLine{{title: bad, state: "todo", reopened: true}}, nil, notYetDue{}, "coop loop", true)
 		printTaskLimitReached(loopTaskLimit{max: 1, settled: 1, lastTitle: bad, lastState: tasks.StateDone}, "coop loop")
 		h := newLoopHealth()
 		h.noteReopen([]string{"task"})
@@ -493,7 +579,7 @@ func TestProgressLineWidthUsesAvailableTerminalWidth(t *testing.T) {
 }
 
 func TestNoActionableTasksAgreesWithOneTask(t *testing.T) {
-	got := captureStderr(t, func() { printNoActionableTasks(tasks.TaskCounts{Blocked: 1}) })
+	got := captureStderr(t, func() { printNoActionableTasks(tasks.TaskCounts{Blocked: 1}, notYetDue{}) })
 	if !strings.Contains(got, "1 task needs your decision.") {
 		t.Errorf("banner = %q", got)
 	}

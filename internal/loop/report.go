@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -356,10 +357,48 @@ func (o *taskOrdinals) of(id string) int {
 	return o.next
 }
 
+// notYetDue is the todo tasks a run leaves that only their not_before time holds back
+// (tasks.TasksNotYetDue), by folder, and the earliest of their times. Nobody has to act for such a
+// task, and a run started before that time finds nothing to do in it. So no closing report counts
+// one as work left to finish or offers a Continue command for it, and no exit status reports the
+// queue as unfinished because of it. A task that waits for an unfinished task is not one of them.
+type notYetDue struct {
+	dirs []string
+	next time.Time
+}
+
+// readNotYetDue reads the tasks in hosts that only their not_before time holds back.
+func readNotYetDue(hosts []string) (notYetDue, error) {
+	items, err := tasks.TasksNotYetDue(hosts)
+	if err != nil {
+		return notYetDue{}, err
+	}
+	var early notYetDue
+	for _, item := range items {
+		early.dirs = append(early.dirs, item.Dir)
+		if early.next.IsZero() || item.NotBefore.Before(early.next) {
+			early.next = item.NotBefore
+		}
+	}
+	return early, nil
+}
+
+// unfinished is how many of the queue's todo and in-progress tasks are work left to finish.
+func (n notYetDue) unfinished(cf tasks.TaskCounts) int { return max(cf.Todo+cf.Doing-len(n.dirs), 0) }
+
+// line says how many tasks cannot start yet and when the next one can, or "" when there is none.
+func (n notYetDue) line(now time.Time) string {
+	if len(n.dirs) == 0 {
+		return ""
+	}
+	return cannotStartYet(now, len(n.dirs), n.next) + "."
+}
+
 // queueTaskLines reads what the run is LEAVING behind: the tasks still actionable (todo or in
 // progress) and the tasks parked on a human decision, each with the title and scope a report
-// names it by. Both lists come from the queue itself, never from a commit range.
-func queueTaskLines(hosts []string, scopes map[string]string) (actionable, blocked []taskLine, err error) {
+// names it by. Both lists come from the queue itself, never from a commit range. A task early
+// holds back is not actionable: the report counts it apart.
+func queueTaskLines(hosts []string, scopes map[string]string, early notYetDue) (actionable, blocked []taskLine, err error) {
 	for _, host := range hosts {
 		items, readErr := tasks.ReadTaskTree(host)
 		if readErr != nil {
@@ -369,6 +408,9 @@ func queueTaskLines(hosts []string, scopes map[string]string) (actionable, block
 			line := taskLine{id: item.ID, title: item.Title, scope: scopes[host], state: stateWords(item.State)}
 			switch item.State {
 			case tasks.StateTodo, tasks.StateInProgress:
+				if slices.Contains(early.dirs, item.Dir) {
+					continue
+				}
 				actionable = append(actionable, line)
 			case tasks.StateBlocked:
 				blocked = append(blocked, line)

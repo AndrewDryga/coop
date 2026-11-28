@@ -2,7 +2,7 @@
 name: task-state-is-the-folder
 description: a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 subsystem: tasks
-sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go]
+sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/loop/report.go, .agent/skills/sweep/queue-guard.sh]
 updated: 2026-11-28
 ---
 A task is a folder, and its STATE is which directory it sits in: `00_todo/` `10_in_progress/`
@@ -30,10 +30,17 @@ is missing or blocked), and the loop then blocks the waiting task for a person. 
 ends by itself: nothing removes or notes the line afterwards, and a value that is not an RFC 3339
 time holds nothing back, because a typo must not hide a task for good (`coop tasks lint` names it).
 Only the two claims look at `not_before` on their own (`claimRefusal`, `ClaimSessionTask`): they
-refuse a todo task before its time, with no flag past it, and they do not look at `waits_on`. When
-every task left is one that waits and at least one waits only for its time, `AssignLoopTaskOnly`
-reports a drained queue, not foreign-held work, so the run still gets its final review. Tests
-replace the package's `clock` instead of sleeping.
+refuse a todo task before its time, with no flag past it, and they do not look at `waits_on`. The
+listing and the board mark the time on a todo task only. When every task left is one that waits and
+at least one waits only for its time, `AssignLoopTaskOnly` reports a drained queue, not
+foreign-held work, so the run still gets its final review. A todo task only its time holds back
+(`queueIndex.notYetDue`, listed by `TasksNotYetDue`) is not work left over: the loop's closing
+verdict and exit status leave it out, so a run that leaves only such tasks passes with status 0
+and says when the next can start, and a queue of nothing else exits early as an empty one does. A
+task that waits on an unfinished task stays work left, whatever its time. The one reader outside
+Go is the Stop hook's fallback where coop cannot print the list (a box has none): it reads the
+`not_before` line itself and counts every `waits_on`. Tests replace the package's `clock` instead
+of sleeping.
 
 Removal syntax has one pure parser, shared by the command preflight, aggregate dispatcher and
 single-queue handler. It accepts one ID or `--all-done`, never both, before repository/project/queue
@@ -62,6 +69,11 @@ argument boundaries before extracting queue flags, then resolves task metadata b
 Git status; task paths still append last so route reasons and scope ordering stay stable.
 
 ## Changelog
+- 2026-11-28 — a review of the first not_before commit found the loop called a task that only waits
+  for its time work left (exit 1, a Continue line), the listing marked a time on tasks it does not
+  hold back, and a sweep in a box could not stop. Added `notYetDue`, the closing rule, the todo-only
+  marker and the hook's fallback to the waits paragraph. Checked against internal/tasks/wait.go,
+  internal/loop/report.go, internal/loop/loop.go and the guard.
 - 2026-11-28 — added the waits paragraph with `not_before:`, a wait for a time read by the same
   predicate as `waits_on:` (task 2026-11-28-let-a-task-say-not-before-so-nothing-starts-it-e).
   Checked against internal/tasks/wait.go, `claimRefusal`, `ClaimSessionTask`, `waitingTaskFolders`

@@ -197,7 +197,8 @@ task without a new commit.</p>
 </tbody>
 </table></div></div>
 <p>A successful <code>--max-tasks</code> pause exits <code>0</code>, but the work still needs review. Run the same command
-without the limit to finish that review.</p>
+without the limit to finish that review. A task that can&#39;t start before its <code>not_before</code> time
+isn&#39;t work left to do, so a run that leaves only such tasks exits <code>0</code>.</p>
 <p>When a loop stops before its final review, <code>coop tasks</code> says so below the listing, with the command
 that finishes the review. <code>coop tasks watch --json</code> lists the waiting tasks under <code>pending_reviews</code>.</p>
 <p>To finish a pending review without starting other work, add <code>--review-only</code>, as in

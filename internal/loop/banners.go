@@ -13,9 +13,10 @@ import (
 // loopExitCode is the machine-readable companion to the closing report so cron/CI can branch on
 // the loop's outcome without parsing stderr prose: 1 when a final review left work actionable, 3
 // when work is blocked on a human decision and nothing else is actionable, and 0 only when the
-// queue is verified done. Other failures (1) and usage errors (2) surface from their own call sites.
-func loopExitCode(cf tasks.TaskCounts) int {
-	if cf.Todo+cf.Doing > 0 {
+// queue is verified done. A task that cannot start yet (early) is not actionable work. Other
+// failures (1) and usage errors (2) surface from their own call sites.
+func loopExitCode(cf tasks.TaskCounts, early notYetDue) int {
+	if early.unfinished(cf) > 0 {
 		return 1
 	}
 	if cf.Blocked > 0 {
@@ -26,8 +27,8 @@ func loopExitCode(cf tasks.TaskCounts) int {
 
 // loopExitCodeAfterVerification preserves the queue's existing actionable/decision outcomes,
 // while refusing success for a clean queue whose explicitly enabled final verification failed.
-func loopExitCodeAfterVerification(cf tasks.TaskCounts, verificationFailed bool) int {
-	if code := loopExitCode(cf); code != 0 {
+func loopExitCodeAfterVerification(cf tasks.TaskCounts, early notYetDue, verificationFailed bool) int {
+	if code := loopExitCode(cf, early); code != 0 {
 		return code
 	}
 	if verificationFailed {
@@ -44,36 +45,55 @@ const maxReportedTasks = 5
 // Reopened work and work parked on a human decision are not "done": each gets its own report,
 // naming the tasks and the one command that moves them forward. reviewed says a final review or
 // verification returned a verdict this run; without one (a custom work.command, or only no-change
-// completions) the line must not claim a review passed.
-func printFinalVerdict(cf tasks.TaskCounts, actionable, blocked []taskLine, continueCmd string, reviewed bool) {
-	switch {
-	case cf.Todo+cf.Doing > 0:
-		headline := fmt.Sprintf("%s left to finish", ui.Count(cf.Todo+cf.Doing, "task"))
+// completions) the line must not claim a review passed. actionable is the work left to finish, and
+// early the tasks that cannot start yet. Those are not left over: with nothing else unfinished the
+// run passed, one line under the verdict says when the next of them can start, and there is no
+// Continue command, since running it now would do nothing.
+func printFinalVerdict(cf tasks.TaskCounts, actionable, blocked []taskLine, early notYetDue, continueCmd string, reviewed bool) {
+	switch left := early.unfinished(cf); {
+	case left > 0:
+		headline := fmt.Sprintf("%s left to finish", ui.Count(left, "task"))
 		if reviewed {
-			headline = fmt.Sprintf("Final review left %s to finish", ui.Count(cf.Todo+cf.Doing, "task"))
+			headline = fmt.Sprintf("Final review left %s to finish", ui.Count(left, "task"))
 		}
-		ui.Alert(headline, actionableCause(actionable), [2]string{"Continue:", continueCmd})
+		cause := actionableCause(actionable)
+		if line := early.line(time.Now()); line != "" {
+			cause = strings.TrimPrefix(cause+"\n"+line, "\n")
+		}
+		ui.Alert(headline, cause, [2]string{"Continue:", continueCmd})
 	case cf.Blocked > 0:
 		ui.Note("")
 		ui.Note("Stopped for your decision · %d/%d tasks done", cf.Done, cf.Total())
+		printCannotStartYet(early)
 		printTaskList(blocked)
 		ui.Note("")
 		ui.Note("  %s %s", decisionsLabel(len(blocked)), "coop tasks decisions -i")
 	case reviewed:
 		ui.Note("")
 		ui.OK("All tasks passed final review · %d/%d done", cf.Done, cf.Total())
+		printCannotStartYet(early)
 	default:
 		ui.Note("")
 		ui.OK("All tasks done · %d/%d · no final review ran", cf.Done, cf.Total())
+		printCannotStartYet(early)
 	}
 }
 
 // printFailedVerificationVerdict is the terminal result for a completed queue whose enabled final
 // verification could not produce an accepted verdict. The detailed cause is printed at the failed
 // verification boundary; this last line keeps the run's machine and human conclusions aligned.
-func printFailedVerificationVerdict(cf tasks.TaskCounts) {
+func printFailedVerificationVerdict(cf tasks.TaskCounts, early notYetDue) {
 	ui.Note("")
 	ui.Error("Final verification failed · %d/%d done · completed work is unverified", cf.Done, cf.Total())
+	printCannotStartYet(early)
+}
+
+// printCannotStartYet adds, under a closing headline, the tasks the run left because their time has
+// not come. It prints nothing when there is none.
+func printCannotStartYet(early notYetDue) {
+	if line := early.line(time.Now()); line != "" {
+		ui.Note("  %s", line)
+	}
 }
 
 // printReviewOnlyVerdict is the last word of a review-only run, and returns its exit status. It
@@ -202,8 +222,10 @@ func printStoppedBeforeFinalVerdict(cf tasks.TaskCounts) {
 
 // printNoActionableTasks is the honest empty result: nothing to work on. It is not a review
 // verdict, so it never carries a checkmark — and when the queue is parked on decisions it says so.
-func printNoActionableTasks(cf tasks.TaskCounts) {
+// Tasks that cannot start yet are not work to do now, so it says when the next can start.
+func printNoActionableTasks(cf tasks.TaskCounts, early notYetDue) {
 	ui.Note("%s", noActionableTasks(cf))
+	printCannotStartYet(early)
 	if cf.Blocked > 0 {
 		ui.Note("")
 		ui.Note("  %s coop tasks decisions -i", decisionsLabel(cf.Blocked))
@@ -227,8 +249,8 @@ func noActionableTasks(cf tasks.TaskCounts) string {
 // and returns the sentence at its head, for a note that outlives the terminal, and the exit status
 // coop loop gives such a run (3 when only decisions are left, else 0).
 func NoActionableTasks(cf tasks.TaskCounts) (string, int) {
-	printNoActionableTasks(cf)
-	return noActionableTasks(cf), loopExitCode(cf)
+	printNoActionableTasks(cf, notYetDue{})
+	return noActionableTasks(cf), loopExitCode(cf, notYetDue{})
 }
 
 // printTaskLimitReached closes an intentional --max-tasks pause. It is a success, not a
@@ -295,14 +317,24 @@ func printNotYetDue(busy tasks.TaskLeaseSummary) {
 // waitingTasksLine words the todo tasks a loop skipped because they wait. With a start time among
 // their waits, it names the earliest one: that is when the next task can start.
 func waitingTasksLine(now time.Time, busy tasks.TaskLeaseSummary) string {
-	count, verb, next := ui.Count(busy.Waiting, "task"), "wait", "The next one"
-	if busy.Waiting == 1 {
-		verb, next = "waits", "It"
-	}
 	if busy.NotYet == 0 {
-		return fmt.Sprintf("%s %s for another task to finish: coop tasks ls", count, verb)
+		verb := "wait"
+		if busy.Waiting == 1 {
+			verb = "waits"
+		}
+		return fmt.Sprintf("%s %s for another task to finish: coop tasks ls", ui.Count(busy.Waiting, "task"), verb)
 	}
-	return fmt.Sprintf("%s cannot start yet. %s can start %s: coop tasks ls", count, next, ui.DayAndTime(now, busy.NextStart))
+	return cannotStartYet(now, busy.Waiting, busy.NextStart) + ": coop tasks ls"
+}
+
+// cannotStartYet says that count tasks cannot start yet and when the next of them can, at next, in
+// now's zone. The caller ends the sentence.
+func cannotStartYet(now time.Time, count int, next time.Time) string {
+	who := "The next one"
+	if count == 1 {
+		who = "It"
+	}
+	return fmt.Sprintf("%s cannot start yet. %s can start %s", ui.Count(count, "task"), who, ui.DayAndTime(now, next))
 }
 
 func progressState(c tasks.TaskCounts) string {

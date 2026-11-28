@@ -328,7 +328,8 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	// A run with no actionable work and no review to settle is a pure host-side no-op: it does not
 	// need an image, must not launch a configured preflight agent, and has no review verdict to
 	// claim. Its built-in preflight may first unblock answered decisions, since that is host-only
-	// and can make work actionable.
+	// and can make work actionable. A todo task that cannot start before its not_before time is no
+	// work for this run either.
 	preflightBuiltinRan := false
 	var builtinResult preflightResult
 	if preflight && len(custom) == 0 && !resumingCohort {
@@ -343,17 +344,21 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		if err != nil {
 			return 1, err
 		}
+		early, err := readNotYetDue(hosts)
+		if err != nil {
+			return 1, err
+		}
 		noReview := len(spec.ReviewTasks) == 0 && len(pendingReview.Subjects) == 0 && len(recoveredReviewCompletions) == 0
 		// A review-only run with no review to settle is done, whatever the queue holds.
 		if spec.ReviewOnly && noReview {
 			return c.closeReviewOnly(hosts, scopes, pendingReview, nil, false, false, continueCmd)
 		}
-		if cf.Todo+cf.Doing == 0 && noReview && !candidatePass {
+		if early.unfinished(cf) == 0 && noReview && !candidatePass {
 			if preflightBuiltinRan {
 				printPreflight(hosts, builtinResult)
 			}
-			c.closeWith(func() { printNoActionableTasks(cf) })
-			return loopExitCode(cf), nil
+			c.closeWith(func() { printNoActionableTasks(cf, early) })
+			return loopExitCode(cf, early), nil
 		}
 	}
 	// Every built-in provider streams JSON that coop decodes into the same live lines — on a
@@ -1783,8 +1788,12 @@ reviewAgain:
 			}
 			resumeDebt := len(pendingReview.Subjects) > 0
 			if limit.settled == 0 && !resumeDebt {
-				c.closeWith(func() { printNoActionableTasks(cf) })
-				return loopExitCode(cf), nil
+				early, err := readNotYetDue(hosts)
+				if err != nil {
+					return 1, err
+				}
+				c.closeWith(func() { printNoActionableTasks(cf, early) })
+				return loopExitCode(cf, early), nil
 			}
 			if limit.settled > 0 {
 				pending, _ := completedReviewSubjects(hosts, completedThisRun)
@@ -2234,6 +2243,10 @@ reviewAgain:
 	if err != nil {
 		return 1, err
 	}
+	early, err := readNotYetDue(hosts)
+	if err != nil {
+		return 1, err
+	}
 	// A human-facing digest above the verdict banner: what shipped (per task + areas), what's blocked,
 	// and any task the run flagged — so you see what to review/e2e at a glance.
 	if len(custom) == 0 {
@@ -2258,7 +2271,7 @@ reviewAgain:
 		own := func(id string) bool { return completedThisRun[id] || health.wasReopened(id) }
 		return c.closeReviewOnly(hosts, scopes, owed, own, verificationFailed, reviewRan, continueCmd)
 	}
-	actionable, blocked, err := queueTaskLines(hosts, scopes)
+	actionable, blocked, err := queueTaskLines(hosts, scopes, early)
 	if err != nil {
 		return 1, err
 	}
@@ -2267,13 +2280,13 @@ reviewAgain:
 	}
 	cleanupServices()
 	c.closeWith(func() {
-		if verificationFailed && cf.Todo+cf.Doing+cf.Blocked == 0 {
-			printFailedVerificationVerdict(cf)
+		if verificationFailed && early.unfinished(cf)+cf.Blocked == 0 {
+			printFailedVerificationVerdict(cf, early)
 			return
 		}
-		printFinalVerdict(cf, actionable, blocked, continueCmd, reviewRan)
+		printFinalVerdict(cf, actionable, blocked, early, continueCmd, reviewRan)
 	})
-	return loopExitCodeAfterVerification(cf, verificationFailed), nil
+	return loopExitCodeAfterVerification(cf, early, verificationFailed), nil
 }
 
 func cleanCredentialRetryCanReuseServices(repo, beforeHead, afterHead, outcome string) bool {
@@ -2326,7 +2339,7 @@ func (c *Control) closeWith(report func()) {
 // record in owed still names, parked ones included. An untouched todo task is not counted against
 // it, where the loop's own verdict would call that task left to finish and exit 1.
 func (c *Control) closeReviewOnly(hosts []string, scopes map[string]string, owed tasks.PendingReviewCohort, own func(id string) bool, verificationFailed, reviewed bool, continueCmd string) (int, error) {
-	actionable, blocked, err := queueTaskLines(hosts, scopes)
+	actionable, blocked, err := queueTaskLines(hosts, scopes, notYetDue{})
 	if err != nil {
 		return 1, err
 	}

@@ -1015,19 +1015,9 @@ func heldTaskFolders(roots []string, own []int) ([]string, error) {
 // so a sweep has nothing to finish in the task and no reason to block it. A wait nothing will meet
 // is not listed: that task needs a person, so it stays the sweep's to block.
 func waitingTaskFolders(roots []string) ([]string, error) {
-	index := queueIndex{}
-	var todo []Item
-	for _, root := range roots {
-		items, err := ReadTaskTree(root)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range items {
-			index.add(item)
-			if item.State == StateTodo {
-				todo = append(todo, item)
-			}
-		}
+	todo, index, err := todoTasks(roots)
+	if err != nil {
+		return nil, err
 	}
 	var waiting []string
 	for _, item := range todo {

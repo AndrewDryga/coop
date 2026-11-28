@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -112,14 +113,24 @@ func (q queueIndex) waiting(item Item) bool {
 	return status != waitMet
 }
 
+// notYetDue reports whether only its not_before time holds a todo task back: the time is still
+// ahead, and the task its waits_on names, if any, is done. Such a wait ends by itself and nobody
+// has to act for it, so a loop that leaves the task has left no work behind.
+func (q queueIndex) notYetDue(item Item) bool {
+	status, _ := q.waitOnTask(item)
+	_, early := item.notYet()
+	return item.State == StateTodo && status == waitMet && early
+}
+
 // waitNotes are the markers the listing and the board put on a task the loop skips for now: the
-// task it waits for, and when it can start.
+// task it waits for, and when it can start. The time holds back only a todo task, so a task that is
+// in progress or blocked gets no start time, whatever its not_before line says.
 func (q queueIndex) waitNotes(item Item) []string {
 	var notes []string
 	if status, _ := q.waitOnTask(item); status != waitMet {
 		notes = append(notes, "Waits for "+item.WaitsOn)
 	}
-	if at, early := item.notYet(); early {
+	if at, early := item.notYet(); early && item.State == StateTodo {
 		notes = append(notes, "Waits until "+startTime(at))
 	}
 	return notes
@@ -171,6 +182,38 @@ func RestoreRejectedWait(task QueuedTask, reason string) error {
 		NormalizeTaskState(current.ID, dir, "in progress — wait rejected", next,
 			"the wait was rejected; committed work is preserved", "request a wait before committing; never add a second Coop-Task binding"),
 	)
+}
+
+// TasksNotYetDue lists the todo tasks in hosts, a loop's queues, that only their not_before time
+// holds back (queueIndex.notYetDue), in the order the queues list them. The loop's closing verdict
+// and exit status leave them out of the work left to finish. A task that also waits for an
+// unfinished task is not listed: that wait keeps its own rule.
+func TasksNotYetDue(hosts []string) ([]Item, error) {
+	todo, index, err := todoTasks(hosts)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(todo, func(item Item) bool { return !index.notYetDue(item) }), nil
+}
+
+// todoTasks reads roots' queues: their todo tasks in the order the queues list them, and the index
+// of every task in them, which a wait is read against.
+func todoTasks(roots []string) ([]Item, queueIndex, error) {
+	index := queueIndex{}
+	var todo []Item
+	for _, root := range roots {
+		items, err := ReadTaskTree(root)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, item := range items {
+			index.add(item)
+			if item.State == StateTodo {
+				todo = append(todo, item)
+			}
+		}
+	}
+	return todo, index, nil
 }
 
 func readQueueIndex(hosts []string) (queueIndex, []QueuedTask, error) {

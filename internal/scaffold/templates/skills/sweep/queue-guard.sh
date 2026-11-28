@@ -16,8 +16,11 @@
 # someone else's in-flight task). A dead claimant, an unbound claim, or a claim held by this very
 # agent (coop finds its pid in its own ancestry) stays actionable.
 #
-# Without `coop` on PATH, or when it cannot print a list (an older coop has no --waiting), that
-# list is empty and the hook counts every task it would have left alone.
+# Without `coop` on PATH, or when it cannot print a list, the held list is empty and the hook counts
+# every in-progress task. In place of the waiting list (a box has no coop, and an older coop has no
+# --waiting) the hook reads one wait itself: a todo task whose task.md front matter has a
+# `not_before:` RFC 3339 time that GNU `date -d` reads as still ahead. The box's tasks_claim refuses
+# that task, so counting it would hold the sweep for good. Anything else counts, `waits_on:` too.
 
 queue_paths() {
   if command -v coop >/dev/null 2>&1; then
@@ -29,11 +32,42 @@ queue_paths() {
 }
 
 # left_alone prints the task folders `coop tasks queues $1` lists, one per line: --held for the
-# in-progress ones someone else holds, --waiting for the todo ones that cannot start yet. Empty when
-# coop is unavailable or cannot tell, so every task then counts.
+# in-progress ones someone else holds, --waiting for the todo ones that cannot start yet. It fails
+# when coop is unavailable or cannot tell.
 left_alone() {
-  command -v coop >/dev/null 2>&1 || return 0
-  (cd "$CLAUDE_PROJECT_DIR" && coop tasks queues "$1" </dev/null 2>/dev/null) || return 0
+  command -v coop >/dev/null 2>&1 || return 1
+  (cd "$CLAUDE_PROJECT_DIR" && coop tasks queues "$1" </dev/null 2>/dev/null)
+}
+
+# not_due_yet succeeds only when the task.md at $1 opens with front matter whose last `not_before:`
+# line is an RFC 3339 time still ahead. Coop holds back nothing for a value it cannot read as such a
+# time, so a value of another shape counts even where `date -d` would read it ("next tuesday").
+not_due_yet() {
+  local line value="" opened="" closed="" at now
+  local rfc3339='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+  [ -f "$1" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    if [ -z "$opened" ]; then
+      [ "$line" = --- ] || return 1
+      opened=1
+    elif [ "$line" = --- ]; then
+      closed=1
+      break
+    elif [[ $line == not_before:* ]]; then
+      value=${line#not_before:}
+    fi
+  done < "$1"
+  [ -n "$closed" ] || return 1
+  value=${value#"${value%%[![:space:]]*}"}
+  value=${value%"${value##*[![:space:]]}"}
+  case $value in
+    \"*\" | \'*\') value=${value:1:${#value}-2} ;;
+  esac
+  [[ $value =~ $rfc3339 ]] || return 1
+  at=$(date -d "$value" +%s 2>/dev/null) || return 1
+  now=$(date +%s) || return 1
+  [ "$at" -gt "$now" ] 2>/dev/null
 }
 
 paths=$(queue_paths) || {
@@ -41,7 +75,8 @@ paths=$(queue_paths) || {
   exit 2
 }
 held=$(left_alone --held)
-waiting=$(left_alone --waiting)
+by_hand=""
+waiting=$(left_alone --waiting) || { waiting="" by_hand=1; }
 left=0
 foreign=0
 early=0
@@ -75,6 +110,10 @@ while IFS= read -r q; do
             early=$((early + 1)) # it waits for another task, or for its not_before time
             continue ;;
         esac
+        if [ -n "$by_hand" ] && not_due_yet "$task/task.md"; then
+          early=$((early + 1)) # coop could not say, and its not_before time is still ahead
+          continue
+        fi
       fi
       left=$((left + 1))
     done <<< "$tasks"

@@ -944,13 +944,12 @@ type TaskLeaseSummary struct {
 // addWaiting counts a todo task the loop skips for now.
 func (s *TaskLeaseSummary) addWaiting(index queueIndex, item Item) {
 	s.Waiting++
-	if status, _ := index.waitOnTask(item); status != waitMet {
+	if !index.notYetDue(item) {
 		return
 	}
-	at, _ := item.notYet()
 	s.NotYet++
-	if s.NextStart.IsZero() || at.Before(s.NextStart) {
-		s.NextStart = at
+	if s.NextStart.IsZero() || item.NotBefore.Before(s.NextStart) {
+		s.NextStart = item.NotBefore
 	}
 }
 

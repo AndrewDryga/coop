@@ -71,7 +71,8 @@ A cron job or CI can act on the loop's exit code without parsing its output:
 | `130` | The run was interrupted before the final verdict. |
 
 A successful `--max-tasks` pause exits `0`, but the work still needs review. Run the same command
-without the limit to finish that review.
+without the limit to finish that review. A task that can't start before its `not_before` time
+isn't work left to do, so a run that leaves only such tasks exits `0`.
 
 When a loop stops before its final review, `coop tasks` says so below the listing, with the command
 that finishes the review. `coop tasks watch --json` lists the waiting tasks under `pending_reviews`.

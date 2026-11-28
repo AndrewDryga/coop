@@ -480,6 +480,15 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 			if err != nil {
 				return 2, ui.InvalidOptionValue(val, "--not-before", "coop "+cmdLabel, "Use an RFC 3339 time: the date, the time with seconds, and a zone.", example)
 			}
+			// A time that has passed holds nothing back, so it is a slip more often than a wish: a
+			// wrong year or zone. Saying how it was read shows which. The example is a time still
+			// ahead, since the fixed one passes too.
+			if now := clock(); !now.Before(at) {
+				ahead := now.Add(24 * time.Hour).UTC().Truncate(time.Hour).Format(time.RFC3339)
+				return 2, ui.InvalidOptionValue(val, "--not-before", "coop "+cmdLabel,
+					"Coop read it as "+startTime(at)+", which has already passed.\nUse a time that is still ahead, or leave the option out for a task that can start now.",
+					fmt.Sprintf(`coop %s "Fix login retries" --not-before %s`, cmdLabel, ahead))
+			}
 			notBefore, startAt = val, at
 			continue
 		}
@@ -3516,10 +3525,10 @@ func decisionDividerWidth() int {
 
 // listMarkers renders what is EXCEPTIONAL about a task, on its own line between the title and the
 // id: a high or low priority, subtask progress, a blocked task's waiting answer, an in-progress
-// task's owner or reservation, and a wait for another task that is not done or for a time still
-// ahead (waits, as the loop and the board read it) — joined with " · ", or "" when there is nothing
-// to say. An ordinary todo task, and an in-progress task nobody has claimed or reserved, carry no
-// marker at all: a row that always says something says nothing (see rule
+// task's owner or reservation, and a wait for another task that is not done or, on a todo task, for
+// a time still ahead (waits, as the loop and the board read it) — joined with " · ", or "" when
+// there is nothing to say. An ordinary todo task, and an in-progress task nobody has claimed or
+// reserved, carry no marker at all: a row that always says something says nothing (see rule
 // tag-exceptions-not-every-row).
 func listMarkers(p ui.Palette, t Item, waits queueIndex) string {
 	var parts []string

@@ -117,8 +117,9 @@ func TestSweepQueueGuardReadsHeldTasks(t *testing.T) {
 
 // The Stop hook reads the todo tasks that cannot start yet from `coop tasks queues --waiting`, as
 // this code prints them: a sweep has nothing to finish in one and must not block it. An ordinary
-// todo task still holds the sweep, a task whose time has come holds it again, and a coop that
-// cannot print the list (an older one) leaves every todo task counted.
+// todo task still holds the sweep, and a task whose time has come holds it again. Where coop cannot
+// print the list (an older one), the hook reads a not_before time itself, with GNU date (a stub
+// here, since a Mac's date has no -d), and counts a task that waits for another.
 func TestSweepQueueGuardLeavesWaitingTasksAlone(t *testing.T) {
 	guard, err := filepath.Abs(filepath.Join("..", "..", ".agent", "skills", "sweep", "queue-guard.sh"))
 	if err != nil {
@@ -136,6 +137,11 @@ func TestSweepQueueGuardLeavesWaitingTasksAlone(t *testing.T) {
 	fake := "#!/bin/bash\ncase \"$1 $2 $3\" in\n\"tasks queues \") printf '%s\\n' \"$GUARD_QUEUE\" ;;\n\"tasks queues --held\") ;;\n" +
 		"\"tasks queues --waiting\") [ -n \"$GUARD_OLD_COOP\" ] && exit 2; cat \"$GUARD_WAITING\" ;;\n*) exit 1 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(bin, "coop"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// An hour before notBeforeAt, and notBeforeAt itself: the guard asks for nothing else.
+	date := "#!/bin/bash\ncase \"$*\" in\n+%s) echo 1796130480 ;;\n'-d 2026-12-01T14:08:00Z +%s') echo 1796134080 ;;\n*) exit 1 ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "date"), []byte(date), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	hook := func(oldCoop string) (int, string) {
@@ -169,8 +175,8 @@ func TestSweepQueueGuardLeavesWaitingTasksAlone(t *testing.T) {
 	if code != 2 || !strings.HasPrefix(out, "1 actionable task(s) remain") || !strings.Contains(out, "(2 in todo that cannot start yet were left alone.)") {
 		t.Fatalf("one ordinary task beside two that wait: exit %d\n%s", code, out)
 	}
-	if code, out := hook("1"); code != 2 || !strings.HasPrefix(out, "3 actionable task(s) remain") {
-		t.Fatalf("a coop without --waiting must leave every todo task counted: exit %d\n%s", code, out)
+	if code, out := hook("1"); code != 2 || !strings.HasPrefix(out, "2 actionable task(s) remain") || !strings.Contains(out, "(1 in todo that cannot start yet were left alone.)") {
+		t.Fatalf("a coop without --waiting must leave only the task whose time is ahead alone: exit %d\n%s", code, out)
 	}
 	ready, _ := mustCurrentTask(t, root, "ready")
 	if err := MoveTaskDir(root, ready, StateDone); err != nil {

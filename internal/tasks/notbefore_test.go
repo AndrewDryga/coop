@@ -301,6 +301,31 @@ func TestTheListingAndTheBoardSayWhenATaskCanStart(t *testing.T) {
 	}
 }
 
+// The time holds back only a todo task. A task in progress has started and a blocked one waits for a
+// person, so neither is marked with a start time, whatever its not_before line says.
+func TestOnlyATodoTaskIsMarkedWithItsStartTime(t *testing.T) {
+	root := t.TempDir()
+	for state, id := range map[string]string{StateTodo: "later", StateInProgress: "started", StateBlocked: "parked"} {
+		writeTaskFile(t, filepath.Join(root, state, id, "task.md"), "---\ntitle: "+id+"\n"+notBeforeLine+"\n---\n# "+id+"\n")
+	}
+	clockAt(t, notBeforeAt.Add(-time.Hour))
+	items := mustReadTaskTree(t, root)
+	index := indexOf(items)
+	for _, item := range items {
+		want := ""
+		if item.State == StateTodo {
+			want = "Waits until " + notBeforeWords
+		}
+		if got := strings.Join(index.waitNotes(item), " · "); got != want {
+			t.Errorf("%s task %s: marker %q, want %q", item.State, item.ID, got, want)
+		}
+	}
+	listing := captureStdout(t, func() { _, _ = tasksFolderList(root, false) })
+	if strings.Count(listing, "Waits until") != 1 || !strings.Contains(listing, "  later\n    Waits until "+notBeforeWords+"\n") {
+		t.Errorf("listing marks a start time on a task that is not todo:\n%s", listing)
+	}
+}
+
 // coop tasks watch --json carries each task's waits as its task.md writes them, and neither field
 // for a task without the line or with a value Coop cannot read.
 func TestTaskWatchJSONCarriesATasksWaits(t *testing.T) {
@@ -408,17 +433,12 @@ func TestTasksAddWritesNotBefore(t *testing.T) {
 			t.Errorf("%s does not wait", item.ID)
 		}
 	}
-	// A time already past needs no note: the task can start.
-	out = captureStderr(t, func() {
-		code, err = tasksFolderAdd(root, []string{"Old news", "--not-before", "2020-01-01T00:00:00Z"}, StateTodo, "tasks add")
-	})
-	if code != 0 || err != nil || strings.Contains(out, "waits until") {
-		t.Fatalf("add with a past time = %d, %v\n%s", code, err, out)
-	}
 }
 
 // A --not-before coop tasks add cannot use is refused before anything is created, and the backlog
-// does not take the option: an idea has no start to hold back.
+// does not take the option: an idea has no start to hold back. A time that has already passed
+// would hold nothing back, so it is refused too, with how Coop read it: a wrong year or zone then
+// shows at a glance.
 func TestTasksAddRefusesABadNotBefore(t *testing.T) {
 	root := t.TempDir()
 	block := refusal(t, func() error {
@@ -432,6 +452,28 @@ func TestTasksAddRefusesABadNotBefore(t *testing.T) {
 	if got := block.Render(ui.Palette{}); got != want {
 		t.Errorf("invalid time:\n%s\nwant\n%s", got, want)
 	}
+	clockAt(t, notBeforeAt.Add(time.Hour))
+	for _, value := range []string{"2026-12-01T14:08:00Z", "2026-12-01T08:08:00-06:00"} {
+		block = refusal(t, func() error {
+			_, err := tasksFolderAdd(root, []string{"Update the parser", "--not-before", value}, StateTodo, "tasks add")
+			return err
+		}())
+		want = "\n✗ Invalid value \"" + value + "\" for \"--not-before\" in \"coop tasks add\"\n\n" +
+			"      Coop read it as " + notBeforeWords + ", which has already passed.\n" +
+			"      Use a time that is still ahead, or leave the option out for a task that can start now.\n\n" +
+			"  Example: coop tasks add \"Fix login retries\" --not-before 2026-12-02T15:00:00Z\n" +
+			"  Help:    coop help tasks add\n"
+		if got := block.Render(ui.Palette{}); got != want {
+			t.Errorf("a time that has passed:\n%s\nwant\n%s", got, want)
+		}
+	}
+	// At the time itself the task could start, so that holds nothing back either.
+	clockAt(t, notBeforeAt)
+	if code, err := tasksFolderAdd(root, []string{"Update the parser", "--not-before", "2026-12-01T14:08:00Z"}, StateTodo, "tasks add"); code != 2 ||
+		!strings.Contains(refusal(t, err).Cause, "which has already passed") {
+		t.Errorf("a time that is now = (%d, %v), want the refusal", code, err)
+	}
+	clockAt(t, notBeforeAt.Add(-time.Hour)) // the times below are still ahead
 	for _, tc := range []struct {
 		args            []string
 		state, label    string

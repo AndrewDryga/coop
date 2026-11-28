@@ -751,8 +751,9 @@ OPTIONS
   If you use any text option, include --context, --acceptance and --approach.
   Repeat a text option to add another paragraph.
 
-  --not-before writes not_before: &lt;time&gt; in task.md. Until that time the loop
-  and forks skip the task and a claim is refused. Edit the line to change it.
+  --not-before writes not_before: &lt;time&gt; in task.md and refuses a time that
+  has passed. Until that time the loop and forks skip the task and a claim is
+  refused. Edit the line to change it.
 
   The first task in a new task queue sets the queue up: its README.md, and
   .gitignore lines that keep its task folders out of Git.
