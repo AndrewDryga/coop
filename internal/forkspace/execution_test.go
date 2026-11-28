@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -626,6 +627,64 @@ func TestExecutionRegistryStaysReadableWhileRecordsComeAndGo(t *testing.T) {
 	close(failures)
 	for err := range failures {
 		t.Errorf("the registry was unreadable while records came and went: %v", err)
+	}
+}
+
+// An editor session rewrites its box's record at every turn, by a rename over it, while others scan
+// the registry. A scan in between must still return that box: one that missed it would let a fork
+// be changed under a live box.
+func TestExecutionScanNeverLosesARecordWhoseRoleIsUpdated(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := BeginExecution(repo, ExecutionSpec{Kind: ExecutionInteractive, Workspace: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = EndExecution(repo, kept) })
+
+	failures := make(chan error, 4)
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 2 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				observations, problems := Executions(repo)
+				if len(problems) != 0 {
+					failures <- errors.Join(problems...)
+					return
+				}
+				if len(observations) != 1 || observations[0].Record.ID != kept.ID {
+					failures <- fmt.Errorf("a scan returned %d records, want the one live record", len(observations))
+					return
+				}
+			}
+		}()
+	}
+	for i := range 400 {
+		role := ExecutionRoleWarm
+		if i%2 == 0 {
+			role = ExecutionRoleActive
+		}
+		if err := replaceExecutionRole(repo, kept, role); err != nil {
+			t.Errorf("role update %d: %v", i, err)
+			break
+		}
+	}
+	close(stop)
+	readers.Wait()
+	close(failures)
+	for err := range failures {
+		t.Errorf("while the record's role was updated: %v", err)
 	}
 }
 

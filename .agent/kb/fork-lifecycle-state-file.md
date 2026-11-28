@@ -331,16 +331,23 @@ every reservation without the other forks' locks, so the hard link's two names f
 name is not random here, so what keeps the rename from replacing another owner's reservation is
 the fork lock the caller holds (`ReserveWorkspaceLocked`), plus a last check that the name is free.
 
-`ReadRecord` treats a file with no link left as gone (`os.ErrNotExist`). On macOS a lookup that
-races a delete often still answers, with a link count of 0, and the one-name check used to report
-that as a planted hard link, so a box ending made a concurrent scan fail.
+`ReadRecord` looks a record up again (at most `recordLookups` times, no sleep) when its name
+changed under the read. On macOS an `lstat` that races a removal or a rename over the name often
+answers with the file the name had before, with a link count of 0: measured on APFS, 16768 of 2.2
+million lookups during rename-only replacement, and never `ENOENT`. So a link count of 0 is not
+"gone". Only the next lookup tells a removed record (absent) from a replaced one (the new file),
+and a role update replaces a live box's record at every editor turn. The same second look covers
+a record replaced between the lookup and the open. Every attempt runs all the checks on the file
+it reads.
 
 ## Changelog
 - 2026-11-27 — a reservation was published by hard link, so a scan between the link and the unlink
   refused it for its second name; it is renamed into place now (task
   2026-11-27-listing-workspace-reservations-while-one-is-publ).
-- 2026-11-27 — a record removed while `ReadRecord` looked it up (link count 0 on macOS) was refused
-  as a hard link; it now reads as gone (task 2026-11-27-a-record-deleted-mid-read-is-reported-as-a-hard).
+- 2026-11-27 — a record removed or replaced while `ReadRecord` looked it up (link count 0 on macOS)
+  was refused as a hard link. d3360297 read it as gone, which hid a live box whose role was being
+  updated; the reader now looks again (tasks 2026-11-27-a-record-deleted-mid-read-is-reported-as-a-hard
+  and 2026-11-27-the-record-reader-treats-a-record-replaced-mid-r).
 - 2026-11-27 — `BeginExecution` created `<id>.json` and then wrote it, so a reader in between got
   `<id>.json: EOF` (one failed ACP provider switch in a gate run). It now publishes a whole record
   by rename from `.<id>.new`; see the paragraph on `publishExecutionRecord` (task

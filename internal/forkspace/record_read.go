@@ -35,12 +35,40 @@ func ReadRecordIn(root *os.Root, name, what string, limit int64) ([]byte, error)
 	return readRecord(root, name, what, limit, true)
 }
 
+// recordLookups bounds how often readRecord looks a record up again when its name changed under
+// the read. Each change is one writer's rename or removal, so a second look all but always settles.
+const recordLookups = 8
+
+// errRecordChanged is readRecordOnce's answer when the name was removed or replaced during the
+// attempt, so the attempt says nothing about the record.
+var errRecordChanged = errors.New("record changed during the read")
+
 // readRecord is ReadRecord in folder; singleLink false also accepts a file with other names, as a
 // git pointer may have.
+//
+// A writer may replace a record by rename, or remove it, while it is read. The read then looks
+// the name up again instead of answering from a file the name no longer has: only a fresh lookup
+// tells a removed record (absent) from a replaced one (the new file). Every attempt reads only a
+// file that passed all the checks in that same attempt.
 func readRecord(folder recordFolder, name, what string, limit int64, singleLink bool) ([]byte, error) {
+	for range recordLookups {
+		data, err := readRecordOnce(folder, name, what, limit, singleLink)
+		if !errors.Is(err, errRecordChanged) {
+			return data, err
+		}
+	}
+	return nil, fmt.Errorf("%s kept changing while Coop was reading it", what)
+}
+
+func readRecordOnce(folder recordFolder, name, what string, limit int64, singleLink bool) ([]byte, error) {
 	before, err := folder.Lstat(name)
 	if err != nil {
 		return nil, err
+	}
+	// No link left: the lookup raced a removal or a rename over the name and answered with the file
+	// the name had before, as macOS often does. That file is gone, but the name may hold a new one.
+	if stat, ok := before.Sys().(*syscall.Stat_t); ok && stat.Nlink == 0 {
+		return nil, errRecordChanged
 	}
 	if err := boundedRecord(before, what, limit, singleLink); err != nil {
 		return nil, err
@@ -55,7 +83,7 @@ func readRecord(folder recordFolder, name, what string, limit int64, singleLink 
 		return nil, err
 	}
 	if !os.SameFile(before, after) {
-		return nil, fmt.Errorf("%s changed while Coop was opening it", what)
+		return nil, errRecordChanged // replaced between the lookup and the open
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
@@ -93,11 +121,6 @@ func boundedRecord(info fs.FileInfo, what string, limit int64, singleLink bool) 
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return errors.New(what + " has no file status to check")
-	}
-	// No name is left: the record was removed while it was looked up, and the lookup still answered,
-	// as it often does on macOS. The record is gone, as for a caller a moment later.
-	if stat.Nlink == 0 {
-		return fmt.Errorf("%s was removed while Coop was reading it: %w", what, fs.ErrNotExist)
 	}
 	if stat.Nlink != 1 {
 		return fmt.Errorf("%s has another name (a hard link), not a file Coop wrote", what)

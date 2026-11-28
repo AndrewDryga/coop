@@ -89,39 +89,74 @@ func TestRecordReaderRefusesWhatABoxCanPlant(t *testing.T) {
 	}
 }
 
-// removedRecord answers a lookup the way macOS can for a file whose last name is being removed: the
-// lookup succeeds, and the file has no link left.
-type removedRecord struct {
-	fs.FileInfo
-	opened *bool
+// changingFolder is a record folder whose name changes under the read. Each lookup takes the next
+// of lookups: nil answers with a file that has no link left, as macOS does for a lookup that races
+// a removal or a rename over the name; anything else is returned as it is. Each open takes the
+// next of opens, a path to open instead of the record, until they run out.
+type changingFolder struct {
+	path    string
+	lookups []error
+	opens   []string
+	looked  int
 }
 
-func (r removedRecord) Sys() any { return &syscall.Stat_t{Nlink: 0} }
-func (r removedRecord) Lstat(string) (fs.FileInfo, error) {
-	return r, nil
-}
-func (r removedRecord) OpenFile(string, int, fs.FileMode) (*os.File, error) {
-	*r.opened = true
-	return nil, errors.New("a removed record was opened")
+type unlinked struct{ fs.FileInfo }
+
+func (unlinked) Sys() any { return &syscall.Stat_t{Nlink: 0} }
+
+func (f *changingFolder) Lstat(string) (fs.FileInfo, error) {
+	f.looked++
+	info, err := os.Lstat(f.path)
+	if err != nil || len(f.lookups) == 0 {
+		return info, err
+	}
+	next := f.lookups[0]
+	f.lookups = f.lookups[1:]
+	if next != nil {
+		return nil, next
+	}
+	return unlinked{info}, nil
 }
 
-// A record removed while it is looked up is gone, not a planted hard link: a scan that skips a
-// record its box removed mid-scan skips this one too. A record with a second name is still refused.
-func TestRecordReaderTreatsARecordWithNoNameLeftAsGone(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "record")
-	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
+func (f *changingFolder) OpenFile(_ string, flag int, perm fs.FileMode) (*os.File, error) {
+	path := f.path
+	if len(f.opens) > 0 {
+		path, f.opens = f.opens[0], f.opens[1:]
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		t.Fatal(err)
+	return os.OpenFile(path, flag, perm)
+}
+
+// A record replaced or removed while it is read is looked up again. A lookup that raced the change
+// answers with a file that has no link left, for a removal and for a rename over the name alike,
+// so that answer cannot mean "gone": a live record replaced by its role update would vanish from
+// a scan.
+func TestRecordReaderLooksAgainWhenTheNameChangedUnderIt(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "record"), filepath.Join(dir, "other")
+	for file, body := range map[string]string{path: "{}", other: "old"} {
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	opened := false
-	_, err = readRecord(removedRecord{FileInfo: info, opened: &opened}, "record", "the record", 64, true)
-	if !errors.Is(err, os.ErrNotExist) || opened {
-		t.Fatalf("a record with no name left = %v (opened: %v), want absent and never opened", err, opened)
+	read := func(folder *changingFolder) ([]byte, error) {
+		return readRecord(folder, "record", "the record", 64, true)
 	}
-	if strings.Contains(err.Error(), "hard link") {
-		t.Fatalf("a removed record was reported as a hard link: %v", err)
+
+	replaced := &changingFolder{path: path, lookups: []error{nil}}
+	if data, err := read(replaced); err != nil || string(data) != "{}" || replaced.looked != 2 {
+		t.Fatalf("a record replaced during the lookup = %q, %v after %d lookups; want it read on the second", data, err, replaced.looked)
+	}
+	removed := &changingFolder{path: path, lookups: []error{nil, fs.ErrNotExist}}
+	if _, err := read(removed); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a record removed during the lookup = %v, want absent", err)
+	}
+	swapped := &changingFolder{path: path, opens: []string{other}}
+	if data, err := read(swapped); err != nil || string(data) != "{}" || swapped.looked != 2 {
+		t.Fatalf("a record replaced between the lookup and the open = %q, %v after %d lookups; want the record itself", data, err, swapped.looked)
+	}
+	restless := &changingFolder{path: path, lookups: make([]error, recordLookups+1)}
+	_, err := read(restless)
+	if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "kept changing") || restless.looked != recordLookups {
+		t.Fatalf("a record that never settles = %v after %d lookups; want a refusal that is not absence after %d", err, restless.looked, recordLookups)
 	}
 }
