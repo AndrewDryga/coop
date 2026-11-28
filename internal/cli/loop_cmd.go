@@ -196,6 +196,20 @@ func (a *app) cmdLoop(args []string) (int, error) {
 	if err := loop.RequireHead(repo); err != nil {
 		return 1, err
 	}
+	// A review-only run with no review to settle only says so, and must not wait for a runtime check
+	// or an image build to do it. A review comes from a pending-review record or from a completion
+	// window its owner left, which the loop's start recovers, so with neither the answer is known
+	// here. If the check fails, the loop answers as before.
+	if reviewOnly && len(reviewTasks) == 0 {
+		hosts := make([]string, len(queues))
+		for i, queue := range queues {
+			hosts[i] = filepath.Join(repo, queue)
+		}
+		if pending, err := tasks.FinalReviewMayBePending(repo, hosts); err == nil && !pending {
+			loop.PrintNoReviewPending()
+			return 0, nil
+		}
+	}
 	if err := a.ensureRuntime(); err != nil {
 		return -1, err
 	}

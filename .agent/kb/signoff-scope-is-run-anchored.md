@@ -2,7 +2,7 @@
 name: signoff-scope-is-run-anchored
 description: the signoff reviews a run-anchored folder-diff subject list — re-anchor the baseline ONLY on a receipt-consistent round, or reworked reopens silently escape the next review
 subsystem: loop
-sources: [internal/loop/loop.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
+sources: [internal/loop/loop.go, internal/cli/loop_cmd.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
 updated: 2026-11-28
 ---
 
@@ -170,7 +170,13 @@ exits 3 with the decision named, because `coop tasks done` keeps refusing over a
 "no review is pending" would send the reader back to the same refusal
 (`TestReviewOnlySettlesThePendingReviewAndLeavesTheQueue`,
 `TestReviewOnlyStopsForADecisionOnATaskItsReviewParked`,
-`TestProviderScriptedLoopPendingReviewOnlySettlesAndStops`).
+`TestProviderScriptedLoopPendingReviewOnlySettlesAndStops`). `cmdLoop` gives that answer itself,
+before the runtime check and the managed-base build, when `tasks.FinalReviewMayBePending` finds no
+pending-review record for the workspace (parked ones count) and no completion window whose owner is
+gone: such a window is the other way a start gets subjects (`recoveredReviewCompletions`), so "no
+record" alone is not "nothing to review". A window its owner still holds is skipped, as the start
+skips it, and any error reading leaves the answer to `Run`
+(`TestLoopReviewOnlyWithNothingPendingStopsBeforeTheRuntime`).
 
 A subject that left the archive with NO active review authority can never resume: the completion
 fingerprint binds ctime, so even a host note appended to its archived log.md breaks the match, and
@@ -230,6 +236,8 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-28 — `coop loop --review-only` with nothing pending answers in `cmdLoop`, before the
+  runtime and the image (task 2026-11-28-let-coop-loop-review-only-stop-before-the-runtim).
 - 2026-11-28 — `coop loop --review-only` settles the resumed review and stops; its verdict counts
   the review's tasks alone (task 2026-11-28-add-coop-loop-review-only-to-settle-a-pending-fi).
 - 2026-11-21 — a review window holding a merge hands its subjects to a person and retires the

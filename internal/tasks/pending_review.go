@@ -1554,6 +1554,49 @@ func pendingReviewSubjects(repo, root string) ([]PendingReviewRecord, error) {
 	}
 }
 
+// FinalReviewMayBePending reports whether a loop over hosts, repo's task queues, could find a final
+// review to settle when it starts. Two things give it one: a pending-review record for repo, parked
+// ones included, and a completion window in one of the queues whose owner is gone, which the loop's
+// start recovers into review subjects (ReconcileCompletionWindowsWithActivity). A window its owner
+// still holds is that owner's to settle, as the loop's start leaves it. It only reads. A queue that
+// does not exist is skipped, as the loop skips it, and with none at all it returns an error, since
+// the loop refuses such a run. An error means the answer is unknown.
+func FinalReviewMayBePending(repo string, hosts []string) (bool, error) {
+	found := false
+	for _, root := range hosts {
+		if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return false, err
+		}
+		found = true
+		ids, err := pendingReviewSubjectIDs(repo, root)
+		if err != nil {
+			return false, err
+		}
+		if len(ids) > 0 {
+			return true, nil
+		}
+		index, err := ReadCompletionWindowIndex(root)
+		if err != nil {
+			return false, err
+		}
+		for id := range index.Windows {
+			live, err := completionWindowOwnerLive(root, id)
+			if err != nil {
+				return false, err
+			}
+			if !live {
+				return true, nil
+			}
+		}
+	}
+	if !found {
+		return false, errors.New("no task queue found")
+	}
+	return false, nil
+}
+
 // EnrollExistingPendingReviews binds receipt-valid host completions discovered by
 // completion-window recovery (and by the explicit --review-task import) to a review plan without
 // manufacturing a new completion receipt. It is idempotent for the exact generation.

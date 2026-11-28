@@ -129,10 +129,14 @@ func printReviewOnlyVerdict(unfinished, parked []taskLine, waiting int, verifica
 		ui.Note("")
 		ui.OK("Final review passed")
 	default:
-		ui.Note("No final review is pending.")
+		PrintNoReviewPending()
 	}
 	return 0
 }
+
+// PrintNoReviewPending is a review-only run's whole report when it has no final review to settle.
+// coop loop prints it before preparing a box when the queues alone show that.
+func PrintNoReviewPending() { ui.Note("No final review is pending.") }
 
 // actionableCause says, in the task's own words, what the review left to do — using the state the
 // task is actually in, never forcing every reopen to read as "todo". Only a task a review reopened

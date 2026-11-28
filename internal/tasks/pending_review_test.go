@@ -353,6 +353,86 @@ func TestLoadPendingReviewsBoundsOnlyTheSelectedQueues(t *testing.T) {
 	}
 }
 
+// A loop's start finds a final review in a pending-review record or in a completion window its owner
+// left, and FinalReviewMayBePending reads both without settling either. A window its owner still
+// holds is not the loop's, a queue that does not exist is skipped, and a record it cannot read
+// leaves the answer unknown.
+func TestFinalReviewMayBePendingSeesWhatALoopStartRecovers(t *testing.T) {
+	mayBe := func(t *testing.T, repo string, hosts ...string) bool {
+		t.Helper()
+		pending, err := FinalReviewMayBePending(repo, hosts)
+		if err != nil {
+			t.Fatalf("FinalReviewMayBePending(%q) = %v", hosts, err)
+		}
+		return pending
+	}
+	t.Run("nothing to settle", func(t *testing.T) {
+		repo := initRepo(t)
+		root := filepath.Join(repo, TasksRoot)
+		taskWithCompletedChecklist(t, root, StateDone, "already-reviewed")
+		if mayBe(t, repo, root, filepath.Join(repo, "web", TasksRoot)) {
+			t.Error("a queue with nothing to settle, beside one that does not exist, may have a review pending")
+		}
+		if _, err := FinalReviewMayBePending(repo, []string{filepath.Join(repo, "web", TasksRoot)}); err == nil {
+			t.Error("with no queue at all the answer is known, want an error")
+		}
+	})
+	t.Run("a pending-review record", func(t *testing.T) {
+		repo, root, _, assignment, done, plan := pendingReviewTestCompletion(t)
+		if err := assignment.Lease.MarkCompletedForReview(repo, done, plan, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := assignment.Lease.Release(); err != nil {
+			t.Fatal(err)
+		}
+		if !mayBe(t, repo, root) {
+			t.Error("a recorded final review is not pending")
+		}
+	})
+	t.Run("a completion window", func(t *testing.T) {
+		repo := initRepo(t)
+		root := filepath.Join(repo, TasksRoot)
+		taskWithCompletedChecklist(t, root, StateTodo, "queued")
+		windows, err := BeginCompletionWindows([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mayBe(t, repo, root) {
+			t.Error("a window its owner still holds counts as the loop's")
+		}
+		if err := windows.Abandon(); err != nil { // what a killed process leaves
+			t.Fatal(err)
+		}
+		if !mayBe(t, repo, root) {
+			t.Error("a window its owner left, which a loop's start recovers, is not pending")
+		}
+		index, err := ReadCompletionWindowIndex(root)
+		if err != nil || len(index.Windows) != 1 {
+			t.Errorf("windows after the check = %+v, %v; want the abandoned one left in place", index.Windows, err)
+		}
+	})
+	t.Run("a record that cannot be read", func(t *testing.T) {
+		repo := initRepo(t)
+		root := filepath.Join(repo, TasksRoot)
+		taskWithCompletedChecklist(t, root, StateDone, "unreadable")
+		name, err := pendingReviewRecordName(root, "unreadable")
+		if err != nil {
+			t.Fatal(err)
+		}
+		registry, err := OpenLeaseAuthorityRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer registry.Close()
+		if err := AtomicWriteTaskFile(registry, name, []byte("not a record\n")); err != nil {
+			t.Fatal(err)
+		}
+		if pending, err := FinalReviewMayBePending(repo, []string{root}); err == nil || !strings.Contains(err.Error(), "decode pending-review record") {
+			t.Errorf("an unreadable record of the queue = %t, %v; want the error reading it", pending, err)
+		}
+	})
+}
+
 func TestPendingReviewPreparedRecordPromotesOnlyWithMatchingReceipt(t *testing.T) {
 	repo, root, _, assignment, done, plan := pendingReviewTestCompletion(t)
 	if err := assignment.Lease.MarkCompletedForReview(repo, done, plan, false); err != nil {

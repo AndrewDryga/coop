@@ -95,7 +95,7 @@ func TestProviderScriptedLoopPendingReviewResumeProcess(t *testing.T) {
 // `coop loop --review-only` settles the review a --max-tasks pause left and stops. It reworks the
 // task that review reopens and reviews it again, as a full loop does, but the task beside it is
 // still in todo, pre-flight does not run though asked for, and a second run finds nothing pending
-// and starts nothing.
+// and says so before it starts anything.
 func TestProviderScriptedLoopPendingReviewOnlySettlesAndStops(t *testing.T) {
 	suite := newDirectProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
@@ -167,9 +167,10 @@ func TestProviderScriptedLoopPendingReviewOnlySettlesAndStops(t *testing.T) {
 	}
 	leftInTodo("after the review settled")
 
+	// The answer is the whole output: the loop's own "Using" line above it would mean the run went on
+	// to the runtime and the image before it answered.
 	third := reviewOnly(loopProcessPlan{TaskID: taskID})
-	if third.Err != nil || third.ExitCode != 0 || !strings.Contains(third.Stderr, "No final review is pending.") ||
-		strings.Contains(third.Stderr, "pre-flight") {
+	if third.Err != nil || third.ExitCode != 0 || third.Stdout != "" || third.Stderr != "No final review is pending.\n" {
 		t.Fatalf("review-only with nothing pending = exit %d err %v\nstdout:\n%s\nstderr:\n%s", third.ExitCode, third.Err, third.Stdout, third.Stderr)
 	}
 	if trace := readProcessTrace(t, suite.layout.Trace); len(trace) != 0 {

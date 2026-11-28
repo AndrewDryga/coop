@@ -204,6 +204,133 @@ func TestLoopRejectsReviewOnlyWithATaskLimit(t *testing.T) {
 	}
 }
 
+// A review-only run with no review to settle says so before it looks for a container runtime or
+// builds an image. The runtime here writes down every call and then fails, and an image check or
+// build can only go through it, so an empty record shows that neither ran. A pending-review record,
+// a completion window a killed process left (the loop's start recovers it into review subjects), a
+// task named with --review-task, or a window record the check cannot read each leave the run to
+// the loop, which looks for the runtime first.
+func TestLoopReviewOnlyWithNothingPendingStopsBeforeTheRuntime(t *testing.T) {
+	hermeticGit(t)
+	const completed = "2026-11-28-completed"
+	// fixture is a repository whose queue holds one todo task and one completed one that no review
+	// covers yet, and an app signed in to claude whose runtime records its calls in calls.
+	fixture := func(t *testing.T) (a *app, repo, root, calls string) {
+		t.Helper()
+		repo, git := gitrepo.NewCommitted(t)
+		if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".agent/\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", ".gitignore")
+		git("commit", "-q", "-m", "ignore the queue")
+		root = filepath.Join(repo, ".agent", "tasks")
+		for _, id := range []string{"2026-11-28-queued", completed} {
+			dir := filepath.Join(root, tasks.StateTodo, id)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "task.md"), []byte("# "+id+"\n\n- [x] work verified\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(repo, "work.txt"), []byte("work\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "work.txt")
+		git("commit", "-q", "-m", "work\n\nCoop-Task: "+completed)
+		item, ok, err := tasks.CurrentTask(root, completed)
+		if err != nil || !ok {
+			t.Fatalf("task = %+v, %v, %v", item, ok, err)
+		}
+		if err := tasks.CompleteTrustedTask(repo, root, item); err != nil {
+			t.Fatal(err)
+		}
+		calls = filepath.Join(t.TempDir(), "runtime-calls")
+		shim := filepath.Join(t.TempDir(), "runtime")
+		if err := os.WriteFile(shim, []byte("#!/bin/sh\necho \"$*\" >> "+strconv.Quote(calls)+"\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: repo, RuntimeName: shim}
+		signInCred(t, cfg, "claude", "default")
+		return &app{cfg: cfg}, repo, root, calls
+	}
+	run := func(t *testing.T, a *app, args ...string) (code int, out string, err error) {
+		t.Helper()
+		out = captureStderr(t, func() { code, err = a.cmdLoop(append([]string{"claude", "--review-only"}, args...)) })
+		return code, out, err
+	}
+	t.Run("nothing pending", func(t *testing.T) {
+		a, _, root, calls := fixture(t)
+		code, out, err := run(t, a, "--preflight")
+		if code != 0 || err != nil || out != "No final review is pending.\n" {
+			t.Fatalf("review-only with nothing pending = (%d, %v), output %q; want exit 0 and the one line", code, err, out)
+		}
+		if recorded, readErr := os.ReadFile(calls); !errors.Is(readErr, os.ErrNotExist) {
+			t.Errorf("the runtime ran before the answer: %q, %v", recorded, readErr)
+		}
+		for id, state := range map[string]string{"2026-11-28-queued": tasks.StateTodo, completed: tasks.StateDone} {
+			if current, ok, err := tasks.CurrentTask(root, id); err != nil || !ok || current.State != state {
+				t.Errorf("task %s = %+v, %v, %v; want it left in %s", id, current, ok, err, state)
+			}
+		}
+	})
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, repo, root string)
+		args    []string
+	}{
+		{"a pending-review record", func(t *testing.T, repo, root string) {
+			plan, err := tasks.NewPendingReviewPlan(repo, []string{root}, forkspace.GitOut(repo, "rev-parse", "HEAD~1"), "digest", "coop loop claude",
+				tasks.PendingReviewStage{Targets: []string{"claude@default"}, Writes: "tasks"}, 3, false, tasks.PendingReviewStage{}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tasks.EnrollExistingPendingReviews(repo, []string{root}, []string{completed}, plan); err != nil {
+				t.Fatal(err)
+			}
+		}, nil},
+		{"a completion window its owner left", func(t *testing.T, _, root string) {
+			windows, err := tasks.BeginCompletionWindows([]string{root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := windows.Abandon(); err != nil { // what a killed process leaves
+				t.Fatal(err)
+			}
+		}, nil},
+		{"a task named with --review-task", func(*testing.T, string, string) {}, []string{"--review-task", completed}},
+		{"a window record it cannot read", func(t *testing.T, _, root string) {
+			name, err := tasks.CompletionWindowIndexName(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry, err := tasks.OpenLeaseAuthorityRoot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer registry.Close()
+			if err := tasks.AtomicWriteTaskFile(registry, name, []byte("not a record\n")); err != nil {
+				t.Fatal(err)
+			}
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, repo, root, calls := fixture(t)
+			tc.prepare(t, repo, root)
+			code, out, err := run(t, a, tc.args...)
+			if code != -1 || err == nil || !strings.Contains(err.Error(), "isn't a usable container runtime") {
+				t.Fatalf("review-only = (%d, %v), want the loop's runtime check to refuse this runtime\n%s", code, err, out)
+			}
+			if recorded, readErr := os.ReadFile(calls); readErr != nil || string(recorded) != "--version\n" {
+				t.Errorf("runtime calls = %q, %v; want the runtime check's one", recorded, readErr)
+			}
+			if strings.Contains(out, "No final review is pending") {
+				t.Errorf("the run answered before the loop could look:\n%s", out)
+			}
+		})
+	}
+}
+
 // A loop outside Git refuses before it prepares anything: the runtime here is one that does not
 // exist, so reaching the runtime check first would report that instead of the folder's problem.
 func TestLoopChecksForGitBeforePreparing(t *testing.T) {

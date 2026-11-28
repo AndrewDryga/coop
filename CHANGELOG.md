@@ -12,7 +12,8 @@
   when that loop started and the command that finishes the review. `coop tasks watch --json` lists
   them under `pending_reviews`, with `loop_running` on those a running loop will review itself.
 - `coop loop --review-only` finishes a final review an earlier run left pending and stops without
-  starting other tasks. `coop tasks done` names it when a pending review holds back a close.
+  starting other tasks. With no review pending it says so at once, without Docker or the box image.
+  `coop tasks done` names it when a pending review holds back a close.
 - `coop tasks unblock` moves on a task a final review reopened when a later task the review saw
   gained another commit with its `Coop-Task` trailer. It refused before, and so did
   `coop tasks done`, so only rewriting Git history freed the task. The task's rework is still a

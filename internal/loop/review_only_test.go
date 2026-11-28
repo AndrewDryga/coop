@@ -217,8 +217,9 @@ func TestReviewOnlyWithNoPendingReviewNeedsNoImage(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("review-only run with nothing pending = (%d, %v), want (0, nil) without an image\n%s", code, err, out)
 	}
-	if !strings.HasSuffix(out, "No final review is pending.\n") || strings.Contains(out, "✓") || strings.Contains(out, "pre-flight") {
-		t.Errorf("output = %q, want the one line and no verdict or pre-flight", out)
+	// The config line, then the answer: no verdict, no pre-flight and nothing else.
+	if want := "Using .agent/loop.yaml\nNo final review is pending.\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
 	}
 	for id, state := range map[string]string{"queued-task": stateTodo, answeredTask: stateBlocked} {
 		if current, ok, err := tasks.CurrentTask(root, id); err != nil || !ok || current.State != state {
