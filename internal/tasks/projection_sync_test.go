@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,194 @@ func TestSyncProjectionTreeRefusesBeforeWriting(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dst); err != nil || len(entries) != 0 {
 		t.Fatalf("refused sync wrote into the canonical folder: %v, %v", entries, err)
+	}
+}
+
+// A person's note reaches only the project's log.md while a fork holds the task: here an answer
+// changed in coop tasks decisions -i after the unblock. The fork's hand-back copied the fork's log
+// over the project's and dropped the note.
+func TestForkHandBackKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
+	const first, second = "Retry after verifying the marker.", "Retry twice, then stop."
+	repo, root, assignment := acceptedForkDecision(t, "log-note", false)
+	if code, err := tasksFolderUnblock(repo, root, []string{"assigned", first}); code != 0 || err != nil {
+		t.Fatalf("tasks unblock = (%d, %v)", code, err)
+	}
+	canonical, _ := mustCurrentTask(t, root, "assigned")
+	var out bytes.Buffer
+	if code, err := runDecisionBrowser(repo, decisionRefs(root, "", []Item{canonical}), strings.NewReader(second+"\n"), &out); code != 0 || err != nil {
+		t.Fatalf("decision browser = (%d, %v)", code, err)
+	}
+	changed := "- " + changedAnswer + second + "\n"
+	if log := readFileString(filepath.Join(canonical.Dir, "log.md")); strings.Count(log, changed) != 1 {
+		t.Fatalf("project log before the hand-back:\n%s\nwant one %q line", log, changed)
+	}
+	resumed := selectResumedForkDecisionAfterUnblock(t, repo, root, assignment)
+	if err := PrepareForkProjectionForRun(repo, root, "assigned", resumed.Owner); err != nil {
+		t.Fatal(err)
+	}
+	projected, _ := mustCurrentTask(t, resumed.Owner.Projection, "assigned")
+	if err := AppendTaskLogEntry(projected.Dir, "Retried the write twice."); err != nil {
+		t.Fatal(err)
+	}
+	forkLog := readFileString(filepath.Join(projected.Dir, "log.md"))
+	if strings.Contains(forkLog, changed) {
+		t.Fatalf("the fork's log already holds the project's note:\n%s", forkLog)
+	}
+	// Twice: a fork hands its task back after every pass, and the note stays, once.
+	for range 2 {
+		if _, err := AcceptForkProjection(repo, root, "assigned", resumed.Owner); err != nil {
+			t.Fatal(err)
+		}
+		canonical, _ = mustCurrentTask(t, root, "assigned")
+		if log := readFileString(filepath.Join(canonical.Dir, "log.md")); log != forkLog+"\n"+changed {
+			t.Fatalf("project log after the hand-back:\n%s\nwant the fork's log, then the project's own note:\n%s", log, forkLog+"\n"+changed)
+		}
+	}
+}
+
+// Landing copies the fork's log.md once more, over a project log that may have gained a note while
+// the reviewed work waited for its merge.
+func TestForkLandingKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
+	const note = "Checked the marker by hand before the merge."
+	root := filepath.Join(t.TempDir(), "tasks")
+	taskWithCompletedChecklist(t, root, StateTodo, "land-me")
+	repo := filepath.Join(t.TempDir(), "project")
+	workspace, identity := testAssignmentFork(t, repo, "log-land")
+	assignment, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
+		AuthorityRepo: repo, Fork: identity, WorkspaceRoot: workspace,
+		BaselineHead: strings.Repeat("a", 40), LeaseOwner: testLeaseOwner(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := assignment.Lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	projected, _ := mustCurrentTask(t, assignment.Owner.Projection, "land-me")
+	if err := AppendTaskLogEntry(projected.Dir, "Implemented and tested the change."); err != nil {
+		t.Fatal(err)
+	}
+	forkLog := readFileString(filepath.Join(projected.Dir, "log.md"))
+	if err := MoveTaskDir(assignment.Owner.Projection, projected, StateDone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcceptForkProjection(repo, root, "land-me", assignment.Owner); err != nil {
+		t.Fatal(err)
+	}
+	candidate, published, err := reviewAndPublishForkCandidate(t, repo, identity, strings.Repeat("b", 40), strings.Repeat("c", 40))
+	if err != nil || !published {
+		t.Fatalf("publish candidate = %+v, %v, %v", candidate, published, err)
+	}
+	canonical, _ := mustCurrentTask(t, root, "land-me")
+	if err := AppendTaskLogStrict(canonical.Dir, note); err != nil {
+		t.Fatal(err)
+	}
+	if err := FinalizeForkCandidateTask(repo, candidate, candidate.Assignments[0]); err != nil {
+		t.Fatal(err)
+	}
+	landed, ok := mustCurrentTask(t, root, "land-me")
+	if !ok || landed.State != StateDone {
+		t.Fatalf("landed task = %+v, ok=%v", landed, ok)
+	}
+	if log := readFileString(filepath.Join(landed.Dir, "log.md")); log != forkLog+"\n- "+note+"\n" {
+		t.Fatalf("landed log:\n%s\nwant the fork's log, then the project's own note:\n%s", log, forkLog+"\n- "+note+"\n")
+	}
+}
+
+// The lines a hand-back keeps are the ones the project's log.md has and the fork's copy lacks, after
+// the fork's own. Nothing to keep leaves the fork's copy as the plain copy left it.
+func TestSyncProjectionTreeKeepsTheProjectsOwnLogLines(t *testing.T) {
+	const given = "# Log — task\n\n- Claimed by a worker.\n"
+	const forkWork = "\n## Pass 2\n\n- Retried the write.\n"
+	nearLimit := given + strings.Repeat("- a long entry the fork wrote\n", taskMetadataFileLimit/30)
+	nearLimit = nearLimit[:taskMetadataFileLimit-8] + "\n"
+	for name, tc := range map[string]struct{ project, fork, want string }{ // "" is no log.md
+		"both gained lines": {
+			project: given + "\n- Answer changed: Use B.\n",
+			fork:    given + forkWork,
+			want:    given + forkWork + "\n- Answer changed: Use B.\n",
+		},
+		"a line in both logs appears once": {
+			project: given + "\n- Answer changed: Use B.\n\n- Unblocked: Use B.\n",
+			fork:    given + "\n- Unblocked: Use B.\n" + forkWork,
+			want:    given + "\n- Unblocked: Use B.\n" + forkWork + "\n- Answer changed: Use B.\n",
+		},
+		"kept lines keep the blank line between them": {
+			project: given + "\n- Answer changed: Use B.\n\n- Unblocked: Use B.\n\nChecked the marker by hand.\n\n\nIt was stale.\n",
+			fork:    given + "\n- Unblocked: Use B.\n" + forkWork,
+			want:    given + "\n- Unblocked: Use B.\n" + forkWork + "\n- Answer changed: Use B.\n\nChecked the marker by hand.\n\nIt was stale.\n",
+		},
+		"the fork's log has no final newline": {
+			project: given + "\n- Answer changed: Use B.\n",
+			fork:    given + "\n- Retried the write.",
+			want:    given + "\n- Retried the write.\n- Answer changed: Use B.\n",
+		},
+		"the project's log is unchanged since the fork took the task": {
+			project: given,
+			fork:    given + forkWork,
+			want:    given + forkWork,
+		},
+		"the project's log ends in the middle of a line the fork went on with": {
+			project: given + "\n- Retried",
+			fork:    given + "\n- Retried the write.\n",
+			want:    given + "\n- Retried the write.\n",
+		},
+		// Nothing records which side changed a line, so the project's wording is kept too.
+		"a line the fork reworded comes back after the fork's own": {
+			project: given,
+			fork:    "# Log — task\n\n- Claimed by one worker.\n" + forkWork,
+			want:    "# Log — task\n\n- Claimed by one worker.\n" + forkWork + "\n- Claimed by a worker.\n",
+		},
+		"the project has no log": {
+			fork: given + forkWork,
+			want: given + forkWork,
+		},
+		"the fork's copy has no log": {
+			project: given + "\n- Answer changed: Use B.\n",
+			want:    given + "\n- Answer changed: Use B.\n",
+		},
+		"neither has a log": {},
+		// A hand-back does not fail over a note: these two logs are copied as they always were.
+		"the kept lines would pass the task file limit": {
+			project: given + "\n- Answer changed: Use B.\n",
+			fork:    nearLimit,
+			want:    nearLimit,
+		},
+		"the fork's log is past the task file limit": {
+			project: given + "\n- Answer changed: Use B.\n",
+			fork:    nearLimit + nearLimit,
+			want:    nearLimit + nearLimit,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src, dst := t.TempDir(), filepath.Join(t.TempDir(), StateInProgress, "task")
+			writeTaskFile(t, filepath.Join(src, "task.md"), "# Task\n")
+			writeTaskFile(t, filepath.Join(dst, "task.md"), "# Task\n")
+			if tc.fork != "" {
+				writeTaskFile(t, filepath.Join(src, "log.md"), tc.fork)
+			}
+			if tc.project != "" {
+				writeTaskFile(t, filepath.Join(dst, "log.md"), tc.project)
+			}
+			// Twice: a fork hands the same task back after every pass, and once more when it lands.
+			for round := range 2 {
+				if err := syncProjectionTree(src, dst, filepath.Join("/fork", "tasks", StateInProgress, "task"), false); err != nil {
+					t.Fatal(err)
+				}
+				got, err := os.ReadFile(filepath.Join(dst, "log.md"))
+				if tc.want == "" {
+					if !os.IsNotExist(err) {
+						t.Fatalf("hand-back %d left a log.md: %q, %v", round+1, got, err)
+					}
+					continue
+				}
+				if err != nil || string(got) != tc.want {
+					end := func(log string) string { return log[max(0, len(log)-300):] } // two logs are megabytes long
+					t.Fatalf("project log after hand-back %d is %d bytes ending %q, %v\nwant %d bytes ending %q",
+						round+1, len(got), end(string(got)), err, len(tc.want), end(tc.want))
+				}
+			}
+		})
 	}
 }
 

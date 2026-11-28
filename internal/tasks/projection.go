@@ -1082,9 +1082,12 @@ func syncProjectionTree(src, dst, shown string, completed bool) error {
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if name == "decision.md" {
+		switch name {
+		case "decision.md":
 			err = syncProjectionDecision(src, dst)
-		} else {
+		case "log.md":
+			err = syncProjectionLog(src, dst)
+		default:
 			err = replaceProjectionFile(from, to)
 		}
 		if err != nil {
@@ -1099,6 +1102,9 @@ func syncProjectionTree(src, dst, shown string, completed bool) error {
 		name := entry.Name()
 		if name == TaskIdentityFile || !projectionSyncTopLevel[name] || sourceNames[name] {
 			continue
+		}
+		if name == "log.md" {
+			continue // the fork's copy has none, so every line in it is the project's own
 		}
 		if err := removeCanonicalProjectionEntry(filepath.Join(dst, name)); err != nil {
 			return err
@@ -1135,6 +1141,75 @@ func syncProjectionDecision(src, dst string) error {
 		body = withAnswerOf(withoutAnswers(body), current)
 	}
 	return AtomicWriteTaskFile(project, "decision.md", body)
+}
+
+// syncProjectionLog copies the fork's log.md into the project's task folder dst and keeps, after the
+// fork's lines, the ones only the project's log.md has. A person's note reaches just the project's
+// log while the fork holds the task: an answer changed in coop tasks decisions -i, a hand edit. The
+// fork's copy never held it, so copying that copy over the project's log dropped the note. A
+// hand-back does not fail over a note: a log that cannot be read for this, or that would pass the
+// task file limit with the lines added, is copied as it is.
+func syncProjectionLog(src, dst string) error {
+	plain := func() error {
+		return replaceProjectionFile(filepath.Join(src, "log.md"), filepath.Join(dst, "log.md"))
+	}
+	copied, _, err := openProjectionRoot(src)
+	if err != nil {
+		return plain()
+	}
+	defer copied.Close()
+	project, err := OpenTaskMetadataRoot(dst)
+	if err != nil {
+		return plain()
+	}
+	defer project.Close()
+	fork, err := ReadTaskMetadataFile(copied, "log.md")
+	if err != nil {
+		return plain()
+	}
+	current, exists, err := readOptionalTaskMetadataFile(project, "log.md")
+	if err != nil || !exists {
+		return plain()
+	}
+	kept := projectOnlyLogLines(current, fork)
+	if kept == "" || len(fork)+len(kept)+2 > taskMetadataFileLimit {
+		return plain()
+	}
+	// One rename, so the project's log is never left without its own lines. They follow a newline,
+	// as every appended note does.
+	return AtomicWriteTaskFile(project, "log.md", slices.Concat(fork, []byte("\n"+kept+"\n")))
+}
+
+// projectOnlyLogLines returns the lines of project, the project's log.md, that fork, the fork's
+// copy, lacks: what follows the part both logs start with, without any line the fork's copy holds
+// somewhere, such as the unblock note the host writes into both. One blank line between kept lines
+// stays, since a note ends at a blank line. Nothing records which side changed a line, so a line the
+// fork reworded or removed in its copy counts as the project's own and comes back.
+func projectOnlyLogLines(project, fork []byte) string {
+	if bytes.HasPrefix(fork, project) {
+		return "" // the fork only added to the log it was given
+	}
+	shared := 0
+	for shared < len(project) && shared < len(fork) && project[shared] == fork[shared] {
+		shared++
+	}
+	shared = bytes.LastIndexByte(project[:shared], '\n') + 1 // back to the start of a line
+	inFork := make(map[string]bool)
+	for _, line := range strings.Split(string(fork), "\n") {
+		inFork[line] = true
+	}
+	var kept []string
+	for _, line := range strings.Split(string(project[shared:]), "\n") {
+		switch {
+		case strings.TrimSpace(line) == "":
+			if len(kept) > 0 && kept[len(kept)-1] != "" {
+				kept = append(kept, "")
+			}
+		case !inFork[line]:
+			kept = append(kept, line)
+		}
+	}
+	return strings.TrimRight(strings.Join(kept, "\n"), "\n")
 }
 
 // withAnswerOf writes the person's answer from project, the project's decision.md, into body, the

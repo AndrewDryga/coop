@@ -39,6 +39,8 @@
   no longer fails with `no such file or directory` on a proposal that was imported meanwhile. A
   note for a task's `log.md` is also no longer refused when another command replaces that file
   just then.
+- A note in the `log.md` of a task that a fork is working on, such as an answer changed in
+  `coop tasks decisions -i`, is no longer dropped when the fork hands the task back.
 - A service bind mount must be written as a path inside the project. `coop up` refuses one that
   reaches the project through a link to it before it asks anything, and names the spelling to use,
   such as `../data`. `coop down` still stops services from such a file.
