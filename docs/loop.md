@@ -71,7 +71,7 @@ that finishes the review. `coop tasks watch --json` lists the waiting tasks unde
 To finish a pending review without starting other work, add `--review-only`, as in
 `coop loop claude --review-only`. The loop runs that review as usual: it works the tasks the review
 reopens, reviews again, and blocks a task for your decision at the round limit. Then it stops.
-Every other task stays where it is, and preflight doesn't run. The exit code covers the review
+It starts no other task, and preflight doesn't run. The exit code covers the review
 alone: `0` when it passed or no review was pending, `1` when it failed or a reopened task is
 unfinished, and `3` when one of its tasks waits for your decision. `--review-only` can't be
 combined with `--max-tasks`. With `--review-task`, it reviews those tasks and stops.
