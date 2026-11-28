@@ -3,7 +3,7 @@ name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
 sources: [internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 Sibling service definitions are agent-writable but execute on the host daemon. `readValidatedCompose`
@@ -68,6 +68,19 @@ never touches the folder), `coop down --delete-volumes` does not list it, and
 `{{.HostConfig.Mounts}}` fails the whole inspect). Measured on OrbStack, Engine 29.8.2: dir and file
 subpaths, read-only, nocopy, escape refused at `up`, after a swap between validation and snapshot
 (`beforeComposeSnapshot` seam) and at a forced restart (`TestRuntimeComposeSubpath*`).
+
+Accepted, not fixed (owner, 2026-11-28): the volume's `device` is the canonical workspace root as a
+path string, and Docker resolves that string when it first mounts the volume, after Coop's check.
+A box that can write a folder above the services workspace could swap that folder for a link in
+between, and the whole volume would be another host folder. The layout is a monorepo: a box open
+at the root, and services started for a member project that has its own Compose file. This comes
+from reading the code (review, 2026-11-27); nobody has reproduced it, and proving it means building
+the swap on real Docker. Plain binds had the same window before 768639dd, and the old wait for
+other boxes did not cover it. Two fixes were weighed and not built: compare what Docker mounted
+with what Coop checked before any service starts (one helper container per start, and the
+comparison must hold across the VM on macOS), or refuse a member's services while a box is open on
+a folder above it (stops working at the monorepo root). Task
+2026-11-27-check-the-workspace-volume-mounted-the-workspace has the decision.
 
 Locks (`service_start_locks.go`). Every start of a Compose project takes that project's start lock
 (`forkspace.LockServiceStart`), on every host, so two starts of one stack never overlap whatever each
@@ -213,6 +226,9 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+- 2026-11-28 — wrote down the unchecked moment between Coop's look at the workspace root and
+  Docker's first mount of the `coop-workspace` volume; the owner chose to leave it (task
+  2026-11-27-check-the-workspace-volume-mounted-the-workspace).
 - 2026-11-27 — a bind that reaches the workspace through a link to it validated, then was refused when
   the snapshot was built: by `coop up` after its review, and by `DownServicesFile`, which `coop down`
   survived only through its stop by label (task 2026-11-27-service-binds-spelled-through-another-alias-of-t).
