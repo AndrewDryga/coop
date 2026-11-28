@@ -1195,7 +1195,7 @@ func TestRejectedUnownedCompletionKeepsAProseStateRecord(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rejected, err := rejectUnownedCompletions(completed, QueuedTask{}, nil); err != nil || !slices.Equal(rejected, []string{"rogue"}) {
+			if rejected, err := rejectUnownedCompletions(completed, QueuedTask{}, nil, nil); err != nil || !slices.Equal(rejected, []string{"rogue"}) {
 				t.Fatalf("rejected = %v, %v", rejected, err)
 			}
 			current, ok := mustCurrentTask(t, root, "rogue")

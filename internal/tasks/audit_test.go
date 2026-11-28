@@ -85,7 +85,7 @@ func TestCompletionWindowAndRestoreRespectForeignLease(t *testing.T) {
 	if want := []string{"assigned", "finalized", "foreign", "rogue", "spoofed"}; !slices.Equal(gotIDs, want) {
 		t.Fatalf("window completions = %v, want %v", gotIDs, want)
 	}
-	rejected, err := rejectUnownedCompletions(completed, QueuedTask{Root: root, Item: assigned}, nil)
+	rejected, err := rejectUnownedCompletions(completed, QueuedTask{Root: root, Item: assigned}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +576,8 @@ func TestReviewCompletionWindowRejectsInPlaceArchiveMutation(t *testing.T) {
 
 // The 2026-11-05 emisar incident: the supervisor appended gate evidence to an archived subject's
 // log.md while the final review ran. The audit says the archive changed and names the folder, and
-// the task's log says the same; only a task the stage really moved is called unleased.
+// the task's log says the same. A task moved to done beside it is named as a move from outside the
+// loop, since the review box cannot move one, and is not called unleased.
 func TestReviewCompletionWindowNamesAnArchiveThatChangedDuringTheReview(t *testing.T) {
 	root := t.TempDir()
 	archived := taskWithCompletedChecklist(t, root, StateDone, "evidence-added-during-review")
@@ -600,17 +601,17 @@ func TestReviewCompletionWindowNamesAnArchiveThatChangedDuringTheReview(t *testi
 		!strings.Contains(err.Error(), string(filepath.Separator)+filepath.Join(StateDone, archived.ID)+" changed after it started") {
 		t.Fatalf("archive change audit = %v, want the changed folder named", err)
 	}
-	for _, blame := range []string{"unleased task(s) " + archived.ID, "lifecycle changed for " + archived.ID, "completion set changed for " + archived.ID} {
+	for _, blame := range []string{"unleased task(s) " + archived.ID, "lifecycle changed for " + archived.ID, "completion set changed for " + archived.ID, rogue.ID} {
 		if strings.Contains(err.Error(), blame) {
 			t.Errorf("archive change audit reports %q: %v", blame, err)
 		}
 	}
-	if !strings.Contains(err.Error(), "completion rejected for unleased task(s) "+rogue.ID) {
-		t.Errorf("the task the stage moved is not reported as unleased: %v", err)
+	if moved := windows.MovedOutside(); !slices.Equal(moved, []string{rogue.ID}) {
+		t.Errorf("tasks moved outside the loop = %v, want [%s]", moved, rogue.ID)
 	}
 	logs := map[string]string{
 		archived.ID: "archived folder changed while a final review was running",
-		rogue.ID:    "this provider iteration moved a task it did not lease",
+		rogue.ID:    "a process outside this loop moved this task to done while a review ran",
 	}
 	for id, want := range logs {
 		log, readErr := os.ReadFile(filepath.Join(root, StateInProgress, id, "log.md"))
@@ -803,33 +804,130 @@ func TestReviewCompletionWindowSubjectStaysStrictBesideConcurrentActivity(t *tes
 	}
 }
 
-// TestReviewCompletionWindowRejectsRawNonSubjectCompletion: subject scoping tolerates only
-// completions a host authority finalized — a raw folder move into done (the review box completing
-// a task itself) is still rejected and restored even though the task is not a review subject.
-func TestReviewCompletionWindowRejectsRawNonSubjectCompletion(t *testing.T) {
-	root := t.TempDir()
-	subject := taskWithCompletedChecklist(t, root, StateDone, "raw-review-subject")
-	if err := CompleteTrustedTask("", root, subject); err != nil {
-		t.Fatal(err)
+// A task moved to done by hand while a loop box runs is never accepted, whichever box it is. A work
+// box can move a task folder, so its audit rejects the move as the box's and the run stops, as it
+// always has. A review box mounts every queue read-only, so under a subject contract the same move
+// came from a process outside the loop: the task goes back to in progress with its notes kept and a
+// log note that says so, and the review does not fail over it.
+func TestCompletionWindowReturnsAHandMoveWithoutBlamingAReview(t *testing.T) {
+	const notes = "drafted the outline by hand"
+	seed := func(t *testing.T) (root string, subject, moved Item) {
+		root = t.TempDir()
+		subject = taskWithCompletedChecklist(t, root, StateDone, "reviewed-subject")
+		if err := CompleteTrustedTask("", root, subject); err != nil {
+			t.Fatal(err)
+		}
+		subject, _ = mustCurrentTask(t, root, subject.ID)
+		moved = taskWithCompletedChecklist(t, root, StateTodo, "moved-by-hand")
+		writeTaskFile(t, filepath.Join(moved.Dir, "state.md"), "# State\n\n**Status:** in progress\n**Done so far:** "+notes+"\n**Next action:** finish section two\n**Traps:** none\n")
+		return root, subject, moved
 	}
-	rogue := taskWithCompletedChecklist(t, root, StateTodo, "raw-review-completion")
-	windows, err := BeginReviewCompletionWindows([]string{root}, []string{subject.ID})
-	if err != nil {
-		t.Fatal(err)
+	restored := func(t *testing.T, root, id, wantStatus, wantNote, never string) {
+		t.Helper()
+		current, ok := mustCurrentTask(t, root, id)
+		if !ok || current.State != StateInProgress {
+			t.Fatalf("moved task = %+v, ok=%v; want it back in progress", current, ok)
+		}
+		if fields, err := ReadTaskState(current.Dir); err != nil || fields.DoneSoFar != notes || fields.Status != wantStatus {
+			t.Fatalf("moved task state.md = %+v, %v; want its notes kept and status %q", fields, err, wantStatus)
+		}
+		log := readFileString(filepath.Join(current.Dir, "log.md"))
+		if !strings.Contains(log, wantNote) || strings.Contains(log, never) {
+			t.Fatalf("moved task log.md = %q; want %q and never %q", log, wantNote, never)
+		}
 	}
-	if err := MoveTaskDir(root, rogue, StateDone); err != nil {
-		t.Fatal(err)
-	}
-	concurrent, err := windows.FinishReview()
-	if err == nil || !strings.Contains(err.Error(), rogue.ID) {
-		t.Fatalf("raw non-subject completion audit = %v, want ownership failure", err)
-	}
-	if len(concurrent) != 0 {
-		t.Fatalf("unowned completion was reported as concurrent host activity: %v", concurrent)
-	}
-	if !pathExists(filepath.Join(root, StateInProgress, rogue.ID)) || pathExists(filepath.Join(root, StateDone, rogue.ID)) {
-		t.Fatal("raw non-subject completion was not restored")
-	}
+	const workNote = "this provider iteration moved a task it did not lease"
+	const outsideNote = "a process outside this loop moved this task to done while a review ran"
+
+	t.Run("work box", func(t *testing.T) {
+		root, _, moved := seed(t)
+		assigned := taskWithCompletedChecklist(t, root, StateInProgress, "assigned")
+		windows, err := BeginWorkCompletionWindows([]string{root}, assigned.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := MoveTaskDir(root, moved, StateDone); err != nil {
+			t.Fatal(err)
+		}
+		err = windows.rejectAndClose(QueuedTask{Root: root, Item: assigned})
+		if err == nil || !strings.Contains(err.Error(), "completion rejected for unleased task(s) "+moved.ID) {
+			t.Fatalf("work audit = %v, want the unleased move rejected", err)
+		}
+		restored(t, root, moved.ID, "in progress — completion rejected", workNote, outsideNote)
+	})
+
+	t.Run("review box", func(t *testing.T) {
+		root, subject, moved := seed(t)
+		windows, err := BeginReviewCompletionWindows([]string{root}, []string{subject.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := MoveTaskDir(root, moved, StateDone); err != nil {
+			t.Fatal(err)
+		}
+		concurrent, err := windows.FinishReview()
+		if err != nil {
+			t.Fatalf("a move outside the loop failed the review audit: %v", err)
+		}
+		if len(concurrent) != 0 {
+			t.Fatalf("a move outside the loop was taken as a host completion: %v", concurrent)
+		}
+		if got := windows.MovedOutside(); !slices.Equal(got, []string{moved.ID}) {
+			t.Fatalf("tasks moved outside the loop = %v, want [%s]", got, moved.ID)
+		}
+		restored(t, root, moved.ID, "in progress — moved to done outside the loop", outsideNote, workNote)
+		if kept, ok := mustCurrentTask(t, root, subject.ID); !ok || kept.State != StateDone || !taskCompletionRecorded(root, kept) {
+			t.Fatalf("review subject = %+v, ok=%v; want it archived with its receipt", kept, ok)
+		}
+	})
+}
+
+// Only a task that reached done during a review with subjects is a move from outside the loop. An
+// archived task that changed in place, and any move during a box with no subjects (pre-flight,
+// rebase), still fail the audit.
+func TestReviewCompletionWindowStaysStrictForOtherChanges(t *testing.T) {
+	t.Run("archived task changed in place", func(t *testing.T) {
+		root := t.TempDir()
+		subject := taskWithCompletedChecklist(t, root, StateDone, "strict-subject")
+		archived := taskWithCompletedChecklist(t, root, StateDone, "changed-in-place")
+		for _, task := range []Item{subject, archived} {
+			if err := CompleteTrustedTask("", root, task); err != nil {
+				t.Fatal(err)
+			}
+		}
+		archived, _ = mustCurrentTask(t, root, archived.ID)
+		windows, err := BeginReviewCompletionWindows([]string{root}, []string{subject.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTaskFile(t, filepath.Join(archived.Dir, "task.md"), "# changed in place\n")
+		if _, err := windows.FinishReview(); err == nil || !strings.Contains(err.Error(), "unleased task(s) "+archived.ID) {
+			t.Fatalf("changed archive audit = %v, want it rejected", err)
+		}
+		if moved := windows.MovedOutside(); len(moved) != 0 {
+			t.Fatalf("a changed archive was named as moved outside the loop: %v", moved)
+		}
+	})
+	t.Run("no subjects", func(t *testing.T) {
+		root := t.TempDir()
+		rogue := taskWithCompletedChecklist(t, root, StateTodo, "moved-without-subjects")
+		windows, err := BeginReviewCompletionWindows([]string{root}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := MoveTaskDir(root, rogue, StateDone); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := windows.FinishReview(); err == nil || !strings.Contains(err.Error(), "unleased task(s) "+rogue.ID) {
+			t.Fatalf("subject-free audit = %v, want the move rejected", err)
+		}
+		if moved := windows.MovedOutside(); len(moved) != 0 {
+			t.Fatalf("a subject-free window named a move outside the loop: %v", moved)
+		}
+		if !pathExists(filepath.Join(root, StateInProgress, rogue.ID)) || pathExists(filepath.Join(root, StateDone, rogue.ID)) {
+			t.Fatal("the move was not restored")
+		}
+	})
 }
 
 // TestReviewCompletionWindowWithoutSubjectsStaysStrict: concurrent-activity tolerance exists only

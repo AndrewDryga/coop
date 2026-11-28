@@ -238,6 +238,7 @@ func (c *Control) runReview(ctx context.Context, repo, img string, rev *ladder.R
 			return last, errors.Join(runErr, windows.Close()) // nothing ran in the box to audit
 		}
 		observed, completionErr := windows.FinishReview()
+		noteMovedOutside(windows.MovedOutside())
 		if len(observed) > 0 {
 			ui.Note("Another session completed %s during this review. Reviewing it before finishing.", ui.Count(len(observed), "task"))
 			concurrent = slices.Compact(slices.Sorted(slices.Values(append(concurrent, observed...))))
@@ -346,6 +347,26 @@ func (c *Control) runReview(ctx context.Context, repo, img string, rev *ladder.R
 			return last, fmt.Errorf("review stage was still rate limited after %d waits — stopping (a review that can't run is never an accept)", maxLimitWaits)
 		}
 	}
+}
+
+// noteMovedOutside names the tasks a review's audit returned to in progress because a process
+// outside the loop moved them to done while the review ran. A review box cannot change the task
+// queue, so the move does not fail the review; the person who made it closes the task properly.
+func noteMovedOutside(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	headline, cause := "A task was moved to done outside this loop", ids[0]+" was moved to done by a process outside this loop while the review ran, not with `coop tasks done`.\nIt is back in progress with its notes kept."
+	if len(ids) > 1 {
+		headline = fmt.Sprintf("%s were moved to done outside this loop", ui.Count(len(ids), "task"))
+		cause = strings.Join(ids, ", ") + " were moved to done by a process outside this loop while the review ran, not with `coop tasks done`.\nThey are back in progress with their notes kept."
+	}
+	rows := make([][2]string, len(ids))
+	for i, id := range ids {
+		rows[i][1] = "coop tasks done " + id
+	}
+	rows[0][0] = "Close when finished:"
+	ui.Alert(headline, cause, rows...)
 }
 
 // reviewNotStarted is a review stage that ran out of attempts while its box's services would not
@@ -546,6 +567,7 @@ func (c *Control) runReviewCorrection(ctx context.Context, repo, img string, rev
 		return result, errors.Join(runErr, windows.Close()) // nothing ran in the box to audit
 	}
 	observed, completionErr := windows.FinishReview()
+	noteMovedOutside(windows.MovedOutside())
 	result.concurrent = slices.Compact(slices.Sorted(slices.Values(append(result.concurrent, observed...))))
 	if completionErr != nil {
 		return result, fmt.Errorf("%w: task completion changed during the review correction: %v", tasks.ErrCompletionWindowAudit, completionErr)

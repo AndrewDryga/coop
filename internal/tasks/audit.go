@@ -1481,7 +1481,10 @@ func restoreTaskMetadata(taskDir string, snapshots map[string]taskMetadataSnapsh
 // acquired, only a matching host-only completion receipt proves a released foreign controller
 // finalized the folder; provider-writable task metadata is never ownership evidence. A review's
 // own subjects are restored the same way, under a note that names the archive change instead.
-func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, subjects []string) ([]string, error) {
+// outside, set only for a review under a subject contract, picks the tasks that reached done during
+// the window: a review box mounts every queue read-only, so a process outside the loop moved them,
+// and their note says so instead of blaming the box.
+func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, subjects []string, outside func(QueuedTask) bool) ([]string, error) {
 	var rejected []string
 	var errs []error
 	for _, task := range tasks {
@@ -1502,8 +1505,11 @@ func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, subjects 
 		}
 		rejected = append(rejected, task.Item.ID)
 		restore := restoreUnownedCompletion
-		if slices.Contains(subjects, task.Item.ID) {
+		switch {
+		case slices.Contains(subjects, task.Item.ID):
 			restore = restoreChangedReviewSubject
+		case outside != nil && outside(task):
+			restore = restoreOutsideCompletion
 		}
 		errs = append(errs, restore(QueuedTask{Root: task.Root, Item: current}), lock.clearCompleted(), lock.release())
 	}
@@ -4225,6 +4231,25 @@ func restoreChangedReviewSubject(task QueuedTask) error {
 	return errors.Join(
 		AppendTaskLogStrict(dir, note),
 		NormalizeTaskState(id, dir, "in progress — archive changed during review", "re-run `coop loop`; it works and reviews this task again", "its archived folder changed during a final review", "—"),
+	)
+}
+
+// restoreOutsideCompletion restores a task that reached done while a review box ran. That box
+// cannot change the task queue, so a process outside the loop moved it, and the note says so
+// instead of blaming the box. The task keeps its notes, as after a work box's unleased move, and
+// closes again through `coop tasks done` or the loop.
+func restoreOutsideCompletion(task QueuedTask) error {
+	id := task.Item.ID
+	if task.Item.State == StateDone {
+		if err := MoveTaskDir(task.Root, task.Item, StateInProgress); err != nil {
+			return fmt.Errorf("restore task %s moved outside the loop: %w", id, err)
+		}
+	}
+	dir := filepath.Join(task.Root, StateInProgress, id)
+	note := "completion rejected: a process outside this loop moved this task to done while a review ran, without `coop tasks done`. It is back in progress with its notes kept. Finish it, then close it with `coop tasks done` or re-run `coop loop`."
+	return errors.Join(
+		AppendTaskLogStrict(dir, note),
+		NormalizeTaskState(id, dir, "in progress — moved to done outside the loop", "finish this task, then close it with `coop tasks done` or re-run `coop loop`", "it was moved to done outside the loop", "—"),
 	)
 }
 

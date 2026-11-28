@@ -523,7 +523,14 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		suite.reset(t, loopRecoveryScenario(taskID, attempts))
 		result := runLoopReview(t, suite, work, loopReviewBudget(len(attempts)))
 		extraID := taskID + "-extra"
-		if result.Err != nil || result.ExitCode != 1 || !strings.Contains(result.Stderr, "completion rejected for unleased task(s) "+extraID) {
+		// The fixture moves the task from the host, where nothing mounts the queue read-only, so it
+		// stands in for a process outside the loop. The move is refused and named, the passed review
+		// stands, and the run stops on the task it left in progress.
+		output := visibleProcessText(result.Stderr)
+		if result.Err != nil || result.ExitCode != 1 ||
+			!strings.Contains(output, extraID+" was moved to done by a process outside this loop while the review ran") ||
+			!strings.Contains(output, "Final review left 1 task to finish") ||
+			strings.Contains(output, "Could not complete the final review") || strings.Contains(output, "unleased") {
 			t.Fatalf("signoff unowned completion = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
 		}
 		if !pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateInProgress, extraID)) ||

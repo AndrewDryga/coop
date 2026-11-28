@@ -120,6 +120,55 @@ func TestReviewAttemptsNameTheirCause(t *testing.T) {
 	})
 }
 
+// Tasks moved to done by hand while a review box runs were moved by a process outside the loop,
+// since the box cannot change the queue. The review still returns its result, and the run names
+// each moved task with the command that closes it.
+func TestReviewNamesTasksMovedToDoneOutsideTheLoop(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+	root := t.TempDir()
+	subject := taskForLease(t, root, stateDone, "task-a")
+	moved := []string{"moved-b", "moved-c"}
+	for _, id := range moved {
+		taskForLease(t, root, stateTodo, id)
+	}
+	c := New(&config.Config{RepoOverride: root, ConfigDir: t.TempDir()}, runtime.Runtime{Name: "true"}, "test", Host{})
+	c.net = newNetworkLog()
+	c.boxRun = func(spec box.RunSpec) (int, error) {
+		for _, id := range moved {
+			if err := os.Rename(filepath.Join(root, stateTodo, id), filepath.Join(root, stateDone, id)); err != nil {
+				return 1, err
+			}
+		}
+		_, err := io.WriteString(spec.Stdout, "AUDIT EVIDENCE — task-a — gate: fixture gate — findings: none\nREVIEW COMPLETE — PASS — reopened: none\n")
+		return 0, err
+	}
+	command := func(string, string, string, bool) ([]string, bool, bool) {
+		return []string{"review-fixture"}, false, false
+	}
+	var err error
+	output := captureStderr(t, func() {
+		_, err = c.runReview(context.Background(), root, "image", ladder.NewRotation([]agents.Target{{Provider: "claude"}}),
+			"", "review", "signoff", command, []string{root}, []string{subject.ID}, nil, loopcfg.ReviewWritesTasks, io.Discard, nil, nil, nil)
+	})
+	if err != nil {
+		t.Fatalf("review beside tasks moved outside the loop = %v\n%s", err, output)
+	}
+	want := "\n⚠ 2 tasks were moved to done outside this loop\n\n" +
+		"      moved-b, moved-c were moved to done by a process outside this loop while the review ran, not with `coop tasks done`.\n" +
+		"      They are back in progress with their notes kept.\n\n" +
+		"  Close when finished: coop tasks done moved-b\n" +
+		"                       coop tasks done moved-c\n"
+	if !strings.Contains(output, want) {
+		t.Errorf("review output does not name the moved tasks; want\n%s\ngot\n%s", want, output)
+	}
+	for _, id := range moved {
+		if !pathExists(filepath.Join(root, stateInProgress, id)) || pathExists(filepath.Join(root, stateDone, id)) {
+			t.Errorf("task %s moved outside the loop was not returned to in progress", id)
+		}
+	}
+}
+
 func TestWorkCredentialFallbackReusesServicesOnlyFromCleanUnchangedTree(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))

@@ -9,7 +9,10 @@ updated: 2026-11-28
 `between`, `signoff`, and `verify` default to `writes: tasks`. The name is retained for
 configuration compatibility, but it means task-decision authority rather than filesystem write
 access: the whole repository, including every queue, is mounted read-only. The box runner has no
-writable-descendant mechanism to restore accidentally.
+writable-descendant mechanism to restore accidentally. The completion audit relies on this: a
+task that reaches done without host authority while a review with subjects runs was moved by a
+process outside the loop, so it is returned to in progress without failing the review (see
+[[signoff-scope-is-run-anchored]]). A writable queue in a review box would break that.
 
 Reviews emit exactly one bounded `AUDIT EVIDENCE` line per named subject and a terminal
 `REVIEW COMPLETE` receipt. The findings field's no-findings grammar is exact: bare `none`
@@ -183,6 +186,9 @@ back to signoff. They never derive authority by scanning historical archives.
 
 ## Changelog
 
+- 2026-11-28 — the completion audit now relies on the read-only queue mount: a task moved to done
+  during a review is an outside process's move (task
+  2026-11-28-name-an-outside-process-not-the-review-when-a-ta).
 - 2026-11-28 — an unblock sets aside a later task the review recorded when it was bound again after
   the review, instead of refusing for good (task
   2026-11-28-check-whether-a-reopened-task-can-be-stranded-by).

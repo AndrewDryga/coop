@@ -990,3 +990,107 @@ func TestProviderScriptedLoopPendingReviewDropsASubjectThatLeftTheArchive(t *tes
 		}
 	}
 }
+
+// Someone moved a todo task to done by hand while a --review-only pass's final review ran. A review
+// box mounts the queue read-only, so the move came from outside the loop. The review keeps its passed
+// result for the task it covered, the moved task goes back to in progress with its notes kept and a
+// log note that says what happened, and `coop tasks done` closes it after that. Before 2026-11-28 the
+// run failed (exit 1), the review stayed pending, and the note blamed "this provider iteration".
+func TestProviderScriptedLoopPendingReviewKeepsItsResultWhenATaskIsMovedOutside(t *testing.T) {
+	suite := newDirectProcessSuite(t)
+	resetLoopProcessRepo(t, suite)
+	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
+
+	taskID, movedID := "a-reviewed", "b-moved-by-hand"
+	seedLoopProcessTask(t, suite.layout.Repo, taskID)
+	seedLoopProcessTask(t, suite.layout.Repo, movedID)
+	work := loopRecoveryTarget("claude", "work-model", "work")
+	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
+	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	suite.reset(t, loopProcessScenario{
+		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
+		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{{TaskID: taskID, Target: work, Stage: "work", Result: "complete"}}},
+	})
+	firstCtx, firstCancel := context.WithTimeout(context.Background(), scriptedLoopBudget(t, suite))
+	first := procharness.Run(firstCtx, procharness.Command{
+		Path: suite.coopBin, Args: []string{"loop", work, "--max-tasks", "1", "--no-preflight", "--no-mcp"},
+		Dir: suite.layout.Repo, Env: suite.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+	})
+	firstCancel()
+	if first.Err != nil || first.ExitCode != 0 || !strings.Contains(first.Stderr, "Final review remains pending") {
+		t.Fatalf("bounded first process = exit %d err %v\nstdout:\n%s\nstderr:\n%s", first.ExitCode, first.Err, first.Stdout, first.Stderr)
+	}
+
+	root := filepath.Join(suite.layout.Repo, tasksRoot)
+	const notes = "drafted the outline by hand"
+	state := "# State\n\n**Status:** in progress\n**Done so far:** " + notes + "\n**Next action:** finish section two\n**Traps:** none\n"
+	if err := os.WriteFile(filepath.Join(root, stateTodo, movedID, "state.md"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	suite.reset(t, loopProcessScenario{
+		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
+		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{{TaskID: taskID, Target: signoff, Stage: "signoff", Result: "pass-gated"}}},
+	})
+	process, err := procharness.Start(procharness.Command{
+		Path: suite.coopBin, Args: []string{"loop", work, "--review-only", "--no-mcp"},
+		Dir: suite.layout.Repo, Env: suite.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer process.Cleanup()
+	awaitProcessEvent(t, suite.layout.Trace, "provider", "ready")
+	if err := os.Rename(filepath.Join(root, stateTodo, movedID), filepath.Join(root, stateDone, movedID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(suite.layout.State, "loop-release-"+taskID), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), loopReviewBudget(1))
+	second := process.Wait(ctx)
+	cancel()
+	output := visibleProcessText(second.Stdout + second.Stderr)
+	if second.Err != nil || second.ExitCode != 0 || !strings.Contains(output, "✓ Final review passed") ||
+		!strings.Contains(output, movedID+" was moved to done by a process outside this loop while the review ran") {
+		t.Fatalf("review-only with a task moved by hand = exit %d err %v\nstdout:\n%s\nstderr:\n%s", second.ExitCode, second.Err, second.Stdout, second.Stderr)
+	}
+	for _, never := range []string{"Could not complete the final review", "unleased", "this iteration"} {
+		if strings.Contains(output, never) {
+			t.Fatalf("review-only with a task moved by hand says %q:\n%s", never, output)
+		}
+	}
+	if !pathExists(filepath.Join(root, stateDone, taskID)) {
+		t.Fatal("the reviewed task did not stay archived")
+	}
+	if !pathExists(filepath.Join(root, stateInProgress, movedID)) || pathExists(filepath.Join(root, stateDone, movedID)) {
+		t.Fatal("the task moved by hand was not returned to in progress")
+	}
+	if kept, err := os.ReadFile(filepath.Join(root, stateInProgress, movedID, "state.md")); err != nil || !strings.Contains(string(kept), "**Done so far:** "+notes) {
+		t.Fatalf("the moved task's state.md lost its notes: %q, %v", kept, err)
+	}
+	log, err := os.ReadFile(filepath.Join(root, stateInProgress, movedID, "log.md"))
+	if err != nil || !strings.Contains(string(log), "a process outside this loop moved this task to done") || strings.Contains(string(log), "provider iteration") {
+		t.Fatalf("the moved task's log.md = %q, %v; want a note naming a process outside the loop", log, err)
+	}
+
+	suite.reset(t, loopProcessScenario{Version: 6, Provider: "claude", ProviderHomes: agents.Names(), Loop: loopProcessPlan{TaskID: taskID}})
+	thirdCtx, thirdCancel := context.WithTimeout(context.Background(), scriptedLoopBudget(t, suite))
+	third := procharness.Run(thirdCtx, procharness.Command{
+		Path: suite.coopBin, Args: []string{"loop", work, "--review-only", "--no-mcp"},
+		Dir: suite.layout.Repo, Env: suite.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+	})
+	thirdCancel()
+	if third.Err != nil || third.ExitCode != 0 || third.Stderr != "No final review is pending.\n" {
+		t.Fatalf("review-only after the kept review = exit %d err %v\nstdout:\n%s\nstderr:\n%s", third.ExitCode, third.Err, third.Stdout, third.Stderr)
+	}
+
+	doneCtx, doneCancel := context.WithTimeout(context.Background(), loopReviewBudget(1))
+	closed := procharness.Run(doneCtx, procharness.Command{
+		Path: suite.coopBin, Args: []string{"tasks", "done", movedID},
+		Dir: suite.layout.Repo, Env: suite.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+	})
+	doneCancel()
+	if closed.Err != nil || closed.ExitCode != 0 || !pathExists(filepath.Join(root, stateDone, movedID)) {
+		t.Fatalf("coop tasks done for the moved task = exit %d err %v\nstdout:\n%s\nstderr:\n%s", closed.ExitCode, closed.Err, closed.Stdout, closed.Stderr)
+	}
+}

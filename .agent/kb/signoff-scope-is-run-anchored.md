@@ -30,6 +30,13 @@ placements that fail silently:
   them into the baseline would ship a human-completed task with no review round ever seeing it.
   Final verify returns to signoff when it observes one. If the controller crashes first, startup
   replay returns the journal's concurrent ids and excludes them from the new run baseline.
+  A non-subject that newly reached done WITHOUT a receipt (a folder moved by hand) is never
+  accepted either, but it does not fail the review: the review box mounts every queue read-only,
+  so a process outside the loop moved it. `FinishReview` restores it to in progress with its notes
+  and a log note saying so, and names it in `MovedOutside`; the verdict on the subjects stands.
+  Before 2026-11-28 the review failed, its tasks stayed pending, and the note blamed the provider.
+  A work box can move folders, so the same move there is still rejected as the box's. A changed
+  non-subject archive and any move under a subject-free window (pre-flight, rebase) stay strict.
 
 Accepted tasks now remain review debt across a graceful pause, hard process death, task limit, or
 interrupted signoff/verification. The host writes a versioned pending record under task authority
@@ -236,6 +243,9 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-28 — a task moved to done by hand while a review with subjects runs goes back to in
+  progress with a note naming an outside process, and the review keeps its result (task
+  2026-11-28-name-an-outside-process-not-the-review-when-a-ta).
 - 2026-11-28 — `coop loop --review-only` with nothing pending answers in `cmdLoop`, before the
   runtime and the image (task 2026-11-28-let-coop-loop-review-only-stop-before-the-runtim).
 - 2026-11-28 — `coop loop --review-only` settles the resumed review and stops; its verdict counts

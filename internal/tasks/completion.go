@@ -111,6 +111,18 @@ type completionWindow struct {
 type CompletionWindowSet struct {
 	windows []completionWindow
 	scan    func(string, map[string]CompletionFingerprint) ([]QueuedTask, error)
+	// movedOutside are the tasks FinishReview returned to in progress after a process outside the
+	// loop moved them to done; they outlive Close so the loop can name them.
+	movedOutside []string
+}
+
+// MovedOutside names the tasks FinishReview returned to in progress because a process outside the
+// loop moved them to done while the review ran. The review's result on its own tasks stands.
+func (s *CompletionWindowSet) MovedOutside() []string {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.movedOutside)
 }
 
 func snapshotDoneCompletions(root string) (map[string]CompletionFingerprint, error) {
@@ -571,13 +583,14 @@ func beginCompletionWindowsWithPolicy(hosts, allowedDoneDepartures, reviewSubjec
 }
 
 func (s *CompletionWindowSet) AuditDoneCandidates(assigned QueuedTask) ([]QueuedTask, []string, error) {
-	return s.auditDoneCandidates(assigned, nil)
+	return s.auditDoneCandidates(assigned, nil, nil)
 }
 
 // auditDoneCandidates is AuditDoneCandidates for a window whose review subjects are known: a
 // subject restored here had its archived folder change while the review ran, and nobody needs to
-// have moved it, so its log says that instead of blaming the iteration.
-func (s *CompletionWindowSet) auditDoneCandidates(assigned QueuedTask, subjects []string) ([]QueuedTask, []string, error) {
+// have moved it, so its log says that instead of blaming the iteration. outside picks the tasks a
+// process outside the loop moved to done (see rejectUnownedCompletions).
+func (s *CompletionWindowSet) auditDoneCandidates(assigned QueuedTask, subjects []string, outside func(QueuedTask) bool) ([]QueuedTask, []string, error) {
 	candidates, err := s.candidates()
 	if err != nil {
 		return nil, nil, err
@@ -587,8 +600,20 @@ func (s *CompletionWindowSet) auditDoneCandidates(assigned QueuedTask, subjects 
 			return candidates, nil, err
 		}
 	}
-	rejected, err := rejectUnownedCompletions(candidates, assigned, subjects)
+	rejected, err := rejectUnownedCompletions(candidates, assigned, subjects, outside)
 	return candidates, rejected, err
+}
+
+// arrived reports a task that was not in done when its queue's window began. One already archived
+// that changed there is not a move, and keeps the strict path.
+func (s *CompletionWindowSet) arrived(task QueuedTask) bool {
+	for _, window := range s.windows {
+		if window.root == task.Root {
+			_, archived := window.record.Baseline[task.Item.ID]
+			return !archived
+		}
+	}
+	return false
 }
 
 func completionWindowBaselineChanges(root string, record CompletionWindowRecord) ([]Item, []string, error) {
@@ -853,11 +878,20 @@ func (s *CompletionWindowSet) pendingReviewPlan() (PendingReviewPlan, bool, erro
 
 // auditReview applies one snapshot comparison without closing the journal. scanErr means the
 // comparison itself could not be trusted and the live window must be abandoned for replay;
-// reviewErr is a completed comparison that found lifecycle or ownership churn.
-func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectScoped bool) (concurrent []string, scanErr, reviewErr error) {
-	candidates, rejected, err := s.auditDoneCandidates(QueuedTask{}, subjectIDs)
+// reviewErr is a completed comparison that found lifecycle or ownership churn. moved are the tasks
+// a process outside the loop put in done, restored without failing the review.
+func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectScoped bool) (concurrent, moved []string, scanErr, reviewErr error) {
+	// Under a subject contract, a task restored here that reached done during the review was moved
+	// by a process outside the loop: a review box mounts every queue read-only and gets no task
+	// tools. The verdict covers only the subjects, which stay strict, so it stands and the task is
+	// named. A window without subjects (preflight, rebase) stays strict for every task.
+	var outside func(QueuedTask) bool
+	if subjectScoped {
+		outside = func(task QueuedTask) bool { return !slices.Contains(subjectIDs, task.Item.ID) && s.arrived(task) }
+	}
+	candidates, rejected, err := s.auditDoneCandidates(QueuedTask{}, subjectIDs, outside)
 	if err != nil {
-		return nil, err, nil
+		return nil, nil, err, nil
 	}
 	changed, concurrent := classifyReviewCompletionCandidates(candidates, rejected, subjectIDs, subjectScoped)
 	// A subject restored here had its archived folder change while the review ran: a host note
@@ -866,12 +900,18 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 	// completion and a lifecycle change.
 	var restored, folders []string
 	for _, candidate := range candidates {
-		if id := candidate.Item.ID; slices.Contains(subjectIDs, id) && slices.Contains(rejected, id) {
+		switch id := candidate.Item.ID; {
+		case !slices.Contains(rejected, id):
+		case slices.Contains(subjectIDs, id):
 			restored, folders = append(restored, id), append(folders, candidate.Item.Dir)
+		case outside != nil && outside(candidate):
+			moved = append(moved, id)
 		}
 	}
 	others := func(ids []string) []string {
-		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(restored, id) })
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+			return slices.Contains(restored, id) || slices.Contains(moved, id)
+		})
 	}
 	var archiveErr error
 	if len(folders) > 0 {
@@ -892,7 +932,7 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 	var duplicateErr error
 	duplicates, err := duplicateReviewTaskIDs(hosts, relevant)
 	if err != nil {
-		return nil, err, nil
+		return nil, moved, err, nil
 	}
 	if len(duplicates) > 0 {
 		duplicateErr = fmt.Errorf("review task id(s) %s became ambiguous across task queues", strings.Join(duplicates, ", "))
@@ -901,7 +941,7 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 	if departed = others(departed); departureErr == nil && len(departed) > 0 {
 		departureErr = fmt.Errorf("review task lifecycle changed for %s; reviews must report verdicts for host application", strings.Join(departed, ", "))
 	}
-	return concurrent, nil, errors.Join(archiveErr, changedErr, ownershipErr, duplicateErr, departureErr)
+	return concurrent, moved, nil, errors.Join(archiveErr, changedErr, ownershipErr, duplicateErr, departureErr)
 }
 
 // FinishReview closes a review-stage window, scoping strictness to the exact subjects the
@@ -915,16 +955,20 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 // so a completion crossing that handoff publishes its own debt before its receipt.
 // Tolerance exists ONLY under an explicit subject contract: a window with no recorded subjects
 // and no persisted subject-scoped marker (preflight, a subject-free verify) stays fully strict.
+// Under that contract a task moved to done without host authority is restored and named in
+// MovedOutside, not failed: the review box cannot have moved it.
 func (s *CompletionWindowSet) FinishReview() ([]string, error) {
 	hosts, subjectIDs, subjectScoped := s.reviewScope()
-	concurrent, scanErr, reviewErr := s.auditReview(hosts, subjectIDs, subjectScoped)
+	concurrent, moved, scanErr, reviewErr := s.auditReview(hosts, subjectIDs, subjectScoped)
+	s.movedOutside = moved
 	if scanErr != nil {
 		return nil, errors.Join(scanErr, s.Abandon())
 	}
 	if reviewErr != nil {
 		return nil, errors.Join(reviewErr, s.Close())
 	}
-	afterInitial, scanErr, reviewErr := s.auditReview(hosts, subjectIDs, subjectScoped)
+	afterInitial, moved, scanErr, reviewErr := s.auditReview(hosts, subjectIDs, subjectScoped)
+	s.movedOutside = slices.Compact(slices.Sorted(slices.Values(append(s.movedOutside, moved...))))
 	if err := errors.Join(scanErr, reviewErr); err != nil {
 		return nil, errors.Join(err, s.Abandon())
 	}

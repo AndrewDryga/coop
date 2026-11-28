@@ -31,6 +31,8 @@
 - An editor session takes a serve port only while a server in its box listens on it, so a server on
   your host can use the same port while the box serves nothing.
 - The network helper image changed, so filtered projects may ask for `coop net setup` once.
+- A task moved to done by hand while a loop's review runs goes back to in progress with its notes
+  kept, and the review keeps its result instead of failing and blaming its own agent.
 - A box that starts, ends or begins a turn while another Coop command lists the project's boxes no
   longer makes that command fail with `sandbox activity registry is unreadable`.
 - A second SIGHUP sent while an editor session reloads no longer ends the session and its threads.
