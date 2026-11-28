@@ -97,6 +97,7 @@ func validateComposeData(data []byte, path, repoRoot string, repoReadOnly bool) 
 	}
 	type bind struct {
 		service  string
+		written  string // the source as the file spells it, which a refusal about the file names
 		source   string
 		writable bool
 	}
@@ -134,7 +135,7 @@ func validateComposeData(data []byte, path, repoRoot string, repoReadOnly bool) 
 					return err
 				}
 				_, writable := serviceVolumeTargetAccess(v)
-				binds = append(binds, bind{service: name, source: resolved, writable: writable})
+				binds = append(binds, bind{service: name, written: source, source: resolved, writable: writable})
 			}
 		}
 	}
@@ -146,6 +147,14 @@ func validateComposeData(data []byte, path, repoRoot string, repoReadOnly bool) 
 		}
 		for _, child := range binds {
 			inside, exact, err := authorityContains(parent.source, child.source)
+			if errors.Is(err, errDanglingMountSource) {
+				// The comparison does not say which of its two sources it could not resolve.
+				dangling := child
+				if _, parentErr := resolveAuthorityPath(parent.source); parentErr != nil {
+					dangling = parent
+				}
+				return fmt.Errorf("service %q: bind mount %q follows a link whose target does not exist — create the target or remove the link", dangling.service, dangling.written)
+			}
 			if err != nil {
 				return err
 			}

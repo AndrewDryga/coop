@@ -735,10 +735,6 @@ with no host port, so use open egress for a service your host browser must reach
 <h3 id="what-a-compose-file-may-do">What a Compose file may do</h3>
 <p>co:op sends <code>.agent/compose.yml</code> to your host&#39;s Docker daemon to create the service containers, and
 validates the file before <code>coop up</code> and before every networked box launch.</p>
-<p>An agent could replace a checked mount folder with a link to another part of your machine before
-Docker opens it. To prevent that race, co:op holds an exclusive lock while it checks the mounts and
-asks Docker to start the services, and boxes that can edit the checkout hold a matching shared lock.
-<code>coop up</code> waits until it can take the exclusive lock, then starts the separate development stack.</p>
 <p>co:op accepts these service settings:</p>
 <ul>
 <li>an <code>image</code></li>
@@ -767,10 +763,10 @@ Otherwise the service could change files the agent is not allowed to write. The 
 already exist, because Compose can&#39;t create a host directory for a read-only session.</p>
 <p>The file-approval rules above still apply. An agent can create <code>.agent/compose.yml</code> for you, but its
 configuration must pass these checks before co:op starts it.</p>
-<p>Stop any Compose service that can write to the checkout before starting another service
-stack. co:op&#39;s error names the writable mount and suggests <code>coop down</code>. co:op also refuses mounts
-nested inside a writable service mount: on restart, Docker could open a path that the service
-had replaced.</p>
+<p>Where co:op&#39;s <a href="#filesystem-protection-contract">filesystem protection</a> can&#39;t run, stop any Compose
+service that can write to the checkout before starting another service stack. co:op&#39;s error names
+the writable mount and suggests <code>coop down</code>. co:op also refuses mounts nested inside a writable
+service mount: on restart, Docker could open a path that the service had replaced.</p>
 <p>co:op automatically starts only configurations within these restrictions. Run other
 configurations yourself.</p>
 </section><section class="doc-section reference-section" id="dev-servers-in-your-browser"><h2>Dev servers in your browser</h2>

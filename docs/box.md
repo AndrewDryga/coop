@@ -697,11 +697,6 @@ with no host port, so use open egress for a service your host browser must reach
 co:op sends `.agent/compose.yml` to your host's Docker daemon to create the service containers, and
 validates the file before `coop up` and before every networked box launch.
 
-An agent could replace a checked mount folder with a link to another part of your machine before
-Docker opens it. To prevent that race, co:op holds an exclusive lock while it checks the mounts and
-asks Docker to start the services, and boxes that can edit the checkout hold a matching shared lock.
-`coop up` waits until it can take the exclusive lock, then starts the separate development stack.
-
 co:op accepts these service settings:
 
 - an `image`
@@ -732,10 +727,10 @@ already exist, because Compose can't create a host directory for a read-only ses
 The file-approval rules above still apply. An agent can create `.agent/compose.yml` for you, but its
 configuration must pass these checks before co:op starts it.
 
-Stop any Compose service that can write to the checkout before starting another service
-stack. co:op's error names the writable mount and suggests `coop down`. co:op also refuses mounts
-nested inside a writable service mount: on restart, Docker could open a path that the service
-had replaced.
+Where co:op's [filesystem protection](#filesystem-protection-contract) can't run, stop any Compose
+service that can write to the checkout before starting another service stack. co:op's error names
+the writable mount and suggests `coop down`. co:op also refuses mounts nested inside a writable
+service mount: on restart, Docker could open a path that the service had replaced.
 
 co:op automatically starts only configurations within these restrictions. Run other
 configurations yourself.

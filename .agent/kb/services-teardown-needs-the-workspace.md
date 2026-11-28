@@ -60,6 +60,9 @@ containers or volumes still labelled for the project, or when `DownServicesFile`
 `StopDevelopmentServices` — by the derived `com.docker.compose.project` label alone, the set
 `compose down -p` removes — then exactly the reviewed `--delete-volumes` targets. No Compose command
 runs on that path. A configured `box.compose` path that is missing with nothing left stays an error.
+`stopForkServices` falls back the same way on `ComposeRefused` (`stopForkServicesByLabel`), with every
+volume `ServiceVolumes` lists, since a fork's volumes go with it. A fork whose file is gone still gets
+the silent no-op above.
 
 Ordinary `coop down` also removes empty Compose-owned networks by exact project label after
 successful Compose teardown. The original file does not declare the generated filtered-service
@@ -69,6 +72,8 @@ inspection and non-forced removal honor that same endpoint/daemon. In-use networ
 data volumes remain; inspection/removal failures stay errors rather than false stop success.
 
 ## Changelog
+- 2026-11-27 — `stopForkServices` stops a fork's services by label when its Compose file is refused;
+  `fork rm` used to keep such a fork without `--force`, and `fork merge` left its services running.
 - 2026-11-27 — every teardown also removes the project's `coop-workspace` volume (the bind-backed volume
   service binds are subpaths of; removing it leaves the checkout alone), and `coop down
   --delete-volumes` does not list it as data.

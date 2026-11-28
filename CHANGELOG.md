@@ -42,6 +42,12 @@
 - A service bind mount must be written as a path inside the project. `coop up` refuses one that
   reaches the project through a link to it before it asks anything, and names the spelling to use,
   such as `../data`. `coop down` still stops services from such a file.
+- `coop fork rm` no longer keeps a fork whose Compose file fails Coop's checks. It stops the fork's
+  services by their Compose project label, as `coop down` does, and runs nothing from the file.
+  `coop fork merge` stops them the same way before it deletes a merged fork.
+- A Compose file that binds a path through a link whose target does not exist is refused with the
+  service and the path named. The refusal used to say only `mount source cannot be resolved
+  unambiguously`.
 
 ## 15.5.0
 

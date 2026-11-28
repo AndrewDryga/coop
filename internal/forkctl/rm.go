@@ -146,7 +146,13 @@ func stopForkServices(rt runtime.Runtime, repo, name string, exposedRoots ...str
 	}
 	var failures []error
 	ws := forkspace.Workspace(repo, name)
-	if err := box.DownServices(rt, ws, repo, true, io.Discard, io.Discard, exposedRoots...); err != nil {
+	err := box.DownServices(rt, ws, repo, true, io.Discard, io.Discard, exposedRoots...)
+	// Validation protects starting services, not stopping them: a Compose file it refuses still
+	// leaves the fork's containers to stop, by the label Coop gave them, as coop down does.
+	if refused := (*box.ComposeRefused)(nil); errors.As(err, &refused) {
+		err = stopForkServicesByLabel(rt, ws)
+	}
+	if err != nil {
 		ui.Note("fork %s: project services did not stop cleanly (%v). Check the reported service error and review any remaining containers or volumes", name, err)
 		failures = append(failures, err)
 	}
@@ -162,6 +168,15 @@ func stopForkServices(rt runtime.Runtime, repo, name string, exposedRoots ...str
 		ui.Note("")
 	}
 	return errors.Join(failures...)
+}
+
+// stopForkServicesByLabel removes the fork's service containers and volumes without running its
+// Compose file. The containers go even when the runtime would not list the volumes.
+func stopForkServicesByLabel(rt runtime.Runtime, ws string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	volumes, listErr := box.ServiceVolumes(rt, ws, io.Discard)
+	return errors.Join(listErr, box.StopDevelopmentServices(ctx, rt, ws, volumes, io.Discard, io.Discard))
 }
 
 // InvalidForkName refuses a name forkspace would not accept. command is the refused command's path.

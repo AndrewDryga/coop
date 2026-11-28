@@ -331,6 +331,44 @@ func TestAStartNeedsBindSourcesOnlyOfTheServicesItStarts(t *testing.T) {
 	}
 }
 
+// A bind source that follows a link to nowhere cannot be compared with the file's other binds, so
+// validation refuses the file when one of them is writable. The refusal names the service and the
+// source as written, whichever side of the comparison it was on. With no writable bind nothing is
+// compared: the file validates, and a start names the source as missing.
+func TestValidateComposeNamesABindThatFollowsADanglingLink(t *testing.T) {
+	for name, tc := range map[string]struct{ web, db, service, source string }{
+		"the link itself":              {db: `"../gone:/data"`, service: "db", source: "../gone"},
+		"a path under the link":        {db: `"../gone/sub:/data"`, service: "db", source: "../gone/sub"},
+		"beside another writable bind": {web: `"../data:/srv"`, db: `"../gone:/data:ro"`, service: "db", source: "../gone"},
+		"beside a read-only bind":      {web: `"../data:/srv:ro"`, db: `"../gone:/data"`, service: "db", source: "../gone"},
+		"no writable bind":             {db: `"../gone:/data:ro"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, file := writeCompose(t, "services:\n  web:\n    image: nginx:1.29\n    volumes: ["+tc.web+"]\n  db:\n    image: postgres:18\n    volumes: ["+tc.db+"]\n")
+			if err := os.Mkdir(filepath.Join(repo, "data"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(repo, "nowhere"), filepath.Join(repo, "gone")); err != nil {
+				t.Fatal(err)
+			}
+			data, err := readValidatedCompose(file, repo, false)
+			if tc.service == "" {
+				if err != nil {
+					t.Fatalf("validation = %v, want the file accepted", err)
+				}
+				if err := checkServiceBindSources(repo, file, data, nil); err == nil || !strings.Contains(err.Error(), `service "db": bind source "../gone" must already exist`) {
+					t.Fatalf("start check = %v, want the source named as missing", err)
+				}
+				return
+			}
+			want := fmt.Sprintf("service %q: bind mount %q follows a link whose target does not exist — create the target or remove the link", tc.service, tc.source)
+			if err == nil || err.Error() != want {
+				t.Fatalf("validation = %v\nwant %s", err, want)
+			}
+		})
+	}
+}
+
 // repoBindSpelling places a path by the folder it is in, not by how it is spelled, and writes it the
 // way a Compose file in that folder must: with a leading dot, or Compose reads a volume's name.
 func TestRepoBindSpelling(t *testing.T) {

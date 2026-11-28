@@ -800,6 +800,10 @@ func checkAuthoritySource(source string, writable bool, projects, private, forkH
 	return nil
 }
 
+// errDanglingMountSource is a mount source that follows a link whose target does not exist. Compose
+// validation matches it to name the service and the source instead (validateComposeData).
+var errDanglingMountSource = errors.New("mount source cannot be resolved unambiguously")
+
 func resolveAuthorityPath(path string) (string, error) {
 	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\x00\r\n") {
 		return "", errors.New("mount source must be an absolute host path")
@@ -819,7 +823,7 @@ func resolveAuthorityPath(path string) (string, error) {
 		}
 		// Missing tails can be reconstructed, but an existing dangling alias is unknown custody.
 		if _, entryErr := os.Lstat(probe); entryErr == nil {
-			return "", errors.New("mount source cannot be resolved unambiguously")
+			return "", errDanglingMountSource
 		} else if !errors.Is(entryErr, os.ErrNotExist) {
 			return "", entryErr
 		}
