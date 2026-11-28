@@ -100,10 +100,6 @@ type changingFolder struct {
 	looked  int
 }
 
-type unlinked struct{ fs.FileInfo }
-
-func (unlinked) Sys() any { return &syscall.Stat_t{Nlink: 0} }
-
 func (f *changingFolder) Lstat(string) (fs.FileInfo, error) {
 	f.looked++
 	info, err := os.Lstat(f.path)
@@ -115,7 +111,8 @@ func (f *changingFolder) Lstat(string) (fs.FileInfo, error) {
 	if next != nil {
 		return nil, next
 	}
-	return unlinked{info}, nil
+	info.Sys().(*syscall.Stat_t).Nlink = 0 // still the file's own status, so it compares as the same file
+	return info, nil
 }
 
 func (f *changingFolder) OpenFile(_ string, flag int, perm fs.FileMode) (*os.File, error) {
@@ -153,6 +150,19 @@ func TestRecordReaderLooksAgainWhenTheNameChangedUnderIt(t *testing.T) {
 	swapped := &changingFolder{path: path, opens: []string{other}}
 	if data, err := read(swapped); err != nil || string(data) != "{}" || swapped.looked != 2 {
 		t.Fatalf("a record replaced between the lookup and the open = %q, %v after %d lookups; want the record itself", data, err, swapped.looked)
+	}
+	// The second look runs every check again: a record that then has two names is refused.
+	if err := os.Link(other, filepath.Join(dir, "twin")); err != nil {
+		t.Fatal(err)
+	}
+	linked := &changingFolder{path: other, lookups: []error{nil}}
+	if _, err := read(linked); err == nil || !strings.Contains(err.Error(), "has another name") || linked.looked != 2 {
+		t.Fatalf("a hard-linked record met on the second look = %v after %d lookups; want it refused", err, linked.looked)
+	}
+	// A git pointer may have any link count, so its read never asks again over one.
+	pointer := &changingFolder{path: path, lookups: []error{nil}}
+	if data, err := readRecord(pointer, "record", "git pointer", 64, false); err != nil || string(data) != "{}" || pointer.looked != 1 {
+		t.Fatalf("a git pointer whose lookup shows no link = %q, %v after %d lookups; want it read at once", data, err, pointer.looked)
 	}
 	restless := &changingFolder{path: path, lookups: make([]error, recordLookups+1)}
 	_, err := read(restless)

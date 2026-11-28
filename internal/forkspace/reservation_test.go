@@ -259,8 +259,8 @@ func TestWorkspaceReservationIsNeverSeenHalfPublished(t *testing.T) {
 }
 
 // The fork lock is what keeps a reservation from replacing another owner's. A writer that finds the
-// name taken after all refuses, keeps the other record and removes its own file.
-func TestWorkspaceReservationNeverReplacesOneThatAppearedMeanwhile(t *testing.T) {
+// name taken just before it renames refuses, keeps the other record and removes its own file.
+func TestWorkspaceReservationRefusesANameTakenBeforeItRenames(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	record := reservationForTest(t, repo, "remote")
 	unlock, err := LockState(repo, "remote")

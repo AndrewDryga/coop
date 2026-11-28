@@ -331,7 +331,7 @@ every reservation without the other forks' locks, so the hard link's two names f
 name is not random here, so what keeps the rename from replacing another owner's reservation is
 the fork lock the caller holds (`ReserveWorkspaceLocked`), plus a last check that the name is free.
 
-`ReadRecord` looks a record up again (at most `recordLookups` times, no sleep) when its name
+`ReadRecord` looks a record up again (`recordLookups` lookups in all, no sleep) when its name
 changed under the read. On macOS an `lstat` that races a removal or a rename over the name often
 answers with the file the name had before, with a link count of 0: measured on APFS, 16768 of 2.2
 million lookups during rename-only replacement, and never `ENOENT`. So a link count of 0 is not

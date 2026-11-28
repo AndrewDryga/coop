@@ -35,8 +35,9 @@ func ReadRecordIn(root *os.Root, name, what string, limit int64) ([]byte, error)
 	return readRecord(root, name, what, limit, true)
 }
 
-// recordLookups bounds how often readRecord looks a record up again when its name changed under
-// the read. Each change is one writer's rename or removal, so a second look all but always settles.
+// recordLookups is how many times readRecord looks a record up before it gives up on a name that
+// keeps changing under the read. Each change is one writer's rename or removal, so the second look
+// all but always settles.
 const recordLookups = 8
 
 // errRecordChanged is readRecordOnce's answer when the name was removed or replaced during the
@@ -67,7 +68,9 @@ func readRecordOnce(folder recordFolder, name, what string, limit int64, singleL
 	}
 	// No link left: the lookup raced a removal or a rename over the name and answered with the file
 	// the name had before, as macOS often does. That file is gone, but the name may hold a new one.
-	if stat, ok := before.Sys().(*syscall.Stat_t); ok && stat.Nlink == 0 {
+	// Only where one name is required: a git pointer's link count was never read, and the check
+	// after the open covers its replacement.
+	if stat, ok := before.Sys().(*syscall.Stat_t); singleLink && ok && stat.Nlink == 0 {
 		return nil, errRecordChanged
 	}
 	if err := boundedRecord(before, what, limit, singleLink); err != nil {

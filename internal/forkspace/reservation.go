@@ -177,7 +177,7 @@ func publishWorkspaceReservation(root *os.Root, record WorkspaceReservation) err
 	// Renamed, not hard-linked: a link gives the record a second name until the temporary one is
 	// removed, and a scan that meets it then refuses the record. What keeps the rename from
 	// replacing another owner's reservation is the caller's fork lock: nobody else publishes this
-	// name meanwhile. The check is for a caller that broke that rule.
+	// name meanwhile. For a caller that broke that rule the check only narrows the gap.
 	if _, err := root.Lstat(name); err == nil {
 		return errors.New("fork workspace generation was reserved while this reservation was written")
 	} else if !errors.Is(err, os.ErrNotExist) {
