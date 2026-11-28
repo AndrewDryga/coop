@@ -1620,6 +1620,8 @@ OPTIONS
 ` + peerOptionRow + `
   --review-task <id>     add a completed task with a valid completion record
                          to the final review; repeat to add more
+  --review-only          finish the final review an earlier run left pending,
+                         then stop without starting other tasks
   --max-tasks <n>        pause after N tasks finish or become blocked
   --preflight            before starting, resolve answered decisions and
                          release stale claims
@@ -1629,12 +1631,15 @@ OPTIONS
 ` + networkOptionRows + `
 
   --max-tasks pauses before the final review. The limit must be positive.
+  --review-only still works the tasks that review reopens. Its exit status
+  covers that review alone, not the tasks left in the queue.
   --debug-on-fail opens a shell only when running in a terminal.
 
 EXAMPLES
   coop loop claude
   coop loop frontier
   coop loop codex --max-tasks 1
+  coop loop claude --review-only
 
 STOP AND CONTINUE
   Press Ctrl-C to finish the current attempt and its required review, then stop.

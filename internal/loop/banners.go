@@ -75,6 +75,44 @@ func printFailedVerificationVerdict(cf tasks.TaskCounts) {
 	ui.Error("Final verification failed · %d/%d done · completed work is unverified", cf.Done, cf.Total())
 }
 
+// printReviewOnlyVerdict is the last word of a review-only run, and returns its exit status. It
+// speaks for the review alone, by the loop's own rules: 1 while a task the review reopened is
+// unfinished, its final checks failed or completed tasks still wait for it, 3 when one of its tasks
+// waits for a decision, and 0 otherwise. Only a review that returned a verdict may say it passed.
+func printReviewOnlyVerdict(unfinished, parked []taskLine, waiting int, verificationFailed, reviewed bool, continueCmd string) int {
+	switch {
+	case len(unfinished) > 0:
+		ui.Alert(fmt.Sprintf("Final review left %s to finish", ui.Count(len(unfinished), "task")),
+			actionableCause(unfinished), [2]string{"Continue:", continueCmd})
+		return 1
+	case verificationFailed:
+		ui.Note("")
+		ui.Error("Final verification failed · completed work is unverified")
+		return 1
+	case len(parked) > 0:
+		ui.Note("")
+		ui.Note("Stopped for your decision")
+		printTaskList(parked)
+		ui.Note("")
+		ui.Note("  %s %s", decisionsLabel(len(parked)), "coop tasks decisions -i")
+		return 3
+	case waiting > 0:
+		verb := "wait"
+		if waiting == 1 {
+			verb = "waits"
+		}
+		ui.Alert("Final review did not finish", fmt.Sprintf("%s still %s for it.", ui.Count(waiting, "completed task"), verb),
+			[2]string{"Continue:", continueCmd})
+		return 1
+	case reviewed:
+		ui.Note("")
+		ui.OK("Final review passed")
+	default:
+		ui.Note("No final review is pending.")
+	}
+	return 0
+}
+
 // actionableCause says, in the task's own words, what the review left to do — using the state the
 // task is actually in, never forcing every reopen to read as "todo". Only a task a review reopened
 // is "back"; queue work no review touched is counted, not described as sent back.

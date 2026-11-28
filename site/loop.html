@@ -193,6 +193,13 @@ task without a new commit.</p>
 without the limit to finish that review.</p>
 <p>When a loop stops before its final review, <code>coop tasks</code> says so below the listing, with the command
 that finishes the review. <code>coop tasks watch --json</code> lists the waiting tasks under <code>pending_reviews</code>.</p>
+<p>To finish a pending review without starting other work, add <code>--review-only</code>, as in
+<code>coop loop claude --review-only</code>. The loop runs that review as usual: it works the tasks the review
+reopens, reviews again, and blocks a task for your decision at the round limit. Then it stops.
+Every other task stays where it is, and preflight doesn&#39;t run. The exit code covers the review
+alone: <code>0</code> when it passed or no review was pending, <code>1</code> when it failed or a reopened task is
+unfinished, and <code>3</code> when one of its tasks waits for your decision. <code>--review-only</code> can&#39;t be
+combined with <code>--max-tasks</code>. With <code>--review-task</code>, it reviews those tasks and stops.</p>
 <p>The resumed review uses the <code>Coop-Task: &lt;id&gt;</code> trailer to find each task&#39;s commit among the
 commits made since the run started. You can sign those commits between runs. If any commit seen
 by a previous review has changed, including a repair commit that was on top of the branch, co:op

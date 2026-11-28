@@ -100,6 +100,7 @@ func TestParseLoopArgs(t *testing.T) {
 		wantPreflight   bool
 		wantNoMCP       bool
 		wantMaxTasks    int
+		wantReviewOnly  bool
 		wantErr         bool
 		wantOptionError bool
 	}{
@@ -116,6 +117,11 @@ func TestParseLoopArgs(t *testing.T) {
 		{args: []string{"--max-tasks", "-1"}, wantErr: true},
 		{args: []string{"--max-tasks", "many"}, wantErr: true},
 		{args: []string{"--max-tasks", "1", "--max-tasks", "2"}, wantErr: true},
+		// --review-only takes no task from the queue, so a task limit beside it is refused in either order.
+		{args: []string{"--review-only"}, wantReviewOnly: true},
+		{args: []string{"claude", "--review-only", "--no-mcp"}, wantAgent: "claude", wantNoMCP: true, wantReviewOnly: true},
+		{args: []string{"--review-only", "--max-tasks", "1"}, wantErr: true},
+		{args: []string{"--max-tasks=1", "--review-only"}, wantErr: true},
 		{args: []string{"--once"}, wantErr: true},
 		{args: []string{"gemini", "--debug"}, wantErr: true},        // --debug is not a known flag → error
 		{args: []string{"--debug-on-fail", "codex"}, wantErr: true}, // a who must LEAD; a trailing positional errors
@@ -142,7 +148,7 @@ func TestParseLoopArgs(t *testing.T) {
 		{args: []string{"claude", "--credential", "work"}, wantErr: true, wantOptionError: true},
 	}
 	for _, c := range cases {
-		tg, hasTarget, ps, debug, preflight, noMCP, maxTasks, err := parseLoopArgs(c.args, c.def)
+		tg, hasTarget, ps, debug, preflight, noMCP, maxTasks, reviewOnly, err := parseLoopArgs(c.args, c.def)
 		if (err != nil) != c.wantErr {
 			t.Errorf("parseLoopArgs(%v) err=%v, wantErr=%v", c.args, err, c.wantErr)
 			continue
@@ -150,9 +156,9 @@ func TestParseLoopArgs(t *testing.T) {
 		if c.wantOptionError && (!strings.Contains(err.Error(), "Unknown option") || !strings.Contains(err.Error(), `for "coop loop"`)) {
 			t.Errorf("option %v lacks loop remedy: %v", c.args, err)
 		}
-		if !c.wantErr && (tg.Provider != c.wantAgent || tg.Model != c.wantModel || ps != c.wantPreset || debug != c.wantDebug || preflight != c.wantPreflight || noMCP != c.wantNoMCP || maxTasks != c.wantMaxTasks) {
-			t.Errorf("parseLoopArgs(%v, def=%v) = (provider=%q model=%q preset=%q debug=%v preflight=%v noMCP=%v maxTasks=%d), want (%q, %q, %q, %v, %v, %v, %d)",
-				c.args, c.def, tg.Provider, tg.Model, ps, debug, preflight, noMCP, maxTasks, c.wantAgent, c.wantModel, c.wantPreset, c.wantDebug, c.wantPreflight, c.wantNoMCP, c.wantMaxTasks)
+		if !c.wantErr && (tg.Provider != c.wantAgent || tg.Model != c.wantModel || ps != c.wantPreset || debug != c.wantDebug || preflight != c.wantPreflight || noMCP != c.wantNoMCP || maxTasks != c.wantMaxTasks || reviewOnly != c.wantReviewOnly) {
+			t.Errorf("parseLoopArgs(%v, def=%v) = (provider=%q model=%q preset=%q debug=%v preflight=%v noMCP=%v maxTasks=%d reviewOnly=%v), want (%q, %q, %q, %v, %v, %v, %d, %v)",
+				c.args, c.def, tg.Provider, tg.Model, ps, debug, preflight, noMCP, maxTasks, reviewOnly, c.wantAgent, c.wantModel, c.wantPreset, c.wantDebug, c.wantPreflight, c.wantNoMCP, c.wantMaxTasks, c.wantReviewOnly)
 		}
 		if !c.wantErr {
 			var accounts []string
@@ -176,6 +182,25 @@ func TestLoopRejectsContradictoryPreflightOptions(t *testing.T) {
 	}
 	if got := usageBlock(t, err); got != want {
 		t.Fatalf("refusal =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A review-only run takes no task from the queue, so a task limit beside it is rejected input, in
+// either order, before anything is prepared.
+func TestLoopRejectsReviewOnlyWithATaskLimit(t *testing.T) {
+	want := "\n✗ Cannot combine \"--review-only\" and \"--max-tasks\" in \"coop loop\"\n\n  Help: coop help loop\n"
+	for _, args := range [][]string{
+		{"claude", "--review-only", "--max-tasks", "1"},
+		{"claude", "--max-tasks=1", "--review-only"},
+	} {
+		a := &app{cfg: &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}}
+		code, err := a.cmdLoop(args)
+		if code != 2 || err == nil {
+			t.Fatalf("coop loop %v = (%d, %v), want exit 2", args, code, err)
+		}
+		if got := usageBlock(t, err); got != want {
+			t.Fatalf("coop loop %v refusal =\n%q\nwant\n%q", args, got, want)
+		}
 	}
 }
 
@@ -334,6 +359,8 @@ func TestLoopContinueCommandKeepsPeersAndLoopOptions(t *testing.T) {
 		{"preflight that loop.yaml leaves off", []string{"claude", "--preflight"}, false, "coop loop claude --preflight"},
 		// The next run reads loop.yaml's preflight again, so repeating the same choice adds nothing.
 		{"preflight loop.yaml already enables", []string{"claude", "--preflight"}, true, "coop loop claude"},
+		// Like --max-tasks, --review-only is this run's alone: continuing means the whole loop.
+		{"review-only", []string{"claude", "--review-only", "--no-mcp"}, false, "coop loop claude --no-mcp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			peerVals, rest, err := extractPeer(loopCommand, tc.args)
@@ -344,7 +371,7 @@ func TestLoopContinueCommandKeepsPeersAndLoopOptions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			target, hasTarget, presetName, debugOnFail, preflight, noMCP, _, err := parseLoopArgs(rest, tc.preflightDefault)
+			target, hasTarget, presetName, debugOnFail, preflight, noMCP, _, _, err := parseLoopArgs(rest, tc.preflightDefault)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2588,15 +2615,15 @@ func TestLoopReviewTaskNamesTheWholeID(t *testing.T) {
 // The loop's and eval run's value options take --name=value like every other value option of the
 // same commands. They were once refused as unknown, with the rejected command as the suggestion.
 func TestLoopAndEvalRunTakeTheEqualsForm(t *testing.T) {
-	_, _, _, _, _, _, spaced, err := parseLoopArgs([]string{"claude", "--max-tasks", "5"}, false)
+	_, _, _, _, _, _, spaced, _, err := parseLoopArgs([]string{"claude", "--max-tasks", "5"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, _, _, _, equals, err := parseLoopArgs([]string{"claude", "--max-tasks=5"}, false)
+	_, _, _, _, _, _, equals, _, err := parseLoopArgs([]string{"claude", "--max-tasks=5"}, false)
 	if err != nil || equals != spaced || equals != 5 {
 		t.Fatalf("--max-tasks=5 = %d, %v; want %d", equals, err, spaced)
 	}
-	if _, _, _, _, _, _, _, err := parseLoopArgs([]string{"claude", "--max-tasks="}, false); err == nil {
+	if _, _, _, _, _, _, _, _, err := parseLoopArgs([]string{"claude", "--max-tasks="}, false); err == nil {
 		t.Fatal("an empty --max-tasks= was accepted")
 	}
 	suite, targets, spacedOpts, err := parseEvalRunArgs([]string{"core", "codex", "--timeout", "35m", "--jobs", "2", "--repeat", "3"})

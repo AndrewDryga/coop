@@ -92,6 +92,92 @@ func TestProviderScriptedLoopPendingReviewResumeProcess(t *testing.T) {
 	}
 }
 
+// `coop loop --review-only` settles the review a --max-tasks pause left and stops. It reworks the
+// task that review reopens and reviews it again, as a full loop does, but the task beside it is
+// still in todo, pre-flight does not run though asked for, and a second run finds nothing pending
+// and starts nothing.
+func TestProviderScriptedLoopPendingReviewOnlySettlesAndStops(t *testing.T) {
+	suite := newDirectProcessSuite(t)
+	resetLoopProcessRepo(t, suite)
+	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
+
+	taskID, queuedID := "a-review-only-subject", "b-left-in-todo"
+	seedLoopProcessTask(t, suite.layout.Repo, taskID)
+	seedLoopProcessTask(t, suite.layout.Repo, queuedID)
+	work := loopRecoveryTarget("claude", "work-model", "work")
+	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
+	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+
+	suite.reset(t, loopProcessScenario{
+		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
+		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{{TaskID: taskID, Target: work, Stage: "work", Result: "complete"}}},
+	})
+	firstCtx, firstCancel := context.WithTimeout(context.Background(), scriptedLoopBudget(t, suite))
+	first := procharness.Run(firstCtx, procharness.Command{
+		Path: suite.coopBin, Args: []string{"loop", work, "--max-tasks", "1", "--no-preflight", "--no-mcp"},
+		Dir: suite.layout.Repo, Env: suite.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+	})
+	firstCancel()
+	if first.Err != nil || first.ExitCode != 0 || !strings.Contains(first.Stderr, "Final review remains pending") {
+		t.Fatalf("bounded first process = exit %d err %v\nstdout:\n%s\nstderr:\n%s", first.ExitCode, first.Err, first.Stdout, first.Stderr)
+	}
+
+	reviewOnly := func(scenario loopProcessPlan) procharness.Result {
+		t.Helper()
+		suite.reset(t, loopProcessScenario{Version: 6, Provider: "claude", ProviderHomes: agents.Names(), Loop: scenario})
+		ctx, cancel := context.WithTimeout(context.Background(), scriptedLoopBudget(t, suite))
+		defer cancel()
+		return procharness.Run(ctx, procharness.Command{
+			Path: suite.coopBin, Args: []string{"loop", work, "--review-only", "--preflight", "--no-mcp"},
+			Dir: suite.layout.Repo, Env: suite.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+		})
+	}
+	leftInTodo := func(when string) {
+		t.Helper()
+		if !pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateTodo, queuedID)) {
+			t.Fatalf("%s: the task the review did not cover left todo", when)
+		}
+	}
+	// The review reopens its task, so settling it takes the rework and a second round, as in a full loop.
+	second := reviewOnly(loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{
+		{TaskID: taskID, Target: signoff, Stage: "signoff", Result: "reopen"},
+		{TaskID: taskID, Target: work, Stage: "work", Result: "repair-review-binding"},
+		{TaskID: taskID, Target: signoff, Stage: "signoff", Result: "pass"},
+	}})
+	output := visibleProcessText(second.Stdout + second.Stderr)
+	if second.Err != nil || second.ExitCode != 0 ||
+		!strings.Contains(output, "Resuming final review for 1 task completed in an earlier loop") ||
+		!strings.Contains(output, "✓ Final review passed") {
+		t.Fatalf("review-only settle = exit %d err %v\nstdout:\n%s\nstderr:\n%s", second.ExitCode, second.Err, second.Stdout, second.Stderr)
+	}
+	for _, never := range []string{"Continuing with the current queue", "pre-flight", "left to finish", "All tasks passed"} {
+		if strings.Contains(output, never) {
+			t.Fatalf("review-only settle says %q:\n%s", never, output)
+		}
+	}
+	var models []string
+	for _, start := range processEvents(readProcessTrace(t, suite.layout.Trace), "provider", "start") {
+		models = append(models, processEnvironmentValue(start.Environment, "ANTHROPIC_MODEL"))
+	}
+	if !slices.Equal(models, []string{"signoff-model", "work-model", "signoff-model"}) {
+		t.Fatalf("review-only attempts ran on %v, want the stored signoff, the rework, then the signoff again", models)
+	}
+	if !pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateDone, taskID)) {
+		t.Fatal("the reviewed task did not stay archived")
+	}
+	leftInTodo("after the review settled")
+
+	third := reviewOnly(loopProcessPlan{TaskID: taskID})
+	if third.Err != nil || third.ExitCode != 0 || !strings.Contains(third.Stderr, "No final review is pending.") ||
+		strings.Contains(third.Stderr, "pre-flight") {
+		t.Fatalf("review-only with nothing pending = exit %d err %v\nstdout:\n%s\nstderr:\n%s", third.ExitCode, third.Err, third.Stdout, third.Stderr)
+	}
+	if trace := readProcessTrace(t, suite.layout.Trace); len(trace) != 0 {
+		t.Fatalf("review-only with nothing pending started something: %#v", trace)
+	}
+	leftInTodo("with nothing pending")
+}
+
 // The 2026-09-12 incident: a graceful Ctrl-C after the loop accepted a task, before its final
 // review, and the next run treated the task as reviewed history. The review must resume, after a
 // `coop sign` that replaced the task's commit in between, and under the review settings it started

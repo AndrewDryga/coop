@@ -216,6 +216,10 @@ type RunSpec struct {
 	Preflight   bool     // run the pre-flight probe before the first work iteration
 	MaxTasks    int      // stop after this many settled tasks, 0 for the whole queue
 	ReviewTasks []string // explicitly import these receipt-valid archived tasks into final review
+	// ReviewOnly settles the pending final review, rework of the tasks it reopens included, and
+	// stops: the run takes no other task and runs no pre-flight. With no review pending it needs no
+	// image and starts no box.
+	ReviewOnly bool
 	// CandidateReview runs one read-only, exact fork-generation signoff over the supplied queue
 	// projections and returns only after a strict all-subject receipt. It never imports generic
 	// pending-review authority or reopens a task; the caller durably authorizes the candidate ID.

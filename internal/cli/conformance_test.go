@@ -87,7 +87,7 @@ func TestCLIConformance(t *testing.T) {
 		_, forkPeerErr := parseForkCreate([]string{"work", "codex", "--loop", "--peer"})
 		_, forkACPUsageErr := newApp().forkACP("work", []string{"not-a-target"})
 		_, acpUsageErr := newApp().cmdACP([]string{"codex", "extra"})
-		_, _, _, _, _, _, _, loopUsageErr := parseLoopArgs([]string{"claude", "extra"}, false)
+		_, _, _, _, _, _, _, _, loopUsageErr := parseLoopArgs([]string{"claude", "extra"}, false)
 		_, _, peerUsageErr := extractPeer("coop run", []string{"--peer"})
 
 		surfaces := map[string]string{

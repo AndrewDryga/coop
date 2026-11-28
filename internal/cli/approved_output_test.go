@@ -171,7 +171,7 @@ func TestApprovedInputErrors(t *testing.T) {
 			return codeErr(t, code, err)
 		}},
 		{"03e-invalid-number", func(*testing.T) error {
-			_, _, _, _, _, _, _, err := parseLoopArgs([]string{"--max-tasks", "0"}, false)
+			_, _, _, _, _, _, _, _, err := parseLoopArgs([]string{"--max-tasks", "0"}, false)
 			return err
 		}},
 		{"03f-missing-title", func(t *testing.T) error {

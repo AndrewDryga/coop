@@ -89,10 +89,10 @@ func TestLoopTakesTheSameEgressFlags(t *testing.T) {
 	if err != nil || flags.Mode == nil || *flags.Mode != egress.Filtered || !slices.Equal(flags.Domains, []string{"example.com"}) {
 		t.Fatalf("loop egress flags = %#v: %v", flags, err)
 	}
-	if _, _, _, _, _, _, maxTasks, err := parseLoopArgs(rest, false); err != nil || maxTasks != 2 {
+	if _, _, _, _, _, _, maxTasks, _, err := parseLoopArgs(rest, false); err != nil || maxTasks != 2 {
 		t.Fatalf("loop grammar after stripping = (%d, %v), want the loop's own flags only", maxTasks, err)
 	}
-	if _, _, _, _, _, _, _, err := parseLoopArgs(args, false); err == nil {
+	if _, _, _, _, _, _, _, _, err := parseLoopArgs(args, false); err == nil {
 		t.Fatal("the loop grammar accepted an egress flag it does not own")
 	}
 }

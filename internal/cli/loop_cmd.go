@@ -25,7 +25,7 @@ const (
 )
 
 var loopOptions = []string{
-	"--tasks", "--peer", "--review-task", "--max-tasks", "--preflight", "--no-preflight", "--no-mcp", "--debug-on-fail",
+	"--tasks", "--peer", "--review-task", "--review-only", "--max-tasks", "--preflight", "--no-preflight", "--no-mcp", "--debug-on-fail",
 	"--egress", "--allow-domain", "--egress-rules",
 }
 
@@ -34,11 +34,11 @@ var loopOptions = []string{
 // and its flags. Model + account come from the target; `--peer`/`--tasks` are pre-extracted by
 // cmdLoop. hasTarget is false and presetName "" when no
 // positional was given (a loop.yaml work.agent then supplies the lead).
-func parseLoopArgs(args []string, def bool) (t agents.Target, hasTarget bool, presetName string, debugOnFail, preflight, noMCP bool, maxTasks int, err error) {
+func parseLoopArgs(args []string, def bool) (t agents.Target, hasTarget bool, presetName string, debugOnFail, preflight, noMCP bool, maxTasks int, reviewOnly bool, err error) {
 	preflight = def
 	t, hasTarget, presetName, rest, err := takeHeadWho(args)
 	if err != nil {
-		return agents.Target{}, false, "", false, preflight, false, 0, err
+		return agents.Target{}, false, "", false, preflight, false, 0, false, err
 	}
 	rest = splitEqualsOptions(rest, "--max-tasks")
 	preflightOption := "" // the first of --preflight and --no-preflight given; the other contradicts it
@@ -49,33 +49,39 @@ func parseLoopArgs(args []string, def bool) (t agents.Target, hasTarget bool, pr
 			debugOnFail = true
 		case "--preflight", "--no-preflight":
 			if preflightOption != "" && preflightOption != x {
-				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, ui.ConflictingOptions(preflightOption, x, loopCommand)
+				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, ui.ConflictingOptions(preflightOption, x, loopCommand)
 			}
 			preflightOption, preflight = x, x == "--preflight"
 		case "--no-mcp":
 			noMCP = true
+		case "--review-only":
+			reviewOnly = true
 		case "--max-tasks":
 			if maxTasks > 0 {
-				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, ui.RepeatedOption(x, loopCommand)
+				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, ui.RepeatedOption(x, loopCommand)
 			}
 			if i+1 >= len(rest) {
-				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, 0, ui.MissingOptionValue(x, loopCommand, maxTasksExample)
+				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, 0, reviewOnly, ui.MissingOptionValue(x, loopCommand, maxTasksExample)
 			}
 			i++
 			n, convErr := strconv.Atoi(rest[i])
 			if convErr != nil || n <= 0 {
-				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, 0,
+				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, 0, reviewOnly,
 					ui.InvalidOptionValue(rest[i], x, loopCommand, "Use a whole number greater than 0.", maxTasksExample)
 			}
 			maxTasks = n
 		default:
 			if strings.HasPrefix(x, "-") {
-				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, unknownOptionErr(x, loopCommand, loopOptions)
+				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, unknownOptionErr(x, loopCommand, loopOptions)
 			}
-			return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, ui.UnexpectedArgument(x, loopCommand, loopUsage)
+			return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, ui.UnexpectedArgument(x, loopCommand, loopUsage)
 		}
 	}
-	return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, nil
+	// A review-only run takes no tasks from the queue, so a task limit has nothing to count.
+	if reviewOnly && maxTasks > 0 {
+		return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, ui.ConflictingOptions("--review-only", "--max-tasks", loopCommand)
+	}
+	return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, nil
 }
 
 func (a *app) cmdLoop(args []string) (int, error) {
@@ -113,7 +119,7 @@ func (a *app) cmdLoop(args []string) (int, error) {
 		return 1, err
 	}
 	// preflight defaults to loop.yaml preflight.enabled; --preflight/--no-preflight override.
-	t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, err := parseLoopArgs(rest, lc.Preflight.Enabled)
+	t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, err := parseLoopArgs(rest, lc.Preflight.Enabled)
 	if err != nil {
 		return 2, err
 	}
@@ -209,6 +215,7 @@ func (a *app) cmdLoop(args []string) (int, error) {
 		Rotation: rot, Queues: queues, Preset: a.preset, Peers: peers,
 		DebugOnFail: debugOnFail, Preflight: preflight, MaxTasks: maxTasks,
 		ReviewTasks: reviewTasks,
+		ReviewOnly:  reviewOnly,
 		Continue:    continueCmd,
 		Network:     a.network.admission(),
 	})
@@ -264,9 +271,10 @@ func resolveReviewTasks(repo string, queues, ids, taskFlags []string) (int, erro
 
 // loopContinueCommand is the command that resumes this run, for the reports that tell the reader
 // how to carry on. It repeats the who-runs positional and every option the user typed that changes
-// what the loop does: queues, peers, the given options and the network flags. --max-tasks describes
-// THIS invocation, and repeating it would suggest continuing means pausing again; a --review-task
-// import is already part of the pending final review the next loop resumes.
+// what the loop does: queues, peers, the given options and the network flags. --max-tasks and
+// --review-only describe THIS invocation, and repeating one would suggest continuing means stopping
+// early again; a --review-task import is already part of the pending final review the next loop
+// resumes.
 func loopContinueCommand(t agents.Target, hasTarget bool, presetName string, taskFlags []string, peers []agents.Target, options []string, network networkFlags) (string, error) {
 	command := "coop loop"
 	switch {

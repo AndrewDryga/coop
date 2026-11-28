@@ -145,7 +145,8 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		}
 	}
 	rot, queues, sink, peers := spec.Rotation, spec.Queues, spec.Sink, spec.Peers
-	debugOnFail, preflight, maxTasks := spec.DebugOnFail, spec.Preflight, spec.MaxTasks
+	// Pre-flight makes more work ready, and a review-only run takes none of it.
+	debugOnFail, preflight, maxTasks := spec.DebugOnFail, spec.Preflight && !spec.ReviewOnly, spec.MaxTasks
 	hosts := make([]string, len(queues)) // the queues' absolute host paths
 	scopes := make(map[string]string, len(queues))
 	for i, q := range queues {
@@ -342,8 +343,12 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		if cf.Todo+cf.Doing == 0 && len(spec.ReviewTasks) == 0 && len(pendingReview.Subjects) == 0 &&
-			len(recoveredReviewCompletions) == 0 && !candidatePass {
+		noReview := len(spec.ReviewTasks) == 0 && len(pendingReview.Subjects) == 0 && len(recoveredReviewCompletions) == 0
+		// A review-only run with no review to settle is done, whatever the queue holds.
+		if spec.ReviewOnly && noReview {
+			return c.closeReviewOnly(hosts, scopes, pendingReview, nil, false, false, continueCmd)
+		}
+		if cf.Todo+cf.Doing == 0 && noReview && !candidatePass {
 			if preflightBuiltinRan {
 				printPreflight(hosts, builtinResult)
 			}
@@ -1819,7 +1824,7 @@ reviewAgain:
 			if len(handed) > 0 {
 				// Blocked, but a record may be left: the next start retires it, and a close before
 				// that would find the review still recorded.
-				err = fmt.Errorf("%w; run coop loop again to retire their reviews before you close them", err)
+				err = fmt.Errorf("%w; run coop loop --review-only to retire their reviews before you close them", err)
 			}
 			return 1, fmt.Errorf("hand final-review round %d subjects to a person: %w", signoffRound, err)
 		}
@@ -2142,8 +2147,10 @@ reviewAgain:
 		}
 	}
 	// A resumed review that parked its last unsettled subjects at the round cap is settled too: those
-	// tasks wait in 50_blocked/ with their debt and decision, and the unrelated queue goes on.
-	if resumingPendingReview && !verificationFailed && !softStop.Load() && iterCtx.Err() == nil {
+	// tasks wait in 50_blocked/ with their debt and decision, and the unrelated queue goes on. A
+	// review-only run stops here instead. It stays a resumed review to its end, which is what keeps
+	// the work loop above to the tasks that review reopened.
+	if resumingPendingReview && !spec.ReviewOnly && !verificationFailed && !softStop.Load() && iterCtx.Err() == nil {
 		remaining, pendingErr := tasks.LoadPendingReviews(repo, hosts)
 		if pendingErr != nil {
 			return 1, fmt.Errorf("validate resumed final review: %w", pendingErr)
@@ -2239,6 +2246,16 @@ reviewAgain:
 			fmt.Fprintln(os.Stderr, nudge)
 		}
 	}
+	if spec.ReviewOnly {
+		owed, err := tasks.LoadPendingReviews(repo, hosts)
+		if err != nil {
+			return 1, fmt.Errorf("read what the final review still covers: %w", err)
+		}
+		cleanupServices()
+		// Every task this run completed was a review subject or its rework: it took no other work.
+		own := func(id string) bool { return completedThisRun[id] || health.wasReopened(id) }
+		return c.closeReviewOnly(hosts, scopes, owed, own, verificationFailed, reviewRan, continueCmd)
+	}
 	actionable, blocked, err := queueTaskLines(hosts, scopes)
 	if err != nil {
 		return 1, err
@@ -2300,6 +2317,28 @@ func (c *Control) proposalOutboxPath(repo string) string {
 func (c *Control) closeWith(report func()) {
 	c.net.summary()
 	report()
+}
+
+// closeReviewOnly ends a review-only run with its verdict and exit status. The verdict covers the
+// review's tasks alone: the ones the run reviewed or reworked, which own names, and the ones a
+// record in owed still names, parked ones included. An untouched todo task is not counted against
+// it, where the loop's own verdict would call that task left to finish and exit 1.
+func (c *Control) closeReviewOnly(hosts []string, scopes map[string]string, owed tasks.PendingReviewCohort, own func(id string) bool, verificationFailed, reviewed bool, continueCmd string) (int, error) {
+	actionable, blocked, err := queueTaskLines(hosts, scopes)
+	if err != nil {
+		return 1, err
+	}
+	recorded := owed.IDs()
+	outside := func(t taskLine) bool { return !slices.Contains(recorded, t.id) && (own == nil || !own(t.id)) }
+	unfinished, parked := slices.DeleteFunc(actionable, outside), slices.DeleteFunc(blocked, outside)
+	for i := range unfinished {
+		unfinished[i].reopened = true // a review sent it back; the report may say so
+	}
+	code := 0
+	c.closeWith(func() {
+		code = printReviewOnlyVerdict(unfinished, parked, len(owed.Subjects), verificationFailed, reviewed, continueCmd)
+	})
+	return code, nil
 }
 
 // rememberPreflightLimit carries a failed custom pre-flight's provider limit into the work

@@ -253,7 +253,7 @@ func TestDoneRefusesSeveralBindingsWhileALoopCanTakeTheClose(t *testing.T) {
 				return func() {}
 			},
 			cause: "A loop stopped during its final review, and the next loop would take this close into that review",
-			fix:   "Run coop loop to finish that review, then retry: coop tasks done ",
+			fix:   "Run coop loop --review-only to finish that review, then retry: coop tasks done ",
 			force: true,
 		},
 	} {
@@ -363,7 +363,7 @@ func TestDoneRefusesSeveralBindingsAfterAPendingReviewSubject(t *testing.T) {
 	got := usage.Render(ui.Palette{})
 	for _, want := range []string{
 		"A loop's final review is still waiting on task " + subject.ID + ", and reopening that task replays these later commits.",
-		"Run coop loop, which settles that review before other work, then retry: coop tasks done " + id,
+		"Run coop loop --review-only to settle that review, then retry: coop tasks done " + id,
 		"Or a person who checked the work closes it as it stands: coop tasks done " + id + " --force",
 	} {
 		if !strings.Contains(got, want) {

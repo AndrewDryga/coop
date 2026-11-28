@@ -3,7 +3,7 @@ name: signoff-scope-is-run-anchored
 description: the signoff reviews a run-anchored folder-diff subject list — re-anchor the baseline ONLY on a receipt-consistent round, or reworked reopens silently escape the next review
 subsystem: loop
 sources: [internal/loop/loop.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
-updated: 2026-11-21
+updated: 2026-11-28
 ---
 
 The signoff pass does NOT review all of `99_done/` (that dir holds every prior run's history until a
@@ -154,6 +154,24 @@ reopened subject of its own plan. Authority carries (`PendingReviewCohort.IDs`) 
 subjects, so their audit authority follows rewrites while they wait
 (`TestProviderScriptedLoopPendingReviewParkedAtTheCapLeavesTheQueueRunning`).
 
+`coop loop --review-only` (`RunSpec.ReviewOnly`) is that resumed review without the queue after it.
+The work loop already takes only reopened subjects while a review is resumed, and the one place
+that ends resume mode is the block that restores the run's own settings once no subject is left, so
+a review-only run skips that block and nothing else: the review path is the same code. A run that
+gets past the nothing-pending exit always resumes a review, because an import or a recovered
+completion is enrolled, or fails the run, before the work loop starts. Pre-flight is off for it,
+since it only makes more work ready. That matters where no stored review is resumed (nothing
+pending, only parked debt, or a `--review-task` import), which are the starts that would run it.
+Its verdict (`printReviewOnlyVerdict`) cannot use the queue's counts, where an untouched todo task
+reads as "left to finish" and exits 1. It counts only the review's tasks: the ones the run reviewed
+or reworked (`completedThisRun`, which a review-only run never resets) and the ones a record still
+names, parked ones included. With no subject at the start it needs no image, but parked debt still
+exits 3 with the decision named, because `coop tasks done` keeps refusing over a parked subject and
+"no review is pending" would send the reader back to the same refusal
+(`TestReviewOnlySettlesThePendingReviewAndLeavesTheQueue`,
+`TestReviewOnlyStopsForADecisionOnATaskItsReviewParked`,
+`TestProviderScriptedLoopPendingReviewOnlySettlesAndStops`).
+
 A subject that left the archive with NO active review authority can never resume: the completion
 fingerprint binds ctime, so even a host note appended to its archived log.md breaks the match, and
 the review audit restores such a subject to in_progress ("the archive changed during the review",
@@ -212,6 +230,8 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-28 — `coop loop --review-only` settles the resumed review and stops; its verdict counts
+  the review's tasks alone (task 2026-11-28-add-coop-loop-review-only-to-settle-a-pending-fi).
 - 2026-11-21 — a review window holding a merge hands its subjects to a person and retires the
   review instead of failing every later loop (task
   2026-11-21-let-a-loop-finish-or-retire-a-final-review-whose).

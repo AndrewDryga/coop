@@ -818,7 +818,7 @@ func extraBindingsRisk(project, root, id string, own *CompletionWindowSet, opts 
 				busy = true
 			case window.ReviewWindow:
 				return refuse("a loop stopped during its final review, and the next loop would take this close into that review, which cannot enroll a task that several commits are bound to",
-					"Run coop loop to finish that review")
+					"Run coop loop --review-only to finish that review")
 			}
 		}
 		if !busy {
@@ -851,9 +851,10 @@ func extraBindingsRisk(project, root, id string, own *CompletionWindowSet, opts 
 	if err != nil {
 		return unreadable("the pending final reviews", err)
 	}
-	// Only a loop settles a pending review. It does so before any other work: it runs the review, or
-	// hands its tasks to a person when the review cannot run (HandOverUnreadableReviews).
-	const runLoop = "Run coop loop, which settles that review before other work"
+	// Only a loop settles a pending review. It does so before any other work, and with --review-only
+	// it then stops: it runs the review, or hands its tasks to a person when the review cannot run
+	// (HandOverUnreadableReviews).
+	const runLoop = "Run coop loop --review-only to settle that review"
 	for _, subject := range slices.Compact(slices.Sorted(slices.Values(subjects))) {
 		subjectCommits := history.bindings[subject]
 		switch {
