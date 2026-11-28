@@ -14,6 +14,7 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -493,6 +494,72 @@ func TestFilesystemBoxRunNamesItsStopRuntime(t *testing.T) {
 			}
 			if want := "\nStarting sh\n\nStopping sh\n\nThe Coop box has stopped: main process exited with status 3.\n"; !strings.HasSuffix(narration, want) {
 				t.Fatalf("the run narrated %q, want it to end with %q", narration, want)
+			}
+		})
+	}
+}
+
+// A person can stop a box by signalling coop itself: `kill` from another window, or the terminal
+// closing (SIGHUP). Coop removes a filesystem-protected box itself, so the signal has to end in the
+// same teardown as a normal exit. It used to kill coop where it stood, and the box's owner
+// container kept running until the next launch in that project swept it.
+func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
+	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires an explicit installed client image and local Docker")
+	}
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The containers of this run: the ones that mount its repository.
+	containers := func() []string {
+		ids, _ := exec.Command("docker", "ps", "--quiet", "--no-trunc").Output()
+		var mine []string
+		for _, id := range strings.Fields(string(ids)) {
+			seen, _ := exec.Command("docker", "inspect", "--format", "{{.Name}} {{json .Mounts}}", id).Output()
+			if name, mounts, _ := strings.Cut(string(seen), " "); strings.Contains(mounts, repo) {
+				mine = append(mine, strings.TrimPrefix(name, "/"))
+			}
+		}
+		return mine
+	}
+	for _, test := range []struct {
+		signal syscall.Signal
+		reason string
+	}{{syscall.SIGTERM, "stopped by SIGTERM"}, {syscall.SIGHUP, "stopped by SIGHUP"}} {
+		t.Run(test.signal.String(), func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+			var output bytes.Buffer
+			var code int
+			var runErr error
+			started := make(chan []string, 1)
+			narration := captureStderr(t, func() {
+				go func() {
+					// The box and its owner. The signal goes either way, so the run always ends.
+					var running []string
+					for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline) && len(running) < 2; time.Sleep(500 * time.Millisecond) {
+						running = containers()
+					}
+					started <- running
+					_ = syscall.Kill(os.Getpid(), test.signal)
+				}()
+				code, runErr = Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Repo: repo, Image: image, Workdir: "/workspace", Stdout: &output, Stderr: &output, Cmd: []string{"sleep", "600"}})
+			})
+			if running := <-started; len(running) < 2 {
+				t.Fatalf("the box and its owner never both ran (%v), so the signal stopped nothing\n%s", running, narration)
+			}
+			if code != 128+int(test.signal) {
+				t.Errorf("run code %d (%v), want %d, the status of a command that signal ended\n%s", code, runErr, 128+int(test.signal), narration)
+			}
+			if want := "\nStopping sleep\n\nThe Coop box has stopped: " + test.reason + ".\n"; !strings.HasSuffix(narration, want) {
+				t.Errorf("the run narrated %q, want it to end with %q", narration, want)
+			}
+			if left := containers(); len(left) != 0 {
+				t.Errorf("containers outlived the run: %v", left)
+				for _, name := range left {
+					_ = exec.Command("docker", "rm", "--force", name).Run()
+				}
 			}
 		})
 	}

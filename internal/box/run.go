@@ -1091,12 +1091,33 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		admission, admissionErr = selectFilesystemAdmission(nativeCtx, rt, cfg, filesystemSpec, mounts, filesystemBinding, sections.filesystemProgress)
 		return admissionErr
 	}
+	// A filesystem-protected box is torn down by THIS process too: its owner container, which the
+	// admission below starts, goes only when finish retires it. So a host signal has to arrive as a
+	// cancellation here as well (hostInterrupt), or it kills coop where it stands and the owner
+	// keeps running. A launch that turns out to start a plain --rm box has no teardown of its own
+	// to protect, and gets the signals' default action back before it starts.
+	var stopFilesystemInterrupt func()
+	if spec.Ctx == nil && filtered == nil {
+		nativeCtx, interrupt, stopFilesystemInterrupt = listenForInterrupt(context.Background())
+		defer stopFilesystemInterrupt()
+	}
 	if filtered != nil {
 		err = together(nativeCtx, prepareFilesystem, func() error { return filtered.prepareRuntime(nativeCtx) })
 	} else {
 		err = prepareFilesystem()
 	}
 	spec.filesystem = admission
+	if stopFilesystemInterrupt != nil {
+		if admission != nil {
+			spec.Ctx = nativeCtx
+		} else {
+			stopFilesystemInterrupt()
+			if err == nil && interrupt.exitCode() != 0 {
+				err = setupCanceled{step: "filesystem protection", cause: context.Canceled}
+			}
+			nativeCtx = context.Background()
+		}
+	}
 	if filtered != nil {
 		filtered.filesystem = admission
 	}
@@ -2073,7 +2094,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if started {
 			// Coop removes this box itself, as it does a filtered one: cleanup is announced now, and
 			// finish names the stop once the removal is confirmed.
-			stopped = stopReason(code, runErr, nil)
+			stopped = stopReason(code, runErr, interrupt)
 			sections.stopping()
 		}
 		return finish(code, runErr)

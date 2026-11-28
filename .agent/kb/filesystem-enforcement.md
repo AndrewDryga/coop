@@ -3,7 +3,7 @@ name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
 sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-11-17
+updated: 2026-11-27
 ---
 
 ## Selection and policy
@@ -310,6 +310,14 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
 
+- 2026-11-27 — a signal sent to coop itself (`kill`, or the terminal closing) killed it before
+  teardown on an ordinary run, since only filtered launches listened (`listenForInterrupt`), and
+  the box's `-owner` container kept running until the next launch swept it. `Run` now listens
+  from before the admission that starts the owner, keeps listening when the box is a
+  filesystem-protected one, and hands the signals back for a plain `--rm` box, which has no
+  teardown of Coop's own (measured: that box goes by itself within a second). Proof:
+  `TestFilesystemBoxRunStopsOnAHostSignalRuntime` on real Docker, and the probe in task
+  2026-11-27-stopping-a-terminal-box-with-sigterm-can-leave-i.
 - 2026-11-17 — `inode_rename` never passes BLIND: a rename onto a late secret name is refused, closing the map-then-rename read (audit FT-1). Not yet proven on a live kernel; `TestFilesystemLateSecretsRuntime` carries the check.
 - 2026-11-08 — Unix socket peers get the file rules (a security review reached a socket under a hidden folder from an offline box); `TestFilesystemHiddenSocketsRuntime` fails against the old filter and passes with the hooks.
 - 2026-11-08 — `coop setup apparmor`: helper profile, record-matched controller reuse; 21 live tests under the profile and a reboot check on Ubuntu 24.04.
