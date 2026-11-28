@@ -3571,7 +3571,7 @@ func unknownBrowserCommand(line string) bool {
 func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io.Writer) (int, error) {
 	p := ui.For(os.Stdout)
 	sc := bufio.NewScanner(in)
-	answered, parked, deleted, merged := 0, 0, 0, 0
+	answered, changed, parked, deleted, merged := 0, 0, 0, 0, 0
 	questions := 0
 	for _, ref := range refs {
 		if ref.merge == nil {
@@ -3749,6 +3749,7 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 					return -1, err
 				}
 				appendTaskLog(t.Dir, changedAnswer+line) // best-effort, like the unblock's: the answer is saved
+				changed++
 				fmt.Fprintf(out, "%s Saved your new answer to %s.\n", p.Green("✓"), sanitizeCell(t.Title))
 			}
 			i++
@@ -3765,6 +3766,11 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 	var outcomes []string
 	if answered > 0 {
 		outcomes = append(outcomes, fmt.Sprintf("answered %s — %s returned to todo", ui.Count(answered, "question"), pluralTasks(answered)))
+	}
+	// A new answer for a task already back in todo is saved too, though nothing was unblocked: with
+	// only that, the closing line used to say no answer was saved.
+	if changed > 0 {
+		outcomes = append(outcomes, "changed "+ui.Count(changed, "answer"))
 	}
 	if parked > 0 {
 		outcomes = append(outcomes, "parked "+ui.Count(parked, "task")+" in the backlog")

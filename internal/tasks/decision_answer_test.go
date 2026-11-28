@@ -557,6 +557,35 @@ func TestDecisionBrowserConfirmsEachSavedAnswer(t *testing.T) {
 	}
 }
 
+// The closing line says what the session saved. A new answer for a task that is already back in todo
+// unblocks nothing, and is still an answer saved: with only that, the line used to read "No answers
+// saved. Tasks are still blocked."
+func TestDecisionBrowserClosingLineCountsAChangedAnswer(t *testing.T) {
+	_, refs := blockedPair(t)
+	closing := func(input string) string {
+		t.Helper()
+		var out bytes.Buffer
+		return captureStderr(t, func() {
+			if code, err := runDecisionBrowser("", refs, strings.NewReader(input), &out); code != 0 || err != nil {
+				t.Errorf("browser = (%d, %v)", code, err)
+			}
+		})
+	}
+	// Answer the first question, go back to it and change the answer: one of each.
+	if got := closing("Use B.\n:p\nUse A.\n:q\n"); !strings.Contains(got, "Answered 1 question — task returned to todo · changed 1 answer") {
+		t.Errorf("closing line after an answer and a change = %q", got)
+	}
+	// Only a change this time: the first task is in todo already.
+	got := closing("Use C.\n:q\n")
+	if !strings.Contains(got, "Changed 1 answer") || strings.Contains(got, "No answers saved") {
+		t.Errorf("closing line after only a changed answer = %q", got)
+	}
+	// Nothing typed: nothing was saved, and the line still says so.
+	if got := closing(":q\n"); !strings.Contains(got, "No answers saved. Tasks are still blocked.") {
+		t.Errorf("closing line after no answer = %q", got)
+	}
+}
+
 // unblock without an answer names the Resolution line in words: a person reads this, not markdown.
 func TestUnblockWithoutAnAnswerNamesTheResolutionLineAsText(t *testing.T) {
 	root := t.TempDir()
