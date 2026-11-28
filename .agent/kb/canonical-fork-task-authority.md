@@ -3,7 +3,7 @@ name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
 sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go]
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 The canonical queue is the task database. Fork work never creates a second authority: the host
@@ -157,11 +157,27 @@ lock. Four more places in internal/tasks look again on `ReadSettled` with their 
   the task's lock. A name that never settles counts as a record, and the locked read decides.
 
 Not read this way: `boundedRegular`, which only reads the snapshot folder its own process made in
-Coop's private state. Still open: the writers of a task's files share no lock. A fork's hand-back
-and a rolled-back move each read log.md and rename their copy into place within one call, so a note
-is lost only when it is appended in that moment.
+Coop's private state.
+
+Accepted, not fixed (owner, 2026-11-28): the writers of a task's log.md share no lock, so a note
+appended between a replacer's read and its rename is lost with no error. Eight places replace the
+file. Two run on every fork hand-back and landing (`syncProjectionLog`), with a window of
+microseconds. Six are rollbacks that restore a snapshot only after a step fails
+(`restoreTaskMetadata`: `MoveTrustedTasksFromDoneWith`, `ParkStaleAuditReopen`,
+`CompleteTaskWithClosure`, `ParkUncommittedCompletion`, `WaitForTask`, `parkBrokenWait`), with a
+window of a few file operations. The notes that can land there take no lock when they append: the
+unblock note and its answer, the decision browser's "Answer changed", and the block notes
+(internal/tasks/cmd.go). What is lost is one history line; the answer itself is in decision.md. A
+lock was turned down: it would be a fifth one beside the lease, owner, completion and fork locks,
+the rollbacks append inside their own span, and a box's task tools and an agent's editor rewrite
+log.md where a host lock does not reach. If log.md must never lose a Coop note, the design is that
+Coop only ever adds to it (a hand-back appends what the fork added, a rollback takes out its own
+notes), which needs a spec. Do not make the append re-read until its note is there.
 
 ## Changelog
+- 2026-11-28 — surveyed every replacer of log.md and the notes that can land in its window; the
+  owner chose to leave the short windows and write them down (task
+  2026-11-27-a-note-appended-to-a-task-s-log-md-can-be-lost-w, table in its log.md).
 - 2026-11-27 — acceptance and landing copied the fork's log.md over the project's, so a note written
   to the project's log while the fork held the task was dropped, and a project log.md the copy
   lacked was removed. They now keep Coop's own notes from the project's log after the fork's lines.
