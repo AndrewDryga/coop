@@ -3,7 +3,7 @@ name: isolated-fork-publication
 description: optional independent execution, exact private review, semantic parent preconditions and durable forward-only publication
 subsystem: forkspace
 sources: [internal/cli/fork_isolated.go, internal/forkspace/generation.go, internal/forkspace/state.go, internal/forkspace/isolated.go, internal/forkspace/isolated_admission_test.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_config.go, internal/forkspace/independent_tree.go, internal/forkspace/lfs.go, internal/forkspace/lfs_storage.go, internal/box/isolated_launch.go, internal/box/isolated_services.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_parent.go, internal/forkctl/isolated_land.go, internal/forkctl/isolated_commands.go, internal/forkctl/isolated_dirty.go, internal/forkctl/testhelpers_test.go, internal/forkspace/create.go, internal/ui/usage.go]
-updated: 2026-11-19
+updated: 2026-11-27
 ---
 
 `--isolated` is opt-in; ordinary shared-write behavior stays trusted collaboration. Host-private
@@ -89,6 +89,19 @@ Custom tools run at the captured base comparison while COOP_FORK_PATH points to 
 published tree, preserving HEAD...COOP_REVIEW_REF without handing over the model workspace.
 
 ## Changelog
+- 2026-11-27 — `ValidateIndependentGit` refused a `.git` file at the first link count that was not
+  one. Git itself gives a new object or pack its name by hard link and removes the temporary name
+  afterwards, so a host command that inspected a fork while its box committed could refuse with
+  "isolated Git metadata is not independently owned". Measured with the box image's Git (2.39.5)
+  committing and repacking over the file share: 65 of 277050 inspections. Such a file now makes
+  the whole inspection run again, three passes at most, as a vanished entry already did; a link
+  that stays is met by every pass and still refused by name. After: 3 of 335870 under the same
+  load, since three passes back to back can all fall inside one of Git's publications. An exact
+  rule (count each file's names inside `.git` and compare with its link count) would remove the
+  rest, but it would also accept a lasting hard link between two files of the same `.git`, which
+  is a change to what this boundary refuses and was not made (task
+  2026-11-27-check-whether-isolated-fork-git-metadata-checks). The launch check in
+  `internal/box/isolated_launch.go` has the same link-count rule and was not changed.
 - 2026-11-19 — an isolated workspace kept `remote.origin.url` = the parent's host path, so a person's
   `git fetch` there pulled later parent commits; creation now removes the remote section (task
   2026-11-19-stop-an-isolated-fork-s-workspace-naming-the-par).

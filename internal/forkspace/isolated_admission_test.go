@@ -112,6 +112,59 @@ func TestIndependentGitRestartBoundsPersistentChurn(t *testing.T) {
 	}
 }
 
+// Git gives a new object its name by hard link and then removes the temporary name, so for a moment
+// the object has two names, both inside the fork's own .git. A host command that inspects the fork
+// at that moment looks again and finds one. Each pass still inspects everything.
+func TestIndependentGitLooksAgainAtAnObjectGitIsPublishing(t *testing.T) {
+	workspace, lock := independentAdmissionFixture(t)
+	object := filepath.Join(filepath.Dir(lock), "4f", "63ea129f3bdda4404c3ad93f419a37929809c5")
+	temporary := filepath.Join(filepath.Dir(object), "tmp_obj_hO7fRn")
+	if err := os.MkdirAll(filepath.Dir(object), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(temporary, []byte("object"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(temporary, object); err != nil {
+		t.Fatal(err)
+	}
+	passes := 0
+	err := validateIndependentGit(workspace, func(root string, visit fs.WalkDirFunc) error {
+		passes++
+		if passes == 2 { // Git has removed the temporary name by now
+			if err := os.Remove(temporary); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return filepath.WalkDir(root, visit)
+	})
+	if err != nil || passes != 2 {
+		t.Fatalf("an object met while Git published it: passes=%d, %v; want it accepted on the second", passes, err)
+	}
+}
+
+// A second name that stays is what the check exists to refuse: a hard link to a file outside the
+// fork would let the host's Git write through it. Every pass meets it, and the refusal names it.
+func TestIndependentGitRefusesALinkThatStays(t *testing.T) {
+	workspace, lock := independentAdmissionFixture(t)
+	foreign := filepath.Join(t.TempDir(), "foreign")
+	if err := os.WriteFile(foreign, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	planted := filepath.Join(filepath.Dir(lock), "planted")
+	if err := os.Link(foreign, planted); err != nil {
+		t.Fatal(err)
+	}
+	passes := 0
+	err := validateIndependentGit(workspace, func(root string, visit fs.WalkDirFunc) error {
+		passes++
+		return filepath.WalkDir(root, visit)
+	})
+	if err == nil || errors.Is(err, errIndependentGitChanged) || err.Error() != "isolated Git metadata is not independently owned: "+planted || passes != 3 {
+		t.Fatalf("a hard link that stays: passes=%d, %v; want it refused by name after three", passes, err)
+	}
+}
+
 type permissionDeniedAdmissionEntry struct{ fs.DirEntry }
 
 func (permissionDeniedAdmissionEntry) Info() (fs.FileInfo, error) {

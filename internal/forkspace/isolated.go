@@ -154,15 +154,28 @@ func ValidateIndependentGit(workspace string) error {
 
 var errIndependentGitChanged = errors.New("isolated Git metadata changed during inspection")
 
+// sharedGitFile is a file under .git whose link count is not one. It is refused, but only after
+// every pass met one: Git itself gives a new object or pack its name by hard link and removes the
+// temporary name afterwards, so its own files have two names for a moment, and a file it replaces
+// by rename can answer a lookup with none. Beside a box that commits and repacks, 65 of 277050
+// inspections met such a file. A link that stays is met by every pass.
+type sharedGitFile struct{ path string }
+
+func (e sharedGitFile) Error() string {
+	return "isolated Git metadata is not independently owned: " + e.path
+}
+
 func validateIndependentGit(workspace string, walk func(string, fs.WalkDirFunc) error) error {
 	var err error
 	for range 3 {
 		err = validateIndependentGitOnce(workspace, walk)
-		if !errors.Is(err, errIndependentGitChanged) {
+		if !errors.Is(err, errIndependentGitChanged) && !errors.As(err, new(sharedGitFile)) {
 			return err
 		}
-		// Git maintenance can unlink a listed lock before Info. Discard the
-		// partial pass, never exempt the path from independent-ownership checks.
+		// Git maintenance can unlink a listed lock before Info, and Git publishes an object under
+		// two names for a moment. Discard the partial pass and inspect everything again, never
+		// exempt the path from independent-ownership checks. A pass counts only when it met
+		// nothing wrong anywhere.
 	}
 	return err
 }
@@ -199,8 +212,11 @@ func validateIndependentGitOnce(workspace string, walk func(string, fs.WalkDirFu
 			return nil
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !info.Mode().IsRegular() || !ok || stat.Nlink != 1 {
+		if !info.Mode().IsRegular() || !ok {
 			return fmt.Errorf("isolated Git metadata is not independently owned: %s", path)
+		}
+		if stat.Nlink != 1 {
+			return sharedGitFile{path: path}
 		}
 		return nil
 	})
