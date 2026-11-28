@@ -201,7 +201,11 @@ baseline, and the rebase pass has no queue. The loop's own completion (exactly o
 attempt's range), fork landing and `--from-fork` are unchanged. `coop tasks claim` and
 `coop tasks unblock` name an existing binding (`boundTaskNote`): closing it yourself takes further
 commits with the trailer, while a loop binds one commit per task, so work a loop will finish names
-the task in its body instead.
+the task in its body instead. A claim of a task a final review reopened says the review's rule in
+place of that advice (`ReopenedClaimNote`, which a box's `tasks_claim` answer carries too): one
+repair commit without the trailer, or a close with no commit, since a commit carrying the trailer
+strands the task until it is rewritten. On the host, a record Coop cannot read adds nothing to the
+claim. A box's claim refuses such a record already.
 
 
 The single-writer rule for a loop's checkout still covers **commits**, not just file edits — for two
@@ -280,6 +284,9 @@ loop holds its iteration lease before entering the short ref window; host comple
 authority before attempting task-completion authority.
 
 ## Changelog
+- 2026-11-28 — a claim outside a loop, host or box, now tells the agent how a task a final review
+  reopened takes its fix; before, the bound-task advice invited the trailer commit that strands it,
+  and so did AGENTS.md (task 2026-11-28-tell-an-agent-that-claims-a-reopened-task-to-com).
 - 2026-11-28 — corrected "a person's unblock moves it past them": for a subject whose record lists
   the later task's one commit it refused, and the subject was stranded. The unblock now sets the
   later commits aside (task 2026-11-28-check-whether-a-reopened-task-can-be-stranded-by).

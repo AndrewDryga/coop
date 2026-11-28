@@ -1075,6 +1075,106 @@ func TestUnblockAndClaimSayTheTaskIsAlreadyBound(t *testing.T) {
 	}
 }
 
+// reopenedClaimText is the rule a claim of a task a final review reopened states. Tests spell it out
+// rather than call ReopenedClaimNote, so a change to the wording has to change them too.
+const reopenedClaimText = "A final review reopened this task: commit its fix as one commit without a Coop-Task trailer, " +
+	"or close it again without a commit if the finding does not hold. A commit with this task's trailer " +
+	"leaves the task stuck until that commit is rewritten."
+
+// The bound-task advice above told an agent claiming a task a final review reopened that further
+// commits may carry its trailer, and such a commit leaves the task stuck. Its claim, from todo or
+// again in progress, now says how the fix is committed instead. Every other claim reads as before:
+// an ordinary bound task, one a person's answer reopened, and one whose record Coop cannot read,
+// which is claimed all the same.
+func TestClaimOfAReopenedTaskSaysToCommitTheFixWithoutTheTrailer(t *testing.T) {
+	t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
+	// Coop's own git calls inherit the process environment.
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+	repo, git := gitRepo(t)
+	root := t.TempDir()
+	for _, id := range []string{"ordinary", "answered", "unreadable", "reopened"} {
+		taskForLease(t, root, StateTodo, id)
+		git("commit", "-q", "--allow-empty", "-m", "Work on "+id+"\n\nCoop-Task: "+id)
+	}
+	bound := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	reopened, err := CaptureAuditReopen(repo, "reopened")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answered := testAuditReopenRecord("answered", "answered-generation")
+	answered.Answered = true
+	for _, record := range []AuditReopenRecord{reopened, answered} {
+		if err := WriteAuditReopenRecord(root, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRawAuditReopenRecord(t, root, "unreadable", []byte("{"))
+
+	claim := func(project, root, id string) string {
+		t.Helper()
+		return captureStderr(t, func() {
+			if code, err := CmdTasksFolder(project, root, []string{"claim", id}); code != 0 || err != nil {
+				t.Fatalf("coop tasks claim %s = %d, %v", id, code, err)
+			}
+		})
+	}
+	for _, pass := range []string{"from todo", "again in progress"} {
+		out := claim(repo, root, "reopened")
+		if want := "Its commit " + bound[:12] + " already carries Coop-Task: reopened.\n  " + reopenedClaimText; !strings.Contains(out, want) {
+			t.Errorf("claim %s lacks %q:\n%s", pass, want, out)
+		}
+		if strings.Contains(out, "further commits may carry") {
+			t.Errorf("claim %s still says further commits may carry the trailer:\n%s", pass, out)
+		}
+	}
+	for _, id := range []string{"ordinary", "answered", "unreadable"} {
+		out := claim(repo, root, id)
+		if strings.Contains(out, "final review") {
+			t.Errorf("claim of %s talks about a final review:\n%s", id, out)
+		}
+		if !strings.Contains(out, "If you close it yourself, further commits may carry that trailer too.") {
+			t.Errorf("claim of %s lost the bound-task advice:\n%s", id, out)
+		}
+		if current := mustTask(t, root, id); current.State != StateInProgress {
+			t.Errorf("%s is %s after its claim", id, current.State)
+		}
+	}
+	// Without a history to name the reviewed commit, the rule still stands on its own.
+	plain := t.TempDir()
+	taskForLease(t, plain, StateTodo, "no-history")
+	if err := WriteAuditReopenRecord(plain, testAuditReopenRecord("no-history", "plain-generation")); err != nil {
+		t.Fatal(err)
+	}
+	if out := claim(t.TempDir(), plain, "no-history"); !strings.Contains(out, "\n  "+reopenedClaimText) {
+		t.Errorf("claim without a history lacks the rule:\n%s", out)
+	}
+}
+
+// The in-box claim reads the same rule (internal/taskmcp tests its answer); the helper says nothing
+// for a task with no record, one whose record is only pending, or one it cannot read.
+func TestReopenedClaimNoteIsOnlyForAnActiveReviewReopen(t *testing.T) {
+	t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
+	root := t.TempDir()
+	if err := WriteAuditReopenRecord(root, testAuditReopenRecord("active", "active-generation")); err != nil {
+		t.Fatal(err)
+	}
+	pending := testAuditReopenRecord("pending", "pending-generation")
+	pending.Version, pending.UnblockPending = auditReopenPendingVersion, true
+	if err := WriteAuditReopenRecord(root, pending); err != nil {
+		t.Fatal(err)
+	}
+	writeRawAuditReopenRecord(t, root, "unreadable", []byte("{"))
+	if got := ReopenedClaimNote(root, "active"); got != reopenedClaimText {
+		t.Errorf("note for an active reopen = %q", got)
+	}
+	for _, id := range []string{"none", "pending", "unreadable"} {
+		if got := ReopenedClaimNote(root, id); got != "" {
+			t.Errorf("note for %s = %q, want none", id, got)
+		}
+	}
+}
+
 // Authority and cleanup tests need otherwise-completable tasks; tests of a missing or
 // unfinished checklist keep taskForLease or write their own metadata.
 func taskWithCompletedChecklist(t *testing.T, root, state, id string) Item {

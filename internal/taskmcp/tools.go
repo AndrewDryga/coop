@@ -1079,6 +1079,9 @@ func (s *Server) claim(_ context.Context, args json.RawMessage) *toolResult {
 	if replaced != "" {
 		result += fmt.Sprintf(". Its previous owner had stopped (%s)", replaced)
 	}
+	if note := tasks.ReopenedClaimNote(loc.root, loc.item.ID); note != "" {
+		result += ". " + note
+	}
 	return textResult(result)
 }
 

@@ -1112,7 +1112,7 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 			if stopErr != nil {
 				return 1, fmt.Errorf("the claim is yours, but the lease of %s did not end: %w", claimHolder(*takeover.from, true), stopErr)
 			}
-			noteBoundTask(opts.project, t.ID)
+			noteClaimedTask(opts.project, root, t.ID)
 		}
 		return 0, nil
 	}
@@ -1183,7 +1183,7 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 		}
 		logClaim(filepath.Join(root, StateInProgress, t.ID), opts.actor, takeover)
 		printClaimResult(t, opts.actor, note)
-		noteBoundTask(opts.project, t.ID)
+		noteClaimedTask(opts.project, root, t.ID)
 	case StateDone:
 		dir := filepath.Join(root, StateDone, t.ID)
 		ui.OK("Completed task: %s", t.Title)
@@ -1782,6 +1782,21 @@ func noteBoundTask(project, id string) {
 	if fact, remedy := boundTaskNote(project, id); fact != "" {
 		ui.Note("\n  %s\n  %s", fact, remedy)
 	}
+}
+
+// noteClaimedTask is noteBoundTask for a claim. On a task a final review reopened, the reopen's
+// rule replaces the advice that further commits may carry the trailer: such a commit strands it.
+func noteClaimedTask(project, root, id string) {
+	reopened := ReopenedClaimNote(root, id)
+	if reopened == "" {
+		noteBoundTask(project, id)
+		return
+	}
+	if fact, _ := boundTaskNote(project, id); fact != "" {
+		ui.Note("\n  %s\n  %s", fact, reopened)
+		return
+	}
+	ui.Note("\n  %s", reopened)
 }
 
 // recordResolution writes a human's answer into decision.md's "**Resolution:**" line so that

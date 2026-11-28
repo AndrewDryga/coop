@@ -156,6 +156,37 @@ func TestSessionClaimsWorksAndCompletesATask(t *testing.T) {
 	}
 }
 
+// A session that claims a task a final review reopened hears the rule `coop tasks claim` prints: a
+// commit with the task's trailer would leave it stuck, so the fix goes in without one. Any other
+// claim answers as before.
+func TestSessionClaimOfAReopenedTaskSaysToCommitTheFixWithoutTheTrailer(t *testing.T) {
+	// The reopen is captured from real history, so the process environment keeps the host's config out.
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+	root, git := committedQueue(t, map[string]string{"reworked": tasks.StateInProgress, "ordinary": tasks.StateTodo})
+	git("commit", "--allow-empty", "-qm", "Implement it\n\nCoop-Task: reworked")
+	record, err := tasks.CaptureAuditReopen(filepath.Dir(filepath.Dir(root)), "reworked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.WriteAuditReopenRecord(root, record); err != nil {
+		t.Fatal(err)
+	}
+	sess := newSession(t, newSessionServer(t, root, sessionActor(t, "claude", os.Getpid())))
+	claimed := func(id string) string {
+		return id + " is claimed by this session, in 10_in_progress/ — keep its files current as you work, then finish with tasks_complete, tasks_block or tasks_release"
+	}
+	want := claimed("reworked") + ". A final review reopened this task: commit its fix as one commit without a Coop-Task trailer, " +
+		"or close it again without a commit if the finding does not hold. A commit with this task's trailer " +
+		"leaves the task stuck until that commit is rewritten."
+	if got := sess.mustCall("tasks_claim", map[string]any{"id": "reworked"}); got != want {
+		t.Errorf("claim of a reopened task answered\n%q\nwant\n%q", got, want)
+	}
+	if got := sess.mustCall("tasks_claim", map[string]any{"id": "ordinary"}); got != claimed("ordinary") {
+		t.Errorf("claim of an ordinary task answered\n%q\nwant\n%q", got, claimed("ordinary"))
+	}
+}
+
 // A session that closes its task, with several commits carrying the trailer, while a final review
 // waits on a task committed before them, hears what `coop tasks done` prints, so the agent can tell
 // its user. The answer is the plain one otherwise.
