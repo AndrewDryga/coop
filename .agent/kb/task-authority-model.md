@@ -105,17 +105,23 @@ checks each second for the first minute and each half minute after that, until t
 is gone or the new one stops. So a second editor window keeps its claims for as long as it runs,
 and they follow whenever it exits. A load never waits on any of this or fails by it.
 
+A task somebody holds a lease on is left while the lease is held, as `tasks_claim` would be
+refused there, but it is not given up. The lease is often one tied to the old supervisor: a
+`coop tasks lease` holder bound to its claim ends up to two seconds after it (`leaseHoldPoll`), so
+it is usually still held when the claims move. `AdoptSessionClaims` lists such a task apart
+(`LeasedClaim`), and the same waiter tries it again (`RetryLeasedClaims`, which reads only that
+task) on the same schedule, each second for a minute from the first pass and each half minute
+after, until its claim moves, it no longer names the old supervisor (or cannot be read), or the
+new one stops. Nothing is ever adopted through a held lease, and no other skip is tried again.
+
 What it leaves alone: a supervisor that still runs or that this kernel cannot check (a live claim
 still moves only by a person's `--force`), a thread `session/new` just made, a fork assignment, a
 person's claim, a claim that changed hands, a claim under the old PID with another start token, a
-claim left on a todo task, a task a forced claim took from the adopting supervisor, and a task
-somebody holds a lease on, which `tasks_claim` would refuse too. It reads the queues as the box's
-task tools do (`ReadTaskTreeBelow`), so a queue reached through a link is refused, not followed.
+claim left on a todo task, and a task a forced claim took from the adopting supervisor. It reads
+the queues as the box's task tools do (`ReadTaskTreeBelow`), so a queue reached through a link is
+refused, not followed.
 
-Known gaps. A leased task is skipped once and not tried again: its claim stays a stopped claim, and
-the agent has to claim the task again. A `coop tasks lease` holder bound to the old supervisor's
-claim ends up to two seconds after that supervisor does (`leaseHoldPoll`), so it is usually still
-held when the adoption runs. A `SIGHUP` reload of the new supervisor during the wait
+Known gaps. A `SIGHUP` reload of the new supervisor during the wait, or while a leased task waits,
 loses the adoption: the re-exec ends the waiter, and the thread's binding already names that
 process, so the old supervisor is reported again only if another of its threads is reopened. And
 while no supervisor serves the thread, its claim is a stopped claim like any other, open to a plain
@@ -161,6 +167,7 @@ but never replace — the folder is still the only source of a task's lifecycle 
 decide who may act on it.
 
 ## Changelog
+- 2026-11-28 — a claim the adoption leaves because somebody holds a lease on its task is tried again by the same waiter, on its schedule, until it moves or stops being the old supervisor's (`LeasedClaim`, `RetryLeasedClaims`); the "skipped once" gap is gone (task 2026-11-28-retry-an-adopted-claim-that-a-lease-held-back).
 - 2026-11-28 — follow-up to the adoption after two reviews: it notes each adopted task's `log.md`, leaves a leased task, reads queues through real folders only, and waits with one waiter per old supervisor for as long as the new one lives (the two-minute end is gone). The card now says the scope is the supervisor, not the thread, and that a `SIGHUP` reload during the wait loses the adoption.
 - 2026-11-28 — a supervisor that reloads an editor thread adopts the claims of the gone supervisor that last served it (`AdoptSessionClaims`); the thread binding names its supervisor. Three tasks of a Codex thread had read as stopped for hours after an editor restart, and a sweep took one (task 2026-11-28-a-restarted-editor-session-takes-its-tasks-claim).
 - 2026-11-17 — an agent's plain host claim over a person's claim is refused and names the person; `--force` takes it over (task 2026-11-17-decide-whether-an-agent-s-claim-may-replace-a-pe).

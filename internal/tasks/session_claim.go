@@ -52,20 +52,17 @@ func (a ClaimActor) Gone() bool {
 // the process changes on a record: who claimed, when, and the mark a forced claim left stay. It
 // moves them only once from is provably gone, so a live claim still changes hands only by a
 // person's --force, and it leaves a task somebody holds a lease on, as ClaimSessionTask refuses
-// one. Each adopted task's log.md gets a note of the move (adoptedClaimNote). The queues sit in
-// top, the workspace a box mounts, and are read as the box's own task tools read them
+// one. It lists such a task in leased, not as a failure: that is the one skip worth trying again
+// (RetryLeasedClaims). Each adopted task's log.md gets a note of the move (adoptedClaimNote). The
+// queues sit in top, the workspace a box mounts, and are read as the box's own task tools read them
 // (ReadTaskTreeBelow): the box writes the project's queue list and can swap a folder for a link,
 // and a queue reached through one is refused, never followed into another project. Returns the
 // adopted ids in ReadTaskTree order; a queue or task that fails is reported and the rest are still
 // adopted.
-func AdoptSessionClaims(top string, roots []string, from, to ClaimActor) ([]string, error) {
-	if !from.Bound() || !to.Bound() {
-		return nil, errors.New("adopting a session's claims needs the identity of both processes")
+func AdoptSessionClaims(top string, roots []string, from, to ClaimActor) (adopted []string, leased []LeasedClaim, err error) {
+	if ok, err := adoptsBetween(from, to); !ok {
+		return nil, nil, err
 	}
-	if from.PID == to.PID && processidentity.Same(from.StartToken, to.StartToken) {
-		return nil, nil
-	}
-	var ids []string
 	var failed error
 	for _, root := range roots {
 		items, err := ReadTaskTreeBelow(top, root)
@@ -74,29 +71,86 @@ func AdoptSessionClaims(top string, roots []string, from, to ClaimActor) ([]stri
 			continue
 		}
 		for _, t := range items {
-			if t.State != StateInProgress {
-				continue
+			moved, held, err := adoptListedClaim(root, t, from, to)
+			failed = errors.Join(failed, err)
+			if moved {
+				adopted = append(adopted, t.ID)
 			}
-			// A cheap filter: adoptSessionClaim decides again under the locks. A record that cannot
-			// be read is not provably from's, so it stays.
-			record, owned, err := readTaskOwnerRecordOf(root, t)
-			if err != nil || !owned || !sameClaimant(record, from) {
-				continue
+			if held {
+				leased = append(leased, LeasedClaim{Root: root, ID: t.ID})
 			}
-			previous, adopted, err := adoptSessionClaim(root, t.ID, from, to)
-			if err != nil {
-				failed = errors.Join(failed, fmt.Errorf("adopt the claim on %s: %w", t.ID, err))
-			}
-			if !adopted {
-				continue
-			}
-			// Best effort, as pre-flight's note on a claim it released: the claim has moved, and a
-			// log line that cannot be written is no reason to report that it did not.
-			appendTaskLog(t.Dir, adoptedClaimNote(previous, to))
-			ids = append(ids, t.ID)
 		}
 	}
-	return ids, failed
+	return adopted, leased, failed
+}
+
+// LeasedClaim is a claim AdoptSessionClaims left only because somebody held a lease on its task,
+// in the queue at Root. A lease tied to the stopped process, a `coop tasks lease` holder bound to
+// its claim, ends a moment after that process does (leaseHoldPoll), so the claim is often free to
+// move soon after.
+type LeasedClaim struct{ Root, ID string }
+
+// RetryLeasedClaims makes AdoptSessionClaims's decision again for only the claims it left for a
+// held lease, reading each task by its id alone (FindTaskByID), so a retry reads no whole queue.
+// still lists the ones a lease still holds back. One that no longer names from, a task no longer in
+// progress or gone, and one that fails drop out: like every other skip, they are not tried again.
+func RetryLeasedClaims(top string, leased []LeasedClaim, from, to ClaimActor) (adopted []string, still []LeasedClaim, err error) {
+	if ok, err := adoptsBetween(from, to); !ok {
+		return nil, nil, err
+	}
+	var failed error
+	for _, claim := range leased {
+		t, ok, err := FindTaskByID(top, claim.Root, claim.ID)
+		if err != nil || !ok {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		moved, held, err := adoptListedClaim(claim.Root, t, from, to)
+		failed = errors.Join(failed, err)
+		if moved {
+			adopted = append(adopted, t.ID)
+		}
+		if held {
+			still = append(still, claim)
+		}
+	}
+	return adopted, still, failed
+}
+
+// adoptsBetween reports whether from's claims can move to to: both identities must be ones Coop
+// can check, and a process adopts nothing from itself.
+func adoptsBetween(from, to ClaimActor) (bool, error) {
+	if !from.Bound() || !to.Bound() {
+		return false, errors.New("adopting a session's claims needs the identity of both processes")
+	}
+	return from.PID != to.PID || !processidentity.Same(from.StartToken, to.StartToken), nil
+}
+
+// adoptListedClaim adopts the claim on t, a task just read from root, if it names from, and notes
+// the move in its log.md. leased reports that a held lease was all that kept it.
+func adoptListedClaim(root string, t Item, from, to ClaimActor) (adopted, leased bool, err error) {
+	if t.State != StateInProgress {
+		return false, false, nil
+	}
+	// A cheap filter: adoptSessionClaim decides again under the locks. A record that cannot be read
+	// is not provably from's, so it stays.
+	record, owned, err := readTaskOwnerRecordOf(root, t)
+	if err != nil || !owned || !sameClaimant(record, from) {
+		return false, false, nil
+	}
+	previous, adopted, err := adoptSessionClaim(root, t.ID, from, to)
+	if errors.Is(err, ErrTaskLeased) {
+		return false, true, nil
+	}
+	if err != nil {
+		err = fmt.Errorf("adopt the claim on %s: %w", t.ID, err)
+	}
+	if adopted {
+		// Best effort, as pre-flight's note on a claim it released: the claim has moved, and a log
+		// line that cannot be written is no reason to report that it did not.
+		appendTaskLog(t.Dir, adoptedClaimNote(previous, to))
+	}
+	return adopted, false, err
 }
 
 // claimFollowedRestart opens the log.md note an adopted claim leaves (coopLogNotes).

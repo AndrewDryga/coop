@@ -68,9 +68,9 @@ func TestAdoptSessionClaimsMovesAGonePredecessorsClaims(t *testing.T) {
 		t.Fatalf("before the adoption every claim must read as stopped:\n%s", out)
 	}
 
-	adopted, err := AdoptSessionClaims(root, []string{root}, old, me)
-	if err != nil || !slices.Equal(slices.Sorted(slices.Values(adopted)), ids) {
-		t.Fatalf("AdoptSessionClaims = %v, %v; want %v", adopted, err, ids)
+	adopted, leased, err := AdoptSessionClaims(root, []string{root}, old, me)
+	if err != nil || len(leased) != 0 || !slices.Equal(slices.Sorted(slices.Values(adopted)), ids) {
+		t.Fatalf("AdoptSessionClaims = %v, %v, %v; want %v", adopted, leased, err, ids)
 	}
 	for _, id := range ids {
 		now, owned := taskOwned(t, root, id)
@@ -119,7 +119,7 @@ func TestAdoptSessionClaimsMovesAGonePredecessorsClaims(t *testing.T) {
 		}
 	}
 	// A second pass finds nothing left that names the old process, and notes nothing.
-	if again, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || len(again) != 0 {
+	if again, _, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || len(again) != 0 {
 		t.Fatalf("second adoption = %v, %v; want nothing", again, err)
 	}
 	if log := taskLogOf(t, root, "keep"); strings.Count(log, claimFollowedRestart) != 1 {
@@ -140,7 +140,7 @@ func TestAdoptSessionClaimsKeepsAClaimWhoseNoteCannotBeWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop()
-	if ids, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || !slices.Equal(ids, []string{"unwritable"}) {
+	if ids, _, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || !slices.Equal(ids, []string{"unwritable"}) {
 		t.Fatalf("AdoptSessionClaims = %v, %v; want [unwritable] and no error for the note", ids, err)
 	}
 	if rec, owned := taskOwned(t, root, "unwritable"); !owned || rec.ActorPID != me.PID || rec.ActorStart != me.StartToken {
@@ -152,8 +152,9 @@ func TestAdoptSessionClaimsKeepsAClaimWhoseNoteCannotBeWritten(t *testing.T) {
 }
 
 // A task somebody holds a lease on is being worked: a session's own tasks_claim is refused there,
-// so the adoption leaves it too, says why, and still adopts the rest. Nothing waits for the lease;
-// a pass made once it ended adopts as usual.
+// so the adoption leaves it too and still adopts the rest. It is the one task the adoption lists to
+// try again, and a retry while the lease is held leaves it again. Nothing waits for the lease: the
+// retry made once it ended adopts the claim, notes it once, and reads no whole queue.
 func TestAdoptSessionClaimsLeavesATaskSomebodyLeases(t *testing.T) {
 	root := t.TempDir()
 	me := selfActor(t, "claude")
@@ -170,12 +171,16 @@ func TestAdoptSessionClaimsLeavesATaskSomebodyLeases(t *testing.T) {
 		t.Fatalf("fixture: a session's own claim on the leased task = %v; want the lease refusal", err)
 	}
 
-	ids, err := AdoptSessionClaims(root, []string{root}, old, me)
-	if !errors.Is(err, ErrTaskLeased) || !strings.Contains(fmt.Sprint(err), "adopt the claim on leased") || !slices.Equal(ids, []string{"free"}) {
-		t.Fatalf("AdoptSessionClaims = %v, %v; want [free] and the lease named for the other task", ids, err)
+	ids, leased, err := AdoptSessionClaims(root, []string{root}, old, me)
+	held := []LeasedClaim{{Root: root, ID: "leased"}}
+	if err != nil || !slices.Equal(ids, []string{"free"}) || !slices.Equal(leased, held) {
+		t.Fatalf("AdoptSessionClaims = %v, %v, %v; want [free], the leased task to try again, and no error", ids, leased, err)
 	}
 	if adopted, err := adoptedUnderLocks(root, "leased", old, me); !errors.Is(err, ErrTaskLeased) || adopted {
 		t.Fatalf("adoption of a leased task under the locks = %t, %v; want the lease refusal", adopted, err)
+	}
+	if ids, still, err := RetryLeasedClaims(root, leased, old, me); err != nil || len(ids) != 0 || !slices.Equal(still, held) {
+		t.Fatalf("retry while the lease is held = %v, %v, %v; want the task still held back", ids, still, err)
 	}
 	if now, owned := taskOwned(t, root, "leased"); !owned || !reflect.DeepEqual(now, before) {
 		t.Fatalf("a leased task's claim changed: %+v, %t\nwas: %+v", now, owned, before)
@@ -186,8 +191,62 @@ func TestAdoptSessionClaimsLeavesATaskSomebodyLeases(t *testing.T) {
 	if err := lease.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if ids, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || !slices.Equal(ids, []string{"leased"}) {
-		t.Fatalf("adoption once the lease ended = %v, %v; want [leased]", ids, err)
+	reads := taskTreeReads.Load()
+	if ids, still, err := RetryLeasedClaims(root, leased, old, me); err != nil || !slices.Equal(ids, []string{"leased"}) || len(still) != 0 {
+		t.Fatalf("retry once the lease ended = %v, %v, %v; want [leased] and nothing left to try", ids, still, err)
+	}
+	if got := taskTreeReads.Load() - reads; got != 0 {
+		t.Fatalf("a retry read %d whole queues, want none", got)
+	}
+	if now, owned := taskOwned(t, root, "leased"); !owned || now.ActorPID != me.PID || now.ActorStart != me.StartToken {
+		t.Fatalf("claim after the retry = %+v, %t; want it adopted", now, owned)
+	}
+	if log := taskLogOf(t, root, "leased"); strings.Count(log, claimFollowedRestart) != 1 {
+		t.Fatalf("log.md after the retry adopted the claim = %q; want one adoption note", log)
+	}
+	if ids, still, err := RetryLeasedClaims(root, leased, old, me); err != nil || len(ids) != 0 || len(still) != 0 {
+		t.Fatalf("a retry after the claim moved = %v, %v, %v; want nothing", ids, still, err)
+	}
+}
+
+// A claim a lease held back can change hands before it is tried again: another agent's plain claim
+// takes the stopped claim while the lease is still held, which a host claim may do. The retry then
+// leaves that claim exactly as it is, notes nothing, and lists nothing to try again.
+func TestRetryLeasedClaimsLeavesAClaimThatChangedHands(t *testing.T) {
+	root := t.TempDir()
+	me := selfActor(t, "claude")
+	old, stop := sleeperActor(t, "codex")
+	taker, _ := sleeperActor(t, "qa")
+	sessionClaims(t, root, old, "leased")
+	lease, _, err := TryTaskLease(root, mustTask(t, root, "leased"), testLeaseOwner())
+	if err != nil || lease == nil {
+		t.Fatalf("fixture lease: %v", err)
+	}
+	defer lease.Release()
+	stop()
+	ids, leased, err := AdoptSessionClaims(root, []string{root}, old, me)
+	if err != nil || len(ids) != 0 || !slices.Equal(leased, []LeasedClaim{{Root: root, ID: "leased"}}) {
+		t.Fatalf("AdoptSessionClaims = %v, %v, %v; want the leased task to try again", ids, leased, err)
+	}
+	if code, err := tasksFolderMoveWith(root, []string{"leased"}, StateInProgress, "claim", claimOptions{actor: taker}); code != 0 || err != nil {
+		t.Fatalf("fixture: another agent's claim over the stopped one = %d, %v", code, err)
+	}
+	before, _ := taskOwned(t, root, "leased")
+	if before.ActorPID != taker.PID {
+		t.Fatalf("fixture: claim = %+v; want it to name the other agent, PID %d", before, taker.PID)
+	}
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+
+	if ids, still, err := RetryLeasedClaims(root, leased, old, me); err != nil || len(ids) != 0 || len(still) != 0 {
+		t.Fatalf("retry after the claim changed hands = %v, %v, %v; want nothing adopted and nothing left to try", ids, still, err)
+	}
+	if now, owned := taskOwned(t, root, "leased"); !owned || !reflect.DeepEqual(now, before) {
+		t.Fatalf("a claim that changed hands changed again: %+v, %t\nwas: %+v", now, owned, before)
+	}
+	if log := taskLogOf(t, root, "leased"); strings.Contains(log, claimFollowedRestart) {
+		t.Fatalf("a claim that changed hands got the adoption note:\n%s", log)
 	}
 }
 
@@ -214,9 +273,9 @@ func TestAdoptSessionClaimsRefusesAQueueReachedThroughALink(t *testing.T) {
 		t.Fatalf("fixture: the claim seen through the link = %+v, %t", before, owned)
 	}
 
-	ids, err := AdoptSessionClaims(top, []string{linked, inside}, old, me)
-	if err == nil || !strings.Contains(err.Error(), "refusing task queue "+linked) || !slices.Equal(ids, []string{"ours"}) {
-		t.Fatalf("AdoptSessionClaims = %v, %v; want [ours] and the linked queue refused", ids, err)
+	ids, leased, err := AdoptSessionClaims(top, []string{linked, inside}, old, me)
+	if err == nil || !strings.Contains(err.Error(), "refusing task queue "+linked) || !slices.Equal(ids, []string{"ours"}) || len(leased) != 0 {
+		t.Fatalf("AdoptSessionClaims = %v, %v, %v; want [ours], the linked queue refused and nothing to try again", ids, leased, err)
 	}
 	if now, owned := taskOwned(t, linked, "theirs"); !owned || !reflect.DeepEqual(now, before) {
 		t.Fatalf("a claim reached through a link changed: %+v, %t\nwas: %+v", now, owned, before)
@@ -241,7 +300,7 @@ func TestAnAdoptedClaimClosesItsTaskWithNoNewClaim(t *testing.T) {
 	if _, err := CompleteBoxTask(repo, root, mustTask(t, root, "work"), me); !strings.Contains(fmt.Sprint(err), "this session has not claimed it") {
 		t.Fatalf("close under the stopped supervisor's claim = %v; want it refused until the claim is the session's", err)
 	}
-	if adopted, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || !slices.Equal(adopted, []string{"work"}) {
+	if adopted, _, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || !slices.Equal(adopted, []string{"work"}) {
 		t.Fatalf("AdoptSessionClaims = %v, %v; want [work]", adopted, err)
 	}
 	if _, err := CompleteBoxTask(repo, root, mustTask(t, root, "work"), me); err != nil {
@@ -261,8 +320,8 @@ func TestAdoptSessionClaimsLeavesALivePredecessorsClaims(t *testing.T) {
 	sessionClaims(t, root, old, "running")
 	for name, try := range map[string]func() (bool, error){
 		"scan": func() (bool, error) {
-			ids, err := AdoptSessionClaims(root, []string{root}, old, me)
-			return len(ids) != 0, err
+			ids, leased, err := AdoptSessionClaims(root, []string{root}, old, me)
+			return len(ids) != 0 || len(leased) != 0, err
 		},
 		"under the locks": func() (bool, error) { return adoptedUnderLocks(root, "running", old, me) },
 	} {
@@ -274,17 +333,17 @@ func TestAdoptSessionClaimsLeavesALivePredecessorsClaims(t *testing.T) {
 		}
 	}
 	// A session never adopts from itself, and an identity nothing can check names nobody.
-	if ids, err := AdoptSessionClaims(root, []string{root}, me, me); err != nil || len(ids) != 0 {
+	if ids, _, err := AdoptSessionClaims(root, []string{root}, me, me); err != nil || len(ids) != 0 {
 		t.Fatalf("adoption from the session's own process = %v, %v; want nothing", ids, err)
 	}
-	if _, err := AdoptSessionClaims(root, []string{root}, ClaimActor{PID: old.PID}, me); err == nil {
+	if _, _, err := AdoptSessionClaims(root, []string{root}, ClaimActor{PID: old.PID}, me); err == nil {
 		t.Fatal("adoption from a process with no start token must be refused")
 	}
-	if _, err := AdoptSessionClaims(root, []string{root}, old, ClaimActor{}); err == nil {
+	if _, _, err := AdoptSessionClaims(root, []string{root}, old, ClaimActor{}); err == nil {
 		t.Fatal("adoption by a process with no identity must be refused")
 	}
 	stop()
-	if ids, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || !slices.Equal(ids, []string{"running"}) {
+	if ids, _, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || !slices.Equal(ids, []string{"running"}) {
 		t.Fatalf("adoption once the process stopped = %v, %v; want [running]", ids, err)
 	}
 }
@@ -345,8 +404,8 @@ func TestAdoptSessionClaimsLeavesEveryClaimThatIsNotThePredecessors(t *testing.T
 		before[id], _ = taskOwned(t, root, id)
 	}
 
-	if ids, err := AdoptSessionClaims(root, []string{root, filepath.Join(root, "no-such-queue")}, old, me); err != nil || len(ids) != 0 {
-		t.Fatalf("AdoptSessionClaims = %v, %v; want nothing adopted", ids, err)
+	if ids, leased, err := AdoptSessionClaims(root, []string{root, filepath.Join(root, "no-such-queue")}, old, me); err != nil || len(ids) != 0 || len(leased) != 0 {
+		t.Fatalf("AdoptSessionClaims = %v, %v, %v; want nothing adopted and nothing to try again", ids, leased, err)
 	}
 	// The same answer under the owner lock, where a claim that changed after the scan is caught.
 	// The scan alone keeps the todo task: its claim is one a release meant to drop.

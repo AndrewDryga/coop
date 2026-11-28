@@ -93,7 +93,7 @@ func newSessionTaskTools(cfg *config.Config, repo, provider string, claimant int
 // each second for the first minute, while a restarting editor's old session is still stopping its
 // boxes, then each half minute for as long as this supervisor lives. One that keeps running is
 // another live session, a second window on the project, and its claims are its own until it exits,
-// whenever that is.
+// whenever that is. A claim a held lease kept back is then tried again on the same schedule.
 const (
 	threadClaimsPoll     = time.Second
 	threadClaimsSlowPoll = 30 * time.Second
@@ -159,21 +159,33 @@ func (c *threadClaims) moved(from acpctl.Supervisor) {
 // this supervisor stops first. A process this kernel cannot check is asked until then too.
 func (c *threadClaims) gone(from tasks.ClaimActor) bool {
 	for start := time.Now(); !from.Gone(); {
-		wait := c.poll
-		if time.Since(start) >= c.fastFor {
-			wait = c.slowPoll
-		}
-		select {
-		case <-c.ctx.Done():
+		if !c.pause(start) {
 			return false
-		case <-time.After(wait):
 		}
 	}
 	return true
 }
 
+// pause waits out one check of a wait that began at start: poll for its first fastFor, slowPoll
+// after that. It reports false when this supervisor stops first.
+func (c *threadClaims) pause(start time.Time) bool {
+	wait := c.poll
+	if time.Since(start) >= c.fastFor {
+		wait = c.slowPoll
+	}
+	select {
+	case <-c.ctx.Done():
+		return false
+	case <-time.After(wait):
+		return true
+	}
+}
+
 // adopt waits for from to be gone, then takes over its claims. A supervisor that still runs when
-// this one stops, or that this kernel cannot check, keeps its claims.
+// this one stops, or that this kernel cannot check, keeps its claims. A claim a held lease kept back
+// is tried again at each later check, from the quick ones on, until it moves, it is no longer
+// from's, or this supervisor stops: the lease is often one tied to from, a `coop tasks lease`
+// holder bound to its claim, which outlives it by a moment. Nothing else is tried again.
 func (c *threadClaims) adopt(from tasks.ClaimActor) {
 	if !from.Bound() || !c.gone(from) {
 		return
@@ -185,7 +197,18 @@ func (c *threadClaims) adopt(from tasks.ClaimActor) {
 		}
 		return
 	}
-	adopted, err := tasks.AdoptSessionClaims(c.repo, roots, from, c.self)
+	adopted, leased, err := tasks.AdoptSessionClaims(c.repo, roots, from, c.self)
+	c.traceAdopted(from, adopted, err)
+	if len(leased) > 0 {
+		acpproxy.Trace("task claims of PID %d wait for a lease to end: %v", from.PID, leased)
+	}
+	for start := time.Now(); len(leased) > 0 && c.pause(start); {
+		adopted, leased, err = tasks.RetryLeasedClaims(c.repo, leased, from, c.self)
+		c.traceAdopted(from, adopted, err)
+	}
+}
+
+func (c *threadClaims) traceAdopted(from tasks.ClaimActor, adopted []string, err error) {
 	if err != nil {
 		acpproxy.Trace("some task claims of PID %d were not taken over: %v", from.PID, err)
 	}
