@@ -1031,20 +1031,25 @@ func boundTaskNote(project, id string) (fact, remedy string) {
 	}
 }
 
-// ReopenedClaimNote is what an agent claiming a task a final review reopened must know before it
-// commits: the review's authority accepts one repair commit without the trailer, or a close with no
-// commit, so a commit carrying the trailer strands the task, past even a person's --force. The loop
-// tells its own agents (auditResumeLine); a claim outside it tells the rest. Empty for any other
-// task, including one a person's answer reopened, and when the record cannot be read: the claim
-// already holds, and this is advice.
+// ReopenedClaimNote is what an agent claiming a reopened task must know before it commits: the
+// reopen's authority accepts one repair commit without the trailer, or a close with no commit, so a
+// commit carrying the trailer strands the task, past even a person's --force. That holds for a final
+// review's reopen and for the authority a person's answer grants a task that committed and then
+// blocked (answeredBlockReopen). The loop tells its own agents (auditResumeLine, answeredResumeLine);
+// a claim outside it tells the rest. Empty for any other task and when the record cannot be read:
+// the claim already holds, and this is advice.
 func ReopenedClaimNote(root, id string) string {
 	record, ok, err := ReadAuditReopenRecord(root, id)
-	if err != nil || !ok || !auditReopenRecordActive(record) || record.Answered {
+	if err != nil || !ok || !auditReopenRecordActive(record) {
 		return ""
 	}
+	const stuck = " A commit with this task's trailer leaves the task stuck until that commit is rewritten."
+	if record.Answered {
+		return "This task goes on from the commit it already made: commit any fix as one commit without a " +
+			"Coop-Task trailer, or close it without a new commit." + stuck
+	}
 	return "A final review reopened this task: commit its fix as one commit without a Coop-Task trailer, " +
-		"or close it again without a commit if the finding does not hold. A commit with this task's trailer " +
-		"leaves the task stuck until that commit is rewritten."
+		"or close it again without a commit if the finding does not hold." + stuck
 }
 
 func extraBindings(repo, id string, shas []string) *ExtraBindingsError {

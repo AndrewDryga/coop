@@ -1081,11 +1081,17 @@ const reopenedClaimText = "A final review reopened this task: commit its fix as 
 	"or close it again without a commit if the finding does not hold. A commit with this task's trailer " +
 	"leaves the task stuck until that commit is rewritten."
 
+// answeredClaimText is the same rule for a task a person's answer let go on from its own commit.
+const answeredClaimText = "This task goes on from the commit it already made: commit any fix as one commit without a " +
+	"Coop-Task trailer, or close it without a new commit. A commit with this task's trailer leaves the task stuck " +
+	"until that commit is rewritten."
+
 // The bound-task advice above told an agent claiming a task a final review reopened that further
 // commits may carry its trailer, and such a commit leaves the task stuck. Its claim, from todo or
 // again in progress, now says how the fix is committed instead. Every other claim reads as before:
-// an ordinary bound task, one a person's answer reopened, and one whose record Coop cannot read,
-// which is claimed all the same.
+// an ordinary bound task and one whose record Coop cannot read, which is claimed all the same. A
+// task a person's answer let go on from its own commit is held to the same commit rule, in its own
+// words.
 func TestClaimOfAReopenedTaskSaysToCommitTheFixWithoutTheTrailer(t *testing.T) {
 	t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
 	// Coop's own git calls inherit the process environment.
@@ -1128,7 +1134,10 @@ func TestClaimOfAReopenedTaskSaysToCommitTheFixWithoutTheTrailer(t *testing.T) {
 			t.Errorf("claim %s still says further commits may carry the trailer:\n%s", pass, out)
 		}
 	}
-	for _, id := range []string{"ordinary", "answered", "unreadable"} {
+	if out := claim(repo, root, "answered"); !strings.Contains(out, answeredClaimText) || strings.Contains(out, "further commits may carry") {
+		t.Errorf("claim of a task an answer let go on lacks its commit rule:\n%s", out)
+	}
+	for _, id := range []string{"ordinary", "unreadable"} {
 		out := claim(repo, root, id)
 		if strings.Contains(out, "final review") {
 			t.Errorf("claim of %s talks about a final review:\n%s", id, out)
@@ -1167,6 +1176,14 @@ func TestReopenedClaimNoteIsOnlyForAnActiveReviewReopen(t *testing.T) {
 	writeRawAuditReopenRecord(t, root, "unreadable", []byte("{"))
 	if got := ReopenedClaimNote(root, "active"); got != reopenedClaimText {
 		t.Errorf("note for an active reopen = %q", got)
+	}
+	answered := testAuditReopenRecord("answered", "answered-generation")
+	answered.Answered = true
+	if err := WriteAuditReopenRecord(root, answered); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReopenedClaimNote(root, "answered"); got != answeredClaimText {
+		t.Errorf("note for an answered reopen = %q", got)
 	}
 	for _, id := range []string{"none", "pending", "unreadable"} {
 		if got := ReopenedClaimNote(root, id); got != "" {

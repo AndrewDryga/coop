@@ -4,9 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
-- `coop tasks claim` and a box's `tasks_claim` say when a final review reopened the task: its fix
-  goes in as one commit without a `Coop-Task` trailer, since a commit with the trailer leaves the
-  task stuck.
+- `coop tasks claim`, a box's `tasks_claim` and `coop tasks unblock` say when a task was reopened,
+  by a final review or by your answer to a task that had already committed: its fix goes in as one
+  commit without a `Coop-Task` trailer, since a commit with the trailer leaves the task stuck.
 - A task can say when it may start: `not_before: <RFC 3339 time>` in its `task.md` frontmatter, or
   `coop tasks add --not-before <time>`. Until then the loop, forks and the sweep Stop hook skip it,
   a claim is refused, and `coop tasks` shows when it can start. `coop tasks watch --json` carries
