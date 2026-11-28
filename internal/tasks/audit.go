@@ -389,7 +389,7 @@ func finalReviewRunning(root string) (bool, error) {
 	return false, nil
 }
 
-func completeTrustedTask(project, root string, task Item, opts completionOptions) (_ *forcedClose, retErr error) {
+func completeTrustedTask(project, root string, task Item, opts completionOptions) (_ *closeNotes, retErr error) {
 	windows, err := BeginCompletionWindows([]string{root})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCompletionWindowSetup, err)
@@ -579,7 +579,7 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 	}
 	if uncounted != nil && !alreadyAccepted {
 		if err := AppendTaskLogStrict(current.Dir, uncountedCloseNote(uncounted)); err != nil {
-			return waived, fmt.Errorf("task %s is done, but its log.md could not say its commits were not counted: %w", current.ID, err)
+			return &closeNotes{forced: waived}, fmt.Errorf("task %s is done, but its log.md could not say its commits were not counted: %w", current.ID, err)
 		}
 	}
 	switch {
@@ -591,27 +591,31 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 		}
 		// Last, so the note never outlives a close that failed; a retry finds the receipt instead.
 		if err := AppendTaskLogStrict(current.Dir, forcedCompletionNote(waived)); err != nil {
-			return waived, fmt.Errorf("task %s is done, but its log.md could not record the forced close: %w", current.ID, err)
+			return &closeNotes{forced: waived}, fmt.Errorf("task %s is done, but its log.md could not record the forced close: %w", current.ID, err)
 		}
-		return waived, nil
+		return &closeNotes{forced: waived, bound: waived.bindings}, nil
 	case bound != nil:
 		if err := AppendTaskLogStrict(current.Dir, boundCloseNote(bound)); err != nil {
 			return nil, fmt.Errorf("task %s is done, but its log.md could not name the %d commits that carry its trailer: %w", current.ID, bound.Found, err)
 		}
+		return &closeNotes{bound: bound}, nil
 	}
 	return nil, nil
 }
 
 // ExtraBindingsError is a task whose history holds more than one commit with its Coop-Task trailer.
-// A final review can reopen a task only while it has exactly one, and a subject's reopen replays the
-// commits after it. Without Why it is a report (loop start) or --from-fork's refusal, which needs
-// exactly one commit. With Why it is a close refused because a review could lose its verdict now.
+// A final review can reopen a task only while it has exactly one. Without Why it is a report (loop
+// start), an accepted close, or --from-fork's refusal, which needs exactly one commit. With Why it is
+// a close refused because a review could lose its verdict now.
 type ExtraBindingsError struct {
 	TaskID  string
 	Found   int
 	Commits []string // "<short id> by <author>", the first few
 	Why     string   // what a review could lose by the close, as a clause
 	Running bool     // a loop is running: the close goes through once it ends
+	// Earlier names the tasks a final review still waits on that were committed before some of these
+	// commits. The close goes through and says so (earlierReviews).
+	Earlier []string
 	// Uncounted is why a host close could not count the commits at all; it goes through, noted.
 	Uncounted string
 	// Transient is another close finishing: running the same command again goes through.
@@ -745,14 +749,16 @@ func HoldLoopRun(repo string) (release func() error, err error) {
 // extraBindingsRisk counts the commits carrying id's trailer and, when there are several, says
 // whether a final review could lose its verdict by closing the task now. That is so while a loop runs
 // (its final review takes the close as a subject), while a final review's window was left by a
-// stopped loop (the next start enrolls what it saw), while id is a pending final-review subject, or
-// while one of its commits follows a pending subject's commit on a line that subject's reopen could
-// replay (replaysAfter; for a box's close, on any line); the same reach tasks.ExtraBindings gives the
-// loop's startup report. Anything Coop cannot read counts as a risk, and a run lock it cannot probe
-// is an error even --force does not pass. With no risk the close accepts the commits and log.md names them. release holds the run lock shared until the close
-// is done, so a loop cannot start between this check and the move. No repository, or no commit yet,
-// has nothing to count; a history Coop cannot walk is left to the checks that need it, which fail
-// closed.
+// stopped loop (the next start enrolls what it saw), or while id is a pending final-review subject.
+// A review waiting on a task committed before these commits loses nothing by the close: its reopen
+// reads Git alone, never id's folder, and with a later task bound several times it pins its
+// subject's commit and sets every later commit aside (captureReviewReopen), so its rework never
+// rewrites them. That close goes through and names the task (Earlier). Anything Coop cannot read
+// counts as a risk, and a run lock it cannot probe is an error even --force does not pass. With no
+// risk the close accepts the commits and log.md names them. release holds the run lock shared until
+// the close is done, so a loop cannot start between this check and the move. No repository, or no
+// commit yet, has nothing to count; a history Coop cannot walk is left to the checks that need it,
+// which fail closed.
 func extraBindingsRisk(project, root, id string, own *CompletionWindowSet, opts completionOptions) (extra *ExtraBindingsError, release func() error, err error) {
 	release = func() error { return nil }
 	repo, head := auditHistory(project)
@@ -855,19 +861,18 @@ func extraBindingsRisk(project, root, id string, own *CompletionWindowSet, opts 
 	// it then stops: it runs the review, or hands its tasks to a person when the review cannot run
 	// (HandOverUnreadableReviews).
 	const runLoop = "Run coop loop --review-only to settle that review"
+	var earlier []string
 	for _, subject := range slices.Compact(slices.Sorted(slices.Values(subjects))) {
-		subjectCommits := history.bindings[subject]
 		switch {
 		case subject == id:
 			return refuse("a loop's final review is still waiting on it, and that review can reopen it only while one commit carries its trailer",
 				runLoop)
-		// A reopen that cannot replay these commits loses nothing by them (replaysAfter). A box's close
-		// keeps the stricter rule: the box chose the HEAD that decides it.
-		case history.descendsFromAny(shas, subjectCommits) && (opts.claimed || slices.ContainsFunc(subjectCommits, history.replaysAfter)):
-			return refuse(fmt.Sprintf("a loop's final review is still waiting on task %s, and reopening that task replays these later commits", bindingLabel(subject)),
-				runLoop)
+		// Not a refusal: that review's reopen sets these commits aside, so the close only names it.
+		case history.descendsFromAny(shas, history.bindings[subject]):
+			earlier = append(earlier, subject)
 		}
 	}
+	extra.Earlier = earlier
 	return extra, release, nil
 }
 
@@ -894,10 +899,37 @@ func uncountedCloseNote(e *ExtraBindingsError) string {
 }
 
 // boundCloseNote is the log line a close leaves when it accepted several commits carrying the task's
-// trailer because no review could lose by them.
+// trailer because no review could lose by them. It names a review still waiting on an earlier task.
 func boundCloseNote(e *ExtraBindingsError) string {
-	return fmt.Sprintf("Closed with %d commits carrying its %s trailer (%s). No loop was running and no final review was waiting on it or on a task before those commits, so none lost its verdict; a later review cannot reopen this task.",
-		e.Found, CoopTaskTrailer, strings.Join(e.Commits, ", "))
+	closed := fmt.Sprintf("Closed with %d commits carrying its %s trailer (%s).", e.Found, CoopTaskTrailer, strings.Join(e.Commits, ", "))
+	if earlier := e.earlierReviews(); earlier != "" {
+		return closed + " No loop was running and no final review was waiting on this task. " + earlier + " A later review cannot reopen this task."
+	}
+	return closed + " No loop was running and no final review was waiting on it or on a task before those commits, so none lost its verdict; a later review cannot reopen this task."
+}
+
+// earlierReviews says which tasks a final review still waits on were committed before the commits a
+// close accepted, and what that review can still do, for the task's log and the terminal alike. Such
+// a review reopens its task with those commits set aside (captureReviewReopen), so the rework is one
+// repair on top or a re-close without a commit, never a rewrite. Empty when no such review waits.
+func (e *ExtraBindingsError) earlierReviews() string {
+	if len(e.Earlier) == 0 {
+		return ""
+	}
+	waiting, reopened := "task "+bindingLabel(e.Earlier[0])+", which was", bindingLabel(e.Earlier[0])
+	if len(e.Earlier) > 1 {
+		names := make([]string, 0, bindingProblemsShown+1)
+		for i, id := range e.Earlier {
+			if i == bindingProblemsShown {
+				names = append(names, fmt.Sprintf("%d more", len(e.Earlier)-i))
+				break
+			}
+			names = append(names, bindingLabel(id))
+		}
+		waiting, reopened = "tasks "+ui.List(names, "and")+", which were", "one of them"
+	}
+	return fmt.Sprintf("A final review is still waiting on %s committed earlier. If that review reopens %s, the fix is a new commit on top or a re-close without one, never a rewrite of history.",
+		waiting, reopened)
 }
 
 // boundTaskNote is what a person taking a task up again must know when history already binds it:
@@ -927,30 +959,21 @@ func extraBindings(repo, id string, shas []string) *ExtraBindingsError {
 }
 
 // ExtraBindings lists, sorted, the tasks with more than one commit reachable from HEAD carrying
-// their Coop-Task trailer whose second binding can still cost a final review: a task that will still
-// complete (any state but done), and a done task that a review may reopen (one of reviewSubjects) or
-// whose binding a subject's reopen would replay (one descending from a subject's commit with no merge
-// between, which CaptureAuditReopen refuses on a second binding). An archived task with two old
-// bindings is left out: nothing reopens it, and published history cannot drop the trailer. The loop names them before
-// a final review spends a run on a verdict the host could not apply. A history Coop cannot walk lists
-// nothing here; the checks that need it fail closed on their own.
+// their Coop-Task trailer where that still costs something: a task that will still complete (any
+// state but done), which a loop cannot finish, and a done task that a review may reopen (one of
+// reviewSubjects). An archived task no review names is left out, also when its commits follow a
+// review subject's commit: that subject's reopen sets them aside (captureReviewReopen), nothing
+// reopens the archived task, and published history cannot drop the trailer. The loop names them
+// before a final review spends a run on a verdict the host could not apply. A history Coop cannot
+// walk lists nothing here; the checks that need it fail closed on their own.
 func ExtraBindings(repo string, snapshot map[string]string, reviewSubjects []string) []*ExtraBindingsError {
 	head := forkspace.GitOut(repo, "rev-parse", "--verify", "HEAD^{commit}")
 	if head == "" {
 		return nil
 	}
-	history, err := readRawTaskHistory(repo, head)
-	if err != nil {
+	bindings, ok := rawTaskBindings(repo, head)
+	if !ok {
 		return nil
-	}
-	bindings := history.bindings
-	var subjectCommits []string
-	for _, id := range reviewSubjects {
-		for _, sha := range bindings[id] {
-			if history.replaysAfter(sha) {
-				subjectCommits = append(subjectCommits, sha)
-			}
-		}
 	}
 	var extra []*ExtraBindingsError
 	for _, id := range slices.Sorted(maps.Keys(snapshot)) {
@@ -958,7 +981,7 @@ func ExtraBindings(repo string, snapshot map[string]string, reviewSubjects []str
 		if len(shas) < 2 {
 			continue
 		}
-		if snapshot[id] != StateDone || slices.Contains(reviewSubjects, id) || history.descendsFromAny(shas, subjectCommits) {
+		if snapshot[id] != StateDone || slices.Contains(reviewSubjects, id) {
 			extra = append(extra, extraBindings(repo, id, shas))
 		}
 	}
@@ -969,7 +992,6 @@ func ExtraBindings(repo string, snapshot map[string]string, reviewSubjects []str
 // and each commit's parents. Ancestry is answered from those links, never from Git's ancestry
 // commands, which a planted shallow or graft file in a box's view of .git can cut.
 type rawTaskHistory struct {
-	head     string
 	bindings map[string][]string
 	parents  map[string][]string
 }
@@ -979,35 +1001,11 @@ func readRawTaskHistory(repo, head string) (rawTaskHistory, error) {
 	if err != nil {
 		return rawTaskHistory{}, err
 	}
-	history := rawTaskHistory{head: commits[0].sha, bindings: taskBindingsOf(commits), parents: make(map[string][]string, len(commits))}
+	history := rawTaskHistory{bindings: taskBindingsOf(commits), parents: make(map[string][]string, len(commits))}
 	for _, commit := range commits {
 		history.parents[commit.sha] = commit.parentIDs
 	}
 	return history, nil
-}
-
-// replaysAfter reports whether a final review reopening the task bound to subject could replay the
-// commits after it. CaptureAuditReopen replays only a straight line of commits from HEAD back to
-// subject. With a merge on that line it refuses, and captureReviewReopen pins subject alone and sets
-// every later commit aside (movedAuditReopen): the rework starts at HEAD and may rewrite or replay
-// none of them, and other tasks may be bound to them any number of times. Each parent link comes from
-// a commit object whose hash Coop checked, so nothing written in .git can hide or invent a merge
-// behind a commit. HEAD, which a box can move, picks the commits; even on a straight line a reopen
-// falls back the same way when a later task is bound twice, so the most a forged answer costs is the
-// rewrite of the subject's commit an exact replay allows. A commit the walk did not read counts as a
-// straight line.
-func (h rawTaskHistory) replaysAfter(subject string) bool {
-	for commit := h.head; commit != subject; {
-		parents, ok := h.parents[commit]
-		switch {
-		case !ok || len(parents) == 0:
-			return true // unread, or subject is not on the line (descendsFromAny then finds nothing)
-		case len(parents) > 1:
-			return false
-		}
-		commit = parents[0]
-	}
-	return true
 }
 
 // descendsFromAny reports whether one of shas has one of ancestors as a proper ancestor. A commit

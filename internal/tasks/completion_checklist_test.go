@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -91,9 +92,10 @@ func TestDoneRefusalShowsOpenItemsAndWhereToTickThem(t *testing.T) {
 	}
 }
 
-// Loop start names a second binding only where it can still cost a review: a task that will still
-// complete, a done task a pending review may reopen, and a done task bound after one (its reopen
-// replays that history). Old archived history, which nothing reopens, stays quiet.
+// Loop start names a second binding only where it still costs something: a task that will still
+// complete, and a done task a pending review may reopen. A done task bound after a review's subject
+// stays quiet, as old archived history does: that subject's reopen sets its commits aside, nothing
+// reopens it, and a closed task named at every start would only nag.
 func TestExtraBindingsNamesOnlyTasksAReviewCanReach(t *testing.T) {
 	repo, git := gitRepo(t)
 	bind := func(id string) { git("commit", "-q", "--allow-empty", "-m", "Work\n\nCoop-Task: "+id) }
@@ -118,8 +120,9 @@ func TestExtraBindingsNamesOnlyTasksAReviewCanReach(t *testing.T) {
 		subjects, want []string
 	}{
 		{nil, []string{"doing"}},
-		{[]string{"subject"}, []string{"bound-after", "doing"}},
-		{[]string{"archived"}, []string{"archived", "bound-after", "doing"}},
+		{[]string{"subject"}, []string{"doing"}},
+		{[]string{"archived"}, []string{"archived", "doing"}},
+		{[]string{"bound-after"}, []string{"bound-after", "doing"}},
 	} {
 		if got := ids(c.subjects...); !slices.Equal(got, c.want) {
 			t.Errorf("review subjects %v: listed %v, want %v", c.subjects, got, c.want)
@@ -140,7 +143,7 @@ func threeBoundCommits(t *testing.T, repo, id string) []string {
 }
 
 // Follow-up commits carrying the task's trailer close without a person's override when no review
-// can lose by them: no loop runs, and no final review waits on the task or on a task before them.
+// can lose by them: here no loop runs and no final review waits on anything.
 // log.md names the commits once (a re-run of done adds nothing), and a loop that starts afterwards
 // does not list the archived task. Blocked again and closed again, it takes the same rule.
 func TestDoneAcceptsSeveralBindingsNoReviewCanLoseBy(t *testing.T) {
@@ -332,11 +335,13 @@ func TestDoneWaitsOutAnotherCloseInsteadOfNamingALoop(t *testing.T) {
 	}
 }
 
-// A final review waiting on a task before the follow-ups replays them when it reopens that task, so
-// the close is refused and names it, and a shallow file a box plants to cut that ancestry does not
-// change the answer. A person's --force still closes it, and log.md says so; while a loop runs, even
-// --force waits.
-func TestDoneRefusesSeveralBindingsAfterAPendingReviewSubject(t *testing.T) {
+// A final review waiting on a task committed before the follow-ups loses nothing by the close: its
+// reopen pins that task's commit and sets the follow-ups aside. So the close goes through, for a
+// person and for the session that claimed the task, and hides nothing: the terminal and log.md name
+// the earlier task and what its review can still do, and a shallow file a box plants to cut that
+// ancestry does not hide it. A loop that starts afterwards does not list the closed tasks. While a
+// loop runs the close still waits, even with --force, and a session still needs its claim.
+func TestDoneClosesSeveralBindingsWhileAReviewWaitsOnAnEarlierTask(t *testing.T) {
 	repo, root, _, assignment, subject, plan := pendingReviewTestCompletion(t)
 	if err := assignment.Lease.MarkCompletedForReview(repo, subject, plan, false); err != nil {
 		t.Fatal(err)
@@ -344,81 +349,309 @@ func TestDoneRefusesSeveralBindingsAfterAPendingReviewSubject(t *testing.T) {
 	if err := assignment.Lease.Release(); err != nil {
 		t.Fatal(err)
 	}
-	id := "follow-up"
-	taskWithCompletedChecklist(t, root, StateInProgress, id)
-	shas := threeBoundCommits(t, repo, id)
-	// Git's ancestry commands honor .git/shallow: listing the first follow-up there hides its parents.
-	first := forkspace.GitOut(repo, "rev-parse", shas[0])
-	writeTaskFile(t, filepath.Join(repo, ".git", "shallow"), first+"\n")
-	subjectCommit := forkspace.GitOut(repo, "rev-parse", "HEAD~3")
-	if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", subjectCommit, "HEAD"); err == nil {
-		t.Fatal("fixture: the planted shallow file did not cut Git's ancestry")
+	me := selfActor(t, "claude")
+	shas := map[string][]string{}
+	for _, id := range []string{"follow-up", "box-follow-up", "nobody-claimed"} {
+		taskWithCompletedChecklist(t, root, StateTodo, id)
+		shas[id] = threeBoundCommits(t, repo, id)
 	}
-
-	code, err := tasksFolderMoveWith(root, []string{id}, StateDone, "done", claimOptions{project: repo})
-	var usage *ui.UsageError
-	if code == 0 || !errors.As(err, &usage) {
-		t.Fatalf("done = %d, %v; want the drawn refusal", code, err)
-	}
-	got := usage.Render(ui.Palette{})
-	for _, want := range []string{
-		"A loop's final review is still waiting on task " + subject.ID + ", and reopening that task replays these later commits.",
-		"Run coop loop --review-only to settle that review, then retry: coop tasks done " + id,
-		"Or a person who checked the work closes it as it stands: coop tasks done " + id + " --force",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("refusal omitted %q:\n%s", want, got)
-		}
-	}
-	snapshot, err := QueueSnapshot([]string{root})
-	if err != nil {
+	if _, err := ClaimSessionTask(root, mustTask(t, root, "box-follow-up"), me); err != nil {
 		t.Fatal(err)
 	}
-	if extra := ExtraBindings(repo, snapshot, []string{subject.ID}); len(extra) != 1 || extra[0].TaskID != id {
-		t.Errorf("startup report past the shallow file = %+v; want %s", extra, id)
-	}
-	if err := os.Remove(filepath.Join(repo, ".git", "shallow")); err != nil {
-		t.Fatal(err)
-	}
-	item, _ := mustCurrentTask(t, root, id)
-	if item.State != StateInProgress {
-		t.Fatal("refused task moved")
-	}
+	waiting := "A final review is still waiting on task " + subject.ID + ", which was committed earlier. " +
+		"If that review reopens " + subject.ID + ", the fix is a new commit on top or a re-close without one, never a rewrite of history."
 
 	release, err := HoldLoopRun(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := completeTrustedTask(repo, root, item, completionOptions{force: true}); !errors.Is(err, errLoopRunning) {
+	var extra *ExtraBindingsError
+	if _, err := completeTrustedTask(repo, root, mustTask(t, root, "follow-up"), completionOptions{}); !errors.As(err, &extra) || !extra.Running {
+		t.Fatalf("close while a loop runs = %v; want the running loop named", err)
+	}
+	if _, err := completeTrustedTask(repo, root, mustTask(t, root, "follow-up"), completionOptions{force: true}); !errors.Is(err, errLoopRunning) {
 		t.Fatalf("forced close while a loop runs = %v; want the wait", err)
+	}
+	if err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me); !errors.As(err, &extra) || !extra.Running {
+		t.Fatalf("session close while a loop runs = %v; want the running loop named", err)
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
-	if code, err := tasksFolderMoveWith(root, []string{id}, StateDone, "done", claimOptions{project: repo, forceClose: true}); code != 0 || err != nil {
-		t.Fatalf("done --force = %d, %v; want the close", code, err)
+	if err := CompleteBoxTask(repo, root, mustTask(t, root, "nobody-claimed"), me); !strings.Contains(fmt.Sprint(err), "this session has not claimed it") {
+		t.Fatalf("session close of a task it did not claim = %v; want it refused", err)
 	}
-	done, _ := mustCurrentTask(t, root, id)
-	log := readFileString(filepath.Join(done.Dir, "log.md"))
-	for _, want := range append([]string{"Closed with coop tasks done --force. 3 commits carry its Coop-Task trailer ("}, shas...) {
+
+	// Git's ancestry commands honor .git/shallow: listing the first follow-up there hides its parents.
+	first := forkspace.GitOut(repo, "rev-parse", shas["follow-up"][0])
+	subjectCommit := forkspace.GitOut(repo, "rev-parse", first+"^")
+	writeTaskFile(t, filepath.Join(repo, ".git", "shallow"), first+"\n")
+	if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", subjectCommit, "HEAD"); err == nil {
+		t.Fatal("fixture: the planted shallow file did not cut Git's ancestry")
+	}
+	var code int
+	terminal := captureStderr(t, func() {
+		code, err = tasksFolderMoveWith(root, []string{"follow-up"}, StateDone, "done", claimOptions{project: repo})
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("done while a review waits on an earlier task = %d, %v; want the close\n%s", code, err, terminal)
+	}
+	if err := os.Remove(filepath.Join(repo, ".git", "shallow")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me); err != nil {
+		t.Fatalf("session close of its own task while a review waits on an earlier task = %v; want the close", err)
+	}
+
+	said := strings.Join(strings.Fields(terminal), " ")
+	for _, want := range []string{"Completed task:", waiting} {
+		if !strings.Contains(said, want) {
+			t.Errorf("terminal omitted %q:\n%s", want, terminal)
+		}
+	}
+	if strings.Contains(said, "--force") {
+		t.Errorf("terminal calls the close forced:\n%s", terminal)
+	}
+	for _, id := range []string{"follow-up", "box-follow-up"} {
+		done := mustTask(t, root, id)
+		if done.State != StateDone || !taskCompletionRecorded(root, done) {
+			t.Fatalf("%s did not reach done with its receipt", id)
+		}
+		log := readFileString(filepath.Join(done.Dir, "log.md"))
+		for _, want := range append([]string{"Closed with 3 commits carrying its Coop-Task trailer (",
+			"No loop was running and no final review was waiting on this task. " + waiting + " A later review cannot reopen this task."}, shas[id]...) {
+			if !strings.Contains(log, want) {
+				t.Errorf("%s log.md omitted %q:\n%s", id, want, log)
+			}
+		}
+		for _, wrong := range []string{"or on a task before those commits", "--force"} {
+			if strings.Contains(log, wrong) {
+				t.Errorf("%s log.md says %q:\n%s", id, wrong, log)
+			}
+		}
+	}
+	// A loop that starts now names only the task that will still complete, not the closed ones.
+	snapshot, err := QueueSnapshot([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for _, e := range ExtraBindings(repo, snapshot, []string{subject.ID}) {
+		listed = append(listed, e.TaskID)
+	}
+	if !slices.Equal(listed, []string{"nobody-claimed"}) {
+		t.Errorf("startup report after the closes = %v; want only the task still in todo", listed)
+	}
+	if current := mustTask(t, root, "nobody-claimed"); current.State != StateTodo {
+		t.Fatalf("refused task moved to %s", current.State)
+	}
+}
+
+// A person's --force on an unfinished checklist accepts the task's several commits the same way, so
+// it names the review that still waits on an earlier task too, at the terminal and in log.md.
+func TestForcedCloseNamesAReviewWaitingOnAnEarlierTask(t *testing.T) {
+	repo, root, _, assignment, subject, plan := pendingReviewTestCompletion(t)
+	if err := assignment.Lease.MarkCompletedForReview(repo, subject, plan, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := assignment.Lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	id := "unfinished"
+	item := taskForLease(t, root, StateInProgress, id)
+	if err := RewriteSubtasks(item.Dir, []Subtask{{Text: "the retry cap", Done: false}}); err != nil {
+		t.Fatal(err)
+	}
+	threeBoundCommits(t, repo, id)
+	var code int
+	var err error
+	terminal := captureStderr(t, func() {
+		code, err = tasksFolderMoveWith(root, []string{id}, StateDone, "done", claimOptions{project: repo, forceClose: true})
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("done --force = %d, %v; want the close\n%s", code, err, terminal)
+	}
+	waiting := "A final review is still waiting on task " + subject.ID + ", which was committed earlier. " +
+		"If that review reopens " + subject.ID + ", the fix is a new commit on top or a re-close without one, never a rewrite of history."
+	said := strings.Join(strings.Fields(terminal), " ")
+	for _, want := range []string{"Closed with --force. Its log.md names the checklist item still open.",
+		"Its log.md names the 3 commits that carry its trailer. A later review cannot reopen it. " + waiting} {
+		if !strings.Contains(said, want) {
+			t.Errorf("terminal omitted %q:\n%s", want, terminal)
+		}
+	}
+	log := readFileString(filepath.Join(mustTask(t, root, id).Dir, "log.md"))
+	for _, want := range []string{"Closed with coop tasks done --force while 1 of 1 checklist items was open", "so a later review cannot reopen it. " + waiting} {
 		if !strings.Contains(log, want) {
 			t.Errorf("log.md omitted %q:\n%s", want, log)
 		}
 	}
-	// Forcing it again finishes nothing new and records no second note.
-	if code, err := tasksFolderMoveWith(root, []string{id}, StateDone, "done", claimOptions{project: repo, forceClose: true}); code != 0 || err != nil {
-		t.Fatalf("second done --force = %d, %v", code, err)
+}
+
+// What a review waits on is found in Git alone, so closing a later task that several commits carry
+// the trailer of changes nothing for it. Whether the earlier task waits for its review, was already
+// reopened, or sits parked at the round cap, the review's reopen gives the same record before and
+// after the close: the earlier task's commit alone, rework from HEAD, nothing replayed, so a re-close
+// without a commit or one repair settles it and no rewrite can. A task reopened before the later
+// commits landed holds authority they made stale, and it is as stale before the close as after: a
+// person's unblock moves it past them either way. A parked task keeps the close from nothing: a
+// loop leaves it parked, so a close that waited on it would wait for a person.
+func TestClosingALaterTaskLeavesAnEarlierReviewAsItWas(t *testing.T) {
+	reopen := func(t *testing.T, repo, root, id string) {
+		t.Helper()
+		audit, prior, err := PrepareReviewReopen(repo, root, id, "the retry cap is missing")
+		if err != nil || prior == nil {
+			t.Fatalf("fixture reopen = %v, pending %v", err, prior != nil)
+		}
+		if err := MoveTrustedTasksFromDoneWith([]TrustedTaskMove{{
+			Root: root, Task: mustTask(t, root, id), NewState: StateInProgress, Reopen: &audit, PendingReview: prior,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := MarkPendingReviewReopened([]string{root}, []string{id}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if n := strings.Count(readFileString(filepath.Join(done.Dir, "log.md")), "Closed with coop tasks done --force"); n != 1 {
-		t.Fatalf("log.md has %d forced-close notes, want 1", n)
+	for name, tc := range map[string]struct {
+		// arrange puts the earlier task where the row wants it; later makes the later task's commits.
+		arrange  func(t *testing.T, repo, root, id string, later func())
+		state    string
+		reopened bool // the review already gave its verdict, so it has no second one to give
+		stale    bool // the later commits landed after that verdict
+	}{
+		"waiting for its review": {state: StateDone, arrange: func(_ *testing.T, _, _, _ string, later func()) { later() }},
+		"already reopened": {state: StateInProgress, reopened: true, arrange: func(t *testing.T, repo, root, id string, later func()) {
+			later()
+			reopen(t, repo, root, id)
+		}},
+		"reopened before the later commits": {state: StateInProgress, reopened: true, stale: true, arrange: func(t *testing.T, repo, root, id string, later func()) {
+			reopen(t, repo, root, id)
+			later()
+		}},
+		"parked at the round cap": {state: StateBlocked, reopened: true, arrange: func(t *testing.T, repo, root, id string, later func()) {
+			later()
+			reopen(t, repo, root, id)
+			// As the loop parks a task its review kept reopening (blockReopenedTasks).
+			if err := MoveTrustedTasksFromDoneWith([]TrustedTaskMove{{
+				Root: root, Task: Item{ID: id}, NewState: StateBlocked, SourceStates: []string{StateInProgress},
+				MetadataNames: []string{"decision.md", "log.md"},
+				AfterMove: func(dir string) error {
+					_, err := ReplaceDecision(dir, id, id, Decision{Question: "the review keeps reopening it", Why: "It does not converge.",
+						Options: []string{"Fix it, then unblock."}, Recommendation: "Fix it, then unblock."})
+					return err
+				},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, root, _, assignment, subject, plan := pendingReviewTestCompletion(t)
+			if err := assignment.Lease.MarkCompletedForReview(repo, subject, plan, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := assignment.Lease.Release(); err != nil {
+				t.Fatal(err)
+			}
+			subjectCommit := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			taskWithCompletedChecklist(t, root, StateInProgress, "follow-up")
+			tc.arrange(t, repo, root, subject.ID, func() { threeBoundCommits(t, repo, "follow-up") })
+			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			setAside := func(record AuditReopenRecord) bool {
+				return record.ReviewedHead == subjectCommit && record.BaselineHead == head && len(record.History) == 0
+			}
+
+			type review struct {
+				State   string
+				Reopen  AuditReopenRecord // what a verdict would record now, but for its random generation
+				Refusal string
+				Stored  AuditReopenRecord // the authority the reopened task already holds
+				Stale   string            // why that authority does not hold at HEAD, if it does not
+				Pending PendingReviewRecord
+			}
+			// Loading the pending reviews, as a loop's start does, may stamp their records, so it runs
+			// before the first reading and after the last.
+			cohort := func(when string) [2]int {
+				t.Helper()
+				cohort, err := LoadPendingReviews(repo, []string{root})
+				if err != nil {
+					t.Fatalf("%s: load pending reviews: %v", when, err)
+				}
+				return [2]int{len(cohort.Subjects), len(cohort.Parked)}
+			}
+			observe := func(when string) review {
+				t.Helper()
+				seen := review{State: mustTask(t, root, subject.ID).State}
+				audit, _, err := PrepareReviewReopen(repo, root, subject.ID, "the retry cap is missing")
+				if !setAside(audit) || audit.Repaired {
+					t.Fatalf("%s: the review's reopen = %+v; want the task's commit %s alone, rework from HEAD %s, nothing replayed",
+						when, audit, subjectCommit, head)
+				}
+				if missing, _ := CompletionUnbindableTasks(repo, head, head, []string{subject.ID}, &audit, nil); len(missing) != 0 {
+					t.Fatalf("%s: a re-close without a commit was refused", when)
+				}
+				audit.Generation = ""
+				seen.Reopen, seen.Refusal = audit, fmt.Sprint(err)
+				if (err != nil) != tc.reopened || (tc.reopened && !strings.Contains(seen.Refusal, "is not ready for a review verdict")) {
+					t.Fatalf("%s: the review's reopen = %v; want a verdict already given = %t", when, err, tc.reopened)
+				}
+				stored, held, err := ReadAuditReopenRecord(root, subject.ID)
+				if err != nil || held != tc.reopened {
+					t.Fatalf("%s: stored authority = %t, %v; want %t", when, held, err, tc.reopened)
+				}
+				seen.Stored = stored
+				if held {
+					if err := ValidateLeasedAuditReopen(repo, head, subject.ID, &stored); err != nil {
+						seen.Stale = err.Error()
+					}
+					if (seen.Stale != "") != tc.stale {
+						t.Fatalf("%s: the reopened task's authority at HEAD = %q; want it stale = %t", when, seen.Stale, tc.stale)
+					}
+					// A person's unblock moves stale authority past the later commits, closed or not.
+					if moved, err := auditReopenForUnblock(repo, head, subject.ID, stored); err != nil || !setAside(moved) {
+						t.Fatalf("%s: an unblock would give %+v, %v; want the later commits set aside", when, moved, err)
+					}
+				}
+				pending, ok, err := readPendingReviewRecord(root, subject.ID)
+				if err != nil || !ok {
+					t.Fatalf("%s: pending review = %t, %v", when, ok, err)
+				}
+				seen.Pending = pending
+				return seen
+			}
+			waiting := cohort("before the close")
+			if want := map[bool][2]int{false: {1, 0}, true: {0, 1}}[tc.state == StateBlocked]; waiting != want {
+				t.Fatalf("fixture: %d subjects in the review and %d parked, want %v", waiting[0], waiting[1], want)
+			}
+			before := observe("before the close")
+			if before.State != tc.state {
+				t.Fatalf("fixture: the earlier task is %s, want %s", before.State, tc.state)
+			}
+			if code, err := tasksFolderMoveWith(root, []string{"follow-up"}, StateDone, "done", claimOptions{project: repo}); code != 0 || err != nil {
+				t.Fatalf("done = %d, %v; want the close", code, err)
+			}
+			closed := mustTask(t, root, "follow-up")
+			if closed.State != StateDone || !taskCompletionRecorded(root, closed) {
+				t.Fatal("close did not reach done with its receipt")
+			}
+			if log := readFileString(filepath.Join(closed.Dir, "log.md")); !strings.Contains(log, "A final review is still waiting on task "+subject.ID+", which was committed earlier.") {
+				t.Errorf("log.md does not name the earlier task:\n%s", log)
+			}
+			if after := observe("after the close"); !reflect.DeepEqual(before, after) {
+				t.Fatalf("the close changed the earlier task's review:\nbefore %+v\nafter  %+v", before, after)
+			}
+			if still := cohort("after the close"); still != waiting {
+				t.Fatalf("the close changed what waits for review: %v subjects and parked, was %v", still, waiting)
+			}
+		})
 	}
 }
 
 // A final review a stopped loop left weeks ago, with a merge since its subject's commit (2026-11-21:
 // merge 0c6400a3 sat between the review's subject and hundreds of later commits), cannot replay the
-// commits after that merge: its reopen pins the subject's commit alone and sets them aside. So a host
-// close of a task bound by several of them goes through, and the reopen still works after it. A box's
-// close keeps the stricter rule, since the box chose that history.
+// commits after that merge: its reopen pins the subject's commit alone and sets them aside. So a
+// close of a task bound by several of them goes through, a person's and the claiming session's alike,
+// and the reopen still works after it.
 func TestDoneAcceptsSeveralBindingsPastAMergeAfterAPendingReviewSubject(t *testing.T) {
 	repo, root, base, assignment, subject, plan := pendingReviewTestCompletion(t)
 	if err := assignment.Lease.MarkCompletedForReview(repo, subject, plan, false); err != nil {
@@ -436,31 +669,30 @@ func TestDoneAcceptsSeveralBindingsPastAMergeAfterAPendingReviewSubject(t *testi
 	}
 	side := forkspace.GitOut(repo, "commit-tree", "-p", base, "-m", "side work", base+"^{tree}")
 	git(t, repo, "merge", "-q", "--no-ff", "--no-edit", side)
-	shas := threeBoundCommits(t, repo, "follow-up")
-	threeBoundCommits(t, repo, "box-follow-up")
+	shas := map[string][]string{"follow-up": threeBoundCommits(t, repo, "follow-up"), "box-follow-up": threeBoundCommits(t, repo, "box-follow-up")}
 
-	err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me)
-	if want := "reopening that task replays these later commits"; !strings.Contains(fmt.Sprint(err), want) {
-		t.Fatalf("box close past the merge = %v; want %q", err, want)
+	if err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me); err != nil {
+		t.Fatalf("box close past the merge = %v; want the close", err)
 	}
 	if code, err := tasksFolderMoveWith(root, []string{"follow-up"}, StateDone, "done", claimOptions{project: repo}); code != 0 || err != nil {
 		t.Fatalf("done past the merge = %d, %v; want the close", code, err)
 	}
-	done, _ := mustCurrentTask(t, root, "follow-up")
-	log := readFileString(filepath.Join(done.Dir, "log.md"))
-	for _, want := range append([]string{"Closed with 3 commits carrying its Coop-Task trailer ("}, shas...) {
-		if !strings.Contains(log, want) {
-			t.Errorf("log.md omitted %q:\n%s", want, log)
+	for id, commits := range shas {
+		done := mustTask(t, root, id)
+		log := readFileString(filepath.Join(done.Dir, "log.md"))
+		for _, want := range append([]string{"Closed with 3 commits carrying its Coop-Task trailer (",
+			"A final review is still waiting on task " + subject.ID + ", which was committed earlier."}, commits...) {
+			if done.State != StateDone || !strings.Contains(log, want) {
+				t.Errorf("%s is %s, and its log.md omitted %q:\n%s", id, done.State, want, log)
+			}
 		}
 	}
 	snapshot, err := QueueSnapshot([]string{root})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range ExtraBindings(repo, snapshot, []string{subject.ID}) {
-		if e.TaskID == "follow-up" {
-			t.Errorf("startup report lists the closed task past the merge: %+v", e)
-		}
+	if extra := ExtraBindings(repo, snapshot, []string{subject.ID}); len(extra) != 0 {
+		t.Errorf("startup report lists a closed task past the merge: %+v", extra[0])
 	}
 	// The review still reopens its subject, at HEAD, with every later commit set aside.
 	audit, _, err := PrepareReviewReopen(repo, root, subject.ID, "fix it")
@@ -498,14 +730,15 @@ func TestDoneRefusesSeveralBindingsOnAPendingReviewSubject(t *testing.T) {
 }
 
 // A pending-review record of the task's own queue that Coop cannot read could be the review that
-// loses its verdict, so the close is refused.
+// loses its verdict, so the close is refused. A person's --force still closes it, and log.md says so
+// once, however often it is forced.
 func TestDoneRefusesSeveralBindingsBesideAnUnreadableReviewRecord(t *testing.T) {
 	t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
 	repo, _ := gitRepo(t)
 	root := filepath.Join(repo, ".agent", "tasks")
 	id := "fix-login-retries"
 	item := taskWithCompletedChecklist(t, root, StateInProgress, id)
-	threeBoundCommits(t, repo, id)
+	shas := threeBoundCommits(t, repo, id)
 	name, err := pendingReviewRecordName(root, "broken")
 	if err != nil {
 		t.Fatal(err)
@@ -523,6 +756,23 @@ func TestDoneRefusesSeveralBindingsBesideAnUnreadableReviewRecord(t *testing.T) 
 	if _, err := completeTrustedTask(repo, root, item, completionOptions{}); !errors.As(err, &extra) ||
 		!strings.Contains(extra.Why, "Coop could not read the pending final reviews") {
 		t.Fatalf("close beside an unreadable record = %v; want it refused", err)
+	}
+	if code, err := tasksFolderMoveWith(root, []string{id}, StateDone, "done", claimOptions{project: repo, forceClose: true}); code != 0 || err != nil {
+		t.Fatalf("done --force = %d, %v; want the close", code, err)
+	}
+	done, _ := mustCurrentTask(t, root, id)
+	log := readFileString(filepath.Join(done.Dir, "log.md"))
+	for _, want := range append([]string{"Closed with coop tasks done --force. 3 commits carry its Coop-Task trailer (", "), so a later review cannot reopen it.\n"}, shas...) {
+		if !strings.Contains(log, want) {
+			t.Errorf("log.md omitted %q:\n%s", want, log)
+		}
+	}
+	// Forcing it again finishes nothing new and records no second note.
+	if code, err := tasksFolderMoveWith(root, []string{id}, StateDone, "done", claimOptions{project: repo, forceClose: true}); code != 0 || err != nil {
+		t.Fatalf("second done --force = %d, %v", code, err)
+	}
+	if n := strings.Count(readFileString(filepath.Join(done.Dir, "log.md")), "Closed with coop tasks done --force"); n != 1 {
+		t.Fatalf("log.md has %d forced-close notes, want 1", n)
 	}
 }
 
@@ -1327,8 +1577,8 @@ func TestForcedCloseNoteWaitsForTheReceipt(t *testing.T) {
 	if strings.Contains(readFileString(filepath.Join(current.Dir, "log.md")), "--force") || taskCompletionRecorded(root, current) {
 		t.Fatal("a failed close left a note or a receipt")
 	}
-	if forced, err := completeTrustedTask("", root, current, completionOptions{force: true}); err != nil || forced == nil {
-		t.Fatalf("retry = %v, %v; want a forced close", forced, err)
+	if closed, err := completeTrustedTask("", root, current, completionOptions{force: true}); err != nil || closed == nil || closed.forced == nil {
+		t.Fatalf("retry = %v, %v; want a forced close", closed, err)
 	}
 	done, _ := mustCurrentTask(t, root, "flaky")
 	if n := strings.Count(readFileString(filepath.Join(done.Dir, "log.md")), "Closed with coop tasks done --force"); n != 1 || !taskCompletionRecorded(root, done) {
@@ -1348,29 +1598,41 @@ func TestForcedCompletionNote(t *testing.T) {
 	}
 }
 
-// A reopen replays the straight line from HEAD back to its subject's commit; only a merge on that
-// line, not one below the subject or beside the line, sets the later commits aside.
-func TestReplaysAfterLooksOnlyBetweenTheSubjectAndHead(t *testing.T) {
-	// root <- below(merge of root, side) <- subject <- later <- merge(later, other) <- head
-	h := rawTaskHistory{head: "head", parents: map[string][]string{
-		"root": nil, "side": {"root"}, "below": {"root", "side"}, "subject": {"below"},
-		"later": {"subject"}, "other": {"subject"}, "merge": {"later", "other"}, "head": {"merge"},
-	}}
-	for subject, want := range map[string]bool{"head": true, "merge": true, "later": false, "subject": false} {
-		if got := h.replaysAfter(subject); got != want {
-			t.Errorf("replaysAfter(%s) = %t, want %t", subject, got, want)
+// A close that accepted several commits says which earlier tasks a final review still waits on and
+// what that review can still do: one task by name, several as a list, a long list cut with a count.
+// Without one it claims nothing about a review, and the forced note no longer says an older task's
+// review is lost.
+func TestCloseNotesNameAReviewWaitingOnAnEarlierTask(t *testing.T) {
+	const fix = "the fix is a new commit on top or a re-close without one, never a rewrite of history."
+	bound := func(earlier ...string) *ExtraBindingsError {
+		return &ExtraBindingsError{TaskID: "t", Found: 2, Commits: []string{"aaa by Ann", "bbb by Ann"}, Earlier: earlier}
+	}
+	for _, tc := range []struct {
+		earlier []string
+		want    string
+	}{
+		{nil, ""},
+		{[]string{"x"}, "A final review is still waiting on task x, which was committed earlier. If that review reopens x, " + fix},
+		{[]string{"x", "y"}, "A final review is still waiting on tasks x and y, which were committed earlier. If that review reopens one of them, " + fix},
+		{[]string{"a", "b", "c", "d", "e", "f", "g"}, "A final review is still waiting on tasks a, b, c, d, e, and 2 more, which were committed earlier. If that review reopens one of them, " + fix},
+	} {
+		if got := bound(tc.earlier...).earlierReviews(); got != tc.want {
+			t.Errorf("earlier %v:\n got %q\nwant %q", tc.earlier, got, tc.want)
 		}
 	}
-	h.head = "later" // a straight line to the subject, with a merge below it
-	if !h.replaysAfter("subject") {
-		t.Error("a merge below the subject set the later commits aside")
+	const closed = "Closed with 2 commits carrying its Coop-Task trailer (aaa by Ann, bbb by Ann). "
+	if got, want := boundCloseNote(bound()), closed+"No loop was running and no final review was waiting on it or on a task before those commits, so none lost its verdict; a later review cannot reopen this task."; got != want {
+		t.Errorf("note without a waiting review:\n got %q\nwant %q", got, want)
 	}
-	h.head = "side" // a straight line to the root that never meets the subject
-	if !h.replaysAfter("missing") {
-		t.Error("a subject off a straight line set the later commits aside")
+	if got, want := boundCloseNote(bound("x")), closed+"No loop was running and no final review was waiting on this task. "+
+		"A final review is still waiting on task x, which was committed earlier. If that review reopens x, "+fix+" A later review cannot reopen this task."; got != want {
+		t.Errorf("note beside a waiting review:\n got %q\nwant %q", got, want)
 	}
-	h.head = "unread"
-	if !h.replaysAfter("subject") {
-		t.Error("an unread commit did not count as a straight line")
+	const forced = "Closed with coop tasks done --force. 2 commits carry its Coop-Task trailer (aaa by Ann, bbb by Ann), so a later review cannot reopen it."
+	if got := forcedCompletionNote(&forcedClose{bindings: bound()}); got != forced {
+		t.Errorf("forced note:\n got %q\nwant %q", got, forced)
+	}
+	if got, want := forcedCompletionNote(&forcedClose{bindings: bound("x")}), forced+" A final review is still waiting on task x, which was committed earlier. If that review reopens x, "+fix; got != want {
+		t.Errorf("forced note beside a waiting review:\n got %q\nwant %q", got, want)
 	}
 }

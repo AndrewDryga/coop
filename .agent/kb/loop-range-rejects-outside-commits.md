@@ -118,9 +118,10 @@ because the pending subject was archived before it ran.
 the forging iteration is rejected, and the next loop counts two commits and starts no reviewer.
 
 **A host close accepts several bindings only when no review can lose by them.** A review reopen
-needs exactly one reachable binding for its subject, and a subject's reopen replays the commits
-after it (`CaptureAuditReopen`; `captureReviewReopen` sets aside what the exact replay refuses).
-Outside that, follow-up commits carrying the trailer harm nothing, and agents make them naturally
+needs exactly one reachable binding for its subject. It needs nothing of the tasks committed after
+its subject: when one of them is bound several times, the exact replay (`CaptureAuditReopen`)
+refuses and `captureReviewReopen` pins the subject's commit alone and sets every later commit aside.
+So follow-up commits carrying the trailer harm nothing, and agents make them naturally
 (2026-11-20: three pushed, deployed commits ended with "needs you to run --force").
 `completeTrustedTask` (`coop tasks done`, and a box's `tasks_complete` on another task) asks
 `extraBindingsRisk` and refuses with `ExtraBindingsError` (its `Why` names the case) only while:
@@ -130,25 +131,39 @@ covered: the final review takes every task closed during the run as a subject vi
 diff and `EnrollExistingPendingReviews` refuses two bindings, and per-iteration completion windows
 leave gaps between iterations), a live final-review window exists (a loop from a build before the
 lock), a stopped loop left a final review's window (the next start's
-`ReconcileCompletionWindowsWithActivity` would enroll the close), the task is a pending
-final-review subject (matched by id, so a same-id task in another queue counts), or one of its
-commits descends from a pending subject's commit with no merge between that commit and HEAD (the
-reach `tasks.ExtraBindings` gives the startup report). Past a merge the reopen cannot replay them:
-`CaptureAuditReopen` refuses the merge, and `captureReviewReopen` pins the subject's commit alone and
-sets every later commit aside, however many times other tasks are bound to them
-(`rawTaskHistory.replaysAfter`, read from hash-checked commit objects; 2026-11-21: a review left on
-2026-11-05 refused every multi-commit close across 867 published commits and merge `0c6400a3`). A
-box's close keeps the stricter descendant rule, since the box picks HEAD. The run lock is keyed on a folder's device and inode, so a symlink or a
+`ReconcileCompletionWindowsWithActivity` would enroll the close), or the task is a pending
+final-review subject (matched by id, so a same-id task in another queue counts).
+
+**A review waiting on an earlier task does not hold the close back** (2026-11-28; until then a
+close was refused when one of the task's commits followed a pending subject's commit, first on any
+line and from 2026-11-21 only with no merge between). That refusal protected nothing. The reopen
+of the earlier task reads Git alone (`rawTaskBindings`), never the later task's folder, so the
+commits decide what it can do and the close decides nothing. With the later task bound several
+times the reopen pins the subject's commit and sets the later commits aside, and the rework is a
+re-close without a commit or one unbound repair, never a rewrite
+(`TestReviewReopensATaskWhoseRecordMoved`, `TestClosingALaterTaskLeavesAnEarlierReviewAsItWas`). A
+subject reopened before those commits landed holds a record that no longer matches HEAD, closed or
+not, and a person's unblock moves it past them. The closed task is in the done folder before the
+next loop starts, so that loop's review never takes it. What the refusal cost: in emisar a finished,
+released task sat in progress for 18 days, because the earlier task was parked at the review round
+cap and a loop leaves a parked subject parked, so the refusal never cleared. The close now names
+each such earlier task in log.md and at the terminal (`ExtraBindingsError.Earlier`,
+`earlierReviews`): if its review reopens it, the fix is a new commit on top or a re-close, never a
+rewrite. A box's close takes the same rule. `tasks.ExtraBindings`, the loop's startup report, names
+a task that is not done yet and a done task a review names, and no longer a closed task whose
+commits follow a subject's, which it would have named at every start.
+
+The run lock is keyed on a folder's device and inode, so a symlink or a
 letter-case spelling on a case-insensitive volume meets the same lock. The close takes it shared
 on the queue folder and on every folder above it (`lockLoopRunsAbove`), so it meets the loop of
 whichever checkout holds the queue (a fork's queue closed from its parent meets the fork loop) and
 nothing a box can write inside the checkout, such as a planted `.git`, picks the folder. A loop over
 an enclosing checkout (a dotfiles repository in the home folder) refuses such closes too; that is
-only a refusal. Ancestry comes from the parent links of the raw commit walk
-(`rawTaskHistory.descendsFromAny`), never `git merge-base`: Coop's Git view links `shallow` to the
-real Git dir, so a box could plant a shallow file that makes Git answer "not an ancestor", and a
-commit the walk did not read counts as a descendant. When the walk itself fails or passes its
-bounds (100,000 commits, 200,000 parent edges, 128 MB, or an unreadable object; a box can cause
+only a refusal. Which earlier tasks the close names comes from the parent links of the raw commit
+walk (`rawTaskHistory.descendsFromAny`), never `git merge-base`: Coop's Git view links `shallow` to
+the real Git dir, so a box could plant a shallow file that makes Git answer "not an ancestor" and
+hide one, and a commit the walk did not read counts as a descendant. When the walk itself fails or
+passes its bounds (100,000 commits, 200,000 parent edges, 128 MB, or an unreadable object; a box can cause
 it), a box's close is refused with advice to block the task for a person, while a host close goes
 through as before, since closing must not get stuck on a large or shallow repository, and log.md
 says the commits were not counted (`uncountedCloseNote`). A live ordinary window without the run
@@ -253,6 +268,12 @@ loop holds its iteration lease before entering the short ref window; host comple
 authority before attempting task-completion authority.
 
 ## Changelog
+- 2026-11-28 — a close no longer refuses because a final review waits on an earlier task. The rule
+  went because it protected nothing since 2026-11-06: that review's reopen reads Git alone and sets
+  a later task's several commits aside, so only the commits matter, and the refusal kept a finished
+  task open for 18 days behind a parked subject. The close names the earlier task instead, a box's
+  close takes the same rule, and the loop's startup report dropped the closed task (task
+  2026-11-28-close-a-task-with-several-commits-while-a-final).
 - 2026-11-28 — the pending-review remedy names the command that only settles the review: "Run coop
   loop --review-only to settle that review" (task
   2026-11-28-add-coop-loop-review-only-to-settle-a-pending-fi).

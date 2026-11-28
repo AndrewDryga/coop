@@ -1209,7 +1209,7 @@ Usage: coop tasks done <id> [--tasks <path>]... [<options>]
 
 OPTIONS
   --force      close it despite an unfinished checklist, or with several
-               commits carrying its Coop-Task trailer while a review waits
+               commits carrying its Coop-Task trailer while a review waits on it
   --from-fork  complete a fork's task whose commit is already on this branch
 
   Finish the checks and commit the task's work first.
@@ -1222,15 +1222,16 @@ OPTIONS
 
   Follow-up commits may carry the task's trailer too. Coop closes it and
   names them in its log, unless a loop is running in the checkout or a final
-  review waits on the task, or on a task before those commits with no merge
-  between.
+  review waits on the task itself. A final review that waits on an earlier
+  task does not hold the close back. Coop names that task, and its review
+  can still reopen it.
 
   --force is for a person at a terminal who has checked the work. Coop leaves
   the checklist as it is and notes what was open in the task's log.
   It also closes a task with several commits carrying its trailer while a
-  final review waits, for example when the commits are already published.
-  The log names them, and a later review cannot reopen the task. The close
-  still waits for a running loop to end.
+  final review waits on it, for example when the commits are already
+  published. The log names them, and a later review cannot reopen the task.
+  The close still waits for a running loop to end.
   Agents never use it.
 
   A fork's task completes when you merge the fork. If you brought the commit

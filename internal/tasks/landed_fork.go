@@ -56,7 +56,7 @@ func CompleteLandedForkTask(project, root string, task Item) (LandedForkTask, er
 // lifecycle lock it first adds the tasks the fork found, which the released assignment could no
 // longer import, then completes the task the way `coop tasks done` does and releases the
 // assignment last. Each step can be repeated, so rerunning the command finishes an interrupted one.
-func completeLandedForkTask(project, root string, task Item, opts completionOptions) (*forcedClose, LandedForkTask, error) {
+func completeLandedForkTask(project, root string, task Item, opts completionOptions) (*closeNotes, LandedForkTask, error) {
 	id := ui.SafeInline(task.ID)
 	record, owned, err := ReadTaskOwnerRecord(root, task.ID)
 	if err != nil {
@@ -137,8 +137,8 @@ func completeLandedForkTask(project, root string, task Item, opts completionOpti
 		return nil, landed, fmt.Errorf("add the tasks fork %s found: %w", name, err)
 	}
 	opts.landed = release
-	forced, err := completeTrustedTask(project, root, task, opts)
-	return forced, landed, err
+	closed, err := completeTrustedTask(project, root, task, opts)
+	return closed, landed, err
 }
 
 // landedForkAssignment checks, under the fork's lifecycle lock, that the fork may give up owner's

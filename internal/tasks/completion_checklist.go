@@ -97,6 +97,14 @@ type forcedClose struct {
 	bindings  *ExtraBindingsError
 }
 
+// closeNotes is what a finished close left in the task's log for the person to hear at the terminal
+// too: forced, what their --force waived, and bound, the several commits carrying the task's trailer
+// that it accepted, forced or not. Nil when the close has nothing to add.
+type closeNotes struct {
+	forced *forcedClose
+	bound  *ExtraBindingsError
+}
+
 // forcedCompletionNote is the log line a person's `coop tasks done --force` leaves, so the archive
 // never reads as verified: the override and what was still open. Only a person at a terminal can
 // force a close, and such a claim carries no process. The checklist itself stays as the person
@@ -119,8 +127,11 @@ func forcedCompletionNote(f *forcedClose) string {
 	}
 	note += "."
 	if b := f.bindings; b != nil {
-		note += fmt.Sprintf(" %d commits carry its %s trailer (%s), so a later review cannot reopen it or an older task whose review spans them.",
+		note += fmt.Sprintf(" %d commits carry its %s trailer (%s), so a later review cannot reopen it.",
 			b.Found, CoopTaskTrailer, strings.Join(b.Commits, ", "))
+		if earlier := b.earlierReviews(); earlier != "" {
+			note += " " + earlier
+		}
 	}
 	return note
 }

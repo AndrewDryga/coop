@@ -807,6 +807,113 @@ func TestProviderScriptedLoopPendingReviewParkedAtTheCapLeavesTheQueueRunning(t 
 	}
 }
 
+// The 2026-11-28 emisar report: a finished task that two commits named could not be closed for 18
+// days, because a loop's final review still waited on an earlier task, and nothing was at risk. The
+// close now goes through and says what still waits. The earlier task's review is untouched: the next
+// loop reopens that task, the worker re-closes it without a commit, the review passes, and the later
+// task's two commits are still the same commits.
+func TestProviderScriptedLoopPendingReviewSettlesAfterALaterTaskClosedWithSeveralCommits(t *testing.T) {
+	suite := newDirectProcessSuite(t)
+	resetLoopProcessRepo(t, suite)
+	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
+
+	earlierID, laterID := "a-waits-for-its-review", "b-closed-with-two-commits"
+	seedLoopProcessTask(t, suite.layout.Repo, earlierID)
+	work := loopRecoveryTarget("claude", "work-model", "work")
+	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
+	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	suite.reset(t, loopProcessScenario{
+		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
+		Loop: loopProcessPlan{TaskID: earlierID, Attempts: []loopProcessAttempt{{TaskID: earlierID, Target: work, Stage: "work", Result: "complete"}}},
+	})
+	firstCtx, firstCancel := context.WithTimeout(context.Background(), scriptedLoopBudget(t, suite))
+	first := procharness.Run(firstCtx, procharness.Command{
+		Path: suite.coopBin, Args: []string{"loop", work, "--max-tasks", "1", "--no-preflight", "--no-mcp"},
+		Dir: suite.layout.Repo, Env: suite.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+	})
+	firstCancel()
+	if first.Err != nil || first.ExitCode != 0 || !strings.Contains(first.Stderr, "Final review remains pending") {
+		t.Fatalf("bounded first process = exit %d err %v\nstdout:\n%s\nstderr:\n%s", first.ExitCode, first.Err, first.Stdout, first.Stderr)
+	}
+
+	// Another agent on the host finishes its own task in two commits, both naming it.
+	seedLoopProcessTaskIn(t, suite.layout.Repo, stateInProgress, laterID)
+	var laterCommits []string
+	for _, step := range []string{"host work", "host follow-up"} {
+		if err := os.WriteFile(filepath.Join(suite.layout.Repo, "host.txt"), []byte(step+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loopProcessGit(t, suite, "add", "host.txt")
+		loopProcessGit(t, suite, "commit", "-q", "-m", step, "-m", "Coop-Task: "+laterID)
+		laterCommits = append(laterCommits, loopProcessGit(t, suite, "rev-parse", "HEAD"))
+	}
+	doneCtx, doneCancel := context.WithTimeout(context.Background(), loopReviewBudget(1))
+	done := procharness.Run(doneCtx, procharness.Command{
+		Path: suite.coopBin, Args: []string{"tasks", "done", laterID},
+		Dir: suite.layout.Repo, Env: suite.env, MaxOutput: 1 << 20,
+	})
+	doneCancel()
+	waiting := "A final review is still waiting on task " + earlierID + ", which was committed earlier. " +
+		"If that review reopens " + earlierID + ", the fix is a new commit on top or a re-close without one, never a rewrite of history."
+	said := strings.Join(strings.Fields(visibleProcessText(done.Stdout+done.Stderr)), " ")
+	if done.Err != nil || done.ExitCode != 0 || !strings.Contains(said, "Completed task:") || !strings.Contains(said, waiting) {
+		t.Fatalf("close while a review waits on an earlier task = exit %d err %v\nstdout:\n%s\nstderr:\n%s", done.ExitCode, done.Err, done.Stdout, done.Stderr)
+	}
+	log, err := os.ReadFile(filepath.Join(suite.layout.Repo, tasksRoot, stateDone, laterID, "log.md"))
+	if err != nil || !strings.Contains(string(log), "Closed with 2 commits carrying its Coop-Task trailer (") ||
+		!strings.Contains(string(log), waiting+" A later review cannot reopen this task.") {
+		t.Fatalf("closed task log = %q, %v", log, err)
+	}
+
+	attempts := []loopProcessAttempt{
+		{TaskID: earlierID, Target: signoff, Stage: "signoff", Result: "reopen"},
+		{TaskID: earlierID, Target: work, Stage: "work", Result: "verify-only"},
+		{TaskID: earlierID, Target: signoff, Stage: "signoff", Result: "pass"},
+	}
+	suite.reset(t, loopProcessScenario{
+		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
+		Loop: loopProcessPlan{TaskID: earlierID, Attempts: attempts},
+	})
+	second := runLoopReview(t, suite, work, loopReviewBudget(len(attempts)))
+	output := visibleProcessText(second.Stdout + second.Stderr)
+	if second.Err != nil || second.ExitCode != 0 ||
+		!strings.Contains(output, "Resuming final review for 1 task completed in an earlier loop") ||
+		!strings.Contains(output, "All tasks passed final review") {
+		t.Fatalf("review after the later close = exit %d err %v\nstdout:\n%s\nstderr:\n%s", second.ExitCode, second.Err, second.Stdout, second.Stderr)
+	}
+	// The closed task is fine as it is, so the loop's start does not name it.
+	if strings.Contains(output, "more than one commit") || strings.Contains(output, laterID) {
+		t.Fatalf("the loop named the closed task:\n%s", output)
+	}
+	if starts := processEvents(readProcessTrace(t, suite.layout.Trace), "provider", "start"); len(starts) != len(attempts) {
+		t.Fatalf("the settling run started %d agents, want the review, the rework and the review again", len(starts))
+	}
+	for _, id := range []string{earlierID, laterID} {
+		if !pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateDone, id)) {
+			t.Fatalf("task %s did not finish done", id)
+		}
+	}
+	entries, err := os.ReadDir(processLeaseAuthorityRoot(suite.layout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".pending-review.json") {
+			t.Fatalf("pending review record %s survived the reviewed run", entry.Name())
+		}
+	}
+	// The rework rewrote nothing: both of the later task's commits are still in the branch.
+	if got := taskpkg.CommitsForTask(suite.layout.Repo, "HEAD", laterID); len(got) != 2 {
+		t.Fatalf("the later task's commits = %v, want its two", got)
+	}
+	if got := taskpkg.CommitsForTask(suite.layout.Repo, "HEAD", earlierID); len(got) != 1 {
+		t.Fatalf("the reviewed task's commits = %v, want one", got)
+	}
+	for _, commit := range laterCommits {
+		loopProcessGit(t, suite, "merge-base", "--is-ancestor", commit, "HEAD")
+	}
+}
+
 // The 2026-11-05 emisar incident: a review subject left 99_done/ without host review authority,
 // and every later `coop loop` stopped on "left the archive without host review authority" until
 // its record was deleted by hand. The next loop now names the task, returns it to the queue, works

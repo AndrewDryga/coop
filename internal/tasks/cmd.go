@@ -1049,10 +1049,10 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 	completion := completionOptions{force: opts.forceClose, actor: opts.actor, refuse: func(record TaskOwnerRecord) error {
 		return takenOverRefusal("complete", record, opts.actor)
 	}}
-	var forced *forcedClose    // what a forced close waived, from the close itself
+	var closed *closeNotes     // what the close waived or accepted, from the close itself
 	var landed *LandedForkTask // the fork a --from-fork completion took the task from
 	var takeover claimTakeover // the claim this claim replaced
-	complete := func() (*forcedClose, error) {
+	complete := func() (*closeNotes, error) {
 		if !opts.fromFork {
 			return completeTrustedTask(opts.project, root, t, completion)
 		}
@@ -1068,11 +1068,11 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 	if t.State == newState {
 		switch newState {
 		case StateDone:
-			if forced, err = complete(); err != nil {
+			if closed, err = complete(); err != nil {
 				return -1, trustedCompletionError(err, t, opts)
 			}
 			ui.Note("%s is already done.", t.Title)
-			noteForcedClose(forced)
+			noteClose(closed)
 			noteLandedFork(landed)
 			WarnTaskBulk(root, t.Dir)
 		case StateInProgress:
@@ -1141,7 +1141,7 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 				noteEditedArchivedTasks(edited)
 			}
 		}
-		if forced, err = complete(); err != nil {
+		if closed, err = complete(); err != nil {
 			return -1, trustedCompletionError(err, t, opts)
 		}
 	} else {
@@ -1178,7 +1178,7 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 		dir := filepath.Join(root, StateDone, t.ID)
 		ui.OK("Completed task: %s", t.Title)
 		ui.Note("\n  %s", ui.SafeInline(displayPath(dir)))
-		noteForcedClose(forced)
+		noteClose(closed)
 		noteLandedFork(landed)
 		WarnTaskBulk(root, dir)
 	}
@@ -1419,6 +1419,18 @@ func noteEditedArchivedTasks(ids []string) {
 	}
 	ui.Note("  An earlier command was interrupted, and the archived %s %s %s edited since. Coop cleared that leftover record; the %s %s in done.",
 		noun, strings.Join(safe, ", "), verb, noun, stays)
+}
+
+// noteClose tells the person what the close left in the task's log: what --force waived, and a final
+// review that still waits on a task committed before the several commits the close accepted.
+func noteClose(notes *closeNotes) {
+	if notes == nil {
+		return
+	}
+	noteForcedClose(notes.forced)
+	if notes.bound != nil && notes.bound.earlierReviews() != "" {
+		ui.Note("  %s", notes.bound.earlierReviews())
+	}
 }
 
 // noteForcedClose tells the person what a forced close left in the task's log.
