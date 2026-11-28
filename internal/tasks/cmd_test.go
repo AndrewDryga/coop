@@ -1164,7 +1164,7 @@ func TestRejectedUnownedCompletionKeepsAProseStateRecord(t *testing.T) {
 			state: "Released 1.4.0: tagged, pushed, CI green.\n\n## Left over\n- announce it\n",
 			want: TaskStateFields{
 				Status: "in progress — completion rejected", DoneSoFar: "completion was rejected as unowned",
-				NextAction: "work this task only when it is assigned", Traps: "another iteration moved this task without its lease",
+				NextAction: "finish it and close it with coop tasks done, or let a loop take it", Traps: "it was moved to done without its lease while a loop ran",
 			},
 			quoted: []string{"Released 1.4.0: tagged, pushed, CI green.", "## Left over", "- announce it"},
 		},
@@ -1173,7 +1173,7 @@ func TestRejectedUnownedCompletionKeepsAProseStateRecord(t *testing.T) {
 			state: "**Status:** released\n**Next action:** announce it\n**Done so far:** tagged and pushed\n- CI green\n**Traps:** do not tag again\n",
 			want: TaskStateFields{
 				Status: "in progress — completion rejected", DoneSoFar: "tagged and pushed\n- CI green",
-				NextAction: "work this task only when it is assigned", Traps: "do not tag again",
+				NextAction: "finish it and close it with coop tasks done, or let a loop take it", Traps: "do not tag again",
 			},
 			quoted: []string{"**Status:** released", "**Next action:** announce it"},
 		},
@@ -1205,7 +1205,7 @@ func TestRejectedUnownedCompletionKeepsAProseStateRecord(t *testing.T) {
 			if fields, err := ReadTaskState(current.Dir); err != nil || fields != tc.want {
 				t.Fatalf("state.md = %+v, %v\nwant %+v", fields, err, tc.want)
 			}
-			wantLog := entry + "\n- completion rejected: this provider iteration moved a task it did not lease; work exactly the assigned task, then re-run `coop loop`\n" +
+			wantLog := entry + "\n- completion rejected: this task was moved to done while a loop ran, without its lease and without `coop tasks done`, so it is back in progress. An agent completes only the task it was assigned; a person closes a finished task with `coop tasks done`\n" +
 				stateRewriteLogNote(tc.quoted...)
 			if log := readFileString(filepath.Join(current.Dir, "log.md")); log != wantLog {
 				t.Fatalf("log.md:\n%s\nwant:\n%s", log, wantLog)

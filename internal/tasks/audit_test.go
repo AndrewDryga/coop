@@ -837,7 +837,7 @@ func TestCompletionWindowReturnsAHandMoveWithoutBlamingAReview(t *testing.T) {
 			t.Fatalf("moved task log.md = %q; want %q and never %q", log, wantNote, never)
 		}
 	}
-	const workNote = "this provider iteration moved a task it did not lease"
+	const workNote = "this task was moved to done while a loop ran, without its lease and without `coop tasks done`"
 	const outsideNote = "a process outside this loop moved this task to done while a review ran"
 
 	t.Run("work box", func(t *testing.T) {

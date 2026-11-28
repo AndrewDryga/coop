@@ -4209,10 +4209,10 @@ func restoreUnownedCompletion(task QueuedTask) error {
 		}
 	}
 	dir := filepath.Join(task.Root, StateInProgress, id)
-	note := "completion rejected: this provider iteration moved a task it did not lease; work exactly the assigned task, then re-run `coop loop`"
+	note := "completion rejected: this task was moved to done while a loop ran, without its lease and without `coop tasks done`, so it is back in progress. An agent completes only the task it was assigned; a person closes a finished task with `coop tasks done`"
 	return errors.Join(
 		AppendTaskLogStrict(dir, note),
-		NormalizeTaskState(id, dir, "in progress — completion rejected", "work this task only when it is assigned", "completion was rejected as unowned", "another iteration moved this task without its lease"),
+		NormalizeTaskState(id, dir, "in progress — completion rejected", "finish it and close it with coop tasks done, or let a loop take it", "completion was rejected as unowned", "it was moved to done without its lease while a loop ran"),
 	)
 }
 
