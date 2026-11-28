@@ -551,9 +551,9 @@ func TestExecutionScanSkipsOnlyAnExactUnpublishedRecordName(t *testing.T) {
 	if observations, problems := Executions(repo); len(problems) != 0 || len(observations) != 1 || observations[0].Record.ID != kept.ID {
 		t.Fatalf("with an unpublished record left behind: %+v, problems %v", observations, problems)
 	}
-	// Each stray uses an ID of its own: a name that differs from the skipped one only by case would
-	// be that same file on a Mac.
-	other := newExecutionID()
+	// The strays use an ID of their own: a name that differs from the skipped one only by case would
+	// be that same file on a Mac. It has letters, so its upper-case form is another name.
+	other := strings.Repeat("0a1b2c3d", 4)
 	for _, stray := range []string{".new", other + ".new", "." + other + ".new-0123abcd", "." + other + ".new.json",
 		"." + other + ".newer", "." + strings.ToUpper(other) + ".new", ".not-an-id.new"} {
 		path := filepath.Join(executionDir(repo), stray)
