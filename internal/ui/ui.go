@@ -256,6 +256,18 @@ func Ago(t time.Time) string {
 	}
 }
 
+// DayAndTime is t as a date and a clock time for a moment a person plans around, such as when a
+// task can start: "Tue Dec 1 at 08:08 CST", with the year when it is not now's. It reads in now's
+// zone, so a command passes time.Now() and a test a fixed one. The zone is named because the
+// reader may be an agent in a box, whose clock is UTC, or a person in another zone than the host.
+func DayAndTime(now, t time.Time) string {
+	t = t.In(now.Location())
+	if t.Year() != now.Year() {
+		return t.Format("Mon Jan 2, 2006 at 15:04 MST")
+	}
+	return t.Format("Mon Jan 2 at 15:04 MST")
+}
+
 // List joins items the way a sentence does — "claude", "claude or codex", "claude, codex, or all"
 // — with conj the closing conjunction ("and" / "or"). Use it wherever output names a set a person
 // reads aloud (the accepted values of an option, a project's services), so every such list is

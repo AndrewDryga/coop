@@ -115,11 +115,16 @@ func adoptSessionClaim(root, id string, from, to ClaimActor) (bool, error) {
 // never overtaken, and no loop can lease it in between (the loop re-reads the claim once it holds
 // the lease). The folder moves first: a crash before the record lands leaves an unclaimed task in
 // progress, which the loop resumes, never a todo task held by a claim nothing releases. A blocked
-// task waits for a human's answer and completed work stays archived, so both are refused.
+// task waits for a human's answer and completed work stays archived, so both are refused, and so is
+// a todo task before its not_before time, as `coop tasks claim` refuses it.
 // replaced names a stopped owner whose claim this took over.
 func ClaimSessionTask(root string, t Item, actor ClaimActor) (replaced string, err error) {
 	switch t.State {
-	case StateTodo, StateInProgress:
+	case StateTodo:
+		if at, early := t.notYet(); early {
+			return "", fmt.Errorf("%s cannot start before %s, the not_before time in its task.md; work another task, and leave that line for a person to change", t.ID, startTime(at))
+		}
+	case StateInProgress:
 	case StateBlocked:
 		return "", fmt.Errorf("%s is blocked on a decision only a human can answer; use tasks_unblock with their answer before claiming it", t.ID)
 	default:

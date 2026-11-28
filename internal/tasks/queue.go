@@ -391,28 +391,35 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 	}
 	if sub == "queues" {
 		extra := rest[1:]
-		held := len(extra) > 0 && extra[0] == "--held"
-		if held {
-			extra = extra[1:]
+		listings := []string{"--held", "--waiting"} // one of them at most
+		listing := ""
+		if len(extra) > 0 && slices.Contains(listings, extra[0]) {
+			listing, extra = extra[0], extra[1:]
 		}
 		if len(extra) > 0 {
-			if strings.HasPrefix(extra[0], "-") {
-				return 2, unknownOptionErr(extra[0], "coop tasks queues", []string{"--held"})
+			// A second listing is not an unknown option: suggesting it back would explain nothing.
+			if strings.HasPrefix(extra[0], "-") && !slices.Contains(listings, extra[0]) {
+				return 2, unknownOptionErr(extra[0], "coop tasks queues", listings)
 			}
-			return 2, ui.UnexpectedArgument(extra[0], "coop tasks queues", "coop tasks queues [--held]")
+			return 2, ui.UnexpectedArgument(extra[0], "coop tasks queues", "coop tasks queues [--held | --waiting]")
 		}
 		var roots []string
 		for _, rel := range rels {
 			roots = append(roots, filepath.Join(repo, rel))
 		}
 		// Print each configured queue's absolute path, one per line — a stable primitive for scripts
-		// and the sweep queue guard, which counts actionable tasks across every queue. --held prints
-		// the in-progress task folders the guard must leave alone instead.
-		if held {
-			var err error
-			if roots, err = heldTaskFolders(roots, processAncestry()); err != nil {
-				return 1, err
-			}
+		// and the sweep queue guard, which counts actionable tasks across every queue. --held and
+		// --waiting print the task folders the guard must leave alone instead: in-progress ones
+		// someone else holds, and todo ones that cannot start yet.
+		var err error
+		switch listing {
+		case "--held":
+			roots, err = heldTaskFolders(roots, processAncestry())
+		case "--waiting":
+			roots, err = waitingTaskFolders(roots)
+		}
+		if err != nil {
+			return 1, err
 		}
 		for _, root := range roots {
 			fmt.Println(root)
@@ -1000,6 +1007,35 @@ func heldTaskFolders(roots []string, own []int) ([]string, error) {
 		}
 	}
 	return held, nil
+}
+
+// waitingTaskFolders lists the todo task folders in roots that cannot start yet, for the sweep
+// queue guard (`coop tasks queues --waiting`): a task whose waits_on task is not done, or whose
+// not_before time is ahead, as the loop reads them (queueIndex.wait). Such a wait ends by itself,
+// so a sweep has nothing to finish in the task and no reason to block it. A wait nothing will meet
+// is not listed: that task needs a person, so it stays the sweep's to block.
+func waitingTaskFolders(roots []string) ([]string, error) {
+	index := queueIndex{}
+	var todo []Item
+	for _, root := range roots {
+		items, err := ReadTaskTree(root)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			index.add(item)
+			if item.State == StateTodo {
+				todo = append(todo, item)
+			}
+		}
+	}
+	var waiting []string
+	for _, item := range todo {
+		if status, _ := index.wait(item); status == waitPending {
+			waiting = append(waiting, item.Dir)
+		}
+	}
+	return waiting, nil
 }
 
 // processAncestry is this process's parent chain, nearest first.

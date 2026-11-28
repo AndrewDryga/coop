@@ -32,6 +32,30 @@ func TestAgoReadsAloud(t *testing.T) {
 	}
 }
 
+// A time a person plans around reads as a date and a clock time in the reader's zone, with the
+// zone named, and with the year only when it is another one.
+func TestDayAndTimeReadsInTheReadersZone(t *testing.T) {
+	cst := time.FixedZone("CST", -6*60*60)
+	now := time.Date(2026, 11, 28, 9, 0, 0, 0, cst)
+	for _, tc := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Date(2026, 12, 1, 14, 8, 0, 0, time.UTC), "Tue Dec 1 at 08:08 CST"},
+		{time.Date(2026, 12, 1, 3, 30, 0, 0, time.UTC), "Mon Nov 30 at 21:30 CST"}, // the reader's day, not UTC's
+		{time.Date(2026, 11, 28, 16, 3, 59, 0, cst), "Sat Nov 28 at 16:03 CST"},
+		{time.Date(2027, 1, 1, 6, 0, 0, 0, time.UTC), "Fri Jan 1, 2027 at 00:00 CST"},
+		{time.Date(2027, 1, 1, 5, 59, 0, 0, time.UTC), "Thu Dec 31 at 23:59 CST"}, // still this year for the reader
+	} {
+		if got := DayAndTime(now, tc.at); got != tc.want {
+			t.Errorf("DayAndTime(%s) = %q, want %q", tc.at.Format(time.RFC3339), got, tc.want)
+		}
+	}
+	if got := DayAndTime(now.UTC(), time.Date(2026, 12, 1, 14, 8, 0, 0, cst)); got != "Tue Dec 1 at 20:08 UTC" {
+		t.Errorf("DayAndTime for a reader on UTC = %q", got)
+	}
+}
+
 // A box chooses the names SafeInline prints, so a character that can act on the terminal, break the
 // line or hide inside a name comes out as its code, and ordinary text stays as it is.
 func TestSafeInline(t *testing.T) {

@@ -165,12 +165,19 @@ func TestTaskQueues(t *testing.T) {
 
 func TestTasksQueuesRejectsArguments(t *testing.T) {
 	cfg := &config.Config{RepoOverride: t.TempDir(), TasksFiles: []string{".agent/tasks"}}
-	for _, args := range [][]string{{"queues", "extra"}, {"queues", "--bogus"}, {"queues", "--held", "extra"}, {"queues", "--held", "--held"}} {
+	for _, args := range [][]string{{"queues", "extra"}, {"queues", "--bogus"}, {"queues", "--held", "extra"}, {"queues", "--held", "--held"},
+		{"queues", "--waiting", "extra"}, {"queues", "--held", "--waiting"}, {"queues", "--waiting", "--held"}} {
 		code, err := CmdTasks(Host{}, cfg, args)
 		var usage *ui.UsageError
 		if code != 2 || !errors.As(err, &usage) {
 			t.Errorf("CmdTasks(%v) = %d, %v; want usage error", args, code, err)
 		}
+	}
+	// The two listings are one or the other. The refusal shows the usage, not the option typed.
+	_, err := CmdTasks(Host{}, cfg, []string{"queues", "--held", "--waiting"})
+	if got, want := refusal(t, err).Render(ui.Palette{}), "\n✗ Unexpected argument \"--waiting\" for \"coop tasks queues\"\n\n"+
+		"  Usage: coop tasks queues [--held | --waiting]\n  Help:  coop help tasks queues\n"; got != want {
+		t.Errorf("both listings:\n%s\nwant\n%s", got, want)
 	}
 	root := filepath.Join(cfg.RepoOverride, ".agent", "tasks")
 	writeTaskFile(t, filepath.Join(root, StateInProgress, "free", "task.md"), "# Free\n")

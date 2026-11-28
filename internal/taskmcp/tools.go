@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/tasks"
@@ -57,7 +58,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_claim",
-		description: "Claim a task before you work on it: a todo task moves into 10_in_progress/ and this session becomes its owner, so a coop loop or another session leaves it alone until you complete, block or release it, or this session ends. Claiming a task already in progress makes it yours when nobody else holds it. Refused when another live process holds or claims the task; a blocked task waits for a human's answer, and a done task stays archived.",
+		description: "Claim a task before you work on it: a todo task moves into 10_in_progress/ and this session becomes its owner, so a coop loop or another session leaves it alone until you complete, block or release it, or this session ends. Claiming a task already in progress makes it yours when nobody else holds it. Refused when another live process holds or claims the task; a blocked task waits for a human's answer, a todo task waits for its not_before time when it has one, and a done task stays archived.",
 		schema:      object(map[string]any{"id": idProp()}, "id"),
 		run:         (*Server).claim,
 		session:     true,
@@ -559,6 +560,8 @@ type listedTask struct {
 	Assigned    bool   `json:"assigned,omitempty"`
 	HasDecision bool   `json:"has_decision,omitempty"`
 	WaitsOn     string `json:"waits_on,omitempty"`
+	// NotBefore is the time a todo task must not start before, which is why tasks_claim refuses it.
+	NotBefore time.Time `json:"not_before,omitzero"`
 	// Claim, in an interactive session, says who holds a live task: "yours" for the session's own
 	// claim, else its owner, so the agent finds its work again after a provider switch.
 	Claim string `json:"claim,omitempty"`
@@ -566,7 +569,7 @@ type listedTask struct {
 
 func (s *Server) listed(root string, item tasks.Item) listedTask {
 	out := listedTask{ID: item.ID, Title: item.Title, State: tasks.StateLabel(item.State), Queue: root,
-		Assigned: item.ID == s.authority.Assigned, HasDecision: item.HasDecision, WaitsOn: item.WaitsOn}
+		Assigned: item.ID == s.authority.Assigned, HasDecision: item.HasDecision, WaitsOn: item.WaitsOn, NotBefore: item.NotBefore}
 	out.Subtasks.Total = len(item.Subtasks)
 	for _, done := range item.Subtasks {
 		if done {

@@ -4658,7 +4658,9 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 
 		for _, candidate := range todo {
 			if index.waiting(candidate.Item) {
-				busy.Waiting++ // SettleTaskWaits releases it, or hands a wait it can never meet to a person
+				// SettleTaskWaits releases a wait for a task, or hands one it can never meet to a
+				// person. A not_before time passes by itself.
+				busy.addWaiting(index, candidate.Item)
 				continue
 			}
 			if owned, err := skipOwnedCandidate(candidate.Root, candidate.Item.ID, noted); err != nil {
@@ -4712,6 +4714,14 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 		}
 		if counts.Todo+counts.Doing == 0 {
 			return TaskAssignment{Counts: counts, Outcome: AssignmentDrained}, nil
+		}
+		// When every task left is a todo task that waits, nobody holds any of them, and at least one
+		// waits only for its not_before time, the waits all end by themselves: nothing is left for
+		// this run and nothing belongs to another controller. That is a drained queue, so the run
+		// goes on to its final review instead of stopping as it does on foreign-held work. Busy
+		// says when the next task can start.
+		if busy.NotYet > 0 && busy.Waiting == counts.Todo+counts.Doing {
+			return TaskAssignment{Counts: counts, Outcome: AssignmentDrained, Busy: busy}, nil
 		}
 		return TaskAssignment{Counts: counts, Outcome: AssignmentUnavailable, Busy: busy}, nil
 	}

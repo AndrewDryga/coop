@@ -68,8 +68,9 @@ type mergedTask struct {
 	forkBlocked bool
 	// claimRank: a todo task's place in the order the loop claims them (claimRanks), which Up next keeps.
 	claimRank int
-	// waiting: a todo task the loop skips for now, because the task its waits_on names is not done.
-	waiting bool
+	// waiting: what a todo task the loop skips for now waits for (queueIndex.waitNotes): the task its
+	// waits_on names, which is not done, or its not_before time, which is still ahead.
+	waiting []string
 }
 
 // forkMerge is a fork's finished work as one row: ready to merge (Needs you) or merging (Now).
@@ -315,10 +316,10 @@ func liveForkGenerations(forks []ProjectForkSnapshot) map[forkspace.Identity]boo
 
 // claimRanks maps each todo task's folder to its place in the order the loop claims them: the loop
 // reads its queues in the order they are configured (roots), each in folder order as the snapshot
-// lists it, and sorts them with claimOrder, which puts a task that waits for another last. waiting
-// holds those, which the loop skips. A queue only a fork's assignment brought onto the board comes
-// after them.
-func claimRanks(tasks []ProjectTaskSnapshot, roots []string) (ranks map[string]int, waiting map[string]bool) {
+// lists it, and sorts them with claimOrder, which puts a task that waits for another or for its
+// time last. waiting holds those, which the loop skips, each with what it waits for. A queue only a
+// fork's assignment brought onto the board comes after them.
+func claimRanks(tasks []ProjectTaskSnapshot, roots []string) (ranks map[string]int, waiting map[string][]string) {
 	index := queueIndex{}
 	var todo []QueuedTask
 	for _, task := range tasks {
@@ -335,11 +336,11 @@ func claimRanks(tasks []ProjectTaskSnapshot, roots []string) (ranks map[string]i
 	}
 	slices.SortStableFunc(todo, func(a, b QueuedTask) int { return configured(a.Root) - configured(b.Root) })
 	ready := claimOrder(todo, index)
-	ranks, waiting = make(map[string]int, len(todo)), map[string]bool{}
+	ranks, waiting = make(map[string]int, len(todo)), map[string][]string{}
 	for i, task := range todo {
 		ranks[task.Item.Dir] = i
 		if i >= ready {
-			waiting[task.Item.Dir] = true
+			waiting[task.Item.Dir] = index.waitNotes(task.Item)
 		}
 	}
 	return ranks, waiting
@@ -1518,8 +1519,8 @@ func boardSections(p ui.Palette, merged []mergedTask, merges []forkMerge, spin, 
 		case 2:
 			extra = append(extra, span{" · Low priority", p.Dim})
 		}
-		if m.waiting { // last, as the loop skips it
-			extra = append(extra, span{" · Waits for " + m.WaitsOn, p.Dim})
+		for _, note := range m.waiting { // last, as the loop skips it
+			extra = append(extra, span{" · " + note, p.Dim})
 		}
 		upNext = append(upNext, []string{titleLine(p.Cyan("○"), m.Title, taskLink(m), extra...)})
 	}

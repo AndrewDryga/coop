@@ -58,6 +58,10 @@ type Item struct {
 	HasDecision   bool     // a decision.md is present (must hold iff State == blocked)
 	Priority      string   // frontmatter `priority:` as written, "" without one; see priorityRank
 	WaitsOn       string   // frontmatter `waits_on:`, the task id this one must not start before (wait.go)
+	// NotBefore is frontmatter `not_before:`, the time this task must not start before (wait.go).
+	// Zero without one, and for a value that is not an RFC 3339 time: a typo must not hide a task
+	// for good, so such a task does not wait, and coop tasks lint names the value.
+	NotBefore time.Time
 }
 
 // taskPriorities are the values of the optional `priority:` frontmatter field, in the order the
@@ -82,9 +86,9 @@ func byPriority(a, b Item) int { return priorityRank(a) - priorityRank(b) }
 
 // claimOrder sorts todo tasks, given in the order the loop reads them (its queues in order, each in
 // folder order), into the order it claims them: a person's priority first, that read order within
-// each, and a task that waits for another (index.waiting) after all the rest, since the loop skips
-// it. ready is how many come before those. The tasks board lists Up next with it too, so the board
-// cannot name another next task.
+// each, and a task that waits for another or for its time (index.waiting) after all the rest, since
+// the loop skips it. ready is how many come before those. The tasks board lists Up next with it
+// too, so the board cannot name another next task.
 func claimOrder(todo []QueuedTask, index queueIndex) (ready int) {
 	slices.SortStableFunc(todo, func(a, b QueuedTask) int { return byPriority(a.Item, b.Item) })
 	var waiting []QueuedTask
@@ -142,7 +146,7 @@ func taskQueueExists(path string) (bool, error) {
 var subtaskRe = regexp.MustCompile(`^[ \t]*[-*] \[(.)\] `)
 
 // SplitFrontmatter separates a leading `---` … `---` YAML-ish header from the body.
-// It parses only flat `key: value` lines (enough for id/title/updated/priority/waits_on);
+// It parses only flat `key: value` lines (enough for id/title/updated/priority/waits_on/not_before);
 // comment (`#`) and blank lines are skipped. With no well-formed header, all of content
 // is the body and fields is empty.
 func SplitFrontmatter(content string) (fields map[string]string, body string) {
@@ -368,6 +372,7 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 		return Item{}, false, fmt.Errorf("inspect decision.md: %w", err)
 	}
 	subtasks, labels := scanSubtasks(body)
+	notBefore, _ := parseNotBefore(fields[notBeforeField]) // zero when it does not parse: see Item.NotBefore
 	return Item{
 		ID:            id,
 		Title:         title,
@@ -378,6 +383,7 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 		HasDecision:   hasDecision,
 		Priority:      fields["priority"],
 		WaitsOn:       sanitizeCell(strings.TrimSpace(fields[waitsOnField])),
+		NotBefore:     notBefore,
 	}, true, nil
 }
 

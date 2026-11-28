@@ -54,8 +54,12 @@ type ProjectTaskSnapshot struct {
 	AssignmentID string                           `json:"assignment_id,omitempty"`
 	Phase        ForkAssignmentPhase              `json:"phase,omitempty"`
 	Executions   []forkspace.ExecutionObservation `json:"executions,omitempty"`
-	Item         Item                             `json:"-"`
-	ownerRecord  *TaskOwnerRecord
+	// WaitsOn and NotBefore are the task's waits as its task.md writes them (wait.go), met or not:
+	// the reader compares them with the other tasks and with generated_at.
+	WaitsOn     string    `json:"waits_on,omitempty"`
+	NotBefore   time.Time `json:"not_before,omitzero"`
+	Item        Item      `json:"-"`
+	ownerRecord *TaskOwnerRecord
 }
 
 type ProjectForkSnapshot struct {
@@ -226,6 +230,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 			view := ProjectTaskSnapshot{
 				Queue: root, QueueLabel: label, QueueID: queueID,
 				ID: item.ID, Title: item.Title, State: StateLabel(item.State), Path: item.Dir, Item: item,
+				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore,
 			}
 			key := snapshotTaskKey("", "", root, item.ID)
 			// The item was just read from this tree, so its owner record is checked against it

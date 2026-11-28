@@ -742,6 +742,7 @@ OPTIONS
   --acceptance &lt;text&gt;  describe what must be true when finished
   --approach &lt;text&gt;    describe how to tackle the work
   --subtask &lt;text&gt;     add a checklist item; repeat for more items
+  --not-before &lt;time&gt;  keep it from starting before this RFC 3339 time
 
   New tasks use the task.md Template in the selected queue&#39;s README.md,
   including its checklist. Each subproject uses its own README.md.
@@ -750,12 +751,16 @@ OPTIONS
   If you use any text option, include --context, --acceptance and --approach.
   Repeat a text option to add another paragraph.
 
+  --not-before writes not_before: &lt;time&gt; in task.md. Until that time the loop
+  and forks skip the task and a claim is refused. Edit the line to change it.
+
   The first task in a new task queue sets the queue up: its README.md, and
   .gitignore lines that keep its task folders out of Git.
 
 EXAMPLES
   coop tasks add &#34;Fix login retries&#34;
   coop tasks add --project web &#34;Fix login retries&#34;
+  coop tasks add &#34;Update the parser&#34; --not-before 2026-12-01T14:08:00Z
   coop tasks add &#34;Fix login retries&#34; \
     --context &#34;An expired session retries forever.&#34; \
     --acceptance &#34;An expired session returns to sign-in.&#34; \
@@ -774,7 +779,8 @@ OPTIONS
   longer finish, block or release the task.
 
   A blocked task must return to todo first, through coop tasks unblock, even
-  when its decision is answered. Completed tasks stay in the archive.
+  when its decision is answered. Completed tasks stay in the archive. A todo
+  task with a not_before time in its task.md is refused until that time.
 
 EXAMPLES
   coop tasks claim login-retries
@@ -885,16 +891,19 @@ EXAMPLES
   coop tasks done login-retries</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-path-print-a-tasks-folder-path"><h2>coop tasks path: print a task&#39;s folder path</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks path: print a task&#39;s folder path code example" tabindex="0"><code>Usage: coop tasks path &lt;id&gt; [--tasks &lt;path&gt;]...
 
 EXAMPLES
-  coop tasks path login-retries</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-queues-print-task-queue-paths"><h2>coop tasks queues: print task queue paths</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks queues: print task queue paths code example" tabindex="0"><code>Usage: coop tasks queues [--held] [--tasks &lt;path&gt;]...
+  coop tasks path login-retries</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-queues-print-task-queue-paths"><h2>coop tasks queues: print task queue paths</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks queues: print task queue paths code example" tabindex="0"><code>Usage: coop tasks queues [--held | --waiting] [--tasks &lt;path&gt;]...
 
   Prints one absolute path per line. By default, includes the project&#39;s queues.
 
 OPTIONS
-  --held  print in-progress tasks a fork, a loop or another agent holds
+  --held     print in-progress tasks a fork, a loop or another agent holds
+  --waiting  print todo tasks that cannot start yet: they wait for another
+             task to finish, or for their not_before time
 
 EXAMPLES
   coop tasks queues
-  coop tasks queues --held</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-decisions-show-questions-waiting-for-your-answer"><h2>coop tasks decisions: show questions waiting for your answer</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks decisions: show questions waiting for your answer code example" tabindex="0"><code>Usage: coop tasks decisions [--tasks &lt;path&gt;]... [-i]
+  coop tasks queues --held
+  coop tasks queues --waiting</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-decisions-show-questions-waiting-for-your-answer"><h2>coop tasks decisions: show questions waiting for your answer</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks decisions: show questions waiting for your answer code example" tabindex="0"><code>Usage: coop tasks decisions [--tasks &lt;path&gt;]... [-i]
 
 OPTIONS
   -i, --interactive  read and answer each question interactively

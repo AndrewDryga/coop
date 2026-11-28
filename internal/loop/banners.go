@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -276,14 +277,32 @@ func printSettledWaits(settled []tasks.SettledWait) {
 // availability statement rather than a result.
 func printBusyQueue(busy tasks.TaskLeaseSummary) {
 	if busy.Waiting > 0 && busy.Owned+busy.Busy+busy.Stalled == 0 {
-		verb := "wait"
-		if busy.Waiting == 1 {
-			verb = "waits"
-		}
-		ui.Note("No task is available to this loop. %s %s for another task to finish: coop tasks ls", ui.Count(busy.Waiting, "task"), verb)
+		ui.Note("No task is available to this loop. %s", waitingTasksLine(time.Now(), busy))
 		return
 	}
 	ui.Note("No task is available to this loop. The remaining work is reserved by another agent.")
+}
+
+// printNotYetDue says why a run stops taking work while todo tasks remain: they cannot start before
+// their not_before time, and no one has to act for it to pass. It names when the next one can
+// start, which is when running the loop again finds work. It prints nothing for any other queue.
+func printNotYetDue(busy tasks.TaskLeaseSummary) {
+	if busy.NotYet > 0 {
+		ui.Note("%s", waitingTasksLine(time.Now(), busy))
+	}
+}
+
+// waitingTasksLine words the todo tasks a loop skipped because they wait. With a start time among
+// their waits, it names the earliest one: that is when the next task can start.
+func waitingTasksLine(now time.Time, busy tasks.TaskLeaseSummary) string {
+	count, verb, next := ui.Count(busy.Waiting, "task"), "wait", "The next one"
+	if busy.Waiting == 1 {
+		verb, next = "waits", "It"
+	}
+	if busy.NotYet == 0 {
+		return fmt.Sprintf("%s %s for another task to finish: coop tasks ls", count, verb)
+	}
+	return fmt.Sprintf("%s cannot start yet. %s can start %s: coop tasks ls", count, next, ui.DayAndTime(now, busy.NextStart))
 }
 
 func progressState(c tasks.TaskCounts) string {

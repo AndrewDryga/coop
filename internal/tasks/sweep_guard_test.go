@@ -6,7 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 // `coop tasks queues --held` names the in-progress tasks the sweep cannot finish or block: a fork's
@@ -110,5 +112,83 @@ func TestSweepQueueGuardReadsHeldTasks(t *testing.T) {
 	stop() // the claimant exits, so its claim protects nothing
 	if code, out := hook(); code != 2 {
 		t.Fatalf("a task whose claimant has stopped let the sweep stop: exit %d\n%s", code, out)
+	}
+}
+
+// The Stop hook reads the todo tasks that cannot start yet from `coop tasks queues --waiting`, as
+// this code prints them: a sweep has nothing to finish in one and must not block it. An ordinary
+// todo task still holds the sweep, a task whose time has come holds it again, and a coop that
+// cannot print the list (an older one) leaves every todo task counted.
+func TestSweepQueueGuardLeavesWaitingTasksAlone(t *testing.T) {
+	guard, err := filepath.Abs(filepath.Join("..", "..", ".agent", "skills", "sweep", "queue-guard.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash unavailable") // the unit tests' minimal PATH has none; the guard is a bash script
+	}
+	root := t.TempDir()
+	writeTaskFile(t, filepath.Join(root, StateTodo, "early", "task.md"), "---\n"+notBeforeLine+"\n---\n# Early\n\n- [ ] one step\n")
+	writeTaskFile(t, filepath.Join(root, StateTodo, "after", "task.md"), "---\nwaits_on: ready\n---\n# After\n\n- [ ] one step\n")
+	writeTaskFile(t, filepath.Join(root, StateTodo, "ready", "task.md"), "# Ready\n\n- [ ] one step\n")
+	bin, project := t.TempDir(), t.TempDir()
+	listing := filepath.Join(bin, "waiting.txt")
+	fake := "#!/bin/bash\ncase \"$1 $2 $3\" in\n\"tasks queues \") printf '%s\\n' \"$GUARD_QUEUE\" ;;\n\"tasks queues --held\") ;;\n" +
+		"\"tasks queues --waiting\") [ -n \"$GUARD_OLD_COOP\" ] && exit 2; cat \"$GUARD_WAITING\" ;;\n*) exit 1 ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "coop"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hook := func(oldCoop string) (int, string) {
+		t.Helper()
+		waiting, err := waitingTaskFolders([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body []byte
+		for _, dir := range waiting {
+			body = append(body, dir+"\n"...)
+		}
+		if err := os.WriteFile(listing, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", guard)
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"CLAUDE_PROJECT_DIR="+project, "GUARD_QUEUE="+root, "GUARD_WAITING="+listing, "GUARD_OLD_COOP="+oldCoop)
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return exit.ExitCode(), string(out)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return 0, string(out)
+	}
+	clockAt(t, notBeforeAt.Add(-time.Hour))
+	code, out := hook("")
+	if code != 2 || !strings.HasPrefix(out, "1 actionable task(s) remain") || !strings.Contains(out, "(2 in todo that cannot start yet were left alone.)") {
+		t.Fatalf("one ordinary task beside two that wait: exit %d\n%s", code, out)
+	}
+	if code, out := hook("1"); code != 2 || !strings.HasPrefix(out, "3 actionable task(s) remain") {
+		t.Fatalf("a coop without --waiting must leave every todo task counted: exit %d\n%s", code, out)
+	}
+	ready, _ := mustCurrentTask(t, root, "ready")
+	if err := MoveTaskDir(root, ready, StateDone); err != nil {
+		t.Fatal(err)
+	}
+	// The task that waited for it can start now, so it holds the sweep; the other still waits.
+	if code, out := hook(""); code != 2 || !strings.HasPrefix(out, "1 actionable task(s) remain") {
+		t.Fatalf("a task whose wait was met: exit %d\n%s", code, out)
+	}
+	after, _ := mustCurrentTask(t, root, "after")
+	if err := MoveTaskDir(root, after, StateDone); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := hook(""); code != 0 || out != "" {
+		t.Fatalf("only a task that is not due held the sweep: exit %d\n%s", code, out)
+	}
+	clockAt(t, notBeforeAt)
+	if code, out := hook(""); code != 2 || !strings.HasPrefix(out, "1 actionable task(s) remain") {
+		t.Fatalf("a task whose time has come let the sweep stop: exit %d\n%s", code, out)
 	}
 }

@@ -438,6 +438,12 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 	var titleWords, subtasks []string
 	values := map[string]string{}
 	structured := false
+	// --not-before is for a task only: an idea in the backlog has no start to hold back.
+	options, notBefore := addOptions, ""
+	var startAt time.Time
+	if state == StateTodo {
+		options = append(slices.Clone(addOptions), "--not-before")
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "--") {
@@ -448,18 +454,35 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 		if eq := strings.IndexByte(flag, '='); eq >= 0 {
 			flag, val, hasEq = flag[:eq], flag[eq+1:], true
 		}
-		heading, isSection := sectionByFlag[flag]
-		if !isSection && flag != "subtask" {
-			return 2, unknownOptionErr(a, "coop "+cmdLabel, addOptions)
+		if !slices.Contains(options, "--"+flag) {
+			return 2, unknownOptionErr(a, "coop "+cmdLabel, options)
 		}
+		example := `"<text>"`
+		if flag == "not-before" {
+			example = notBeforeExample
+		}
+		example = fmt.Sprintf(`coop %s "Fix login retries" --%s %s`, cmdLabel, flag, example)
 		if !hasEq {
 			if i+1 >= len(args) {
-				return 2, ui.MissingOptionValue("--"+flag, "coop "+cmdLabel,
-					fmt.Sprintf(`coop %s "Fix login retries" --%s "<text>"`, cmdLabel, flag))
+				return 2, ui.MissingOptionValue("--"+flag, "coop "+cmdLabel, example)
 			}
 			i++
 			val = args[i]
 		}
+		if flag == "not-before" {
+			// The task waits for its time whether or not its text is filled in, so this is not one
+			// of the text options that must come together.
+			if notBefore != "" {
+				return 2, ui.RepeatedOption("--not-before", "coop "+cmdLabel)
+			}
+			at, err := parseNotBefore(val)
+			if err != nil {
+				return 2, ui.InvalidOptionValue(val, "--not-before", "coop "+cmdLabel, "Use an RFC 3339 time: the date, the time with seconds, and a zone.", example)
+			}
+			notBefore, startAt = val, at
+			continue
+		}
+		heading := sectionByFlag[flag]
 		structured = true
 		if flag == "subtask" {
 			subtasks = append(subtasks, val)
@@ -509,7 +532,7 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 			}
 		}
 	}
-	id, setup, err := createTaskFolder(project, root, state, slug, title, values, subtasks)
+	id, setup, err := createTaskFolder(project, root, state, slug, title, values, subtasks, notBefore)
 	if err != nil {
 		if exists := (taskExistsError{}); errors.As(err, &exists) {
 			return 1, exists.refusal(root, cmdLabel)
@@ -529,6 +552,10 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 	}
 	ui.OK("Created task: %s", title)
 	ui.Note("\n  %s", displayPath(filepath.Join(root, state, id, "task.md")))
+	if clock().Before(startAt) {
+		// The time as Coop read it, in the reader's zone: a wrong offset shows here, not weeks later.
+		ui.Note("  It waits until %s.", startTime(startAt))
+	}
 	if structured {
 		return 0, nil // it arrived filled; there is nothing left to tell the author to do
 	}
@@ -575,8 +602,9 @@ func (e taskExistsError) refusal(root, cmdLabel string) *ui.UsageError {
 // made first: `add` is how a project starts tasks before coop init, and how a secondary --tasks queue
 // starts. In project it gets coop init's queue part, the README.md task.md points to and the
 // .gitignore lines that keep task folders out of Git; setup says what that wrote. The text is checked
-// before any of it, so a refused add leaves no empty queue behind for `coop loop` to take.
-func createTaskFolder(project, root, state, slug, title string, values map[string]string, subtasks []string) (string, scaffold.QueueSetup, error) {
+// before any of it, so a refused add leaves no empty queue behind for `coop loop` to take. notBefore
+// is the task's not_before time as typed, or "".
+func createTaskFolder(project, root, state, slug, title string, values map[string]string, subtasks []string, notBefore string) (string, scaffold.QueueSetup, error) {
 	var setup scaffold.QueueSetup
 	if err := checkTaskText(title, subtasks); err != nil {
 		return "", setup, err
@@ -598,7 +626,7 @@ func createTaskFolder(project, root, state, slug, title string, values map[strin
 		return "", setup, err
 	}
 	defer queue.Close()
-	id, err := createTaskFolderIn(queue, state, slug, title, values, subtasks)
+	id, err := createTaskFolderIn(queue, state, slug, title, values, subtasks, notBefore)
 	return id, setup, err
 }
 
@@ -621,8 +649,9 @@ func printQueueSetup(root string, setup scaffold.QueueSetup) {
 // also creates through, so every path creates the same files with the same collision rule. Each
 // state folder must be a real folder, and the task folder and its files are made through queue,
 // never by name: a box can swap a state folder for a link to another project's, or plant a link in
-// the new folder before its files are written.
-func createTaskFolderIn(queue *os.Root, state, slug, title string, values map[string]string, subtasks []string) (string, error) {
+// the new folder before its files are written. A notBefore is written with task.md, never added
+// after it, so no loop can take the task in between.
+func createTaskFolderIn(queue *os.Root, state, slug, title string, values map[string]string, subtasks []string, notBefore string) (string, error) {
 	id := time.Now().Format("2006-01-02") + "-" + slug
 	template, err := loadTaskTemplate(queue)
 	if err != nil {
@@ -631,6 +660,9 @@ func createTaskFolderIn(queue *os.Root, state, slug, title string, values map[st
 	files, err := newTaskFiles(template, id, title, time.Now().Format(time.RFC3339), values, subtasks)
 	if err != nil {
 		return "", err
+	}
+	if notBefore != "" {
+		files["task.md"] = withFrontmatterField(files["task.md"], notBeforeField, notBefore)
 	}
 	// An id is a stable, unique handle, so reject a collision in ANY state — the four lifecycle dirs
 	// AND xx_backlog — else a re-add (or a promote) would make two folders share an id, and
@@ -1155,9 +1187,16 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 
 // claimRefusal is why a claim cannot take t, or nil for todo and in-progress work. A blocked task
 // returns to todo only through unblock, the one path that records the human's answer and spends any
-// audit authority, so a claim never moves it, answered or not. A done task stays in the archive.
+// audit authority, so a claim never moves it, answered or not. A done task stays in the archive. A
+// todo task is not started before its not_before time, and no flag claims it sooner: the line is a
+// person's to change. A task already in progress has started, so its claim can still change hands.
 func claimRefusal(t Item) error {
 	switch t.State {
+	case StateTodo:
+		if at, early := t.notYet(); early {
+			return ui.CommandFailed(t.Title+" cannot start yet",
+				"It can start "+startTime(at)+", the not_before time in its task.md.\nTo start it sooner, change or delete that line.")
+		}
 	case StateBlocked:
 		then := [2]string{"Then claim it:", "coop tasks claim " + t.ID}
 		if t.HasDecision && !answeredDecision(t) {
@@ -3423,10 +3462,11 @@ func decisionDividerWidth() int {
 
 // listMarkers renders what is EXCEPTIONAL about a task, on its own line between the title and the
 // id: a high or low priority, subtask progress, a blocked task's waiting answer, an in-progress
-// task's owner or reservation, and a wait for another task that is not done (waits, as the loop and
-// the board read it) — joined with " · ", or "" when there is nothing to say. An ordinary todo
-// task, and an in-progress task nobody has claimed or reserved, carry no marker at all: a row that
-// always says something says nothing (see rule tag-exceptions-not-every-row).
+// task's owner or reservation, and a wait for another task that is not done or for a time still
+// ahead (waits, as the loop and the board read it) — joined with " · ", or "" when there is nothing
+// to say. An ordinary todo task, and an in-progress task nobody has claimed or reserved, carry no
+// marker at all: a row that always says something says nothing (see rule
+// tag-exceptions-not-every-row).
 func listMarkers(p ui.Palette, t Item, waits queueIndex) string {
 	var parts []string
 	if t.State != StateDone {
@@ -3454,8 +3494,10 @@ func listMarkers(p ui.Palette, t Item, waits queueIndex) string {
 			parts = append(parts, p.Dim(m))
 		}
 	}
-	if t.State != StateDone && waits.waiting(t) {
-		parts = append(parts, p.Dim("Waits for "+t.WaitsOn))
+	if t.State != StateDone {
+		for _, note := range waits.waitNotes(t) {
+			parts = append(parts, p.Dim(note))
+		}
 	}
 	return strings.Join(parts, p.Dim(" · "))
 }
@@ -4169,6 +4211,13 @@ func lintTaskQueue(root string, known map[string]bool) (int, error) {
 		// the loop reads an unknown priority as normal, so a typo would silently change nothing
 		if v, ok := fields["priority"]; ok && t.State != StateDone && !slices.Contains(taskPriorities, v) {
 			add(t.ID, fmt.Sprintf("has priority %q — use high, normal or low", v))
+		}
+		// A not_before Coop cannot read holds nothing back, so the task can start now: hiding it
+		// until someone noticed the typo would be worse. This is where the typo is named.
+		if v, ok := fields[notBeforeField]; ok && t.State != StateDone {
+			if _, err := parseNotBefore(v); err != nil {
+				add(t.ID, fmt.Sprintf("has not_before %q, which is not an RFC 3339 time, so the task does not wait and can start now — write it like %s, or delete the line", v, notBeforeExample))
+			}
 		}
 		// self-contained: frontmatter, every shape section present, and none still the template's
 		// placeholder (not for done, which is the shipped record).

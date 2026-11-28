@@ -139,6 +139,13 @@ other task is missing or blocked, the loop blocks the waiting task too, with a d
 why. If a commit lands after the agent hands a task back, the loop refuses the wait and stops,
 unless the commit carries another task&#39;s <code>Coop-Task</code> trailer. The task returns to
 <code>10_in_progress/</code> with the commit kept. <code>coop tasks ls</code> shows what each task waits for.</p>
+<p>A task can also wait for a time, such as the end of a dependency&#39;s cooldown. Add
+<code>not_before: 2026-12-01T14:08:00Z</code> (an RFC 3339 time) to its <code>task.md</code> frontmatter, or create it
+with <code>coop tasks add --not-before &lt;time&gt;</code>. Until then the loop and forks skip the task,
+<code>coop tasks claim</code> and the in-box <code>tasks_claim</code> refuse it, and <code>coop tasks ls</code> shows when it can
+start. Nobody has to act when the time comes: the task becomes ordinary todo work and the line can
+stay. To start it sooner, change or delete the line. When only such tasks are left, the loop says
+when the next one can start and goes on to its final review.</p>
 <p>Choose an agent (<code>claude</code>, <code>codex</code>, <code>gemini</code> or <code>grok</code>) or a preset that defines the lead agent.
 To run a custom command for each task, set <code>work.command</code> in <code>.agent/loop.yaml</code>. It replaces the
 whole iteration command and turns off preflight, the review after each task, the final review and
@@ -477,7 +484,9 @@ each member. Members share the root&#39;s AGENTS.md, <code>.agent/skills/</code>
 can also commit its own <code>.agent/kb/rules/</code> when it needs additional rules.</p>
 <p>Use <code>coop tasks queues</code> when a script, such as the sweep queue guard, needs the resolved queue
 paths. <code>coop tasks queues --held</code> prints the in-progress task folders a fork, a running loop or
-another live agent holds, which a sweep must leave alone.</p>
+another live agent holds, which a sweep must leave alone. <code>coop tasks queues --waiting</code> prints the
+todo task folders that cannot start yet, because they wait for another task or for their
+<code>not_before</code> time.</p>
 </section><section class="doc-section reference-section" id="parallel-forks"><h2>Parallel forks</h2>
 <p>Run several models at once, each looping unattended in its own <a href="forks.html">fork</a>. Point them all at
 the same queue in your project, called the canonical queue. The host assigns the tasks, so each

@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- A task can say when it may start: `not_before: <RFC 3339 time>` in its `task.md` frontmatter, or
+  `coop tasks add --not-before <time>`. Until then the loop, forks and the sweep Stop hook skip it,
+  a claim is refused, and `coop tasks` shows when it can start. `coop tasks watch --json` carries
+  `not_before` and `waits_on` for each task. An older Coop ignores the line.
 - `coop tasks` now says when a stopped loop left its final review unfinished: how many tasks wait,
   when that loop started and the command that finishes the review. `coop tasks watch --json` lists
   them under `pending_reviews`, with `loop_running` on those a running loop will review itself.

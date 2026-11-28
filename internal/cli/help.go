@@ -1066,6 +1066,7 @@ OPTIONS
   --acceptance <text>  describe what must be true when finished
   --approach <text>    describe how to tackle the work
   --subtask <text>     add a checklist item; repeat for more items
+  --not-before <time>  keep it from starting before this RFC 3339 time
 
   New tasks use the task.md Template in the selected queue's README.md,
   including its checklist. Each subproject uses its own README.md.
@@ -1074,12 +1075,16 @@ OPTIONS
   If you use any text option, include --context, --acceptance and --approach.
   Repeat a text option to add another paragraph.
 
+  --not-before writes not_before: <time> in task.md. Until that time the loop
+  and forks skip the task and a claim is refused. Edit the line to change it.
+
   The first task in a new task queue sets the queue up: its README.md, and
   .gitignore lines that keep its task folders out of Git.
 
 EXAMPLES
   coop tasks add "Fix login retries"
   coop tasks add --project web "Fix login retries"
+  coop tasks add "Update the parser" --not-before 2026-12-01T14:08:00Z
   coop tasks add "Fix login retries" \
     --context "An expired session retries forever." \
     --acceptance "An expired session returns to sign-in." \
@@ -1102,7 +1107,8 @@ OPTIONS
   longer finish, block or release the task.
 
   A blocked task must return to todo first, through coop tasks unblock, even
-  when its decision is answered. Completed tasks stay in the archive.
+  when its decision is answered. Completed tasks stay in the archive. A todo
+  task with a not_before time in its task.md is refused until that time.
 
 EXAMPLES
   coop tasks claim login-retries
@@ -1245,16 +1251,19 @@ EXAMPLES
 
 	"tasks queues": `coop tasks queues: print task queue paths
 
-Usage: coop tasks queues [--held] [--tasks <path>]...
+Usage: coop tasks queues [--held | --waiting] [--tasks <path>]...
 
   Prints one absolute path per line. By default, includes the project's queues.
 
 OPTIONS
-  --held  print in-progress tasks a fork, a loop or another agent holds
+  --held     print in-progress tasks a fork, a loop or another agent holds
+  --waiting  print todo tasks that cannot start yet: they wait for another
+             task to finish, or for their not_before time
 
 EXAMPLES
   coop tasks queues
-  coop tasks queues --held`,
+  coop tasks queues --held
+  coop tasks queues --waiting`,
 
 	"tasks decisions": `coop tasks decisions: show questions waiting for your answer
 

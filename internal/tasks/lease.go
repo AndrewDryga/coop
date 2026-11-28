@@ -934,7 +934,24 @@ type TaskLeaseSummary struct {
 	Owned   int // a durable human claim (TaskOwnerRecord) — never a lease state, so add() can't set it
 	Busy    int
 	Stalled int
-	Waiting int // a todo task whose waits_on task is not done yet (wait.go)
+	Waiting int // a todo task whose waits_on task is not done yet, or whose not_before time is ahead (wait.go)
+	// NotYet counts the Waiting tasks that only their not_before time holds back, and NextStart is
+	// the earliest of those times. Nobody has to act for them, so the loop says when one can start.
+	NotYet    int
+	NextStart time.Time
+}
+
+// addWaiting counts a todo task the loop skips for now.
+func (s *TaskLeaseSummary) addWaiting(index queueIndex, item Item) {
+	s.Waiting++
+	if status, _ := index.waitOnTask(item); status != waitMet {
+		return
+	}
+	at, _ := item.notYet()
+	s.NotYet++
+	if s.NextStart.IsZero() || at.Before(s.NextStart) {
+		s.NextStart = at
+	}
 }
 
 func (s *TaskLeaseSummary) add(o TaskLeaseObservation) {

@@ -123,6 +123,13 @@ The loop takes todo tasks in folder order. To move one ahead or back, add `prior
 `priority: low` to its frontmatter; a task without the field is `normal`, and `coop tasks lint`
 rejects any other value.
 
+A task that must not start before a certain time carries that time in its frontmatter, in RFC 3339
+form: `not_before: 2026-12-01T14:08:00Z` (`coop tasks add --not-before <time>` writes it). Until
+then the loop and forks skip the task, a claim is refused, and `coop tasks` shows when it can start.
+It stays in `00_todo/` and is not blocked, since nobody has to decide anything. Once the time has
+passed the line changes nothing and can stay. To start the task sooner, change or delete the line.
+`coop tasks lint` names a value it cannot read, and a task with such a value does not wait.
+
 ---
 
 ## state.md — the resume snapshot

@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // A todo task can wait for another task: the `waits_on:` line of its task.md frontmatter names the
@@ -14,11 +17,32 @@ import (
 // or waits for this one in turn) becomes that person's decision instead of a task skipped forever.
 const waitsOnField = "waits_on"
 
+// A todo task can also wait for a time: the `not_before:` line of its task.md frontmatter is an
+// RFC 3339 time it must not start before, such as the end of a dependency's cooldown. The same
+// predicate reads it, so the loop, a fork, the listing and the board skip or mark the task with no
+// rule of their own. This wait ends by itself and needs no person: once the time has passed the
+// line changes nothing, and nothing removes it or notes that it passed. A task may carry both
+// lines, and then waits for both.
+const notBeforeField = "not_before"
+
+// notBeforeExample is a value in the one spelling not_before has, for messages that ask for one.
+const notBeforeExample = "2026-12-01T14:08:00Z"
+
+// clock is the time a not_before line is read against. Tests replace it to stand before or after one.
+var clock = time.Now
+
+// parseNotBefore reads a not_before value.
+func parseNotBefore(value string) (time.Time, error) { return time.Parse(time.RFC3339, value) }
+
+// notYet reports whether the clock is still before t's not_before time, and that time. At the time
+// itself the task may start.
+func (t Item) notYet() (time.Time, bool) { return t.NotBefore, clock().Before(t.NotBefore) }
+
 type waitStatus int
 
 const (
-	waitMet     waitStatus = iota // no wait, or the task it names is done
-	waitPending                   // the named task is still todo or in progress
+	waitMet     waitStatus = iota // no wait, or the task it names is done and its time has come
+	waitPending                   // the named task is still todo or in progress, or its time is ahead
 	waitBroken                    // nothing will meet it: a person decides
 )
 
@@ -36,8 +60,19 @@ func indexOf(items []Item) queueIndex {
 	return index
 }
 
-// wait says whether item may start and, for a broken wait, why not, in words for its decision.
+// wait says whether item may start and, for a broken wait, why not, in words for its decision. Both
+// of its waits must allow it. A wait for a task that nothing will meet is reported whatever the
+// time, since a person has to settle it either way.
 func (q queueIndex) wait(item Item) (waitStatus, string) {
+	status, why := q.waitOnTask(item)
+	if _, early := item.notYet(); status == waitMet && early {
+		return waitPending, ""
+	}
+	return status, why
+}
+
+// waitOnTask is the waits_on half of wait.
+func (q queueIndex) waitOnTask(item Item) (waitStatus, string) {
 	on := item.WaitsOn
 	if on == "" {
 		return waitMet, ""
@@ -76,6 +111,22 @@ func (q queueIndex) waiting(item Item) bool {
 	status, _ := q.wait(item)
 	return status != waitMet
 }
+
+// waitNotes are the markers the listing and the board put on a task the loop skips for now: the
+// task it waits for, and when it can start.
+func (q queueIndex) waitNotes(item Item) []string {
+	var notes []string
+	if status, _ := q.waitOnTask(item); status != waitMet {
+		notes = append(notes, "Waits for "+item.WaitsOn)
+	}
+	if at, early := item.notYet(); early {
+		notes = append(notes, "Waits until "+startTime(at))
+	}
+	return notes
+}
+
+// startTime is a not_before time as the listing, the board and a refused claim say it.
+func startTime(at time.Time) string { return ui.DayAndTime(clock(), at) }
 
 // WaitsForAnotherTask reports whether task went back to 00_todo/ to wait (tasks_wait). Handing a task
 // back is progress, not a stalled attempt: the loop takes other work next. A queue it cannot read is
@@ -161,7 +212,8 @@ func WaitForTask(hosts []string, task QueuedTask, on, reason string) error {
 	}
 	waiting := task.Item
 	waiting.WaitsOn = on
-	switch status, why := index.wait(waiting); {
+	// Only the waits_on rule: this task is already being worked, whatever its not_before says.
+	switch status, why := index.waitOnTask(waiting); {
 	case status == waitMet:
 		return fmt.Errorf("%s is already done, so there is nothing to wait for: continue this task", on)
 	case status == waitBroken && (len(found) != 1 || found[0].State != StateBlocked):

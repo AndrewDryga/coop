@@ -77,7 +77,7 @@ func TestSweepQueueGuard(t *testing.T) {
 	}
 	called := filepath.Join(proj, "coop-called")
 	write(filepath.Join("bin", "coop"), "#!/bin/bash\nprintf called > \"$COOP_CALLED\"\n[ \"$1\" = tasks ] && [ \"$2\" = queues ] || exit 1\n"+
-		"if [ \"$3\" = --held ]; then printf '%s' \"$COOP_HELD\"; else printf '%s\\n' \"$COOP_QUEUES\"; fi\n")
+		"case \"$3\" in\n--held) printf '%s' \"$COOP_HELD\" ;;\n--waiting) printf '%s' \"$COOP_WAITING\" ;;\n*) printf '%s\\n' \"$COOP_QUEUES\" ;;\nesac\n")
 
 	toolBin := filepath.Join(proj, "tools")
 	if err := os.MkdirAll(toolBin, 0o755); err != nil {
@@ -93,12 +93,12 @@ func TestSweepQueueGuard(t *testing.T) {
 		}
 	}
 
-	held := ""
+	held, waiting := "", ""
 	run := func(t *testing.T, path, queues string) (int, string) {
 		t.Helper()
 		cmd := exec.Command("bash", filepath.Join(proj, "queue-guard.sh"))
 		cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+proj, "PATH="+path,
-			"COOP_CALLED="+called, "COOP_QUEUES="+queues, "COOP_HELD="+held)
+			"COOP_CALLED="+called, "COOP_QUEUES="+queues, "COOP_HELD="+held, "COOP_WAITING="+waiting)
 		cmd.Stdin = strings.NewReader(`{"stop_hook_active":true}`)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
@@ -165,6 +165,39 @@ func TestSweepQueueGuard(t *testing.T) {
 			if err := os.RemoveAll(dir); err != nil {
 				t.Fatal(err)
 			}
+		}
+	})
+
+	// A todo task that waits for another task or for its not_before time stays in 00_todo/, but the
+	// sweep has nothing to finish in it: coop lists it as waiting, and the guard leaves it alone.
+	// The list is about todo tasks only, so it never excuses a task in progress.
+	t.Run("waiting todo tasks", func(t *testing.T) {
+		notDue := filepath.Join(rootQueue, "00_todo", "not-due")
+		ready := filepath.Join(serviceQueue, "00_todo", "ready")
+		started := filepath.Join(serviceQueue, "10_in_progress", "started")
+		for _, dir := range []string{notDue, ready, started} {
+			write(filepath.Join(strings.TrimPrefix(dir, proj+string(filepath.Separator)), "task.md"), "id: x\n")
+		}
+		waiting = notDue + "\n" + started + "\n"
+		defer func() { waiting = "" }()
+		if code, stderr := run(t, hostPath, configured); code != 2 || !strings.Contains(stderr, "2 actionable task(s)") ||
+			!strings.Contains(stderr, "(1 in todo that cannot start yet were left alone.)") {
+			t.Errorf("exit=%d stderr=%q, want the ready and the started task to hold the sweep", code, stderr)
+		}
+		for _, dir := range []string{ready, started} {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if code, stderr := run(t, hostPath, configured); code != 0 || stderr != "" {
+			t.Errorf("only a waiting task left: exit=%d stderr=%q, want release", code, stderr)
+		}
+		waiting = ""
+		if code, stderr := run(t, hostPath, configured); code != 2 || !strings.Contains(stderr, "1 actionable task(s)") {
+			t.Errorf("the same task once it no longer waits: exit=%d stderr=%q, want hold", code, stderr)
+		}
+		if err := os.RemoveAll(notDue); err != nil {
+			t.Fatal(err)
 		}
 	})
 

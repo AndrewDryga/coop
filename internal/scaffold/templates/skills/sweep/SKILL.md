@@ -40,6 +40,9 @@ Build *to* them, then *check the diff against them*.
    parallel agent won't grab it. For a task already in `10_in_progress/`, read its `state.md`,
    `log.md`, claim and current diff. Resume your continuing assignment; reconcile an older claim
    with the user's current direction. Do not take over a separate worker's active task.
+   Leave a todo task that cannot start yet in `00_todo/`: one whose `waits_on:` task is
+   unfinished, or whose `not_before:` time is still ahead. The queue listing marks both, a claim
+   before that time is refused, and the Stop hook does not count them.
 2. **Build** — wear the hats; obey `AGENTS.md`, match `.agent/kb/rules/` and the
    surrounding style exactly. A short written plan suffices for routine specified work;
    `/spec` for a non-obvious or cross-owner change. `/verify-api` before uncertain APIs.

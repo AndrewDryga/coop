@@ -28,6 +28,14 @@ why. If a commit lands after the agent hands a task back, the loop refuses the w
 unless the commit carries another task's `Coop-Task` trailer. The task returns to
 `10_in_progress/` with the commit kept. `coop tasks ls` shows what each task waits for.
 
+A task can also wait for a time, such as the end of a dependency's cooldown. Add
+`not_before: 2026-12-01T14:08:00Z` (an RFC 3339 time) to its `task.md` frontmatter, or create it
+with `coop tasks add --not-before <time>`. Until then the loop and forks skip the task,
+`coop tasks claim` and the in-box `tasks_claim` refuse it, and `coop tasks ls` shows when it can
+start. Nobody has to act when the time comes: the task becomes ordinary todo work and the line can
+stay. To start it sooner, change or delete the line. When only such tasks are left, the loop says
+when the next one can start and goes on to its final review.
+
 Choose an agent (`claude`, `codex`, `gemini` or `grok`) or a preset that defines the lead agent.
 To run a custom command for each task, set `work.command` in `.agent/loop.yaml`. It replaces the
 whole iteration command and turns off preflight, the review after each task, the final review and
@@ -326,7 +334,9 @@ can also commit its own `.agent/kb/rules/` when it needs additional rules.
 
 Use `coop tasks queues` when a script, such as the sweep queue guard, needs the resolved queue
 paths. `coop tasks queues --held` prints the in-progress task folders a fork, a running loop or
-another live agent holds, which a sweep must leave alone.
+another live agent holds, which a sweep must leave alone. `coop tasks queues --waiting` prints the
+todo task folders that cannot start yet, because they wait for another task or for their
+`not_before` time.
 
 ## Parallel forks
 

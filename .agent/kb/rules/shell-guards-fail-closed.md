@@ -4,7 +4,7 @@ description: "a shell guard checks every command's status and fails CLOSED on am
 scope: agent-workflow
 sources: [.agent/skills/sweep/queue-guard.sh, internal/scaffold/templates/skills/sweep/queue-guard.sh, internal/scaffold/queue_guard_test.go, internal/tasks/sweep_guard_test.go, .claude/hooks/commit-gate.sh, install.sh, install_test.go, Makefile]
 check: "go test ./internal/scaffold -run TestSweepQueueGuard"
-updated: 2026-11-17
+updated: 2026-11-28
 ---
 
 # A shell guard fails closed, and says which way it fails
@@ -52,6 +52,14 @@ Related: [[fix-the-bug-not-the-feature]] (a guard that keeps firing is fixed at 
 loosening it) and [[static-bounded-supervision]].
 
 ## Changelog
+- 2026-11-28 — the guard counted every todo task, so one that cannot start yet (it waits for another
+  task, or for its `not_before` time) held a sweep that could neither finish nor block it. It now
+  reads `coop tasks queues --waiting`, which applies the loop's own wait rule in Go, and never reads
+  task.md itself. A coop that cannot print that list (an older one) leaves it empty, so every todo
+  task counts (still closed), and a wait nothing will meet is not listed. Swept both copies and the
+  commit hook for other places that read task state by hand: none. Added the "waiting todo tasks"
+  subtest to TestSweepQueueGuard, and TestSweepQueueGuardLeavesWaitingTasksAlone in internal/tasks
+  runs the guard against what the Go code prints.
 - 2026-11-17 — the guard scraped the human `coop tasks ls` listing for claims, so a fork's task and a
   running loop's lease still counted as actionable and held a sweep it could not satisfy. It now
   reads `coop tasks queues --held`, which applies the ownership rules in Go (fork, live lease,

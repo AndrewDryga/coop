@@ -3,7 +3,7 @@ name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
 sources: [.github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-11-25
+updated: 2026-11-28
 ---
 
 A loop work box is told to change task state through the `coop-tasks` MCP server (nine tools:
@@ -41,9 +41,11 @@ how task state changes; the box briefing gains a `# Tasks` note whenever a box s
 - `tasks.ClaimSessionTask` holds the lease-authority flock and the owner lock, moves todo → in
   progress FIRST and writes the human-claim record second: a crash leaves an unclaimed in-progress
   task the loop resumes, never a todo task held by a claim nothing releases. It also refuses
-  blocked and done tasks, a leased task, and a task halfway through a person's unblock (an
-  `UnblockPending` audit record, on which no lease could start). `tasks_list`/`tasks_get` show a
-  session who holds each live task (`claim`: `yours` or the owner's label).
+  blocked and done tasks, a leased task, a todo task before its `not_before` time (the refusal
+  names the time, and `tasks_list` carries it as `not_before`), and a task halfway through a
+  person's unblock (an `UnblockPending` audit record, on which no lease could start).
+  `tasks_list`/`tasks_get` show a session who holds each live task (`claim`: `yours` or the
+  owner's label).
 - `tasks_unblock` records the user's one-line answer in decision.md and returns the task to Todo.
   It shares the ordinary unblock operation with preflight, holding the lease authority and owner
   lock while it checks the task and moves it. Fork decisions, audit reopenings and committed
@@ -246,6 +248,9 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+- 2026-11-28 — `tasks_claim` refuses a todo task before its `not_before` time, as `coop tasks claim`
+  does, and `tasks_list` shows the time. `tasks_propose` does not take one: a fork proposal's file
+  would need the field too (task 2026-11-28-let-a-task-say-not-before-so-nothing-starts-it-e).
 - 2026-11-25 — interactive sessions can apply a user's answer to an ordinary blocked task.
 - 2026-11-17 — tools that name a task look it up by id (`tasks.FindTaskByID`) instead of reading every queue whole on each call (audit FC-17).
 - 2026-11-17 — the descendant drain is the Go supervisor's procFS.drain, not image.go's removed live_jobs(); added loop/iteration.go and supervisor/main.go to sources (audit K2-4, K2-6; checked internal/box/supervisor/main.go).

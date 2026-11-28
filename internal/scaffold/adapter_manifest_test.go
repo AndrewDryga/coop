@@ -39,11 +39,11 @@ func TestInitAdapterManifest(t *testing.T) {
 		agents []string
 		want   string
 	}{
-		{"none", nil, "f0e36d490f336a194c09ca6b849cd26e321e73496bd7ae7d87b58e0ae9d2ea2a"},
-		{"claude", []string{"claude"}, "b477e98cf80996cd708caaac52dc0c9136bc2e62eea599d83c7dde7e69f706b5"},
-		{"codex", []string{"codex"}, "2f7ba782f7574906d6a77b244b3a360653a2e1334089a7b3f533d9d6ba5472eb"},
-		{"gemini", []string{"gemini"}, "75a0525e6718a9f91b7ed23c9b88b57260365015a553851f9915a44a701392ed"},
-		{"all", []string{"claude", "codex", "gemini"}, "5152a81870dfac268c771fc1e10f6049f325fa6be1a060f1d0ad41cd70f001e5"},
+		{"none", nil, "532ad0c67eb4cce3d5190aef040431d0fd973d9d4ae72b373deefe4a5ad4343d"},
+		{"claude", []string{"claude"}, "27a5415fad10eea6cb813c5cb400bc2b4d303da6daefc52fc10a539817bea1cc"},
+		{"codex", []string{"codex"}, "66e152c96950cea0d592c96ee28d857d7679827a99f57f582c1465f426ca2f93"},
+		{"gemini", []string{"gemini"}, "2a207e68bd36a6fa05db91ad5fef785fb80177966bf1f92559391697303b40c8"},
+		{"all", []string{"claude", "codex", "gemini"}, "29288cd3810f3d07cea5bc38cac0b1ba34e405544190e75d4fdf34e21a4c97b7"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()

@@ -3,8 +3,8 @@ name: task-watch-shows-work-not-workspace-ownership
 description: tasks watch renders task-affecting activity, never an idle workspace reservation by itself
 scope: cli-output
 sources: [internal/tasks/watch.go, internal/tasks/watch_test.go, internal/tasks/snapshot.go, internal/tasks/dir.go, internal/tasks/priority_test.go, internal/tasks/loop_note.go, internal/box/service_launch_wait.go, internal/tasks/owner.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/tasks/lease.go, internal/forkctl/meta.go, internal/forkspace/gitcommand.go, internal/loop/rotation.go]
-check: go test ./internal/tasks -run 'TestReservationOnlyForkIsNotTaskWatchActivity|TestReservedForkWithAssignmentRendersTaskActivity|TestTaskWatchKeepsForkWorkVisibleWithoutAnExecution|TestTaskWatchDropsTheStandaloneBoxInventory|TestTaskWatchHidesTodoClaims|TestTaskWatchOmitsClaimProcessIDs|TestTaskWatchCompactQueueLabels|TestTaskWatchSaysWhatAForkIsDoingWithItsTask|TestTaskWatchListsAForkOnceOnItsTaskRow|TestTaskWatchShowsDecisionsAndTodaysWork|TestTaskWatchCountsAPersonsClaimAsWork|TestTaskWatchBoardMatchesTheApprovedLayout|TestTaskWatchEdgeCaseRows|TestTaskWatchPlacesEveryFactByOneRule|TestTaskWatchCapsTheListsNeverTheWork|TestForkStopReasonReadsTheRecordThenTheLog|TestTaskWatchMultiQueueBoardMatchesTheApprovedLayout|TestTaskWatchNamesEveryRowsQueueOnlyWhenThereAreSeveral|TestTaskWatchShowsAForksMergeOnce|TestTaskWatchNamesTheFullTargetTheWorkerRecorded|TestTaskWatchFillsTheTerminalHeight|TestTaskWatchHeaderShortensInsteadOfBeingCut|TestTaskWatchTitleUsesAvailableTerminalWidth|TestTaskWatchLinksTitles|TestTaskWatchNamesEveryTaskOfAForkTheSameWay|TestTaskWatchShowsAForkLoopsErrorOnItsOwnLines|TestTaskWatchGroupsStoppedTasksByTheirFix|TestTaskWatchLiveFrameFitsTheTerminal|TestTaskWatchRowColors|TestLoopNoteSaysAStopOrAWaitOnlyWhileItIsTrue|TestTheSnapshotReadsTheNoteOfTheLoopThatHeldTheTask|TestTaskWatchSaysWhileATasksBoxWaitsToStartItsServices|TestTaskWatchShowsAForksRecordedLoopFailure|TestASessionClaimNamesTheSessionsTarget|TestTaskWatchListsUpNextInTheOrderTheLoopClaims'
-updated: 2026-11-06
+check: go test ./internal/tasks -run 'TestReservationOnlyForkIsNotTaskWatchActivity|TestReservedForkWithAssignmentRendersTaskActivity|TestTaskWatchKeepsForkWorkVisibleWithoutAnExecution|TestTaskWatchDropsTheStandaloneBoxInventory|TestTaskWatchHidesTodoClaims|TestTaskWatchOmitsClaimProcessIDs|TestTaskWatchCompactQueueLabels|TestTaskWatchSaysWhatAForkIsDoingWithItsTask|TestTaskWatchListsAForkOnceOnItsTaskRow|TestTaskWatchShowsDecisionsAndTodaysWork|TestTaskWatchCountsAPersonsClaimAsWork|TestTaskWatchBoardMatchesTheApprovedLayout|TestTaskWatchEdgeCaseRows|TestTaskWatchPlacesEveryFactByOneRule|TestTaskWatchCapsTheListsNeverTheWork|TestForkStopReasonReadsTheRecordThenTheLog|TestTaskWatchMultiQueueBoardMatchesTheApprovedLayout|TestTaskWatchNamesEveryRowsQueueOnlyWhenThereAreSeveral|TestTaskWatchShowsAForksMergeOnce|TestTaskWatchNamesTheFullTargetTheWorkerRecorded|TestTaskWatchFillsTheTerminalHeight|TestTaskWatchHeaderShortensInsteadOfBeingCut|TestTaskWatchTitleUsesAvailableTerminalWidth|TestTaskWatchLinksTitles|TestTaskWatchNamesEveryTaskOfAForkTheSameWay|TestTaskWatchShowsAForkLoopsErrorOnItsOwnLines|TestTaskWatchGroupsStoppedTasksByTheirFix|TestTaskWatchLiveFrameFitsTheTerminal|TestTaskWatchRowColors|TestLoopNoteSaysAStopOrAWaitOnlyWhileItIsTrue|TestTheSnapshotReadsTheNoteOfTheLoopThatHeldTheTask|TestTaskWatchSaysWhileATasksBoxWaitsToStartItsServices|TestTaskWatchShowsAForksRecordedLoopFailure|TestASessionClaimNamesTheSessionsTarget|TestTaskWatchListsUpNextInTheOrderTheLoopClaims|TestTheListingAndTheBoardSayWhenATaskCanStart'
+updated: 2026-11-28
 ---
 
 # Show work in tasks watch, not idle workspace ownership
@@ -50,7 +50,9 @@ of one queue no row names a queue. Preserve custom queue names and diagnostic pa
 
 Up next lists todo tasks in the order the loop claims them: the loop's own `claimOrder` over the
 queues in their configured order (priority, then queue, then folder name), never a sort of the
-board's own. A high or low task is marked after its title as `coop tasks ls` marks it.
+board's own. A high or low task is marked after its title as `coop tasks ls` marks it, and so is a
+task the loop skips for now: `Waits for <id>` for the task it waits for, `Waits until <day and
+time>` for a `not_before` time still ahead, both from `queueIndex.waitNotes`.
 
 **Why:** After the watcher filled its lower half with idle `remote-* · remote-session remote_*`
 rows, the user said, "I don't see why forks should be shown in tasks watch" (2026-09-02). Those
@@ -70,6 +72,12 @@ and keep standalone fork rows only for lifecycle states that affect task progres
 
 ## Changelog
 
+- 2026-11-28 — a todo task can wait for a time (`not_before:`). Up next lists it last and marks it
+  `Waits until <day and time>`, and `--json` carries `waits_on` and `not_before` per task. The
+  board and `coop tasks ls` take the marker text from one place (`queueIndex.waitNotes`), so they
+  cannot word a wait differently. Swept watch.go and cmd.go for other uses of `WaitsOn` in output:
+  the lint finding only, which names the field on purpose. Added
+  TestTheListingAndTheBoardSayWhenATaskCanStart to the check.
 - 2026-11-06 — Up next listed todo tasks by folder name across all queues while the loop claims
   by priority, then queue by queue, so the board could name another next task. It now ranks them
   with the loop's `claimOrder` (`claimRanks`) and marks `High priority` / `Low priority`. Swept

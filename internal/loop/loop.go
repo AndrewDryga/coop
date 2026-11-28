@@ -864,6 +864,7 @@ reviewAgain:
 					pendingReopened = pendingReopened[1:]
 					continue
 				}
+				printNotYetDue(assignment.Busy)
 				break
 			}
 			assigned, lease := assignment.Task, assignment.Lease

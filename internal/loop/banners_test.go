@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -199,6 +200,37 @@ func TestBusyQueueReport(t *testing.T) {
 	got = captureStderr(t, func() { printBusyQueue(tasks.TaskLeaseSummary{Waiting: 1}) })
 	if got != "No task is available to this loop. 1 task waits for another task to finish: coop tasks ls\n" {
 		t.Errorf("waiting report = %q", got)
+	}
+}
+
+// Tasks that only their start time holds back need nobody, so the report says when the next one
+// can start, in the reader's zone. Waits for another task keep their own words, and a queue with
+// no such task gets no line about start times.
+func TestWaitingTasksReportNamesTheNextStart(t *testing.T) {
+	cst := time.FixedZone("CST", -6*60*60)
+	now := time.Date(2026, 11, 28, 9, 0, 0, 0, cst)
+	start := time.Date(2026, 12, 1, 14, 8, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		busy tasks.TaskLeaseSummary
+		want string
+	}{
+		{tasks.TaskLeaseSummary{Waiting: 1, NotYet: 1, NextStart: start}, "1 task cannot start yet. It can start Tue Dec 1 at 08:08 CST: coop tasks ls"},
+		{tasks.TaskLeaseSummary{Waiting: 3, NotYet: 2, NextStart: start}, "3 tasks cannot start yet. The next one can start Tue Dec 1 at 08:08 CST: coop tasks ls"},
+		{tasks.TaskLeaseSummary{Waiting: 2}, "2 tasks wait for another task to finish: coop tasks ls"},
+	} {
+		if got := waitingTasksLine(now, tc.busy); got != tc.want {
+			t.Errorf("waitingTasksLine(%+v) = %q, want %q", tc.busy, got, tc.want)
+		}
+	}
+	if got := captureStderr(t, func() { printNotYetDue(tasks.TaskLeaseSummary{Waiting: 2}) }); got != "" {
+		t.Errorf("a queue with no start time to wait for printed %q", got)
+	}
+	if got := captureStderr(t, func() { printNotYetDue(tasks.TaskLeaseSummary{}) }); got != "" {
+		t.Errorf("a drained queue printed %q", got)
+	}
+	got := captureStderr(t, func() { printNotYetDue(tasks.TaskLeaseSummary{Waiting: 1, NotYet: 1, NextStart: start}) })
+	if !strings.HasPrefix(got, "1 task cannot start yet. It can start ") || !strings.HasSuffix(got, ": coop tasks ls\n") {
+		t.Errorf("not-yet-due report = %q", got)
 	}
 }
 

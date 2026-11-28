@@ -2,8 +2,8 @@
 name: task-state-is-the-folder
 description: a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 subsystem: tasks
-sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go]
-updated: 2026-11-21
+sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go]
+updated: 2026-11-28
 ---
 A task is a folder, and its STATE is which directory it sits in: `00_todo/` `10_in_progress/`
 `50_blocked/` `99_done/` (the numeric prefix only sorts `ls` in lifecycle order). Moving the folder
@@ -18,6 +18,22 @@ silently RENAMES the task folder to a file called `10_in_progress`, corrupting t
 or one-task fork projection is safe to move within. On the HOST use `coop tasks` (never a manual
 `mv`); a producer that hands an agent a queue must scaffold the four state dirs first. Split slices
 and whole-queue fork copies are retired because a second lifecycle tree is a second authority.
+
+A todo task is not always ready, and that is not a state either. Two optional lines in its task.md
+frontmatter are waits: `waits_on: <id>` (another task must be done first) and
+`not_before: <RFC 3339 time>` (a time must come first). The folder stays in `00_todo/`. One
+predicate reads both, `queueIndex.wait` in `internal/tasks/wait.go`, and everything that picks or
+lists todo work goes through it: the loop's pick, fork assignment, `coop tasks ls`, the board, and
+`coop tasks queues --waiting`, which the sweep Stop hook reads. A new consumer calls the predicate,
+never the two fields. The waits differ in how they end. A wait for a task can break (the named task
+is missing or blocked), and the loop then blocks the waiting task for a person. A wait for a time
+ends by itself: nothing removes or notes the line afterwards, and a value that is not an RFC 3339
+time holds nothing back, because a typo must not hide a task for good (`coop tasks lint` names it).
+Only the two claims look at `not_before` on their own (`claimRefusal`, `ClaimSessionTask`): they
+refuse a todo task before its time, with no flag past it, and they do not look at `waits_on`. When
+every task left is one that waits and at least one waits only for its time, `AssignLoopTaskOnly`
+reports a drained queue, not foreign-held work, so the run still gets its final review. Tests
+replace the package's `clock` instead of sleeping.
 
 Removal syntax has one pure parser, shared by the command preflight, aggregate dispatcher and
 single-queue handler. It accepts one ID or `--all-done`, never both, before repository/project/queue
@@ -46,6 +62,10 @@ argument boundaries before extracting queue flags, then resolves task metadata b
 Git status; task paths still append last so route reasons and scope ordering stay stable.
 
 ## Changelog
+- 2026-11-28 — added the waits paragraph with `not_before:`, a wait for a time read by the same
+  predicate as `waits_on:` (task 2026-11-28-let-a-task-say-not-before-so-nothing-starts-it-e).
+  Checked against internal/tasks/wait.go, `claimRefusal`, `ClaimSessionTask`, `waitingTaskFolders`
+  and `AssignLoopTaskOnly`.
 - 2026-11-21 — a plain `coop tasks done` refuses a blocked task whose decision waits for an
   answer, as claim and `tasks_complete` already did; `--force` and `--from-fork` (both person-only)
   still close it (task 2026-11-21-decide-what-coop-tasks-done-does-with-a-blocked).

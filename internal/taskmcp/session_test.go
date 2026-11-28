@@ -273,3 +273,43 @@ func TestLoopBoxStaysOffClaimedAndDoneTasks(t *testing.T) {
 	}
 	loop.mustCall("tasks_append_log", map[string]any{"id": "mine", "entry": "## now — own task"})
 }
+
+// A session cannot claim a todo task before its not_before time. The refusal names the time and
+// the line that sets it, the task stays in todo with no claim, and tasks_list shows the time. A
+// task whose time has passed is claimed like any other.
+func TestSessionClaimRefusesATaskBeforeItsTime(t *testing.T) {
+	root := queue(t, map[string]string{"later": tasks.StateTodo, "due": tasks.StateTodo})
+	for id, at := range map[string]string{"later": "2999-06-15T12:00:00Z", "due": "2000-01-01T00:00:00Z"} {
+		path := filepath.Join(root, tasks.StateTodo, id, "task.md")
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(string(body), "---\n", "---\nnot_before: "+at+"\n", 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sess := newSession(t, newSessionServer(t, root, sessionActor(t, "claude", os.Getpid())))
+	text := sess.mustRefuse("tasks_claim", map[string]any{"id": "later"})
+	for _, want := range []string{"claim later: later cannot start before ", ", 2999 at ", ", the not_before time in its task.md; work another task, and leave that line for a person to change"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("claim before the time = %s\nwant it to contain %q", text, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, tasks.StateTodo, "later")); err != nil {
+		t.Fatalf("a refused claim moved the task: %v", err)
+	}
+	if _, owned, err := tasks.ReadTaskOwnerRecord(root, "later"); err != nil || owned {
+		t.Fatalf("a refused claim left a claim: %t, %v", owned, err)
+	}
+	listed := sess.mustCall("tasks_list", map[string]any{"state": "todo"})
+	for _, want := range []string{`"not_before": "2999-06-15T12:00:00Z"`, `"not_before": "2000-01-01T00:00:00Z"`} {
+		if !strings.Contains(listed, want) {
+			t.Fatalf("tasks_list = %s\nwant it to contain %s", listed, want)
+		}
+	}
+	sess.mustCall("tasks_claim", map[string]any{"id": "due"})
+	if _, err := os.Stat(filepath.Join(root, tasks.StateInProgress, "due")); err != nil {
+		t.Fatalf("a task whose time has passed was not claimed: %v", err)
+	}
+}
