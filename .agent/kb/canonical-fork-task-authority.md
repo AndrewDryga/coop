@@ -42,11 +42,16 @@ into the validated projection (`syncForkDecision`) under the canonical lease, be
 to todo, and refuses, leaving the task blocked, when it cannot. The unblock also notes itself in the
 projection's log.md as the canonical log does (`unblockedNote`), because acceptance copies that log
 over the canonical one: once, and also when it changes no decision.md (the answer was already in
-both copies, or there is none). Acceptance then keeps, after the projection's lines, the ones only
-the canonical log.md has (`syncProjectionLog`, which landing goes through too): a note written
-while the fork held the task, such as an answer changed in `coop tasks decisions -i` or a hand
-edit. Nothing records which side changed a line, so one the fork reworded or removed comes back
-too, and a canonical log.md stays when the projection has none. The resumed restore repeats the
+both copies, or there is none). Acceptance then keeps, after the projection's lines, the notes
+Coop wrote only into the canonical log.md (`syncProjectionLog`, which landing goes through too): a
+one-line note written while the fork held the task, such as an answer changed in
+`coop tasks decisions -i`. Nothing records which side changed a line, so only a line that opens as
+one of Coop's notes (`coopLogNote`, internal/tasks/completion_record.go) is kept: any other line the
+projection lacks may be one the fork's agent reworded, and keeping those brought every rewritten
+entry back. A host note with a new opening must join that list or a hand-back drops it. A hand edit
+to the canonical log.md of a task a fork holds is replaced like the task's other files, a Coop note
+the fork's agent removed comes back, and a canonical log.md stays when the projection has none. The
+resumed restore repeats the
 unblock's copy for an unblock that stopped
 before it, but only over a copy that lacks the answer to its own question: a worker that died after
 parking a new question, before acceptance carried it here, keeps that question. `coop fork stop`
@@ -159,9 +164,10 @@ is lost only when it is appended in that moment.
 ## Changelog
 - 2026-11-27 — acceptance and landing copied the fork's log.md over the project's, so a note written
   to the project's log while the fork held the task was dropped, and a project log.md the copy
-  lacked was removed. They now keep the project's own lines after the fork's. No digest covers the
-  project's folder, so nothing else changed (task
-  2026-11-27-a-note-appended-to-a-task-s-log-md-can-be-lost-w).
+  lacked was removed. They now keep Coop's own notes from the project's log after the fork's lines.
+  The first rule kept every project line the fork lacked, which brought back each entry a fork's
+  agent had reworded; review narrowed it to Coop's notes. No digest covers the project's folder, so
+  nothing else changed (task 2026-11-27-a-note-appended-to-a-task-s-log-md-can-be-lost-w).
 - 2026-11-27 — the proposal outbox reader, the projection file check, the log.md append and the
   reopen record look had the same link-count refusal, and the last read it as "no record". They
   look again now (task 2026-11-27-give-the-remaining-task-file-link-count-checks-t).

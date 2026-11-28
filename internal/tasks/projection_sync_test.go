@@ -118,7 +118,7 @@ func TestForkHandBackKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 // Landing copies the fork's log.md once more, over a project log that may have gained a note while
 // the reviewed work waited for its merge.
 func TestForkLandingKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
-	const note = "Checked the marker by hand before the merge."
+	const note = "Answer changed: Keep the marker."
 	root := filepath.Join(t.TempDir(), "tasks")
 	taskWithCompletedChecklist(t, root, StateTodo, "land-me")
 	repo := filepath.Join(t.TempDir(), "project")
@@ -164,8 +164,8 @@ func TestForkLandingKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 	}
 }
 
-// The lines a hand-back keeps are the ones the project's log.md has and the fork's copy lacks, after
-// the fork's own. Nothing to keep leaves the fork's copy as the plain copy left it.
+// A hand-back keeps the notes Coop wrote only into the project's log.md, after the fork's own lines.
+// Nothing to keep leaves the fork's copy as the plain copy left it.
 func TestSyncProjectionTreeKeepsTheProjectsOwnLogLines(t *testing.T) {
 	const given = "# Log — task\n\n- Claimed by a worker.\n"
 	const forkWork = "\n## Pass 2\n\n- Retried the write.\n"
@@ -177,15 +177,15 @@ func TestSyncProjectionTreeKeepsTheProjectsOwnLogLines(t *testing.T) {
 			fork:    given + forkWork,
 			want:    given + forkWork + "\n- Answer changed: Use B.\n",
 		},
-		"a line in both logs appears once": {
+		"a note in both logs appears once": {
 			project: given + "\n- Answer changed: Use B.\n\n- Unblocked: Use B.\n",
 			fork:    given + "\n- Unblocked: Use B.\n" + forkWork,
 			want:    given + "\n- Unblocked: Use B.\n" + forkWork + "\n- Answer changed: Use B.\n",
 		},
-		"kept lines keep the blank line between them": {
-			project: given + "\n- Answer changed: Use B.\n\n- Unblocked: Use B.\n\nChecked the marker by hand.\n\n\nIt was stale.\n",
-			fork:    given + "\n- Unblocked: Use B.\n" + forkWork,
-			want:    given + "\n- Unblocked: Use B.\n" + forkWork + "\n- Answer changed: Use B.\n\nChecked the marker by hand.\n\nIt was stale.\n",
+		"each kept note is written as an appended one": {
+			project: given + "\n- Answer changed: Use B.\n- Answer changed: Use C.\n",
+			fork:    given + forkWork,
+			want:    given + forkWork + "\n- Answer changed: Use B.\n\n- Answer changed: Use C.\n",
 		},
 		"the fork's log has no final newline": {
 			project: given + "\n- Answer changed: Use B.\n",
@@ -202,11 +202,23 @@ func TestSyncProjectionTreeKeepsTheProjectsOwnLogLines(t *testing.T) {
 			fork:    given + "\n- Retried the write.\n",
 			want:    given + "\n- Retried the write.\n",
 		},
-		// Nothing records which side changed a line, so the project's wording is kept too.
-		"a line the fork reworded comes back after the fork's own": {
+		// Nothing records which side changed a line, so only Coop's own notes are kept: an entry the
+		// fork's agent reworded or removed stays as the fork left it, and so does a hand edit.
+		"an entry the fork reworded does not come back": {
+			project: given + "\n## Pass 1\n\n- Tried the write, which failed.\n- go test: ok, 12s\n",
+			fork:    given + "\n## Pass 1\n\n- Tried the write.\n" + forkWork,
+			want:    given + "\n## Pass 1\n\n- Tried the write.\n" + forkWork,
+		},
+		"a hand edit to the project's log is not kept": {
+			project: given + "\n- Answer changed: Use B.\n\nChecked the marker by hand.\n\n- It was stale.\n",
+			fork:    given + forkWork,
+			want:    given + forkWork + "\n- Answer changed: Use B.\n",
+		},
+		// The one line that does come back: a note of Coop's that the fork's agent took out.
+		"a Coop note the fork removed comes back after the fork's own": {
 			project: given,
-			fork:    "# Log — task\n\n- Claimed by one worker.\n" + forkWork,
-			want:    "# Log — task\n\n- Claimed by one worker.\n" + forkWork + "\n- Claimed by a worker.\n",
+			fork:    "# Log — task\n" + forkWork,
+			want:    "# Log — task\n" + forkWork + "\n- Claimed by a worker.\n",
 		},
 		"the project has no log": {
 			fork: given + forkWork,

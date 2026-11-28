@@ -1144,11 +1144,11 @@ func syncProjectionDecision(src, dst string) error {
 }
 
 // syncProjectionLog copies the fork's log.md into the project's task folder dst and keeps, after the
-// fork's lines, the ones only the project's log.md has. A person's note reaches just the project's
-// log while the fork holds the task: an answer changed in coop tasks decisions -i, a hand edit. The
-// fork's copy never held it, so copying that copy over the project's log dropped the note. A
-// hand-back does not fail over a note: a log that cannot be read for this, or that would pass the
-// task file limit with the lines added, is copied as it is.
+// fork's lines, the notes Coop wrote only into the project's log.md. Such a note reaches just the
+// project's log while the fork holds the task: an answer changed in coop tasks decisions -i, for
+// one. The fork's copy never held it, so copying that copy over the project's log dropped the note.
+// A hand-back does not fail over a note: a log that cannot be read for this, or that would pass the
+// task file limit with the notes added, is copied as it is.
 func syncProjectionLog(src, dst string) error {
 	plain := func() error {
 		return replaceProjectionFile(filepath.Join(src, "log.md"), filepath.Join(dst, "log.md"))
@@ -1171,45 +1171,33 @@ func syncProjectionLog(src, dst string) error {
 	if err != nil || !exists {
 		return plain()
 	}
-	kept := projectOnlyLogLines(current, fork)
-	if kept == "" || len(fork)+len(kept)+2 > taskMetadataFileLimit {
+	kept := projectOnlyLogNotes(current, fork)
+	if kept == "" || len(fork)+len(kept) > taskMetadataFileLimit {
 		return plain()
 	}
-	// One rename, so the project's log is never left without its own lines. They follow a newline,
-	// as every appended note does.
-	return AtomicWriteTaskFile(project, "log.md", slices.Concat(fork, []byte("\n"+kept+"\n")))
+	// One rename, so the project's log is never left without its own notes.
+	return AtomicWriteTaskFile(project, "log.md", slices.Concat(fork, []byte(kept)))
 }
 
-// projectOnlyLogLines returns the lines of project, the project's log.md, that fork, the fork's
-// copy, lacks: what follows the part both logs start with, without any line the fork's copy holds
-// somewhere, such as the unblock note the host writes into both. One blank line between kept lines
-// stays, since a note ends at a blank line. Nothing records which side changed a line, so a line the
-// fork reworded or removed in its copy counts as the project's own and comes back.
-func projectOnlyLogLines(project, fork []byte) string {
-	if bytes.HasPrefix(fork, project) {
-		return "" // the fork only added to the log it was given
-	}
-	shared := 0
-	for shared < len(project) && shared < len(fork) && project[shared] == fork[shared] {
-		shared++
-	}
-	shared = bytes.LastIndexByte(project[:shared], '\n') + 1 // back to the start of a line
+// projectOnlyLogNotes returns the notes Coop wrote into project, the project's log.md, that fork,
+// the fork's copy, lacks, each as appending it writes it (taskLogNote). Only Coop's own one-line
+// notes, by their known openings (coopLogNote): nothing records which side changed a line, so any
+// other line the fork lacks may be one its agent reworded or removed, and an agent rewrites its
+// earlier entries on most passes. A hand edit to the project's log of a task a fork holds is
+// replaced with the fork's copy, like the task's other files. A note the fork's copy holds
+// somewhere, such as the unblock note the host writes into both, is not repeated.
+func projectOnlyLogNotes(project, fork []byte) string {
 	inFork := make(map[string]bool)
 	for _, line := range strings.Split(string(fork), "\n") {
 		inFork[line] = true
 	}
-	var kept []string
-	for _, line := range strings.Split(string(project[shared:]), "\n") {
-		switch {
-		case strings.TrimSpace(line) == "":
-			if len(kept) > 0 && kept[len(kept)-1] != "" {
-				kept = append(kept, "")
-			}
-		case !inFork[line]:
-			kept = append(kept, line)
+	var kept strings.Builder
+	for _, line := range strings.Split(string(project), "\n") {
+		if note, ok := strings.CutPrefix(line, "- "); ok && coopLogNote(note) && !inFork[line] {
+			kept.WriteString(taskLogNote(note))
 		}
 	}
-	return strings.TrimRight(strings.Join(kept, "\n"), "\n")
+	return kept.String()
 }
 
 // withAnswerOf writes the person's answer from project, the project's decision.md, into body, the
