@@ -13,6 +13,10 @@
   them under `pending_reviews`, with `loop_running` on those a running loop will review itself.
 - `coop loop --review-only` finishes a final review an earlier run left pending and stops without
   starting other tasks. `coop tasks done` names it when a pending review holds back a close.
+- `coop tasks unblock` moves on a task a final review reopened when a later task the review saw
+  gained another commit with its `Coop-Task` trailer. It refused before, and so did
+  `coop tasks done`, so only rewriting Git history freed the task. The task's rework is still a
+  re-close without a commit or one repair on top.
 - `coop tasks done` no longer refuses a task with several commits carrying its `Coop-Task` trailer
   because a final review waits on an earlier task. It closes the task, names the earlier one and
   says where its review stands, and a box's `tasks_complete` says the same. A loop no longer lists

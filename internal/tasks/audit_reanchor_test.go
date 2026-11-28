@@ -231,31 +231,33 @@ func TestUnblockPastBoundCommitsOnlyIsNoRepair(t *testing.T) {
 	}
 }
 
+// A commit after the review that binds the reopened task, in either reading, leaves the task's
+// review resting on two commits, so the unblock refuses it. A commit binding a task the review
+// recorded after this one is not refused: the unblock then sets it aside
+// (TestUnblockSetsAsideALaterTaskBoundAgain), and still refuses when the task itself is named too.
 func TestUnblockRefusesACommitThatNamesTheReopenedTask(t *testing.T) {
 	for _, tc := range []struct {
 		name, message string
 		withHistory   bool
+		laterAgain    bool // a commit binding the task the review recorded after this one lands first
 		want          string
 	}{
 		{name: "a second binding", message: "Bound again\n\nCoop-Task: reopened-task",
 			want: ", made after the review, also carries Coop-Task: reopened-task"},
 		{name: "one of two trailers", message: "Two tasks\n\nCoop-Task: other-task\nCoop-Task: reopened-task",
 			want: ", made after the review, also carries Coop-Task: reopened-task"},
-		{name: "a task the review recorded after it", message: "Again\n\nCoop-Task: " + reanchorReviewedLater, withHistory: true,
-			want: "also carries Coop-Task: " + reanchorReviewedLater + ", a task the review recorded after this one"},
 		{name: "a binding only Git reads", message: "Folded\n\nCoop-Task:\n  reopened-task",
 			want: "the review recorded one commit for task reopened-task, but Git reads "},
-		// Git skips trailing comment lines and everything after a scissors line; the raw parse
-		// takes the message's last paragraph, which binds nothing.
-		{name: "a later task's binding before a comment line", withHistory: true,
-			message: "Again\n\nCoop-Task: " + reanchorReviewedLater + "\n\n# note",
-			want:    "the review recorded one commit for task " + reanchorReviewedLater + ", but Git reads "},
-		{name: "a later task's binding before a scissors line", withHistory: true,
-			message: "Again\n\nCoop-Task: " + reanchorReviewedLater + "\n\n# ------------------------ >8 ------------------------\nanything",
-			want:    "the review recorded one commit for task " + reanchorReviewedLater + ", but Git reads "},
+		{name: "a second binding after a later task was bound again", message: "Bound again\n\nCoop-Task: reopened-task",
+			withHistory: true, laterAgain: true, want: ", made after the review, also carries Coop-Task: reopened-task"},
+		{name: "a binding only Git reads after a later task was bound again", message: "Folded\n\nCoop-Task:\n  reopened-task",
+			withHistory: true, laterAgain: true, want: "the review recorded one commit for task reopened-task, but Git reads "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newReanchorFixture(t, tc.withHistory)
+			if tc.laterAgain {
+				f.commit(t, "b.txt", "B again\n", "B follow-up\n\nCoop-Task: "+reanchorReviewedLater)
+			}
 			named := f.commitVerbatim(t, tc.message)
 			f.commit(t, "later.txt", "later\n", "Later work\n\nCoop-Task: later-task")
 			code, err := tasksFolderUnblock(f.repo, f.root, []string{f.id, "go on"})
@@ -263,7 +265,7 @@ func TestUnblockRefusesACommitThatNamesTheReopenedTask(t *testing.T) {
 				t.Errorf("unblock code = %d, want -1", code)
 			}
 			wants := []string{"failed during audit authority validation", tc.want}
-			if strings.HasPrefix(tc.want, ", made") || strings.HasPrefix(tc.want, "also") {
+			if strings.HasPrefix(tc.want, ", made") {
 				wants = append(wants, "commit "+shortCommit(named))
 			} else {
 				wants = append(wants, named[:7])
@@ -271,6 +273,161 @@ func TestUnblockRefusesACommitThatNamesTheReopenedTask(t *testing.T) {
 			f.assertRefused(t, "go on", err, wants...)
 		})
 	}
+}
+
+// A loop's final review reopened a task while the task after it had one commit, so the record holds
+// that later task to it. Then a follow-up commit for the later task landed, which Coop allows outside
+// a loop. Until 2026-11-28 nothing but a history rewrite moved the task on: the lease parked it, the
+// unblock refused, and coop tasks done refused, --force included. The unblock now pins the task's
+// commit alone and sets every commit after it aside, as a review capturing then would, so the
+// rework is a re-close without a commit or one repair.
+func TestUnblockSetsAsideALaterTaskBoundAgain(t *testing.T) {
+	t.Run("the loop parks the task and the unblock moves it on", func(t *testing.T) {
+		repo, git := gitRepo(t)
+		t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
+		f := reanchorFixture{repo: repo, root: filepath.Join(repo, TasksRoot), id: "reopened-task", git: git}
+		git("commit", "-q", "--allow-empty", "-m", "base")
+		f.subject = f.commit(t, "a.txt", "A\n", "A implementation\n\nCoop-Task: "+f.id)
+		f.commit(t, "notes.txt", "notes\n", "docs: notes the review saw")
+		f.commit(t, "b.txt", "B\n", "B implementation\n\nCoop-Task: "+reanchorReviewedLater)
+		todo := taskForLease(t, f.root, StateTodo, f.id)
+		record, _, err := PrepareReviewReopen(repo, f.root, f.id, "the review finding")
+		if err != nil || record.ReviewedHead != "" || len(record.History) != 2 || record.History[1].TaskID != reanchorReviewedLater {
+			t.Fatalf("fixture: review record = %#v, %v; want the exact kind that lists the later task's commit", record, err)
+		}
+		authority, err := OpenLeaseAuthority(f.root, f.id, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := authority.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteAuditReopenRecord(f.root, record); err != nil {
+			t.Fatal(err)
+		}
+		f.commit(t, "b.txt", "B more\n", "B follow-up\n\nCoop-Task: "+reanchorReviewedLater)
+		head := f.head()
+
+		// The loop's lease finds the record stale, parks the task and names the unblock.
+		if err := MoveTaskDir(f.root, todo, StateInProgress); err != nil {
+			t.Fatal(err)
+		}
+		inProgress, _ := mustCurrentTask(t, f.root, f.id)
+		lease, _, err := TryTaskLease(f.root, inProgress, testLeaseOwner())
+		if err != nil || lease == nil || lease.Reopen == nil {
+			t.Fatalf("lease = %#v, %v", lease, err)
+		}
+		if err := ValidateLeasedAuditReopen(repo, head, f.id, lease.Reopen); err == nil ||
+			!strings.Contains(err.Error(), "duplicate task binding "+reanchorReviewedLater) {
+			t.Fatalf("lease start = %v, want the later task's two commits named", err)
+		}
+		if err := ParkStaleAuditReopen(QueuedTask{Root: f.root, Item: inProgress}, record.BaselineHead); err != nil {
+			t.Fatal(err)
+		}
+		if err := lease.Release(); err != nil {
+			t.Fatal(err)
+		}
+		if recovery := StaleAuditReopenRecovery(f.id, record.BaselineHead); !strings.Contains(recovery, "first run `coop tasks unblock "+f.id) {
+			t.Fatalf("park advice = %q, want the unblock first", recovery)
+		}
+		blocked, _ := mustCurrentTask(t, f.root, f.id)
+		writeTaskFile(t, filepath.Join(blocked.Dir, "task.md"), "# Task\n- [x] required checks passed\n")
+		if err := CompleteTrustedTask(repo, f.root, blocked); err == nil || !strings.Contains(err.Error(), "run `coop tasks unblock "+f.id) {
+			t.Fatalf("coop tasks done on the parked task = %v, want it to name the unblock", err)
+		}
+
+		got := f.unblock(t, "the later commit is that task's follow-up")
+		want := record
+		// Not repaired: the unbound commit is one the review saw, and the follow-up is bound.
+		want.ReviewedHead, want.BaselineHead, want.History = f.subject, head, []AuditReopenCommit{}
+		if !AuditReopenRecordsEqual(got, want) {
+			t.Fatalf("unblocked record = %#v, want the task's commit alone, moved to %s: %#v", got, head, want)
+		}
+		if note := readFile(t, filepath.Join(f.root, StateTodo, f.id, "log.md")); !strings.Contains(note,
+			"Unblock accepted the commits after "+shortCommit(f.subject)+", which leave this task alone; its rework starts at "+shortCommit(head)) {
+			t.Fatalf("log.md does not say what the unblock accepted:\n%s", note)
+		}
+
+		todo, _ = mustCurrentTask(t, f.root, f.id)
+		if err := MoveTaskDir(f.root, todo, StateInProgress); err != nil {
+			t.Fatal(err)
+		}
+		inProgress, _ = mustCurrentTask(t, f.root, f.id)
+		lease, _, err = TryTaskLease(f.root, inProgress, testLeaseOwner())
+		if err != nil || lease == nil || lease.Reopen == nil || !AuditReopenRecordsEqual(*lease.Reopen, got) {
+			t.Fatalf("lease = %#v, %v", lease, err)
+		}
+		if err := ValidateLeasedAuditReopen(repo, head, f.id, lease.Reopen); err != nil {
+			t.Fatalf("lease start refused the unblocked record: %v", err)
+		}
+		if missing, _ := CompletionUnbindableTasks(repo, head, head, []string{f.id}, lease.Reopen, nil); len(missing) != 0 {
+			t.Fatalf("a re-close without a commit was refused: %v", missing)
+		}
+		repair := f.commit(t, "a.txt", "A repaired\n", "Repair the audit finding")
+		if missing, _ := CompletionUnbindableTasks(repo, head, repair, []string{f.id}, lease.Reopen, nil); len(missing) != 0 {
+			t.Fatalf("one repair was refused: %v", missing)
+		}
+		git("reset", "--hard", "-q", f.subject+"^")
+		rewrite := f.commit(t, "a.txt", "A rewritten\n", "A implementation\n\nCoop-Task: "+f.id)
+		if missing, _ := CompletionUnbindableTasks(repo, head, rewrite, []string{f.id}, lease.Reopen, nil); !slices.Equal(missing, []string{f.id}) {
+			t.Fatalf("a rewrite of the task's commit = %v, want it refused", missing)
+		}
+		git("reset", "--hard", "-q", head)
+		named := f.commit(t, "again.txt", "again\n", "Again\n\nCoop-Task: "+f.id)
+		if err := ValidateLeasedAuditReopen(repo, named, f.id, lease.Reopen); err == nil {
+			t.Fatal("a commit naming the task after the unblock was accepted")
+		}
+		git("reset", "--hard", "-q", head)
+		if err := lease.Release(); err != nil {
+			t.Fatal(err)
+		}
+
+		writeTaskFile(t, filepath.Join(inProgress.Dir, "task.md"), "# Task\n- [x] required checks passed\n")
+		inProgress, _ = mustCurrentTask(t, f.root, f.id)
+		if err := CompleteTrustedTask(repo, f.root, inProgress); err != nil {
+			t.Fatalf("coop tasks done after the unblock: %v", err)
+		}
+		if _, ok, err := ReadAuditReopenRecord(f.root, f.id); err != nil || ok {
+			t.Fatalf("the spent generation remained: ok=%v err=%v", ok, err)
+		}
+	})
+	// The same with other work around it, and with the follow-up bound for Git alone. The docs
+	// commit after the review is unbound, so a re-close without a commit no longer counts as no work.
+	for name, message := range map[string]string{
+		"a second binding":                 "Again\n\nCoop-Task: " + reanchorReviewedLater,
+		"a binding before a comment line":  "Again\n\nCoop-Task: " + reanchorReviewedLater + "\n\n# note",
+		"a binding before a scissors line": "Again\n\nCoop-Task: " + reanchorReviewedLater + "\n\n# ------------------------ >8 ------------------------\nanything",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReanchorFixture(t, true)
+			f.commitVerbatim(t, message)
+			f.commit(t, "later.txt", "later\n", "Later work\n\nCoop-Task: later-task")
+			got := f.unblock(t, "go on")
+			want := f.record
+			want.ReviewedHead, want.BaselineHead, want.History, want.Repaired = f.subject, f.head(), []AuditReopenCommit{}, true
+			if !AuditReopenRecordsEqual(got, want) {
+				t.Fatalf("unblocked record = %#v, want %#v", got, want)
+			}
+			if err := ValidateLeasedAuditReopen(f.repo, f.head(), f.id, &got); err != nil {
+				t.Fatalf("lease start refused the unblocked record: %v", err)
+			}
+		})
+	}
+	// Only a later task bound again is set aside. A rewrite of the reviewed history still refuses.
+	t.Run("the later task's commit was rewritten", func(t *testing.T) {
+		f := newReanchorFixture(t, true)
+		f.git("reset", "--hard", "-q", f.subject)
+		f.commit(t, "b.txt", "B rewritten\n", "B implementation\n\nCoop-Task: "+reanchorReviewedLater)
+		for _, sha := range f.landed {
+			f.git("cherry-pick", sha)
+		}
+		f.commit(t, "b.txt", "B again\n", "B follow-up\n\nCoop-Task: "+reanchorReviewedLater)
+		code, err := tasksFolderUnblock(f.repo, f.root, []string{f.id, "go on"})
+		if code != -1 {
+			t.Errorf("unblock code = %d, want -1", code)
+		}
+		f.assertRefused(t, "go on", err, "HEAD no longer contains commit "+shortCommit(f.record.BaselineHead)+", where the review left task "+f.id)
+	})
 }
 
 func TestUnblockRefusesARewrittenReviewedCommit(t *testing.T) {
@@ -605,49 +762,58 @@ func TestUnblockRefusesARewriteAfterAMove(t *testing.T) {
 
 // An unblock that stopped partway leaves a pending record, in blocked before the folder move or in
 // todo after it. More work landing before the person runs unblock again must not strand it: the
-// retry moves the record past those commits too.
+// retry moves the record past those commits too, and sets aside a second commit of a task the
+// review recorded after this one.
 func TestPendingUnblockFinishesPastUnrelatedCommits(t *testing.T) {
-	for _, moved := range []bool{false, true} {
-		name := "stopped before the folder move"
-		if moved {
-			name = "stopped after the folder move"
-		}
-		t.Run(name, func(t *testing.T) {
-			f := newReanchorFixture(t, false)
-			transition, err := prepareBlockedAuditReopenUnblock(f.repo, f.root, f.task, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := transition.markPending(); err != nil {
-				_ = transition.finish(nil)
-				t.Fatal(err)
-			}
-			if err := recordResolution(filepath.Join(f.task.Dir, "decision.md"), "go on"); err != nil {
-				_ = transition.finish(nil)
-				t.Fatal(err)
-			}
+	for _, landing := range []struct {
+		name, file, message string
+		withHistory         bool
+	}{
+		{name: "unrelated commits", file: "pair2.txt", message: "Close two more\n\nCoop-Task: third-task\nCoop-Task: fourth-task"},
+		{name: "a later task bound again", file: "b.txt", message: "B follow-up\n\nCoop-Task: " + reanchorReviewedLater, withHistory: true},
+	} {
+		for _, moved := range []bool{false, true} {
+			name := landing.name + ", stopped before the folder move"
 			if moved {
-				if err := MoveTaskDir(f.root, f.task, StateTodo); err != nil {
+				name = landing.name + ", stopped after the folder move"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newReanchorFixture(t, landing.withHistory)
+				transition, err := prepareBlockedAuditReopenUnblock(f.repo, f.root, f.task, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := transition.markPending(); err != nil {
 					_ = transition.finish(nil)
 					t.Fatal(err)
 				}
-			}
-			if err := transition.finish(nil); err != nil {
-				t.Fatal(err)
-			}
-			f.commit(t, "pair2.txt", "pair\n", "Close two more\n\nCoop-Task: third-task\nCoop-Task: fourth-task")
-			if code, err := tasksFolderUnblock(f.repo, f.root, []string{f.id}); code != 0 || err != nil {
-				t.Fatalf("finish the interrupted unblock = code %d, %v", code, err)
-			}
-			got, ok, err := ReadAuditReopenRecord(f.root, f.id)
-			if err != nil || !ok || got.UnblockPending || got.Version != auditReopenVersion ||
-				got.ReviewedHead != f.subject || got.BaselineHead != f.head() || got.Generation != f.record.Generation {
-				t.Fatalf("finished record = %#v ok=%v err=%v", got, ok, err)
-			}
-			if current, ok := mustCurrentTask(t, f.root, f.id); !ok || current.State != StateTodo {
-				t.Fatalf("finished task = %#v, ok=%v", current, ok)
-			}
-		})
+				if err := recordResolution(filepath.Join(f.task.Dir, "decision.md"), "go on"); err != nil {
+					_ = transition.finish(nil)
+					t.Fatal(err)
+				}
+				if moved {
+					if err := MoveTaskDir(f.root, f.task, StateTodo); err != nil {
+						_ = transition.finish(nil)
+						t.Fatal(err)
+					}
+				}
+				if err := transition.finish(nil); err != nil {
+					t.Fatal(err)
+				}
+				f.commit(t, landing.file, landing.message, landing.message)
+				if code, err := tasksFolderUnblock(f.repo, f.root, []string{f.id}); code != 0 || err != nil {
+					t.Fatalf("finish the interrupted unblock = code %d, %v", code, err)
+				}
+				got, ok, err := ReadAuditReopenRecord(f.root, f.id)
+				if err != nil || !ok || got.UnblockPending || got.Version != auditReopenVersion || len(got.History) != 0 ||
+					got.ReviewedHead != f.subject || got.BaselineHead != f.head() || got.Generation != f.record.Generation {
+					t.Fatalf("finished record = %#v ok=%v err=%v", got, ok, err)
+				}
+				if current, ok := mustCurrentTask(t, f.root, f.id); !ok || current.State != StateTodo {
+					t.Fatalf("finished task = %#v, ok=%v", current, ok)
+				}
+			})
+		}
 	}
 }
 

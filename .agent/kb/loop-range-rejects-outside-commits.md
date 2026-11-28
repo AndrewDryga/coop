@@ -143,7 +143,10 @@ times the reopen pins the subject's commit and sets the later commits aside, and
 re-close without a commit or one unbound repair, never a rewrite
 (`TestReviewReopensATaskWhoseRecordMoved`, `TestClosingALaterTaskLeavesAnEarlierReviewAsItWas`). A
 subject reopened before those commits landed holds a record that no longer matches HEAD, closed or
-not, and a person's unblock moves it past them. The closed task is in the done folder before the
+not, and a person's unblock moves it past them. That includes a record that lists the later task's
+first commit: the unblock then pins the subject's commit alone and sets every later commit aside
+(`subjectAloneAuditReopen`, `TestUnblockSetsAsideALaterTaskBoundAgain`); until 2026-11-28 it
+refused, and no command but a history rewrite moved the subject on. The closed task is in the done folder before the
 next loop starts, so that loop's review never takes it. What the refusal cost: in emisar a finished,
 released task sat in progress for 18 days, because the earlier task was parked at the review round
 cap and a loop leaves a parked subject parked, so the refusal never cleared. The close now names
@@ -277,6 +280,9 @@ loop holds its iteration lease before entering the short ref window; host comple
 authority before attempting task-completion authority.
 
 ## Changelog
+- 2026-11-28 — corrected "a person's unblock moves it past them": for a subject whose record lists
+  the later task's one commit it refused, and the subject was stranded. The unblock now sets the
+  later commits aside (task 2026-11-28-check-whether-a-reopened-task-can-be-stranded-by).
 - 2026-11-28 — review fixes for the change below: the close notes count as Coop's own in log.md,
   a box's `tasks_complete` answer carries the earlier-review sentences, a forced close of a pending
   subject names the earlier tasks too, the sentences say whether the earlier task waits, was sent

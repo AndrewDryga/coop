@@ -3,7 +3,7 @@ name: review-host-owned-verdicts
 description: reviews report bounded evidence; Coop alone applies validated task lifecycle changes
 subsystem: box
 sources: [internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
-updated: 2026-11-06
+updated: 2026-11-28
 ---
 
 `between`, `signoff`, and `verify` default to `writes: tasks`. The name is retained for
@@ -136,8 +136,16 @@ kept every accepted commit's change, author and message, and moves the baseline 
 rewritten copy, never further. Commits after the baseline get the strict check as before, in a
 straight line, so a merge landing after the baseline parks the task until the next unblock moves
 past it. A lease never moves a record by itself; a stale lease parks the task with advice to try
-the unblock first. Every audit-rework attempt also gets the attempt binding scan
-(`AttemptBindingsRefused`), which names a forged binding at once; only a rewrite of the task's
+the unblock first. When a task of the History is bound again after the review (a follow-up commit
+for a later task, which Coop allows outside a loop), the record cannot move and could never hold
+again: before 2026-11-28 the unblock refused, `coop tasks done` refused even with `--force`, and
+only a history rewrite moved the task on. The unblock now pins the task's commit alone and sets
+every commit after it aside (`subjectAloneAuditReopen`), the record a review capturing then would
+make. Every check of the task itself stays, and a commit after the review that names the task, in
+either reading, still refuses (`TestUnblockSetsAsideALaterTaskBoundAgain`,
+`TestUnblockRefusesACommitThatNamesTheReopenedTask`). A rewrite of the reviewed history still
+takes the rewrite path above, not this one. Every audit-rework attempt also gets the attempt
+binding scan (`AttemptBindingsRefused`), which names a forged binding at once; only a rewrite of the task's
 commit that its record accepts (`auditReopenCompletionValid`; only an ordinary record allows one)
 may replace the bindings of the commits it replays exactly. The unblock saves the person's answer before any check,
 so a refusal never loses it, and the refusal names what changed.
@@ -175,6 +183,9 @@ back to signoff. They never derive authority by scanning historical archives.
 
 ## Changelog
 
+- 2026-11-28 — an unblock sets aside a later task the review recorded when it was bound again after
+  the review, instead of refusing for good (task
+  2026-11-28-check-whether-a-reopened-task-can-be-stranded-by).
 - 2026-11-06 — a refused Codex reply quotes the reviewer's own last line, never the adapter's
   rejection mark, and the mark is gone from the correction request too (task
   2026-11-06-quote-a-codex-reviewer-s-real-last-line-when-its).

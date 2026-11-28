@@ -3139,8 +3139,9 @@ func (*auditCompletionStateError) auditCompletionRecovery() {}
 // rebaseBlockedAuditReopen recovers accepted rework from the exact baseline recorded by the host,
 // for a person's explicit unblock only. A single appended repair is preferred. When HEAD's history
 // still holds the end of the reviewed history, merges after it included, that history is unchanged
-// and the commits after it decide alone (movedAuditReopen). The complete-rewrite path remains for
-// older attempts, never for a moved record.
+// and the commits after it decide alone (movedAuditReopen), or after the task's commit alone when a
+// later task the review recorded was bound again (subjectAloneAuditReopen). The complete-rewrite
+// path remains for older attempts, never for a moved record.
 func rebaseBlockedAuditReopen(repo, head, id string, record AuditReopenRecord) (AuditReopenRecord, error) {
 	if validateAuditReopenRecord(record, id) != nil || !auditReopenRecordActive(record) {
 		return AuditReopenRecord{}, fmt.Errorf("invalid audit reopen authority for task %s", id)
@@ -3162,6 +3163,11 @@ func rebaseBlockedAuditReopen(repo, head, id string, record AuditReopenRecord) (
 	}
 	where := fmt.Sprintf("commit %s, where the review left task %s", shortCommit(reviewed.BaselineHead), id)
 	moved, err := movedAuditReopen(repo, id, reviewed, head)
+	if err != nil && !errors.Is(err, errAuditBoundaryMissing) && len(reviewed.History) > 0 {
+		// What still refuses once the later commits are set aside concerns this task itself, so
+		// that is the refusal to name.
+		moved, err = subjectAloneAuditReopen(repo, id, reviewed, head)
+	}
 	switch {
 	case !errors.Is(err, errAuditBoundaryMissing):
 		return moved, err
@@ -3219,6 +3225,38 @@ func movedAuditReopen(repo, id string, reviewed AuditReopenRecord, head string) 
 	if _, err := auditReopenCurrentHistory(repo, moved.BaselineHead, id, moved); err != nil {
 		return AuditReopenRecord{}, err
 	}
+	return moved, nil
+}
+
+// subjectAloneAuditReopen is the unblock's way on for a record whose History names later tasks,
+// once movedAuditReopen refused it although HEAD still holds the reviewed history. Beyond this
+// task's own checks, that record holds each of those tasks to its one recorded commit, so once one
+// of them is bound again after the review, by a follow-up commit for it, say (2026-11-28), the
+// record could never hold again without a history rewrite. The record then pins this task's commit
+// alone and sets every commit after it aside as other work, as a review capturing at head does
+// (captureReviewReopen). Every check of this task stays: its commit as reviewed, no commit after it
+// naming the task, Git binding it to that commit alone, and rework that is a re-close without a
+// commit or one repair, never a rewrite; what still refuses is returned. A commit that landed after
+// the review still counts as a possible repair, as movedAuditReopen counts it; the ones the review
+// recorded do not.
+func subjectAloneAuditReopen(repo, id string, reviewed AuditReopenRecord, head string) (AuditReopenRecord, error) {
+	subject, err := auditReviewedSubject(repo, reviewed)
+	if err != nil {
+		return AuditReopenRecord{}, fmt.Errorf("locate the commit the review recorded for task %s: %w", id, err)
+	}
+	alone := reviewed
+	alone.BaselineHead, alone.History = subject.sha, []AuditReopenCommit{}
+	moved, err := movedAuditReopen(repo, id, alone, head)
+	if err != nil {
+		return AuditReopenRecord{}, err
+	}
+	landed, err := rawAuditCommitsBetween(repo, reviewed.BaselineHead, head)
+	if err != nil {
+		return AuditReopenRecord{}, fmt.Errorf("read the commits made after the review of task %s: %w", id, err)
+	}
+	moved.Repaired = reviewed.Repaired || slices.ContainsFunc(landed, func(commit rawReachableAuditCommit) bool {
+		return len(commit.taskValues) == 0
+	})
 	return moved, nil
 }
 
