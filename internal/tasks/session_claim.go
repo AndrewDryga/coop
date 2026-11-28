@@ -237,12 +237,14 @@ func ReleaseSessionTask(root string, t Item, actor ClaimActor) error {
 // while the completion holds the lease authority, the lock a box session needs to claim, so a
 // claim that lands after the tool's first check still wins. actor is the box session's, or the
 // zero actor for a loop box, which owns no claim. A task several commits carry the trailer of
-// closes only for the session that claimed it.
-func CompleteBoxTask(project, root string, task Item, actor ClaimActor) error {
-	_, err := completeTrustedTask(project, root, task, completionOptions{actor: actor, claimed: true, refuse: func(record TaskOwnerRecord) error {
+// closes only for the session that claimed it. earlier is what the close told the task's log about
+// a final review still waiting on an earlier task, the sentences `coop tasks done` prints, so the
+// box's agent can pass them on; empty when there is nothing to say.
+func CompleteBoxTask(project, root string, task Item, actor ClaimActor) (earlier string, err error) {
+	closed, err := completeTrustedTask(project, root, task, completionOptions{actor: actor, claimed: true, refuse: func(record TaskOwnerRecord) error {
 		return boxClaimRefusal(task.ID, record, actor)
 	}})
-	return err
+	return closed.earlierReviews(), err
 }
 
 // BlockBoxTask is BlockTrustedTask for a box's task tools, refused like CompleteBoxTask under the

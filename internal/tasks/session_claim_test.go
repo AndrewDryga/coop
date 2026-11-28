@@ -304,7 +304,7 @@ func TestBoxCompleteAndBlockRefuseATaskSomeoneElseHolds(t *testing.T) {
 	if _, err := ClaimSessionTask(root, mustTask(t, root, "mine"), me); err != nil {
 		t.Fatal(err)
 	}
-	if err := CompleteBoxTask("", root, mustTask(t, root, "theirs"), me); !errors.Is(err, errTaskClaimedByOther) {
+	if _, err := CompleteBoxTask("", root, mustTask(t, root, "theirs"), me); !errors.Is(err, errTaskClaimedByOther) {
 		t.Fatalf("completing another session's task = %v, want a refusal", err)
 	}
 	if err := BlockBoxTask(root, mustTask(t, root, "theirs"), me); !errors.Is(err, errTaskClaimedByOther) {
@@ -316,7 +316,7 @@ func TestBoxCompleteAndBlockRefuseATaskSomeoneElseHolds(t *testing.T) {
 	if rec, owned := taskOwned(t, root, "theirs"); !owned || rec.ActorPID != other.PID {
 		t.Fatalf("a refused complete or block dropped the claim: %+v, %t", rec, owned)
 	}
-	if err := CompleteBoxTask("", root, mustTask(t, root, "mine"), me); err != nil {
+	if _, err := CompleteBoxTask("", root, mustTask(t, root, "mine"), me); err != nil {
 		t.Fatalf("completing the session's own task: %v", err)
 	}
 	if current := mustTask(t, root, "mine"); current.State != StateDone {

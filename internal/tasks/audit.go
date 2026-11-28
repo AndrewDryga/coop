@@ -614,14 +614,36 @@ type ExtraBindingsError struct {
 	Why     string   // what a review could lose by the close, as a clause
 	Running bool     // a loop is running: the close goes through once it ends
 	// Earlier names the tasks a final review still waits on that were committed before some of these
-	// commits. The close goes through and says so (earlierReviews).
-	Earlier []string
+	// commits, and where each review stands. The close goes through and says so (earlierReviews).
+	Earlier []EarlierReview
 	// Uncounted is why a host close could not count the commits at all; it goes through, noted.
 	Uncounted string
 	// Transient is another close finishing: running the same command again goes through.
 	Transient bool
 	// After is the remedy for a Why that waiting on a loop does not fix.
 	After string
+}
+
+// EarlierReview is a task a final review still waits on that was committed before a close's
+// commits. Reopened says that review already sent it back for more work, and Parked that it sits in
+// 50_blocked/ for a person's decision, where no review runs until they answer.
+type EarlierReview struct {
+	ID               string
+	Reopened, Parked bool
+}
+
+// earlierReviewOf is where the final review in record stands: reopened by its phase, parked while
+// its task sits in 50_blocked/. This only picks a note's words, so a task Coop cannot find in its
+// queue reads as not parked.
+func earlierReviewOf(record PendingReviewRecord) EarlierReview {
+	review := EarlierReview{ID: record.Task.Ref.ID, Reopened: record.Phase == PendingReviewReopened}
+	for _, queue := range record.Plan.Queues {
+		if queue.ID == record.Task.Ref.QueueID {
+			current, ok, err := CurrentTask(queue.Root, review.ID)
+			review.Parked = err == nil && ok && current.State == StateBlocked
+		}
+	}
+	return review
 }
 
 func (e *ExtraBindingsError) facts(task string) string {
@@ -823,8 +845,12 @@ func extraBindingsRisk(project, root, id string, own *CompletionWindowSet, opts 
 			case live:
 				busy = true
 			case window.ReviewWindow:
+				var plan PendingReviewPlan // a window without one names the plain command
+				if window.PendingReview != nil {
+					plan = *window.PendingReview
+				}
 				return refuse("a loop stopped during its final review, and the next loop would take this close into that review, which cannot enroll a task that several commits are bound to",
-					"Run coop loop --review-only to finish that review")
+					"Run "+plan.ReviewOnlyCommand()+" to finish that review")
 			}
 		}
 		if !busy {
@@ -846,33 +872,42 @@ func extraBindingsRisk(project, root, id string, own *CompletionWindowSet, opts 
 				"Claim it with tasks_claim first, or leave it to its owner")
 		}
 	}
-	subjects, err := pendingReviewSubjectIDs(repo, root)
+	subjects, err := pendingReviewSubjects(repo, root)
+	var review PendingReviewRecord // the task's own
+	var pending bool
 	if err == nil {
 		// The task's own record is keyed by its queue, which a workspace scan could miss.
-		var pending bool
-		if _, pending, err = readPendingReviewRecord(root, id); pending {
-			subjects = append(subjects, id)
-		}
+		review, pending, err = readPendingReviewRecord(root, id)
 	}
 	if err != nil {
 		return unreadable("the pending final reviews", err)
 	}
-	// Only a loop settles a pending review. It does so before any other work, and with --review-only
-	// it then stops: it runs the review, or hands its tasks to a person when the review cannot run
-	// (HandOverUnreadableReviews).
-	const runLoop = "Run coop loop --review-only to settle that review"
-	var earlier []string
-	for _, subject := range slices.Compact(slices.Sorted(slices.Values(subjects))) {
+	var earlier []EarlierReview
+	for _, subject := range subjects {
+		subjectID := subject.Task.Ref.ID
 		switch {
-		case subject == id:
-			return refuse("a loop's final review is still waiting on it, and that review can reopen it only while one commit carries its trailer",
-				runLoop)
-		// Not a refusal: that review's reopen sets these commits aside, so the close only names it.
-		case history.descendsFromAny(shas, history.bindings[subject]):
-			earlier = append(earlier, subject)
+		case subjectID == id:
+			if !pending {
+				review, pending = subject, true // a same-id task in another queue counts as this one
+			}
+		// Not a refusal: that review's reopen sets these commits aside, so the close only names it,
+		// once even when same-id tasks in two queues each have a record.
+		case history.descendsFromAny(shas, history.bindings[subjectID]) &&
+			!slices.ContainsFunc(earlier, func(e EarlierReview) bool { return e.ID == subjectID }):
+			earlier = append(earlier, earlierReviewOf(subject))
 		}
 	}
+	slices.SortFunc(earlier, func(a, b EarlierReview) int { return strings.Compare(a.ID, b.ID) })
+	// Set before the refusal too, so a person's --force names them as a close without one does.
 	extra.Earlier = earlier
+	if pending {
+		// Only a loop settles a pending review. It does so before any other work, and with
+		// --review-only it then stops: it runs the review, or hands its tasks to a person when the
+		// review cannot run (HandOverUnreadableReviews). The command is the one the review's own loop
+		// recorded, so it names that loop's target and queues.
+		return refuse("a loop's final review is still waiting on it, and that review can reopen it only while one commit carries its trailer",
+			"Run "+review.Plan.ReviewOnlyCommand()+" to settle that review")
+	}
 	return extra, release, nil
 }
 
@@ -909,27 +944,69 @@ func boundCloseNote(e *ExtraBindingsError) string {
 }
 
 // earlierReviews says which tasks a final review still waits on were committed before the commits a
-// close accepted, and what that review can still do, for the task's log and the terminal alike. Such
-// a review reopens its task with those commits set aside (captureReviewReopen), so the rework is one
-// repair on top or a re-close without a commit, never a rewrite. Empty when no such review waits.
+// close accepted, where each review stands, and what it can still ask for, for the task's log, the
+// terminal and a box's answer alike. Such a review reopens its task with those commits set aside
+// (captureReviewReopen), and a person's unblock moves a parked task past them, so the rework is one
+// repair on top or a close without a commit, never a rewrite. Empty when no such review waits.
 func (e *ExtraBindingsError) earlierReviews() string {
 	if len(e.Earlier) == 0 {
 		return ""
 	}
-	waiting, reopened := "task "+bindingLabel(e.Earlier[0])+", which was", bindingLabel(e.Earlier[0])
-	if len(e.Earlier) > 1 {
-		names := make([]string, 0, bindingProblemsShown+1)
-		for i, id := range e.Earlier {
-			if i == bindingProblemsShown {
-				names = append(names, fmt.Sprintf("%d more", len(e.Earlier)-i))
-				break
-			}
-			names = append(names, bindingLabel(id))
+	var waiting, reopened, parked []string
+	for _, review := range e.Earlier {
+		switch {
+		case review.Parked:
+			parked = append(parked, review.ID)
+		case review.Reopened:
+			reopened = append(reopened, review.ID)
+		default:
+			waiting = append(waiting, review.ID)
 		}
-		waiting, reopened = "tasks "+ui.List(names, "and")+", which were", "one of them"
 	}
-	return fmt.Sprintf("A final review is still waiting on %s committed earlier. If that review reopens %s, the fix is a new commit on top or a re-close without one, never a rewrite of history.",
-		waiting, reopened)
+	var said []string
+	if len(waiting) > 0 {
+		said = append(said, "A final review is still waiting on "+earlierTasks(waiting, "task")+" committed earlier.")
+	}
+	if len(reopened) > 0 {
+		said = append(said, "A final review sent "+earlierTasks(reopened, "task")+" committed earlier, back for more work.")
+	}
+	if len(parked) > 0 {
+		are, it, its := "is", "it", "its"
+		if len(parked) > 1 {
+			are, it, its = "are", "them", "their"
+		}
+		said = append(said, fmt.Sprintf("%s committed earlier, %s blocked until a person decides on %s, and %s final review waits until then.",
+			earlierTasks(parked, "Task"), are, it, its))
+	}
+	const fix = "the fix is a new commit on top or closing it again without a new commit, never a rewrite of history."
+	switch {
+	case len(e.Earlier) > 1:
+		said = append(said, "If one of them needs more work, "+fix)
+	case len(waiting) == 1:
+		said = append(said, "If that review reopens "+bindingLabel(waiting[0])+", "+fix)
+	case len(reopened) == 1:
+		said = append(said, "For "+bindingLabel(reopened[0])+", "+fix)
+	default:
+		said = append(said, "Once "+bindingLabel(parked[0])+" is unblocked, "+fix)
+	}
+	return strings.Join(said, " ")
+}
+
+// earlierTasks names ids for earlierReviews, a long list cut with a count: "task x, which was" or
+// "tasks x and y, which were", led by noun.
+func earlierTasks(ids []string, noun string) string {
+	if len(ids) == 1 {
+		return noun + " " + bindingLabel(ids[0]) + ", which was"
+	}
+	names := make([]string, 0, bindingProblemsShown+1)
+	for i, id := range ids {
+		if i == bindingProblemsShown {
+			names = append(names, fmt.Sprintf("%d more", len(ids)-i))
+			break
+		}
+		names = append(names, bindingLabel(id))
+	}
+	return noun + "s " + ui.List(names, "and") + ", which were"
 }
 
 // boundTaskNote is what a person taking a task up again must know when history already binds it:

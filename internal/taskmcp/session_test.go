@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
@@ -152,6 +153,48 @@ func TestSessionClaimsWorksAndCompletesATask(t *testing.T) {
 	}
 	if _, owned, _ := tasks.ReadTaskOwnerRecord(root, "work"); owned {
 		t.Fatal("completion must clear the session's claim")
+	}
+}
+
+// A session that closes its task, with several commits carrying the trailer, while a final review
+// waits on a task committed before them, hears what `coop tasks done` prints, so the agent can tell
+// its user. The answer is the plain one otherwise.
+func TestSessionCloseNamesAReviewWaitingOnAnEarlierTask(t *testing.T) {
+	// The close runs git itself, so the process environment keeps the host's config out.
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+	root, git := committedQueue(t, map[string]string{"review-me": tasks.StateInProgress, "follow-up": tasks.StateTodo})
+	repo := filepath.Dir(filepath.Dir(root))
+	base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git("commit", "--allow-empty", "-qm", "Implement it\n\nCoop-Task: review-me")
+	finishChecklist(t, root, "review-me")
+	earlier, _, err := tasks.CurrentTask(root, "review-me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.CompleteTrustedTask("", root, earlier); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := tasks.NewPendingReviewPlan(repo, []string{root}, base, "abc123", "coop loop",
+		tasks.PendingReviewStage{Targets: []string{"codex:test@personal"}, Prompt: "review", Writes: "tasks"}, 5, false, tasks.PendingReviewStage{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.EnrollExistingPendingReviews(repo, []string{root}, []string{"review-me"}, plan); err != nil {
+		t.Fatal(err)
+	}
+
+	sess := newSession(t, newSessionServer(t, root, sessionActor(t, "claude", os.Getpid())))
+	sess.mustCall("tasks_claim", map[string]any{"id": "follow-up"})
+	finishChecklist(t, root, "follow-up")
+	git("commit", "--allow-empty", "-qm", "Fix it\n\nCoop-Task: follow-up")
+	git("commit", "--allow-empty", "-qm", "Cover it\n\nCoop-Task: follow-up")
+	got := sess.mustCall("tasks_complete", map[string]any{"id": "follow-up", "unrun_checks": []string{}})
+	want := "follow-up moved to 99_done/" + completionEvidenceHandoff + "\n\n" +
+		"A final review is still waiting on task review-me, which was committed earlier. If that review reopens review-me, " +
+		"the fix is a new commit on top or closing it again without a new commit, never a rewrite of history."
+	if got != want {
+		t.Fatalf("tasks_complete answered\n%q\nwant\n%q", got, want)
 	}
 }
 

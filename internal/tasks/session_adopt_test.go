@@ -238,13 +238,13 @@ func TestAnAdoptedClaimClosesItsTaskWithNoNewClaim(t *testing.T) {
 	sessionClaims(t, root, old, "work")
 	threeBoundCommits(t, repo, "work")
 	stop()
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "work"), me); !strings.Contains(fmt.Sprint(err), "this session has not claimed it") {
+	if _, err := CompleteBoxTask(repo, root, mustTask(t, root, "work"), me); !strings.Contains(fmt.Sprint(err), "this session has not claimed it") {
 		t.Fatalf("close under the stopped supervisor's claim = %v; want it refused until the claim is the session's", err)
 	}
 	if adopted, err := AdoptSessionClaims(root, []string{root}, old, me); err != nil || !slices.Equal(adopted, []string{"work"}) {
 		t.Fatalf("AdoptSessionClaims = %v, %v; want [work]", adopted, err)
 	}
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "work"), me); err != nil {
+	if _, err := CompleteBoxTask(repo, root, mustTask(t, root, "work"), me); err != nil {
 		t.Fatalf("close after the adoption = %v; want it with no new claim", err)
 	}
 	if done := mustTask(t, root, "work"); done.State != StateDone {

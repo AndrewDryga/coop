@@ -864,14 +864,20 @@ func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {
 		// Another task: the host's own trusted completion — its lease, receipt, and normalization —
 		// so the loop's completion audit sees a controller-owned move, not an unowned one. It judges
 		// the claim again under that lease, where no new claim can land.
-		if err := tasks.CompleteBoxTask(s.authority.Workspace, loc.root, loc.item, s.boxActor()); err != nil {
+		earlier, err := tasks.CompleteBoxTask(s.authority.Workspace, loc.root, loc.item, s.boxActor())
+		if err != nil {
 			if errors.Is(err, tasks.ErrTaskLeased) {
 				return heldRefusal(loc.item.ID, "complete", "leased")
 			}
 			return refusal(fmt.Sprintf("complete %s: %v", loc.item.ID, err))
 		}
+		// A final review still waiting on an earlier task is what `coop tasks done` tells a person
+		// too, so the agent can tell its user.
+		if earlier != "" {
+			earlier = "\n\n" + earlier
+		}
 		dir := filepath.Join(loc.root, tasks.StateDone, loc.item.ID)
-		return textResult(fmt.Sprintf("%s moved to %s/", loc.item.ID, tasks.StateDone) + completionEvidenceHandoff + s.bulkNote(dir))
+		return textResult(fmt.Sprintf("%s moved to %s/", loc.item.ID, tasks.StateDone) + completionEvidenceHandoff + earlier + s.bulkNote(dir))
 	}
 	// The assigned task moves under the launching iteration's lease; the host finalizes it after
 	// the box exits (commit binding, receipt, tmp/ removal). Normalizing here keeps state.md's

@@ -2,7 +2,7 @@
 name: loop-range-rejects-outside-commits
 description: any commit landing while an iteration runs joins its range; it only rejects that iteration's completion when its Coop-Task trailer names a task this iteration's authority could touch — an untouched one is tolerated and journaled instead. The per-worktree ref-authority lock closes the narrower race where HEAD moves between a validated headAfter and much-later authority consumption
 subsystem: loop
-sources: [internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/refauthority.go, internal/tasks/queue.go, internal/tasks/pending_review.go, internal/tasks/session_claim.go, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/completion.go, internal/loop/lock.go, internal/cli/sign.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/tasks/lease.go, internal/tasks/completion.go, internal/config/private.go]
+sources: [internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/refauthority.go, internal/tasks/queue.go, internal/tasks/pending_review.go, internal/tasks/completion_record.go, internal/tasks/session_claim.go, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/completion.go, internal/loop/lock.go, internal/cli/sign.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/tasks/lease.go, internal/tasks/completion.go, internal/config/private.go]
 updated: 2026-11-28
 ---
 `coop loop` validates a completion over the commits between the iteration's starting HEAD and the
@@ -147,11 +147,20 @@ not, and a person's unblock moves it past them. The closed task is in the done f
 next loop starts, so that loop's review never takes it. What the refusal cost: in emisar a finished,
 released task sat in progress for 18 days, because the earlier task was parked at the review round
 cap and a loop leaves a parked subject parked, so the refusal never cleared. The close now names
-each such earlier task in log.md and at the terminal (`ExtraBindingsError.Earlier`,
-`earlierReviews`): if its review reopens it, the fix is a new commit on top or a re-close, never a
-rewrite. A box's close takes the same rule. `tasks.ExtraBindings`, the loop's startup report, names
+each such earlier task in log.md, at the terminal and in a box's `tasks_complete` answer
+(`ExtraBindingsError.Earlier`, `earlierReviews`, the first result of `CompleteBoxTask`), worded for
+where its review stands: still waiting, sent back for more work (the record's phase), or blocked for
+a person (its folder in 50_blocked/). Any fix is a new commit on top or closing it again without a
+new commit, never a rewrite. A forced close of a task that counts as a pending subject itself names
+them too. Those close notes (`boundCloseNote`, `uncountedCloseNote`) are among Coop's own
+(`coopLogNotes`), so a task reopened after one still needs its worker's entry before it closes
+again. A box's close takes the same rule. `tasks.ExtraBindings`, the loop's startup report, names
 a task that is not done yet and a done task a review names, and no longer a closed task whose
-commits follow a subject's, which it would have named at every start.
+commits follow a subject's, which it would have named at every start. A refusal that sends a person
+to settle a review names the command the review's own loop recorded
+(`PendingReviewPlan.ReviewOnlyCommand`: its `Continue` plus `--review-only`, falling back to
+`coop loop --review-only` only for a plan without one), since a bare `coop loop` needs a default
+agent and reads only the default queues.
 
 The run lock is keyed on a folder's device and inode, so a symlink or a
 letter-case spelling on a case-insensitive volume meets the same lock. The close takes it shared
@@ -268,6 +277,11 @@ loop holds its iteration lease before entering the short ref window; host comple
 authority before attempting task-completion authority.
 
 ## Changelog
+- 2026-11-28 — review fixes for the change below: the close notes count as Coop's own in log.md,
+  a box's `tasks_complete` answer carries the earlier-review sentences, a forced close of a pending
+  subject names the earlier tasks too, the sentences say whether the earlier task waits, was sent
+  back or is blocked, and the review refusals name the stopped loop's own command (task
+  2026-11-28-close-a-task-with-several-commits-while-a-final).
 - 2026-11-28 — a close no longer refuses because a final review waits on an earlier task. The rule
   went because it protected nothing since 2026-11-06: that review's reopen reads Git alone and sets
   a later task's several commits aside, so only the commits matter, and the refusal kept a finished

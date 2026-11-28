@@ -1835,7 +1835,7 @@ reviewAgain:
 			if len(handed) > 0 {
 				// Blocked, but a record may be left: the next start retires it, and a close before
 				// that would find the review still recorded.
-				err = fmt.Errorf("%w; run coop loop --review-only to retire their reviews before you close them", err)
+				err = fmt.Errorf("%w; run %s to retire their reviews before you close them", err, reviewPlan.ReviewOnlyCommand())
 			}
 			return 1, fmt.Errorf("hand final-review round %d subjects to a person: %w", signoffRound, err)
 		}

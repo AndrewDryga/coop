@@ -105,6 +105,15 @@ type closeNotes struct {
 	bound  *ExtraBindingsError
 }
 
+// earlierReviews is what the close says about final reviews still waiting on earlier tasks, which
+// the terminal and a box's answer repeat from the log. Empty when there is nothing to say.
+func (n *closeNotes) earlierReviews() string {
+	if n == nil || n.bound == nil {
+		return ""
+	}
+	return n.bound.earlierReviews()
+}
+
 // forcedCompletionNote is the log line a person's `coop tasks done --force` leaves, so the archive
 // never reads as verified: the override and what was still open. Only a person at a terminal can
 // force a close, and such a claim carries no process. The checklist itself stays as the person

@@ -72,6 +72,19 @@ type PendingReviewPlan struct {
 	CreatedAt     time.Time            `json:"created_at"`
 }
 
+// ReviewOnlyCommand is the command that finishes the final review this plan's loop left: the
+// command that loop recorded for continuing itself, its target and queues included, with
+// --review-only. A bare "coop loop" needs a default agent and reads the default queues, so it stands
+// in only for a plan without one.
+func (p PendingReviewPlan) ReviewOnlyCommand() string { return reviewOnlyCommand(p.Continue) }
+
+func reviewOnlyCommand(resume string) string {
+	if strings.TrimSpace(resume) == "" {
+		resume = "coop loop"
+	}
+	return resume + " --review-only"
+}
+
 // PendingReviewRecord names its subject by queue, task id and archive generation, never by commit
 // ID: the review finds the subject's commit by its Coop-Task trailer after Plan.BaseHead, or after
 // Base for a task another session completed with a commit from before the run.
@@ -1476,12 +1489,12 @@ func workspacePendingReviews(workspace string) ([]PendingReviewRecord, error) {
 	}
 }
 
-// pendingReviewSubjectIDs names every task with final-review debt recorded for repo's workspace,
-// parked ones included. Unlike workspacePendingReviews it fails, as a loop's start does, on a record
-// that claims the workspace but does not validate, and on a record of root's queue that cannot be
-// read: a caller deciding whether a review can lose by something must then refuse. A record of
-// another queue that does not read is skipped, as a loop's start skips it.
-func pendingReviewSubjectIDs(repo, root string) ([]string, error) {
+// pendingReviewSubjects lists the record of every task with final-review debt recorded for repo's
+// workspace, parked ones included. Unlike workspacePendingReviews it fails, as a loop's start does,
+// on a record that claims the workspace but does not validate, and on a record of root's queue that
+// cannot be read: a caller deciding whether a review can lose by something must then refuse. A
+// record of another queue that does not read is skipped, as a loop's start skips it.
+func pendingReviewSubjects(repo, root string) ([]PendingReviewRecord, error) {
 	workspace, err := canonicalPendingReviewWorkspace(repo)
 	if err != nil {
 		return nil, err
@@ -1500,7 +1513,7 @@ func pendingReviewSubjectIDs(repo, root string) ([]string, error) {
 		return nil, err
 	}
 	defer directory.Close()
-	var ids []string
+	var records []PendingReviewRecord
 	for {
 		entries, readErr := directory.ReadDir(256)
 		for _, entry := range entries {
@@ -1530,10 +1543,10 @@ func pendingReviewSubjectIDs(repo, root string) ([]string, error) {
 			if err := validatePendingReviewRecord(record); err != nil {
 				return nil, fmt.Errorf("validate pending-review record %q: %w", name, err)
 			}
-			ids = append(ids, record.Task.Ref.ID)
+			records = append(records, record)
 		}
 		if errors.Is(readErr, io.EOF) {
-			return ids, nil
+			return records, nil
 		}
 		if readErr != nil {
 			return nil, readErr

@@ -854,7 +854,7 @@ func TestProviderScriptedLoopPendingReviewSettlesAfterALaterTaskClosedWithSevera
 	})
 	doneCancel()
 	waiting := "A final review is still waiting on task " + earlierID + ", which was committed earlier. " +
-		"If that review reopens " + earlierID + ", the fix is a new commit on top or a re-close without one, never a rewrite of history."
+		"If that review reopens " + earlierID + ", the fix is a new commit on top or closing it again without a new commit, never a rewrite of history."
 	said := strings.Join(strings.Fields(visibleProcessText(done.Stdout+done.Stderr)), " ")
 	if done.Err != nil || done.ExitCode != 0 || !strings.Contains(said, "Completed task:") || !strings.Contains(said, waiting) {
 		t.Fatalf("close while a review waits on an earlier task = exit %d err %v\nstdout:\n%s\nstderr:\n%s", done.ExitCode, done.Err, done.Stdout, done.Stderr)

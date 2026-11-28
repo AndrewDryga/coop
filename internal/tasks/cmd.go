@@ -1438,8 +1438,8 @@ func noteClose(notes *closeNotes) {
 		return
 	}
 	noteForcedClose(notes.forced)
-	if notes.bound != nil && notes.bound.earlierReviews() != "" {
-		ui.Note("  %s", notes.bound.earlierReviews())
+	if earlier := notes.earlierReviews(); earlier != "" {
+		ui.Note("  %s", earlier)
 	}
 }
 

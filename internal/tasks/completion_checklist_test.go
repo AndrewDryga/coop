@@ -259,6 +259,26 @@ func TestDoneRefusesSeveralBindingsWhileALoopCanTakeTheClose(t *testing.T) {
 			fix:   "Run coop loop --review-only to finish that review, then retry: coop tasks done ",
 			force: true,
 		},
+		// The window holds the review's plan, so the refusal names the command that loop recorded:
+		// a bare coop loop would need a default agent and read the default queues.
+		"review a stopped loop left, with its command": {
+			start: func(t *testing.T, repo, root string) func() {
+				plan := pendingReviewTestPlan(t, repo, root, forkspace.GitOut(repo, "rev-parse", "HEAD"))
+				plan.Continue = "coop loop claude --tasks .agent/tasks"
+				windows, err := BeginReviewCompletionWindowsWithPending([]string{root}, nil, plan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := unlockLeaseFile(windows.windows[0].live); err != nil {
+					t.Fatal(err)
+				}
+				windows.windows[0].live = nil
+				return func() {}
+			},
+			cause: "A loop stopped during its final review, and the next loop would take this close into that review",
+			fix:   "Run coop loop claude --tasks .agent/tasks --review-only to finish that review, then retry: coop tasks done ",
+			force: true,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
@@ -337,10 +357,11 @@ func TestDoneWaitsOutAnotherCloseInsteadOfNamingALoop(t *testing.T) {
 
 // A final review waiting on a task committed before the follow-ups loses nothing by the close: its
 // reopen pins that task's commit and sets the follow-ups aside. So the close goes through, for a
-// person and for the session that claimed the task, and hides nothing: the terminal and log.md name
-// the earlier task and what its review can still do, and a shallow file a box plants to cut that
-// ancestry does not hide it. A loop that starts afterwards does not list the closed tasks. While a
-// loop runs the close still waits, even with --force, and a session still needs its claim.
+// person and for the session that claimed the task, and hides nothing: the terminal, the session's
+// answer and log.md name the earlier task and what its review can still do, and a shallow file a
+// box plants to cut that ancestry hides it from neither close. The earlier task's record stays as it
+// was. A loop that starts afterwards does not list the closed tasks. While a loop runs the close
+// still waits, even with --force, and a session still needs its claim.
 func TestDoneClosesSeveralBindingsWhileAReviewWaitsOnAnEarlierTask(t *testing.T) {
 	repo, root, _, assignment, subject, plan := pendingReviewTestCompletion(t)
 	if err := assignment.Lease.MarkCompletedForReview(repo, subject, plan, false); err != nil {
@@ -359,7 +380,11 @@ func TestDoneClosesSeveralBindingsWhileAReviewWaitsOnAnEarlierTask(t *testing.T)
 		t.Fatal(err)
 	}
 	waiting := "A final review is still waiting on task " + subject.ID + ", which was committed earlier. " +
-		"If that review reopens " + subject.ID + ", the fix is a new commit on top or a re-close without one, never a rewrite of history."
+		"If that review reopens " + subject.ID + ", the fix is a new commit on top or closing it again without a new commit, never a rewrite of history."
+	pending, ok, err := readPendingReviewRecord(root, subject.ID)
+	if err != nil || !ok {
+		t.Fatalf("fixture: pending review = %t, %v", ok, err)
+	}
 
 	release, err := HoldLoopRun(repo)
 	if err != nil {
@@ -372,20 +397,21 @@ func TestDoneClosesSeveralBindingsWhileAReviewWaitsOnAnEarlierTask(t *testing.T)
 	if _, err := completeTrustedTask(repo, root, mustTask(t, root, "follow-up"), completionOptions{force: true}); !errors.Is(err, errLoopRunning) {
 		t.Fatalf("forced close while a loop runs = %v; want the wait", err)
 	}
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me); !errors.As(err, &extra) || !extra.Running {
+	if _, err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me); !errors.As(err, &extra) || !extra.Running {
 		t.Fatalf("session close while a loop runs = %v; want the running loop named", err)
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "nobody-claimed"), me); !strings.Contains(fmt.Sprint(err), "this session has not claimed it") {
-		t.Fatalf("session close of a task it did not claim = %v; want it refused", err)
+	if said, err := CompleteBoxTask(repo, root, mustTask(t, root, "nobody-claimed"), me); !strings.Contains(fmt.Sprint(err), "this session has not claimed it") || said != "" {
+		t.Fatalf("session close of a task it did not claim = %q, %v; want it refused, saying nothing else", said, err)
 	}
 
-	// Git's ancestry commands honor .git/shallow: listing the first follow-up there hides its parents.
+	// Git's ancestry commands honor .git/shallow: listing each first follow-up there hides its
+	// parents, for both closes below.
 	first := forkspace.GitOut(repo, "rev-parse", shas["follow-up"][0])
 	subjectCommit := forkspace.GitOut(repo, "rev-parse", first+"^")
-	writeTaskFile(t, filepath.Join(repo, ".git", "shallow"), first+"\n")
+	writeTaskFile(t, filepath.Join(repo, ".git", "shallow"), first+"\n"+forkspace.GitOut(repo, "rev-parse", shas["box-follow-up"][0])+"\n")
 	if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", subjectCommit, "HEAD"); err == nil {
 		t.Fatal("fixture: the planted shallow file did not cut Git's ancestry")
 	}
@@ -396,11 +422,18 @@ func TestDoneClosesSeveralBindingsWhileAReviewWaitsOnAnEarlierTask(t *testing.T)
 	if code != 0 || err != nil {
 		t.Fatalf("done while a review waits on an earlier task = %d, %v; want the close\n%s", code, err, terminal)
 	}
+	answer, err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me)
+	if err != nil {
+		t.Fatalf("session close of its own task while a review waits on an earlier task = %v; want the close", err)
+	}
+	if answer != waiting {
+		t.Errorf("the session was told %q\nwant %q", answer, waiting)
+	}
 	if err := os.Remove(filepath.Join(repo, ".git", "shallow")); err != nil {
 		t.Fatal(err)
 	}
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me); err != nil {
-		t.Fatalf("session close of its own task while a review waits on an earlier task = %v; want the close", err)
+	if after, ok, err := readPendingReviewRecord(root, subject.ID); err != nil || !ok || !reflect.DeepEqual(after, pending) {
+		t.Fatalf("the closes changed the earlier task's pending review: %t, %v\nbefore %+v\nafter  %+v", ok, err, pending, after)
 	}
 
 	said := strings.Join(strings.Fields(terminal), " ")
@@ -472,7 +505,7 @@ func TestForcedCloseNamesAReviewWaitingOnAnEarlierTask(t *testing.T) {
 		t.Fatalf("done --force = %d, %v; want the close\n%s", code, err, terminal)
 	}
 	waiting := "A final review is still waiting on task " + subject.ID + ", which was committed earlier. " +
-		"If that review reopens " + subject.ID + ", the fix is a new commit on top or a re-close without one, never a rewrite of history."
+		"If that review reopens " + subject.ID + ", the fix is a new commit on top or closing it again without a new commit, never a rewrite of history."
 	said := strings.Join(strings.Fields(terminal), " ")
 	for _, want := range []string{"Closed with --force. Its log.md names the checklist item still open.",
 		"Its log.md names the 3 commits that carry its trailer. A later review cannot reopen it. " + waiting} {
@@ -485,6 +518,59 @@ func TestForcedCloseNamesAReviewWaitingOnAnEarlierTask(t *testing.T) {
 		if !strings.Contains(log, want) {
 			t.Errorf("log.md omitted %q:\n%s", want, log)
 		}
+	}
+}
+
+// A task counts as a pending review's subject when a same-id task in another queue of the checkout
+// is one, so its close is refused, and the refusal names the command that review's own loop recorded.
+// A person's --force closes it anyway, and what it writes names the review still waiting on an
+// earlier task, as a close that needed no --force does. (A task whose own queue holds the record
+// cannot be forced closed with several commits: its recompletion for that review refuses them.)
+func TestForcedCloseOfAPendingSubjectNamesAReviewWaitingOnAnEarlierTask(t *testing.T) {
+	repo, root, _, assignment, earlier, plan := pendingReviewTestCompletion(t)
+	if err := assignment.Lease.MarkCompletedForReview(repo, earlier, plan, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := assignment.Lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	id := "shared-id"
+	sub := filepath.Join(repo, "portal", TasksRoot)
+	theirs := taskWithCompletedChecklist(t, sub, StateTodo, id)
+	base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "Portal work\n\nCoop-Task: "+id)
+	if err := CompleteTrustedTask("", sub, theirs); err != nil {
+		t.Fatal(err)
+	}
+	portal := pendingReviewTestPlan(t, repo, sub, base)
+	portal.Continue = "coop loop claude --tasks portal/.agent/tasks"
+	if err := EnrollExistingPendingReviews(repo, []string{sub}, []string{id}, portal); err != nil {
+		t.Fatal(err)
+	}
+	ours := taskWithCompletedChecklist(t, root, StateInProgress, id)
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "Root work\n\nCoop-Task: "+id)
+
+	var extra *ExtraBindingsError
+	if _, err := completeTrustedTask(repo, root, ours, completionOptions{}); !errors.As(err, &extra) ||
+		!strings.Contains(extra.Why, "a loop's final review is still waiting on it") ||
+		extra.Remedy() != "Run coop loop claude --tasks portal/.agent/tasks --review-only to settle that review" {
+		t.Fatalf("close beside the other queue's subject = %v; want it refused with that review's own command", err)
+	}
+	var code int
+	var err error
+	terminal := captureStderr(t, func() {
+		code, err = tasksFolderMoveWith(root, []string{id}, StateDone, "done", claimOptions{project: repo, forceClose: true})
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("done --force = %d, %v; want the close\n%s", code, err, terminal)
+	}
+	waiting := "A final review is still waiting on task " + earlier.ID + ", which was committed earlier. " +
+		"If that review reopens " + earlier.ID + ", the fix is a new commit on top or closing it again without a new commit, never a rewrite of history."
+	if said := strings.Join(strings.Fields(terminal), " "); !strings.Contains(said, "A later review cannot reopen it. "+waiting) {
+		t.Errorf("terminal omitted %q:\n%s", waiting, terminal)
+	}
+	if log := readFileString(filepath.Join(mustTask(t, root, id).Dir, "log.md")); !strings.Contains(log, "so a later review cannot reopen it. "+waiting) {
+		t.Errorf("log.md omitted %q:\n%s", waiting, log)
 	}
 }
 
@@ -634,8 +720,16 @@ func TestClosingALaterTaskLeavesAnEarlierReviewAsItWas(t *testing.T) {
 			if closed.State != StateDone || !taskCompletionRecorded(root, closed) {
 				t.Fatal("close did not reach done with its receipt")
 			}
-			if log := readFileString(filepath.Join(closed.Dir, "log.md")); !strings.Contains(log, "A final review is still waiting on task "+subject.ID+", which was committed earlier.") {
-				t.Errorf("log.md does not name the earlier task:\n%s", log)
+			// The note says where the earlier task's review stands, from its record and its folder.
+			const fix = "the fix is a new commit on top or closing it again without a new commit, never a rewrite of history."
+			stands := map[string]string{
+				StateDone:       "A final review is still waiting on task " + subject.ID + ", which was committed earlier. If that review reopens " + subject.ID + ", " + fix,
+				StateInProgress: "A final review sent task " + subject.ID + ", which was committed earlier, back for more work. For " + subject.ID + ", " + fix,
+				StateBlocked: "Task " + subject.ID + ", which was committed earlier, is blocked until a person decides on it, and its final review waits until then. " +
+					"Once " + subject.ID + " is unblocked, " + fix,
+			}[tc.state]
+			if log := readFileString(filepath.Join(closed.Dir, "log.md")); !strings.Contains(log, " no final review was waiting on this task. "+stands+" A later review cannot reopen this task.") {
+				t.Errorf("log.md does not say %q:\n%s", stands, log)
 			}
 			if after := observe("after the close"); !reflect.DeepEqual(before, after) {
 				t.Fatalf("the close changed the earlier task's review:\nbefore %+v\nafter  %+v", before, after)
@@ -671,7 +765,7 @@ func TestDoneAcceptsSeveralBindingsPastAMergeAfterAPendingReviewSubject(t *testi
 	git(t, repo, "merge", "-q", "--no-ff", "--no-edit", side)
 	shas := map[string][]string{"follow-up": threeBoundCommits(t, repo, "follow-up"), "box-follow-up": threeBoundCommits(t, repo, "box-follow-up")}
 
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me); err != nil {
+	if _, err := CompleteBoxTask(repo, root, mustTask(t, root, "box-follow-up"), me); err != nil {
 		t.Fatalf("box close past the merge = %v; want the close", err)
 	}
 	if code, err := tasksFolderMoveWith(root, []string{"follow-up"}, StateDone, "done", claimOptions{project: repo}); code != 0 || err != nil {
@@ -709,6 +803,7 @@ func TestDoneAcceptsSeveralBindingsPastAMergeAfterAPendingReviewSubject(t *testi
 // commit carrying its trailer is refused, since the review can reopen it only while one does.
 func TestDoneRefusesSeveralBindingsOnAPendingReviewSubject(t *testing.T) {
 	repo, root, _, assignment, subject, plan := pendingReviewTestCompletion(t)
+	plan.Continue = "coop loop claude --tasks .agent/tasks"
 	if err := assignment.Lease.MarkCompletedForReview(repo, subject, plan, false); err != nil {
 		t.Fatal(err)
 	}
@@ -720,8 +815,11 @@ func TestDoneRefusesSeveralBindingsOnAPendingReviewSubject(t *testing.T) {
 	git(t, repo, "commit", "-q", "--allow-empty", "-m", "Rework\n\nCoop-Task: "+subject.ID)
 	reworked, _ := mustCurrentTask(t, root, subject.ID)
 	var extra *ExtraBindingsError
+	// The remedy is the command the review's loop recorded, with --review-only: a bare coop loop
+	// would need a default agent and read the default queues.
 	if _, err := completeTrustedTask(repo, root, reworked, completionOptions{}); !errors.As(err, &extra) ||
-		!strings.Contains(extra.Why, "a loop's final review is still waiting on it") {
+		!strings.Contains(extra.Why, "a loop's final review is still waiting on it") ||
+		extra.Remedy() != "Run coop loop claude --tasks .agent/tasks --review-only to settle that review" {
 		t.Fatalf("close of the reopened subject = %v; want it refused", err)
 	}
 	if after, _ := mustCurrentTask(t, root, subject.ID); after.State != reworked.State {
@@ -813,7 +911,7 @@ func TestBoxClosesATaskSeveralCommitsCarryOnlyWhenItHoldsIt(t *testing.T) {
 		taskWithCompletedChecklist(t, root, StateTodo, id)
 		threeBoundCommits(t, repo, id)
 	}
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "unclaimed"), me); !strings.Contains(fmt.Sprint(err), "this session has not claimed it") {
+	if _, err := CompleteBoxTask(repo, root, mustTask(t, root, "unclaimed"), me); !strings.Contains(fmt.Sprint(err), "this session has not claimed it") {
 		t.Fatalf("box close of an unclaimed task = %v; want it refused", err)
 	}
 	if _, err := ClaimSessionTask(root, mustTask(t, root, "mine"), me); err != nil {
@@ -824,14 +922,14 @@ func TestBoxClosesATaskSeveralCommitsCarryOnlyWhenItHoldsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	var extra *ExtraBindingsError
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "unclaimed"), ClaimActor{}); !errors.As(err, &extra) || !extra.Running {
+	if _, err := CompleteBoxTask(repo, root, mustTask(t, root, "unclaimed"), ClaimActor{}); !errors.As(err, &extra) || !extra.Running {
 		t.Fatalf("loop box close = %v; want the running loop named", err)
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "mine"), me); err != nil {
-		t.Fatalf("box close of its own task = %v", err)
+	if said, err := CompleteBoxTask(repo, root, mustTask(t, root, "mine"), me); err != nil || said != "" {
+		t.Fatalf("box close of its own task = %q, %v; want the close, with nothing more to say", said, err)
 	}
 	done := mustTask(t, root, "mine")
 	if done.State != StateDone || !strings.Contains(readFileString(filepath.Join(done.Dir, "log.md")), "Closed with 3 commits carrying its Coop-Task trailer") {
@@ -914,7 +1012,7 @@ func TestCloseOnAHistoryCoopCannotWalk(t *testing.T) {
 	if _, err := ClaimSessionTask(root, mustTask(t, root, "box-task"), me); err != nil {
 		t.Fatal(err)
 	}
-	if err := CompleteBoxTask(repo, root, mustTask(t, root, "box-task"), me); err == nil ||
+	if _, err := CompleteBoxTask(repo, root, mustTask(t, root, "box-task"), me); err == nil ||
 		!strings.Contains(err.Error(), "so a session cannot close it; block it for a person instead") {
 		t.Fatalf("box close on an unwalkable history = %v; want it refused", err)
 	}
@@ -1598,33 +1696,60 @@ func TestForcedCompletionNote(t *testing.T) {
 	}
 }
 
-// A close that accepted several commits says which earlier tasks a final review still waits on and
-// what that review can still do: one task by name, several as a list, a long list cut with a count.
-// Without one it claims nothing about a review, and the forced note no longer says an older task's
-// review is lost.
+// A close that accepted several commits says which earlier tasks a final review still waits on,
+// where each review stands and what it can still ask for: waiting for its review, already sent back
+// for more work, or blocked for a person's decision, each in its own words. One task by name, several
+// as a list per state, a long list cut with a count. Without one it claims nothing about a review,
+// and the forced note no longer says an older task's review is lost.
 func TestCloseNotesNameAReviewWaitingOnAnEarlierTask(t *testing.T) {
-	const fix = "the fix is a new commit on top or a re-close without one, never a rewrite of history."
-	bound := func(earlier ...string) *ExtraBindingsError {
+	const fix = "the fix is a new commit on top or closing it again without a new commit, never a rewrite of history."
+	bound := func(earlier ...EarlierReview) *ExtraBindingsError {
 		return &ExtraBindingsError{TaskID: "t", Found: 2, Commits: []string{"aaa by Ann", "bbb by Ann"}, Earlier: earlier}
 	}
+	waits := func(ids ...string) []EarlierReview {
+		var reviews []EarlierReview
+		for _, id := range ids {
+			reviews = append(reviews, EarlierReview{ID: id})
+		}
+		return reviews
+	}
+	reopened, parked := EarlierReview{ID: "r", Reopened: true}, EarlierReview{ID: "p", Reopened: true, Parked: true}
 	for _, tc := range []struct {
-		earlier []string
+		earlier []EarlierReview
 		want    string
 	}{
 		{nil, ""},
-		{[]string{"x"}, "A final review is still waiting on task x, which was committed earlier. If that review reopens x, " + fix},
-		{[]string{"x", "y"}, "A final review is still waiting on tasks x and y, which were committed earlier. If that review reopens one of them, " + fix},
-		{[]string{"a", "b", "c", "d", "e", "f", "g"}, "A final review is still waiting on tasks a, b, c, d, e, and 2 more, which were committed earlier. If that review reopens one of them, " + fix},
+		{waits("x"), "A final review is still waiting on task x, which was committed earlier. If that review reopens x, " + fix},
+		{[]EarlierReview{reopened}, "A final review sent task r, which was committed earlier, back for more work. For r, " + fix},
+		// Parked wins over the phase: a task the round cap parked was reopened first.
+		{[]EarlierReview{parked}, "Task p, which was committed earlier, is blocked until a person decides on it, and its final review waits until then. Once p is unblocked, " + fix},
+		{[]EarlierReview{{ID: "q", Parked: true}}, "Task q, which was committed earlier, is blocked until a person decides on it, and its final review waits until then. Once q is unblocked, " + fix},
+		{waits("x", "y"), "A final review is still waiting on tasks x and y, which were committed earlier. If one of them needs more work, " + fix},
+		{waits("a", "b", "c", "d", "e", "f", "g"), "A final review is still waiting on tasks a, b, c, d, e, and 2 more, which were committed earlier. If one of them needs more work, " + fix},
+		{append(waits("x"), reopened, parked, EarlierReview{ID: "p2", Parked: true}),
+			"A final review is still waiting on task x, which was committed earlier. " +
+				"A final review sent task r, which was committed earlier, back for more work. " +
+				"Tasks p and p2, which were committed earlier, are blocked until a person decides on them, and their final review waits until then. " +
+				"If one of them needs more work, " + fix},
 	} {
-		if got := bound(tc.earlier...).earlierReviews(); got != tc.want {
+		got := bound(tc.earlier...).earlierReviews()
+		if got != tc.want {
 			t.Errorf("earlier %v:\n got %q\nwant %q", tc.earlier, got, tc.want)
 		}
+		for _, internal := range []string{"binding", "cohort", "subject", "debt", "re-close"} {
+			if strings.Contains(got, internal) {
+				t.Errorf("earlier %v says %q: %s", tc.earlier, internal, got)
+			}
+		}
+	}
+	if got := (*closeNotes)(nil).earlierReviews(); got != "" {
+		t.Errorf("a close with nothing to add says %q", got)
 	}
 	const closed = "Closed with 2 commits carrying its Coop-Task trailer (aaa by Ann, bbb by Ann). "
 	if got, want := boundCloseNote(bound()), closed+"No loop was running and no final review was waiting on it or on a task before those commits, so none lost its verdict; a later review cannot reopen this task."; got != want {
 		t.Errorf("note without a waiting review:\n got %q\nwant %q", got, want)
 	}
-	if got, want := boundCloseNote(bound("x")), closed+"No loop was running and no final review was waiting on this task. "+
+	if got, want := boundCloseNote(bound(waits("x")...)), closed+"No loop was running and no final review was waiting on this task. "+
 		"A final review is still waiting on task x, which was committed earlier. If that review reopens x, "+fix+" A later review cannot reopen this task."; got != want {
 		t.Errorf("note beside a waiting review:\n got %q\nwant %q", got, want)
 	}
@@ -1632,7 +1757,7 @@ func TestCloseNotesNameAReviewWaitingOnAnEarlierTask(t *testing.T) {
 	if got := forcedCompletionNote(&forcedClose{bindings: bound()}); got != forced {
 		t.Errorf("forced note:\n got %q\nwant %q", got, forced)
 	}
-	if got, want := forcedCompletionNote(&forcedClose{bindings: bound("x")}), forced+" A final review is still waiting on task x, which was committed earlier. If that review reopens x, "+fix; got != want {
+	if got, want := forcedCompletionNote(&forcedClose{bindings: bound(waits("x")...)}), forced+" A final review is still waiting on task x, which was committed earlier. If that review reopens x, "+fix; got != want {
 		t.Errorf("forced note beside a waiting review:\n got %q\nwant %q", got, want)
 	}
 }

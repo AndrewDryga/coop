@@ -130,8 +130,5 @@ func pendingReviewLine(reviews []PendingReview) string {
 	if reopened > 0 {
 		line += fmt.Sprintf(" (%d sent back for more work)", reopened)
 	}
-	if resume == "" {
-		resume = "coop loop"
-	}
-	return line + ": " + resume + " --review-only"
+	return line + ": " + reviewOnlyCommand(resume)
 }

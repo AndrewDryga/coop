@@ -304,6 +304,11 @@ func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 		// The opening alone makes a note Coop's: this one is from before the note named the order.
 		stateRewriteNote + ". The old text that the new file does not have:\n  > # Release 1.4",
 		adoptedClaimNote(TaskOwnerRecord{Actor: "codex", ActorPID: 2507}, ClaimActor{PID: 2399}),
+		// A close's own notes: a task reopened or blocked after one is worked again, and its next
+		// close must still find the worker's entry.
+		boundCloseNote(&ExtraBindingsError{TaskID: "t", Found: 3, Commits: []string{"aaa by Ann", "bbb by Ann", "ccc by Ann"}}),
+		boundCloseNote(&ExtraBindingsError{TaskID: "t", Found: 12, Commits: []string{"aaa by Ann"}, Earlier: []EarlierReview{{ID: "x"}, {ID: "y", Reopened: true}, {ID: "z", Parked: true}}}),
+		uncountedCloseNote(&ExtraBindingsError{TaskID: "t", Uncounted: "read commit abc: object not found"}),
 	} {
 		if !coopLogNote(note) || LogHasEntry("# Log\n\n- "+note+"\n") {
 			t.Errorf("Coop's note counts as a worker's entry: %q", note)
@@ -316,6 +321,9 @@ func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 		"blocked the unsafe path and added a test",
 		"Coop rewrote state.md because the parser dropped its Traps line; fixed in cmd.go",
 		"The editor session restarted twice during the gate, so the claim was checked by hand",
+		"Closed with 2 commits: the fix and its test",
+		"Closed with two follow-up commits carrying its Coop-Task trailer (the fix and its test)",
+		"Closed without counting the retries: the flaky test passed on the third run",
 	} {
 		if coopLogNote(entry) || !LogHasEntry("# Log\n\n- "+entry+"\n") {
 			t.Errorf("a worker's entry reads as Coop's note: %q", entry)

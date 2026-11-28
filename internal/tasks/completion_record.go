@@ -69,18 +69,19 @@ var (
 		"provider exited while an agent-owned background job", "the host watchdog killed this provider attempt",
 		"preflight: ", "host parked this task", "host preflight parked this task",
 		"Previous decision before completion repair was exhausted:", "Closed with coop tasks done --force",
-		"Completed with coop tasks done --from-fork",
+		"Closed without counting the commits carrying its Coop-Task trailer: ", "Completed with coop tasks done --from-fork",
 		"a commit in task ", "loop stopped ",
 		"Unblock lets the next worker close this task", "Unblock accepted the commits after ",
 		"completion rejected because ", "implementation completion rejected because ",
 		"completion restored: ", "final review could not resume: ", "candidate review: fail",
 		"blocked: it waits for ", discardedWith, stateRewriteNote, claimFollowedRestart,
 	}
-	// coopLogNotesAbout carry a task id between or before their fixed words.
+	// coopLogNotesAbout carry a task id, or a count, between or before their fixed words.
 	coopLogNotesAbout = [][2]string{
 		{"wait for ", " rejected: "},
 		{"waits for ", " before it can go on: "},
 		{"", " is done, so this task no longer waits for it"},
+		{"Closed with ", " commits carrying its Coop-Task trailer ("},
 	}
 	coopLogNoteLines = []string{"Unblocked", "Blocked for a decision in decision.md"}
 	// coopLogHeadings head the entries Coop writes under a heading: a decision a new question
