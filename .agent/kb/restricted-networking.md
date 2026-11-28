@@ -3,7 +3,7 @@ name: restricted-networking
 description: the layers between an --egress filtered flag and docker run, where network authority lives, the precedence ladder, and what a filtered run refuses
 subsystem: networking
 sources: [internal/runtime/docker_build.go, internal/box/fork_approvals.go, internal/networkstate/fork_approvals.go, internal/box/build_context_ignore.go, internal/cli/fork_cmd.go, internal/cli/fork_cmd_test.go, internal/box/filtered_test.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_test.go, internal/egress/snapshot.go, internal/networkgateway/controller.go, internal/networkgateway/credential_broker.go, internal/networkgateway/events.go, internal/networkgateway/guard.go, internal/networkview/records.go, internal/networkreport/report.go, internal/networkstate/admission.go, internal/networkstate/authority.go, internal/networkstate/snapshot_retention.go, internal/networkstate/project_anchor.go, internal/networkstate/approval_forget.go, internal/networkstate/old_records.go, internal/networkstate/qualification.go, internal/networkstate/bundles.go, internal/box/network_admission.go, internal/box/network_bundles.go, internal/box/network_approval.go, internal/box/network_forget.go, internal/box/network_setup.go, internal/box/authority_mounts.go, internal/box/credential_broker.go, internal/box/filtered_mounts.go, internal/box/filtered_services.go, internal/box/composecheck.go, internal/box/derived_image.go, internal/box/project_build.go, internal/box/locked_image.go, internal/box/run.go, internal/networkstate/image_files.go, internal/networkstate/image_trees.go, internal/networkstate/project_builds.go, internal/agent/network_bundle.go, internal/agent/locked_clients.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/acpctl/network.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/net_cmd.go, internal/cli/modelscache.go, docs/networking.md, internal/sessionsvc/acp.go, internal/networkstate/approval_generation.go, internal/cli/acp_refresh.go, internal/acpproxy/restarter.go, internal/box/network_transports_live_test.go, Makefile, internal/egress/policy.go, internal/cli/network_flags.go, internal/sessionsvc/network.go, internal/config/config.go, internal/cli/doctor.go, internal/cli/eval_trial.go, internal/cli/eval_loop.go, internal/box/launch_sections.go, internal/networkstate/approval_withdrawal.go, internal/networkstate/execution.go, internal/box/native_open.go, internal/box/native_broker.go, internal/box/filtered.go, internal/networkgateway/service.go, internal/box/mcp_broker.go]
-updated: 2026-11-17
+updated: 2026-11-28
 ---
 
 A filtered box — the built-in default, or `coop <agent> --egress filtered` — runs behind a per-run
@@ -394,6 +394,9 @@ Traps:
   enter any filtered box, and each bearer server's host is withheld from the agent's own grants. A
   direct grant of such a host needs no refusal — the box never holds the token. Details and the
   session handoff: [[mcp-authority-projection]].
+- Project secrets (`box.secrets`) ride the same native broker as a `secretBroker` in its CONNECT
+  chain, with their own `LaunchConfig.SecretOrigins` leases; their lines are part of the network
+  approval and pending in open runs too. See [[project-secrets]].
 - Host renewal happens before and throughout brokered runs. Private broker snapshots expire
   closed when publication stops; remote children point to the same canonical host authority
   (`sessionsvc/acp.go`), not a second refresh store. Uncertain renewal is a recovery result,
@@ -425,6 +428,7 @@ Traps:
 direct runs and remote sessions consume one.
 
 ## Changelog
+- 2026-11-28 — project secrets ride the native broker with their own SecretOrigins leases; linked [[project-secrets]].
 - 2026-11-17 — setup records are marked used by every capture and box start and pruned after a setup once superseded and unused for 90 days (task 2026-11-17-stop-host-setup-records-from-piling-up-until-no).
 - 2026-11-17 — dropped stale client versions (Gemini 0.59.0, Grok 1.0.25; the pins are 0.67.0 and 1.0.77) and added the files the card's named symbols live in to sources (audit K5-4, K5-5; checked internal/agent/gemini.go, grok.go and each symbol with grep).
 - 2026-11-17 — a pre-marker snapshot always stays: origin-based setup marking is gone (audit NS-9).

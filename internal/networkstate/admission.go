@@ -29,6 +29,9 @@ type Admission struct {
 	// dependencies it neither selects filtered mode nor creates offline exceptions.
 	Automatic          []egress.Input
 	ExportDestinations bool
+	// Secrets is box.secrets: the requests each saved secret may be used for. A request like the
+	// rules, but one every online mode compares, since it limits the secret rather than the network.
+	Secrets map[string][]string
 }
 
 // AdmissionPreview separates two questions a launch answers at once: which
@@ -105,8 +108,11 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 	if err != nil {
 		return nil, err
 	}
-	if a.InvocationMode != nil && *a.InvocationMode != egress.Filtered || a.HostOffline() {
-		return nil, nil
+	if a.HostOffline() || a.InvocationMode != nil && *a.InvocationMode == egress.None {
+		return nil, nil // an offline box reaches nothing, so neither rules nor secrets decide anything
+	}
+	if a.InvocationMode != nil && *a.InvocationMode != egress.Filtered {
+		return a.pendingSecrets(approval)
 	}
 	const asks = "this project asks for network access that has not been approved"
 	const requests = ".agent/project.yaml requests changes to network access."
@@ -119,7 +125,7 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 		if len(rules) != 0 {
 			return &PendingApproval{Reason: asks, Cause: requests}, nil
 		}
-		return nil, nil
+		return a.pendingSecrets(nil)
 	}
 	// A project that names no mode keeps the one that was approved; rules alone
 	// imply filtered, exactly as they do when a launch resolves the mode.
@@ -146,7 +152,28 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 		}
 		return &PendingApproval{Reason: asks, Cause: requests}, nil
 	}
-	return nil, nil
+	return a.pendingSecrets(approval)
+}
+
+// pendingSecrets is pending when box.secrets is not exactly what was approved, a narrowing included,
+// as with the rules: the approval always states what the file asks for.
+func (a Admission) pendingSecrets(approval *Approval) (*PendingApproval, error) {
+	if mode, err := a.resolveMode(approval); err == nil && mode == egress.None {
+		return nil, nil // box.egress or an approval chose offline: the box reaches nothing
+	}
+	requested, err := CanonicalSecrets(a.Secrets)
+	if err != nil {
+		return nil, err
+	}
+	var approved map[string][]string
+	if approval != nil {
+		approved = approval.Secrets
+	}
+	if equalJSON(requested, approved) {
+		return nil, nil
+	}
+	return &PendingApproval{Reason: "this project asks to use secrets in ways that have not been approved",
+		Cause: ".agent/project.yaml requests changes to how its secrets may be used."}, nil
 }
 
 // changedProjectMode is pending for a box.egress that is not the approved mode. A COOP_EGRESS open

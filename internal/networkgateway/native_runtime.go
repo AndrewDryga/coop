@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -35,6 +36,10 @@ type NativeRunConfig struct {
 	RunID     string
 	Accounts  []NativeAccountConfig
 	Downloads []CredentialBrokerRoute
+	// Secrets and SecretOrigins are the run's approved box.secrets; their values travel in the
+	// separate NativeSecretsFile.
+	Secrets       []NativeSecretConfig `json:",omitempty"`
+	SecretOrigins []NativeSecretOrigin `json:",omitempty"`
 }
 
 type NativeAccountConfig struct {
@@ -129,8 +134,9 @@ func readNativeRunConfig(runID string, origins []string) (NativeRunConfig, error
 }
 
 func validateNativeRunConfig(config NativeRunConfig, runID string, origins []string) error {
+	// A run with no agent account still brokers its project secrets (coop run, coop shell).
 	if config.Version != 1 ||
-		!lowerHex(config.RunID, 32) || runID != "" && config.RunID != runID || len(config.Accounts) == 0 || len(config.Accounts) > 4 {
+		!lowerHex(config.RunID, 32) || runID != "" && config.RunID != runID || len(config.Accounts) == 0 && len(config.Secrets) == 0 || len(config.Accounts) > 4 {
 		return Failure("native_broker_configuration_invalid")
 	}
 	var seen []string
@@ -168,6 +174,9 @@ func validateNativeRunConfig(config NativeRunConfig, runID string, origins []str
 			seen = append(seen, download.Upstream)
 		}
 	}
+	if err := validateNativeSecrets(config, seen); err != nil {
+		return err
+	}
 	if origins != nil {
 		slices.Sort(seen)
 		expected := slices.Clone(origins)
@@ -180,11 +189,15 @@ func validateNativeRunConfig(config NativeRunConfig, runID string, origins []str
 }
 
 type nativeRunRuntime struct {
-	config   NativeRunConfig
-	dial     map[string]func(context.Context, string, string) (net.Conn, error)
-	fallback http.Handler
-	ordinary func(string, int) egress.Decision
-	events   *GuardEvents // nil in an open run, which keeps no gateway record
+	config NativeRunConfig
+	dial   map[string]func(context.Context, string, string) (net.Conn, error)
+	// secretDial reaches one exact host a secret origin pattern covers; nil when the run has none.
+	secretDial func(pattern, host string) func(context.Context, string, string) (net.Conn, error)
+	// secretRoots is the secret broker's upstream trust; nil is the system roots, and only tests set it.
+	secretRoots *x509.CertPool
+	fallback    http.Handler
+	ordinary    func(string, int) egress.Decision
+	events      *GuardEvents // nil in an open run, which keeps no gateway record
 	// read loads one access document; nil is readNativeDocument. Tests point it away from the
 	// fixed private directory.
 	read func(context.Context, string, any) error
@@ -227,6 +240,27 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 			events.emit(GuardEvent{Kind: "admission_failed", Reason: "credential_broker_request_refused"})
 			http.Error(w, "native download refused", http.StatusForbidden)
 		})
+	}
+	if len(r.config.Secrets) != 0 {
+		read := r.read
+		if read == nil {
+			read = readNativeDocument
+		}
+		values, err := readNativeSecretValues(ctx, read, r.config)
+		if err != nil {
+			return err
+		}
+		if r.secretDial == nil {
+			return Failure("native_broker_configuration_invalid")
+		}
+		secrets, err := newSecretBroker(ctx, r.config, values, r.secretDial, handler)
+		clear(values)
+		if err != nil {
+			return err
+		}
+		defer secrets.Close()
+		secrets.ordinary, secrets.events, secrets.roots = r.ordinary, r.events, r.secretRoots
+		handler = secrets
 	}
 	var brokers []*NativeBroker
 	defer func() {
@@ -432,15 +466,51 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 }
 
 func (g *GuardRuntime) prepareNative(config LaunchConfig, clock *BootClock, controller ControllerClient) ([]*Resolver, error) {
-	if len(config.NativeOrigins) == 0 {
+	if len(config.NativeOrigins) == 0 && len(config.SecretOrigins) == 0 {
 		return nil, nil
 	}
-	plan, err := readNativeRunConfig(config.RunID, config.NativeOrigins)
+	// Compare even an empty provider list: a secrets-only run must not carry provider origins.
+	plan, err := readNativeRunConfig(config.RunID, append([]string{}, config.NativeOrigins...))
 	if err != nil {
 		return nil, err
 	}
+	planned := make([]string, 0, len(plan.SecretOrigins))
+	for _, origin := range plan.SecretOrigins {
+		planned = append(planned, origin.Host)
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(planned)), slices.Sorted(slices.Values(config.SecretOrigins))) {
+		return nil, Failure("native_broker_configuration_invalid")
+	}
 	g.native = &nativeRunRuntime{config: plan, events: g.GuardEvents, dial: map[string]func(context.Context, string, string) (net.Conn, error){}}
 	var resolvers []*Resolver
+	// A secret origin is reached the way a provider's is: through its own protected resolver and a
+	// controller lease, never a grant the agent's own traffic could use.
+	secretResolvers := map[string]*Resolver{}
+	for _, pattern := range config.SecretOrigins {
+		var key [32]byte
+		_, _ = rand.Read(key[:])
+		rule := egress.Rule{To: egress.Destination{Domain: pattern}, Protocol: "tls", Ports: []int{443}}
+		policy, err := egress.Compile("secret-broker", egress.Filtered, []egress.Input{{Rules: []egress.Rule{rule}, Origin: egress.Origin{Kind: "broker", Name: pattern}}}, nil, false, key[:])
+		if err != nil {
+			return nil, err
+		}
+		resolver, err := NewResolver(policy, config.Protected, nil, clock, g.doh.Exchange)
+		if err != nil {
+			return nil, err
+		}
+		secretResolvers[pattern] = resolver
+		resolvers = append(resolvers, resolver)
+	}
+	if len(secretResolvers) != 0 {
+		g.native.secretDial = func(pattern, host string) func(context.Context, string, string) (net.Conn, error) {
+			resolver := secretResolvers[pattern]
+			if resolver == nil || !egress.MatchesDomain(pattern, host) {
+				return nil
+			}
+			dialer := &credentialBroker{route: CredentialBrokerRoute{Upstream: host, Port: 443}, clock: clock, resolver: resolver, controller: controller, events: g.GuardEvents}
+			return dialer.dial
+		}
+	}
 	for _, host := range config.NativeOrigins {
 		var key [32]byte
 		_, _ = rand.Read(key[:])
@@ -487,6 +557,14 @@ func RunNativeBroker(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	for _, download := range plan.Downloads {
 		runtime.dial[download.Upstream] = (&net.Dialer{}).DialContext
+	}
+	if len(plan.SecretOrigins) != 0 {
+		runtime.secretDial = func(pattern, host string) func(context.Context, string, string) (net.Conn, error) {
+			if !egress.MatchesDomain(pattern, host) {
+				return nil
+			}
+			return (&net.Dialer{Timeout: credentialBrokerTimeout}).DialContext
+		}
 	}
 	return runtime.serve(ctx, func() { _, _ = io.WriteString(out, "ready\n") })
 }

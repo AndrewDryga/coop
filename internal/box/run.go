@@ -833,6 +833,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err != nil {
 		return -1, err
 	}
+	if spec.native, err = attachProjectSecrets(cfg, spec, p, policyRepo); err != nil {
+		return -1, err
+	}
 	if err := checkRunHistorySettled(cfg, spec); err != nil {
 		return -1, err
 	}
@@ -1670,6 +1673,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			for key := range account.seed.Env {
 				scrub = append(scrub, key)
 			}
+		}
+		for _, secret := range spec.native.secrets {
+			scrub = append(scrub, secret.name) // the box gets the decoy below, never a real value from agents/env
 		}
 		clean, err := dropEnvNames(artifacts, envFile, scrub)
 		if err != nil {

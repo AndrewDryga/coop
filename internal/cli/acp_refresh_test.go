@@ -961,3 +961,18 @@ func TestRefreshPrefersARealCaptureOverAHoldingOneWithTheSameRules(t *testing.T)
 		t.Fatalf("with nothing admitted since, captureLocked = %+v, want the startup capture", got)
 	}
 }
+
+// The policy fingerprint does not cover box.secrets, so an approval that changes only the secrets
+// must still move the session to a box that carries them.
+func TestACPRefreshMovesToNewSecretsUnderTheSamePolicy(t *testing.T) {
+	h := newRefreshHarness(t)
+	startup := h.r.current()
+	h.admit = func() (*box.CapturedEgress, error) {
+		return &box.CapturedEgress{Fingerprint: "old-policy", Secrets: "narrower-secrets"}, nil
+	}
+	h.generation++
+	h.r.check()
+	if current := h.r.current(); h.admits != 1 || current == startup || current.Secrets != "narrower-secrets" || h.drains != 1 {
+		t.Fatalf("a secrets-only approval left the session on its old capture: admits=%d secrets=%q drains=%d", h.admits, current.Secrets, h.drains)
+	}
+}

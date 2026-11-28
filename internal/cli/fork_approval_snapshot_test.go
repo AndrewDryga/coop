@@ -228,11 +228,11 @@ func approveForkApprovalSnapshotProject(t *testing.T, store *networkstate.Store,
 		t.Fatal(err)
 	}
 	mode := egress.Mode(loaded.Box.Egress)
-	review, err := store.ReviewApproval(repo, mode, loaded.Box.EgressRules, nil, nil)
+	review, err := store.ReviewApproval(repo, mode, loaded.Box.EgressRules, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Approve(context.Background(), repo, mode, loaded.Box.EgressRules, nil, nil, review.Digest); err != nil {
+	if err := store.Approve(context.Background(), repo, mode, loaded.Box.EgressRules, nil, nil, nil, review.Digest); err != nil {
 		t.Fatal(err)
 	}
 }

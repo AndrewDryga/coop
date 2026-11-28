@@ -1189,3 +1189,20 @@ func TestLaunchSaysWhenNoGitIdentityIsFound(t *testing.T) {
 		t.Fatalf("quiet launch printed %q", got)
 	}
 }
+
+// A secret opens its approved requests in a filtered run, so the section names it before the rest is
+// called blocked, and says the same in an open run.
+func TestLaunchNamesEachProjectSecret(t *testing.T) {
+	run := &nativeRun{secrets: []nativeRunSecret{{name: "GH_TOKEN", lines: []egress.RequestLine{{}, {}}}}}
+	spec := RunSpec{Cmd: []string{"true"}, native: run}
+	got := captureStderr(t, func() {
+		newLaunchSections(spec).internet(&config.Config{Egress: "filtered"}, spec, &egress.Snapshot{Mode: egress.Filtered}, nil)
+	})
+	if want := "Configuring network access\n  ✓ GH_TOKEN used only on its 2 approved requests\n  ✓ Everything else blocked\n"; got != want {
+		t.Errorf("filtered: rendered %q, want %q", got, want)
+	}
+	got = captureStderr(t, func() { newLaunchSections(spec).internet(&config.Config{Egress: "open"}, spec, nil, nil) })
+	if !strings.HasSuffix(got, "  ✓ GH_TOKEN used only on its 2 approved requests\n") {
+		t.Errorf("open: rendered %q", got)
+	}
+}

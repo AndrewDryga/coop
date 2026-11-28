@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -291,6 +293,7 @@ func confirmProjectApproval(ctx context.Context, review netApprovalReview, cases
 	}
 	if after != nil {
 		writeNetAccessChange(&b, p, review.Before(), after.Posture, after.Envelope)
+		writeSecretsChange(&b, p, review.Before(), after.Secrets, after.Posture)
 	}
 	if cases != nil && len(cases.Pending) > 0 {
 		fmt.Fprintln(&b, "\nFILE ACCESS WITH MOUNT PROTECTION")
@@ -352,6 +355,56 @@ func writeNetAccessChange(w io.Writer, p ui.Palette, before *networkstate.Approv
 	if rows := netRuleDiffRows(approved, add, remove, netRuleLabels{}); len(rows) != 0 {
 		fmt.Fprintf(w, "\n%s%s\n", p.Bold(p.Cyan("NETWORK RULES")), netRuleLegend(p, rows))
 		writeNetRuleRows(w, p, rows, 2)
+	}
+}
+
+// writeSecretsChange shows, per secret, the requests its real value may be used for, marked like
+// the rules: what stays, what is new and what is removed. A secret with nothing left is listed with
+// its removed lines, so a narrowing reads as one too.
+func writeSecretsChange(w io.Writer, p ui.Palette, before *networkstate.Approval, requested map[string][]string, mode egress.Mode) {
+	var approved map[string][]string
+	if before != nil {
+		approved = before.Secrets
+	}
+	names := slices.Sorted(maps.Keys(requested))
+	for name := range approved {
+		if _, ok := requested[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	slices.Sort(names)
+	var all []netRuleRow
+	sections := make([][]netRuleRow, len(names))
+	for i, name := range names {
+		was, now := approved[name], requested[name]
+		for _, line := range was {
+			marker := " "
+			if !slices.Contains(now, line) {
+				marker = "-"
+			}
+			sections[i] = append(sections[i], netRuleRow{marker: marker, text: line})
+		}
+		for _, line := range now {
+			if !slices.Contains(was, line) {
+				sections[i] = append(sections[i], netRuleRow{marker: "+", text: line})
+			}
+		}
+		all = append(all, sections[i]...)
+	}
+	fmt.Fprintf(w, "\n%s%s\n", p.Bold(p.Cyan("SECRETS")), netRuleLegend(p, all))
+	for i, name := range names {
+		verb := "may be used for"
+		if len(requested[name]) == 0 {
+			verb = "will no longer be used for"
+		}
+		fmt.Fprintf(w, "  %s %s:\n", ui.SafeInline(name), verb)
+		writeNetRuleRows(w, p, sections[i], 4)
+	}
+	if mode == egress.Filtered && len(requested) != 0 {
+		fmt.Fprintln(w, "  Filtered runs also allow these requests without the secret.")
 	}
 }
 

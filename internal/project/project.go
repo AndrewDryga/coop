@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -119,11 +120,15 @@ type Box struct {
 
 	Egress      string        `yaml:"egress"`       // "" (unset) | "open" | "filtered" | "none" — the file spells none "offline" (egress.ParseWord)
 	EgressRules []egress.Rule `yaml:"egress_rules"` // requests only; host approval supplies authority
-	AutoUp      *bool         `yaml:"auto_up"`      // auto-start .agent/compose.yml services (default true)
-	Network     *bool         `yaml:"network"`      // join the sibling-services network (default true)
-	Memory      string        `yaml:"memory"`       // docker --memory syntax, passed through (e.g. 4g)
-	CPUs        string        `yaml:"cpus"`         // docker --cpus value
-	Pids        string        `yaml:"pids"`         // --pids-limit: a positive integer that only LOWERS the cap; 0/unlimited parse but never apply
+	// Secrets names, for each secret saved with `coop secrets add`, the requests it may be used for
+	// ("GET https://api.github.com/repos/o/r/**"), in canonical text. The box holds a decoy under the
+	// name; a request, like the rules, until `coop approve` records it.
+	Secrets map[string][]string `yaml:"secrets"`
+	AutoUp  *bool               `yaml:"auto_up"` // auto-start .agent/compose.yml services (default true)
+	Network *bool               `yaml:"network"` // join the sibling-services network (default true)
+	Memory  string              `yaml:"memory"`  // docker --memory syntax, passed through (e.g. 4g)
+	CPUs    string              `yaml:"cpus"`    // docker --cpus value
+	Pids    string              `yaml:"pids"`    // --pids-limit: a positive integer that only LOWERS the cap; 0/unlimited parse but never apply
 }
 
 // Review is the trusted, committed environment used only for a disposable review candidate.
@@ -382,6 +387,9 @@ func Parse(data []byte) (*Project, error) {
 	if err := validateLiteralEnv("box.env", p.Box.Env); err != nil {
 		return nil, err
 	}
+	if err := normalizeSecrets(p.Box.Secrets, p.Box.Env); err != nil {
+		return nil, err
+	}
 	if err := validateLiteralEnv("review.env", p.Review.Env); err != nil {
 		return nil, err
 	}
@@ -404,6 +412,76 @@ func Parse(data []byte) (*Project, error) {
 		}
 	}
 	return &p, nil
+}
+
+const (
+	maxSecrets          = 16
+	maxSecretLines      = 64
+	maxSecretHosts      = 32
+	secretsField        = "box.secrets"
+	secretLineReference = "such as GET https://api.github.com/user"
+)
+
+// boxPlumbingNames are variables Coop sets in every online box to reach its broker. A secret by one
+// of these names would replace the box's own connection settings with a decoy.
+var boxPlumbingNames = []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE",
+	"NODE_EXTRA_CA_CERTS", "GIT_SSL_CAINFO", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"}
+
+// normalizeSecrets rewrites each box.secrets line to its canonical text and refuses a block Coop
+// could not enforce exactly as written.
+func normalizeSecrets(secrets map[string][]string, env map[string]string) error {
+	if len(secrets) > maxSecrets {
+		return fmt.Errorf("%s: %s names more than %d secrets", File, secretsField, maxSecrets)
+	}
+	hosts := map[string]bool{}
+	for name, lines := range secrets {
+		if err := CheckSecretName(name); err != nil {
+			return fmt.Errorf("%s: %s key %q %w", File, secretsField, name, err)
+		}
+		switch {
+		case len(lines) == 0:
+			return fmt.Errorf("%s: %s.%s lists no requests; add at least one, %s", File, secretsField, name, secretLineReference)
+		case len(lines) > maxSecretLines:
+			return fmt.Errorf("%s: %s.%s lists more than %d requests", File, secretsField, name, maxSecretLines)
+		}
+		if _, ok := env[name]; ok {
+			return fmt.Errorf("%s: %s is in both box.env and %s; remove it from box.env, since the box gets a decoy for it", File, name, secretsField)
+		}
+		seen := map[string]bool{}
+		for i, text := range lines {
+			line, err := egress.ParseRequestLine(text)
+			if err != nil {
+				return fmt.Errorf("%s: %s.%s line %d %q %w", File, secretsField, name, i+1, text, err)
+			}
+			canonical := line.String()
+			if seen[canonical] {
+				return fmt.Errorf("%s: %s.%s lists %q twice", File, secretsField, name, canonical)
+			}
+			seen[canonical] = true
+			hosts[line.Host] = true
+			lines[i] = canonical
+		}
+	}
+	if len(hosts) > maxSecretHosts {
+		return fmt.Errorf("%s: %s names more than %d hosts", File, secretsField, maxSecretHosts)
+	}
+	return nil
+}
+
+// CheckSecretName says why name cannot name a secret, as a clause that follows the name; nil when it
+// can. `coop secrets add` and box.secrets refuse the same names.
+func CheckSecretName(name string) error {
+	switch {
+	case !validEnvName(name):
+		return errors.New("must be a POSIX environment name")
+	case len(name) > 64:
+		return errors.New("is longer than 64 characters")
+	case strings.HasPrefix(name, "COOP_"):
+		return errors.New("uses Coop's reserved COOP_ namespace")
+	case slices.Contains(boxPlumbingNames, strings.ToUpper(name)):
+		return errors.New("is a variable Coop sets in the box to reach its broker")
+	}
+	return nil
 }
 
 func validateLiteralEnv(field string, values map[string]string) error {

@@ -415,6 +415,10 @@ type Approval struct {
 	Services map[string]string `json:"services,omitempty"`
 	// Feature captures exclude automatically maintained core dependencies.
 	Features []FeatureApproval `json:"features,omitempty"`
+	// Secrets is each box.secrets name's approved request lines in canonical text, sorted. It is
+	// compared in every online mode, since a secret's lines limit what its real value can do
+	// whatever the box may reach.
+	Secrets map[string][]string `json:"secrets,omitempty"`
 }
 
 // checkDirectory refuses an approval whose project directory is no longer the
@@ -498,6 +502,9 @@ func (s *Store) approval(id string) (*Approval, error) {
 	}
 	if approval.Posture != egress.Filtered && (len(approval.Envelope) != 0 || len(approval.Features) != 0) {
 		return nil, errors.New("network approval rules contradict posture")
+	}
+	if secrets, err := CanonicalSecrets(approval.Secrets); err != nil || !equalJSON(secrets, approval.Secrets) {
+		return nil, errors.New("invalid network approval secrets")
 	}
 	services, err := approvedServices(approval.Envelope, approval.Services)
 	if err != nil || !equalJSON(services, approval.Services) {

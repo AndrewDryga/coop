@@ -1,0 +1,220 @@
+package box
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/networkgateway"
+	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/randid"
+)
+
+// nativeRunSecret is one approved box.secrets entry for this run: the box holds decoy under name,
+// and the run's broker alone holds value.
+type nativeRunSecret struct {
+	name, decoy, value string
+	lines              []egress.RequestLine
+}
+
+// attachProjectSecrets returns the run's broker with the project's approved secrets added, starting
+// one for a run that has no agent account (coop run, coop shell). A run that reaches nothing
+// (offline), a sign-in, or a box that runs no project work uses none. Anything else is refused
+// rather than started without a secret it asked for: the app would fail later, and less clearly.
+func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, policyRepo string) (*nativeRun, error) {
+	secrets := p.Box.Secrets
+	if len(secrets) == 0 || spec.Login || spec.FormatCorrection || spec.HandshakeOnly || spec.ControllerJob || cfg.Egress == "none" {
+		return spec.native, nil
+	}
+	if spec.CapturedEgress != nil && spec.CapturedEgress.Pending != nil {
+		return spec.native, nil // a box that only holds an editor session while approval waits runs no project work
+	}
+	attached, err := approvedRunSecrets(cfg, spec, secrets, policyRepo)
+	if err != nil {
+		return spec.native, err
+	}
+	run := spec.native
+	if run == nil {
+		run = &nativeRun{cfg: cfg.NativeAuthorityConfig(), runID: randid.Hex(16), filtered: cfg.Egress == "filtered"}
+	}
+	run.secrets = attached
+	return run, nil
+}
+
+func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets map[string][]string, policyRepo string) ([]nativeRunSecret, error) {
+	canonical, err := canonicalProjectDir(policyRepo)
+	if err != nil {
+		return nil, err
+	}
+	// The secrets used are exactly the approved ones. Admission compared the file already; reading the
+	// approval again here keeps an edit made since then from riding along.
+	exposed, err := networkExposureRoots(cfg, spec)
+	if err != nil {
+		return nil, err
+	}
+	root, err := NetworkStatePath()
+	if err != nil {
+		return nil, err
+	}
+	approval, err := priorApproval(root, canonical, exposed)
+	if err != nil {
+		return nil, err
+	}
+	requested, err := networkstate.CanonicalSecrets(secrets)
+	if err != nil {
+		return nil, err
+	}
+	if approval == nil || !reflect.DeepEqual(requested, approval.Secrets) {
+		return nil, fmt.Errorf("%s cannot start because box.secrets in %s is not what was approved\n\n  Review it: %s",
+			networkLaunchName(spec), project.File, ApproveCommand(approvingProject(cfg), canonical))
+	}
+	// The store sits in Coop's config root, which protectRunPrivateState fences from every runtime
+	// mount. The mounts it allows by exact path are chosen sub-folders; none may hold the store.
+	path := secretStorePath(cfg)
+	for _, mount := range mountedWritables(cfg, spec) {
+		if pathContains(mount.Host, path) {
+			return nil, fmt.Errorf("the box mounts %s, which holds Coop's secrets in %s", mount.Host, path)
+		}
+	}
+	store, err := readSecretStore(path)
+	if err != nil {
+		return nil, err
+	}
+	provider := spec.native.origins()
+	var attached []nativeRunSecret
+	for _, name := range slices.Sorted(maps.Keys(requested)) {
+		saved, ok := storedSecret{}, false
+		if store != nil {
+			saved, ok = store.Secrets[name]
+		}
+		if !ok {
+			return nil, fmt.Errorf("box.secrets in %s uses %s, which is not saved on this machine\n\n  Save it: coop secrets add %s %s",
+				project.File, name, name, shellHosts(secretHosts(requested[name])))
+		}
+		if extraEnvAssigns(cfg.ExtraRunArgs, name) || extraEnvAssigns(spec.ExtraArgs, name) {
+			return nil, fmt.Errorf("%s is a secret Coop keeps outside the box, so it cannot enter through -e", name)
+		}
+		for _, account := range spec.native.accountsOrNone() {
+			if _, ok := account.seed.Env[name]; ok || slices.Contains(account.agent.CredentialEnvKeys(), name) {
+				return nil, fmt.Errorf("box.secrets in %s uses %s, which %s's sign-in sets in the box; give the secret another name", project.File, name, account.agent.DisplayName())
+			}
+		}
+		var lines []egress.RequestLine
+		for _, text := range requested[name] {
+			line, err := egress.ParseRequestLine(text)
+			if err != nil {
+				return nil, err
+			}
+			if !saved.allows(line.Host) {
+				return nil, fmt.Errorf("box.secrets in %s uses %s on %s, but you saved %s only for %s\n\n  To allow it, save it again with every host: coop secrets add %s %s",
+					project.File, name, line.Host, name, strings.Join(saved.Hosts, ", "), name, shellHosts(appendNew(saved.Hosts, line.Host)))
+			}
+			for _, host := range provider {
+				if egress.MatchesDomain(line.Host, host) {
+					return nil, fmt.Errorf("box.secrets in %s names %s, which belongs to the agent's provider; Coop's sign-in broker already handles it", project.File, host)
+				}
+			}
+			lines = append(lines, line)
+		}
+		attached = append(attached, nativeRunSecret{name: name, decoy: store.secretDecoy(canonical, name), value: saved.Value, lines: lines})
+	}
+	return attached, nil
+}
+
+func (r *nativeRun) accountsOrNone() []*nativeRunAccount {
+	if r == nil {
+		return nil
+	}
+	return r.accounts
+}
+
+func secretHosts(lines []string) []string {
+	var hosts []string
+	for _, text := range lines {
+		if line, err := egress.ParseRequestLine(text); err == nil {
+			hosts = appendNew(hosts, line.Host)
+		}
+	}
+	return hosts
+}
+
+// shellHosts joins hosts for a command a person pastes: a wildcard is quoted, since zsh would expand it.
+func shellHosts(hosts []string) string {
+	quoted := make([]string, len(hosts))
+	for i, host := range hosts {
+		quoted[i] = host
+		if strings.HasPrefix(host, "*.") {
+			quoted[i] = "'" + host + "'"
+		}
+	}
+	return strings.Join(quoted, " ")
+}
+
+func appendNew(list []string, value string) []string {
+	if slices.Contains(list, value) {
+		return list
+	}
+	return append(slices.Clone(list), value)
+}
+
+// secretOrigins is every host pattern the run's secret lines name, sorted: the names the broker
+// terminates TLS for, and in a filtered run the only extra names its leases may reach.
+func (r *nativeRun) secretOrigins() []string {
+	if r == nil {
+		return nil
+	}
+	var hosts []string
+	for _, secret := range r.secrets {
+		for _, line := range secret.lines {
+			hosts = appendNew(hosts, line.Host)
+		}
+	}
+	slices.Sort(hosts)
+	return hosts
+}
+
+// prepareSecrets mints a certificate for each secret origin from the run CA, adds the secrets to the
+// broker's plan and writes their values beside it, in the directory only the broker mounts.
+func (r *nativeRun) prepareSecrets(plan *networkgateway.NativeRunConfig, mint func(host string) ([]byte, []byte, error)) error {
+	if len(r.secrets) == 0 {
+		return nil
+	}
+	values := networkgateway.NativeSecretValues{Version: 1, RunID: r.runID, Values: map[string]string{}}
+	for _, secret := range r.secrets {
+		plan.Secrets = append(plan.Secrets, networkgateway.NativeSecretConfig{Name: secret.name, Decoy: secret.decoy, Lines: slices.Clone(secret.lines)})
+		values.Values[secret.name] = secret.value
+	}
+	for _, host := range r.secretOrigins() {
+		certificate, key, err := mint(host)
+		if err != nil {
+			return err
+		}
+		plan.SecretOrigins = append(plan.SecretOrigins, networkgateway.NativeSecretOrigin{Host: host, Certificate: certificate, Key: key})
+	}
+	data, err := json.Marshal(values)
+	if err != nil {
+		return err
+	}
+	defer clear(data)
+	return config.WriteFileAtomicMode(filepath.Join(r.dir, networkgateway.NativeSecretsFile), data, 0o444)
+}
+
+// removeSecrets deletes the values once the run is over; the broker that read them has stopped.
+func (r *nativeRun) removeSecrets() error {
+	if r == nil || r.dir == "" || len(r.secrets) == 0 {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(r.dir, networkgateway.NativeSecretsFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}

@@ -4,6 +4,12 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Project secrets: a box can use an API token, such as `GH_TOKEN`, without holding it. Save it with
+  `coop secrets add GH_TOKEN api.github.com` and list the requests it may be used for under
+  `box.secrets` in `.agent/project.yaml`; `coop approve` reviews them. The box gets a decoy, and
+  Coop's broker swaps in the real value only on approved requests, in filtered and open runs. A
+  decoy on any other request is refused with the line that would allow it. See
+  [project secrets](docs/networking.md#project-secrets).
 - When an editor session stops waiting for its project's box, for example after `coop approve`, a
   thread with a message waiting now says the box is starting, instead of showing the old reason
   until the box answers.

@@ -300,7 +300,7 @@ func (r *acpNetworkRefresh) adopt() {
 	r.seen = generation
 	r.failed = "" // a new approval may make a replacement that failed before start
 	r.heldBy = nil
-	installed := !r.closed && (capture.Fingerprint != r.capture.Fingerprint || r.capture.HoldsOnly())
+	installed := !r.closed && (capture.Fingerprint != r.capture.Fingerprint || capture.Secrets != r.capture.Secrets || r.capture.HoldsOnly())
 	if installed {
 		r.created = append(r.created, capture)
 		r.capture = capture

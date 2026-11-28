@@ -331,6 +331,75 @@ The following servers still run with their secrets inside the box. co:op names e
 - every server, when the box has no network to reach a helper on (Apple's `container` runtime,
   `--network none` or `--network container:…` in your runtime arguments)
 
+## Project secrets
+
+An app you're building may need a real API token, such as `GH_TOKEN` for GitHub. A project secret
+lets the box use it without holding it: the box gets a decoy under the same name, and co:op's broker
+puts the real value in its place only on the requests you approved.
+
+Save the secret with the hosts it may be sent to:
+
+```sh
+coop secrets add GH_TOKEN api.github.com github.com
+```
+
+co:op asks for the value without showing it and keeps it beside your accounts in
+`~/.config/coop/secrets.json`, which no box can mount. The project can't add hosts to that list.
+
+Then list the requests the secret may be used for in `.agent/project.yaml`, and run `coop approve`:
+
+```yaml
+box:
+  secrets:
+    GH_TOKEN:
+      - GET  https://api.github.com/repos/acme/app/**
+      - POST https://api.github.com/graphql
+```
+
+Each line is a method and an https URL. `GET` also covers `HEAD`, and `ANY` covers every method. In
+the path, `*` matches one segment and `**` any number of them, and a line matches any query string.
+`*.example.com` covers one label under the name, as in network rules, and the secret must be saved
+for `*.example.com` too. `ANY https://api.github.com/**` allows every GitHub API request.
+
+`coop approve` shows each secret's requests and records them with the project's network approval. A
+changed list needs approval again, and until then a launch stops, whether the run is filtered or
+open. Offline runs don't use secrets.
+
+### What happens to a request
+
+The broker reads each request the box sends to a host that one of the lines names. This works in
+filtered and open runs for clients that use the box's `HTTPS_PROXY`.
+
+- If a line approves a request that carries the decoy in a header, the request goes out with the
+  real value. In the `Authorization` header this includes a decoy inside a base64 value, such as
+  Basic auth.
+- If no line approves it, the request is refused with a 403 that names the line to add. Filtered
+  runs record the refusal in `coop net blocked`.
+- A request without the decoy goes out unchanged when a line matches it or the host is otherwise
+  allowed. In a filtered run, a line allows its requests without a network rule.
+- Responses carry the decoy wherever they repeat the real value, or the encoded header the box sent.
+  Range requests go out without their range, so a value never comes back in pieces.
+
+The decoy stays the same for one project on one machine, so a token your app saved in its
+development data keeps working.
+
+### What it doesn't cover
+
+- The decoy is swapped only in headers. A token sent in a URL or a request body arrives as the
+  decoy.
+- Signed requests, such as AWS SigV4, are computed from the secret, so the decoy can't sign them.
+- A WebSocket or other upgraded connection can't use a secret, and a response compressed in a way
+  co:op can't read is refused, since co:op couldn't check what comes back.
+- Compose services don't get secrets.
+- A client that ignores `HTTPS_PROXY` reaches only what the network policy allows, and it sends only
+  the decoy. Node's built-in `fetch` is one: set `NODE_USE_ENV_PROXY: "1"` in `box.env`.
+- The broker answers TLS for a secret's hosts with the run's certificate. Clients that bring their
+  own certificate list, such as Python's certifi, need to use `$SSL_CERT_FILE` instead.
+- A response that repeats the value in another encoding, such as hex, reaches the box.
+- A provider's own hosts, such as `api.openai.com`, can't be named in `box.secrets`.
+- The agent can still do everything the approved requests allow, so give the token only the access
+  your app needs.
+
 ## Project services
 
 A `service:` rule requests access to one project service and needs your approval. Before a filtered

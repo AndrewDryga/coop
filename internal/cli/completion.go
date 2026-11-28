@@ -246,6 +246,14 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 			return setupCommands
 		}
 		return nil
+	case "secrets":
+		if len(prev) == 1 {
+			return secretsCommands
+		}
+		if len(prev) == 2 && prev[1] == "rm" {
+			return box.SecretNames(a.cfg)
+		}
+		return nil
 	case "net":
 		if len(prev) == 1 {
 			return netCommands

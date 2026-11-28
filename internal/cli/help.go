@@ -187,6 +187,7 @@ func renderMenu(p ui.Palette, cfg *config.Config, ref bool) string {
 	row("coop doctor", "check that the box's isolation works")
 	row("coop approve", "review and approve requested project access")
 	row("coop net", "manage this project's network access")
+	row("coop secrets", "let boxes use API secrets they never see")
 	row("coop check-secrets", "check project files for exposed secrets")
 	row("coop sign", "sign unpushed commits with your host key")
 
@@ -264,7 +265,8 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"fork stop", "fork logs", "fork path", "fork open",
 	"up", "down",
 	"doctor", "approve", "net", "net runs", "net inspect", "net check", "net blocked",
-	"net watch", "net export", "net forget", "net setup", "net recover", "check-secrets", "sign",
+	"net watch", "net export", "net forget", "net setup", "net recover",
+	"secrets", "secrets ls", "secrets add", "secrets rm", "check-secrets", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
 	"acp", "sessions", "sessions doctor", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
 	"prompt", "completion")
@@ -1594,6 +1596,63 @@ CONFIGURE ROUTES: .agent/project.yaml
         include: [.agent/kb/web.md]
 
   This includes .agent/kb/web.md when the selected work is under web/.`,
+
+	"secrets": `coop secrets: let boxes use API secrets they never see
+
+Usage: coop secrets [<command>]
+
+COMMANDS
+  ls                    list saved secrets (also the default)
+  add <NAME> <host>...  save a secret for the hosts it may be sent to
+  rm <NAME>             delete a saved secret
+
+  A box gets a decoy under the secret's name. Coop puts the real value in
+  place of the decoy only on requests that box.secrets lists in
+  .agent/project.yaml and that you approved with coop approve.
+
+EXAMPLES
+  coop secrets add GH_TOKEN api.github.com github.com
+  coop secrets rm GH_TOKEN
+
+Command options: coop help secrets <command>`,
+
+	"secrets ls": `coop secrets ls: list saved secrets
+
+Usage: coop secrets ls
+
+  Shows each secret's name and the hosts it may be sent to, never its value.
+
+EXAMPLES
+  coop secrets ls`,
+
+	"secrets add": `coop secrets add: save a secret for the hosts it may be sent to
+
+Usage: coop secrets add <NAME> <host>...
+
+  Asks for the value without showing what you type. It never comes from a
+  pipe or an argument, so it stays out of shell history.
+  Saving a name again replaces its value and hosts.
+
+  The hosts are a limit the project cannot widen: box.secrets can use the
+  secret only on requests to them. *.example.com covers one label under
+  example.com. Secrets are kept in Coop's config folder, which no box reads.
+
+  To use it, list its requests under box.secrets in .agent/project.yaml,
+  then run coop approve.
+
+EXAMPLES
+  coop secrets add GH_TOKEN api.github.com github.com`,
+
+	"secrets rm": `coop secrets rm: delete a saved secret
+
+Usage: coop secrets rm <NAME>
+
+  Running boxes keep the value until they stop. A project that still lists
+  the secret under box.secrets cannot start until you save it again, or
+  remove it from box.secrets and run coop approve.
+
+EXAMPLES
+  coop secrets rm GH_TOKEN`,
 
 	"check-secrets": `coop check-secrets: check project files for exposed secrets
 

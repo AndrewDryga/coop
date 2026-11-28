@@ -1,0 +1,135 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+var secretsCommands = []string{"ls", "add", "rm"}
+
+var (
+	readSecretValue       = ui.ReadSecret
+	secretInputIsTerminal = loginInputIsTerminal
+)
+
+// cmdSecrets manages the secrets a project's box.secrets can ask to use: a bare `coop secrets` lists
+// them, since there is nothing else to show first.
+func (a *app) cmdSecrets(args []string) (int, error) {
+	if len(args) == 0 {
+		return a.listSecrets()
+	}
+	verb, rest := args[0], args[1:]
+	switch verb {
+	case "ls":
+		if err := rejectArgs("secrets ls", rest); err != nil {
+			return 2, err
+		}
+		return a.listSecrets()
+	case "add":
+		return a.addSecret(rest)
+	case "rm":
+		return a.removeSecret(rest)
+	default:
+		if strings.HasPrefix(verb, "-") {
+			return 2, unknownOptionErr(verb, "coop secrets", nil)
+		}
+		return 2, unknownSubcommandErr("secrets", verb, secretsCommands)
+	}
+}
+
+func (a *app) listSecrets() (int, error) {
+	secrets, err := box.ListSecrets(a.cfg)
+	if err != nil {
+		return -1, err
+	}
+	if len(secrets) == 0 {
+		ui.Note("No secrets saved.\n\nSave one:\n  coop secrets add GH_TOKEN api.github.com")
+		return 0, nil
+	}
+	width := 0
+	for _, secret := range secrets {
+		width = max(width, len(secret.Name))
+	}
+	fmt.Println("Secrets")
+	for _, secret := range secrets {
+		fmt.Printf("  %s  %s\n", padRight(secret.Name, width), strings.Join(secret.Hosts, ", "))
+	}
+	return 0, nil
+}
+
+func (a *app) addSecret(args []string) (int, error) {
+	const usage = "coop secrets add <NAME> <host>..."
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			return 2, unknownOptionErr(arg, "coop secrets add", nil)
+		}
+	}
+	switch len(args) {
+	case 0:
+		return 2, ui.MissingArgument("secret name", "coop secrets add", usage)
+	case 1:
+		return 2, ui.MissingArgument("host", "coop secrets add", usage)
+	}
+	name := args[0]
+	hosts, err := box.CheckSecretTarget(name, args[1:])
+	if err != nil {
+		return 2, &ui.UsageError{Headline: "Cannot save this secret", Cause: sentence(err.Error()),
+			Rows: [][2]string{{"Usage:", usage}, {"Help:", "coop help secrets add"}}}
+	}
+	// The value is typed, never piped: a pipe or an argument would leave it in shell history or in
+	// another process's reach.
+	if !secretInputIsTerminal() {
+		return 2, &ui.UsageError{
+			Headline: `"coop secrets add" needs an interactive terminal`,
+			Cause:    "Run it directly in your terminal and type or paste the value at the prompt.",
+			Rows:     [][2]string{{"Help:", "coop help secrets add"}},
+		}
+	}
+	value, err := readSecretValue(name + ": ")
+	if errors.Is(err, ui.ErrCancelled) {
+		ui.Note("\nCancelled. Nothing was saved.")
+		return interruptedStatus, nil
+	}
+	if err != nil {
+		return -1, err
+	}
+	defer clear(value)
+	replaced, err := box.SaveSecret(a.cfg, name, hosts, value)
+	if err != nil {
+		return -1, err
+	}
+	verb := "Saved"
+	if replaced {
+		verb = "Replaced"
+	}
+	ui.OK("%s %s for %s", verb, name, strings.Join(hosts, ", "))
+	ui.Note("\nList the requests it may be used for in .agent/project.yaml, then run coop approve:\n"+
+		"  box:\n    secrets:\n      %s:\n        - GET https://%s/**", name, strings.TrimPrefix(hosts[0], "*."))
+	return 0, nil
+}
+
+func (a *app) removeSecret(args []string) (int, error) {
+	const usage = "coop secrets rm <NAME>"
+	if len(args) == 0 {
+		return 2, ui.MissingArgument("secret name", "coop secrets rm", usage)
+	}
+	if strings.HasPrefix(args[0], "-") {
+		return 2, unknownOptionErr(args[0], "coop secrets rm", nil)
+	}
+	if len(args) > 1 {
+		return 2, extraArgErr(args[1], "coop secrets rm", usage, nil)
+	}
+	removed, err := box.RemoveSecret(a.cfg, args[0])
+	if err != nil {
+		return -1, err
+	}
+	if !removed {
+		return 1, fmt.Errorf("no secret named %s is saved; list them: coop secrets", args[0])
+	}
+	ui.OK("Removed %s", args[0])
+	return 0, nil
+}

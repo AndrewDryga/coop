@@ -1,0 +1,60 @@
+---
+name: project-secrets
+description: box.secrets — the owner's store locks a secret to hosts, the network approval records its request lines, the box holds a decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines
+subsystem: networking
+sources: [internal/egress/secret_lines.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go]
+updated: 2026-11-28
+---
+
+Three authorities, one per question, so no single file can widen a secret:
+
+1. **Which hosts** — `coop secrets add NAME HOST...` writes `<BoxHome>/secrets.json` (0600,
+   `config.WithLock`, terminal-only value via `ui.ReadSecret`). BoxHome is one of
+   `ConfigExposureRoots`, which `protectRunPrivateState` fences from every runtime mount, so the
+   store has the same protection as account `authority.json`. Do NOT run
+   `networkstate.CheckPathExposure` on it: that helper treats every config root as exposed and would
+   always refuse. `attachProjectSecrets` instead refuses an exact-allowed mount that holds the file.
+2. **Which requests** — `box.secrets` lines (`egress.ParseRequestLine`, canonical text) are a
+   request, recorded by `coop approve` in the project's network `Approval.Secrets` (sorted per name,
+   `networkstate.CanonicalSecrets`). `pendingApproval` compares them in EVERY online mode —
+   including a one-off `--egress open`, which skips the rules — and only offline skips them.
+   `holdingAdmission` strips them so an editor's holding child never carries secrets.
+3. **What the box holds** — a decoy, `coop_decoy_<NAME>_<hmac>`, keyed by the store's `decoy_key`
+   over the canonical project path: stable per project per machine, so app data that saved it keeps
+   working. `box.Run` calls `attachProjectSecrets` right after `planNativeRun`; a run with no agent account
+   (`coop run`, `coop shell`) gets a secrets-only `nativeRun`, which the gateway accepts as a config
+   with no accounts. It re-reads the
+   approval (an edit after admission must not ride along) and refuses a missing secret, a line host
+   outside the saved hosts, `-e NAME`, a provider host, or a name a sign-in seed sets. The value is
+   dropped from the env file with the seed keys and the box gets `-e NAME=<decoy>`.
+
+The values ride the existing native broker: `nativeRun.prepareSecrets` mints one leaf per secret
+origin pattern (a `*.x.y` pattern gets a wildcard leaf) from the run CA and writes the values to
+`secrets.json` beside `config.json` (the config holds only names, decoys and lines). In the gateway
+`nativeRunRuntime.serve` puts `secretBroker` innermost in the CONNECT chain, before the ordinary
+proxy. Filtered runs dial upstream through `credentialBroker.dial` with one resolver per pattern,
+and the controller admits those leases from `LaunchConfig.SecretOrigins` (patterns, matched with
+`egress.MatchesDomain`), never from the agent policy. Open runs dial directly. Every connection to a
+secret host passes the broker, so its slots are `MaxGuardFlows` and it caps no body.
+
+The broker swaps the decoy as text in every header, but decodes base64 only in `Authorization`: a
+re-encoded token there is added to the request's scrub pairs, so an echo returns the token the box
+sent. Never decode other headers — the broker would base64-encode the value on demand for an echoing
+endpoint (security review, 2026-11-28). A carried decoy is refused when no line of THAT secret
+matches, on a path `egress.CleanRequestPath` rejects (decoded `..` prefixes, `;`, slashes, invalid
+UTF-8), on an `Upgrade`, and with a `_method` query unless an `ANY` line covers it; method/URL
+override headers are dropped. A request without the decoy passes when any line matches it or
+`ordinary(host, 443)` allows it (open runs have no `ordinary`). Responses: `Accept-Encoding`,
+`Range` and `If-Range` are dropped so the transport takes gzip and decodes it; any other
+`Content-Encoding` on a carried request is refused (`secret_broker_encoding_refused`).
+`scrubbingWriter` scrubs every header block (1xx included) and the trailers after `ServeHTTP`;
+`scrubReader` scrubs bodies, holding back only a possible needle prefix (SSE stays live).
+
+Elsewhere: `CapturedEgress.Secrets` (`networkstate.SecretsDigest`) lets a filtered `coop acp`
+session move to a new box when only the secrets changed — the policy fingerprint does not cover
+them. `approvalMode` keeps `COOP_EGRESS` as the posture of a first, secrets-only approval, and
+`pendingSecrets` skips a project that resolves offline. Remote controller jobs never read
+`box.secrets` (their project is empty in `box.Run`).
+
+## Changelog
+- 2026-11-28 — created with the feature (task 2026-11-28-keep-project-secrets-like-gh-token-outside-the-b).

@@ -30,8 +30,11 @@ import (
 type CapturedEgress struct {
 	Store                                 *networkstate.Store
 	Project, Fingerprint, QualificationID string
-	SessionID, AttemptID                  string
-	JobDigest                             string
+	// Secrets is networkstate.SecretsDigest of the box.secrets this capture was admitted with. The
+	// policy fingerprint does not cover them, so a supervisor compares both.
+	Secrets              string
+	SessionID, AttemptID string
+	JobDigest            string
 	// ApprovalGeneration is the host's approval generation read just before this capture's
 	// approval was: a later change advances past it. Zero when it could not be read, which a
 	// supervisor treats as "check again".
@@ -408,7 +411,8 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 		f.native.runID = f.record.ID
 	}
 	launch := networkgateway.LaunchConfig{Version: 1, RunID: f.record.ID, Epoch: f.record.Epoch, AgentUID: uint32(f.agentIdentity.uid), Policy: policy, Protected: protected,
-		Services: f.services, ServiceProxyClients: f.serviceProxyClients, Serve: servePorts, Ingress: ingress, Brokers: f.broker.gatewayRoutes(), NativeOrigins: f.native.origins()}
+		Services: f.services, ServiceProxyClients: f.serviceProxyClients, Serve: servePorts, Ingress: ingress, Brokers: f.broker.gatewayRoutes(), NativeOrigins: f.native.origins(),
+		SecretOrigins: f.native.secretOrigins()}
 	if err := launch.Validate(); err != nil {
 		return f, err
 	}

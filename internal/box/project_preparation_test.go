@@ -1693,11 +1693,11 @@ func TestEditorBoxStampChangesWhenAPersonMayHaveActed(t *testing.T) {
 			t.Cleanup(release)
 		},
 		"an approval, anywhere on this host": func() {
-			review, err := x.f.store.ReviewApproval(x.repo, egress.Filtered, nil, nil, nil)
+			review, err := x.f.store.ReviewApproval(x.repo, egress.Filtered, nil, nil, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := x.f.store.Approve(t.Context(), x.repo, egress.Filtered, nil, nil, nil, review.Digest); err != nil {
+			if err := x.f.store.Approve(t.Context(), x.repo, egress.Filtered, nil, nil, nil, nil, review.Digest); err != nil {
 				t.Fatal(err)
 			}
 		},

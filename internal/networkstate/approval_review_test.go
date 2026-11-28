@@ -21,11 +21,11 @@ func approve(s *Store, project string, mode egress.Mode, requests []egress.Rule,
 	if err != nil {
 		return err
 	}
-	review, err := s.ReviewApproval(project, mode, requests, bundles, services)
+	review, err := s.ReviewApproval(project, mode, requests, bundles, services, nil)
 	if err != nil {
 		return err
 	}
-	return s.Approve(context.Background(), project, mode, requests, bundles, services, review.Digest)
+	return s.Approve(context.Background(), project, mode, requests, bundles, services, nil, review.Digest)
 }
 
 // approvalServiceDigests stands in for the box's Compose read: one stable digest
@@ -58,7 +58,7 @@ func TestApprovalReviewPublishesOnlyReviewedRules(t *testing.T) {
 	s, project := openStore(t), t.TempDir()
 	requests := []egress.Rule{rule("reviewed.example.com")}
 	before := inventory(t, s)
-	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil)
+	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil)
 	if err != nil || review.Before != nil || review.After == nil || !lowerHex(review.Digest, 64) {
 		t.Fatal(review, err)
 	}
@@ -74,7 +74,7 @@ func TestApprovalReviewPublishesOnlyReviewedRules(t *testing.T) {
 	review.After.Posture = egress.Open
 	review.After.Envelope[0].To.Domain = "changed-display.example.com"
 	review.After.Envelope[0].Ports[0] = 9443
-	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, review.Digest); err != nil {
+	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, review.Digest); err != nil {
 		t.Fatal(err)
 	}
 	approval, err := s.Approval(project)
@@ -82,7 +82,7 @@ func TestApprovalReviewPublishesOnlyReviewedRules(t *testing.T) {
 		t.Fatal("display mutation became a grant", approval, err)
 	}
 	// The same digest describes a view that no longer exists.
-	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, review.Digest); !errors.Is(err, ErrApprovalChanged) {
+	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, review.Digest); !errors.Is(err, ErrApprovalChanged) {
 		t.Fatal("stale review published again", err)
 	}
 	mode := egress.Filtered
@@ -108,7 +108,7 @@ func TestApprovalReviewReenrollsAMovedProjectMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	requests := []egress.Rule{rule("docs.example.com")}
-	oldReview, err := s.ReviewApproval(oldPath, egress.Filtered, requests, nil, nil)
+	oldReview, err := s.ReviewApproval(oldPath, egress.Filtered, requests, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestApprovalReviewReenrollsAMovedProjectMarker(t *testing.T) {
 	if err := os.Rename(oldPath, newPath); err != nil {
 		t.Fatal(err)
 	}
-	newReview, err := s.ReviewApproval(newPath, egress.Filtered, requests, nil, nil)
+	newReview, err := s.ReviewApproval(newPath, egress.Filtered, requests, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("review moved project: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestApprovalReviewReenrollsAMovedProjectMarker(t *testing.T) {
 	if _, err := os.Stat(oldAnchor); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("old private anchor survived re-enrollment: %v", err)
 	}
-	if err := s.Approve(context.Background(), newPath, egress.Filtered, requests, nil, nil, newReview.Digest); err != nil {
+	if err := s.Approve(context.Background(), newPath, egress.Filtered, requests, nil, nil, nil, newReview.Digest); err != nil {
 		t.Fatalf("approve moved project: %v", err)
 	}
 }
@@ -135,7 +135,7 @@ func TestApprovalReviewCopiedMarkerCannotRetireAnotherProjectsAnchor(t *testing.
 	s := openStore(t)
 	projectA, projectB := t.TempDir(), t.TempDir()
 	requests := []egress.Rule{rule("docs.example.com")}
-	reviewA, err := s.ReviewApproval(projectA, egress.Filtered, requests, nil, nil)
+	reviewA, err := s.ReviewApproval(projectA, egress.Filtered, requests, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,13 +146,13 @@ func TestApprovalReviewCopiedMarkerCannotRetireAnotherProjectsAnchor(t *testing.
 	if err := os.WriteFile(filepath.Join(projectB, ProjectApprovalMarker), marker, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReviewApproval(projectB, egress.Filtered, requests, nil, nil); err == nil {
+	if _, err := s.ReviewApproval(projectB, egress.Filtered, requests, nil, nil, nil); err == nil {
 		t.Fatal("a copied marker was accepted as a moved checkout")
 	}
 	if err := s.validateProjectAnchor(projectA, reviewA.After); err != nil {
 		t.Fatalf("copied marker retired the original project's private anchor: %v", err)
 	}
-	if err := s.Approve(context.Background(), projectA, egress.Filtered, requests, nil, nil, reviewA.Digest); err != nil {
+	if err := s.Approve(context.Background(), projectA, egress.Filtered, requests, nil, nil, nil, reviewA.Digest); err != nil {
 		t.Fatalf("original review could not commit after copied-marker attempt: %v", err)
 	}
 }
@@ -162,7 +162,7 @@ func TestApprovalReviewExplainsHowToRecoverAMalformedReservedMarker(t *testing.T
 	if err := os.WriteFile(filepath.Join(project, ProjectApprovalMarker), []byte("not coop\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.ReviewApproval(project, egress.Filtered, []egress.Rule{rule("docs.example.com")}, nil, nil)
+	_, err := s.ReviewApproval(project, egress.Filtered, []egress.Rule{rule("docs.example.com")}, nil, nil, nil)
 	if err == nil {
 		t.Fatal("malformed reserved marker was accepted")
 	}
@@ -178,14 +178,14 @@ func TestApprovalReviewExplainsHowToRecoverAMalformedReservedMarker(t *testing.T
 func TestApprovalReviewExplainsHowToRecoverAMarkerWithoutItsAnchor(t *testing.T) {
 	s, project := openStore(t), t.TempDir()
 	requests := []egress.Rule{rule("docs.example.com")}
-	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil)
+	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(s.Path(), projectAnchorName(review.After.ProjectID, review.After.ProjectAnchor))); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.ReviewApproval(project, egress.Filtered, requests, nil, nil)
+	_, err = s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil)
 	if err == nil {
 		t.Fatal("a marker without its private anchor was accepted")
 	}
@@ -205,21 +205,23 @@ func TestApprovalReviewExplainsHowToRecoverAMarkerWithoutItsAnchor(t *testing.T)
 func TestApprovalDigestBindsTheExactReviewedRequest(t *testing.T) {
 	s, project := openStore(t), t.TempDir()
 	requests := []egress.Rule{rule("reviewed.example.com")}
-	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil)
+	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	changes := map[string]func() error{
 		"other rules": func() error {
-			return s.Approve(context.Background(), project, egress.Filtered, []egress.Rule{rule("other.example.com")}, nil, nil, review.Digest)
+			return s.Approve(context.Background(), project, egress.Filtered, []egress.Rule{rule("other.example.com")}, nil, nil, nil, review.Digest)
 		},
 		"other mode": func() error {
-			return s.Approve(context.Background(), project, egress.Open, nil, nil, nil, review.Digest)
+			return s.Approve(context.Background(), project, egress.Open, nil, nil, nil, nil, review.Digest)
 		},
 		"other digest": func() error {
-			return s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, strings.Repeat("a", 64))
+			return s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, strings.Repeat("a", 64))
 		},
-		"no digest": func() error { return s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, "") },
+		"no digest": func() error {
+			return s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, "")
+		},
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
@@ -240,7 +242,7 @@ func TestApprovalDigestBindsTheExactReviewedRequest(t *testing.T) {
 	if err := approve(other, project, egress.Filtered, []egress.Rule{rule("second.example.com")}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, review.Digest); !errors.Is(err, ErrApprovalChanged) {
+	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, review.Digest); !errors.Is(err, ErrApprovalChanged) {
 		t.Fatal("stale review overwrote a concurrent decision", err)
 	}
 	approval, err := s.Approval(project)
@@ -261,7 +263,7 @@ func TestApprovalRefusesLostIdentityAndCancellation(t *testing.T) {
 				}
 			}
 			requests := []egress.Rule{rule("reviewed.example.com")}
-			review, err := s.ReviewApproval(argument, egress.Filtered, requests, nil, nil)
+			review, err := s.ReviewApproval(argument, egress.Filtered, requests, nil, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -289,7 +291,7 @@ func TestApprovalRefusesLostIdentityAndCancellation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.Approve(ctx, argument, egress.Filtered, requests, nil, nil, review.Digest); err == nil {
+			if err := s.Approve(ctx, argument, egress.Filtered, requests, nil, nil, nil, review.Digest); err == nil {
 				t.Fatal("changed identity or cancellation published a grant")
 			}
 			if _, err := os.Stat(filepath.Join(s.Path(), "approval-"+projectID+".json")); !os.IsNotExist(err) {
@@ -340,7 +342,7 @@ func TestApproveRefusesAMarkerItCannotUseInPlainWords(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := openStore(t)
 			project := test.marker(t, s)
-			_, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil)
+			_, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil)
 			if err == nil || !strings.HasPrefix(err.Error(), test.says+"; ") || strings.Count(err.Error(), "coop approve") != 1 ||
 				!strings.Contains(err.Error(), "rm -- ./.coop-network-approval") {
 				t.Fatalf("review = %v, want %q and the steps once", err, test.says)
@@ -511,7 +513,7 @@ func TestDiscardUnapprovedReviewLeavesNoMarkerOnlyBeforeAnApproval(t *testing.T)
 	requests := []egress.Rule{rule("reviewed.example.com")}
 	review := func() ApprovalReview {
 		t.Helper()
-		r, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil)
+		r, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -531,7 +533,7 @@ func TestDiscardUnapprovedReviewLeavesNoMarkerOnlyBeforeAnApproval(t *testing.T)
 	if second.Before != nil || second.After.ProjectAnchor == first.After.ProjectAnchor {
 		t.Fatal("the next review did not start from scratch", second.Before)
 	}
-	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, second.Digest); err != nil {
+	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, second.Digest); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DiscardUnapprovedReview(context.Background(), project); err != nil {

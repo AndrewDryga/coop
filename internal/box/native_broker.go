@@ -61,6 +61,8 @@ type nativeRun struct {
 	workers       sync.WaitGroup
 	// A filtered box can never reach what a Dropped query asks for, so only it drops the query.
 	filtered bool
+	// secrets are the project's approved box.secrets (attachProjectSecrets).
+	secrets []nativeRunSecret
 }
 
 func planNativeRun(ctx context.Context, cfg *config.Config, rt runtime.Runtime, spec RunSpec) (*nativeRun, error) {
@@ -580,6 +582,9 @@ func (r *nativeRun) agentArgs(artifacts compositionArtifactOps) ([]string, error
 			args = append(args, "--mount", networkMount("bind", helper, target, true), "-e", "GROK_AUTH_PROVIDER_COMMAND="+target)
 		}
 	}
+	for _, secret := range r.secrets {
+		args = append(args, "-e", secret.name+"="+secret.decoy)
+	}
 	return args, nil
 }
 
@@ -769,6 +774,9 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 			return errors.New("native account changed during launch; retry with the selected host account")
 		}
 	}
+	if err := r.prepareSecrets(&plan, func(host string) ([]byte, []byte, error) { return nativeLeafCertificate(ca, key, host) }); err != nil {
+		return err
+	}
 	data, err := json.Marshal(plan)
 	if err != nil {
 		return err
@@ -915,7 +923,7 @@ func (r *nativeRun) close() error {
 			}
 		}
 	}
-	return result
+	return errors.Join(result, r.removeSecrets())
 }
 
 func nativeCertificateAuthority() (*x509.Certificate, *ecdsa.PrivateKey, []byte, error) {

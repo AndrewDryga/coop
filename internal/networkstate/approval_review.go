@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/fsidentity"
@@ -30,24 +31,25 @@ type ApprovalReview struct {
 // its arguments must be the same snapshot the operator sees, and Approve later authenticates that
 // snapshot and binding by their digest. Never re-read repository YAML between review and Approve.
 // services carries each `service:` grant's reviewed Compose definition plus its
-// startup dependencies. Only the rules grant network access.
-func (s *Store) ReviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string) (ApprovalReview, error) {
-	review, _, err := s.reviewApproval(project, mode, requests, bundles, services, true)
+// startup dependencies. Only the rules grant network access. secrets is box.secrets: the requests
+// each saved secret may be used for.
+func (s *Store) ReviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string) (ApprovalReview, error) {
+	review, _, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, true)
 	return review, err
 }
 
 // ReviewApprovalExisting prepares a review only when the project's current hardlink binding can
 // be reused byte-for-byte. transition is true when creating or re-enrolling the binding would be
 // required; the caller can then take its cross-box exclusive lock and retry ReviewApproval.
-func (s *Store) ReviewApprovalExisting(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string) (review ApprovalReview, transition bool, err error) {
-	review, _, err = s.reviewApproval(project, mode, requests, bundles, services, false)
+func (s *Store) ReviewApprovalExisting(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string) (review ApprovalReview, transition bool, err error) {
+	review, _, err = s.reviewApproval(project, mode, requests, bundles, services, secrets, false)
 	if errors.Is(err, errProjectAnchorTransition) {
 		return ApprovalReview{}, true, nil
 	}
 	return review, false, err
 }
 
-func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, allowAnchorTransition bool) (ApprovalReview, []egress.Bundle, error) {
+func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, allowAnchorTransition bool) (ApprovalReview, []egress.Bundle, error) {
 	if err := s.intactAuthority(); err != nil {
 		return ApprovalReview{}, nil, err
 	}
@@ -92,6 +94,9 @@ func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egre
 	after := &Approval{Version: networkApprovalVersion, ProjectID: id, Posture: mode, Envelope: rules,
 		ProjectAnchor: anchor, Features: features}
 	if after.Services, err = approvedServices(rules, services); err != nil {
+		return ApprovalReview{}, nil, err
+	}
+	if after.Secrets, err = CanonicalSecrets(secrets); err != nil {
 		return ApprovalReview{}, nil, err
 	}
 	if data, err := json.Marshal(after); err != nil || len(data) > maxPrivateRecordBytes {
@@ -167,11 +172,11 @@ func copyApproval(value *Approval) *Approval {
 // Approve is a host operation. It never rereads repository configuration: the
 // caller passes back the exact rules it displayed plus the review digest, and
 // a changed pending request or stored approval fails with ErrApprovalChanged.
-func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, digest string) error {
+func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, digest string) error {
 	if !lowerHex(digest, 64) {
 		return errors.New("network approval requires the digest of a current review")
 	}
-	review, selected, err := s.reviewApproval(project, mode, requests, bundles, services, false)
+	review, selected, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, false)
 	if errors.Is(err, errProjectAnchorTransition) {
 		return ErrApprovalChanged
 	}
@@ -182,7 +187,7 @@ func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, r
 		return ErrApprovalChanged
 	}
 	err = s.lockRecord(ctx, "approval", review.After.ProjectID, func() error {
-		current, _, err := s.reviewApproval(project, mode, requests, bundles, services, false)
+		current, _, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, false)
 		if errors.Is(err, errProjectAnchorTransition) {
 			return ErrApprovalChanged
 		}
@@ -219,6 +224,43 @@ func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, r
 		return err
 	}
 	return nil
+}
+
+// CanonicalSecrets is the form an approval stores box.secrets in: every line in canonical text,
+// sorted and unique per name, and nil for none. A line Coop cannot read is an error.
+func CanonicalSecrets(secrets map[string][]string) (map[string][]string, error) {
+	if len(secrets) == 0 {
+		return nil, nil
+	}
+	out := make(map[string][]string, len(secrets))
+	for name, lines := range secrets {
+		if len(lines) == 0 {
+			return nil, fmt.Errorf("box.secrets.%s lists no requests", name)
+		}
+		canonical := make([]string, 0, len(lines))
+		for _, text := range lines {
+			line, err := egress.ParseRequestLine(text)
+			if err != nil {
+				return nil, fmt.Errorf("box.secrets.%s line %q %w", name, text, err)
+			}
+			canonical = append(canonical, line.String())
+		}
+		slices.Sort(canonical)
+		out[name] = slices.Compact(canonical)
+	}
+	return out, nil
+}
+
+// SecretsDigest identifies a box.secrets block by its canonical lines; "" for none. A filtered
+// capture carries it so a supervisor sees a change that alters only the secrets.
+func SecretsDigest(secrets map[string][]string) string {
+	canonical, err := CanonicalSecrets(secrets)
+	if err != nil || len(canonical) == 0 {
+		return ""
+	}
+	data, _ := json.Marshal(canonical)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // approvedServices keeps the reviewed definitions of direct services and their

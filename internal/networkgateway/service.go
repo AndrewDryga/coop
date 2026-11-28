@@ -130,6 +130,9 @@ type LaunchConfig struct {
 	// guard-only mount and never in this controller-readable file.
 	Brokers       []CredentialBrokerRoute `json:"credential_brokers,omitempty"`
 	NativeOrigins []string                `json:"native_origins,omitempty"`
+	// SecretOrigins are the host patterns approved box.secrets lines name. Only the guard's secret
+	// broker may lease them; the agent's own policy is unchanged.
+	SecretOrigins []string `json:"secret_origins,omitempty"`
 }
 
 // CredentialBrokerRoute is one exact endpoint a brokered credential reaches — a provider's API, or
@@ -317,6 +320,16 @@ func (c LaunchConfig) Validate() error {
 			return Failure("gateway_configuration_invalid")
 		}
 	}
+	if len(c.SecretOrigins) > maxSecretOrigins || len(c.SecretOrigins) > 0 && slices.Contains(c.Serve, 15445) {
+		return Failure("gateway_configuration_invalid")
+	}
+	for i, pattern := range c.SecretOrigins {
+		name, err := egress.NormalizeDomain(pattern, true)
+		if err != nil || name != pattern || slices.Contains(c.SecretOrigins[:i], pattern) ||
+			slices.ContainsFunc(c.NativeOrigins, func(host string) bool { return egress.MatchesDomain(pattern, host) }) {
+			return Failure("gateway_configuration_invalid")
+		}
+	}
 	if c.Version != 1 || !validAgentUID(c.AgentUID) || !lowerHex(c.RunID, 32) || !lowerHex(c.Epoch, 32) || !lowerHex(c.Policy.Fingerprint, 64) || c.Policy.Version != egress.Version ||
 		len(c.Policy.Grants) > egress.MaxGrants || len(c.Protected) > MaxProtectedRanges || c.Policy.RequireSupported() != nil {
 		return Failure("gateway_configuration_invalid")
@@ -393,6 +406,7 @@ func RunController(ctx context.Context, config LaunchConfig) error {
 		return err
 	}
 	c.nativeOrigins = slices.Clone(config.NativeOrigins)
+	c.secretOrigins = slices.Clone(config.SecretOrigins)
 	c.kernel.read = readKernelCounters
 	return c.ServeControl(ctx, ControllerSocket)
 }

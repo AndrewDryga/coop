@@ -882,7 +882,8 @@ func netBlockedVerb(reason string) string {
 		"enforcement_unavailable", "clock_unavailable", "clock_deadline_invalid", "dns_unavailable", "dns_no_address",
 		"dns_ttl_expired", "dns_capacity_exceeded", "dns_upstream_invalid",
 		"gateway_admission_invalid", "gateway_destination_unknown",
-		"controller_message_invalid", "controller_socket_unavailable", "controller_stopped":
+		"controller_message_invalid", "controller_socket_unavailable", "controller_stopped",
+		"secret_broker_upstream_unavailable":
 		return "could not be reached"
 	}
 	return "was blocked"
@@ -960,7 +961,9 @@ func netNoDraftReason(event networkview.Denial) string {
 	switch event.Reason {
 	case "protected_destination", "unsafe_dns_answer", "tls_name_missing", "tls_name_invalid", "dns_type_unsupported",
 		"native_account_unavailable", "native_broker_revoked", "native_broker_request_refused",
-		"native_broker_account_refused", "native_broker_origin_refused", "native_broker_connect_refused":
+		"native_broker_account_refused", "native_broker_origin_refused", "native_broker_connect_refused",
+		"secret_request_refused", "secret_host_request_refused", "secret_broker_connect_refused",
+		"secret_broker_origin_refused", "secret_broker_encoding_refused":
 		return ""
 	}
 	return "The record has no connection type or port to use in a rule."

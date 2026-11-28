@@ -330,7 +330,7 @@ func TestSnapshotForkApprovalRefusesMarkersWithoutChangingParentAuthority(t *tes
 					t.Fatal(err)
 				}
 			case "preexisting fork marker":
-				if _, err := s.ReviewApproval(fork, egress.Filtered, []egress.Rule{rule("fork-review.example.com")}, nil, nil); err != nil {
+				if _, err := s.ReviewApproval(fork, egress.Filtered, []egress.Rule{rule("fork-review.example.com")}, nil, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			}

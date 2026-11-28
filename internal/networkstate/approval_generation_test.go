@@ -57,7 +57,7 @@ func TestApprovalGenerationAdvancesOnEveryApprovalChange(t *testing.T) {
 	if _, err := s.Admit(other, Admission{InvocationMode: &mode, Requests: []egress.Rule{rule("other.example.com")}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReviewApproval(other, egress.Filtered, []egress.Rule{rule("next.example.com")}, nil, nil); err != nil {
+	if _, err := s.ReviewApproval(other, egress.Filtered, []egress.Rule{rule("next.example.com")}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := approvalGenerationOf(t, s); got != last {

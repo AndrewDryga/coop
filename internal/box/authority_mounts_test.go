@@ -65,7 +65,7 @@ func anchoredProjectFixture(t *testing.T) (RunSpec, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if _, err := store.ReviewApproval(project, egress.Filtered, nil, nil, nil); err != nil {
+	if _, err := store.ReviewApproval(project, egress.Filtered, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return RunSpec{Repo: project}, state

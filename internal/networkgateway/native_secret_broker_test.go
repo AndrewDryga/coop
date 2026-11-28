@@ -1,0 +1,564 @@
+package networkgateway
+
+import (
+	"bufio"
+	"compress/gzip"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"testing/iotest"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/egress"
+)
+
+const (
+	testSecretValue = "ghp_real_secret_value_0123456789"
+	testSecretDecoy = "coop_decoy_GH_TOKEN_0123456789abcdef0123456789abcdef"
+)
+
+func mustLines(t *testing.T, texts ...string) []egress.RequestLine {
+	t.Helper()
+	var lines []egress.RequestLine
+	for _, text := range texts {
+		line, err := egress.ParseRequestLine(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+type secretFixture struct {
+	broker   *secretBroker
+	client   *http.Client
+	mu       sync.Mutex
+	received []*http.Request
+	fallback int
+}
+
+func (f *secretFixture) last(t *testing.T) *http.Request {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.received) == 0 {
+		t.Fatal("the upstream received nothing")
+	}
+	return f.received[len(f.received)-1]
+}
+
+func (f *secretFixture) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.received)
+}
+
+// newSecretFixture runs a client through the broker, as a box's HTTPS_PROXY does, to a real TLS
+// upstream for api.github.test that the broker reaches with its own verified client.
+func newSecretFixture(t *testing.T, ordinary func(string, int) egress.Decision, upstream http.HandlerFunc) *secretFixture {
+	t.Helper()
+	f := &secretFixture{}
+	runCA, runKey, runPEM := newMarketplaceTestCA(t)
+	_, leafPEM, leafKey := newMarketplaceLeafCert(t, runCA, runKey, "api.github.test")
+	_, wildPEM, wildKey := newMarketplaceLeafCert(t, runCA, runKey, "*.uploads.test")
+	upstreamCA, upstreamKey, _ := newMarketplaceTestCA(t)
+	upstreamCert, _, _ := newMarketplaceLeafCert(t, upstreamCA, upstreamKey, "api.github.test")
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.received = append(f.received, r.Clone(context.Background()))
+		f.mu.Unlock()
+		upstream(w, r)
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{upstreamCert}, NextProtos: []string{"h2", "http/1.1"}}
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	config := NativeRunConfig{RunID: strings.Repeat("a", 32),
+		Secrets: []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy,
+			Lines: mustLines(t, "GET https://api.github.test/repos/o/r/**", "POST https://api.github.test/graphql")}},
+		SecretOrigins: []NativeSecretOrigin{{Host: "api.github.test", Certificate: leafPEM, Key: leafKey}, {Host: "*.uploads.test", Certificate: wildPEM, Key: wildKey}}}
+	dial := func(pattern, host string) func(context.Context, string, string) (net.Conn, error) {
+		return func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		}
+	}
+	fallback := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		f.fallback++
+		f.mu.Unlock()
+		http.Error(w, "fallback", http.StatusTeapot)
+	})
+	broker, err := newSecretBroker(t.Context(), config, map[string]string{"GH_TOKEN": testSecretValue}, dial, fallback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = broker.Close() })
+	broker.ordinary, broker.events = ordinary, NewGuardEvents(nil)
+	broker.roots = x509.NewCertPool()
+	broker.roots.AddCert(upstreamCA)
+	front := httptest.NewServer(broker)
+	t.Cleanup(front.Close)
+	proxy, _ := url.Parse(front.URL)
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(runPEM)
+	f.broker = broker
+	f.client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: true}}
+	t.Cleanup(f.client.CloseIdleConnections)
+	return f
+}
+
+func (f *secretFixture) do(t *testing.T, method, target string, header http.Header) (*http.Response, string) {
+	t.Helper()
+	request, err := http.NewRequest(method, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, values := range header {
+		request.Header[name] = values
+	}
+	response, err := f.client.Do(request)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, target, err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response, string(body)
+}
+
+func echoAuthorization(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Seen", r.Header.Get("Authorization"))
+	_, _ = io.WriteString(w, "you sent "+r.Header.Get("Authorization"))
+}
+
+func TestSecretBrokerSwapsTheDecoyOnApprovedRequests(t *testing.T) {
+	f := newSecretFixture(t, nil, echoAuthorization)
+	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + testSecretDecoy))
+	pair := base64.RawURLEncoding.EncodeToString([]byte("client-id:" + testSecretDecoy))
+	for name, c := range map[string]struct{ sent, upstream string }{
+		"bearer":        {"Bearer " + testSecretDecoy, "Bearer " + testSecretValue},
+		"token":         {"token " + testSecretDecoy, "token " + testSecretValue},
+		"basic":         {"Basic " + basic, "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+testSecretValue))},
+		"encoded pair":  {"Bearer " + pair, "Bearer " + base64.RawURLEncoding.EncodeToString([]byte("client-id:"+testSecretValue))},
+		"only the text": {"Bearer prefix-" + testSecretDecoy + "-suffix", "Bearer prefix-" + testSecretValue + "-suffix"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			response, body := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r/issues", http.Header{"Authorization": {c.sent}})
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("status %d: %s", response.StatusCode, body)
+			}
+			if got := f.last(t).Header.Get("Authorization"); got != c.upstream {
+				t.Fatalf("upstream got %q, want %q", got, c.upstream)
+			}
+			if strings.Contains(body, testSecretValue) || strings.Contains(response.Header.Get("X-Seen"), testSecretValue) {
+				t.Fatalf("the real value came back to the box: %q %q", body, response.Header.Get("X-Seen"))
+			}
+			if name == "bearer" && body != "you sent Bearer "+testSecretDecoy {
+				t.Fatalf("the echo was not scrubbed to the decoy: %q", body)
+			}
+		})
+	}
+	if response, _ := f.do(t, http.MethodPost, "https://api.github.test/graphql", http.Header{"X-Api-Key": {testSecretDecoy}}); response.StatusCode != http.StatusOK ||
+		f.last(t).Header.Get("X-Api-Key") != testSecretValue {
+		t.Fatalf("a custom header on an approved line was not swapped: %d %q", response.StatusCode, f.last(t).Header.Get("X-Api-Key"))
+	}
+}
+
+func TestSecretBrokerRefusesTheDecoyOnRequestsNoLineApproves(t *testing.T) {
+	f := newSecretFixture(t, nil, echoAuthorization)
+	for _, c := range []struct{ method, target, want string }{
+		{http.MethodPost, "https://api.github.test/gists", "  - POST https://api.github.test/gists\n"},
+		{http.MethodDelete, "https://api.github.test/repos/o/r", "  - DELETE https://api.github.test/repos/o/r\n"},
+		{http.MethodGet, "https://api.github.test/repos/o/other", "  - GET https://api.github.test/repos/o/other\n"},
+		{http.MethodGet, "https://api.github.test/repos/o/r/../../user", "plain path"},
+		{http.MethodGet, "https://api.github.test/repos/o/r%2F..%2F..%2Fuser", "plain path"},
+	} {
+		response, body := f.do(t, c.method, c.target, http.Header{"Authorization": {"Bearer " + testSecretDecoy}})
+		if response.StatusCode != http.StatusForbidden || !strings.Contains(body, c.want) || !strings.HasPrefix(body, "coop: GH_TOKEN ") {
+			t.Errorf("%s %s = %d %q; want a refusal naming %q", c.method, c.target, response.StatusCode, body, c.want)
+		}
+	}
+	if f.count() != 0 {
+		t.Fatalf("a refused request reached the upstream %d times", f.count())
+	}
+	denials, _ := f.broker.events.Drain(64)
+	if len(denials) == 0 || denials[0].Reason != "secret_request_refused" || denials[0].Name != "api.github.test" || denials[0].Request != "POST /gists" {
+		t.Fatalf("refusal events = %+v", denials)
+	}
+}
+
+func TestSecretBrokerForwardsTokenFreeRequestsByTheRunPolicy(t *testing.T) {
+	for name, c := range map[string]struct {
+		ordinary func(string, int) egress.Decision
+		target   string
+		reached  bool
+	}{
+		"open run, any path":         {nil, "https://api.github.test/user", true},
+		"filtered, host not allowed": {func(string, int) egress.Decision { return egress.Decision{} }, "https://api.github.test/user", false},
+		"filtered, host allowed":     {func(string, int) egress.Decision { return egress.Decision{Allowed: true} }, "https://api.github.test/user", true},
+		"filtered, a line opens it":  {func(string, int) egress.Decision { return egress.Decision{} }, "https://api.github.test/repos/o/r", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSecretFixture(t, c.ordinary, echoAuthorization)
+			response, body := f.do(t, http.MethodGet, c.target, nil)
+			if reached := f.count() == 1; reached != c.reached {
+				t.Fatalf("reached upstream = %v, want %v (status %d %q)", reached, c.reached, response.StatusCode, body)
+			}
+			if !c.reached && (response.StatusCode != http.StatusForbidden || !strings.Contains(body, "is not approved") || !strings.Contains(body, "network rule for api.github.test")) {
+				t.Fatalf("refusal = %d %q", response.StatusCode, body)
+			}
+			if c.reached && f.last(t).Header.Get("Authorization") != "" {
+				t.Fatal("a token-free request must stay token-free")
+			}
+		})
+	}
+}
+
+func TestSecretBrokerScrubsEncodedAndStreamedResponses(t *testing.T) {
+	f := newSecretFixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://example.test/?token="+testSecretValue)
+		if strings.HasSuffix(r.URL.Path, "/split") {
+			half := len(testSecretValue) / 2
+			_, _ = io.WriteString(w, "split "+testSecretValue[:half])
+			w.(http.Flusher).Flush()
+			_, _ = io.WriteString(w, testSecretValue[half:]+" end")
+			return
+		}
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			t.Errorf("the broker did not ask for gzip: %q", r.Header.Get("Accept-Encoding"))
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		zw := gzip.NewWriter(w)
+		_, _ = io.WriteString(zw, "zipped "+testSecretValue)
+		_ = zw.Close()
+	})
+	auth := http.Header{"Authorization": {"Bearer " + testSecretDecoy}, "Accept-Encoding": {"br"}}
+	response, body := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", auth)
+	if body != "zipped "+testSecretDecoy || response.Header.Get("Content-Encoding") != "" || strings.Contains(response.Header.Get("Location"), testSecretValue) {
+		t.Fatalf("gzip body %q, encoding %q, location %q", body, response.Header.Get("Content-Encoding"), response.Header.Get("Location"))
+	}
+	if _, body := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r/split", auth); body != "split "+testSecretDecoy+" end" {
+		t.Fatalf("streamed body %q", body)
+	}
+}
+
+func TestSecretBrokerHandsOtherHostsToTheFallback(t *testing.T) {
+	f := newSecretFixture(t, nil, echoAuthorization)
+	front := httptest.NewServer(f.broker)
+	defer front.Close()
+	for _, target := range []string{"api.other.test:443", "api.github.test:8443"} {
+		conn, err := net.Dial("tcp", front.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(conn, "CONNECT "+target+" HTTP/1.1\r\nHost: "+target+"\r\n\r\n")
+		status, _ := bufio.NewReader(conn).ReadString('\n')
+		_ = conn.Close()
+		if !strings.Contains(status, "418") {
+			t.Errorf("CONNECT %s answered %q; want the fallback's", target, status)
+		}
+	}
+}
+
+func TestSwapDecoysLeavesOtherTextAlone(t *testing.T) {
+	secrets := []*runSecret{{name: "GH_TOKEN", decoy: testSecretDecoy, value: testSecretValue}}
+	var pairs []scrubPair
+	for _, value := range []string{"", "Bearer ghp_unrelated", "Basic " + base64.StdEncoding.EncodeToString([]byte("user:password")), "a b  c"} {
+		if got := swapDecoys(value, secrets, true, &pairs); got != value {
+			t.Errorf("swapDecoys(%q) = %q", value, got)
+		}
+	}
+	if len(pairs) != 0 {
+		t.Fatalf("nothing swapped, yet pairs = %q", pairs)
+	}
+	// Outside Authorization a base64 token is left encoded with the decoy: the broker must not hand
+	// the box an encoded value no scrub would recognize.
+	hidden := base64.StdEncoding.EncodeToString([]byte("x" + testSecretDecoy))
+	if got := swapDecoys(hidden, secrets, false, &pairs); got != hidden {
+		t.Fatalf("a base64 token outside Authorization was swapped: %q", got)
+	}
+	if holdsDecoy("Basic "+base64.StdEncoding.EncodeToString([]byte("user:password")), testSecretDecoy) {
+		t.Fatal("a token without the decoy holds it")
+	}
+}
+
+func TestScrubReaderReplacesAcrossEveryReadBoundary(t *testing.T) {
+	secrets := []scrubPair{{with: []byte("DECOY-ONE"), needle: []byte("secret-one-value")}, {with: []byte("DECOY-TWO"), needle: []byte("secret-two-value")}}
+	input := "a secret-one-value b secret-two-valu secret-two-value secret-one-valuesecret-one-value secret-one-val"
+	want := "a DECOY-ONE b secret-two-valu DECOY-TWO DECOY-ONEDECOY-ONE secret-one-val"
+	for name, source := range map[string]io.Reader{
+		"whole":    strings.NewReader(input),
+		"one byte": iotest.OneByteReader(strings.NewReader(input)),
+		"half":     iotest.HalfReader(strings.NewReader(input)),
+	} {
+		got, err := io.ReadAll(newScrubReader(io.NopCloser(source), secrets))
+		if err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v; want %q", name, got, err, want)
+		}
+	}
+}
+
+func TestScrubReaderDoesNotHoldBackUnrelatedBytes(t *testing.T) {
+	reader, writer := io.Pipe()
+	scrub := newScrubReader(reader, []scrubPair{{with: []byte("D"), needle: []byte("secret-value")}})
+	go func() { _, _ = writer.Write([]byte("event: one\n\nsec")) }()
+	buffer := make([]byte, 64)
+	n, err := scrub.Read(buffer)
+	if err != nil || string(buffer[:n]) != "event: one\n\n" {
+		t.Fatalf("first read %q, %v; want everything but the possible value", buffer[:n], err)
+	}
+	go func() { _, _ = writer.Write([]byte("ond\n")); _ = writer.Close() }()
+	rest, _ := io.ReadAll(scrub)
+	if string(rest) != "second\n" {
+		t.Fatalf("rest %q", rest)
+	}
+}
+
+func TestValidateNativeSecretsRefusesUnsafeConfig(t *testing.T) {
+	good := func() NativeRunConfig {
+		return NativeRunConfig{Secrets: []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: mustLines(t, "GET https://api.github.test/user")}},
+			SecretOrigins: []NativeSecretOrigin{{Host: "api.github.test", Certificate: []byte("c"), Key: []byte("k")}}}
+	}
+	if err := validateNativeSecrets(good(), []string{"api.anthropic.com"}); err != nil {
+		t.Fatalf("good config refused: %v", err)
+	}
+	for name, mutate := range map[string]func(*NativeRunConfig){
+		"provider host":       func(c *NativeRunConfig) { c.SecretOrigins[0].Host = "api.anthropic.com" },
+		"line without origin": func(c *NativeRunConfig) { c.Secrets[0].Lines = mustLines(t, "GET https://other.test/") },
+		"bad decoy":           func(c *NativeRunConfig) { c.Secrets[0].Decoy = "plain" },
+		"nested decoys": func(c *NativeRunConfig) {
+			c.Secrets = append(c.Secrets, NativeSecretConfig{Name: "B", Decoy: testSecretDecoy + "x", Lines: c.Secrets[0].Lines})
+		},
+		"duplicate origin": func(c *NativeRunConfig) { c.SecretOrigins = append(c.SecretOrigins, c.SecretOrigins[0]) },
+		"origins only":     func(c *NativeRunConfig) { c.Secrets = nil },
+		"reserved name":    func(c *NativeRunConfig) { c.Secrets[0].Name = "COOP_TOKEN" },
+	} {
+		config := good()
+		mutate(&config)
+		if err := validateNativeSecrets(config, []string{"api.anthropic.com"}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// The run's proxy reads the secrets beside its config and puts their broker in its chain, beside a
+// provider's: a box's CONNECT to a secret host reaches it, and the swapped value reaches upstream.
+func TestNativeRuntimeServesSecretsBesideAProvider(t *testing.T) {
+	runCA, runKey, runPEM := newMarketplaceTestCA(t)
+	_, providerPEM, providerKey := newMarketplaceLeafCert(t, runCA, runKey, "example.com")
+	_, secretPEM, secretKey := newMarketplaceLeafCert(t, runCA, runKey, "api.github.test")
+	upstreamCA, upstreamKey, _ := newMarketplaceTestCA(t)
+	upstreamCert, _, _ := newMarketplaceLeafCert(t, upstreamCA, upstreamKey, "api.github.test")
+	seen := make(chan string, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, "ok")
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{upstreamCert}}
+	server.StartTLS()
+	defer server.Close()
+
+	runID := strings.Repeat("c", 32)
+	binding := NativeBrokerBinding{RunID: runID, Provider: "codex", Account: "selected", Epoch: 7}
+	config := NativeRunConfig{Version: 1, RunID: runID,
+		Accounts: []NativeAccountConfig{{Binding: binding, Origins: []NativeOriginConfig{{Host: "example.com", Certificate: providerPEM, Key: providerKey,
+			Requests: []NativeBrokerRequestLine{{Method: http.MethodGet, Path: "/http", Header: "Authorization", HeaderPrefix: "Bearer "}}}}}},
+		Secrets:       []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: mustLines(t, "GET https://api.github.test/repos/o/r/**")}},
+		SecretOrigins: []NativeSecretOrigin{{Host: "api.github.test", Certificate: secretPEM, Key: secretKey}}}
+	if err := validateNativeRunConfig(config, runID, []string{"example.com"}); err != nil {
+		t.Fatalf("a provider plus secrets is a valid run: %v", err)
+	}
+	documents := map[string]any{
+		"codex.json":      NativeAccessSnapshot{Binding: binding, Revision: 1, Expires: time.Now().Add(time.Hour), Credential: "provider-access"},
+		NativeSecretsFile: NativeSecretValues{Version: 1, RunID: runID, Values: map[string]string{"GH_TOKEN": testSecretValue}},
+	}
+	runtime := &nativeRunRuntime{config: config, fallback: http.NotFoundHandler(),
+		dial: map[string]func(context.Context, string, string) (net.Conn, error){"example.com": func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("no provider upstream in this test")
+		}},
+		secretDial: func(_, _ string) func(context.Context, string, string) (net.Conn, error) {
+			return func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+			}
+		},
+		read: func(_ context.Context, name string, value any) error {
+			document, ok := documents[name]
+			if !ok {
+				return errors.New("no document " + name)
+			}
+			data, _ := json.Marshal(document)
+			return json.Unmarshal(data, value)
+		}}
+	runtime.secretRoots = x509.NewCertPool()
+	runtime.secretRoots.AddCert(upstreamCA)
+	address := startNativeRunRuntime(t, runtime)
+	proxy, _ := url.Parse("http://" + address)
+	clientRoots := x509.NewCertPool()
+	clientRoots.AppendCertsFromPEM(runPEM)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), TLSClientConfig: &tls.Config{RootCAs: clientRoots}}}
+	defer client.CloseIdleConnections()
+	request, _ := http.NewRequest(http.MethodGet, "https://api.github.test/repos/o/r", nil)
+	request.Header.Set("Authorization", "Bearer "+testSecretDecoy)
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if got := <-seen; response.StatusCode != http.StatusOK || got != "Bearer "+testSecretValue {
+		t.Fatalf("status %d, upstream saw %q", response.StatusCode, got)
+	}
+}
+
+func TestNativeRunConfigAcceptsSecretsWithoutAnAccount(t *testing.T) {
+	runID := strings.Repeat("d", 32)
+	config := NativeRunConfig{Version: 1, RunID: runID,
+		Secrets:       []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: mustLines(t, "GET https://api.github.test/user")}},
+		SecretOrigins: []NativeSecretOrigin{{Host: "api.github.test", Certificate: []byte("c"), Key: []byte("k")}}}
+	if err := validateNativeRunConfig(config, runID, []string{}); err != nil {
+		t.Fatalf("a secrets-only run was refused: %v", err)
+	}
+	if err := validateNativeRunConfig(config, runID, []string{"example.com"}); err == nil {
+		t.Fatal("a run whose launch names provider origins its config lacks was accepted")
+	}
+	config.Secrets, config.SecretOrigins = nil, nil
+	if err := validateNativeRunConfig(config, runID, []string{}); err == nil {
+		t.Fatal("a run with neither an account nor a secret was accepted")
+	}
+}
+
+func TestSecretBrokerScrubsAnEchoOfTheTokenItEncoded(t *testing.T) {
+	f := newSecretFixture(t, nil, echoAuthorization)
+	sent := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+testSecretDecoy))
+	response, body := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", http.Header{"Authorization": {sent}})
+	if response.StatusCode != http.StatusOK || body != "you sent "+sent || response.Header.Get("X-Seen") != sent {
+		t.Fatalf("the echo of a re-encoded token came back as %q (header %q); want what the box sent", body, response.Header.Get("X-Seen"))
+	}
+	hidden := base64.StdEncoding.EncodeToString([]byte("x" + testSecretDecoy))
+	if _, _ = f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", http.Header{"X-Junk": {hidden}}); f.last(t).Header.Get("X-Junk") != hidden {
+		t.Fatalf("a base64 token in another header was re-encoded with the value: %q", f.last(t).Header.Get("X-Junk"))
+	}
+}
+
+func TestSecretBrokerClosesTheResponseChannelsTheScrubCannotRead(t *testing.T) {
+	f := newSecretFixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/brotli"):
+			w.Header().Set("Content-Encoding", "br")
+			_, _ = io.WriteString(w, "compressed")
+		case strings.HasSuffix(r.URL.Path, "/trailer"):
+			w.Header().Set("Trailer", "X-Echo")
+			_, _ = io.WriteString(w, "body")
+			w.Header().Set("X-Echo", r.Header.Get("Authorization"))
+		default:
+			w.Header().Set("X-Range", r.Header.Get("Range")+"|"+r.Header.Get("If-Range"))
+			w.Header().Set("X-Override", r.Header.Get("X-Http-Method-Override")+"|"+r.Header.Get("X-Original-Url"))
+			_, _ = io.WriteString(w, "ok")
+		}
+	})
+	auth := func(extra ...string) http.Header {
+		header := http.Header{"Authorization": {"Bearer " + testSecretDecoy}}
+		for i := 0; i < len(extra); i += 2 {
+			header.Set(extra[i], extra[i+1])
+		}
+		return header
+	}
+	response, _ := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", auth("Range", "bytes=0-3", "If-Range", "x",
+		"X-HTTP-Method-Override", "DELETE", "X-Original-URL", "/admin"))
+	if got := response.Header.Get("X-Range"); got != "|" {
+		t.Errorf("a range reached the upstream: %q", got)
+	}
+	if got := response.Header.Get("X-Override"); got != "|" {
+		t.Errorf("a method or path override reached the upstream: %q", got)
+	}
+	if response, body := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r/brotli", auth()); response.StatusCode != http.StatusBadGateway || !strings.Contains(body, "compressed response") {
+		t.Errorf("an unasked-for encoding = %d %q; want a refusal", response.StatusCode, body)
+	}
+	response, _ = f.do(t, http.MethodGet, "https://api.github.test/repos/o/r/trailer", auth())
+	if got := response.Trailer.Get("X-Echo"); got != "Bearer "+testSecretDecoy {
+		t.Errorf("trailer = %q; want the decoy", got)
+	}
+	before := f.count()
+	for name, header := range map[string]http.Header{
+		"upgrade": auth("Upgrade", "websocket", "Connection", "Upgrade"),
+	} {
+		response, body := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", header)
+		if response.StatusCode != http.StatusForbidden || !strings.Contains(body, "upgraded connection") {
+			t.Errorf("%s = %d %q; want a refusal", name, response.StatusCode, body)
+		}
+	}
+	if response, body := f.do(t, http.MethodPost, "https://api.github.test/graphql?_method=DELETE", auth()); response.StatusCode != http.StatusForbidden || !strings.Contains(body, "_method") {
+		t.Errorf("_method = %d %q; want a refusal", response.StatusCode, body)
+	}
+	if f.count() != before {
+		t.Fatal("a refused request reached the upstream")
+	}
+}
+
+func TestControllerLeasesOnlyNamesASecretOriginCovers(t *testing.T) {
+	clock := testBootClock()
+	policy := testPolicy(t)
+	c, err := NewController(Identity{Clock: clock.Domain(), RunID: strings.Repeat("a", 32), Epoch: strings.Repeat("b", 32), PolicyFingerprint: policy.Fingerprint},
+		1000, policy, nil, nil, nil, nil, netip.Addr{}, nil, clock, func(context.Context, string) error { return nil })
+	if err != nil || c.Initialize(context.Background(), netip.MustParseAddr("1.1.1.1")) != nil {
+		t.Fatal("controller setup", err)
+	}
+	c.secretOrigins = []string{"api.github.com", "*.uploads.test"}
+	now := testBootNow()
+	c.now = func() BootInstant { return now }
+	for name, c2 := range map[string]struct {
+		host string
+		port int
+		ok   bool
+	}{
+		"exact":         {"api.github.com", 443, true},
+		"one label":     {"a.uploads.test", 443, true},
+		"two labels":    {"a.b.uploads.test", 443, false},
+		"bare wildcard": {"uploads.test", 443, false},
+		"other port":    {"api.github.com", 8443, false},
+		"other host":    {"github.com", 443, false},
+	} {
+		lease := Lease{Name: c2.host, Peer: netip.MustParseAddr("93.184.216.34"), Port: c2.port, Expires: now.Add(time.Minute)}
+		if _, err := c.AdmitBroker(context.Background(), lease); (err == nil) != c2.ok {
+			t.Errorf("%s: AdmitBroker = %v, want admitted %v", name, err, c2.ok)
+		}
+	}
+}
+
+func TestLaunchConfigValidatesSecretOrigins(t *testing.T) {
+	base := testLaunch(t)
+	for name, c := range map[string]struct {
+		mutate func(*LaunchConfig)
+		ok     bool
+	}{
+		"patterns":               {func(c *LaunchConfig) { c.SecretOrigins = []string{"api.github.com", "*.github.com"} }, true},
+		"duplicate":              {func(c *LaunchConfig) { c.SecretOrigins = []string{"api.github.com", "api.github.com"} }, false},
+		"not normalized":         {func(c *LaunchConfig) { c.SecretOrigins = []string{"API.github.com"} }, false},
+		"public suffix wildcard": {func(c *LaunchConfig) { c.SecretOrigins = []string{"*.com"} }, false},
+		"covers a provider": {func(c *LaunchConfig) {
+			c.NativeOrigins, c.SecretOrigins = []string{"api.openai.com"}, []string{"*.openai.com"}
+		}, false},
+		"serves the broker port": {func(c *LaunchConfig) { c.SecretOrigins, c.Serve = []string{"api.github.com"}, []int{15445} }, false},
+	} {
+		config := base
+		c.mutate(&config)
+		if err := config.Validate(); (err == nil) != c.ok {
+			t.Errorf("%s: Validate = %v, want valid %v", name, err, c.ok)
+		}
+	}
+}

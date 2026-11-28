@@ -272,7 +272,7 @@ func (s *launchSections) internet(cfg *config.Config, spec RunSpec, policy *egre
 		if spec.CapturedEgress != nil && spec.CapturedEgress.Default {
 			ui.Note("  Filtered by default. Use --egress open for unrestricted access.")
 		}
-		rows := networkAllowances(*policy, providers, brokeredMCP...)
+		rows := append(networkAllowances(*policy, providers, brokeredMCP...), secretAllowances(spec.native)...)
 		for _, row := range rows {
 			ui.Pass("%s", row)
 		}
@@ -283,6 +283,9 @@ func (s *launchSections) internet(cfg *config.Config, spec RunSpec, policy *egre
 		}
 	case cfg.Egress == "open":
 		ui.Caution("Unrestricted: nothing is blocked")
+		for _, row := range secretAllowances(spec.native) {
+			ui.Pass("%s", row)
+		}
 	default:
 		if s.loop && spec.AgentCommand {
 			ui.Note("%s", ui.Red("  ⚠ Offline: "+offlineText(spec)))
@@ -454,6 +457,18 @@ func networkAllowances(policy egress.Snapshot, providers []string, brokeredMCP .
 	}
 	if allowed.Other > 0 {
 		rows = append(rows, ui.Count(allowed.Other, "other destination")+" allowed")
+	}
+	return rows
+}
+
+// secretAllowances is one row per project secret: the box holds a decoy, and the value goes out
+// only on the requests approved for it.
+func secretAllowances(run *nativeRun) []string {
+	var rows []string
+	if run != nil {
+		for _, secret := range run.secrets {
+			rows = append(rows, secret.name+" used only on its "+ui.Count(len(secret.lines), "approved request"))
+		}
 	}
 	return rows
 }

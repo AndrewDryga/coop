@@ -1,0 +1,243 @@
+package box
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/networkgateway"
+	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/project"
+)
+
+const fixtureSecret = "ghp_fixture_real_value_42"
+
+type secretsLaunch struct {
+	cfg     *config.Config
+	repo    string
+	root    string
+	project *project.Project
+}
+
+func newSecretsLaunch(t *testing.T, lines ...string) *secretsLaunch {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := NetworkStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) == 0 {
+		lines = []string{"GET https://api.github.com/repos/o/r/**", "POST https://api.github.com/graphql"}
+	}
+	l := &secretsLaunch{cfg: &config.Config{ConfigDir: t.TempDir(), BoxHome: filepath.Join(t.TempDir(), "coop"), Egress: "open", RepoOverride: repo},
+		repo: repo, root: root, project: &project.Project{Box: project.Box{Secrets: map[string][]string{"GH_TOKEN": lines}}}}
+	if _, err := SaveSecret(l.cfg, "GH_TOKEN", []string{"api.github.com", "github.com"}, []byte(fixtureSecret)); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func (l *secretsLaunch) approve(t *testing.T, secrets map[string][]string) {
+	t.Helper()
+	store, err := networkstate.Open(l.root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	review, err := store.ReviewApproval(l.repo, egress.Open, nil, nil, nil, secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Approve(t.Context(), l.repo, egress.Open, nil, nil, nil, secrets, review.Digest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (l *secretsLaunch) attach(spec RunSpec) (*nativeRun, error) {
+	spec.Repo = l.repo
+	if spec.native == nil {
+		spec.native = &nativeRun{}
+	}
+	return attachProjectSecrets(l.cfg, spec, l.project, l.repo)
+}
+
+func TestAttachProjectSecretsUsesTheApprovedLinesAndAStableDecoy(t *testing.T) {
+	l := newSecretsLaunch(t)
+	l.approve(t, l.project.Box.Secrets)
+	run, err := l.attach(RunSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.secrets) != 1 {
+		t.Fatalf("secrets = %+v", run.secrets)
+	}
+	secret := run.secrets[0]
+	if secret.name != "GH_TOKEN" || secret.value != fixtureSecret || !strings.HasPrefix(secret.decoy, "coop_decoy_GH_TOKEN_") || len(secret.lines) != 2 {
+		t.Fatalf("secret = %+v", secret)
+	}
+	again, err := l.attach(RunSpec{})
+	if err != nil || again.secrets[0].decoy != secret.decoy {
+		t.Fatalf("a second launch of the same project got decoy %q, %v; want %q", again.secrets[0].decoy, err, secret.decoy)
+	}
+	if got := run.secretOrigins(); !slices.Equal(got, []string{"api.github.com"}) {
+		t.Fatalf("origins = %q", got)
+	}
+	args, err := run.agentArgs(compositionArtifactOps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "GH_TOKEN="+secret.decoy) || strings.Contains(strings.Join(args, " "), fixtureSecret) {
+		t.Fatalf("box args %q must carry the decoy and never the value", args)
+	}
+}
+
+func TestAttachProjectSecretsRefusesWhatIsNotApprovedOrSaved(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup func(*testing.T, *secretsLaunch)
+		spec  RunSpec
+		want  []string
+	}{
+		"never approved": {func(*testing.T, *secretsLaunch) {}, RunSpec{}, []string{"box.secrets in .agent/project.yaml is not what was approved", "Review it: coop approve"}},
+		"edited after approval": {func(t *testing.T, l *secretsLaunch) {
+			l.approve(t, map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}})
+		}, RunSpec{}, []string{"not what was approved"}},
+		"not saved": {func(t *testing.T, l *secretsLaunch) {
+			l.approve(t, l.project.Box.Secrets)
+			if _, err := RemoveSecret(l.cfg, "GH_TOKEN"); err != nil {
+				t.Fatal(err)
+			}
+		}, RunSpec{}, []string{"GH_TOKEN, which is not saved on this machine", "coop secrets add GH_TOKEN api.github.com"}},
+		"outside the saved hosts": {func(t *testing.T, l *secretsLaunch) {
+			l.project.Box.Secrets = map[string][]string{"GH_TOKEN": {"GET https://uploads.github.com/**"}}
+			l.approve(t, l.project.Box.Secrets)
+		}, RunSpec{}, []string{"uses GH_TOKEN on uploads.github.com, but you saved GH_TOKEN only for api.github.com, github.com",
+			"coop secrets add GH_TOKEN api.github.com github.com uploads.github.com"}},
+		"passed with -e": {func(t *testing.T, l *secretsLaunch) { l.approve(t, l.project.Box.Secrets) },
+			RunSpec{ExtraArgs: []string{"-e", "GH_TOKEN=" + fixtureSecret}}, []string{"cannot enter through -e"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newSecretsLaunch(t)
+			c.setup(t, l)
+			run, err := l.attach(c.spec)
+			for _, want := range c.want {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("attach = %v, want %q", err, want)
+				}
+			}
+			if len(run.secrets) != 0 {
+				t.Fatalf("a refused launch kept secrets: %+v", run.secrets)
+			}
+		})
+	}
+}
+
+func TestAttachProjectSecretsRefusesAProviderHostAndASignInVariable(t *testing.T) {
+	claude, ok := agents.Get("claude")
+	if !ok {
+		t.Fatal("no claude adapter")
+	}
+	l := newSecretsLaunch(t, "GET https://api.anthropic.com/**")
+	if _, err := SaveSecret(l.cfg, "GH_TOKEN", []string{"api.anthropic.com"}, []byte(fixtureSecret)); err != nil {
+		t.Fatal(err)
+	}
+	l.approve(t, l.project.Box.Secrets)
+	account := &nativeRunAccount{agent: claude, seed: agents.NativeBrokerSeed{Env: map[string]string{}}, routes: []agents.NativeBrokerRoute{{Host: "api.anthropic.com"}}}
+	if _, err := l.attach(RunSpec{native: &nativeRun{accounts: []*nativeRunAccount{account}}}); err == nil || !strings.Contains(err.Error(), "belongs to the agent's provider") {
+		t.Fatalf("a provider host = %v", err)
+	}
+	account.seed.Env["GH_TOKEN"] = "marker"
+	if _, err := l.attach(RunSpec{native: &nativeRun{accounts: []*nativeRunAccount{account}}}); err == nil || !strings.Contains(err.Error(), "sign-in sets in the box") {
+		t.Fatalf("a sign-in variable = %v", err)
+	}
+}
+
+func TestAttachProjectSecretsSkipsRunsThatUseNone(t *testing.T) {
+	l := newSecretsLaunch(t) // nothing approved: any run that used the secrets would be refused
+	for name, spec := range map[string]RunSpec{
+		"sign-in":          {Login: true},
+		"handshake only":   {HandshakeOnly: true},
+		"holding a prompt": {CapturedEgress: &CapturedEgress{Pending: &networkstate.PendingApproval{Reason: "pending"}}},
+	} {
+		if run, err := l.attach(spec); err != nil || len(run.secrets) != 0 {
+			t.Errorf("%s: attach = %+v, %v; want no secrets and no refusal", name, run.secrets, err)
+		}
+	}
+	l.cfg.Egress = "none"
+	if run, err := l.attach(RunSpec{}); err != nil || len(run.secrets) != 0 {
+		t.Errorf("offline: attach = %+v, %v", run.secrets, err)
+	}
+}
+
+// coop run and coop shell select no agent account, so they have no broker until a secret needs one.
+func TestAttachProjectSecretsStartsABrokerForARunWithoutAnAccount(t *testing.T) {
+	l := newSecretsLaunch(t)
+	l.approve(t, l.project.Box.Secrets)
+	run, err := attachProjectSecrets(l.cfg, RunSpec{Repo: l.repo}, l.project, l.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run == nil || len(run.accounts) != 0 || len(run.secrets) != 1 || !lowerHex(run.runID) || len(run.runID) != 32 || run.filtered {
+		t.Fatalf("secrets-only run = %+v", run)
+	}
+	if run, err := attachProjectSecrets(l.cfg, RunSpec{Repo: l.repo, Login: true}, l.project, l.repo); err != nil || run != nil {
+		t.Fatalf("a sign-in got a broker: %+v, %v", run, err)
+	}
+}
+
+func TestPrepareSecretsWritesValuesOnlyBesideTheBrokerConfig(t *testing.T) {
+	run := &nativeRun{runID: strings.Repeat("b", 32), dir: t.TempDir(), secrets: []nativeRunSecret{{name: "GH_TOKEN", decoy: "coop_decoy_GH_TOKEN_x", value: fixtureSecret,
+		lines: []egress.RequestLine{{Method: "GET", Host: "api.github.com", Path: "/user"}, {Method: "ANY", Host: "*.github.com", Path: "/**"}}}}}
+	ca, key, _, err := nativeCertificateAuthority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan networkgateway.NativeRunConfig
+	if err := run.prepareSecrets(&plan, func(host string) ([]byte, []byte, error) { return nativeLeafCertificate(ca, key, host) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.SecretOrigins) != 2 || plan.SecretOrigins[0].Host != "*.github.com" || plan.SecretOrigins[1].Host != "api.github.com" {
+		t.Fatalf("origins = %+v", plan.SecretOrigins)
+	}
+	config, _ := json.Marshal(plan)
+	if strings.Contains(string(config), fixtureSecret) {
+		t.Fatal("the broker config must not carry a secret value")
+	}
+	data, err := os.ReadFile(filepath.Join(run.dir, networkgateway.NativeSecretsFile))
+	if err != nil || !strings.Contains(string(data), fixtureSecret) || !strings.Contains(string(data), run.runID) {
+		t.Fatalf("secrets document = %s, %v", data, err)
+	}
+	if err := run.removeSecrets(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(run.dir, networkgateway.NativeSecretsFile)); !os.IsNotExist(err) {
+		t.Fatalf("the values outlived the run: %v", err)
+	}
+}
+
+// A first approval made only for box.secrets keeps the mode COOP_EGRESS gives the project's runs.
+func TestApprovalModeKeepsTheHostPreferenceForASecretsOnlyApproval(t *testing.T) {
+	open := egress.Open
+	if got := approvalMode(networkstate.Admission{HostPreference: &open}, nil); got != egress.Open {
+		t.Fatalf("approvalMode = %q, want open", got)
+	}
+	filtered := egress.Filtered
+	if got := approvalMode(networkstate.Admission{HostPreference: &open}, &networkstate.Approval{Posture: filtered}); got != egress.Filtered {
+		t.Fatalf("an existing approval's mode was replaced: %q", got)
+	}
+}
+
+func TestShellHostsQuotesWildcards(t *testing.T) {
+	if got := shellHosts([]string{"api.github.com", "*.github.com"}); got != "api.github.com '*.github.com'" {
+		t.Fatalf("shellHosts = %q", got)
+	}
+}

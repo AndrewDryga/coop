@@ -176,6 +176,7 @@ type ProjectNetworkApproval struct {
 	mode      egress.Mode
 	requests  []egress.Rule
 	services  map[string]string
+	secrets   map[string][]string
 	review    networkstate.ApprovalReview
 	pending   *networkstate.PendingApproval
 	unchanged bool
@@ -266,11 +267,11 @@ func ReviewProjectNetworkContext(ctx context.Context, cfg *config.Config, repo s
 			var review networkstate.ApprovalReview
 			var transition bool
 			review, transition, reviewErr = existing.ReviewApprovalExisting(inputs.canonical, mode,
-				inputs.project.Box.EgressRules, nil, inputs.admission.Services)
+				inputs.project.Box.EgressRules, nil, inputs.admission.Services, inputs.project.Box.Secrets)
 			if reviewErr == nil && !transition {
 				return &ProjectNetworkApproval{store: existing, project: inputs.canonical, mode: mode,
 					requests: inputs.project.Box.EgressRules, services: inputs.admission.Services,
-					review: review, pending: inputs.pending}, nil
+					secrets: inputs.project.Box.Secrets, review: review, pending: inputs.pending}, nil
 			}
 		}
 		closeErr := existing.Close()
@@ -317,12 +318,12 @@ func ReviewProjectNetworkContext(ctx context.Context, cfg *config.Config, repo s
 		return nil, err
 	}
 	mode := approvalMode(inputs.admission, before)
-	review, err := store.ReviewApproval(inputs.canonical, mode, inputs.project.Box.EgressRules, nil, inputs.admission.Services)
+	review, err := store.ReviewApproval(inputs.canonical, mode, inputs.project.Box.EgressRules, nil, inputs.admission.Services, inputs.project.Box.Secrets)
 	if err != nil {
 		return nil, err
 	}
 	return &ProjectNetworkApproval{store: store, project: inputs.canonical, mode: mode, requests: inputs.project.Box.EgressRules,
-		services: inputs.admission.Services, review: review, pending: inputs.pending}, nil
+		services: inputs.admission.Services, secrets: inputs.project.Box.Secrets, review: review, pending: inputs.pending}, nil
 }
 
 func (a *ProjectNetworkApproval) Before() *networkstate.Approval { return a.review.Before }
@@ -346,7 +347,7 @@ func (a *ProjectNetworkApproval) Commit(ctx context.Context) error {
 		return errors.New("this approval was already answered")
 	}
 	a.used = true
-	return a.store.Approve(ctx, a.project, a.mode, a.requests, nil, a.services, a.review.Digest)
+	return a.store.Approve(ctx, a.project, a.mode, a.requests, nil, a.services, a.secrets, a.review.Digest)
 }
 
 // Discard is the answer "no" to a review: a first review leaves nothing behind, so the next one
@@ -398,6 +399,10 @@ func approvalMode(input networkstate.Admission, before *networkstate.Approval) e
 		return egress.Filtered
 	case before != nil:
 		return before.Posture
+	case input.HostPreference != nil:
+		// A first approval that only box.secrets asked for keeps the mode COOP_EGRESS gives these runs:
+		// a remembered filtered posture would outrank it from then on.
+		return *input.HostPreference
 	default:
 		return egress.Filtered
 	}
