@@ -784,7 +784,7 @@ func TestForkCandidateVersion1IsRefusedAndStrictStateRefusals(t *testing.T) {
 	if err := oversized.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ReadForkCandidate(f.repo, f.identity); err == nil || !strings.Contains(err.Error(), "bounded single-link") {
+	if _, _, err := ReadForkCandidate(f.repo, f.identity); err == nil || !strings.Contains(err.Error(), "fork candidate state is larger than") {
 		t.Fatalf("oversized candidate state = %v", err)
 	}
 	unknown := []byte(`{"version":99}` + "\n")
@@ -804,7 +804,7 @@ func TestForkCandidateVersion1IsRefusedAndStrictStateRefusals(t *testing.T) {
 	if err := os.Link(outside, ForkCandidatePath(f.repo, f.identity)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ReadForkCandidate(f.repo, f.identity); err == nil || !strings.Contains(err.Error(), "single-link regular") {
+	if _, _, err := ReadForkCandidate(f.repo, f.identity); err == nil || !strings.Contains(err.Error(), "fork candidate state has another name") {
 		t.Fatalf("hardlinked candidate state = %v", err)
 	}
 	if err := os.Remove(ForkCandidatePath(f.repo, f.identity)); err != nil {
@@ -813,7 +813,7 @@ func TestForkCandidateVersion1IsRefusedAndStrictStateRefusals(t *testing.T) {
 	if err := os.Symlink(outside, ForkCandidatePath(f.repo, f.identity)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ReadForkCandidate(f.repo, f.identity); err == nil || !strings.Contains(err.Error(), "single-link regular") {
+	if _, _, err := ReadForkCandidate(f.repo, f.identity); err == nil || !strings.Contains(err.Error(), "fork candidate state is a link") {
 		t.Fatalf("symlink candidate state = %v", err)
 	}
 	if err := os.Remove(ForkCandidatePath(f.repo, f.identity)); err != nil {

@@ -166,7 +166,7 @@ func safeExcludeTarget(ws string) (string, os.FileInfo, error) {
 // or blocking on a FIFO/device. The pre/post identity check closes the replace-between-check-and-
 // open window; callers still validate where the pointer resolves before any host write.
 func readGitPointerFile(path string) ([]byte, bool, error) {
-	data, err := readRecord(byPath{}, path, "git pointer", gitPointerLimit, false)
+	data, err := readRecord(ByPath{}, path, "git pointer", gitPointerLimit, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}

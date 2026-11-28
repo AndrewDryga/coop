@@ -2,11 +2,313 @@ package tasks
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
 )
+
+// changingFolder is a folder whose name changes under the read, as in forkspace's own reader test.
+// Each lookup takes the next of lookups: nil answers with a file that has no link left, as macOS
+// does for a lookup that races a removal or a rename over the name; anything else is returned as
+// it is. Each open takes the next of opens, a path to open instead of the file, until they run out.
+// replace, when set, runs once after the first open: a writer's rename that lands between the open
+// and the status read from the open file.
+type changingFolder struct {
+	path    string
+	lookups []error
+	opens   []string
+	replace func()
+	looked  int
+}
+
+func (f *changingFolder) Lstat(string) (fs.FileInfo, error) {
+	f.looked++
+	info, err := os.Lstat(f.path)
+	if err != nil || len(f.lookups) == 0 {
+		return info, err
+	}
+	next := f.lookups[0]
+	f.lookups = f.lookups[1:]
+	if next != nil {
+		return nil, next
+	}
+	info.Sys().(*syscall.Stat_t).Nlink = 0 // still the file's own status, so it compares as the same file
+	return info, nil
+}
+
+func (f *changingFolder) OpenFile(_ string, flag int, perm fs.FileMode) (*os.File, error) {
+	path := f.path
+	if len(f.opens) > 0 {
+		path, f.opens = f.opens[0], f.opens[1:]
+	}
+	file, err := os.OpenFile(path, flag, perm)
+	if err == nil && f.replace != nil {
+		f.replace()
+		f.replace = nil
+	}
+	return file, err
+}
+
+// changedFiles makes dir/name holding "new", beside "other" holding "old" under a second name
+// (a hard link), and returns the path of each.
+func changedFiles(t *testing.T, name string) (path, other string) {
+	t.Helper()
+	dir := t.TempDir()
+	path, other = filepath.Join(dir, name), filepath.Join(dir, "other")
+	for file, body := range map[string]string{path: "new", other: "old"} {
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(other, filepath.Join(dir, "twin")); err != nil {
+		t.Fatal(err)
+	}
+	return path, other
+}
+
+// A registry record replaced or removed while it is read is looked up again, never refused. A fork
+// changes its records under its own lock, and coop fork ls and coop tasks watch read them without
+// it; a lookup that races the change answers with a link count of 0 on macOS, for a removal and
+// for a rename over the name alike. That used to be refused as "not a bounded single-link regular
+// file", which the two commands showed as a problem with the project's fork activity.
+func TestRegistryFileIsReadAgainWhenItChangedUnderTheRead(t *testing.T) {
+	path, other := changedFiles(t, "record")
+	read := func(folder *changingFolder) ([]byte, error) {
+		return readForkRegistryFile(folder, "record", "test registry", 4)
+	}
+
+	replaced := &changingFolder{path: path, lookups: []error{nil}}
+	if data, err := read(replaced); err != nil || string(data) != "new" || replaced.looked != 2 {
+		t.Fatalf("a record replaced during the lookup = %q, %v after %d lookups; want it read on the second", data, err, replaced.looked)
+	}
+	removed := &changingFolder{path: path, lookups: []error{nil, fs.ErrNotExist}}
+	if _, err := read(removed); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a record removed during the lookup = %v, want absent", err)
+	}
+	swapped := &changingFolder{path: path, opens: []string{other}}
+	if data, err := read(swapped); err != nil || string(data) != "new" || swapped.looked != 2 {
+		t.Fatalf("a record replaced between the lookup and the open = %q, %v after %d lookups; want the record itself", data, err, swapped.looked)
+	}
+	// The candidate state, the rebase request and the discard intent are read as control files.
+	if data, exists, err := readForkControlFile(&changingFolder{path: path, lookups: []error{nil}}, "record", "test control file", 4); err != nil || !exists || string(data) != "new" {
+		t.Fatalf("a control file replaced during the lookup = %q, %v, %v; want it read", data, exists, err)
+	}
+	if data, exists, err := readForkControlFile(&changingFolder{path: path, lookups: []error{nil, fs.ErrNotExist}}, "record", "test control file", 4); err != nil || exists || data != nil {
+		t.Fatalf("a control file removed during the lookup = %q, %v, %v; want none", data, exists, err)
+	}
+	// The second look runs every check again, and a name that never settles is not absence.
+	linked := &changingFolder{path: other, lookups: []error{nil}}
+	if _, err := read(linked); err == nil || !strings.Contains(err.Error(), "has another name") || linked.looked != 2 {
+		t.Fatalf("a hard-linked record met on the second look = %v after %d lookups; want it refused", err, linked.looked)
+	}
+	if _, err := read(&changingFolder{path: path, lookups: make([]error, 64)}); err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "kept changing") {
+		t.Fatalf("a record that never settles = %v; want a refusal that is not absence", err)
+	}
+}
+
+// A task file replaced or removed while it is read is looked up again. AtomicWriteTaskFile renames
+// a new file over task.md, state.md or decision.md while coop tasks, coop tasks watch and every
+// loop read the queue without a lock, and the lookup that races it got a link count of 0: the
+// whole queue then failed to read with "is not a single-link regular file".
+func TestTaskFileIsReadAgainWhenItChangedUnderTheRead(t *testing.T) {
+	path, other := changedFiles(t, "task.md")
+	read := func(folder *changingFolder) ([]byte, error) { return readTaskMetadataFile(folder, "task.md") }
+
+	replaced := &changingFolder{path: path, lookups: []error{nil}}
+	if data, err := read(replaced); err != nil || string(data) != "new" || replaced.looked != 2 {
+		t.Fatalf("a task file replaced during the lookup = %q, %v after %d lookups; want it read on the second", data, err, replaced.looked)
+	}
+	removed := &changingFolder{path: path, lookups: []error{nil, fs.ErrNotExist}}
+	if _, err := read(removed); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a task file removed during the lookup = %v, want absent", err)
+	}
+	if data, exists, err := readOptionalTaskMetadataFile(&changingFolder{path: path, lookups: []error{nil, fs.ErrNotExist}}, "task.md"); err != nil || exists || data != nil {
+		t.Fatalf("an optional task file removed during the lookup = %q, %v, %v; want none", data, exists, err)
+	}
+	swapped := &changingFolder{path: path, opens: []string{other}}
+	if data, err := read(swapped); err != nil || string(data) != "new" || swapped.looked != 2 {
+		t.Fatalf("a task file replaced between the lookup and the open = %q, %v after %d lookups; want the file itself", data, err, swapped.looked)
+	}
+	// The second look runs every check again, and a name that never settles is not absence.
+	linked := &changingFolder{path: other, lookups: []error{nil}}
+	if _, err := read(linked); err == nil || !strings.Contains(err.Error(), "single-link regular file") || linked.looked != 2 {
+		t.Fatalf("a hard-linked task file met on the second look = %v after %d lookups; want it refused", err, linked.looked)
+	}
+	if _, err := read(&changingFolder{path: path, lookups: make([]error, 64)}); err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "kept changing") {
+		t.Fatalf("a task file that never settles = %v; want a refusal that is not absence", err)
+	}
+	// A real rename over the name after the open: the open file then has no name left.
+	renamed := &changingFolder{path: path, replace: func() {
+		root, err := os.OpenRoot(filepath.Dir(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		if err := AtomicWriteTaskFile(root, "task.md", []byte("newer")); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if data, err := read(renamed); err != nil || string(data) != "newer" || renamed.looked != 2 {
+		t.Fatalf("a task file replaced after the open = %q, %v after %d lookups; want the new file", data, err, renamed.looked)
+	}
+}
+
+// A record removed after a registry's directory was read is left out, as a read a moment later
+// would leave it out: its task landed or was discarded meanwhile. It used to be a problem line
+// ("no such file or directory") in coop fork ls and coop tasks watch.
+func TestRegistryScansSkipARecordRemovedAfterTheDirectoryRead(t *testing.T) {
+	repo, _, assignment := proposalAssignment(t, "scanned")
+	identity, index := assignment.Owner.Fork, assignmentIndex(t, repo, assignment)
+	proposal := testForkProposal(strings.Repeat("a", 32), "Scan beside a removal")
+	record, err := newForkProposalRecord(index, proposal, writeForkProposal(t, assignment.Owner, proposal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := createForkProposalRecord(repo, record); err != nil {
+		t.Fatal(err)
+	}
+	// removedMeanwhile runs remove once, between the next directory read and its record reads.
+	removedMeanwhile := func(remove func() error) {
+		t.Helper()
+		afterRegistryDirectoryRead = func() {
+			afterRegistryDirectoryRead = func() {}
+			if err := remove(); err != nil {
+				t.Errorf("remove the record: %v", err)
+			}
+		}
+	}
+	t.Cleanup(func() { afterRegistryDirectoryRead = func() {} })
+
+	removedMeanwhile(func() error { return removeForkProposalRecord(repo, record) })
+	if records, problems := forkProposalRecordsForAssignment(repo, identity, index.AssignmentID); len(records) != 0 || len(problems) != 0 {
+		t.Fatalf("proposal records beside a removal = %+v, %v; want none and no problem", records, problems)
+	}
+	removedMeanwhile(func() error { return RemoveForkAssignmentIndex(repo, index) })
+	if indexes, problems := IndexedForkAssignments(repo, identity); len(indexes) != 0 || len(problems) != 0 {
+		t.Fatalf("a fork's indexes beside a removal = %+v, %v; want none and no problem", indexes, problems)
+	}
+	// The removal of a fork's last index takes its folder too, which the scan of every fork lists.
+	if err := RegisterForkAssignmentIndex(repo, index); err != nil {
+		t.Fatal(err)
+	}
+	removedMeanwhile(func() error { return RemoveForkAssignmentIndex(repo, index) })
+	if indexes, problems := AllIndexedForkAssignments(repo); len(indexes) != 0 || len(problems) != 0 {
+		t.Fatalf("every fork's indexes beside a removal = %+v, %v; want none and no problem", indexes, problems)
+	}
+}
+
+// A new registry record gets its name only once it is whole, and never has a second name. An
+// index, a candidate round and a discard intent used to be created under their own name and
+// written afterwards, so a reader without the fork lock met an empty record ("EOF"); a proposal
+// record was hard-linked into place, so one met a record with two names and refused it.
+func TestRegistryRecordsArePublishedWhole(t *testing.T) {
+	published := 0
+	// beside runs read each time a record is written but not yet published, counting from now.
+	beside := func(read func() error) {
+		published = 0
+		beforeRegistryRecordPublished = func() {
+			published++
+			if err := read(); err != nil {
+				t.Errorf("a read beside publication %d: %v", published, err)
+			}
+		}
+	}
+	// A fixture publishes records of its own before the test reads beside any.
+	quiet := func() { beforeRegistryRecordPublished = func() {} }
+	t.Cleanup(quiet)
+
+	t.Run("assignment index", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "tasks")
+		taskForLease(t, root, StateTodo, "assigned")
+		repo := filepath.Join(t.TempDir(), "project")
+		workspace, identity := testAssignmentFork(t, repo, "indexed")
+		beside(func() error {
+			_, problems := AllIndexedForkAssignments(repo)
+			return errors.Join(problems...)
+		})
+		assignment, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
+			AuthorityRepo: repo, Fork: identity, WorkspaceRoot: workspace,
+			BaselineHead: strings.Repeat("a", 40), LeaseOwner: testLeaseOwner(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := assignment.Lease.Release(); err != nil {
+			t.Fatal(err)
+		}
+		if indexes, problems := AllIndexedForkAssignments(repo); published != 1 || len(indexes) != 1 || len(problems) != 0 {
+			t.Fatalf("after %d publications the indexes = %+v, %v; want the one index", published, indexes, problems)
+		}
+	})
+
+	t.Run("candidate round and discard intent", func(t *testing.T) {
+		quiet()
+		f := newCandidateRoundFixture(t, "alpha")
+		beside(func() error {
+			if _, _, err := ReadForkCandidateRoundStatus(f.repo, f.identity); err != nil {
+				return fmt.Errorf("candidate status: %w", err)
+			}
+			if _, _, err := readForkDiscard(f.repo, f.identity); err != nil {
+				return fmt.Errorf("discard intent: %w", err)
+			}
+			return nil
+		})
+		head, tree := f.headTree()
+		if _, ok, err := reviewAndPublishForkCandidate(t, f.repo, f.identity, head, tree); err != nil || !ok {
+			t.Fatalf("publish the candidate = %v, %v", ok, err)
+		}
+		if published != 1 {
+			t.Fatalf("the candidate round was published %d times, want once", published)
+		}
+		unlock, err := forkspace.LockState(f.repo, f.identity.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		if err := DiscardForkTaskStateLocked(f.repo, f.identity); err != nil {
+			t.Fatal(err)
+		}
+		if published != 2 {
+			t.Fatalf("the round and the discard intent were published %d times, want twice", published)
+		}
+	})
+
+	t.Run("proposal record", func(t *testing.T) {
+		quiet()
+		repo, _, assignment := proposalAssignment(t, "proposed")
+		index := assignmentIndex(t, repo, assignment)
+		proposal := testForkProposal(strings.Repeat("b", 32), "Publish beside a reader")
+		record, err := newForkProposalRecord(index, proposal, writeForkProposal(t, assignment.Owner, proposal))
+		if err != nil {
+			t.Fatal(err)
+		}
+		beside(func() error {
+			_, problems := forkProposalRecordsForAssignment(repo, index.Fork, index.AssignmentID)
+			return errors.Join(problems...)
+		})
+		if err := createForkProposalRecord(repo, record); err != nil {
+			t.Fatal(err)
+		}
+		if records, problems := forkProposalRecordsForAssignment(repo, index.Fork, index.AssignmentID); published != 1 || len(records) != 1 || len(problems) != 0 {
+			t.Fatalf("after %d publications the proposal records = %+v, %v; want the one record", published, records, problems)
+		}
+		// A record that is already there is never replaced by a new one.
+		root, err := os.OpenRoot(forkProposalAssignmentRecordRoot(repo, index.Fork, index.AssignmentID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		if err := renameToFreeName(root, "missing", record.ProposalID+".json"); err == nil || !strings.Contains(err.Error(), "was created while") {
+			t.Fatalf("publishing over an existing record = %v, want a refusal", err)
+		}
+	})
+}
 
 func TestReadForkRegistryFile(t *testing.T) {
 	for _, kind := range []string{"small", "exact limit", "oversized", "missing", "directory", "symlink", "in-root symlink", "hardlink", "fifo"} {

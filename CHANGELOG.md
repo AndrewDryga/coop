@@ -28,6 +28,9 @@
 - A final review resumed after a lot of other work no longer fails to start with `argument list
   too long`. Its prompt always lists the tasks under review and bounds the rest of the range,
   saying what it left out and the `git` command that shows it.
+- `coop tasks`, `coop tasks watch`, `coop fork ls` and a running loop no longer fail on a task file
+  or a fork's record that another Coop command rewrites or removes at the same moment. They used to
+  report it as `not a single-link regular file`, or as an empty record (`EOF`).
 
 ## 15.5.0
 

@@ -106,8 +106,8 @@ func readForkProposalRecordFile(root *os.Root, name string) (ForkProposalRecord,
 }
 
 // writeForkProposalRecordFile writes the record whole to a temp file, then publishes it: a replace
-// renames over name, a create links it in only where name does not exist yet. A process killed
-// mid-write leaves at most a temp file, which the lister skips, never a partial record.
+// renames over name, a create renames it to a name the caller found free under the fork lock. A
+// process killed mid-write leaves at most a temp file, which the lister skips, never a partial record.
 func writeForkProposalRecordFile(root *os.Root, name string, record ForkProposalRecord, replace bool) error {
 	body, err := json.Marshal(record)
 	if err != nil {
@@ -127,7 +127,7 @@ func writeForkProposalRecordFile(root *os.Root, name string, record ForkProposal
 		return err
 	}
 	if !replace {
-		return root.Link(tmp, name)
+		return renameToFreeName(root, tmp, name)
 	}
 	return root.Rename(tmp, name)
 }
@@ -268,6 +268,7 @@ func forkProposalRecordsForAssignment(repo string, identity forkspace.Identity, 
 	}
 	for {
 		entries, readErr := opened.ReadDir(128)
+		afterRegistryDirectoryRead()
 		for _, entry := range entries {
 			if entry.Type().IsRegular() && (forkProposalRecordTemp(entry.Name()) || emptyForkProposalRecord(root, entry.Name())) {
 				continue
@@ -277,6 +278,9 @@ func forkProposalRecordsForAssignment(repo string, identity forkspace.Identity, 
 				continue
 			}
 			record, err := readForkProposalRecordFile(root, entry.Name())
+			if errors.Is(err, os.ErrNotExist) {
+				continue // removed after the directory was read: its task landed or was discarded
+			}
 			if err != nil {
 				problems = append(problems, fmt.Errorf("%s: %w", entry.Name(), err))
 				continue

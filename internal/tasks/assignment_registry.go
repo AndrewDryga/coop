@@ -110,23 +110,7 @@ func RegisterForkAssignmentIndex(repo string, record ForkAssignmentIndex) error 
 	if err != nil {
 		return err
 	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return err
-	}
-	writeErr := error(nil)
-	if _, err := f.Write(append(body, '\n')); err != nil {
-		writeErr = err
-	} else {
-		writeErr = f.Sync()
-	}
-	if err := f.Close(); err != nil {
-		writeErr = errors.Join(writeErr, err)
-	}
-	if writeErr != nil {
-		_ = root.Remove(name)
-	}
-	return writeErr
+	return publishRegistryRecord(root, registryTemp, name, append(body, '\n'))
 }
 
 // sameForkAssignmentIndex reports whether next replays current. The queue root matches by folder:
@@ -167,14 +151,23 @@ func IndexedForkAssignments(repo string, identity forkspace.Identity) ([]ForkAss
 	if len(entries) > forkAssignmentIndexCount {
 		return nil, []error{fmt.Errorf("fork assignment registry exceeds %d entries", forkAssignmentIndexCount)}
 	}
+	afterRegistryDirectoryRead()
 	var records []ForkAssignmentIndex
 	var problems []error
 	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), registryTemp) {
+			continue
+		}
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			problems = append(problems, fmt.Errorf("%s: unsupported fork assignment registry entry", entry.Name()))
 			continue
 		}
 		record, err := readForkAssignmentIndexFile(root, entry.Name())
+		if errors.Is(err, os.ErrNotExist) {
+			// Its task landed or was discarded after the directory was read. A read a moment later
+			// would not list it.
+			continue
+		}
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", entry.Name(), err))
 			continue
@@ -228,10 +221,14 @@ func AllIndexedForkAssignments(repo string) ([]ForkAssignmentIndex, []error) {
 	if len(entries) > forkAssignmentIndexCount {
 		return nil, []error{fmt.Errorf("fork assignment generation registry exceeds %d entries", forkAssignmentIndexCount)}
 	}
+	afterRegistryDirectoryRead()
 	var records []ForkAssignmentIndex
 	var problems []error
 	for _, entry := range entries {
 		entryInfo, err := root.Lstat(entry.Name())
+		if errors.Is(err, os.ErrNotExist) {
+			continue // removed with its last index after the directory was read
+		}
 		if err != nil || !entryInfo.IsDir() || entryInfo.Mode()&os.ModeSymlink != 0 {
 			problems = append(problems, fmt.Errorf("%s: fork assignment generation is not a real directory", entry.Name()))
 			continue

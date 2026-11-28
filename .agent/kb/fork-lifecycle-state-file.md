@@ -339,9 +339,14 @@ million lookups during rename-only replacement, and never `ENOENT`. So a link co
 "gone". Only the next lookup tells a removed record (absent) from a replaced one (the new file),
 and a role update replaces a live box's record at every editor turn. The same second look covers
 a record replaced between the lookup and the open. Every attempt runs all the checks on the file
-it reads.
+it reads. The loop is `ReadSettled`, exported with `ErrRecordChanged` and `NoLinkLeft` for the one
+reader that keeps its own checks, the task file reader in internal/tasks; the task registries read
+through `ReadRecordIn` itself ([[canonical-fork-task-authority]]).
 
 ## Changelog
+- 2026-11-27 — the task registry and task file readers had the same refusal. The registries read
+  through `ReadRecordIn` now, and the look-again loop is exported as `ReadSettled` for the task file
+  reader (task 2026-11-27-task-registry-readers-report-a-file-replaced-or).
 - 2026-11-27 — a generation record was published by hard link too, so `coop fork ls` could report
   a fork being created as a hard link; it is renamed into place, and a failed publication always
   retires its anchor (task 2026-11-27-a-fork-generation-record-is-reported-as-a-hard-l).

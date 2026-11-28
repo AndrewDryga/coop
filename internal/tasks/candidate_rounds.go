@@ -91,42 +91,6 @@ func ensureForkCandidateHistoryDir(repo string, identity forkspace.Identity) err
 	return root.Close()
 }
 
-// Stays bounded and no-follow, as every read of a record a box could once write.
-func readForkCandidateControlFile(path, kind string) ([]byte, bool, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || stat.Nlink != 1 ||
-		info.Size() < 0 || info.Size() > forkCandidateLimit {
-		return nil, false, fmt.Errorf("%s is not a bounded single-link regular file", kind)
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, false, err
-	}
-	defer f.Close()
-	after, err := f.Stat()
-	if err != nil || !os.SameFile(info, after) {
-		if err != nil {
-			return nil, false, err
-		}
-		return nil, false, fmt.Errorf("%s changed while opening", kind)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, forkCandidateLimit+1))
-	if err != nil || len(data) > forkCandidateLimit {
-		if err != nil {
-			return nil, false, err
-		}
-		return nil, false, fmt.Errorf("%s exceeds its size limit", kind)
-	}
-	return data, true, nil
-}
-
 func decodeStrictTaskJSON(reader io.Reader, dst any, kind string) error {
 	dec := json.NewDecoder(reader)
 	dec.DisallowUnknownFields()
@@ -247,7 +211,7 @@ func readForkCandidateRound(repo string, identity forkspace.Identity, ref forkCa
 }
 
 func readForkCandidateState(repo string, identity forkspace.Identity) (forkCandidateState, bool, error) {
-	data, exists, err := readForkCandidateControlFile(ForkCandidatePath(repo, identity), "fork candidate state")
+	data, exists, err := readForkControlFile(forkspace.ByPath{}, ForkCandidatePath(repo, identity), "fork candidate state", forkCandidateLimit)
 	if err != nil || !exists {
 		return forkCandidateState{}, exists, err
 	}
@@ -328,23 +292,8 @@ func writeForkCandidateRound(repo string, record forkCandidateRoundRecord) error
 		return err
 	}
 	defer root.Close()
-	name := forkCandidateRoundName(ref)
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
+	if err := publishRegistryRecord(root, registryTemp, forkCandidateRoundName(ref), append(body, '\n')); err != nil {
 		return err
-	}
-	writeErr := error(nil)
-	if _, err := f.Write(append(body, '\n')); err != nil {
-		writeErr = err
-	} else {
-		writeErr = f.Sync()
-	}
-	if err := f.Close(); err != nil {
-		writeErr = errors.Join(writeErr, err)
-	}
-	if writeErr != nil {
-		_ = root.Remove(name)
-		return writeErr
 	}
 	dir, err := root.OpenFile(".", os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {

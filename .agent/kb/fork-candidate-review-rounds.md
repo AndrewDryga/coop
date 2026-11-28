@@ -3,7 +3,7 @@ name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
 sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go]
-updated: 2026-11-21
+updated: 2026-11-27
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
@@ -18,7 +18,9 @@ The live phases are `active`, `superseding`, `reviewing`, `reworking` and `publi
 old round non-landable before returning its exact owners to review. The loop then freezes a pending
 candidate and runs a separate read-only candidate-wide signoff; only a successful receipt for every
 exact subject lets the host move it to publishing. Publication writes the immutable round, makes
-each matching owner ready, and switches the manifest to active last. Every boundary is replayable,
+each matching owner ready, and switches the manifest to active last. The round is written whole
+under a temporary name and renamed (`publishRegistryRecord`): coop fork ls and coop tasks watch
+read a publishing manifest's pending round without the fork lock. Every boundary is replayable,
 but a changed HEAD, tree, assignment, projection, owner or candidate ID authorizes nothing. A new
 HEAD must descend from the last reviewed round.
 
@@ -213,6 +215,10 @@ rebase is in progress (mid-rebase HEAD is detached, so a reset would leave the b
 reflog keeps.
 
 ## Changelog
+- 2026-11-27 — a round was created under its own name and written afterwards, so a status read
+  beside a publication failed with "EOF"; it is renamed into place whole. The manifest and rebase
+  request are read again when replaced during the read ([[canonical-fork-task-authority]]; task
+  2026-11-27-task-registry-readers-report-a-file-replaced-or).
 - 2026-11-21 — shallow forks: the ordinary refusal claimed a fork's clone is never shallow and told
   the person to delete `.git/shallow`, which breaks a fork of a shallow clone; an isolated fork of a
   shallow clone failed with "resolve raw audit commit". Same refusals, true reasons and safe ways on,

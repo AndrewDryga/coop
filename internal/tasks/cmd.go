@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -2296,24 +2297,42 @@ func OpenTaskMetadataRoot(taskDir string) (*os.Root, error) {
 // ReadTaskMetadataFile stays bounded and no-follow: a box can write task folders, so a task file
 // may be a link, a FIFO or huge. Coop's own host-only records use config.ReadRecord instead.
 func ReadTaskMetadataFile(root *os.Root, name string) ([]byte, error) {
-	before, err := root.Lstat(name)
+	return readTaskMetadataFile(root, name)
+}
+
+// readTaskMetadataFile is ReadTaskMetadataFile in folder. AtomicWriteTaskFile renames a new file
+// over name while coop tasks, coop tasks watch and every loop read the queue without a lock, so a
+// file replaced or removed during the read is looked up again (forkspace.ReadSettled), not refused
+// for its link count.
+func readTaskMetadataFile(folder forkspace.RecordFolder, name string) ([]byte, error) {
+	return forkspace.ReadSettled(fmt.Sprintf("task metadata file %q", name), func() ([]byte, error) {
+		return readTaskMetadataFileOnce(folder, name)
+	})
+}
+
+func readTaskMetadataFileOnce(folder forkspace.RecordFolder, name string) ([]byte, error) {
+	before, err := folder.Lstat(name)
 	if err != nil {
 		return nil, err
+	}
+	if forkspace.NoLinkLeft(before) {
+		return nil, forkspace.ErrRecordChanged
 	}
 	if err := validateTaskMetadataFile(name, before); err != nil {
 		return nil, err
 	}
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := folder.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	after, err := f.Stat()
-	if err != nil || !os.SameFile(before, after) {
-		if err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("task metadata file %q changed while opening", name)
+	if err != nil {
+		return nil, err
+	}
+	// Replaced between the lookup and the open, or between the open and this second status.
+	if !os.SameFile(before, after) || forkspace.NoLinkLeft(after) {
+		return nil, forkspace.ErrRecordChanged
 	}
 	if err := validateTaskMetadataFile(name, after); err != nil {
 		return nil, err
@@ -2328,13 +2347,13 @@ func ReadTaskMetadataFile(root *os.Root, name string) ([]byte, error) {
 	return data, nil
 }
 
-func readOptionalTaskMetadataFile(root *os.Root, name string) ([]byte, bool, error) {
-	if _, err := root.Lstat(name); errors.Is(err, os.ErrNotExist) {
+// readOptionalTaskMetadataFile is ReadTaskMetadataFile for a file that need not be there: a missing
+// one, or one removed during the read, is exists false.
+func readOptionalTaskMetadataFile(folder forkspace.RecordFolder, name string) ([]byte, bool, error) {
+	data, err := readTaskMetadataFile(folder, name)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
-	} else if err != nil {
-		return nil, false, err
 	}
-	data, err := ReadTaskMetadataFile(root, name)
 	return data, err == nil, err
 }
 

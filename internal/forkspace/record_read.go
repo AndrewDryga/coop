@@ -9,16 +9,17 @@ import (
 	"syscall"
 )
 
-// recordFolder is where a record is read: an os.Root, or the filesystem by full path.
-type recordFolder interface {
+// RecordFolder is where a record is read: an os.Root, or ByPath for a full path.
+type RecordFolder interface {
 	Lstat(name string) (fs.FileInfo, error)
 	OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error)
 }
 
-type byPath struct{}
+// ByPath is the filesystem as a RecordFolder: a record's name in it is its full path.
+type ByPath struct{}
 
-func (byPath) Lstat(name string) (fs.FileInfo, error) { return os.Lstat(name) }
-func (byPath) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error) {
+func (ByPath) Lstat(name string) (fs.FileInfo, error) { return os.Lstat(name) }
+func (ByPath) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error) {
 	return os.OpenFile(name, flag, perm)
 }
 
@@ -27,51 +28,64 @@ func (byPath) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error
 // on a FIFO. A refusal names what and the kind of thing found; a missing record matches
 // os.ErrNotExist.
 func ReadRecord(path, what string, limit int64) ([]byte, error) {
-	return readRecord(byPath{}, path, what, limit, true)
+	return readRecord(ByPath{}, path, what, limit, true)
 }
 
-// ReadRecordIn is ReadRecord for name inside root.
-func ReadRecordIn(root *os.Root, name, what string, limit int64) ([]byte, error) {
-	return readRecord(root, name, what, limit, true)
+// ReadRecordIn is ReadRecord for name inside folder.
+func ReadRecordIn(folder RecordFolder, name, what string, limit int64) ([]byte, error) {
+	return readRecord(folder, name, what, limit, true)
 }
 
-// recordLookups is how many times readRecord looks a record up before it gives up on a name that
+// recordLookups is how many times ReadSettled looks a record up before it gives up on a name that
 // keeps changing under the read. Each change is one writer's rename or removal, so the second look
 // all but always settles.
 const recordLookups = 8
 
-// errRecordChanged is readRecordOnce's answer when the name was removed or replaced during the
+// ErrRecordChanged is one read attempt's answer when the name was removed or replaced during the
 // attempt, so the attempt says nothing about the record.
-var errRecordChanged = errors.New("record changed during the read")
+var ErrRecordChanged = errors.New("record changed during the read")
 
-// readRecord is ReadRecord in folder; singleLink false also accepts a file with other names, as a
-// git pointer may have.
+// ReadSettled runs attempt, one whole read of what by its name, again while it answers
+// ErrRecordChanged: recordLookups times in all, without sleeping. A name that never settles is
+// refused, and that refusal is not os.ErrNotExist.
 //
 // A writer may replace a record by rename, or remove it, while it is read. The read then looks
 // the name up again instead of answering from a file the name no longer has: only a fresh lookup
 // tells a removed record (absent) from a replaced one (the new file). Every attempt reads only a
 // file that passed all the checks in that same attempt.
-func readRecord(folder recordFolder, name, what string, limit int64, singleLink bool) ([]byte, error) {
+func ReadSettled(what string, attempt func() ([]byte, error)) ([]byte, error) {
 	for range recordLookups {
-		data, err := readRecordOnce(folder, name, what, limit, singleLink)
-		if !errors.Is(err, errRecordChanged) {
+		data, err := attempt()
+		if !errors.Is(err, ErrRecordChanged) {
 			return data, err
 		}
 	}
 	return nil, fmt.Errorf("%s kept changing while Coop was reading it", what)
 }
 
-func readRecordOnce(folder recordFolder, name, what string, limit int64, singleLink bool) ([]byte, error) {
+// NoLinkLeft says a lookup answered with a file that has no name left: it raced a removal or a
+// rename over the name and got the file the name had before, as macOS often does. That file is
+// gone, but the name may hold a new one, so this is neither "absent" nor a hard link.
+func NoLinkLeft(info fs.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Nlink == 0
+}
+
+// readRecord is ReadRecord in folder; singleLink false also accepts a file with other names, as a
+// git pointer may have.
+func readRecord(folder RecordFolder, name, what string, limit int64, singleLink bool) ([]byte, error) {
+	return ReadSettled(what, func() ([]byte, error) { return readRecordOnce(folder, name, what, limit, singleLink) })
+}
+
+func readRecordOnce(folder RecordFolder, name, what string, limit int64, singleLink bool) ([]byte, error) {
 	before, err := folder.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
-	// No link left: the lookup raced a removal or a rename over the name and answered with the file
-	// the name had before, as macOS often does. That file is gone, but the name may hold a new one.
 	// Only where one name is required: a git pointer's link count was never read, and the check
 	// after the open covers its replacement.
-	if stat, ok := before.Sys().(*syscall.Stat_t); singleLink && ok && stat.Nlink == 0 {
-		return nil, errRecordChanged
+	if singleLink && NoLinkLeft(before) {
+		return nil, ErrRecordChanged
 	}
 	if err := boundedRecord(before, what, limit, singleLink); err != nil {
 		return nil, err
@@ -86,7 +100,7 @@ func readRecordOnce(folder recordFolder, name, what string, limit int64, singleL
 		return nil, err
 	}
 	if !os.SameFile(before, after) {
-		return nil, errRecordChanged // replaced between the lookup and the open
+		return nil, ErrRecordChanged // replaced between the lookup and the open
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {

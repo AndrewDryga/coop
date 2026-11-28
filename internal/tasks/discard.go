@@ -188,30 +188,9 @@ func validateForkDiscard(intent forkDiscardIntent) error {
 
 // Stays bounded and no-follow, as every read of a record a box could once write.
 func readForkDiscard(repo string, identity forkspace.Identity) (forkDiscardIntent, bool, error) {
-	path := forkDiscardPath(repo, identity)
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return forkDiscardIntent{}, false, nil
-	}
-	if err != nil {
+	data, exists, err := readForkControlFile(forkspace.ByPath{}, forkDiscardPath(repo, identity), "fork discard intent", forkDiscardLimit)
+	if err != nil || !exists {
 		return forkDiscardIntent{}, false, err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || stat.Nlink != 1 ||
-		info.Size() < 0 || info.Size() > forkDiscardLimit {
-		return forkDiscardIntent{}, false, errors.New("fork discard intent is not a bounded single-link regular file")
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return forkDiscardIntent{}, false, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, forkDiscardLimit+1))
-	if err != nil || len(data) > forkDiscardLimit {
-		if err != nil {
-			return forkDiscardIntent{}, false, err
-		}
-		return forkDiscardIntent{}, false, errors.New("fork discard intent exceeds its size limit")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -248,23 +227,7 @@ func writeForkDiscard(repo string, intent forkDiscardIntent) error {
 	}
 	defer state.Close()
 	name := filepath.Base(forkDiscardPath(repo, intent.Fork))
-	f, err := state.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return err
-	}
-	writeErr := error(nil)
-	if _, err := f.Write(append(body, '\n')); err != nil {
-		writeErr = err
-	} else {
-		writeErr = f.Sync()
-	}
-	if err := f.Close(); err != nil {
-		writeErr = errors.Join(writeErr, err)
-	}
-	if writeErr != nil {
-		_ = state.Remove(name)
-	}
-	return writeErr
+	return publishRegistryRecord(state, "."+intent.Fork.Name+".discard-", name, append(body, '\n'))
 }
 
 // ForkTaskState reports generation-scoped assignment/candidate/discard authority. Corruption is an

@@ -2,7 +2,7 @@
 name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
-sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go]
+sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go]
 updated: 2026-11-27
 ---
 
@@ -120,7 +120,30 @@ and a record its box removed after the directory was read ([[fork-lifecycle-stat
 record is published).
 `WorkspaceReservations` treats its own temp files and released reservations the same way.
 
+The task registries beside fork state follow the same rules. A fork changes its assignment
+indexes, proposal records, candidate manifest and rounds, rebase request and discard intent under
+its lifecycle lock; `ReadProjectSnapshot` (coop fork ls, coop tasks watch) and the
+`ReadForkTaskStateSummary` that coop fork rm and --fresh take before they ask read them without it.
+So all of them are read through `readForkRegistryFile` (internal/tasks/registry_file.go), which is
+`forkspace.ReadRecordIn`: a record replaced or removed during the read is looked up again, never
+refused for the link count of 0 that macOS answers then. A new record gets its name only once it is
+whole (`publishRegistryRecord`, `renameToFreeName`): written under a temporary name and renamed
+while the name is free under the fork lock, never created empty under its own name and never
+hard-linked, which gave it two names for a moment. The index scan skips its `.new-` temporary files,
+and the index and proposal scans skip a record removed after the directory was read.
+
+Task files are looked up again the same way with their own checks (`ReadTaskMetadataFile`,
+internal/tasks/cmd.go, on `forkspace.ReadSettled`): `AtomicWriteTaskFile` renames over task.md,
+state.md and decision.md while coop tasks, coop tasks watch and every loop read the queue without a
+lock. Not yet read this way: the proposal outbox a box writes (`readForkProposalFile`), the
+projection copy (`boundedRegular`, `projectionRootRegular`) and the log.md append.
+
 ## Changelog
+- 2026-11-27 — the task registry and task file readers refused a file replaced or removed during
+  the read as "not a single-link regular file", and an index, a candidate round and a discard
+  intent were created empty under their own name; coop fork ls, coop tasks watch and a loop reading
+  its queue showed or hit that. They look again now, and a new record is renamed into place whole
+  (task 2026-11-27-task-registry-readers-report-a-file-replaced-or).
 - 2026-11-27 — a scan also skips `.<id>.new`, the file a new execution record is written into
   before it is published (task 2026-11-23-publish-project-execution-records-atomically).
 - 2026-11-19 — a returned task's state.md still described the discarded commit as done; the discard

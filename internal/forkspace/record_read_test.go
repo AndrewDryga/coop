@@ -84,7 +84,7 @@ func TestRecordReaderRefusesWhatABoxCanPlant(t *testing.T) {
 		})
 	}
 	// A git pointer may have other names; everything else is refused as for a record.
-	if data, err := readRecord(byPath{}, filepath.Join(dir, "linked"), "git pointer", 64, false); err != nil || string(data) != "{}" {
+	if data, err := readRecord(ByPath{}, filepath.Join(dir, "linked"), "git pointer", 64, false); err != nil || string(data) != "{}" {
 		t.Fatalf("a git pointer with another name = %q, %v", data, err)
 	}
 }

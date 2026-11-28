@@ -107,7 +107,7 @@ func openForkCandidateRebase(repo string, manifest forkCandidateManifest) (*fork
 	if manifest.Current == nil || manifest.Phase == forkCandidateLanded || manifest.Phase == forkCandidateDiscarded {
 		return nil, nil
 	}
-	data, exists, err := readForkCandidateControlFile(forkCandidateRebasePath(repo, manifest.Fork), "fork candidate rebase request")
+	data, exists, err := readForkControlFile(forkspace.ByPath{}, forkCandidateRebasePath(repo, manifest.Fork), "fork candidate rebase request", forkCandidateLimit)
 	if err != nil || !exists {
 		return nil, err
 	}
