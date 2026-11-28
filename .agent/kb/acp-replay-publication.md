@@ -2,8 +2,8 @@
 name: acp-replay-publication
 description: ACP replacement sessions become authoritative as one generation before held editor work is released
 subsystem: acp
-sources: [internal/acpproxy/proxy.go, internal/acpproxy/proxy_test.go, internal/acpproxy/cancel.go, internal/acpproxy/cancel_test.go, internal/acpproxy/factory.go, internal/acpproxy/factory_test.go, internal/acpctl/cancel.go, internal/acpctl/cancel_test.go, internal/acpctl/control.go, internal/acpctl/switch_setting_test.go]
-updated: 2026-11-26
+sources: [internal/acpproxy/proxy.go, internal/acpproxy/proxy_test.go, internal/acpproxy/cancel.go, internal/acpproxy/cancel_test.go, internal/acpproxy/factory.go, internal/acpproxy/factory_test.go, internal/acpctl/cancel.go, internal/acpctl/cancel_test.go, internal/acpctl/control.go, internal/acpctl/switch_setting_test.go, internal/cli/acp_cmd.go]
+updated: 2026-11-27
 ---
 
 Across SIGHUP, the proxy serializes exactly one initialize request plus explicit editor, adapter,
@@ -11,6 +11,12 @@ and provider identity for every session. A legacy setup tape or a session missin
 identity is consumed as an invalid handoff and starts fresh; restore never guesses. Replay sends
 `session/load` only when the replacement child names the same provider. A different or unnamed
 provider gets `session/new`, so a foreign native id is never probed.
+
+The reload is an exec of the same binary in the same process (`execACPReload`). A caught signal
+goes back to its default across exec, and for SIGHUP that is to kill, so the supervisor ignores
+SIGHUP just before the exec and the new process listens first thing in `cmdACPSupervise`. A
+SIGHUP in between is dropped: it asked for the reload already under way. Listening comes before
+the previous generation's sweep because a child started while SIGHUP is ignored inherits that.
 
 The editor session id is durable; each provider-owned native id is generation-scoped. Replay sorts
 the durable sessions, negotiates all load/new results off to the side, rejects duplicate native
@@ -66,6 +72,7 @@ request can hold controlMu while blocked writing to a child, so `beginReload` st
 it answers, and `snapshot` waits for those answers so none is lost to the re-exec.
 
 ## Changelog
+- 2026-11-27 - a second SIGHUP between the reload's exec and the new process listening killed the session; SIGHUP is now ignored across the exec
 - 2026-11-26 - model/effort picks during a switch are kept and applied by the replacement, not refused
 - 2026-11-04 - proxy-owned failures reach the controller; reload stops children first and the snapshot waits
 - 2026-10-28 - cleared restored remaps on failed initial resume; the timeout recovery regression now

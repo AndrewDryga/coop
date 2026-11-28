@@ -602,6 +602,21 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	// kill exactly its own box(es) on teardown — not other agents' supervised boxes.
 	superID := newSupervisorID()
 
+	// SIGHUP → a graceful reload (re-exec the freshly-built binary in place). SIGTERM/SIGINT stay
+	// STOP (below), so coop is always stoppable. A reloaded process starts with SIGHUP ignored
+	// (execACPReload), so it listens here, before anything slow and before it starts any child.
+	reload := make(chan struct{}, 1)
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	go func() {
+		<-hup
+		select {
+		case reload <- struct{}{}:
+		default:
+		}
+	}()
+
 	// A SIGHUP re-exec left us its state: restore the controller's selection and hand the proxy
 	// snapshot to Run so the editor's live threads are re-established on the first (fresh) box. A
 	// missing/corrupt file degrades to a fresh start (new threads still work).
@@ -616,19 +631,6 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 			}
 		}
 	}
-	// SIGHUP → a graceful reload (re-exec the freshly-built binary in place). SIGTERM/SIGINT stay
-	// STOP (below), so coop is always stoppable.
-	reload := make(chan struct{}, 1)
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	defer signal.Stop(hup)
-	go func() {
-		<-hup
-		select {
-		case reload <- struct{}{}:
-		default:
-		}
-	}()
 
 	// Filtered sessions connect before their project box is ready. rebalance is not armed yet, so the
 	// wait reaches it through this name: it fires only once a blocked session clears, long after.
@@ -845,7 +847,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		if werr != nil {
 			return 1, fmt.Errorf("acp reload: %w", werr)
 		}
-		if xerr := syscall.Exec(self, os.Args, append(os.Environ(), "COOP_ACP_RESUME_STATE="+path)); xerr != nil {
+		if xerr := execACPReload(self, os.Args, append(os.Environ(), "COOP_ACP_RESUME_STATE="+path)); xerr != nil {
 			os.Remove(path)
 			return 1, fmt.Errorf("acp reload: exec %s: %w", self, xerr)
 		}
@@ -868,6 +870,17 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		return 1, errors.Join(err, cleanupErr)
 	}
 	return 0, cleanupErr
+}
+
+// execACPReload replaces this supervisor with a fresh run of itself in the same process. A caught
+// signal goes back to its default across exec, and for SIGHUP that is to kill: a second SIGHUP
+// before the new process listened would end the session and its threads instead of reloading it.
+// An ignored signal stays ignored across exec, and signal.Notify takes it back, so the new process
+// is deaf to SIGHUP until it listens. One that arrives in between asks for the reload already under
+// way.
+func execACPReload(self string, args, env []string) error {
+	signal.Ignore(syscall.SIGHUP)
+	return syscall.Exec(self, args, env)
 }
 
 // readFixedProject gives a session that connected while the project's file did not load what that file

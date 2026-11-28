@@ -16,6 +16,7 @@
 - The network helper image changed, so filtered projects may ask for `coop net setup` once.
 - A box that starts while another Coop command lists the project's boxes no longer makes that
   command fail with `sandbox activity registry is unreadable`.
+- A second SIGHUP sent while an editor session reloads no longer ends the session and its threads.
 
 ## 15.5.0
 
