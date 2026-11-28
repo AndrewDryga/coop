@@ -68,9 +68,9 @@
 - A Compose file that binds a path through a link whose target does not exist is refused with the
   service and the path named. The refusal used to say only `mount source cannot be resolved
   unambiguously`.
-- A task's `state.md` that Coop has to rewrite, because it lacks one of its four fields or repeats
-  one, no longer loses what the agent wrote. Done so far and Traps keep all their lines, and the
-  rest of the old text is quoted in the task's `log.md`.
+- A task's `state.md` that Coop has to rewrite, because it lacks one of its four fields, repeats
+  one or has them out of order, no longer loses what the agent wrote. Done so far and Traps keep
+  all their lines, and the rest of the old text is quoted in the task's `log.md`.
 
 ## 15.5.0
 

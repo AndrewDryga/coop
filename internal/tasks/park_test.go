@@ -298,9 +298,11 @@ func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 		"waits for 2026-11-16-other before it can go on: needs its API",
 		"2026-11-16-other is done, so this task no longer waits for it",
 		"blocked: it waits for 2026-11-16-other, but that task is blocked",
-		stateRewriteNote + " The old text that the new file does not have:\n  > # Release 1.4\n  > - Tagged and pushed.",
-		stateRewriteNote + " Only the first 1 of 2 old lines that the new file does not have fit in log.md:\n  > ## Left over",
-		stateRewriteNote + " log.md has no room for 2 old lines that the new file does not have.",
+		stateNote("The old lines "+stateUnkept+":") + "\n  > # Release 1.4\n  > - Tagged and pushed.",
+		stateNote("Only the first 1 of 2 old lines "+stateUnkept+" fit in log.md:") + "\n  > ## Left over",
+		stateNote("log.md has no room for 2 old lines " + stateUnkept + "."),
+		// The opening alone makes a note Coop's: this one is from before the note named the order.
+		stateRewriteNote + ". The old text that the new file does not have:\n  > # Release 1.4",
 	} {
 		if !coopLogNote(note) || LogHasEntry("# Log\n\n- "+note+"\n") {
 			t.Errorf("Coop's note counts as a worker's entry: %q", note)

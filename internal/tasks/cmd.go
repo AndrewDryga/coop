@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -2227,9 +2228,10 @@ func normalizeCompletedTaskState(id, taskDir string) error {
 
 // NormalizeTaskState atomically replaces only Coop-owned lifecycle fields in a valid state.md.
 // Agent-authored summaries, traps, headings, and surrounding prose remain byte-for-byte apart
-// from those two lines. A state.md without each of the four fields once is rewritten whole: a Done
-// so far or Traps field found once keeps all its lines, and the old lines the new file does not
-// have are quoted in log.md (keepRewrittenStateText), so the rewrite loses nothing the agent wrote.
+// from those two lines. A state.md without each of the four fields once, in the order ReadTaskState
+// reads them, is rewritten whole: a Done so far or Traps field found once keeps all its lines, and
+// the old lines the new file does not keep are quoted in log.md (keepRewrittenStateText), so the
+// rewrite loses nothing the agent wrote.
 func NormalizeTaskState(id, taskDir, statusValue, nextValue, doneFallback, trapsFallback string) error {
 	root, err := OpenTaskMetadataRoot(taskDir)
 	if err != nil {
@@ -2253,16 +2255,21 @@ func normalizeTaskStateRoot(id string, root *os.Root, statusValue, nextValue, do
 	next := labeledLineIndexes(lines, taskStateNext)
 	traps := labeledLineIndexes(lines, taskStateTraps)
 	var out string
-	if err == nil && len(status) == 1 && len(done) == 1 && len(next) == 1 && len(traps) == 1 {
+	// Once each is not enough: ReadTaskState also needs the four in this order, and a file left with
+	// them in another one would stay unreadable to it after every move.
+	if err == nil && len(status) == 1 && len(done) == 1 && len(next) == 1 && len(traps) == 1 &&
+		status[0] < done[0] && done[0] < next[0] && next[0] < traps[0] {
 		lines[status[0]] = taskStateStatus + " " + statusValue
 		lines[next[0]] = taskStateNext + " " + nextValue
 		out = strings.Join(lines, "\n")
 	} else {
-		out = fmt.Sprintf("# State — %s\n\n%s %s\n%s\n%s %s\n%s\n",
-			id, taskStateStatus, statusValue, labeledField(lines, taskStateDone, doneFallback),
-			taskStateNext, nextValue, labeledField(lines, taskStateTraps, trapsFallback))
+		title := "# State — " + id
+		doneField, trapsField := keptField(lines, taskStateDone), keptField(lines, taskStateTraps)
+		out = fmt.Sprintf("%s\n\n%s %s\n%s\n%s %s\n%s\n", title,
+			taskStateStatus, statusValue, cmp.Or(doneField, taskStateDone+" "+doneFallback),
+			taskStateNext, nextValue, cmp.Or(trapsField, taskStateTraps+" "+trapsFallback))
 		// Before the write: a rewrite that stops between the two finds the old file again.
-		keepRewrittenStateText(root, lines, out)
+		keepRewrittenStateText(root, lines, title+"\n"+doneField+"\n"+trapsField)
 	}
 	if err == nil && string(body) == out {
 		return nil
@@ -2273,43 +2280,55 @@ func normalizeTaskStateRoot(id string, root *os.Root, statusValue, nextValue, do
 	return nil
 }
 
-// stateRewriteNote opens the log.md note that quotes what a rewritten state.md no longer holds
-// (coopLogNotes). stateQuote starts each quoted line, so no old line reads as a field of state.md,
-// or as a bullet or a heading of its own in log.md.
+// stateRewriteNote opens every log.md note about a rewritten state.md (coopLogNotes), whatever the
+// note goes on to say. stateUnkept names the old lines such a note is about. stateQuote starts each
+// quoted line, so no old line reads as a field of state.md, or as a bullet or a heading of its own
+// in log.md.
 const (
-	stateRewriteNote = "Coop rewrote state.md because it did not have Status, Done so far, Next action and Traps once each."
+	stateRewriteNote = "Coop rewrote state.md because it did not have Status, Done so far, Next action and Traps once each"
+	stateUnkept      = "that the new file does not keep and this log has not quoted before"
 	stateQuote       = "  > "
 )
 
+// stateNote is a note about a rewritten state.md that goes on to say rest.
+func stateNote(rest string) string { return stateRewriteNote + ", in that order. " + rest }
+
 // keepRewrittenStateText appends one note to log.md that quotes the lines of old, a state.md about
-// to be rewritten, that out, its new text, does not have. The note never stops the rewrite, which a
-// task's move depends on: when log.md cannot take it, state.md is still written, and when only part
-// fits, the note says how much. A note the log already holds is not added again, so a rewrite
-// repeated over the same old file, after a stop or a fork's next hand-back, quotes it once.
-func keepRewrittenStateText(root *os.Root, old []string, out string) {
-	inNew := make(map[string]bool)
-	for _, line := range strings.Split(out, "\n") {
-		inNew[line] = true
+// to be rewritten, that are neither in kept, the lines the new file keeps from it, nor quoted in
+// log.md by an earlier note of this kind. The note never stops the rewrite, which a task's move
+// depends on: when log.md cannot take it, state.md is still written, and when only part fits, the
+// note says how much.
+//
+// The rewrites of one task add to log.md only what is new to it. A rewrite repeated over the same
+// old file, after a stop or at a fork's next hand-back, adds nothing, and a file its agent wrote
+// again with one line changed adds that line. So kept leaves out the Status and Next action the
+// caller sets and the text it gives a field without one: an old line that happens to match one of
+// them is quoted too, or the same old file would quote other lines under another caller's values.
+func keepRewrittenStateText(root *os.Root, old []string, kept string) {
+	// A log that cannot be read counts as empty here. The append makes its own checks.
+	log, _, _ := readOptionalTaskMetadataFile(root, "log.md")
+	held := stateLinesQuotedIn(string(log))
+	for _, line := range strings.Split(kept, "\n") {
+		held[line] = true
 	}
 	var rest []string
 	for _, line := range old {
-		if strings.TrimSpace(line) != "" && !inNew[line] {
+		if strings.TrimSpace(line) != "" && !held[line] {
 			rest = append(rest, line)
 		}
 	}
 	if len(rest) == 0 {
 		return
 	}
-	// A log that cannot be read counts as empty here. The append makes its own checks.
-	log, _, _ := readOptionalTaskMetadataFile(root, "log.md")
-	note := stateRewriteNote + " The old text that the new file does not have:" + quotedStateLines(rest)
-	if strings.Contains(string(log), taskLogNote(note)) {
-		return
-	}
+	note := stateNote("The old lines "+stateUnkept+":") + quotedStateLines(rest)
 	// Half the room log.md has left, so the notes after this one still fit. A log at its limit
 	// refuses every later note, and the moves that record one fail on that.
 	if room := (taskMetadataFileLimit - len(log)) / 2; len(taskLogNote(note)) > room {
 		note = shortenedStateNote(rest, room)
+	}
+	// A note with the count alone quotes no line to tell it by, so the log is asked for all of it.
+	if note == "" || strings.Contains(string(log), taskLogNote(note)) {
+		return
 	}
 	_ = appendTaskLogNoteIn(root, note)
 }
@@ -2322,42 +2341,65 @@ func quotedStateLines(lines []string) string {
 	return b.String()
 }
 
+// stateLinesQuotedIn are the lines that log, a log.md, quotes under its notes about a rewritten
+// state.md, each without its stateQuote. A line quoted under anything else is not one of them: only
+// Coop's note says the line was in a state.md.
+func stateLinesQuotedIn(log string) map[string]bool {
+	quoted := make(map[string]bool)
+	underNote := false
+	for _, line := range strings.Split(log, "\n") {
+		if text, ok := strings.CutPrefix(line, stateQuote); ok && underNote {
+			quoted[text] = true
+			continue
+		}
+		underNote = strings.HasPrefix(line, "- "+stateRewriteNote)
+	}
+	return quoted
+}
+
 // shortenedStateNote is the note for rest when it does not fit in room bytes of log.md: the first
-// lines that do, with a count of all of them.
+// lines that do, with a count of all of them, or the count alone when no line does. It is "" when
+// room does not take that either.
 func shortenedStateNote(rest []string, room int) string {
 	all := ui.Count(len(rest), "old line")
 	first := func(n int) string {
-		return fmt.Sprintf("%s Only the first %d of %s that the new file does not have fit in log.md:", stateRewriteNote, n, all)
+		return stateNote(fmt.Sprintf("Only the first %d of %s %s fit in log.md:", n, all, stateUnkept))
 	}
-	room -= len(taskLogNote(first(len(rest)))) // the longest this line gets: no n has more digits
+	left := room - len(taskLogNote(first(len(rest)))) // the longest this line gets: no n has more digits
 	n := 0
-	for ; n < len(rest) && len(stateQuote)+len(rest[n])+1 <= room; n++ {
-		room -= len(stateQuote) + len(rest[n]) + 1
+	for ; n < len(rest) && len(stateQuote)+len(rest[n])+1 <= left; n++ {
+		left -= len(stateQuote) + len(rest[n]) + 1
 	}
-	if n == 0 {
-		return stateRewriteNote + " log.md has no room for " + all + " that the new file does not have."
+	if n > 0 {
+		return first(n) + quotedStateLines(rest[:n])
 	}
-	return first(n) + quotedStateLines(rest[:n])
+	none := stateNote("log.md has no room for " + all + " " + stateUnkept + ".")
+	if len(taskLogNote(none)) > room {
+		return ""
+	}
+	return none
 }
 
-// labeledField is label's field as a rewritten state.md keeps it: the label's line and the lines
-// under it up to the next label, as they were, when lines have the label once and the field says
-// something. Otherwise it is the label with fallback.
-func labeledField(lines []string, label, fallback string) string {
-	if indexes := labeledLineIndexes(lines, label); len(indexes) == 1 {
-		start, end := indexes[0], indexes[0]+1
-		for end < len(lines) && !startsTaskStateField(lines[end]) {
-			end++
-		}
-		for end > start+1 && strings.TrimSpace(lines[end-1]) == "" {
-			end-- // the blank lines before the next field are not its text
-		}
-		field := strings.Join(lines[start:end], "\n")
-		if strings.TrimSpace(strings.TrimPrefix(field, label)) != "" {
-			return field
-		}
+// keptField is label's field as a rewritten state.md keeps it: the label's line and the lines under
+// it up to the next label, as they were. It is "" when lines do not have the label once or the field
+// says nothing, and the caller's own text takes its place.
+func keptField(lines []string, label string) string {
+	indexes := labeledLineIndexes(lines, label)
+	if len(indexes) != 1 {
+		return ""
 	}
-	return label + " " + fallback
+	start, end := indexes[0], indexes[0]+1
+	for end < len(lines) && !startsTaskStateField(lines[end]) {
+		end++
+	}
+	for end > start+1 && strings.TrimSpace(lines[end-1]) == "" {
+		end-- // the blank lines before the next field are not its text
+	}
+	field := strings.Join(lines[start:end], "\n")
+	if strings.TrimSpace(strings.TrimPrefix(field, label)) == "" {
+		return ""
+	}
+	return field
 }
 
 func startsTaskStateField(line string) bool {

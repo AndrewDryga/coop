@@ -167,55 +167,96 @@ func TestForkLandingKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 // A fork's task whose state.md lacks the four fields is rewritten in the project when its copy is
 // accepted, and again when it lands: both times the project gets the fork's own state.md. The first
 // rewrite quotes the old text in the project's log.md only. Landing copies the fork's log over it,
-// keeps that note with its quoted lines, and the second rewrite finds the note and adds no other.
+// keeps that note with its quoted lines, and the second rewrite finds the lines quoted and adds no
+// note.
+//
+// The fork's log can hold such a note of its own: a completion that was interrupted is sent back in
+// the fork, where its state.md is rewritten. Both notes open with the same sentence, and landing
+// keeps the project's by the lines it quotes.
 func TestForkLandingQuotesARewrittenStateRecordOnce(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "tasks")
-	taskWithCompletedChecklist(t, root, StateTodo, "land-me")
-	repo := filepath.Join(t.TempDir(), "project")
-	workspace, identity := testAssignmentFork(t, repo, "state-land")
-	assignment, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
-		AuthorityRepo: repo, Fork: identity, WorkspaceRoot: workspace,
-		BaselineHead: strings.Repeat("a", 40), LeaseOwner: testLeaseOwner(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := assignment.Lease.Release(); err != nil {
-		t.Fatal(err)
-	}
-	projected, _ := mustCurrentTask(t, assignment.Owner.Projection, "land-me")
-	writeTaskFile(t, filepath.Join(projected.Dir, "state.md"), "Implemented the change.\n\n## Left over\n- nothing\n")
-	if err := AppendTaskLogEntry(projected.Dir, "Implemented and tested the change."); err != nil {
-		t.Fatal(err)
-	}
-	forkLog := readFileString(filepath.Join(projected.Dir, "log.md"))
-	want := forkLog + stateRewriteLogNote("Implemented the change.", "## Left over", "- nothing")
-	if err := MoveTaskDir(assignment.Owner.Projection, projected, StateDone); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := AcceptForkProjection(repo, root, "land-me", assignment.Owner); err != nil {
-		t.Fatal(err)
-	}
-	canonical, _ := mustCurrentTask(t, root, "land-me")
-	if log := readFileString(filepath.Join(canonical.Dir, "log.md")); log != want {
-		t.Fatalf("project log after the hand-back:\n%s\nwant the fork's log, then the old state.md quoted:\n%s", log, want)
-	}
-	candidate, published, err := reviewAndPublishForkCandidate(t, repo, identity, strings.Repeat("b", 40), strings.Repeat("c", 40))
-	if err != nil || !published {
-		t.Fatalf("publish candidate = %+v, %v, %v", candidate, published, err)
-	}
-	if err := FinalizeForkCandidateTask(repo, candidate, candidate.Assignments[0]); err != nil {
-		t.Fatal(err)
-	}
-	landed, ok := mustCurrentTask(t, root, "land-me")
-	if !ok || landed.State != StateDone {
-		t.Fatalf("landed task = %+v, ok=%v", landed, ok)
-	}
-	if log := readFileString(filepath.Join(landed.Dir, "log.md")); log != want {
-		t.Fatalf("landed log:\n%s\nwant the old state.md quoted once:\n%s", log, want)
-	}
-	if fields, err := ReadTaskState(landed.Dir); err != nil || fields.Status != "complete" {
-		t.Fatalf("landed state.md = %+v, %v", fields, err)
+	const answer = "Answer changed: Keep the marker."
+	for name, tc := range map[string]struct {
+		interrupted string   // the state.md of a completion that was interrupted in the fork, if any
+		quoted      []string // what the project's note quotes of the state.md that lands
+	}{
+		"the project's log alone holds a note": {
+			quoted: []string{"Implemented the change.", "## Left over", "- nothing"},
+		},
+		"the fork's log holds a note of its own": {
+			interrupted: "Implemented the change.\n\nNot tested yet.\n",
+			quoted:      []string{"## Left over", "- nothing"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "tasks")
+			taskWithCompletedChecklist(t, root, StateTodo, "land-me")
+			repo := filepath.Join(t.TempDir(), "project")
+			workspace, identity := testAssignmentFork(t, repo, "state-land")
+			assignment, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
+				AuthorityRepo: repo, Fork: identity, WorkspaceRoot: workspace,
+				BaselineHead: strings.Repeat("a", 40), LeaseOwner: testLeaseOwner(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := assignment.Lease.Release(); err != nil {
+				t.Fatal(err)
+			}
+			projected, _ := mustCurrentTask(t, assignment.Owner.Projection, "land-me")
+			if tc.interrupted != "" {
+				writeTaskFile(t, filepath.Join(projected.Dir, "state.md"), tc.interrupted)
+				if err := MoveTaskDir(assignment.Owner.Projection, projected, StateDone); err != nil {
+					t.Fatal(err)
+				}
+				if err := PrepareForkProjectionForRun(repo, root, "land-me", assignment.Owner); err != nil {
+					t.Fatal(err)
+				}
+				projected, _ = mustCurrentTask(t, assignment.Owner.Projection, "land-me")
+				own := stateRewriteLogNote("Implemented the change.", "Not tested yet.")
+				if log := readFileString(filepath.Join(projected.Dir, "log.md")); !strings.HasSuffix(log, own) {
+					t.Fatalf("the fork's log after its interrupted completion:\n%s\nwant it to end with the fork's own note:\n%s", log, own)
+				}
+			}
+			writeTaskFile(t, filepath.Join(projected.Dir, "state.md"), "Implemented the change.\n\n## Left over\n- nothing\n")
+			if err := AppendTaskLogEntry(projected.Dir, "Implemented and tested the change."); err != nil {
+				t.Fatal(err)
+			}
+			forkLog := readFileString(filepath.Join(projected.Dir, "log.md"))
+			want := forkLog + stateRewriteLogNote(tc.quoted...)
+			if err := MoveTaskDir(assignment.Owner.Projection, projected, StateDone); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := AcceptForkProjection(repo, root, "land-me", assignment.Owner); err != nil {
+				t.Fatal(err)
+			}
+			canonical, _ := mustCurrentTask(t, root, "land-me")
+			if log := readFileString(filepath.Join(canonical.Dir, "log.md")); log != want {
+				t.Fatalf("project log after the hand-back:\n%s\nwant the fork's log, then the old state.md quoted:\n%s", log, want)
+			}
+			candidate, published, err := reviewAndPublishForkCandidate(t, repo, identity, strings.Repeat("b", 40), strings.Repeat("c", 40))
+			if err != nil || !published {
+				t.Fatalf("publish candidate = %+v, %v, %v", candidate, published, err)
+			}
+			// A later note shows whether landing kept the first one. A note landing dropped is quoted
+			// again by the second rewrite, and then it comes after this one.
+			if err := AppendTaskLogStrict(canonical.Dir, answer); err != nil {
+				t.Fatal(err)
+			}
+			want += "\n- " + answer + "\n"
+			if err := FinalizeForkCandidateTask(repo, candidate, candidate.Assignments[0]); err != nil {
+				t.Fatal(err)
+			}
+			landed, ok := mustCurrentTask(t, root, "land-me")
+			if !ok || landed.State != StateDone {
+				t.Fatalf("landed task = %+v, ok=%v", landed, ok)
+			}
+			if log := readFileString(filepath.Join(landed.Dir, "log.md")); log != want {
+				t.Fatalf("landed log:\n%s\nwant the old state.md quoted once, where the hand-back put it:\n%s", log, want)
+			}
+			if fields, err := ReadTaskState(landed.Dir); err != nil || fields.Status != "complete" {
+				t.Fatalf("landed state.md = %+v, %v", fields, err)
+			}
+		})
 	}
 }
 
@@ -284,6 +325,28 @@ func TestSyncProjectionTreeKeepsTheProjectsOwnLogLines(t *testing.T) {
 			project: given + "\n- Answer changed: Use B.\n  > typed in by hand\n",
 			fork:    given + forkWork,
 			want:    given + forkWork + "\n- Answer changed: Use B.\n",
+		},
+		// Every such note opens with the same sentence, so the lines it quotes say whose it is. A
+		// hand-back that went by the first line dropped the project's note when the fork's log held any.
+		"a rewritten state.md's note is kept beside the fork's own, which quotes other lines": {
+			project: given + stateRewriteLogNote("Released 1.4.0.", "- announce it"),
+			fork:    given + stateRewriteLogNote("Tagged 1.4.0.") + forkWork,
+			want:    given + stateRewriteLogNote("Tagged 1.4.0.") + forkWork + stateRewriteLogNote("Released 1.4.0.", "- announce it"),
+		},
+		"a line the fork's own note quotes is not quoted again": {
+			project: given + stateRewriteLogNote("Released 1.4.0.", "Tagged 1.4.0.", "- announce it"),
+			fork:    given + stateRewriteLogNote("Tagged 1.4.0.", "CI is green.") + forkWork,
+			want:    given + stateRewriteLogNote("Tagged 1.4.0.", "CI is green.") + forkWork + stateRewriteLogNote("Released 1.4.0.", "- announce it"),
+		},
+		"a line the fork's agent quoted in an entry does not stand in for the note's": {
+			project: given + stateRewriteLogNote("Released 1.4.0."),
+			fork:    given + forkWork + "  > Released 1.4.0.\n",
+			want:    given + forkWork + "  > Released 1.4.0.\n" + stateRewriteLogNote("Released 1.4.0."),
+		},
+		"a note that only counts the old lines is kept by its own line": {
+			project: given + stateRewriteLogLine("log.md has no room for 2 old lines.") + stateRewriteLogLine("log.md has no room for 3 old lines."),
+			fork:    given + stateRewriteLogLine("log.md has no room for 2 old lines.") + forkWork,
+			want:    given + stateRewriteLogLine("log.md has no room for 2 old lines.") + forkWork + stateRewriteLogLine("log.md has no room for 3 old lines."),
 		},
 		// The one line that does come back: a note of Coop's that the fork's agent took out.
 		"a Coop note the fork removed comes back after the fork's own": {

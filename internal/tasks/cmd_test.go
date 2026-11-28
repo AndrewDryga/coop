@@ -725,7 +725,14 @@ func TestNormalizeCompletedTaskStatePreservesAgentFields(t *testing.T) {
 
 // stateRewriteLogNote is the log.md note that quotes lines, as appending it writes it.
 func stateRewriteLogNote(lines ...string) string {
-	return "\n- " + stateRewriteNote + " The old text that the new file does not have:\n" + stateQuote + strings.Join(lines, "\n"+stateQuote) + "\n"
+	return stateRewriteLogLine("The old lines that the new file does not keep and this log has not quoted before:") +
+		stateQuote + strings.Join(lines, "\n"+stateQuote) + "\n"
+}
+
+// stateRewriteLogLine is the first line of a log.md note about a rewritten state.md that goes on to
+// say rest, as appending it writes it.
+func stateRewriteLogLine(rest string) string {
+	return "\n- Coop rewrote state.md because it did not have Status, Done so far, Next action and Traps once each, in that order. " + rest + "\n"
 }
 
 // A state.md without each of the four fields once is rewritten, and the rewrite loses nothing its
@@ -797,6 +804,13 @@ func TestNormalizeCompletedTaskStateRepairsMissingAndMalformed(t *testing.T) {
 			state:  "**Status:** complete\n**Done so far:** —\n**Next action:** none\n**Traps:** —\n",
 			quoted: []string{"**Status:** stale", "**Done so far:**", "**Next action:** archive"},
 		},
+		{
+			// Each field once, but not in the order ReadTaskState reads them.
+			name:   "fields out of order",
+			body:   "**Status:** stale\n**Next action:** archive\n**Done so far:** retain me\n**Traps:** retain trap\n",
+			state:  "**Status:** complete\n**Done so far:** retain me\n**Next action:** none\n**Traps:** retain trap\n",
+			quoted: []string{"**Status:** stale", "**Next action:** archive"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			taskDir := t.TempDir()
@@ -830,6 +844,11 @@ func TestNormalizeCompletedTaskStateRepairsMissingAndMalformed(t *testing.T) {
 					t.Errorf("the rewrite lost the line %q\nstate.md:\n%s\nlog.md:\n%s", line, state, log)
 				}
 			}
+			for _, line := range kept {
+				if strings.TrimSpace(line) != "" && strings.Contains(log, "\n"+stateQuote+line+"\n") {
+					t.Errorf("the note quotes %q, which the new file has\nstate.md:\n%s\nlog.md:\n%s", line, state, log)
+				}
+			}
 			first, err := os.Stat(statePath)
 			if err != nil {
 				t.Fatal(err)
@@ -852,7 +871,8 @@ func TestNormalizeCompletedTaskStateRepairsMissingAndMalformed(t *testing.T) {
 
 // The same old state.md rewritten again quotes its text once: a rewrite that stopped between the
 // note and the write runs again over the old file, and a fork hands its copy back after every pass.
-// Other old text gets its own note, after the entries the log already has.
+// Other old text gets a note with the lines the log does not quote yet, after the entries the log
+// already has.
 func TestNormalizeTaskStateQuotesTheSameOldTextOnce(t *testing.T) {
 	const entry = "# Log — task-id\n\n- Tagged v1.4.0 and pushed it.\n"
 	const prose = "Released 1.4.0.\nNext: announce it.\n"
@@ -873,39 +893,212 @@ func TestNormalizeTaskStateQuotesTheSameOldTextOnce(t *testing.T) {
 	if err := normalizeCompletedTaskState("task-id", taskDir); err != nil {
 		t.Fatal(err)
 	}
-	if log := readFileString(logPath); log != want+stateRewriteLogNote("Released 1.4.0.", "Announced it.") {
-		t.Fatalf("log.md after other old text:\n%s", log)
+	if log := readFileString(logPath); log != want+stateRewriteLogNote("Announced it.") {
+		t.Fatalf("log.md after other old text:\n%s\nwant only its new line quoted:\n%s", log, want+stateRewriteLogNote("Announced it."))
 	}
 	if log := readFileString(logPath); !LogHasEntry(log) {
 		t.Errorf("the worker's own entry no longer counts:\n%s", log)
 	}
 }
 
+// A state.md with each field once but out of order was left as it was, and ReadTaskState, which
+// needs the four in order, refused it after every move. It is rewritten like any other file without
+// the four fields: Done so far and Traps keep all their lines, the fields come out in order, and the
+// old Status and Next action are quoted in log.md.
+func TestNormalizeTaskStatePutsItsFieldsInOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, state string
+		fields            TaskStateFields
+		quoted            []string
+	}{
+		{
+			name:   "Next action before Done so far",
+			body:   "**Status:** a\n**Next action:** n\n**Done so far:** d\n**Traps:** t\n",
+			state:  "# State — task-id\n\n**Status:** complete\n**Done so far:** d\n**Next action:** none\n**Traps:** t\n",
+			fields: TaskStateFields{Status: "complete", DoneSoFar: "d", NextAction: "none", Traps: "t"},
+			quoted: []string{"**Status:** a", "**Next action:** n"},
+		},
+		{
+			name: "Traps first, and values over several lines",
+			body: "# State — task-id\n\n**Traps:** the tag is signed\n- do not tag again\n\n**Status:** ready\nto land\n" +
+				"**Done so far:** tagged\n- pushed\n**Next action:** land it\n",
+			state: "# State — task-id\n\n**Status:** complete\n**Done so far:** tagged\n- pushed\n**Next action:** none\n" +
+				"**Traps:** the tag is signed\n- do not tag again\n",
+			fields: TaskStateFields{Status: "complete", DoneSoFar: "tagged\n- pushed", NextAction: "none", Traps: "the tag is signed\n- do not tag again"},
+			quoted: []string{"**Status:** ready", "to land", "**Next action:** land it"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			taskDir := t.TempDir()
+			statePath, logPath := filepath.Join(taskDir, "state.md"), filepath.Join(taskDir, "log.md")
+			writeTaskFile(t, statePath, tc.body)
+			if _, err := ReadTaskState(taskDir); err == nil || !strings.Contains(err.Error(), "must contain one ordered") {
+				t.Fatalf("ReadTaskState of the fields out of order = %v, want it refused for their order", err)
+			}
+			if err := normalizeCompletedTaskState("task-id", taskDir); err != nil {
+				t.Fatal(err)
+			}
+			state, log := readFileString(statePath), readFileString(logPath)
+			if state != tc.state {
+				t.Fatalf("state.md:\n%s\nwant its fields in order:\n%s", state, tc.state)
+			}
+			if fields, err := ReadTaskState(taskDir); err != nil || fields != tc.fields {
+				t.Fatalf("ReadTaskState = %+v, %v\nwant %+v", fields, err, tc.fields)
+			}
+			if log != stateRewriteLogNote(tc.quoted...) {
+				t.Fatalf("log.md:\n%s\nwant the old Status and Next action quoted, and no line the new file has:\n%s", log, stateRewriteLogNote(tc.quoted...))
+			}
+			if err := normalizeCompletedTaskState("task-id", taskDir); err != nil {
+				t.Fatal(err)
+			}
+			if again := readFileString(statePath) + readFileString(logPath); again != state+log {
+				t.Errorf("a second pass changed state.md or log.md:\n%s\nwas:\n%s", again, state+log)
+			}
+		})
+	}
+}
+
+// The note does not follow the values a move sets. A fork's state.md is rewritten when its copy is
+// accepted and again when it lands, each time with another Status, Next action and text for a field
+// without one. An old line that matches one of them is quoted like any other: left out under one
+// move and quoted under the next, it gave the same old text a second note.
+func TestNormalizeTaskStateNoteDoesNotFollowTheMovesValues(t *testing.T) {
+	const old = "Shipped 1.4.0.\n**Status:** complete\n**Next action:** none\n**Done so far:** rejected\n**Done so far:** rejected\n"
+	want := stateRewriteLogNote("Shipped 1.4.0.", "**Status:** complete", "**Next action:** none", "**Done so far:** rejected", "**Done so far:** rejected")
+	moves := []TaskStateFields{
+		{Status: "complete", NextAction: "none", DoneSoFar: "—", Traps: "—"},
+		{Status: "in progress — completion rejected", NextAction: "work it again", DoneSoFar: "rejected", Traps: "—"},
+	}
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		taskDir := t.TempDir()
+		for _, i := range order {
+			move := moves[i]
+			writeTaskFile(t, filepath.Join(taskDir, "state.md"), old)
+			if err := NormalizeTaskState("task-id", taskDir, move.Status, move.NextAction, move.DoneSoFar, move.Traps); err != nil {
+				t.Fatal(err)
+			}
+			if fields, err := ReadTaskState(taskDir); err != nil || fields != move {
+				t.Fatalf("rewritten state.md = %+v, %v\nwant %+v", fields, err, move)
+			}
+			if log := readFileString(filepath.Join(taskDir, "log.md")); log != want {
+				t.Fatalf("log.md after the move to %q (moves in the order %v):\n%s\nwant one note, the same under either move:\n%s", move.Status, order, log, want)
+			}
+		}
+	}
+}
+
+// An agent that writes state.md as prose has it rewritten at every rejection. A rewrite quotes only
+// the lines the log does not quote yet, so ten of them over a file with one line changed each time
+// add the file once and then one line each. They used to add the whole file ten times.
+func TestNormalizeTaskStateQuotesOnlyTheNewLinesOfALaterRewrite(t *testing.T) {
+	const entry = "# Log — task-id\n\n- Tagged v1.4.0 and pushed it.\n"
+	prose := make([]string, 20)
+	for i := range prose {
+		prose[i] = fmt.Sprintf("Step %d of the release is done.", i+1)
+	}
+	taskDir := t.TempDir()
+	statePath, logPath := filepath.Join(taskDir, "state.md"), filepath.Join(taskDir, "log.md")
+	writeTaskFile(t, logPath, entry)
+	want, written := entry, slices.Clone(prose)
+	for round := range 10 {
+		prose[round] = fmt.Sprintf("Step %d failed its check in round %d.", round+1, round+1)
+		written = append(written, prose[round])
+		writeTaskFile(t, statePath, strings.Join(prose, "\n")+"\n")
+		if err := NormalizeTaskState("task-id", taskDir, "in progress — completion rejected", "work it again", "rejected", "—"); err != nil {
+			t.Fatal(err)
+		}
+		if round == 0 {
+			want += stateRewriteLogNote(prose...)
+		} else {
+			want += stateRewriteLogNote(prose[round])
+		}
+		if log := readFileString(logPath); log != want {
+			t.Fatalf("log.md after rewrite %d is %d bytes, want %d: the file once, then the changed line of each rewrite:\n%s", round+1, len(log), len(want), log)
+		}
+	}
+	// Nothing is lost on the way: a line a later round replaced was quoted by the first.
+	log := readFileString(logPath)
+	for _, line := range written[1:] {
+		if n := strings.Count(log, "\n"+stateQuote+line+"\n"); n != 1 {
+			t.Errorf("log.md quotes %q %d times, want once", line, n)
+		}
+	}
+	if strings.Contains(log, stateQuote+written[0]+"\n") {
+		t.Errorf("log.md quotes %q, which no rewritten state.md held", written[0])
+	}
+}
+
+// Old text longer than half the room log.md has left is quoted over the rewrites that meet it: each
+// takes the lines that fit and that no note quotes yet. Four rewrites of 700 KB used to add four
+// partial notes that began with the same lines, and nearly filled the log.
+func TestNormalizeTaskStateQuotesLongOldTextOverLaterRewrites(t *testing.T) {
+	lines := make([]string, 7000)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("%05d %s", i, strings.Repeat("x", 93))
+	}
+	taskDir := t.TempDir()
+	statePath, logPath := filepath.Join(taskDir, "state.md"), filepath.Join(taskDir, "log.md")
+	var sizes []int
+	for range 4 {
+		writeTaskFile(t, statePath, strings.Join(lines, "\n")+"\n")
+		if err := NormalizeTaskState("task-id", taskDir, "in progress — completion rejected", "work it again", "rejected", "—"); err != nil {
+			t.Fatal(err)
+		}
+		sizes = append(sizes, len(readFileString(logPath)))
+	}
+	if sizes[0] > taskMetadataFileLimit/2 || sizes[1] <= sizes[0] || sizes[2] != sizes[1] || sizes[3] != sizes[1] {
+		t.Fatalf("log.md sizes after each rewrite = %v, want half the room at most, then the rest, then no more", sizes)
+	}
+	quoted, notes := make(map[string]int), 0
+	for _, line := range strings.Split(readFileString(logPath), "\n") {
+		if text, ok := strings.CutPrefix(line, stateQuote); ok {
+			quoted[text]++
+		} else if line != "" {
+			notes++
+		}
+	}
+	if notes != 2 || len(quoted) != len(lines) {
+		t.Fatalf("log.md holds %d notes that quote %d different lines, want 2 notes and all %d lines", notes, len(quoted), len(lines))
+	}
+	for _, line := range lines {
+		if quoted[line] != 1 {
+			t.Fatalf("log.md quotes %q %d times, want once", line[:5], quoted[line])
+		}
+	}
+}
+
 // The note is not worth the task's move, and it takes at most half the room log.md has left, so
 // the notes after it still fit. Old text longer than that is quoted in part, with a count of all of
 // it, and a log.md that cannot take a note at all gets none. Each time state.md is still rewritten
-// and the caller hears no error.
+// and the caller hears no error. A second rewrite of the same old file adds nothing: the lines are
+// quoted, or the log has no room for them still and says so once.
 func TestNormalizeTaskStateRewritesWhenTheLogCannotTakeTheNote(t *testing.T) {
-	old := []string{"first old line", "second old line", "third old line", "fourth old line", "fifth old line"}
-	partial := "\n- " + stateRewriteNote + " Only the first 2 of 5 old lines that the new file does not have fit in log.md:\n" +
-		stateQuote + old[0] + "\n" + stateQuote + old[1] + "\n"
-	none := "\n- " + stateRewriteNote + " log.md has no room for 5 old lines that the new file does not have.\n"
+	five := []string{"first old line", "second old line", "third old line", "fourth old line", "fifth old line"}
+	const unkept = "that the new file does not keep and this log has not quoted before"
+	partial := stateRewriteLogLine("Only the first 2 of 5 old lines "+unkept+" fit in log.md:") +
+		stateQuote + five[0] + "\n" + stateQuote + five[1] + "\n"
+	none := stateRewriteLogLine("log.md has no room for 5 old lines " + unkept + ".")
+	long := []string{strings.Repeat("a long old line ", 250)}
+	noneLong := stateRewriteLogLine("log.md has no room for 1 old line " + unkept + ".")
 	withRoom := func(room int) string { // a log.md that can take room more bytes
 		return "# Log\n" + strings.Repeat("x", taskMetadataFileLimit-room-len("# Log\n\n")) + "\n"
 	}
 	for _, tc := range []struct {
-		name     string
-		log      string // "" makes log.md a folder
-		added    string
-		rewrites int
+		name  string
+		old   []string
+		log   string // "" makes log.md a folder
+		added string
 	}{
-		// The second rewrite of the same old file finds the whole note, though half the room that is
-		// left by then would no longer take it.
-		{"all five lines in half the room", withRoom(2 * len(stateRewriteLogNote(old...))), stateRewriteLogNote(old...), 2},
-		{"two of five lines in half the room", withRoom(2 * (len(partial) + 3)), partial, 1},
-		{"the count alone in half the room", withRoom(2 * len(none)), none, 1},
-		{"no room", withRoom(8), "", 2},
-		{"log.md is a folder", "", "", 2},
+		{"all five lines in half the room", five, withRoom(2 * len(stateRewriteLogNote(five...))), stateRewriteLogNote(five...)},
+		// The second rewrite has three lines left to quote and half the room for none of them.
+		{"two of five lines in half the room", five, withRoom(2 * (len(partial) + 3)), partial},
+		{"the count alone in half the room", five, withRoom(2 * len(none)), none},
+		// The count is a note like any other: it took 171 of 200 free bytes.
+		{"the count alone is more than half the room", five, withRoom(2*len(none) - 1), ""},
+		// Half the room would take the count again at the second rewrite.
+		{"the count alone, with room for it twice", long, withRoom(4 * len(noneLong)), noneLong},
+		{"no room", five, withRoom(8), ""},
+		{"log.md is a folder", five, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			taskDir := t.TempDir()
@@ -917,8 +1110,8 @@ func TestNormalizeTaskStateRewritesWhenTheLogCannotTakeTheNote(t *testing.T) {
 			} else {
 				writeTaskFile(t, logPath, tc.log)
 			}
-			for range tc.rewrites {
-				writeTaskFile(t, filepath.Join(taskDir, "state.md"), strings.Join(old, "\n")+"\n")
+			for rewrite := range 2 {
+				writeTaskFile(t, filepath.Join(taskDir, "state.md"), strings.Join(tc.old, "\n")+"\n")
 				if err := NormalizeTaskState("task-id", taskDir, "in progress — completion rejected", "work it again", "rejected", "—"); err != nil {
 					t.Fatalf("the rewrite failed over the note: %v", err)
 				}
@@ -927,7 +1120,7 @@ func TestNormalizeTaskStateRewritesWhenTheLogCannotTakeTheNote(t *testing.T) {
 					t.Fatalf("rewritten state.md = %+v, %v", fields, err)
 				}
 				if got := readFileString(logPath); got != tc.log+tc.added {
-					t.Fatalf("log.md is %d bytes and ends %q\nwant %d bytes ending %q", len(got), got[max(0, len(got)-300):], len(tc.log+tc.added), tc.added)
+					t.Fatalf("log.md after rewrite %d is %d bytes and ends %q\nwant %d bytes ending %q", rewrite+1, len(got), got[max(0, len(got)-300):], len(tc.log+tc.added), tc.added)
 				}
 			}
 		})
@@ -957,43 +1150,67 @@ func TestNormalizeTaskStateNoteDoesNotFollowALinkedLog(t *testing.T) {
 
 // A loop that rejects a completion it does not own rewrites the task's state.md. One its agent
 // wrote as prose, as a finished release task's was, kept none of the summary: it read only
-// "completion was rejected as unowned".
+// "completion was rejected as unowned". One with its four fields out of order kept everything and
+// could not be read: the next update of it was refused.
 func TestRejectedUnownedCompletionKeepsAProseStateRecord(t *testing.T) {
 	const entry = "# Log — rogue\n\n- Tagged v1.4.0 and pushed it.\n"
-	root := t.TempDir()
-	rogue := taskWithCompletedChecklist(t, root, StateInProgress, "rogue")
-	writeTaskFile(t, filepath.Join(rogue.Dir, "state.md"), "Released 1.4.0: tagged, pushed, CI green.\n\n## Left over\n- announce it\n")
-	writeTaskFile(t, filepath.Join(rogue.Dir, "log.md"), entry)
-	windows, err := BeginCompletionWindows([]string{root})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = windows.Close() })
-	if err := MoveTaskDir(root, rogue, StateDone); err != nil {
-		t.Fatal(err)
-	}
-	completed, err := windows.candidates()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rejected, err := rejectUnownedCompletions(completed, QueuedTask{}, nil); err != nil || !slices.Equal(rejected, []string{"rogue"}) {
-		t.Fatalf("rejected = %v, %v", rejected, err)
-	}
-	current, ok := mustCurrentTask(t, root, "rogue")
-	if !ok || current.State != StateInProgress {
-		t.Fatalf("rejected task = %+v, ok=%v", current, ok)
-	}
-	want := TaskStateFields{
-		Status: "in progress — completion rejected", DoneSoFar: "completion was rejected as unowned",
-		NextAction: "work this task only when it is assigned", Traps: "another iteration moved this task without its lease",
-	}
-	if fields, err := ReadTaskState(current.Dir); err != nil || fields != want {
-		t.Fatalf("state.md = %+v, %v", fields, err)
-	}
-	wantLog := entry + "\n- completion rejected: this provider iteration moved a task it did not lease; work exactly the assigned task, then re-run `coop loop`\n" +
-		stateRewriteLogNote("Released 1.4.0: tagged, pushed, CI green.", "## Left over", "- announce it")
-	if log := readFileString(filepath.Join(current.Dir, "log.md")); log != wantLog {
-		t.Fatalf("log.md:\n%s\nwant:\n%s", log, wantLog)
+	for _, tc := range []struct {
+		name, state string
+		want        TaskStateFields
+		quoted      []string
+	}{
+		{
+			name:  "prose",
+			state: "Released 1.4.0: tagged, pushed, CI green.\n\n## Left over\n- announce it\n",
+			want: TaskStateFields{
+				Status: "in progress — completion rejected", DoneSoFar: "completion was rejected as unowned",
+				NextAction: "work this task only when it is assigned", Traps: "another iteration moved this task without its lease",
+			},
+			quoted: []string{"Released 1.4.0: tagged, pushed, CI green.", "## Left over", "- announce it"},
+		},
+		{
+			name:  "fields out of order",
+			state: "**Status:** released\n**Next action:** announce it\n**Done so far:** tagged and pushed\n- CI green\n**Traps:** do not tag again\n",
+			want: TaskStateFields{
+				Status: "in progress — completion rejected", DoneSoFar: "tagged and pushed\n- CI green",
+				NextAction: "work this task only when it is assigned", Traps: "do not tag again",
+			},
+			quoted: []string{"**Status:** released", "**Next action:** announce it"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			rogue := taskWithCompletedChecklist(t, root, StateInProgress, "rogue")
+			writeTaskFile(t, filepath.Join(rogue.Dir, "state.md"), tc.state)
+			writeTaskFile(t, filepath.Join(rogue.Dir, "log.md"), entry)
+			windows, err := BeginCompletionWindows([]string{root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = windows.Close() })
+			if err := MoveTaskDir(root, rogue, StateDone); err != nil {
+				t.Fatal(err)
+			}
+			completed, err := windows.candidates()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rejected, err := rejectUnownedCompletions(completed, QueuedTask{}, nil); err != nil || !slices.Equal(rejected, []string{"rogue"}) {
+				t.Fatalf("rejected = %v, %v", rejected, err)
+			}
+			current, ok := mustCurrentTask(t, root, "rogue")
+			if !ok || current.State != StateInProgress {
+				t.Fatalf("rejected task = %+v, ok=%v", current, ok)
+			}
+			if fields, err := ReadTaskState(current.Dir); err != nil || fields != tc.want {
+				t.Fatalf("state.md = %+v, %v\nwant %+v", fields, err, tc.want)
+			}
+			wantLog := entry + "\n- completion rejected: this provider iteration moved a task it did not lease; work exactly the assigned task, then re-run `coop loop`\n" +
+				stateRewriteLogNote(tc.quoted...)
+			if log := readFileString(filepath.Join(current.Dir, "log.md")); log != wantLog {
+				t.Fatalf("log.md:\n%s\nwant:\n%s", log, wantLog)
+			}
+		})
 	}
 }
 
