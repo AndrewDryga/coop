@@ -2,8 +2,8 @@
 name: provider-scripted-e2e
 description: Drive the external Coop CLI through strict runtime/provider fixtures without ambient state
 subsystem: testing
-sources: [Makefile, internal/box/run.go, internal/box/run_test.go, internal/testutil/procharness/harness.go, internal/loop/loop.go, internal/loop/iteration.go, internal/tasks/audit.go, internal/cli/fork_cmd.go, internal/forkctl/meta.go, internal/forkctl/supervise.go, internal/forkctl/merge.go, internal/tasks/lease.go, internal/loop/streamjson.go, internal/loop/telemetry.go, internal/loop/review.go, internal/cli/scripted_process_e2e_test.go, internal/cli/direct_process_e2e_test.go, internal/cli/scripted_fork_process_e2e_test.go, internal/cli/scripted_detached_process_e2e_test.go, internal/cli/scripted_loop_process_e2e_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go, internal/cli/scripted_loop_recovery_process_e2e_test.go, internal/cli/scripted_loop_handoff_telemetry_process_e2e_test.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/scripted_loop_review_process_e2e_test.go, internal/cli/scripted_delegate_process_e2e_test.go, internal/cli/scripted_preset_process_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/cli/testdata/providerfixture/main_test.go, internal/cli/testdata/providerfixture/runtime_state.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/testdata/providerfixture/delegate.go]
-updated: 2026-11-21
+sources: [Makefile, internal/box/run.go, internal/box/run_test.go, internal/testutil/procharness/harness.go, internal/loop/loop.go, internal/loop/iteration.go, internal/tasks/audit.go, internal/cli/fork_cmd.go, internal/forkctl/meta.go, internal/forkctl/supervise.go, internal/forkctl/merge.go, internal/tasks/lease.go, internal/loop/streamjson.go, internal/loop/telemetry.go, internal/loop/review.go, internal/cli/scripted_process_e2e_test.go, internal/cli/direct_process_e2e_test.go, internal/cli/scripted_fork_process_e2e_test.go, internal/cli/scripted_detached_process_e2e_test.go, internal/cli/scripted_loop_process_e2e_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go, internal/cli/scripted_loop_recovery_process_e2e_test.go, internal/cli/scripted_loop_interleave_process_e2e_test.go, internal/cli/scripted_loop_handoff_telemetry_process_e2e_test.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/scripted_loop_review_process_e2e_test.go, internal/cli/scripted_delegate_process_e2e_test.go, internal/cli/scripted_preset_process_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/cli/testdata/providerfixture/main_test.go, internal/cli/testdata/providerfixture/runtime_state.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/testdata/providerfixture/delegate.go]
+updated: 2026-11-28
 ---
 
 `make provider-scripted-e2e` builds fresh Coop and fixture executables inside a disposable root,
@@ -105,6 +105,11 @@ loop's task-channel `volume rm` so a test can catch it there (`holdLoopRuntime`)
 Unbound-completion denials also prove host recovery never follows provider-created task metadata
 links outside the repository. A finalization failure restores the task to in-progress, and the
 state-link case reruns the loop to repair the commit binding, clean scratch, and finish normally.
+`TestProviderScriptedLoopInterleavedQueueStaysMovable` replays the 2026-11-28 stuck queue in one
+run: a review left by `--max-tasks 1`, an outside close of a two-commit task, a todo folder moved by
+hand during a work box, a controller killed between commit and acceptance, then `--review-only`.
+After each step `assertQueueMovable` requires every task in one state folder and runs `coop tasks
+done` on each in-progress task, failing on any answer that mentions `--force`.
 
 Completion-repair process rows distinguish unchanged inherited untracked/staged work from source
 created by the worker after the first task baseline. Unchanged inheritance permits one repair and
@@ -184,6 +189,8 @@ deleted with the test root (`internal/cli/testdata/providerfixture/main.go`,
 `internal/cli/scripted_process_e2e_test.go`).
 
 ## Changelog
+- 2026-11-28 — added the interleaved stuck-queue replay and its `assertQueueMovable` check (task
+  2026-11-28-replay-the-stuck-queue-in-one-scripted-test).
 - 2026-11-21 — box lifelines: `awaitDescendantPID` skips them, `reset` waits out orphaned ones, and
   the detached crash test proves a killed worker's box goes with no command run.
 - 2026-11-17 — named the consult overflow subtests' 10 s bound, the one small bound whose peers reply (audit K4-5; checked internal/cli/scripted_consult_process_e2e_test.go).
