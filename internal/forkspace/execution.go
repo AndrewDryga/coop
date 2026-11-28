@@ -658,6 +658,11 @@ func publishExecutionRecord(root *os.Root, id string, body []byte) (err error) {
 		return err
 	}
 	beforeExecutionPublished()
+	unlock, err := lockExecutionRegistry(root, syscall.LOCK_EX)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err = root.Lstat(name); err == nil {
 		return &os.PathError{Op: "publish", Path: name, Err: os.ErrExist}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -698,19 +703,28 @@ func EndExecution(repo string, expected ExecutionRecord) error {
 	if err != nil {
 		return err
 	}
+	unlock, err := lockExecutionRegistry(root, syscall.LOCK_EX)
+	if err != nil {
+		_ = root.Close()
+		return err
+	}
 	current, readErr := readExecutionFile(root, expected.ID+".json")
 	if errors.Is(readErr, os.ErrNotExist) {
+		unlock()
 		return root.Close()
 	}
 	if readErr != nil {
+		unlock()
 		_ = root.Close()
 		return readErr
 	}
 	if !sameExecutionOwner(current, expected) {
+		unlock()
 		_ = root.Close()
 		return errors.New("project execution record changed before cleanup")
 	}
 	removeErr := root.Remove(expected.ID + ".json")
+	unlock() // before the prune below, which may remove the folder the lock is on
 	closeErr := root.Close()
 	forgetExecutionNote(repo, launchHolderFolder, expected.ID)
 	forgetExecutionNote(repo, launchWaiterFolder, expected.ID)
@@ -739,6 +753,34 @@ func Executions(repo string) ([]ExecutionObservation, []error) {
 // record reads.
 var afterExecutionDirectoryRead = func() {}
 
+// lockExecutionRegistry takes how (syscall.LOCK_SH or LOCK_EX) on the registry folder root is
+// open on, through a descriptor of its own, and returns the unlock. A scan holds it shared while
+// it lists and reads the records, and every change of a record holds it exclusively, so a scan
+// never meets a change half done. btrfs needs this: a directory read skips a name renamed over
+// after the directory was opened, and a record being removed answers for milliseconds with a file
+// that has no link left, longer than ReadSettled looks again. So a scan opens the folder it reads
+// only after it holds the lock. A binary from before this lock still races as it always did.
+func lockExecutionRegistry(root *os.Root, how int) (func(), error) {
+	dir, err := root.OpenFile(".", os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	fd := int(dir.Fd())
+	for {
+		if err = syscall.Flock(fd, how); err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		_ = dir.Close()
+		return nil, fmt.Errorf("lock the project execution registry: %w", err)
+	}
+	return func() {
+		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = dir.Close()
+	}, nil
+}
+
 // executionRoleTemp reports whether name is the file replaceExecutionRole writes beside a record
 // before renaming it into place.
 func executionRoleTemp(name string) bool {
@@ -762,6 +804,11 @@ func executionsInRegistry(registry string) ([]ExecutionObservation, []error) {
 		return nil, []error{err}
 	}
 	defer root.Close()
+	unlock, err := lockExecutionRegistry(root, syscall.LOCK_SH)
+	if err != nil {
+		return nil, []error{err}
+	}
+	defer unlock()
 	dir, err := root.OpenFile(".", os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, []error{err}
@@ -792,7 +839,8 @@ func executionsInRegistry(registry string) ([]ExecutionObservation, []error) {
 		}
 		record, err := readExecutionFile(root, entry.Name())
 		if errors.Is(err, os.ErrNotExist) {
-			// Its box ended after the directory was read. A read a moment later would not list it.
+			// Removed after the directory was read, by something that does not take the registry's
+			// lock (an older binary, a person). A read a moment later would not list it.
 			continue
 		}
 		if err != nil {
@@ -942,6 +990,11 @@ func replaceExecutionRole(repo string, expected ExecutionRecord, role ExecutionR
 		return err
 	}
 	defer root.Close()
+	unlock, err := lockExecutionRegistry(root, syscall.LOCK_EX)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	name := expected.ID + ".json"
 	current, err := readExecutionFile(root, name)
 	if err != nil {

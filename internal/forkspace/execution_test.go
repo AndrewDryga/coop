@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -395,8 +396,10 @@ func TestExecutionScanIgnoresARoleUpdateInFlightAndARecordEndedMidScan(t *testin
 
 	previous := afterExecutionDirectoryRead
 	t.Cleanup(func() { afterExecutionDirectoryRead = previous })
+	// Coop's own EndExecution waits for the scan's lock, so the record goes the way an older binary
+	// or a person would remove it, between the listing and the reads.
 	afterExecutionDirectoryRead = func() {
-		if err := EndExecution(repo, ended); err != nil {
+		if err := os.Remove(filepath.Join(executionDir(repo), ended.ID+".json")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -627,6 +630,62 @@ func TestExecutionRegistryStaysReadableWhileRecordsComeAndGo(t *testing.T) {
 	close(failures)
 	for err := range failures {
 		t.Errorf("the registry was unreadable while records came and went: %v", err)
+	}
+}
+
+// A scan and a change of the registry never overlap. On btrfs a directory read skips a name renamed
+// over while it runs, so a scan that ran beside a role update could miss a live box; the scan waits
+// for the writer's lock and opens the folder it reads only then.
+func TestExecutionScanWaitsForAWriterHoldingTheRegistry(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := BeginExecution(repo, ExecutionSpec{Kind: ExecutionInteractive, Workspace: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = EndExecution(repo, kept) })
+	root, err := openExecutionRegistry(repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	unlock, err := lockExecutionRegistry(root, syscall.LOCK_EX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scanned := make(chan int, 1)
+	go func() {
+		observations, _ := Executions(repo)
+		scanned <- len(observations)
+	}()
+	select {
+	case n := <-scanned:
+		unlock()
+		t.Fatalf("a scan finished while a writer held the registry (%d records)", n)
+	case <-time.After(200 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case n := <-scanned:
+		if n != 1 {
+			t.Fatalf("the scan after the writer let go found %d records, want 1", n)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scan did not finish after the writer let go")
+	}
+	// An idle registry holds nobody up: a role update goes through at once.
+	done := make(chan error, 1)
+	go func() { done <- replaceExecutionRole(repo, kept, ExecutionRoleWarm) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a role update waited on an idle registry")
 	}
 }
 

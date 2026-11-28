@@ -3,7 +3,7 @@ name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
 sources: [internal/forkspace/state_root.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go]
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
@@ -344,7 +344,23 @@ places in internal/tasks that keep their own checks (task files, the proposal ou
 of a task, the log.md append, the reopen record look); the task registries read through
 `ReadRecordIn` itself ([[canonical-fork-task-authority]]).
 
+Looking again is not enough on btrfs (measured 2026-11-28 in OrbStack's Linux VM, btrfs under
+overlay and on a plain volume; tmpfs never did it). A directory read that began before a rename
+over a name skips that name, because btrfs gives the new entry a new directory index: 208 of about
+95,000 listings of the execution registry came back with no entries at all during role updates.
+And a record being removed answers for milliseconds with a file that has no link left, longer than
+`ReadSettled` looks again without sleeping. So the execution registry is locked: a scan
+(`executionsInRegistry`) holds a shared `flock` on the registry folder's own descriptor while it
+lists and reads, and opens the folder it reads only after it holds it, while
+`publishExecutionRecord`, `replaceExecutionRole` and `EndExecution` hold it exclusively for their
+rename or removal (`lockExecutionRegistry`). Nothing waits on anything slow: a writer holds it
+for one rename. A binary from before the lock still races. The other registries that are renamed
+over while something lists them have not been checked against btrfs yet.
+
 ## Changelog
+- 2026-11-28 — btrfs skips a renamed-over name in a directory read begun earlier, and shows a
+  removed record with no link for milliseconds; the execution registry's scans and writers now
+  share a folder lock (task 2026-11-28-keep-execution-registry-scans-complete-on-btrfs).
 - 2026-11-27 — four more places in internal/tasks use `ReadSettled` with their own checks (task
   2026-11-27-give-the-remaining-task-file-link-count-checks-t).
 - 2026-11-27 — the task registry and task file readers had the same refusal. The registries read
