@@ -90,8 +90,19 @@ func openProjectionRoot(dir string) (*os.Root, os.FileInfo, error) {
 	return root, before, nil
 }
 
-func projectionRootRegular(root *os.Root, rel string) (os.FileInfo, error) {
-	info, err := root.Lstat(rel)
+// projectionRootRegular checks rel in folder before it is hashed or copied: a regular file with
+// one name, within the file limit. An agent or a person may save a task file by rename while a
+// fork takes or returns the task, and a lookup that races the save answers with the old file and
+// no link left, so the name is looked up again (forkspace.ReadSettled). The caller's open and
+// same-file check still refuse a file that changes after this.
+func projectionRootRegular(folder forkspace.RecordFolder, rel string) (os.FileInfo, error) {
+	var info os.FileInfo
+	_, err := forkspace.ReadSettled(fmt.Sprintf("projection entry %q", rel), func() (_ []byte, err error) {
+		if info, err = folder.Lstat(rel); err == nil && forkspace.NoLinkLeft(info) {
+			err = forkspace.ErrRecordChanged
+		}
+		return nil, err
+	})
 	if err != nil {
 		return nil, err
 	}

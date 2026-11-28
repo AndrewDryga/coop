@@ -297,27 +297,48 @@ func forkProposalOutboxRel(authorityRepo string, owner ForkTaskOwner) (string, e
 	return filepath.Join(parent, "proposals"), nil
 }
 
-func readForkProposalFile(root *os.Root, name string) ([]byte, os.FileInfo, error) {
-	before, err := root.Lstat(name)
+// readForkProposalFile reads the proposal name in an outbox and returns the status of the file it
+// read, which a caller compares when it later moves or removes that file. The fork's box can write
+// the outbox, and the host renames an imported proposal away under the fork's lock, while coop fork
+// rm, coop fork merge and --fresh read it without that lock (ReadForkTaskStateSummary). So a
+// proposal replaced or removed during the read is looked up again (forkspace.ReadSettled), not
+// refused for its link count.
+func readForkProposalFile(folder forkspace.RecordFolder, name string) ([]byte, os.FileInfo, error) {
+	var status os.FileInfo
+	data, err := forkspace.ReadSettled("fork task proposal", func() (data []byte, err error) {
+		data, status, err = readForkProposalFileOnce(folder, name)
+		return data, err
+	})
 	if err != nil {
 		return nil, nil, err
+	}
+	return data, status, nil
+}
+
+func readForkProposalFileOnce(folder forkspace.RecordFolder, name string) ([]byte, os.FileInfo, error) {
+	before, err := folder.Lstat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if forkspace.NoLinkLeft(before) {
+		return nil, nil, forkspace.ErrRecordChanged
 	}
 	stat, ok := before.Sys().(*syscall.Stat_t)
 	if !ok || !before.Mode().IsRegular() || before.Mode()&os.ModeSymlink != 0 || stat.Nlink != 1 ||
 		before.Size() < 0 || before.Size() > forkProposalFileLimit {
 		return nil, nil, errors.New("fork task proposal is not a bounded single-link regular file")
 	}
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := folder.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer f.Close()
 	after, err := f.Stat()
-	if err != nil || !os.SameFile(before, after) {
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, nil, errors.New("fork task proposal changed while opening")
+	if err != nil {
+		return nil, nil, err
+	}
+	if !os.SameFile(before, after) {
+		return nil, nil, forkspace.ErrRecordChanged // replaced between the lookup and the open
 	}
 	data, err := io.ReadAll(io.LimitReader(f, forkProposalFileLimit+1))
 	if err != nil || len(data) > forkProposalFileLimit {

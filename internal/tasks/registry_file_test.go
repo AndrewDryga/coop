@@ -159,6 +159,180 @@ func TestTaskFileIsReadAgainWhenItChangedUnderTheRead(t *testing.T) {
 	}
 }
 
+// A reopen record replaced while a loop's start looks for it is still a record. coop sign renames a
+// new record over it under the task's lock, and the loop's first look, taken without that lock, got
+// a link count of 0 and read it as no record: a task whose reopening a killed Coop did not finish
+// then stayed in done for the whole run.
+func TestReopenRecordIsLookedUpAgainWhenItChangedUnderTheLook(t *testing.T) {
+	path, other := changedFiles(t, "record")
+
+	replaced := &changingFolder{path: path, lookups: []error{nil}}
+	if found := singleLinkFileIn(replaced, "record"); !found || replaced.looked != 2 {
+		t.Fatalf("a record replaced during the lookup: found %v after %d lookups; want it found on the second", found, replaced.looked)
+	}
+	if singleLinkFileIn(&changingFolder{path: path, lookups: []error{nil, fs.ErrNotExist}}, "record") {
+		t.Fatal("a record removed during the lookup was found, want none")
+	}
+	// The second look runs every check again, and a name that never settles is not absence.
+	linked := &changingFolder{path: other, lookups: []error{nil}}
+	if singleLinkFileIn(linked, "record") || linked.looked != 2 {
+		t.Fatalf("a hard-linked record met on the second look counted after %d lookups; want it refused", linked.looked)
+	}
+	if !singleLinkFileIn(&changingFolder{path: path, lookups: make([]error, 64)}, "record") {
+		t.Fatal("a record that never settles read as no record; want it left to the locked read")
+	}
+}
+
+// A proposal replaced or removed while it is read is looked up again, and the status returned is
+// that of the file read, since a caller compares it before it moves or removes the proposal. The
+// host renames an imported proposal away and the fork's box can rewrite one, while coop fork rm,
+// coop fork merge and --fresh read the outbox without the fork's lock: the lookup that raced the
+// change got a link count of 0 and failed them with "not a bounded single-link regular file".
+func TestForkProposalIsReadAgainWhenItChangedUnderTheRead(t *testing.T) {
+	path, other := changedFiles(t, "proposal.json")
+	want, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(folder *changingFolder) ([]byte, os.FileInfo, error) {
+		return readForkProposalFile(folder, "proposal.json")
+	}
+
+	replaced := &changingFolder{path: path, lookups: []error{nil}}
+	if data, status, err := read(replaced); err != nil || string(data) != "new" || !os.SameFile(status, want) || replaced.looked != 2 {
+		t.Fatalf("a proposal replaced during the lookup = %q, %v after %d lookups; want it and its status on the second", data, err, replaced.looked)
+	}
+	removed := &changingFolder{path: path, lookups: []error{nil, fs.ErrNotExist}}
+	if _, _, err := read(removed); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a proposal removed during the lookup = %v, want absent", err)
+	}
+	swapped := &changingFolder{path: path, opens: []string{other}}
+	if data, status, err := read(swapped); err != nil || string(data) != "new" || !os.SameFile(status, want) || swapped.looked != 2 {
+		t.Fatalf("a proposal replaced between the lookup and the open = %q, %v after %d lookups; want the proposal itself", data, err, swapped.looked)
+	}
+	// The second look runs every check again, and a name that never settles is not absence.
+	linked := &changingFolder{path: other, lookups: []error{nil}}
+	if _, _, err := read(linked); err == nil || !strings.Contains(err.Error(), "single-link regular file") || linked.looked != 2 {
+		t.Fatalf("a hard-linked proposal met on the second look = %v after %d lookups; want it refused", err, linked.looked)
+	}
+	if _, _, err := read(&changingFolder{path: path, lookups: make([]error, 64)}); err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "kept changing") {
+		t.Fatalf("a proposal that never settles = %v; want a refusal that is not absence", err)
+	}
+}
+
+// A proposal the host imports, or its box removes, after the outbox was listed is left out of the
+// fork's task state, as a read a moment later would leave it out. A fork's loop imports its
+// proposals after every task, and the state coop fork rm, coop fork merge and --fresh take without
+// the fork's lock used to fail then with "no such file or directory".
+func TestForkTaskStateLeavesOutAProposalRemovedAfterTheOutboxWasRead(t *testing.T) {
+	repo, _, assignment := proposalAssignment(t, "summarised")
+	proposal := testForkProposal(strings.Repeat("c", 32), "Read beside an import")
+	writeForkProposal(t, assignment.Owner, proposal)
+	t.Cleanup(func() { afterRegistryDirectoryRead = func() {} })
+
+	// The outbox is the last directory the state reads, so count the reads first.
+	reads := 0
+	afterRegistryDirectoryRead = func() { reads++ }
+	if summary, err := ReadForkTaskStateSummary(repo, assignment.Owner.Fork); err != nil || summary.PendingProposals != 1 {
+		t.Fatalf("the task state beside a waiting proposal = %+v, %v; want one pending proposal", summary, err)
+	}
+	last := reads
+	reads = 0
+	afterRegistryDirectoryRead = func() {
+		if reads++; reads != last {
+			return
+		}
+		if err := os.Remove(filepath.Join(ForkProposalOutbox(assignment.Owner), proposal.ID+".json")); err != nil {
+			t.Errorf("remove the proposal: %v", err)
+		}
+	}
+	if summary, err := ReadForkTaskStateSummary(repo, assignment.Owner.Fork); err != nil || summary.PendingProposals != 0 || reads != last {
+		t.Fatalf("the task state beside a removal = %+v, %v after %d directory reads; want no pending proposal and no error", summary, err, reads)
+	}
+}
+
+// A task file saved by rename while a fork takes or returns its task is looked up again before it
+// is hashed or copied. The lookup that raced the save got a link count of 0, and the fork's run
+// stopped with "is not a single-link regular file".
+func TestProjectionEntryIsLookedUpAgainWhenItChangedUnderTheLook(t *testing.T) {
+	path, other := changedFiles(t, "task.md")
+	want, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	replaced := &changingFolder{path: path, lookups: []error{nil}}
+	if info, err := projectionRootRegular(replaced, "task.md"); err != nil || !os.SameFile(info, want) || forkspace.NoLinkLeft(info) || replaced.looked != 2 {
+		t.Fatalf("an entry replaced during the lookup = %v after %d lookups; want its status from the second", err, replaced.looked)
+	}
+	removed := &changingFolder{path: path, lookups: []error{nil, fs.ErrNotExist}}
+	if _, err := projectionRootRegular(removed, "task.md"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("an entry removed during the lookup = %v, want absent", err)
+	}
+	// The second look runs every check again, and a name that never settles is not absence.
+	linked := &changingFolder{path: other, lookups: []error{nil}}
+	if _, err := projectionRootRegular(linked, "task.md"); err == nil || !strings.Contains(err.Error(), "single-link regular file") || linked.looked != 2 {
+		t.Fatalf("a hard-linked entry met on the second look = %v after %d lookups; want it refused", err, linked.looked)
+	}
+	if _, err := projectionRootRegular(&changingFolder{path: path, lookups: make([]error, 64)}, "task.md"); err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "kept changing") {
+		t.Fatalf("an entry that never settles = %v; want a refusal that is not absence", err)
+	}
+}
+
+// A note for log.md goes to the file the name has now when another writer replaced the log before
+// the line was written. A fork's accepted copy and a rolled-back move rename a new log.md into
+// place, and the lookup or the open that raced it refused the note ("is not a single-link regular
+// file", "task log changed while opening"): a command failed on it, and a best-effort note was lost.
+func TestTaskLogNoteIsAppendedAfterTheLogChangedUnderIt(t *testing.T) {
+	path, other := changedFiles(t, "log.md")
+	contents := func(file string) string {
+		t.Helper()
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	replaced := &changingFolder{path: path, lookups: []error{nil}}
+	if err := appendTaskLogChunkIn(replaced, "\n- one\n"); err != nil || replaced.looked != 2 {
+		t.Fatalf("a note beside a log replaced during the lookup = %v after %d lookups; want it appended on the second", err, replaced.looked)
+	}
+	swapped := &changingFolder{path: path, opens: []string{other}}
+	if err := appendTaskLogChunkIn(swapped, "\n- two\n"); err != nil || swapped.looked != 2 {
+		t.Fatalf("a note beside a log replaced between the lookup and the open = %v after %d lookups; want it appended on the second", err, swapped.looked)
+	}
+	if got := contents(path); got != "new\n- one\n\n- two\n" {
+		t.Fatalf("the log after two notes = %q", got)
+	}
+	// A real rename over the name after the open: the open file then has no name left.
+	renamed := &changingFolder{path: path, replace: func() {
+		root, err := os.OpenRoot(filepath.Dir(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		if err := AtomicWriteTaskFile(root, "log.md", []byte("newer")); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if err := appendTaskLogChunkIn(renamed, "\n- three\n"); err != nil || renamed.looked != 2 || contents(path) != "newer\n- three\n" {
+		t.Fatalf("a note beside a log replaced after the open = %v after %d lookups, log %q; want it in the new log", err, renamed.looked, contents(path))
+	}
+	// The second look runs every check again, a name that never settles is refused, and no refused
+	// attempt writes anything.
+	linked := &changingFolder{path: other, lookups: []error{nil}}
+	if err := appendTaskLogChunkIn(linked, "\n- four\n"); err == nil || !strings.Contains(err.Error(), "single-link regular file") || linked.looked != 2 {
+		t.Fatalf("a note for a hard-linked log met on the second look = %v after %d lookups; want it refused", err, linked.looked)
+	}
+	if err := appendTaskLogChunkIn(&changingFolder{path: path, lookups: make([]error, 64)}, "\n- five\n"); err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "kept changing") {
+		t.Fatalf("a note for a log that never settles = %v; want a refusal that is not absence", err)
+	}
+	if contents(path) != "newer\n- three\n" || contents(other) != "old" {
+		t.Fatalf("refused notes were written: log %q, the other file %q", contents(path), contents(other))
+	}
+}
+
 // A record removed after a registry's directory was read is left out, as a read a moment later
 // would leave it out: its task landed or was discarded meanwhile. It used to be a problem line
 // ("no such file or directory") in coop fork ls and coop tasks watch.

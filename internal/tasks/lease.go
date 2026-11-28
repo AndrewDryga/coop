@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/randid"
 )
 
@@ -626,6 +627,10 @@ func removeAuditReopenRecord(root, id string) error {
 	return removeLeaseAuthorityRecord(name)
 }
 
+// auditReopenRecordExists is the first look a loop's start takes for task id's reopen record,
+// before it holds the task's authority lock (crashCompletionCandidate). coop sign replaces that
+// record by rename under the lock. Read as "no record" then, a task whose reopening a killed Coop
+// did not finish stayed in done for the whole run.
 func auditReopenRecordExists(root, id string) bool {
 	name, err := auditReopenRecordName(root, id)
 	if err != nil {
@@ -636,12 +641,29 @@ func auditReopenRecordExists(root, id string) bool {
 		return false
 	}
 	defer registry.Close()
-	info, err := registry.Lstat(name)
-	if err != nil {
-		return false
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return info.Mode().IsRegular() && ok && stat.Nlink == 1
+	return singleLinkFileIn(registry, name)
+}
+
+// singleLinkFileIn says name in folder is a regular file with one name. A lookup that races a
+// rename over the name, or its removal, answers with the old file and no link left, so the name is
+// looked up again (forkspace.ReadSettled). A name that never settles still holds a file and
+// counts: the caller's locked read decides what it is.
+func singleLinkFileIn(folder forkspace.RecordFolder, name string) bool {
+	found := true
+	_, _ = forkspace.ReadSettled(name, func() ([]byte, error) {
+		info, err := folder.Lstat(name)
+		if err != nil {
+			found = false
+			return nil, nil
+		}
+		if forkspace.NoLinkLeft(info) {
+			return nil, forkspace.ErrRecordChanged
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		found = info.Mode().IsRegular() && ok && stat.Nlink == 1
+		return nil, nil
+	})
+	return found
 }
 
 func removeAuditReopenRecordIfMatches(root, id, generation string) error {

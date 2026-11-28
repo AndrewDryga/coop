@@ -27,8 +27,8 @@ func readForkControlFile(folder forkspace.RecordFolder, name, kind string, limit
 	return data, err == nil, err
 }
 
-// afterRegistryDirectoryRead lets a test change a registry between its directory read and its
-// record reads.
+// afterRegistryDirectoryRead lets a test change a registry, or a proposal outbox, between its
+// directory read and its record reads.
 var afterRegistryDirectoryRead = func() {}
 
 // beforeRegistryRecordPublished lets a test read a registry while a new record is written but

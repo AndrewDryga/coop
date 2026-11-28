@@ -2,7 +2,7 @@
 name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
-sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go]
+sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go]
 updated: 2026-11-27
 ---
 
@@ -135,10 +135,25 @@ and the index and proposal scans skip a record removed after the directory was r
 Task files are looked up again the same way with their own checks (`ReadTaskMetadataFile`,
 internal/tasks/cmd.go, on `forkspace.ReadSettled`): `AtomicWriteTaskFile` renames over task.md,
 state.md and decision.md while coop tasks, coop tasks watch and every loop read the queue without a
-lock. Not yet read this way: the proposal outbox a box writes (`readForkProposalFile`), the
-projection copy (`boundedRegular`, `projectionRootRegular`) and the log.md append.
+lock. Four more places in internal/tasks look again on `ReadSettled` with their own checks:
+- `readForkProposalFile` (proposal.go), the outbox a box writes. It returns the status of the file
+  it read, which the import compares before it removes the proposal. `ReadForkTaskStateSummary`
+  leaves out a proposal removed after it listed the outbox.
+- `projectionRootRegular` (projection.go), a task file about to be hashed or copied for a fork. The
+  open and same-file check after it still refuse a file that changes later, and the copy still
+  refuses a tree whose hash changed under it.
+- `appendTaskLogChunkIn` (audit.go), the log.md append: the line goes to the file the name has now.
+- `auditReopenRecordExists` (lease.go), a loop start's first look for a reopen record, taken before
+  the task's lock. A name that never settles counts as a record, and the locked read decides.
+
+Not read this way: `boundedRegular`, which only reads the snapshot folder its own process made in
+Coop's private state. Still open: the writers of a task's files share no lock, so a note appended
+after another writer read log.md, and before that writer renames its copy into place, is lost.
 
 ## Changelog
+- 2026-11-27 — the proposal outbox reader, the projection file check, the log.md append and the
+  reopen record look had the same link-count refusal, and the last read it as "no record". They
+  look again now (task 2026-11-27-give-the-remaining-task-file-link-count-checks-t).
 - 2026-11-27 — the task registry and task file readers refused a file replaced or removed during
   the read as "not a single-link regular file", and an index, a candidate round and a discard
   intent were created empty under their own name; coop fork ls, coop tasks watch and a loop reading

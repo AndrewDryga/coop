@@ -4841,18 +4841,33 @@ func appendTaskLogChunk(taskDir, line string) error {
 	return appendTaskLogChunkIn(root, line)
 }
 
-// appendTaskLogChunkIn is appendTaskLogChunk for a task folder already open as root.
-func appendTaskLogChunkIn(root *os.Root, line string) error {
-	before, statErr := root.Lstat("log.md")
+// appendTaskLogChunkIn is appendTaskLogChunk for a task folder already open as folder. Another
+// writer may replace log.md by rename meanwhile: a fork's accepted copy, a rolled-back move, an
+// agent's editor. A log replaced before the line is written is looked up again
+// (forkspace.ReadSettled) and the line goes to the file the name has now; an attempt that met the
+// change wrote nothing. A writer that read the log before this line and renames its copy into
+// place afterwards still drops the line: the writers of a task's files share no lock.
+func appendTaskLogChunkIn(folder forkspace.RecordFolder, line string) error {
+	_, err := forkspace.ReadSettled(`task metadata file "log.md"`, func() ([]byte, error) {
+		return nil, appendTaskLogChunkOnce(folder, line)
+	})
+	return err
+}
+
+func appendTaskLogChunkOnce(folder forkspace.RecordFolder, line string) error {
+	before, statErr := folder.Lstat("log.md")
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return statErr
 	}
 	if statErr == nil {
+		if forkspace.NoLinkLeft(before) {
+			return forkspace.ErrRecordChanged
+		}
 		if err := validateTaskMetadataFile("log.md", before); err != nil {
 			return err
 		}
 	}
-	f, after, err := openTaskLogForAppend(root, before)
+	f, after, err := openTaskLogForAppend(folder, before)
 	if err != nil {
 		return err
 	}
@@ -4869,18 +4884,20 @@ func appendTaskLogChunkIn(root *os.Root, line string) error {
 
 // openTaskLogForAppend pins the checked regular file without waiting if its
 // directory entry was replaced by a FIFO between inspection and open.
-func openTaskLogForAppend(root *os.Root, before os.FileInfo) (*os.File, os.FileInfo, error) {
-	f, err := root.OpenFile("log.md", os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
+func openTaskLogForAppend(folder forkspace.RecordFolder, before os.FileInfo) (*os.File, os.FileInfo, error) {
+	f, err := folder.OpenFile("log.md", os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
 	if err != nil {
 		return nil, nil, err
 	}
 	after, err := f.Stat()
-	if err != nil || (before != nil && !os.SameFile(before, after)) {
+	if err != nil {
 		_ = f.Close()
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, nil, errors.New("task log changed while opening")
+		return nil, nil, err
+	}
+	// Replaced between the lookup and the open, or between the open and this second status.
+	if before != nil && !os.SameFile(before, after) || forkspace.NoLinkLeft(after) {
+		_ = f.Close()
+		return nil, nil, forkspace.ErrRecordChanged
 	}
 	if err := validateTaskMetadataFile("log.md", after); err != nil {
 		_ = f.Close()

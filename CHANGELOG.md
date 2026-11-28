@@ -34,6 +34,10 @@
 - `coop tasks`, `coop tasks watch`, `coop fork ls` and a running loop no longer fail on a task file
   or a fork's record that another Coop command rewrites or removes at the same moment. They used to
   report it as `not a single-link regular file`, or as an empty record (`EOF`).
+- `coop fork rm`, `coop fork merge` and a fork's own run no longer stop with `not a single-link
+  regular file` or `no such file or directory` when a task proposal or a task file is saved or
+  removed at the same moment. A note for a task's `log.md` is also no longer refused when another
+  command replaces that file just then.
 
 ## 15.5.0
 

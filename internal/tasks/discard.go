@@ -129,8 +129,14 @@ func ReadForkTaskStateSummary(repo string, identity forkspace.Identity) (ForkTas
 		}
 		entries, readErr := readDirBounded(root, forkProposalCountLimit)
 		if readErr == nil {
+			afterRegistryDirectoryRead()
 			for _, entry := range entries {
 				data, _, entryErr := readForkProposalFile(root, entry.Name())
+				if errors.Is(entryErr, os.ErrNotExist) {
+					// The host imported it, or its box removed it, after the directory was read. A
+					// read a moment later would not list it.
+					continue
+				}
 				if entryErr != nil {
 					readErr = entryErr
 					break
