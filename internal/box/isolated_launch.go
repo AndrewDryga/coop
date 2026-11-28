@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -41,9 +42,31 @@ func admitIsolatedOptions(cfg *config.Config, spec RunSpec) error {
 	return nil
 }
 
+// isolatedSourceChanged is a refusal that another look may clear: an entry that was listed and then
+// gone, or a file with a second name. A box that works in the fork while another one starts makes
+// both all the time. Git removes its lock and temporary files, and gives a new object its name by
+// hard link before it removes the temporary one. Beside a box that commits and repacks, 38 of
+// 333497 scans met one. The message is the refusal's own, for when every pass meets it.
+type isolatedSourceChanged struct{ refusal error }
+
+func (e isolatedSourceChanged) Error() string { return e.refusal.Error() }
+func (e isolatedSourceChanged) Unwrap() error { return e.refusal }
+
+// isolatedScanPause is how long the scan waits before another pass, so the passes do not all fall
+// inside the one moment Git needs to finish publishing a file.
+var isolatedScanPause = 2 * time.Millisecond
+
 // A socket mount is host IPC even when read-only. Check whole directory sources too;
 // a friendly directory name must not conceal another daemon's control socket.
 func checkIsolatedControlSource(source string, markers map[string]os.FileInfo) error {
+	return scanIsolatedControlSource(source, markers, filepath.WalkDir)
+}
+
+// scanIsolatedControlSource is checkIsolatedControlSource with the walk a test can step through.
+// A pass that met something another look may clear is discarded and everything is scanned again,
+// three passes at most. A pass counts only when it met nothing wrong anywhere, so a shared inode
+// that stays is refused as before, and host IPC or a device is refused at once.
+func scanIsolatedControlSource(source string, markers map[string]os.FileInfo, walk func(string, fs.WalkDirFunc) error) error {
 	canonical, err := resolveAuthorityPath(source)
 	if err != nil {
 		return err
@@ -57,18 +80,38 @@ func checkIsolatedControlSource(source string, markers map[string]os.FileInfo) e
 			return fmt.Errorf("isolated fork mount %q exposes runtime or kernel control at %q", source, control)
 		}
 	}
+	for pass := range 3 {
+		if pass > 0 {
+			time.Sleep(time.Duration(pass) * isolatedScanPause)
+		}
+		err = scanIsolatedControlSourceOnce(source, canonical, markers, walk)
+		if !errors.As(err, new(isolatedSourceChanged)) {
+			return err
+		}
+	}
+	return err
+}
+
+func scanIsolatedControlSourceOnce(source, canonical string, markers map[string]os.FileInfo, walk func(string, fs.WalkDirFunc) error) error {
 	count := 0
-	return filepath.WalkDir(canonical, func(path string, entry fs.DirEntry, err error) error {
+	return walk(canonical, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			// Docker may interpret a VM-only bind or volume path that does not
 			// exist on the host. Missing/unreadable is unknown content, not empty.
-			return fmt.Errorf("inspect isolated mount %q for host IPC; use an inspectable independent source: %w", source, err)
+			refusal := fmt.Errorf("inspect isolated mount %q for host IPC; use an inspectable independent source: %w", source, err)
+			if errors.Is(err, os.ErrNotExist) && path != canonical {
+				return isolatedSourceChanged{refusal} // a folder removed after it was listed
+			}
+			return refusal
 		}
 		count++
 		if count > 1<<20 {
 			return errors.New("isolated mount exceeds the host IPC inspection limit")
 		}
 		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			return isolatedSourceChanged{err} // removed after it was listed
+		}
 		if err != nil {
 			return err
 		}
@@ -78,8 +121,12 @@ func checkIsolatedControlSource(source string, markers map[string]os.FileInfo) e
 		if info.Mode().IsRegular() {
 			stat, ok := info.Sys().(*syscall.Stat_t)
 			marker := markers[path]
-			if !ok || stat.Nlink != 1 && (stat.Nlink != 2 || marker == nil || !os.SameFile(marker, info)) {
-				return fmt.Errorf("isolated fork mount %q contains a shared file inode at %q; use an independent copy", source, path)
+			refusal := fmt.Errorf("isolated fork mount %q contains a shared file inode at %q; use an independent copy", source, path)
+			if !ok {
+				return refusal
+			}
+			if stat.Nlink != 1 && (stat.Nlink != 2 || marker == nil || !os.SameFile(marker, info)) {
+				return isolatedSourceChanged{refusal}
 			}
 		}
 		return nil
