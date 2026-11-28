@@ -16,7 +16,9 @@ type SessionBinding struct {
 // after every successful bind (session/new, session/load, a replay rebinding), Forget after
 // session/delete, and Lookup once per editor session/load|resume. Implementations must treat a
 // missing or unreadable entry as a miss — never as an error the editor sees — and must not trust the
-// editor id as a path: it is minted by the adapter inside the box.
+// editor id as a path: it is minted by the adapter inside the box. Lookup is called for nothing but
+// those two requests: a store may read a Lookup followed by a Save as a thread reopened in this
+// process, as acpctl.ThreadBindings does to move the thread's task claims along.
 type BindingStore interface {
 	Lookup(editorID string) (SessionBinding, bool)
 	Save(editorID string, binding SessionBinding)

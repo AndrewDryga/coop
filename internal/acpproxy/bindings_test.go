@@ -53,6 +53,62 @@ func (b *memBindings) snapshot() (saves, forgets []string) {
 	return append([]string(nil), b.saves...), append([]string(nil), b.forgets...)
 }
 
+// orderedBindings is memBindings that also records the order of its lookups and saves.
+type orderedBindings struct {
+	*memBindings
+	mu    sync.Mutex
+	calls []string
+}
+
+func (b *orderedBindings) note(call string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, call)
+}
+
+func (b *orderedBindings) Lookup(id string) (SessionBinding, bool) {
+	b.note("lookup " + id)
+	return b.memBindings.Lookup(id)
+}
+
+func (b *orderedBindings) Save(id string, v SessionBinding) {
+	b.note("save " + id)
+	b.memBindings.Save(id, v)
+}
+
+// The proxy looks a binding up when the editor loads or resumes a thread, before it saves that
+// thread, and for nothing else: a thread session/new made is saved with no lookup, and a prompt
+// reads none. acpctl.ThreadBindings relies on exactly this to tell a reopened thread, whose task
+// claims it moves to this process, from a new one.
+func TestProxyLooksABindingUpOnlyToReopenAThread(t *testing.T) {
+	store := &orderedBindings{memBindings: newMemBindings(map[string]SessionBinding{"S1": {Provider: "claude", AdapterID: "N1"}})}
+	h := newProxyHarnessWith(t, 1, nil, RunOpts{Bindings: store}, "claude")
+	h.initialize(0)
+	h.newSession(0, "S0")
+	request := func(id, method, sid string) {
+		t.Helper()
+		writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":`+id+`,"method":"`+method+`","params":{"cwd":"/w","sessionId":"`+sid+`","prompt":[]}}`)
+		if got := parse(readLine(t, h.childIn[0])); got.Method != method {
+			t.Fatalf("box received %q, want %s", got.Method, method)
+		}
+		writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","id":`+id+`,"result":{}}`)
+		if got := idStr(t, readLine(t, h.clientOut)); got != id {
+			t.Fatalf("editor got the answer to request %s, want %s", got, id)
+		}
+	}
+	request("3", "session/load", "S1")
+	request("4", "session/resume", "S2")
+	request("5", "session/prompt", "S0")
+	request("6", "session/prompt", "S1")
+	store.mu.Lock()
+	calls := strings.Join(store.calls, ", ")
+	store.mu.Unlock()
+	if want := "save S0, lookup S1, save S1, lookup S2, save S2"; calls != want {
+		t.Fatalf("binding store calls = %s\nwant %s", calls, want)
+	}
+	h.shutdown()
+}
+
 // A reopened thread (no in-memory session) whose binding names the active provider: the load goes
 // out under the bound native id, the adapter's replayed history comes back under the editor's id,
 // and the thread continues on that native session.

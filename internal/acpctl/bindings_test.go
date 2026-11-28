@@ -45,6 +45,121 @@ func TestThreadBindingsRoundTrip(t *testing.T) {
 	}
 }
 
+// servedStore opens the store at dir as supervisor self and records every move it is told of.
+func servedStore(dir string, self Supervisor) (*ThreadBindings, *[]Supervisor) {
+	moved := &[]Supervisor{}
+	s := OpenThreadBindings(dir)
+	s.ServedBy(self, func(from Supervisor) { *moved = append(*moved, from) })
+	return s, moved
+}
+
+// A binding names the supervisor that last saved it. A supervisor that looks a thread up, as an
+// editor's session/load makes it, and then saves it hears once who served the thread before. A
+// thread saved with no lookup, as session/new saves one, reports nobody, even over another
+// supervisor's binding, and neither does a lookup whose load never bound the thread.
+func TestThreadBindingsReportTheSupervisorAThreadMovedFrom(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "acp-threads")
+	binding := acpproxy.SessionBinding{Provider: "claude", AdapterID: "N1"}
+	first := Supervisor{PID: 4242, Start: "darwin-kinfo-v1:1:1"}
+	second := Supervisor{PID: 4343, Start: "darwin-kinfo-v1:2:2"}
+	third := Supervisor{PID: 4242, Start: "darwin-kinfo-v1:3:3"} // the first one's pid, reused
+
+	old, oldMoved := servedStore(dir, first)
+	for _, id := range []string{"S1", "S2", "S3", "S4"} {
+		old.Save(id, binding)
+	}
+	old.Lookup("S1") // its own thread, closed and loaded again
+	old.Save("S1", binding)
+	if len(*oldMoved) != 0 {
+		t.Fatalf("a supervisor was told its own threads moved: %v", *oldMoved)
+	}
+
+	next, moved := servedStore(dir, second)
+	next.Save("new", binding)
+	next.Save("S2", binding)
+	if len(*moved) != 0 {
+		t.Fatalf("a save with no lookup reported %v; only a reopened thread moves", *moved)
+	}
+	if got, ok := next.Lookup("S1"); !ok || got != binding {
+		t.Fatalf("Lookup of the first supervisor's thread = %+v, %v", got, ok)
+	}
+	next.Lookup("S3") // a load the adapter then refuses: the thread is never saved here
+	if len(*moved) != 0 {
+		t.Fatalf("a lookup alone reported %v; the thread is not bound here until it is saved", *moved)
+	}
+	next.Save("S1", binding)
+	if len(*moved) != 1 || (*moved)[0] != first {
+		t.Fatalf("reopening the first supervisor's thread reported %v, want %v once", *moved, first)
+	}
+	// The binding now names this supervisor: its later saves and reloads report nothing more.
+	next.Save("S1", binding)
+	next.Lookup("S1")
+	next.Save("S1", binding)
+	next.Lookup("S3")
+	next.Forget("S3") // the editor deleted the thread it could not load
+	next.Save("S3", binding)
+	if len(*moved) != 1 {
+		t.Fatalf("moves after the thread was bound here = %v, want the one report", *moved)
+	}
+
+	last, lastMoved := servedStore(dir, third)
+	last.Lookup("S1")
+	last.Save("S1", binding)
+	if len(*lastMoved) != 1 || (*lastMoved)[0] != second {
+		t.Fatalf("the next supervisor heard %v, want the one that served the thread last, %v", *lastMoved, second)
+	}
+	// The first supervisor's pid alone does not make this one the same process.
+	last.Lookup("S4")
+	last.Save("S4", binding)
+	if len(*lastMoved) != 2 || (*lastMoved)[1] != first {
+		t.Fatalf("a thread of the process that had this pid before reported %v, want %v", *lastMoved, first)
+	}
+}
+
+// A binding written before bindings named a supervisor, or by a Coop that does not know the
+// fields, loads as it always did and reports no move; so does one whose fields name no process.
+// The next save names the supervisor, and a store that serves as none writes the old shape.
+func TestThreadBindingsWithoutASupervisorLoadAsBefore(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "acp-threads")
+	binding := acpproxy.SessionBinding{Provider: "claude", AdapterID: "N1"}
+	self := Supervisor{PID: 4242, Start: "darwin-kinfo-v1:1:1"}
+	s, moved := servedStore(dir, self)
+	for name, body := range map[string]string{
+		"old":        `{"editor_id":"S1","provider":"claude","adapter_id":"N1","updated":"2026-11-01T00:00:00Z"}`,
+		"no process": `{"editor_id":"S1","provider":"claude","adapter_id":"N1","supervisor_pid":1,"supervisor_start":"darwin-kinfo-v1:1:1"}`,
+		"no token":   `{"editor_id":"S1","provider":"claude","adapter_id":"N1","supervisor_pid":4343}`,
+		"bad token":  `{"editor_id":"S1","provider":"claude","adapter_id":"N1","supervisor_pid":4343,"supervisor_start":"two words"}`,
+	} {
+		if err := os.WriteFile(s.path("S1"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := s.Lookup("S1"); !ok || got != binding {
+			t.Fatalf("%s: Lookup = %+v, %v; want the binding as before", name, got, ok)
+		}
+		s.Save("S1", binding)
+		if len(*moved) != 0 {
+			t.Fatalf("%s: a binding that names no supervisor reported %v", name, *moved)
+		}
+		if saved, err := os.ReadFile(s.path("S1")); err != nil || !strings.Contains(string(saved), `"supervisor_pid":4242,"supervisor_start":"darwin-kinfo-v1:1:1"`) {
+			t.Fatalf("%s: the save did not name its supervisor: %s, %v", name, saved, err)
+		}
+	}
+	// A Coop that does not know the fields rewrites the binding without them: the thread still
+	// loads, and the next supervisor only hears of no move.
+	OpenThreadBindings(dir).Save("S1", binding)
+	if saved, err := os.ReadFile(s.path("S1")); err != nil || strings.Contains(string(saved), "supervisor") {
+		t.Fatalf("a store serving as no supervisor wrote %s, %v", saved, err)
+	}
+	next, nextMoved := servedStore(dir, Supervisor{PID: 4343, Start: "darwin-kinfo-v1:2:2"})
+	if got, ok := next.Lookup("S1"); !ok || got != binding {
+		t.Fatalf("Lookup after the older rewrite = %+v, %v", got, ok)
+	}
+	next.Save("S1", binding)
+	if len(*nextMoved) != 0 {
+		t.Fatalf("a binding rewritten without a supervisor reported %v", *nextMoved)
+	}
+}
+
 // An adapter mints the editor id inside the box, so it never becomes a host path.
 func TestThreadBindingsHashEditorIDs(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "acp-threads")

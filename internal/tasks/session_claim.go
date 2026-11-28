@@ -37,6 +37,78 @@ func SessionClaimActor(label string, pid int) (ClaimActor, error) {
 // Bound reports whether the actor names a process whose identity Coop can check later.
 func (a ClaimActor) Bound() bool { return a.PID > 1 && processidentity.Stable(a.StartToken) }
 
+// Gone reports whether the actor's process provably no longer runs, by the rule that lets go of a
+// stopped claim (ownerProcessLive): a process this kernel cannot check is never gone.
+func (a ClaimActor) Gone() bool {
+	return processidentity.Inspect(a.PID, a.StartToken).ProvesGone()
+}
+
+// AdoptSessionClaims moves the claims of a stopped session process to the process that serves its
+// work now: an editor restarted, and its new `coop acp` supervisor reloaded a thread the old one
+// served. A claim cannot name its editor thread, so without this the thread's tasks read as stopped
+// until its agent claims each again, and meanwhile another agent's plain claim or the loop's
+// pre-flight takes them. Only the process changes on a record: who claimed, when, and the mark a
+// forced claim left stay. It moves the in-progress claims that name from, the ones pre-flight
+// would release (ReleaseGoneOwners), and only once from is provably gone, so a live claim still
+// changes hands only by a person's --force. Returns the adopted ids in ReadTaskTree order; a queue
+// or task that fails is reported and the rest are still adopted.
+func AdoptSessionClaims(roots []string, from, to ClaimActor) ([]string, error) {
+	if !from.Bound() || !to.Bound() {
+		return nil, errors.New("adopting a session's claims needs the identity of both processes")
+	}
+	if from.PID == to.PID && processidentity.Same(from.StartToken, to.StartToken) {
+		return nil, nil
+	}
+	var ids []string
+	var failed error
+	for _, root := range roots {
+		items, err := ReadTaskTree(root)
+		if err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		for _, t := range items {
+			if t.State != StateInProgress {
+				continue
+			}
+			// A cheap filter: adoptSessionClaim decides again under the owner lock. A record that
+			// cannot be read is not provably from's, so it stays.
+			record, owned, err := readTaskOwnerRecordOf(root, t)
+			if err != nil || !owned || !sameClaimant(record, from) {
+				continue
+			}
+			adopted, err := adoptSessionClaim(root, t.ID, from, to)
+			if err != nil {
+				failed = errors.Join(failed, fmt.Errorf("adopt the claim on %s: %w", t.ID, err))
+			} else if adopted {
+				ids = append(ids, t.ID)
+			}
+		}
+	}
+	return ids, failed
+}
+
+// adoptSessionClaim rewrites one claim's process under the owner lock, re-reading the record and
+// re-inspecting its process there, so a claim released, taken over or revived in between stays as
+// it is. A fork assignment and a person's claim name no process, so neither matches from. A task a
+// forced claim took from to stays where that claim put it: to gets it back only by claiming it.
+func adoptSessionClaim(root, id string, from, to ClaimActor) (bool, error) {
+	lock, err := lockTaskOwner(root, id)
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	record, ok, err := lock.Read()
+	if err != nil || !ok {
+		return false, err
+	}
+	if record.Kind != TaskOwnerHuman || !sameClaimant(record, from) || ownerProcessLive(record) || takenFrom(record, to) {
+		return false, nil
+	}
+	record.ActorPID, record.ActorStart = to.PID, to.StartToken
+	return true, lock.Write(record)
+}
+
 // ClaimSessionTask claims a task for a box session: the in-box half of `coop tasks claim`. Like
 // ReleaseTrustedTask it holds the lease-authority flock and the owner lock while it re-resolves the
 // exact task, moves the folder and writes the claim, so a controller leasing the task is refused,

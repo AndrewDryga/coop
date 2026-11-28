@@ -2,8 +2,8 @@
 name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
-sources: [internal/tasks/lease_cmd.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go]
-updated: 2026-11-17
+sources: [internal/tasks/lease_cmd.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
+updated: 2026-11-28
 ---
 Coop has FOUR separate authorities over a task and its checkout. Each answers a different question,
 each is held a different length of time, and each fails differently — conflating any two of them is
@@ -74,6 +74,32 @@ which an identical retry finishes. `coop tasks ls` tags an owned in-progress row
 `<user>` (PID n)" (`inProgressMarker`); an unclaimed, unreserved row carries no marker, because
 "unleased" was a word for a non-event.
 
+## An editor session's claim follows its thread
+
+A claim made through an editor session's task tools names the `coop acp` supervisor that serves the
+session (`sessionTaskClaimant`, `internal/cli/session_tasks.go`). It cannot name the thread: one
+task-tools server serves every thread of a box, and nothing in a tool call says which thread made
+it. The thread's binding carries the link instead. Every binding a supervisor saves names that
+supervisor (`supervisor_pid` and `supervisor_start`, set by `ThreadBindings.ServedBy` in
+`internal/acpctl/bindings.go`). When an editor's `session/load` or `session/resume` binds a thread
+whose binding names another supervisor, the new one waits in the background, up to two minutes,
+until the old one is provably gone, then moves the old one's in-progress claims to itself
+(`threadClaims`; `AdoptSessionClaims` in `internal/tasks/session_claim.go`). Only the process on the
+record changes, under the owner lock, where the record and its process are read again. The agent
+comes back to tasks that are still its own: `tasks_complete`, `tasks_block` and `tasks_release` need
+no new claim, the queue shows a live claim, another agent's plain claim is refused and pre-flight
+keeps it.
+
+It never adopts from a supervisor that still runs or that this kernel cannot check, so a second
+editor window keeps its claims and a live claim still moves only by a person's `--force`. It adopts
+nothing for a thread `session/new` just made, and leaves a fork assignment, a person's claim, a
+claim that changed hands, a claim left on a todo task, and a task a forced claim took from the
+adopting supervisor. Two limits follow from the claim not naming its thread. The adoption takes
+every claim of the old supervisor, whichever of its threads made it: if two of its threads reopen
+under two new supervisors, the first load takes them all, and the other thread's agent finds its
+tasks held by a live process. And while no supervisor serves the thread, its claim is a stopped
+claim like any other, open to a plain claim and to pre-flight.
+
 ## Why checkout and ref are separate short-lived locks, not one big one
 
 `lockLoopCheckout` stops two `coop loop` processes from sharing a worktree at all — held for the
@@ -114,6 +140,7 @@ but never replace — the folder is still the only source of a task's lifecycle 
 decide who may act on it.
 
 ## Changelog
+- 2026-11-28 — a supervisor that reloads an editor thread adopts the claims of the gone supervisor that last served it (`AdoptSessionClaims`); the thread binding names its supervisor. Three tasks of a Codex thread had read as stopped for hours after an editor restart, and a sweep took one (task 2026-11-28-a-restarted-editor-session-takes-its-tasks-claim).
 - 2026-11-17 — an agent's plain host claim over a person's claim is refused and names the person; `--force` takes it over (task 2026-11-17-decide-whether-an-agent-s-claim-may-replace-a-pe).
 - 2026-11-17 — named tasksFolderMoveWith, listed every owner-record clearer (ReleaseGoneOwners, removeTaskFolderAndRecords) instead of "nothing else", and added the files the card names to sources (audit K6-4, K6-5, K6-9; checked internal/tasks/cmd.go, audit.go, internal/loop/loop.go).
 - 2026-11-04 — the paragraph on where the authorities live keeps only which package holds which. The

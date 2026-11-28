@@ -806,6 +806,8 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		return 1, err
 	}
 	bindings := acpctl.OpenThreadBindings(bindingsDir)
+	// A thread reopened here after its editor restarted keeps the task claims its agent made.
+	followThreadClaims(a.cfg, repo, bindings)
 	closeRefresh := a.acpRefresh.start(ctrl)
 	defer closeRefresh()
 	a.acpBoxWait.start()

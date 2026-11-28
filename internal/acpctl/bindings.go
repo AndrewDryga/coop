@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,7 +23,64 @@ import (
 // dir, named by a hash of the editor id (an adapter-minted id never becomes a host path), written
 // atomically at 0600 and pruned by age when the store opens. The dir sits in coop's private config
 // tree, which no box mounts, so only the host ever writes a binding.
-type ThreadBindings struct{ dir string }
+type ThreadBindings struct {
+	dir string
+	// Set by ServedBy: the supervisor every Save stamps on its binding, and who hears that a thread
+	// moved here from another one.
+	self  Supervisor
+	moved func(from Supervisor)
+	mu    sync.Mutex
+	last  map[string]Supervisor // editor id → the other supervisor a Lookup found, until the thread is saved here
+}
+
+// Supervisor names one `coop acp` supervisor process by its pid and process start token, so a
+// reused pid never reads as the same one. The zero value names none.
+type Supervisor struct {
+	PID   int
+	Start string
+}
+
+func (v Supervisor) named() bool { return v.PID > 1 && bindingToken(v.Start, 128) }
+
+// ServedBy names the supervisor this store saves bindings for and who to tell when a thread moves
+// to it. Save stamps self on every binding. When an editor's session/load or session/resume binds
+// a thread here that another supervisor last served, moved gets that supervisor, once: the proxy
+// looks a binding up only for those two requests (acpproxy.BindingStore), so a Lookup followed by a
+// Save is a reopened thread, and a thread session/new just made is saved without one and reports
+// nothing. moved runs on the proxy's path and must not block. Call it before the proxy has the
+// store.
+func (s *ThreadBindings) ServedBy(self Supervisor, moved func(from Supervisor)) {
+	s.self, s.moved = self, moved
+}
+
+// noteLast keeps the supervisor a looked-up binding names until the thread is saved here. This
+// supervisor, or none (a binding written before bindings named one), is nobody to report.
+func (s *ThreadBindings) noteLast(editorID string, last Supervisor) {
+	if s.moved == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !last.named() || last == s.self {
+		delete(s.last, editorID)
+		return
+	}
+	if s.last == nil {
+		s.last = map[string]Supervisor{}
+	}
+	s.last[editorID] = last
+}
+
+// reportMoved tells moved, once, about the supervisor the thread's last Lookup found.
+func (s *ThreadBindings) reportMoved(editorID string) {
+	s.mu.Lock()
+	from, ok := s.last[editorID]
+	delete(s.last, editorID)
+	s.mu.Unlock()
+	if ok {
+		s.moved(from)
+	}
+}
 
 // Custody is outside the binding records and never mounted. Its permanent lock serializes
 // Save, Forget and pruning.
@@ -95,6 +153,10 @@ type threadBinding struct {
 	Provider  string    `json:"provider"`
 	AdapterID string    `json:"adapter_id"`
 	Updated   time.Time `json:"updated"`
+	// The supervisor that last saved the binding (ServedBy). Optional: a binding without them, or
+	// with values that name no process, loads as any other and only reports no move.
+	SupervisorPID   int    `json:"supervisor_pid,omitempty"`
+	SupervisorStart string `json:"supervisor_start,omitempty"`
 }
 
 // OpenThreadBindings prepares dir and prunes bindings older than threadBindingMaxAge. A dir that
@@ -132,6 +194,7 @@ func (s *ThreadBindings) Lookup(editorID string) (acpproxy.SessionBinding, bool)
 	if json.Unmarshal(data, &b) != nil || b.EditorID != editorID || !bindingToken(b.Provider, 64) || !bindingToken(b.AdapterID, 256) {
 		return acpproxy.SessionBinding{}, false
 	}
+	s.noteLast(editorID, Supervisor{PID: b.SupervisorPID, Start: b.SupervisorStart})
 	return acpproxy.SessionBinding{Provider: b.Provider, AdapterID: b.AdapterID}, true
 }
 
@@ -140,13 +203,20 @@ func (s *ThreadBindings) Save(editorID string, binding acpproxy.SessionBinding) 
 	if s == nil || editorID == "" || !bindingToken(binding.Provider, 64) || !bindingToken(binding.AdapterID, 256) {
 		return
 	}
+	// The thread is bound here whether or not its record reaches the disk. Deferred first, so it
+	// runs after the lock below is released.
+	defer s.reportMoved(editorID)
 	lock, err := s.lock(context.Background())
 	if err != nil {
 		acpproxy.Trace("thread binding lock unavailable: %v", err)
 		return
 	}
 	defer lock.Close()
-	data, err := json.Marshal(threadBinding{EditorID: editorID, Provider: binding.Provider, AdapterID: binding.AdapterID, Updated: time.Now().UTC()})
+	record := threadBinding{EditorID: editorID, Provider: binding.Provider, AdapterID: binding.AdapterID, Updated: time.Now().UTC()}
+	if s.self.named() {
+		record.SupervisorPID, record.SupervisorStart = s.self.PID, s.self.Start
+	}
+	data, err := json.Marshal(record)
 	if err == nil && len(data) > maxThreadBindingBytes {
 		acpproxy.Trace("thread binding could not be saved: serialized record exceeds %d bytes", maxThreadBindingBytes)
 		return
@@ -164,6 +234,9 @@ func (s *ThreadBindings) Forget(editorID string) {
 	if s == nil || editorID == "" {
 		return
 	}
+	s.mu.Lock()
+	delete(s.last, editorID)
+	s.mu.Unlock()
 	lock, err := s.lock(context.Background())
 	if err != nil {
 		return

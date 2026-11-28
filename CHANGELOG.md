@@ -36,6 +36,10 @@
 - A final review resumed after a lot of other work no longer fails to start with `argument list
   too long`. Its prompt always lists the tasks under review and bounds the rest of the range,
   saying what it left out and the `git` command that shows it.
+- When your editor restarts and reopens a thread, the tasks its agent claimed are its own again
+  with no new claim. They used to read `Owner process has stopped` until the agent claimed each one
+  again. While the editor is closed, another agent's `coop tasks claim` or `coop loop --preflight`
+  can still take them.
 - `coop tasks`, `coop tasks watch`, `coop fork ls` and a running loop no longer fail on a task file
   or a fork's record that another Coop command rewrites or removes at the same moment. They used to
   report it as `not a single-link regular file`, or as an empty record (`EOF`).

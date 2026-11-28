@@ -2,8 +2,8 @@
 name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
-sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/box/history.go]
-updated: 2026-11-26
+sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go]
+updated: 2026-11-28
 ---
 
 The editor knows a thread by one stable session id for its whole life. The box does not: every
@@ -44,6 +44,14 @@ Wired once in `cmdACPSupervise` (`internal/cli/acp_cmd.go`). `box.ACPThreadBindi
 `<ConfigDir>/acp-threads/`, unread: nothing imports them, so a thread from before v11 reopens by
 editor id only.
 
+A binding also names the supervisor that last saved it, in two optional fields (`supervisor_pid`,
+`supervisor_start`). The store reads a Lookup followed by a Save of the same thread as that thread
+reopened in this process, since the proxy looks a binding up only for an editor's
+`session/load|resume` (`TestProxyLooksABindingUpOnlyToReopenAThread` pins that). If the binding named
+another supervisor, the store reports it once, and the session moves that supervisor's task claims
+to itself when it is gone ([[task-authority-model]]). A new Lookup caller in the proxy would widen
+that trigger. A binding without the fields loads as before and reports nothing.
+
 The load answer can name the native id (real Claude does), so nothing keyed by editor id may read a session id
 from it: a reopened thread's start message once came twice this way ([[acp-carry-echo]]).
 
@@ -51,6 +59,7 @@ Not covered: stitching the earlier transcripts into the reopened thread. Coop on
 NEWEST native session comes back; the older fragments stay on disk under their own ids.
 
 ## Changelog
+- 2026-11-28 — a binding names the supervisor that saved it, and a reopened thread reports the one it moved from, so the session's task claims follow it.
 - 2026-11-26 — traced an unprompted Claude-to-Codex switch across two Zed connections and verified cold and same-process reopen paths.
 - 2026-11-04 — removed the pre-v11 binding import (`Migrate`, `LegacyThreadBindings`,
   `MigrateACPThreadBindings`) and the `.forgotten` tombstones that only guarded it; Forget now just
