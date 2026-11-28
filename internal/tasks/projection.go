@@ -1186,16 +1186,28 @@ func syncProjectionLog(src, dst string) error {
 // earlier entries on most passes. A hand edit to the project's log of a task a fork holds is
 // replaced with the fork's copy, like the task's other files. A note the fork's copy holds
 // somewhere, such as the unblock note the host writes into both, is not repeated.
+//
+// One note brings more than its line: the old text of a state.md Coop rewrote, quoted on the lines
+// under the note (stateQuote). Without those lines the note would announce text it does not hold,
+// and the next rewrite of the same state.md would add the whole note again.
 func projectOnlyLogNotes(project, fork []byte) string {
 	inFork := make(map[string]bool)
 	for _, line := range strings.Split(string(fork), "\n") {
 		inFork[line] = true
 	}
 	var kept strings.Builder
-	for _, line := range strings.Split(string(project), "\n") {
-		if note, ok := strings.CutPrefix(line, "- "); ok && coopLogNote(note) && !inFork[line] {
-			kept.WriteString(taskLogNote(note))
+	lines := strings.Split(string(project), "\n")
+	for i := 0; i < len(lines); i++ {
+		note, ok := strings.CutPrefix(lines[i], "- ")
+		if !ok || !coopLogNote(note) || inFork[lines[i]] {
+			continue
 		}
+		end := i + 1
+		for strings.HasPrefix(note, stateRewriteNote) && end < len(lines) && strings.HasPrefix(lines[end], stateQuote) {
+			end++
+		}
+		kept.WriteString(taskLogNote(strings.TrimPrefix(strings.Join(lines[i:end], "\n"), "- ")))
+		i = end - 1
 	}
 	return kept.String()
 }

@@ -723,35 +723,277 @@ func TestNormalizeCompletedTaskStatePreservesAgentFields(t *testing.T) {
 	}
 }
 
+// stateRewriteLogNote is the log.md note that quotes lines, as appending it writes it.
+func stateRewriteLogNote(lines ...string) string {
+	return "\n- " + stateRewriteNote + " The old text that the new file does not have:\n" + stateQuote + strings.Join(lines, "\n"+stateQuote) + "\n"
+}
+
+// A state.md without each of the four fields once is rewritten, and the rewrite loses nothing its
+// agent wrote. A Done so far or Traps field found once keeps every line it has, and each other old
+// line is quoted in log.md under Coop's note, where it reads as neither a field nor a worker's
+// entry. A second pass changes nothing and appends nothing.
 func TestNormalizeCompletedTaskStateRepairsMissingAndMalformed(t *testing.T) {
+	const title = "# State — task-id\n\n"
 	for _, tc := range []struct {
-		name string
-		body string
-		done string
-		trap string
+		name   string
+		body   string   // "" is no state.md
+		state  string   // the rewritten file after its title
+		quoted []string // the old lines the note quotes; none is no note and no log.md
 	}{
-		{name: "missing", done: "—", trap: "—"},
-		{name: "duplicate lifecycle field", body: "**Status:** stale\n**Status:** also stale\n**Done so far:** retain me\n**Traps:** retain trap\n", done: "retain me", trap: "retain trap"},
-		{name: "missing summary field", body: "**Status:** stale\n**Next action:** archive\n**Traps:** retain trap\n", done: "—", trap: "retain trap"},
+		{
+			name:  "missing",
+			state: "**Status:** complete\n**Done so far:** —\n**Next action:** none\n**Traps:** —\n",
+		},
+		{
+			name:   "duplicate lifecycle field",
+			body:   "**Status:** stale\n**Status:** also stale\n**Done so far:** retain me\n**Traps:** retain trap\n",
+			state:  "**Status:** complete\n**Done so far:** retain me\n**Next action:** none\n**Traps:** retain trap\n",
+			quoted: []string{"**Status:** stale", "**Status:** also stale"},
+		},
+		{
+			name:   "missing summary field",
+			body:   "**Status:** stale\n**Next action:** archive\n**Traps:** retain trap\n",
+			state:  "**Status:** complete\n**Done so far:** —\n**Next action:** none\n**Traps:** retain trap\n",
+			quoted: []string{"**Status:** stale", "**Next action:** archive"},
+		},
+		{
+			// The title is the one the new file gets, so it is not quoted.
+			name: "a value over several lines",
+			body: title + "**Status:** ready to commit\n**Done so far:** moved the parser\n\n- one call site left\n  in cmd.go\n\n" +
+				"**Traps:**\n- the fallback runs twice\n\n",
+			state: "**Status:** complete\n**Done so far:** moved the parser\n\n- one call site left\n  in cmd.go\n" +
+				"**Next action:** none\n**Traps:**\n- the fallback runs twice\n",
+			quoted: []string{"**Status:** ready to commit"},
+		},
+		{
+			name: "a duplicated label",
+			body: "# State — Ship it\n**Status:** stale\n**Done so far:** first summary\n- its detail\n**Done so far:** second summary\n" +
+				"- other detail\n**Next action:** archive\n**Traps:** keep me\nand my second line\n",
+			state: "**Status:** complete\n**Done so far:** —\n**Next action:** none\n**Traps:** keep me\nand my second line\n",
+			quoted: []string{
+				"# State — Ship it", "**Status:** stale", "**Done so far:** first summary", "- its detail",
+				"**Done so far:** second summary", "- other detail", "**Next action:** archive",
+			},
+		},
+		{
+			// Unquoted, these lines would read as a title, a heading, an entry and a note of Coop's.
+			name:  "prose with no labels",
+			body:  "# Release 1.4\n\nTagged and pushed. CI is green.\n\n## Left over\n- update the changelog\n- Claimed by nobody yet\n",
+			state: "**Status:** complete\n**Done so far:** —\n**Next action:** none\n**Traps:** —\n",
+			quoted: []string{
+				"# Release 1.4", "Tagged and pushed. CI is green.", "## Left over", "- update the changelog", "- Claimed by nobody yet",
+			},
+		},
+		{
+			// A line of spaces, or the blank line of a file with Windows line ends, says nothing.
+			name:   "lines that are only space",
+			body:   "Released 1.4.\r\n\r\n   \nAnnounced it.\n",
+			state:  "**Status:** complete\n**Done so far:** —\n**Next action:** none\n**Traps:** —\n",
+			quoted: []string{"Released 1.4.\r", "Announced it."},
+		},
+		{
+			name:   "a field with no text",
+			body:   "**Status:** stale\n**Done so far:**\n\n**Next action:** archive\n",
+			state:  "**Status:** complete\n**Done so far:** —\n**Next action:** none\n**Traps:** —\n",
+			quoted: []string{"**Status:** stale", "**Done so far:**", "**Next action:** archive"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			taskDir := t.TempDir()
+			statePath, logPath := filepath.Join(taskDir, "state.md"), filepath.Join(taskDir, "log.md")
 			if tc.body != "" {
-				writeTaskFile(t, filepath.Join(taskDir, "state.md"), tc.body)
+				writeTaskFile(t, statePath, tc.body)
 			}
 			if err := normalizeCompletedTaskState("task-id", taskDir); err != nil {
 				t.Fatal(err)
 			}
-			got := readFileString(filepath.Join(taskDir, "state.md"))
-			for _, want := range []string{"# State — task-id", "**Status:** complete", "**Done so far:** " + tc.done, "**Next action:** none", "**Traps:** " + tc.trap} {
-				if !strings.Contains(got, want) {
-					t.Errorf("repaired state missing %q:\n%s", want, got)
+			state, log := readFileString(statePath), readFileString(logPath)
+			if state != title+tc.state {
+				t.Fatalf("rewritten state.md:\n%s\nwant:\n%s", state, title+tc.state)
+			}
+			wantLog := ""
+			if len(tc.quoted) > 0 {
+				wantLog = stateRewriteLogNote(tc.quoted...)
+			}
+			if log != wantLog || pathExists(logPath) != (wantLog != "") {
+				t.Fatalf("log.md:\n%s\nwant:\n%s", log, wantLog)
+			}
+			if LogHasEntry(log) {
+				t.Errorf("Coop's note reads as a worker's entry:\n%s", log)
+			}
+			if _, err := ReadTaskState(taskDir); err != nil {
+				t.Errorf("rewritten state.md does not read back: %v\n%s", err, state)
+			}
+			kept := strings.Split(state, "\n")
+			for _, line := range strings.Split(tc.body, "\n") {
+				if strings.TrimSpace(line) != "" && !slices.Contains(kept, line) && !strings.Contains(log, "\n"+stateQuote+line+"\n") {
+					t.Errorf("the rewrite lost the line %q\nstate.md:\n%s\nlog.md:\n%s", line, state, log)
 				}
 			}
-			if strings.Count(got, taskStateStatus) != 1 || strings.Count(got, taskStateNext) != 1 {
-				t.Errorf("repaired state is still structurally ambiguous:\n%s", got)
+			first, err := os.Stat(statePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := normalizeCompletedTaskState("task-id", taskDir); err != nil {
+				t.Fatal(err)
+			}
+			if again := readFileString(statePath); again != state {
+				t.Errorf("a second pass changed state.md:\n%s\nwas:\n%s", again, state)
+			}
+			if again := readFileString(logPath); again != log {
+				t.Errorf("a second pass changed log.md:\n%s\nwas:\n%s", again, log)
+			}
+			if second, err := os.Stat(statePath); err != nil || !os.SameFile(first, second) {
+				t.Errorf("a second pass wrote state.md again (%v)", err)
 			}
 		})
+	}
+}
+
+// The same old state.md rewritten again quotes its text once: a rewrite that stopped between the
+// note and the write runs again over the old file, and a fork hands its copy back after every pass.
+// Other old text gets its own note, after the entries the log already has.
+func TestNormalizeTaskStateQuotesTheSameOldTextOnce(t *testing.T) {
+	const entry = "# Log — task-id\n\n- Tagged v1.4.0 and pushed it.\n"
+	const prose = "Released 1.4.0.\nNext: announce it.\n"
+	taskDir := t.TempDir()
+	statePath, logPath := filepath.Join(taskDir, "state.md"), filepath.Join(taskDir, "log.md")
+	writeTaskFile(t, logPath, entry)
+	want := entry + stateRewriteLogNote("Released 1.4.0.", "Next: announce it.")
+	for pass := range 2 {
+		writeTaskFile(t, statePath, prose)
+		if err := normalizeCompletedTaskState("task-id", taskDir); err != nil {
+			t.Fatal(err)
+		}
+		if log := readFileString(logPath); log != want {
+			t.Fatalf("log.md after rewrite %d:\n%s\nwant the note once:\n%s", pass+1, log, want)
+		}
+	}
+	writeTaskFile(t, statePath, "Released 1.4.0.\nAnnounced it.\n")
+	if err := normalizeCompletedTaskState("task-id", taskDir); err != nil {
+		t.Fatal(err)
+	}
+	if log := readFileString(logPath); log != want+stateRewriteLogNote("Released 1.4.0.", "Announced it.") {
+		t.Fatalf("log.md after other old text:\n%s", log)
+	}
+	if log := readFileString(logPath); !LogHasEntry(log) {
+		t.Errorf("the worker's own entry no longer counts:\n%s", log)
+	}
+}
+
+// The note is not worth the task's move, and it takes at most half the room log.md has left, so
+// the notes after it still fit. Old text longer than that is quoted in part, with a count of all of
+// it, and a log.md that cannot take a note at all gets none. Each time state.md is still rewritten
+// and the caller hears no error.
+func TestNormalizeTaskStateRewritesWhenTheLogCannotTakeTheNote(t *testing.T) {
+	old := []string{"first old line", "second old line", "third old line", "fourth old line", "fifth old line"}
+	partial := "\n- " + stateRewriteNote + " Only the first 2 of 5 old lines that the new file does not have fit in log.md:\n" +
+		stateQuote + old[0] + "\n" + stateQuote + old[1] + "\n"
+	none := "\n- " + stateRewriteNote + " log.md has no room for 5 old lines that the new file does not have.\n"
+	withRoom := func(room int) string { // a log.md that can take room more bytes
+		return "# Log\n" + strings.Repeat("x", taskMetadataFileLimit-room-len("# Log\n\n")) + "\n"
+	}
+	for _, tc := range []struct {
+		name     string
+		log      string // "" makes log.md a folder
+		added    string
+		rewrites int
+	}{
+		// The second rewrite of the same old file finds the whole note, though half the room that is
+		// left by then would no longer take it.
+		{"all five lines in half the room", withRoom(2 * len(stateRewriteLogNote(old...))), stateRewriteLogNote(old...), 2},
+		{"two of five lines in half the room", withRoom(2 * (len(partial) + 3)), partial, 1},
+		{"the count alone in half the room", withRoom(2 * len(none)), none, 1},
+		{"no room", withRoom(8), "", 2},
+		{"log.md is a folder", "", "", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			taskDir := t.TempDir()
+			logPath := filepath.Join(taskDir, "log.md")
+			if tc.log == "" {
+				if err := os.Mkdir(logPath, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeTaskFile(t, logPath, tc.log)
+			}
+			for range tc.rewrites {
+				writeTaskFile(t, filepath.Join(taskDir, "state.md"), strings.Join(old, "\n")+"\n")
+				if err := NormalizeTaskState("task-id", taskDir, "in progress — completion rejected", "work it again", "rejected", "—"); err != nil {
+					t.Fatalf("the rewrite failed over the note: %v", err)
+				}
+				want := TaskStateFields{Status: "in progress — completion rejected", DoneSoFar: "rejected", NextAction: "work it again", Traps: "—"}
+				if fields, err := ReadTaskState(taskDir); err != nil || fields != want {
+					t.Fatalf("rewritten state.md = %+v, %v", fields, err)
+				}
+				if got := readFileString(logPath); got != tc.log+tc.added {
+					t.Fatalf("log.md is %d bytes and ends %q\nwant %d bytes ending %q", len(got), got[max(0, len(got)-300):], len(tc.log+tc.added), tc.added)
+				}
+			}
+		})
+	}
+}
+
+// A box can swap its task's log.md for a link. The note goes through the task log's own append, so
+// the old text is not written through the link, and state.md is still rewritten.
+func TestNormalizeTaskStateNoteDoesNotFollowALinkedLog(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside-log")
+	writeTaskFile(t, outside, "outside sentinel\n")
+	taskDir := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(taskDir, "log.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeTaskFile(t, filepath.Join(taskDir, "state.md"), "Released 1.4.0.\n")
+	if err := normalizeCompletedTaskState("task-id", taskDir); err != nil {
+		t.Fatalf("the rewrite failed over the note: %v", err)
+	}
+	if got := readFileString(outside); got != "outside sentinel\n" {
+		t.Fatalf("the note was written through the link: %q", got)
+	}
+	if fields, err := ReadTaskState(taskDir); err != nil || fields.Status != "complete" {
+		t.Fatalf("rewritten state.md = %+v, %v", fields, err)
+	}
+}
+
+// A loop that rejects a completion it does not own rewrites the task's state.md. One its agent
+// wrote as prose, as a finished release task's was, kept none of the summary: it read only
+// "completion was rejected as unowned".
+func TestRejectedUnownedCompletionKeepsAProseStateRecord(t *testing.T) {
+	const entry = "# Log — rogue\n\n- Tagged v1.4.0 and pushed it.\n"
+	root := t.TempDir()
+	rogue := taskWithCompletedChecklist(t, root, StateInProgress, "rogue")
+	writeTaskFile(t, filepath.Join(rogue.Dir, "state.md"), "Released 1.4.0: tagged, pushed, CI green.\n\n## Left over\n- announce it\n")
+	writeTaskFile(t, filepath.Join(rogue.Dir, "log.md"), entry)
+	windows, err := BeginCompletionWindows([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = windows.Close() })
+	if err := MoveTaskDir(root, rogue, StateDone); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := windows.candidates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rejected, err := rejectUnownedCompletions(completed, QueuedTask{}, nil); err != nil || !slices.Equal(rejected, []string{"rogue"}) {
+		t.Fatalf("rejected = %v, %v", rejected, err)
+	}
+	current, ok := mustCurrentTask(t, root, "rogue")
+	if !ok || current.State != StateInProgress {
+		t.Fatalf("rejected task = %+v, ok=%v", current, ok)
+	}
+	want := TaskStateFields{
+		Status: "in progress — completion rejected", DoneSoFar: "completion was rejected as unowned",
+		NextAction: "work this task only when it is assigned", Traps: "another iteration moved this task without its lease",
+	}
+	if fields, err := ReadTaskState(current.Dir); err != nil || fields != want {
+		t.Fatalf("state.md = %+v, %v", fields, err)
+	}
+	wantLog := entry + "\n- completion rejected: this provider iteration moved a task it did not lease; work exactly the assigned task, then re-run `coop loop`\n" +
+		stateRewriteLogNote("Released 1.4.0: tagged, pushed, CI green.", "## Left over", "- announce it")
+	if log := readFileString(filepath.Join(current.Dir, "log.md")); log != wantLog {
+		t.Fatalf("log.md:\n%s\nwant:\n%s", log, wantLog)
 	}
 }
 

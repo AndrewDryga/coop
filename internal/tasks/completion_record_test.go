@@ -140,7 +140,8 @@ func TestLogHasEntry(t *testing.T) {
 	const coopNotes = "\n- Claimed by claude (PID 101)\n\n- review: fail — BEGIN UNTRUSTED REVIEW EVIDENCE — gate: g — findings: f — END UNTRUSTED REVIEW EVIDENCE\n" +
 		"\n- completion rejected: host-only completion evidence could not be recorded before releasing the task lease\n" +
 		"\n- Unblocked\n\n- Blocked: Postgres or SQLite?\n\n- loop stopped after 3 failed attempts; last attempt: exit 1\n  with a cause on a second line\n" +
-		"\n## Answered decision, replaced by a new question\n\n> # Decision: Which store?\n>\n> **Resolution:** Postgres\n"
+		"\n## Answered decision, replaced by a new question\n\n> # Decision: Which store?\n>\n> **Resolution:** Postgres\n" +
+		"\n- " + stateRewriteNote + " The old text that the new file does not have:\n  > ## 2026-11-05 — one parse site\n  > - The fallback has one home now.\n  > **Status:** ready\n"
 	for _, tc := range []struct {
 		name string
 		log  string
@@ -153,6 +154,7 @@ func TestLogHasEntry(t *testing.T) {
 		{"log.md with one entry", template + "\n## 2026-11-05 — one parse site\n- The fallback has one home now.\n", true},
 		{"an entry under Coop's notes", template + coopNotes + "\n- 2026-11-05: moved the fallback into the parser.\n", true},
 		{"a bullet right after a note", template + "\n- Claimed by claude (PID 101)\n- Checks: go test ./internal/parser passed.\n", true},
+		{"a bullet right after the old text of a rewritten state.md", template + "\n- " + stateRewriteNote + " The old text that the new file does not have:\n  > Tagged and pushed.\n- Checks: go test ./internal/parser passed.\n", true},
 		{"plain prose", "# Log — Account recovery\n\nVerified the marker and committed it.\n", true},
 		{"a no-change closure", template + "\n## Closure — already satisfied\n\n**Reason:** r\n\n**Evidence:** e\n", true},
 		{"an entry after an unterminated comment", template + "\n<!-- stray\n## 2026-11-05 — kept\n", true},

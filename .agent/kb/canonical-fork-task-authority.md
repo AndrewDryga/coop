@@ -48,7 +48,14 @@ one-line note written while the fork held the task, such as an answer changed in
 `coop tasks decisions -i`. Nothing records which side changed a line, so only a line that opens as
 one of Coop's notes (`coopLogNote`, internal/tasks/completion_record.go) is kept: any other line the
 projection lacks may be one the fork's agent reworded, and keeping those brought every rewritten
-entry back. A host note with a new opening must join that list or a hand-back drops it. A hand edit
+entry back. A host note with a new opening must join that list or a hand-back drops it. One note
+brings more than its line. A state.md without each of its four fields once is rewritten whole
+(`normalizeTaskStateRoot`, internal/tasks/cmd.go), and the old lines the new file lacks are quoted
+under a note in log.md, each behind `stateQuote`. Acceptance and landing both copy the projection's
+state.md and rewrite it, so the note lands in the canonical log alone and the next hand-back meets
+it: `projectOnlyLogNotes` keeps the quoted lines with their note, and the rewrite adds no note the
+log already holds, so the old text is quoted once. Any other note of Coop's over several lines
+keeps only its first line at a hand-back. A hand edit
 to the canonical log.md of a task a fork holds is replaced like the task's other files, a Coop note
 the fork's agent removed comes back, and a canonical log.md stays when the projection has none. The
 resumed restore repeats the
@@ -175,6 +182,10 @@ Coop only ever adds to it (a hand-back appends what the fork added, a rollback t
 notes), which needs a spec. Do not make the append re-read until its note is there.
 
 ## Changelog
+- 2026-11-28 — a state.md Coop rewrites now has its old text quoted in log.md. A hand-back would
+  keep only that note's first line and the next rewrite would add the note again, so the quoted
+  lines go with the note and a rewrite skips a note the log holds (task
+  2026-11-28-keep-the-agent-s-text-when-coop-repairs-a-state).
 - 2026-11-28 — surveyed every replacer of log.md and the notes that can land in its window; the
   owner chose to leave the short windows and write them down (task
   2026-11-27-a-note-appended-to-a-task-s-log-md-can-be-lost-w, table in its log.md).

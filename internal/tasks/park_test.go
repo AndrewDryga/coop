@@ -298,6 +298,9 @@ func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 		"waits for 2026-11-16-other before it can go on: needs its API",
 		"2026-11-16-other is done, so this task no longer waits for it",
 		"blocked: it waits for 2026-11-16-other, but that task is blocked",
+		stateRewriteNote + " The old text that the new file does not have:\n  > # Release 1.4\n  > - Tagged and pushed.",
+		stateRewriteNote + " Only the first 1 of 2 old lines that the new file does not have fit in log.md:\n  > ## Left over",
+		stateRewriteNote + " log.md has no room for 2 old lines that the new file does not have.",
 	} {
 		if !coopLogNote(note) || LogHasEntry("# Log\n\n- "+note+"\n") {
 			t.Errorf("Coop's note counts as a worker's entry: %q", note)
@@ -308,6 +311,7 @@ func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 		"waits for nothing now: the API landed",
 		"the migration is done, so this task no longer waits for it",
 		"blocked the unsafe path and added a test",
+		"Coop rewrote state.md because the parser dropped its Traps line; fixed in cmd.go",
 	} {
 		if coopLogNote(entry) || !LogHasEntry("# Log\n\n- "+entry+"\n") {
 			t.Errorf("a worker's entry reads as Coop's note: %q", entry)
