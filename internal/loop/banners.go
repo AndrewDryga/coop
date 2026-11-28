@@ -257,6 +257,17 @@ func NoActionableTasks(cf tasks.TaskCounts) (string, int) {
 	return noActionableTasks(cf), loopExitCode(cf, notYetDue{})
 }
 
+// CannotStartYetLine reads the todo tasks in hosts that only their not_before time holds back and
+// says how many cannot start yet and when the next one can, as a loop's closing report says it. It
+// returns "" and 0 when there is none.
+func CannotStartYetLine(hosts []string) (line string, count int, err error) {
+	early, err := readNotYetDue(hosts)
+	if err != nil {
+		return "", 0, err
+	}
+	return early.line(time.Now()), len(early.dirs), nil
+}
+
 // printTaskLimitReached closes an intentional --max-tasks pause. It is a success, not a
 // verification: the final review has not run, and the report says exactly that.
 func printTaskLimitReached(limit loopTaskLimit, continueCmd string) {
@@ -318,17 +329,22 @@ func printNotYetDue(busy tasks.TaskLeaseSummary) {
 	}
 }
 
-// waitingTasksLine words the todo tasks a loop skipped because they wait. With a start time among
-// their waits, it names the earliest one: that is when the next task can start.
+// waitingTasksLine words the todo tasks a loop skipped because they wait: the ones that wait for
+// another task to finish, then the ones only their start time holds back, with the earliest of those
+// times, which is when the next of them can start.
 func waitingTasksLine(now time.Time, busy tasks.TaskLeaseSummary) string {
-	if busy.NotYet == 0 {
+	var waits []string
+	if onTask := busy.Waiting - busy.NotYet; onTask > 0 {
 		verb := "wait"
-		if busy.Waiting == 1 {
+		if onTask == 1 {
 			verb = "waits"
 		}
-		return fmt.Sprintf("%s %s for another task to finish: coop tasks ls", ui.Count(busy.Waiting, "task"), verb)
+		waits = append(waits, fmt.Sprintf("%s %s for another task to finish", ui.Count(onTask, "task"), verb))
 	}
-	return cannotStartYet(now, busy.Waiting, busy.NextStart) + ": coop tasks ls"
+	if busy.NotYet > 0 {
+		waits = append(waits, cannotStartYet(now, busy.NotYet, busy.NextStart))
+	}
+	return strings.Join(waits, ". ") + ": coop tasks ls"
 }
 
 // cannotStartYet says that count tasks cannot start yet and when the next of them can, at next, in

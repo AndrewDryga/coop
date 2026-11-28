@@ -74,11 +74,23 @@ func forkNoWork(ws string, identity forkspace.Identity, queues []string, detache
 	if counts.Todo+counts.Doing == 0 {
 		reason, code = loop.NoActionableTasks(counts)
 	} else {
-		// Tasks remain, so the queue is not empty: other agents hold them, or they wait for tasks that
-		// are not done, which a fork never takes (the scheduler leaves them to the plain loop).
+		// Tasks remain, so the queue is not empty: other agents hold them, they wait for tasks that
+		// are not done, which a fork never takes (the scheduler leaves them to the plain loop), or
+		// they cannot start before their time, which the reader is told.
 		reason = "No task is available for fork " + identity.Name + "."
 		ui.Note("%s", reason)
-		ui.Note("  Its remaining tasks are held by other agents, or wait for tasks that are not done.")
+		early, notYet, err := loop.CannotStartYetLine(queues)
+		if err != nil {
+			return 1, err
+		}
+		switch {
+		case notYet == 0:
+			ui.Note("  Its remaining tasks are held by other agents, or wait for tasks that are not done.")
+		case notYet == counts.Todo+counts.Doing:
+			ui.Note("  %s", early)
+		default:
+			ui.Note("  %s The others are held by other agents, or wait for tasks that are not done.", early)
+		}
 	}
 	forkctl.NoteForkLoopEnd(ws, identity, reason)
 	if !detached {

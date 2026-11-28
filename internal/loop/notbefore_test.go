@@ -95,12 +95,16 @@ func TestLoopSkipsATaskBeforeItsTimeAndStillReviewsItsWork(t *testing.T) {
 }
 
 // A task that waits for an unfinished task is work left over, as before, even when the task it
-// waits for only waits for its time. The closing report counts it, names the task that cannot start
-// yet beside it, offers the command that continues, and the run exits 1.
+// waits for only waits for its time. The line the run prints when it stops taking work names each
+// wait apart. The closing report counts it, names the task that cannot start yet beside it, offers
+// the command that continues, and the run exits 1.
 func TestLoopLeavesAWaitBesideATaskThatCannotStartYetUnfinished(t *testing.T) {
 	worked, _, _, output, code, err := notBeforeLoop(t, "not_before: 2999-06-15T12:00:00Z", 0, map[string]string{"gamma-docs": "waits_on: alpha-docs"})
 	if code != 1 || err != nil || strings.Join(worked, " ") != "zeta-bridge review" {
 		t.Fatalf("loop = %d, %v, started %v\n%s", code, err, worked, output)
+	}
+	if stop := "\n1 task waits for another task to finish. 1 task cannot start yet. It can start " + notBeforeStartWords() + ": coop tasks ls\n"; !strings.Contains(output, stop) {
+		t.Errorf("the run's output lacks the line it stops on,\n%s\nin:\n%s", stop, output)
 	}
 	closing := "\n⚠ Final review left 1 task to finish\n\n" +
 		"      1 task is still in the queue.\n" +
@@ -151,6 +155,43 @@ func TestLoopWithATaskLimitPausesBeforeATaskThatIsNotDue(t *testing.T) {
 		if !strings.Contains(output, want) {
 			t.Errorf("the run's output lacks %q:\n%s", want, output)
 		}
+	}
+}
+
+// A resumed final review whose queue holds only a task that cannot start yet has no queue to continue
+// with, so the run does not say it is continuing. It settles the review, says when the task can
+// start, passes and exits 0, as it did before, and never starts a work box.
+func TestResumedReviewDoesNotContinueIntoATaskThatCannotStartYet(t *testing.T) {
+	const reviewed, queued = "reviewed-task", "queued-task"
+	repo, root := pendingReviewRepo(t, reviewed, queued, 3)
+	writeTaskFile(t, filepath.Join(root, stateTodo, queued, "task.md"), "---\nnot_before: 2999-06-15T12:00:00Z\n---\n# "+queued+"\n")
+	if err := os.RemoveAll(filepath.Join(root, stateBlocked, answeredTask)); err != nil {
+		t.Fatal(err)
+	}
+	c, reviews := reviewOnlyControl(t, repo, // its boxes fail the test if one is a work box
+		"AUDIT EVIDENCE — "+reviewed+" — gate: focused tests passed — findings: none\nREVIEW COMPLETE — PASS — reopened: none")
+	var code int
+	var err error
+	out := captureStderr(t, func() {
+		code, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, Continue: "coop loop claude",
+			Rotation: ladder.NewRotation([]agents.Target{target("claude", "work")})})
+	})
+	if code != 0 || err != nil || *reviews != 1 {
+		t.Fatalf("loop = (%d, %v) after %d reviews, want exit 0 after one\n%s", code, err, *reviews, out)
+	}
+	if strings.Contains(out, "Continuing with the current queue") || strings.Contains(out, "The earlier final review is settled") {
+		t.Errorf("the run said it continues with a queue it can start nothing in:\n%s", out)
+	}
+	for _, want := range []string{"Resuming final review for 1 task completed in an earlier loop.", "\n1 task cannot start yet. It can start " + notBeforeStartWords() + ": coop tasks ls\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the run's output lacks %q:\n%s", want, out)
+		}
+	}
+	if closing := "\n✓ All tasks passed final review · 1/2 done\n  1 task cannot start yet. It can start " + notBeforeStartWords() + ".\n"; !strings.HasSuffix(out, closing) {
+		t.Errorf("the run's closing lines are not\n%s\nin:\n%s", closing, out)
+	}
+	if current, ok, err := tasks.CurrentTask(root, queued); err != nil || !ok || current.State != stateTodo {
+		t.Errorf("task %s = %+v, %v, %v; want it still in todo", queued, current, ok, err)
 	}
 }
 

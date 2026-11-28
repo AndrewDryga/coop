@@ -2208,10 +2208,18 @@ reviewAgain:
 			}
 			signoffRound, maxReviewRounds = 1, 0
 			if c0.Todo+c0.Doing > 0 {
-				if len(remaining.Parked) > 0 {
-					ui.Note("The earlier final review is settled; blocked for your decision: %s. Continuing with the current queue.", ui.Count(len(remaining.Parked), "task"))
-				} else {
-					ui.Note("The earlier final review is settled. Continuing with the current queue.")
+				// Tasks that cannot start before their time give the queue nothing to continue with:
+				// the work loop finds none of them and says when the next can start.
+				early, earlyErr := readNotYetDue(hosts)
+				if earlyErr != nil {
+					return 1, earlyErr
+				}
+				if early.unfinished(c0) > 0 {
+					if len(remaining.Parked) > 0 {
+						ui.Note("The earlier final review is settled; blocked for your decision: %s. Continuing with the current queue.", ui.Count(len(remaining.Parked), "task"))
+					} else {
+						ui.Note("The earlier final review is settled. Continuing with the current queue.")
+					}
 				}
 				goto reviewAgain
 			}

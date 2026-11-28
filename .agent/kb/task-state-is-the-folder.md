@@ -2,7 +2,7 @@
 name: task-state-is-the-folder
 description: a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 subsystem: tasks
-sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/loop/report.go, .agent/skills/sweep/queue-guard.sh]
+sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh]
 updated: 2026-11-28
 ---
 A task is a folder, and its STATE is which directory it sits in: `00_todo/` `10_in_progress/`
@@ -37,10 +37,14 @@ foreign-held work, so the run still gets its final review. A todo task only its 
 (`queueIndex.notYetDue`, listed by `TasksNotYetDue`) is not work left over: the loop's closing
 verdict and exit status leave it out, so a run that leaves only such tasks passes with status 0
 and says when the next can start, and a queue of nothing else exits early as an empty one does. A
-task that waits on an unfinished task stays work left, whatever its time. The one reader outside
-Go is the Stop hook's fallback where coop cannot print the list (a box has none): it reads the
-`not_before` line itself and counts every `waits_on`. Tests replace the package's `clock` instead
-of sleeping.
+task that waits on an unfinished task stays work left, whatever its time. A text that counts waiting
+tasks names each kind: `TaskLeaseSummary.Waiting` counts both, and its `NotYet` part only the tasks
+their time alone holds back, so `waitingTasksLine` says "wait for another task to finish" for the
+rest. A fork's no-work note says when such a task can start (`loop.CannotStartYetLine`), and a
+resumed final review does not say it continues with the queue when only such tasks are left. The
+one reader outside Go is the Stop hook's fallback where coop cannot print the list (a box has
+none): it reads the `not_before` line itself and counts every `waits_on`. Tests replace the
+package's `clock` instead of sleeping.
 
 Removal syntax has one pure parser, shared by the command preflight, aggregate dispatcher and
 single-queue handler. It accepts one ID or `--all-done`, never both, before repository/project/queue
@@ -69,6 +73,10 @@ argument boundaries before extracting queue flags, then resolves task metadata b
 Git status; task paths still append last so route reasons and scope ordering stay stable.
 
 ## Changelog
+- 2026-11-28 — the loop's stop line, a fork's no-work note and the resumed-review line counted a
+  task that waits for another task as one that cannot start yet, or said the run continued when it
+  could start nothing (task 2026-11-28-make-the-loop-s-waiting-texts-name-a-time-wait). Checked
+  against internal/loop/banners.go, internal/loop/loop.go and internal/cli/fork_loop_report.go.
 - 2026-11-28 — a review of the first not_before commit found the loop called a task that only waits
   for its time work left (exit 1, a Continue line), the listing marked a time on tasks it does not
   hold back, and a sweep in a box could not stop. Added `notYetDue`, the closing rule, the todo-only

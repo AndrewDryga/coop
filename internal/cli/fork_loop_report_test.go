@@ -6,11 +6,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // runForkLoopAs runs a fork's loop on the project's own queues, in the foreground or as the detached
@@ -190,6 +192,61 @@ func TestForkLoopWithNothingToTakeSaysWhy(t *testing.T) {
 		}
 		if !strings.Contains(listing, "    Last loop: No task is available for fork waiting.\n") {
 			t.Errorf("the listing does not say why the fork is idle:\n%s", listing)
+		}
+	})
+
+	// A task that cannot start before its time is neither held nor waiting for another task, so the
+	// fork says when it can start instead, and names the other reasons only for the other tasks.
+	start := time.Date(2999, 6, 15, 12, 0, 0, 0, time.UTC)
+	cannotStart := "1 task cannot start yet. It can start " + ui.DayAndTime(time.Now(), start) + "."
+	seedLaterTask := func(t *testing.T, repo string) {
+		t.Helper()
+		dir := filepath.Join(repo, ".agent", "tasks", tasks.StateTodo, "2026-11-28-fork-later")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "task.md"), []byte("---\nnot_before: 2999-06-15T12:00:00Z\n---\n# Later\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("only a task that cannot start yet", func(t *testing.T) {
+		repo := initRepo(t)
+		seedLaterTask(t, repo)
+		if err := tasks.ScaffoldStateDirs(filepath.Join(repo, ".agent", "tasks")); err != nil {
+			t.Fatal(err)
+		}
+		a := forkNetworkPreflightApp(t, repo)
+		a.forkLoopRun = func(loop.RunSpec) (int, error) {
+			t.Error("a loop pass ran for a task that cannot start yet")
+			return 1, nil
+		}
+		listing, got := run(t, a, repo, "early", true)
+		if want := "No task is available for fork early.\n  " + cannotStart + "\n"; got.code != 0 || !strings.Contains(got.out, want) ||
+			strings.Contains(got.out, "held by other agents") {
+			t.Errorf("a fork with only a task that cannot start yet = (%d), want exit 0 and\n%s\n%s", got.code, want, got.out)
+		}
+		if !strings.Contains(listing, "    Last loop: No task is available for fork early.\n") {
+			t.Errorf("the listing does not say why the fork is idle:\n%s", listing)
+		}
+	})
+	t.Run("another fork holds the rest", func(t *testing.T) {
+		repo := initRepo(t)
+		seedForkDecisionTask(t, repo, "2026-11-06-fork-held-a")
+		seedLaterTask(t, repo)
+		a := forkNetworkPreflightApp(t, repo)
+		a.forkLoopRun = func(loop.RunSpec) (int, error) { return 0, nil }
+		ws, identity := setUpForkForDecision(t, repo, "holder")
+		if code, out, err := runForkLoopAs(t, a, repo, ws, identity, false); code != 0 || err != nil {
+			t.Fatalf("the first fork's loop = (%d, %v)\n%s", code, err, out)
+		}
+		a.forkLoopRun = func(loop.RunSpec) (int, error) {
+			t.Error("a loop pass ran with no task this fork can take")
+			return 1, nil
+		}
+		_, got := run(t, a, repo, "mixed", true)
+		if want := "No task is available for fork mixed.\n  " + cannotStart + " The others are held by other agents, or wait for tasks that are not done.\n"; got.code != 0 ||
+			!strings.Contains(got.out, want) {
+			t.Errorf("a fork beside another fork's task and a task that cannot start yet = (%d), want exit 0 and\n%s\n%s", got.code, want, got.out)
 		}
 	})
 }

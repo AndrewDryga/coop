@@ -290,8 +290,9 @@ func TestBusyQueueReport(t *testing.T) {
 }
 
 // Tasks that only their start time holds back need nobody, so the report says when the next one
-// can start, in the reader's zone. Waits for another task keep their own words, and a queue with
-// no such task gets no line about start times.
+// can start, in the reader's zone. Waits for another task keep their own words, beside the start
+// time too, and are never counted among the tasks that cannot start yet. A queue with no task that
+// waits for its time gets no line about start times.
 func TestWaitingTasksReportNamesTheNextStart(t *testing.T) {
 	cst := time.FixedZone("CST", -6*60*60)
 	now := time.Date(2026, 11, 28, 9, 0, 0, 0, cst)
@@ -301,7 +302,11 @@ func TestWaitingTasksReportNamesTheNextStart(t *testing.T) {
 		want string
 	}{
 		{tasks.TaskLeaseSummary{Waiting: 1, NotYet: 1, NextStart: start}, "1 task cannot start yet. It can start Tue Dec 1 at 08:08 CST: coop tasks ls"},
-		{tasks.TaskLeaseSummary{Waiting: 3, NotYet: 2, NextStart: start}, "3 tasks cannot start yet. The next one can start Tue Dec 1 at 08:08 CST: coop tasks ls"},
+		{tasks.TaskLeaseSummary{Waiting: 2, NotYet: 2, NextStart: start}, "2 tasks cannot start yet. The next one can start Tue Dec 1 at 08:08 CST: coop tasks ls"},
+		{tasks.TaskLeaseSummary{Waiting: 3, NotYet: 2, NextStart: start},
+			"1 task waits for another task to finish. 2 tasks cannot start yet. The next one can start Tue Dec 1 at 08:08 CST: coop tasks ls"},
+		{tasks.TaskLeaseSummary{Waiting: 3, NotYet: 1, NextStart: start},
+			"2 tasks wait for another task to finish. 1 task cannot start yet. It can start Tue Dec 1 at 08:08 CST: coop tasks ls"},
 		{tasks.TaskLeaseSummary{Waiting: 2}, "2 tasks wait for another task to finish: coop tasks ls"},
 	} {
 		if got := waitingTasksLine(now, tc.busy); got != tc.want {
