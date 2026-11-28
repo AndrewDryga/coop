@@ -94,6 +94,11 @@ func boundedRecord(info fs.FileInfo, what string, limit int64, singleLink bool) 
 	if !ok {
 		return errors.New(what + " has no file status to check")
 	}
+	// No name is left: the record was removed while it was looked up, and the lookup still answered,
+	// as it often does on macOS. The record is gone, as for a caller a moment later.
+	if stat.Nlink == 0 {
+		return fmt.Errorf("%s was removed while Coop was reading it: %w", what, fs.ErrNotExist)
+	}
 	if stat.Nlink != 1 {
 		return fmt.Errorf("%s has another name (a hard link), not a file Coop wrote", what)
 	}

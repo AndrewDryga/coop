@@ -569,6 +569,66 @@ func TestExecutionScanSkipsOnlyAnExactUnpublishedRecordName(t *testing.T) {
 	}
 }
 
+// Boxes start and end while others list the registry, as two editor sessions in one checkout do.
+// No reader may find the registry unreadable in between.
+func TestExecutionRegistryStaysReadableWhileRecordsComeAndGo(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// One record stays, so the folder is never empty and no start meets a pruned one.
+	kept, err := BeginExecution(repo, ExecutionSpec{Kind: ExecutionInteractive, Workspace: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = EndExecution(repo, kept) })
+
+	failures := make(chan error, 8)
+	stop := make(chan struct{})
+	var readers, writers sync.WaitGroup
+	for range 2 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if _, problems := Executions(repo); len(problems) != 0 {
+					failures <- errors.Join(problems...)
+					return
+				}
+			}
+		}()
+	}
+	for range 4 {
+		writers.Add(1)
+		go func() {
+			defer writers.Done()
+			for range 50 {
+				record, err := BeginExecution(repo, ExecutionSpec{Kind: ExecutionInteractive, Workspace: workspace})
+				if err == nil {
+					err = EndExecution(repo, record)
+				}
+				if err != nil {
+					failures <- err
+					return
+				}
+			}
+		}()
+	}
+	writers.Wait()
+	close(stop)
+	readers.Wait()
+	close(failures)
+	for err := range failures {
+		t.Errorf("the registry was unreadable while records came and went: %v", err)
+	}
+}
+
 // A record an older Linux build wrote names its process in a token shape this Coop no longer reads:
 // it is refused by name, never read as malformed.
 func TestExecutionRecordWithAnOldLinuxTokenIsRefusedByName(t *testing.T) {

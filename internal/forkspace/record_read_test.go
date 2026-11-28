@@ -2,6 +2,7 @@ package forkspace
 
 import (
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -85,5 +86,42 @@ func TestRecordReaderRefusesWhatABoxCanPlant(t *testing.T) {
 	// A git pointer may have other names; everything else is refused as for a record.
 	if data, err := readRecord(byPath{}, filepath.Join(dir, "linked"), "git pointer", 64, false); err != nil || string(data) != "{}" {
 		t.Fatalf("a git pointer with another name = %q, %v", data, err)
+	}
+}
+
+// removedRecord answers a lookup the way macOS can for a file whose last name is being removed: the
+// lookup succeeds, and the file has no link left.
+type removedRecord struct {
+	fs.FileInfo
+	opened *bool
+}
+
+func (r removedRecord) Sys() any { return &syscall.Stat_t{Nlink: 0} }
+func (r removedRecord) Lstat(string) (fs.FileInfo, error) {
+	return r, nil
+}
+func (r removedRecord) OpenFile(string, int, fs.FileMode) (*os.File, error) {
+	*r.opened = true
+	return nil, errors.New("a removed record was opened")
+}
+
+// A record removed while it is looked up is gone, not a planted hard link: a scan that skips a
+// record its box removed mid-scan skips this one too. A record with a second name is still refused.
+func TestRecordReaderTreatsARecordWithNoNameLeftAsGone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record")
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := false
+	_, err = readRecord(removedRecord{FileInfo: info, opened: &opened}, "record", "the record", 64, true)
+	if !errors.Is(err, os.ErrNotExist) || opened {
+		t.Fatalf("a record with no name left = %v (opened: %v), want absent and never opened", err, opened)
+	}
+	if strings.Contains(err.Error(), "hard link") {
+		t.Fatalf("a removed record was reported as a hard link: %v", err)
 	}
 }

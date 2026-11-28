@@ -2,7 +2,7 @@
 name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
-sources: [internal/forkspace/state_root.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go]
+sources: [internal/forkspace/state_root.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go]
 updated: 2026-11-27
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
@@ -325,7 +325,13 @@ refuses a file with two names, which a hard link gives the record until its firs
 unlinked. Not the kernel's no-replace rename: not every filesystem has it, and every box start
 publishes a record.
 
+`ReadRecord` treats a file with no link left as gone (`os.ErrNotExist`). On macOS a lookup that
+races a delete often still answers, with a link count of 0, and the one-name check used to report
+that as a planted hard link, so a box ending made a concurrent scan fail.
+
 ## Changelog
+- 2026-11-27 — a record removed while `ReadRecord` looked it up (link count 0 on macOS) was refused
+  as a hard link; it now reads as gone (task 2026-11-27-a-record-deleted-mid-read-is-reported-as-a-hard).
 - 2026-11-27 — `BeginExecution` created `<id>.json` and then wrote it, so a reader in between got
   `<id>.json: EOF` (one failed ACP provider switch in a gate run). It now publishes a whole record
   by rename from `.<id>.new`; see the paragraph on `publishExecutionRecord` (task
