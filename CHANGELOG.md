@@ -20,6 +20,8 @@
   reservation reported as a hard link.
 - `coop fork ls` and `coop tasks watch` no longer report a fork that is being created as a
   problem (`has another name (a hard link)`).
+- An editor session no longer stalls for ten seconds at each readiness check while Docker does not
+  answer. It asks Docker again every ten seconds instead.
 - A final review resumed after a lot of other work no longer fails to start with `argument list
   too long`. Its prompt lists the tasks under review in full and bounds the rest of the range,
   saying what it left out and the `git` command that shows it.

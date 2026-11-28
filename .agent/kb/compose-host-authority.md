@@ -204,6 +204,10 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+- 2026-11-27 — a daemon that does not answer the protection question (`dockerProtections`) is
+  remembered as without protection for ten seconds, then asked again; before, every two-second
+  readiness check waited up to ten seconds on it. A daemon's own answer is still kept for the
+  life of the process.
 - 2026-11-27 — repository binds became subpaths of a per-project `coop-workspace` volume, and a start
   waits only for another start of its Compose project where kernel filesystem protection can run
   (task 2026-11-27-boxes-in-one-checkout-never-wait-for-each-other). Swept the readers of `type:

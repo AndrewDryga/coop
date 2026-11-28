@@ -42,27 +42,67 @@ var serviceStartsNeedBarrier = func(rt runtime.Runtime, workspace string) bool {
 }
 
 // dockerRunsFilesystemProtection is whether rt's daemon has what kernel filesystem protection needs
-// (filesystemCgroups), asked once per daemon a process uses: a readiness check asks every two seconds.
-// A daemon that does not answer has not proved it, so it counts as one without.
-func dockerRunsFilesystemProtection(rt runtime.Runtime) bool {
+// (filesystemCgroups). A readiness check asks every two seconds, so the answer is remembered.
+func dockerRunsFilesystemProtection(rt runtime.Runtime) bool { return qualifiedDockers.runs(rt) }
+
+// dockerProtectionRetry is how long a daemon that did not answer counts as one without protection
+// before it is asked again. An unanswered question waits ten seconds, and without this every
+// readiness check would wait them.
+const dockerProtectionRetry = 10 * time.Second
+
+// dockerProtections remembers the answer per daemon a process uses. One that answered keeps its
+// answer for the life of the process. One that did not has not proved protection, so it counts as
+// without it, and only for dockerProtectionRetry: Docker may be starting.
+type dockerProtections struct {
+	mu      sync.Mutex
+	answers map[string]dockerProtection
+	ask     func(runtime.Runtime) (bool, error)
+	now     func() time.Time
+}
+
+type dockerProtection struct {
+	runs  bool
+	until time.Time // zero: for the life of the process
+}
+
+var qualifiedDockers = &dockerProtections{ask: askDockerProtection, now: time.Now}
+
+func (d *dockerProtections) runs(rt runtime.Runtime) bool {
 	endpoint, _ := rt.ComposeBinding()
 	key := rt.Name + " " + endpoint
-	if known, ok := qualifiedDockers.Load(key); ok {
-		return known.(bool)
+	d.mu.Lock()
+	known, ok := d.answers[key]
+	d.mu.Unlock()
+	if ok && (known.until.IsZero() || d.now().Before(known.until)) {
+		return known.runs
 	}
+	runs, err := d.ask(rt)
+	answer := dockerProtection{runs: runs}
+	if err != nil {
+		answer = dockerProtection{until: d.now().Add(dockerProtectionRetry)}
+	}
+	d.mu.Lock()
+	if d.answers == nil {
+		d.answers = map[string]dockerProtection{}
+	}
+	d.answers[key] = answer
+	d.mu.Unlock()
+	return answer.runs
+}
+
+// askDockerProtection asks rt's daemon. An error means it did not answer, not that it lacks
+// protection.
+func askDockerProtection(rt runtime.Runtime) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	docker, err := runtime.InspectDocker(ctx, rt)
 	if err != nil {
-		return false // not remembered: Docker may be starting
+		return false, err
 	}
 	defer docker.Close()
 	_, err = filesystemCgroups(docker.Info())
-	qualifiedDockers.Store(key, err == nil)
-	return err == nil
+	return err == nil, nil
 }
-
-var qualifiedDockers sync.Map
 
 // lockComposeProject takes the lock that one Compose project's starts share (forkspace.LockServiceStart):
 // exclusively to start it, shared to read what a start left. It waits only for another start, which
