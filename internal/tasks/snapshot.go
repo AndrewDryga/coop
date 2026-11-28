@@ -93,6 +93,9 @@ type ProjectSnapshot struct {
 	Executions  []forkspace.ExecutionObservation `json:"executions"`
 	Forks       []ProjectForkSnapshot            `json:"forks"`
 	Problems    []string                         `json:"problems,omitempty"`
+	// PendingReviews are the tasks whose final review no loop has settled yet. A running loop's own
+	// are among them, which coop tasks leaves out.
+	PendingReviews []PendingReview `json:"pending_reviews,omitempty"`
 }
 
 func snapshotTaskKey(queueID, taskID, root, id string) string {
@@ -212,6 +215,11 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 			appendSnapshotProblem(&snapshot, "queue "+root+" identity", identityErr)
 		}
 		snapshot.Queues = append(snapshot.Queues, ProjectQueueSnapshot{Root: root, Label: label, ID: queueID, Counts: counts, Error: queueError})
+		reviews, unreadable := PendingReviews(root, items)
+		snapshot.PendingReviews = append(snapshot.PendingReviews, reviews...)
+		for _, err := range unreadable {
+			appendSnapshotProblem(&snapshot, "pending final review", err)
+		}
 		for _, item := range items {
 			// State is the name the counts use (in_progress), not the folder (10_in_progress); code
 			// that needs the folder reads Item.State.

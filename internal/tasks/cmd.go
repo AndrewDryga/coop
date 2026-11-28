@@ -3201,8 +3201,10 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 		fmt.Printf("No %s tasks.\n", filterLabel(only))
 		return 0, nil
 	}
-	// The one action the listing can offer: a blocked task is waiting on a human. An answered one
-	// waits only for its unblock, which its own row names.
+	// The actions the listing can offer. A blocked task is waiting on a human; an answered one waits
+	// only for its unblock, which its own row names. A final review a stopped loop left is waiting
+	// on a loop, and shows wherever the done tasks do.
+	var actions []string
 	waiting := 0
 	for _, t := range byState[StateBlocked] {
 		if !answeredDecision(t) {
@@ -3210,7 +3212,15 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 		}
 	}
 	if waiting > 0 && (len(show) == 0 || show[StateBlocked]) {
-		fmt.Printf("\nAnswer blocked tasks: coop tasks decisions -i\n")
+		actions = append(actions, "Answer blocked tasks: coop tasks decisions -i")
+	}
+	if len(show) == 0 || show[StateDone] {
+		if review := pendingReviewAction(root, items); review != "" {
+			actions = append(actions, review)
+		}
+	}
+	if len(actions) > 0 {
+		fmt.Printf("\n%s\n", strings.Join(actions, "\n"))
 	}
 	return 0, nil
 }

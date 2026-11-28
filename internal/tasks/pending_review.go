@@ -681,6 +681,11 @@ func readPendingReviewRecord(root, id string) (PendingReviewRecord, bool, error)
 		return PendingReviewRecord{}, false, err
 	}
 	defer registry.Close()
+	return readPendingReviewFile(registry, name)
+}
+
+// readPendingReviewFile reads and validates the record stored as name in the registry.
+func readPendingReviewFile(registry *os.Root, name string) (PendingReviewRecord, bool, error) {
 	data, err := registry.ReadFile(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return PendingReviewRecord{}, false, nil

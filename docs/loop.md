@@ -65,6 +65,9 @@ A cron job or CI can act on the loop's exit code without parsing its output:
 A successful `--max-tasks` pause exits `0`, but the work still needs review. Run the same command
 without the limit to finish that review.
 
+When a loop stops before its final review, `coop tasks` says so below the listing, with the command
+that finishes the review. `coop tasks watch --json` lists the waiting tasks under `pending_reviews`.
+
 The resumed review uses the `Coop-Task: <id>` trailer to find each task's commit among the
 commits made since the run started. You can sign those commits between runs. If any commit seen
 by a previous review has changed, including a repair commit that was on top of the branch, co:op

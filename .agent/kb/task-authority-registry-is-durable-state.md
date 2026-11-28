@@ -2,8 +2,8 @@
 name: task-authority-registry-is-durable-state
 description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly, and only completion-window locks are ever unlinked
 subsystem: tasks
-sources: [internal/tasks/lease.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
-updated: 2026-11-17
+sources: [internal/tasks/lease.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
+updated: 2026-11-28
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
 host-global registry: the `<sha>.lock` files whose kernel flock makes one controller the single
@@ -29,6 +29,22 @@ other records), and each queue's `<sha(root + "\x00")>.loop.json`,
 the note of the loop run working it (`NoteLoopRun`: a person stopped it, or it waits out a usage
 limit until a time). A run's note replaces the last run's when it starts, and the board believes it
 only for a task whose last holder is that run, so an old stop never explains a later crash.
+
+**A board reads pending final reviews one task at a time, and never lists the registry.**
+`PendingReviews` (`internal/tasks/pending_review_board.go`) reads them for `coop tasks` and
+`coop tasks watch --json` by name, one plain read for each task the board already lists, which
+costs what the owner record does (about 20 ms for 1,000 tasks). It walks no history, rewrites no
+record and takes no lock, and a record that does not read comes back as a problem instead of
+failing the board. Listing the registry looks cheaper and is not: on 2026-11-28 the owner's held
+93,848 files, 86,593 of them locks, and one listing took 230 ms warm and 840 ms cold, for every
+queue of a project. A loop's start and `coop tasks done` pay that once; a board that refreshes
+cannot. The price is that a record whose task folder is gone does not show; a loop's start names
+it. `LoadPendingReviews` is the loop's read and must never be a board's, because it stamps a
+reopened record on every load and walks git. Two more traps. Every task a *running* loop completes
+has such a record until that loop's own review clears it, so `coop tasks` first asks the checkout's
+run lock (`loopRunning`, a shared probe of `HoldLoopRun`'s lock that creates nothing and never
+waits) and names only what a stopped loop left; the JSON lists them all. And `Plan.CreatedAt`,
+when that loop started, is the only time in a record that a later load does not rewrite.
 
 `leaseAuthorityRoot` (`internal/tasks/lease.go`) resolves
 `$HOME/.local/state/coop/task-leases/v1` on both Darwin and Linux, the same durable family as the
@@ -67,6 +83,9 @@ collision followed by an unlink also fails the reopen, so it must retry first. T
 2026-10-05-task-lease-authority-keeps-every-lock-file-it-ev.
 
 ## Changelog
+- 2026-11-28 — recorded how a board reads pending final reviews (`PendingReviews`, `loopRunning`),
+  why it must not call `LoadPendingReviews`, and what listing the registry measured (task
+  2026-11-28-show-a-pending-final-review-on-the-coop-tasks-bo).
 - 2026-11-17 — `defaultSessionStateRoot` lives in internal/cli/session_cmd.go, not
   internal/sessionsvc/http.go (audit find T2-21).
 - 2026-11-17 — `coop tasks rm` also deletes the task's `.holder.json` (audit find T2-18).

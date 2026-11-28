@@ -191,6 +191,8 @@ task without a new commit.</p>
 </table></div></div>
 <p>A successful <code>--max-tasks</code> pause exits <code>0</code>, but the work still needs review. Run the same command
 without the limit to finish that review.</p>
+<p>When a loop stops before its final review, <code>coop tasks</code> says so below the listing, with the command
+that finishes the review. <code>coop tasks watch --json</code> lists the waiting tasks under <code>pending_reviews</code>.</p>
 <p>The resumed review uses the <code>Coop-Task: &lt;id&gt;</code> trailer to find each task&#39;s commit among the
 commits made since the run started. You can sign those commits between runs. If any commit seen
 by a previous review has changed, including a repair commit that was on top of the branch, co:op

@@ -663,8 +663,9 @@ var loopRunWait, windowBusyWait = 10 * time.Second, 2 * time.Second
 // lockLoopRun takes the run lock of the folder dir: a loop takes its checkout's, so every queue in
 // it, the subprojects' and the ones that do not exist yet included, is covered. The key is the
 // folder's device and inode, not its spelling, so two spellings of one folder (a symlink, or letter
-// case on a case-insensitive volume) share one lock.
-func lockLoopRun(dir string, how int) (*os.File, error) {
+// case on a case-insensitive volume) share one lock. Without create, a lock no loop ever took reads
+// as os.ErrNotExist.
+func lockLoopRun(dir string, create bool, how int) (*os.File, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return nil, err
@@ -674,7 +675,7 @@ func lockLoopRun(dir string, how int) (*os.File, error) {
 		return nil, fmt.Errorf("read the identity of %s", dir)
 	}
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s%d:%d", loopRunLockPrefix, stat.Dev, stat.Ino))
-	file, err := openLeaseAuthorityRecord(fmt.Sprintf("%x.lock", sum), true)
+	file, err := openLeaseAuthorityRecord(fmt.Sprintf("%x.lock", sum), create)
 	if err != nil {
 		return nil, err
 	}
@@ -703,7 +704,7 @@ func lockLoopRunsAbove(root string) (release func() error, running bool, err err
 		return release, false, err
 	}
 	for {
-		file, err := lockLoopRun(dir, syscall.LOCK_SH|syscall.LOCK_NB)
+		file, err := lockLoopRun(dir, true, syscall.LOCK_SH|syscall.LOCK_NB)
 		switch {
 		case errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN):
 			return release, true, nil
@@ -727,7 +728,7 @@ func lockLoopRunsAbove(root string) (release func() error, running bool, err err
 func HoldLoopRun(repo string) (release func() error, err error) {
 	deadline := time.Now().Add(loopRunWait)
 	for {
-		file, err := lockLoopRun(repo, syscall.LOCK_EX|syscall.LOCK_NB)
+		file, err := lockLoopRun(repo, true, syscall.LOCK_EX|syscall.LOCK_NB)
 		busy := errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)
 		switch {
 		case err == nil:

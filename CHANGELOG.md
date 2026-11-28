@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop tasks` now says when a stopped loop left its final review unfinished: how many tasks wait,
+  when that loop started and the command that finishes the review. `coop tasks watch --json` lists
+  them under `pending_reviews`.
 - Remote session workers confirm the selected model and effort before starting work, including
   when they resume an existing thread.
 - Reopening an empty Codex or Gemini thread in Zed now starts a fresh session under the same thread ID.
