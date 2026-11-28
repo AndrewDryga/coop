@@ -13,6 +13,7 @@
   Their threads stay open, and their new boxes join the services it starts.
 - An editor session takes a serve port only while a server in its box listens on it, so a server on
   your host can use the same port while the box serves nothing.
+- The network helper image changed, so filtered projects may ask for `coop net setup` once.
 
 ## 15.5.0
 

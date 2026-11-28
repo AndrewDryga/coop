@@ -102,6 +102,63 @@ func nativeTestCertificate(t *testing.T, host string) (certificate, key []byte) 
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: encoded})
 }
 
+// startNativeRunRuntime serves runtime on an ephemeral loopback port until the test ends and
+// returns the address it bound. The fixed NativeProxyAddress is not free inside a brokered box.
+func startNativeRunRuntime(t *testing.T, runtime *nativeRunRuntime) string {
+	t.Helper()
+	var address string
+	runtime.listen = func() (net.Listener, error) {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err == nil {
+			address = listener.Addr().String()
+		}
+		return listener, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ready, done := make(chan struct{}), make(chan struct{})
+	var serveErr error
+	go func() {
+		defer close(done)
+		serveErr = runtime.serve(ctx, func() { close(ready) })
+	}()
+	// done is closed, not sent on, so a start that failed below cannot leave this waiting.
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case <-ready:
+	case <-done:
+		t.Fatalf("native runtime did not start: %v", serveErr)
+	case <-time.After(wait.Deadline):
+		t.Fatal("native runtime did not start")
+	}
+	return address
+}
+
+// nativeDownloadRequest addresses the runtime at address the way a box program does: by the
+// fixed proxy address, which is how the runtime tells a download from ordinary proxying.
+func nativeDownloadRequest(t *testing.T, address, path string) *http.Request {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodGet, "http://"+address+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Host = NativeProxyAddress
+	return request
+}
+
+// With no override the runtime binds the fixed address every box program is pointed at.
+func TestNativeRuntimeBindsTheFixedProxyAddressByDefault(t *testing.T) {
+	// Hold the fixed port for the call, unless a brokered box's own broker already does.
+	if holder, err := net.Listen("tcp4", NativeProxyAddress); err == nil {
+		defer holder.Close()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait.Deadline)
+	defer cancel()
+	runtime := &nativeRunRuntime{fallback: http.NotFoundHandler()}
+	if err := runtime.serve(ctx, nil); err != Failure("native_broker_listener_unavailable") {
+		t.Fatalf("serve with %s held: %v, want the listener refused", NativeProxyAddress, err)
+	}
+}
+
 // The runtime hands the guard's event sink to each broker it builds, so a provider refused there
 // reaches the run's denials. The broker tests set the sink themselves and cannot see that wiring.
 func TestNativeRuntimeRecordsBrokerRefusalsAsRunEvidence(t *testing.T) {
@@ -132,21 +189,11 @@ func TestNativeRuntimeRecordsBrokerRefusalsAsRunEvidence(t *testing.T) {
 			return json.Unmarshal(data, value)
 		},
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	ready, done := make(chan struct{}), make(chan error, 1)
-	go func() { done <- runtime.serve(ctx, func() { close(ready) }) }()
-	defer func() { cancel(); <-done }()
-	select {
-	case <-ready:
-	case err := <-done:
-		t.Fatalf("native runtime did not start: %v", err)
-	case <-time.After(wait.Deadline):
-		t.Fatal("native runtime did not start")
-	}
+	address := startNativeRunRuntime(t, runtime)
 	mu.Lock()
 	readErr = &nativeDocumentFailure{reason: "document_canceled", attempts: 1}
 	mu.Unlock()
-	conn, err := net.DialTimeout("tcp4", NativeProxyAddress, wait.Deadline)
+	conn, err := net.DialTimeout("tcp4", address, wait.Deadline)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,26 +233,13 @@ func TestNativeRuntimeRecordsDownloadRefusalsAsRunEvidence(t *testing.T) {
 		},
 		fallback: http.NotFoundHandler(),
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	ready, done := make(chan struct{}), make(chan error, 1)
-	go func() { done <- runtime.serve(ctx, func() { close(ready) }) }()
-	defer func() { cancel(); <-done }()
-	select {
-	case <-ready:
-	case err := <-done:
-		t.Fatalf("native runtime did not start: %v", err)
-	case <-time.After(wait.Deadline):
-		t.Fatal("native runtime did not start")
-	}
+	address := startNativeRunRuntime(t, runtime)
 	client := &http.Client{Timeout: wait.Deadline}
 	for _, test := range []struct{ path, authorization string }{
 		{"/public", "Bearer smuggled"},
 		{"/private", ""},
 	} {
-		request, err := http.NewRequest(http.MethodGet, "http://"+NativeProxyAddress+test.path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		request := nativeDownloadRequest(t, address, test.path)
 		if test.authorization != "" {
 			request.Header.Set("Authorization", test.authorization)
 		}
@@ -242,23 +276,10 @@ func TestNativeOpenRuntimeRefusesDownloadsWithoutARecord(t *testing.T) {
 		},
 		fallback: http.NotFoundHandler(),
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	ready, done := make(chan struct{}), make(chan error, 1)
-	go func() { done <- runtime.serve(ctx, func() { close(ready) }) }()
-	defer func() { cancel(); <-done }()
-	select {
-	case <-ready:
-	case err := <-done:
-		t.Fatalf("native runtime did not start: %v", err)
-	case <-time.After(wait.Deadline):
-		t.Fatal("native runtime did not start")
-	}
+	address := startNativeRunRuntime(t, runtime)
 	client := &http.Client{Timeout: wait.Deadline}
 	for _, path := range []string{"/private", "/public"} {
-		request, err := http.NewRequest(http.MethodGet, "http://"+NativeProxyAddress+path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		request := nativeDownloadRequest(t, address, path)
 		request.Header.Set("Authorization", "Bearer smuggled")
 		response, err := client.Do(request)
 		if err != nil {

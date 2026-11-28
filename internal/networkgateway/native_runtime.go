@@ -188,6 +188,9 @@ type nativeRunRuntime struct {
 	// read loads one access document; nil is readNativeDocument. Tests point it away from the
 	// fixed private directory.
 	read func(context.Context, string, any) error
+	// listen opens the proxy's listener; nil binds NativeProxyAddress. Tests bind an ephemeral
+	// loopback port, since a brokered box's own broker already holds the fixed one.
+	listen func() (net.Listener, error)
 }
 
 func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
@@ -270,7 +273,11 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 		brokers = append(brokers, broker)
 		handler = broker
 	}
-	listener, err := net.Listen("tcp4", NativeProxyAddress)
+	listen := r.listen
+	if listen == nil {
+		listen = func() (net.Listener, error) { return net.Listen("tcp4", NativeProxyAddress) }
+	}
+	listener, err := listen()
 	if err != nil {
 		return Failure("native_broker_listener_unavailable")
 	}
