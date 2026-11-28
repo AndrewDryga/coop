@@ -1570,11 +1570,11 @@ func FinalReviewMayBePending(repo string, hosts []string) (bool, error) {
 			return false, err
 		}
 		found = true
-		ids, err := pendingReviewSubjectIDs(repo, root)
+		subjects, err := pendingReviewSubjects(repo, root)
 		if err != nil {
 			return false, err
 		}
-		if len(ids) > 0 {
+		if len(subjects) > 0 {
 			return true, nil
 		}
 		index, err := ReadCompletionWindowIndex(root)
