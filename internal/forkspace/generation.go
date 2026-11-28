@@ -506,12 +506,8 @@ func ensureGenerationLocked(repo, name string, isolated bool) (Identity, error) 
 		_ = fsidentity.Retire(forkGenerationBinding(repo, record, state))
 		return Identity{}, err
 	}
-	if published, err := writeGenerationAtomic(repo, name, append(data, '\n')); err != nil {
-		// Retire the anchor only when no record names it. A record linked before the temporary
-		// name's removal failed is already visible, and a retry or rm needs its anchor.
-		if !published {
-			_ = fsidentity.Retire(forkGenerationBinding(repo, record, state))
-		}
+	if err := writeGenerationAtomic(repo, name, append(data, '\n')); err != nil {
+		_ = fsidentity.Retire(forkGenerationBinding(repo, record, state)) // no record names it
 		return Identity{}, err
 	}
 	return Identity{Name: name, Generation: generation}, nil
@@ -550,52 +546,54 @@ func recoverUnrecordedGeneration(repo, name string, state *os.Root) (Identity, b
 	if err != nil {
 		return Identity{}, false, err
 	}
-	if _, err := writeGenerationAtomic(repo, name, append(data, '\n')); err != nil {
+	if err := writeGenerationAtomic(repo, name, append(data, '\n')); err != nil {
 		return Identity{}, false, err
 	}
 	return Identity{Name: name, Generation: generation}, true, nil
 }
 
-// writeGenerationAtomic publishes one fully synced record with a single no-replace link and
-// reports whether it did. An error after publication (the temporary name could not be removed)
-// comes with published true: the caller must not retire authority the visible record names.
-func writeGenerationAtomic(repo, name string, data []byte) (published bool, err error) {
+// beforeGenerationPublished lets a test list the generations while a record is written but not yet
+// published.
+var beforeGenerationPublished = func() {}
+
+// writeGenerationAtomic publishes one fully synced record under its name, which must be free. The
+// record is written under a temporary name and renamed. Not hard-linked: a link gives the record
+// two names until the temporary one is removed, and a listing that meets it then refuses it
+// (coop fork ls lists every fork and holds no fork's lock). What keeps the rename from replacing
+// a record is the fork lock every caller holds; for a caller without it the name check only
+// narrows the gap.
+func writeGenerationAtomic(repo, name string, data []byte) (err error) {
 	state, err := OpenStateRoot(repo, "", true)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer state.Close()
 	f, tmp, err := CreateTempIn(state, "."+name+".generation-")
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer func() {
-		if tmp != "" {
+		if err != nil {
 			_ = state.Remove(tmp)
 		}
 	}()
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		return false, err
+	if err = f.Chmod(0o600); err == nil {
+		_, err = f.Write(data)
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return false, err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return false, err
-	}
-	if err := f.Close(); err != nil {
-		return false, err
-	}
-	// Creation refuses an existing authority path: one fully-synced inode, published with a single
-	// no-replace link.
-	published, err = publishNoReplace(state, tmp, filepath.Base(GenerationPath(repo, name)))
 	if err == nil {
-		tmp = ""
+		err = f.Sync()
 	}
-	return published, err
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	beforeGenerationPublished()
+	record := filepath.Base(GenerationPath(repo, name))
+	if _, err = state.Lstat(record); err == nil {
+		return &os.PathError{Op: "publish", Path: record, Err: os.ErrExist}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return state.Rename(tmp, record)
 }
 
 // RemoveGenerationIfMatchesLocked fences fresh/rm cleanup. A stale command may never erase the

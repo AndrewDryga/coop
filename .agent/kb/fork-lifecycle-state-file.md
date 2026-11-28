@@ -325,11 +325,12 @@ refuses a file with two names, which a hard link gives the record until its firs
 unlinked. Not the kernel's no-replace rename: not every filesystem has it, and every box start
 publishes a record.
 
-A workspace reservation is published the same way since 2026-11-27 (`publishWorkspaceReservation`):
-written whole under a `.reservation-` temporary name and renamed. A session being created lists
-every reservation without the other forks' locks, so the hard link's two names failed it. The
-name is not random here, so what keeps the rename from replacing another owner's reservation is
-the fork lock the caller holds (`ReserveWorkspaceLocked`), plus a last check that the name is free.
+A workspace reservation and a fork's generation record are published the same way since
+2026-11-27 (`publishWorkspaceReservation`, `writeGenerationAtomic`): written whole under a
+temporary name and renamed. `coop fork ls` lists every generation without any fork's lock, as a session being
+created lists every reservation, so the hard link's two names failed both. These names are not
+random, so what keeps the rename from replacing another record is the fork lock the caller holds
+(`ReserveWorkspaceLocked`, `EnsureGenerationLocked`), plus a last check that the name is free.
 
 `ReadRecord` looks a record up again (`recordLookups` lookups in all, no sleep) when its name
 changed under the read. On macOS an `lstat` that races a removal or a rename over the name often
@@ -341,6 +342,9 @@ a record replaced between the lookup and the open. Every attempt runs all the ch
 it reads.
 
 ## Changelog
+- 2026-11-27 — a generation record was published by hard link too, so `coop fork ls` could report
+  a fork being created as a hard link; it is renamed into place, and a failed publication always
+  retires its anchor (task 2026-11-27-a-fork-generation-record-is-reported-as-a-hard-l).
 - 2026-11-27 — a reservation was published by hard link, so a scan between the link and the unlink
   refused it for its second name; it is renamed into place now (task
   2026-11-27-listing-workspace-reservations-while-one-is-publ).

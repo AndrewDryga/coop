@@ -445,8 +445,11 @@ func TestForkGenerationPublicationNeverReplacesExistingAuthority(t *testing.T) {
 	if err := os.WriteFile(path, want, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeGenerationAtomic(repo, "race", []byte("replacement\n")); err == nil {
-		t.Fatal("generation publication replaced an existing authority path")
+	if err := writeGenerationAtomic(repo, "race", []byte("replacement\n")); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("generation publication over an existing authority path = %v, want os.ErrExist", err)
+	}
+	if leftovers, err := filepath.Glob(filepath.Join(StateDir(repo), ".race.generation-*")); err != nil || len(leftovers) != 0 {
+		t.Fatalf("the refused publication left its file behind: %v, %v", leftovers, err)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != string(want) {
@@ -454,45 +457,76 @@ func TestForkGenerationPublicationNeverReplacesExistingAuthority(t *testing.T) {
 	}
 }
 
-// Once the record is linked it is published, even if removing its temporary name then fails. Fork
-// creation must keep the anchor that visible record names, or a retry or rm meets a published
-// generation whose anchor is gone.
-func TestForkGenerationKeepsTheAnchorWhenOnlyTheTemporaryNameRemovalFails(t *testing.T) {
+// coop fork ls lists every fork's generation and holds no fork's lock, so it can run while a fork is
+// created. It finds the new record whole and under one name, or not at all. A hard-link publish gave
+// the record two names for a moment, and the listing refused it as a planted link.
+func TestForkGenerationIsNeverListedHalfPublished(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "project")
 	makeGenerationWorkspace(t, repo, "linked")
-	before := removePublishedTemp
-	removePublishedTemp = func(*os.Root, string) error { return errors.New("unlink failed") }
-	unlock, err := LockState(repo, "linked")
-	if err != nil {
-		removePublishedTemp = before
-		t.Fatal(err)
+	previous, unlink := beforeGenerationPublished, removePublishedTemp
+	t.Cleanup(func() { beforeGenerationPublished, removePublishedTemp = previous, unlink })
+	listed := false
+	beforeGenerationPublished = func() {
+		listed = true
+		if identities, problems := GenerationIdentities(repo); len(identities) != 0 || len(problems) != 0 {
+			t.Errorf("a listing before publication saw %+v and problems %v, want nothing yet", identities, problems)
+		}
 	}
-	_, ensureErr := EnsureGenerationLocked(repo, "linked")
-	removePublishedTemp = before
-	unlock()
-	if ensureErr == nil {
-		t.Fatal("a failed temporary-name removal was not reported")
+	removePublishedTemp = func(root *os.Root, tmp string) error {
+		t.Errorf("the generation record was published by hard link: it has two names until %s is removed", tmp)
+		return unlink(root, tmp)
 	}
-	record, err := readGenerationRecord(repo, "linked")
-	if err != nil {
-		t.Fatalf("the linked record is not visible: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(StateDir(repo), record.WorkspaceAnchor)); err != nil {
-		t.Fatalf("the anchor the published record names was retired: %v", err)
-	}
-	// The kept anchor lets the next call adopt the published generation instead of recovering.
 	identity := ensureTestGeneration(t, repo, "linked")
-	if identity.Generation != record.Generation {
-		t.Fatalf("retry minted %s, want the published %s", identity.Generation, record.Generation)
+	if !listed {
+		t.Fatal("the record was not written before it was published")
 	}
-	if err := ValidateGenerationWorkspace(repo, identity); err != nil {
+	identities, problems := GenerationIdentities(repo)
+	if len(problems) != 0 || len(identities) != 1 || identities[0] != identity {
+		t.Fatalf("after publication: %+v, problems %v; want %+v", identities, problems, identity)
+	}
+	if leftovers, err := filepath.Glob(filepath.Join(StateDir(repo), ".linked.generation-*")); err != nil || len(leftovers) != 0 {
+		t.Fatalf("temporary generation files remain: %v, %v", leftovers, err)
+	}
+}
+
+// A publication that fails retires the anchor it made: no record names it, so nothing would ever
+// remove it.
+func TestForkGenerationRetiresItsAnchorWhenPublicationFails(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "project")
+	makeGenerationWorkspace(t, repo, "taken")
+	previous := beforeGenerationPublished
+	t.Cleanup(func() { beforeGenerationPublished = previous })
+	beforeGenerationPublished = func() {
+		if err := os.WriteFile(GenerationPath(repo, "taken"), []byte("another writer\n"), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	unlock, err := LockState(repo, "taken")
+	if err != nil {
 		t.Fatal(err)
+	}
+	_, ensureErr := EnsureGenerationLocked(repo, "taken")
+	unlock()
+	if !errors.Is(ensureErr, os.ErrExist) {
+		t.Fatalf("publishing over a name taken meanwhile = %v, want os.ErrExist", ensureErr)
+	}
+	if got, err := os.ReadFile(GenerationPath(repo, "taken")); err != nil || string(got) != "another writer\n" {
+		t.Fatalf("the other writer's record = %q, %v", got, err)
+	}
+	entries, err := os.ReadDir(StateDir(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".taken.generation-") || strings.Contains(entry.Name(), "anchor") {
+			t.Errorf("the failed publication left %s behind", entry.Name())
+		}
 	}
 }
 
 func TestForkGenerationPublicationLeavesOneLinkAndNoTemporaryAuthority(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "project")
-	if _, err := writeGenerationAtomic(repo, "clean", []byte("authority\n")); err != nil {
+	if err := writeGenerationAtomic(repo, "clean", []byte("authority\n")); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Lstat(GenerationPath(repo, "clean"))

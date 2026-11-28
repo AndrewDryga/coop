@@ -18,6 +18,8 @@
   need Docker Engine 26 or later.
 - Creating a remote session while another one reserves its workspace no longer fails with that
   reservation reported as a hard link.
+- `coop fork ls` and `coop tasks watch` no longer report a fork that is being created as a
+  problem (`has another name (a hard link)`).
 - A final review resumed after a lot of other work no longer fails to start with `argument list
   too long`. Its prompt lists the tasks under review in full and bounds the rest of the range,
   saying what it left out and the `git` command that shows it.
