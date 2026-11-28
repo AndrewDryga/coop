@@ -600,30 +600,56 @@ func BeginExecution(repo string, spec ExecutionSpec) (ExecutionRecord, error) {
 	if err != nil {
 		return ExecutionRecord{}, err
 	}
-	name := id + ".json"
 	err = createInStateFolder(repo, executionFolder, func(root *os.Root) error {
-		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-		if err != nil {
-			return err
-		}
-		writeErr := error(nil)
-		if _, err := f.Write(append(body, '\n')); err != nil {
-			writeErr = err
-		} else {
-			writeErr = f.Sync()
-		}
-		if err := f.Close(); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
-		if writeErr != nil {
-			_ = root.Remove(name)
-		}
-		return writeErr
+		return publishExecutionRecord(root, id, append(body, '\n'))
 	})
 	if err != nil {
 		return ExecutionRecord{}, err
 	}
 	return record, nil
+}
+
+// executionNewSuffix follows a record's ID in the name of the file the record is written into
+// before it is published.
+const executionNewSuffix = ".new"
+
+// beforeExecutionPublished lets a test read the registry while a new record is written but not yet
+// published.
+var beforeExecutionPublished = func() {}
+
+// publishExecutionRecord writes a new record whole and only then gives it its name. Anyone may
+// list the registry at any moment, and a record that does not decode makes the whole registry
+// unreadable to them, so the name must never hold a partly written file.
+//
+// It never replaces a record. The file is first created under the ID's one unpublished name, which
+// only one writer can hold, and that writer renames it only while the record's name is free. Not a
+// hard link: the reader refuses a record with a second name, which a link would give this one
+// until its first name was removed. Not the kernel's no-replace rename either, which not every
+// filesystem supports, and a box must start on all of them.
+func publishExecutionRecord(root *os.Root, id string, body []byte) (err error) {
+	name, unpublished := id+".json", "."+id+executionNewSuffix
+	f, err := root.OpenFile(unpublished, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = root.Remove(unpublished)
+		}
+	}()
+	if _, err = f.Write(body); err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	beforeExecutionPublished()
+	if _, err = root.Lstat(name); err == nil {
+		return &os.PathError{Op: "publish", Path: name, Err: os.ErrExist}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return root.Rename(unpublished, name)
 }
 
 func readExecutionFile(root *os.Root, name string) (ExecutionRecord, error) {
@@ -706,6 +732,13 @@ func executionRoleTemp(name string) bool {
 	return ok && strings.HasPrefix(name, ".") && validExecutionID(id) && suffix != ""
 }
 
+// executionNewTemp reports whether name is the file publishExecutionRecord writes a new record
+// into before renaming it into place.
+func executionNewTemp(name string) bool {
+	id, ok := strings.CutSuffix(strings.TrimPrefix(name, "."), executionNewSuffix)
+	return ok && strings.HasPrefix(name, ".") && validExecutionID(id)
+}
+
 func executionsInRegistry(registry string) ([]ExecutionObservation, []error) {
 	root, err := os.OpenRoot(registry)
 	if errors.Is(err, os.ErrNotExist) {
@@ -734,9 +767,9 @@ func executionsInRegistry(registry string) ([]ExecutionObservation, []error) {
 	var observations []ExecutionObservation
 	var problems []error
 	for _, entry := range entries {
-		// A role update's replacement has no authority until it is renamed over its record, and one
-		// a killed process left behind never gains any.
-		if executionRoleTemp(entry.Name()) {
+		// A new record's file and a role update's replacement have no authority until they are
+		// renamed into place, and one a killed process left behind never gains any.
+		if executionNewTemp(entry.Name()) || executionRoleTemp(entry.Name()) {
 			continue
 		}
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {

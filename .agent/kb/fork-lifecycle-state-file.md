@@ -3,7 +3,7 @@ name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
 sources: [internal/forkspace/state_root.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go]
-updated: 2026-11-21
+updated: 2026-11-27
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
@@ -316,7 +316,20 @@ path under `StateDir`). `.discarding`, in the forks folder, is opened the same w
 folder's handle (`openStagedDiscardDir`), and `StageWorkspaceDiscardLocked` moves the workspace with a
 no-replace `renameat` between the two folders' descriptors.
 
+An execution record is published another way (`publishExecutionRecord`). Anyone lists that
+registry at any moment (`Executions`), and one record that does not decode makes the whole
+registry unreadable to them, so the record is written and synced under `.<id>.new`, created
+exclusively, and renamed to `<id>.json` only while that name is free. The reader skips exactly
+`.<id>.new` and a role update's `.<id>.role-…`. Not `PublishNoReplace`: the reader (`ReadRecordIn`)
+refuses a file with two names, which a hard link gives the record until its first name is
+unlinked. Not the kernel's no-replace rename: not every filesystem has it, and every box start
+publishes a record.
+
 ## Changelog
+- 2026-11-27 — `BeginExecution` created `<id>.json` and then wrote it, so a reader in between got
+  `<id>.json: EOF` (one failed ACP provider switch in a gate run). It now publishes a whole record
+  by rename from `.<id>.new`; see the paragraph on `publishExecutionRecord` (task
+  2026-11-23-publish-project-execution-records-atomically).
 - 2026-11-21 — a removed fork left its `<name>.lock`, so a folder of lock files alone never looked
   unused to `--gone`. Removal now unlinks the lock it holds; lockers re-check the path after the
   flock; `--gone` counts and removes folders of unheld lock files alone. Candidate history stays (by

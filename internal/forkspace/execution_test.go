@@ -425,6 +425,150 @@ func TestExecutionScanIgnoresARoleUpdateInFlightAndARecordEndedMidScan(t *testin
 	}
 }
 
+// A reader lists the registry at any moment, also while a box starts. It finds a new record whole
+// or not at all: one that had its name before its bytes once failed an editor session's provider
+// switch with "<id>.json: EOF".
+func TestExecutionRecordIsWrittenWholeBeforeItTakesItsName(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var unpublished []string
+	var written []byte
+	previous := beforeExecutionPublished
+	t.Cleanup(func() { beforeExecutionPublished = previous })
+	beforeExecutionPublished = func() {
+		if observations, problems := Executions(repo); len(observations) != 0 || len(problems) != 0 {
+			t.Errorf("a reader before publication saw %+v and problems %v, want nothing yet", observations, problems)
+		}
+		entries, err := os.ReadDir(executionDir(repo))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		for _, entry := range entries {
+			unpublished = append(unpublished, entry.Name())
+			if written, err = os.ReadFile(filepath.Join(executionDir(repo), entry.Name())); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	record, err := BeginExecution(repo, ExecutionSpec{Kind: ExecutionInteractive, Workspace: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = EndExecution(repo, record) })
+	beforeExecutionPublished = previous
+	if len(unpublished) != 1 || unpublished[0] != "."+record.ID+executionNewSuffix {
+		t.Fatalf("registry before publication = %v, want only the record's own unpublished file", unpublished)
+	}
+	if staged, err := decodeExecutionRecord(written); err != nil || staged.ID != record.ID {
+		t.Fatalf("the unpublished file held %q (%v), want the whole record", written, err)
+	}
+
+	entries, err := os.ReadDir(executionDir(repo))
+	if err != nil || len(entries) != 1 || entries[0].Name() != record.ID+".json" {
+		t.Fatalf("registry after publication = %v, %v; want only %s.json", entries, err, record.ID)
+	}
+	path := filepath.Join(executionDir(repo), record.ID+".json")
+	assertForkStatePerm(t, path, 0o600)
+	if published, err := os.ReadFile(path); err != nil || string(published) != string(written) {
+		t.Fatalf("published record = %q (%v), want the bytes written before publication %q", published, err, written)
+	}
+	// The reader refuses a record with a second name, so reading it back also shows it has one.
+	if observations, problems := Executions(repo); len(problems) != 0 || len(observations) != 1 || observations[0].Record.ID != record.ID {
+		t.Fatalf("after publication: %+v, problems %v", observations, problems)
+	}
+}
+
+// Publication never replaces a record, and a refused one leaves nothing of its own behind.
+func TestExecutionPublicationRefusesATakenNameAndRemovesItsFile(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	id := newExecutionID()
+	if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte("existing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishExecutionRecord(root, id, []byte("replacement\n")); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("publishing over a taken name = %v, want os.ErrExist", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != id+".json" {
+		t.Fatalf("folder after the refusal = %v, %v; want only the existing record", entries, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, id+".json")); err != nil || string(got) != "existing\n" {
+		t.Fatalf("existing record = %q, %v", got, err)
+	}
+}
+
+// Two writers of one ID cannot both publish: the second finds the unpublished name held and leaves
+// the first writer's file alone.
+func TestExecutionPublicationLeavesAnotherWritersUnpublishedFile(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	id := newExecutionID()
+	held := filepath.Join(dir, "."+id+executionNewSuffix)
+	if err := os.WriteFile(held, []byte("first writer\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishExecutionRecord(root, id, []byte("second writer\n")); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("publishing beside another writer of the same ID = %v, want os.ErrExist", err)
+	}
+	if got, err := os.ReadFile(held); err != nil || string(got) != "first writer\n" {
+		t.Fatalf("the first writer's unpublished file = %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, id+".json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a record was published anyway: %v", err)
+	}
+}
+
+// A start killed before publication leaves its unpublished file behind. It holds no record and is
+// no problem. Only that exact name is skipped: anything merely like it is still reported.
+func TestExecutionScanSkipsOnlyAnExactUnpublishedRecordName(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := BeginExecution(repo, ExecutionSpec{Kind: ExecutionInteractive, Workspace: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = EndExecution(repo, kept) })
+	id := newExecutionID()
+	if err := os.WriteFile(filepath.Join(executionDir(repo), "."+id+".new"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if observations, problems := Executions(repo); len(problems) != 0 || len(observations) != 1 || observations[0].Record.ID != kept.ID {
+		t.Fatalf("with an unpublished record left behind: %+v, problems %v", observations, problems)
+	}
+	// Each stray uses an ID of its own: a name that differs from the skipped one only by case would
+	// be that same file on a Mac.
+	other := newExecutionID()
+	for _, stray := range []string{".new", other + ".new", "." + other + ".new-0123abcd", "." + other + ".new.json",
+		"." + other + ".newer", "." + strings.ToUpper(other) + ".new", ".not-an-id.new"} {
+		path := filepath.Join(executionDir(repo), stray)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, problems := Executions(repo); len(problems) != 1 || !strings.Contains(problems[0].Error(), stray) {
+			t.Fatalf("problems for the stray entry %s = %v, want one naming it", stray, problems)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A record an older Linux build wrote names its process in a token shape this Coop no longer reads:
 // it is refused by name, never read as malformed.
 func TestExecutionRecordWithAnOldLinuxTokenIsRefusedByName(t *testing.T) {

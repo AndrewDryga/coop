@@ -14,6 +14,8 @@
 - An editor session takes a serve port only while a server in its box listens on it, so a server on
   your host can use the same port while the box serves nothing.
 - The network helper image changed, so filtered projects may ask for `coop net setup` once.
+- A box that starts while another Coop command lists the project's boxes no longer makes that
+  command fail with `sandbox activity registry is unreadable`.
 
 ## 15.5.0
 
