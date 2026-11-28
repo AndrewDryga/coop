@@ -44,11 +44,12 @@ func (v Supervisor) named() bool { return v.PID > 1 && bindingToken(v.Start, 128
 
 // ServedBy names the supervisor this store saves bindings for and who to tell when a thread moves
 // to it. Save stamps self on every binding. When an editor's session/load or session/resume binds
-// a thread here that another supervisor last served, moved gets that supervisor, once: the proxy
-// looks a binding up only for those two requests (acpproxy.BindingStore), so a Lookup followed by a
-// Save is a reopened thread, and a thread session/new just made is saved without one and reports
-// nothing. moved runs on the proxy's path and must not block. Call it before the proxy has the
-// store.
+// a thread here that another supervisor last served, moved gets that supervisor: the proxy looks a
+// binding up only for those two requests (acpproxy.BindingStore), so a Lookup followed by a Save is
+// a reopened thread, and a thread session/new just made is saved without one and reports nothing.
+// moved hears of one supervisor once for each of its threads reopened here, and a second time for
+// a thread the editor loads twice at once, so it must take a repeat. It runs on the proxy's path
+// and must not block. Call ServedBy before the proxy has the store.
 func (s *ThreadBindings) ServedBy(self Supervisor, moved func(from Supervisor)) {
 	s.self, s.moved = self, moved
 }
@@ -71,15 +72,13 @@ func (s *ThreadBindings) noteLast(editorID string, last Supervisor) {
 	s.last[editorID] = last
 }
 
-// reportMoved tells moved, once, about the supervisor the thread's last Lookup found.
-func (s *ThreadBindings) reportMoved(editorID string) {
+// takeLast hands over the supervisor the thread's last Lookup found, so it is reported once.
+func (s *ThreadBindings) takeLast(editorID string) (Supervisor, bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	from, ok := s.last[editorID]
 	delete(s.last, editorID)
-	s.mu.Unlock()
-	if ok {
-		s.moved(from)
-	}
+	return from, ok
 }
 
 // Custody is outside the binding records and never mounted. Its permanent lock serializes
@@ -203,9 +202,14 @@ func (s *ThreadBindings) Save(editorID string, binding acpproxy.SessionBinding) 
 	if s == nil || editorID == "" || !bindingToken(binding.Provider, 64) || !bindingToken(binding.AdapterID, 256) {
 		return
 	}
-	// The thread is bound here whether or not its record reaches the disk. Deferred first, so it
-	// runs after the lock below is released.
-	defer s.reportMoved(editorID)
+	// Taken before the record is rewritten: once it names this supervisor, a second load of the
+	// thread looks it up, finds nobody to report and drops what the first load remembered
+	// (noteLast). The thread is bound here whether or not its record reaches the disk, so the
+	// report does not depend on the write. Deferred first, so it runs after the lock below is
+	// released.
+	if from, ok := s.takeLast(editorID); ok {
+		defer s.moved(from)
+	}
 	lock, err := s.lock(context.Background())
 	if err != nil {
 		acpproxy.Trace("thread binding lock unavailable: %v", err)

@@ -284,7 +284,7 @@ func TestDecisionBrowserParksWithB(t *testing.T) {
 
 // Every note Coop appends to log.md is Coop's, so a log holding only such notes has no entry. Each
 // row is the text a writer produces (wait.go, audit.go, cmd.go, candidate_rework.go,
-// pending_review.go).
+// pending_review.go, session_claim.go).
 func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 	for _, note := range []string{
 		"Unblock lets the next worker close this task without a new commit, since its commit is already in history: abc123",
@@ -303,6 +303,7 @@ func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 		stateNote("log.md has no room for 2 old lines " + stateUnkept + "."),
 		// The opening alone makes a note Coop's: this one is from before the note named the order.
 		stateRewriteNote + ". The old text that the new file does not have:\n  > # Release 1.4",
+		adoptedClaimNote(TaskOwnerRecord{Actor: "codex", ActorPID: 2507}, ClaimActor{PID: 2399}),
 	} {
 		if !coopLogNote(note) || LogHasEntry("# Log\n\n- "+note+"\n") {
 			t.Errorf("Coop's note counts as a worker's entry: %q", note)
@@ -314,6 +315,7 @@ func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 		"the migration is done, so this task no longer waits for it",
 		"blocked the unsafe path and added a test",
 		"Coop rewrote state.md because the parser dropped its Traps line; fixed in cmd.go",
+		"The editor session restarted twice during the gate, so the claim was checked by hand",
 	} {
 		if coopLogNote(entry) || !LogHasEntry("# Log\n\n- "+entry+"\n") {
 			t.Errorf("a worker's entry reads as Coop's note: %q", entry)

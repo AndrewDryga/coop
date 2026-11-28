@@ -82,23 +82,44 @@ task-tools server serves every thread of a box, and nothing in a tool call says 
 it. The thread's binding carries the link instead. Every binding a supervisor saves names that
 supervisor (`supervisor_pid` and `supervisor_start`, set by `ThreadBindings.ServedBy` in
 `internal/acpctl/bindings.go`). When an editor's `session/load` or `session/resume` binds a thread
-whose binding names another supervisor, the new one waits in the background, up to two minutes,
-until the old one is provably gone, then moves the old one's in-progress claims to itself
-(`threadClaims`; `AdoptSessionClaims` in `internal/tasks/session_claim.go`). Only the process on the
-record changes, under the owner lock, where the record and its process are read again. The agent
-comes back to tasks that are still its own: `tasks_complete`, `tasks_block` and `tasks_release` need
-no new claim, the queue shows a live claim, another agent's plain claim is refused and pre-flight
-keeps it.
+whose binding names another supervisor, the new one waits in the background until the old one is
+provably gone, then moves the old one's in-progress claims to itself (`threadClaims`;
+`AdoptSessionClaims` in `internal/tasks/session_claim.go`). Only the process on the record changes,
+under the task's lease lock and owner lock, taken in that order, where the record and its process
+are read again. Each adopted task's `log.md` gets one note naming the claimant and both PIDs, as
+pre-flight notes a claim it releases; a note that cannot be written does not undo the adoption. The
+agent comes back to tasks that are still its own: `tasks_complete`, `tasks_block` and
+`tasks_release` need no new claim, the queue shows a live claim, another agent's plain claim is
+refused and pre-flight keeps it.
 
-It never adopts from a supervisor that still runs or that this kernel cannot check, so a second
-editor window keeps its claims and a live claim still moves only by a person's `--force`. It adopts
-nothing for a thread `session/new` just made, and leaves a fork assignment, a person's claim, a
-claim that changed hands, a claim left on a todo task, and a task a forced claim took from the
-adopting supervisor. Two limits follow from the claim not naming its thread. The adoption takes
-every claim of the old supervisor, whichever of its threads made it: if two of its threads reopen
-under two new supervisors, the first load takes them all, and the other thread's agent finds its
-tasks held by a live process. And while no supervisor serves the thread, its claim is a stopped
-claim like any other, open to a plain claim and to pre-flight.
+**The scope is the supervisor, not the thread.** The new supervisor takes every in-progress claim
+the old one held, including the claims of threads the person did not reopen. They stay claimed
+while the new editor session lives, exactly as they did before the restart, and read as stopped
+again when it ends. This is deliberate: a tool call cannot name its thread, so a claim cannot be
+tied to one. It also means that if two threads of one old supervisor reopen under two new
+supervisors, the first load takes all the claims and the other thread's agent finds its tasks held
+by a live process.
+
+The wait has no end of its own. One waiter per old supervisor, however many of its threads reopen,
+checks each second for the first minute and each half minute after that, until the old supervisor
+is gone or the new one stops. So a second editor window keeps its claims for as long as it runs,
+and they follow whenever it exits. A load never waits on any of this or fails by it.
+
+What it leaves alone: a supervisor that still runs or that this kernel cannot check (a live claim
+still moves only by a person's `--force`), a thread `session/new` just made, a fork assignment, a
+person's claim, a claim that changed hands, a claim under the old PID with another start token, a
+claim left on a todo task, a task a forced claim took from the adopting supervisor, and a task
+somebody holds a lease on, which `tasks_claim` would refuse too. It reads the queues as the box's
+task tools do (`ReadTaskTreeBelow`), so a queue reached through a link is refused, not followed.
+
+Known gaps. A leased task is skipped once and not tried again: its claim stays a stopped claim, and
+the agent has to claim the task again. A `coop tasks lease` holder bound to the old supervisor's
+claim ends up to two seconds after that supervisor does (`leaseHoldPoll`), so it is usually still
+held when the adoption runs. A `SIGHUP` reload of the new supervisor during the wait
+loses the adoption: the re-exec ends the waiter, and the thread's binding already names that
+process, so the old supervisor is reported again only if another of its threads is reopened. And
+while no supervisor serves the thread, its claim is a stopped claim like any other, open to a plain
+claim and to pre-flight.
 
 ## Why checkout and ref are separate short-lived locks, not one big one
 
@@ -140,6 +161,7 @@ but never replace — the folder is still the only source of a task's lifecycle 
 decide who may act on it.
 
 ## Changelog
+- 2026-11-28 — follow-up to the adoption after two reviews: it notes each adopted task's `log.md`, leaves a leased task, reads queues through real folders only, and waits with one waiter per old supervisor for as long as the new one lives (the two-minute end is gone). The card now says the scope is the supervisor, not the thread, and that a `SIGHUP` reload during the wait loses the adoption.
 - 2026-11-28 — a supervisor that reloads an editor thread adopts the claims of the gone supervisor that last served it (`AdoptSessionClaims`); the thread binding names its supervisor. Three tasks of a Codex thread had read as stopped for hours after an editor restart, and a sweep took one (task 2026-11-28-a-restarted-editor-session-takes-its-tasks-claim).
 - 2026-11-17 — an agent's plain host claim over a person's claim is refused and names the person; `--force` takes it over (task 2026-11-17-decide-whether-an-agent-s-claim-may-replace-a-pe).
 - 2026-11-17 — named tasksFolderMoveWith, listed every owner-record clearer (ReleaseGoneOwners, removeTaskFolderAndRecords) instead of "nothing else", and added the files the card names to sources (audit K6-4, K6-5, K6-9; checked internal/tasks/cmd.go, audit.go, internal/loop/loop.go).

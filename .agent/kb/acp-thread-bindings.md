@@ -48,9 +48,14 @@ A binding also names the supervisor that last saved it, in two optional fields (
 `supervisor_start`). The store reads a Lookup followed by a Save of the same thread as that thread
 reopened in this process, since the proxy looks a binding up only for an editor's
 `session/load|resume` (`TestProxyLooksABindingUpOnlyToReopenAThread` pins that). If the binding named
-another supervisor, the store reports it once, and the session moves that supervisor's task claims
-to itself when it is gone ([[task-authority-model]]). A new Lookup caller in the proxy would widen
-that trigger. A binding without the fields loads as before and reports nothing.
+another supervisor, the store reports it, and the session moves that supervisor's task claims to
+itself when it is gone ([[task-authority-model]]). Save takes the remembered supervisor before it
+rewrites the record: a second load of the same thread that looks the record up after the rewrite
+finds this supervisor's name and drops what the first load remembered, which used to lose the
+report. The same supervisor is reported once for each of its threads reopened here, so the receiver
+keeps one waiter per supervisor. A new Lookup caller in the proxy would widen the trigger. A binding
+without the fields loads as before and reports nothing. A `SIGHUP` reload keeps the PID and starts
+a new store, so a thread saved before it names the reloaded process and reports nobody afterwards.
 
 The load answer can name the native id (real Claude does), so nothing keyed by editor id may read a session id
 from it: a reopened thread's start message once came twice this way ([[acp-carry-echo]]).
@@ -59,6 +64,7 @@ Not covered: stitching the earlier transcripts into the reopened thread. Coop on
 NEWEST native session comes back; the older fragments stay on disk under their own ids.
 
 ## Changelog
+- 2026-11-28 — Save takes the remembered supervisor before it rewrites the record, so a thread loaded twice at once cannot lose its report; the receiver keeps one waiter per supervisor.
 - 2026-11-28 — a binding names the supervisor that saved it, and a reopened thread reports the one it moved from, so the session's task claims follow it.
 - 2026-11-26 — traced an unprompted Claude-to-Codex switch across two Zed connections and verified cold and same-process reopen paths.
 - 2026-11-04 — removed the pre-v11 binding import (`Migrate`, `LegacyThreadBindings`,

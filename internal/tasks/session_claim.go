@@ -47,12 +47,18 @@ func (a ClaimActor) Gone() bool {
 // work now: an editor restarted, and its new `coop acp` supervisor reloaded a thread the old one
 // served. A claim cannot name its editor thread, so without this the thread's tasks read as stopped
 // until its agent claims each again, and meanwhile another agent's plain claim or the loop's
-// pre-flight takes them. Only the process changes on a record: who claimed, when, and the mark a
-// forced claim left stay. It moves the in-progress claims that name from, the ones pre-flight
-// would release (ReleaseGoneOwners), and only once from is provably gone, so a live claim still
-// changes hands only by a person's --force. Returns the adopted ids in ReadTaskTree order; a queue
-// or task that fails is reported and the rest are still adopted.
-func AdoptSessionClaims(roots []string, from, to ClaimActor) ([]string, error) {
+// pre-flight takes them. For the same reason it moves every in-progress claim that names from,
+// whichever of from's threads made it: the ones pre-flight would release (ReleaseGoneOwners). Only
+// the process changes on a record: who claimed, when, and the mark a forced claim left stay. It
+// moves them only once from is provably gone, so a live claim still changes hands only by a
+// person's --force, and it leaves a task somebody holds a lease on, as ClaimSessionTask refuses
+// one. Each adopted task's log.md gets a note of the move (adoptedClaimNote). The queues sit in
+// top, the workspace a box mounts, and are read as the box's own task tools read them
+// (ReadTaskTreeBelow): the box writes the project's queue list and can swap a folder for a link,
+// and a queue reached through one is refused, never followed into another project. Returns the
+// adopted ids in ReadTaskTree order; a queue or task that fails is reported and the rest are still
+// adopted.
+func AdoptSessionClaims(top string, roots []string, from, to ClaimActor) ([]string, error) {
 	if !from.Bound() || !to.Bound() {
 		return nil, errors.New("adopting a session's claims needs the identity of both processes")
 	}
@@ -62,7 +68,7 @@ func AdoptSessionClaims(roots []string, from, to ClaimActor) ([]string, error) {
 	var ids []string
 	var failed error
 	for _, root := range roots {
-		items, err := ReadTaskTree(root)
+		items, err := ReadTaskTreeBelow(top, root)
 		if err != nil {
 			failed = errors.Join(failed, err)
 			continue
@@ -71,42 +77,80 @@ func AdoptSessionClaims(roots []string, from, to ClaimActor) ([]string, error) {
 			if t.State != StateInProgress {
 				continue
 			}
-			// A cheap filter: adoptSessionClaim decides again under the owner lock. A record that
-			// cannot be read is not provably from's, so it stays.
+			// A cheap filter: adoptSessionClaim decides again under the locks. A record that cannot
+			// be read is not provably from's, so it stays.
 			record, owned, err := readTaskOwnerRecordOf(root, t)
 			if err != nil || !owned || !sameClaimant(record, from) {
 				continue
 			}
-			adopted, err := adoptSessionClaim(root, t.ID, from, to)
+			previous, adopted, err := adoptSessionClaim(root, t.ID, from, to)
 			if err != nil {
 				failed = errors.Join(failed, fmt.Errorf("adopt the claim on %s: %w", t.ID, err))
-			} else if adopted {
-				ids = append(ids, t.ID)
 			}
+			if !adopted {
+				continue
+			}
+			// Best effort, as pre-flight's note on a claim it released: the claim has moved, and a
+			// log line that cannot be written is no reason to report that it did not.
+			appendTaskLog(t.Dir, adoptedClaimNote(previous, to))
+			ids = append(ids, t.ID)
 		}
 	}
 	return ids, failed
 }
 
-// adoptSessionClaim rewrites one claim's process under the owner lock, re-reading the record and
-// re-inspecting its process there, so a claim released, taken over or revived in between stays as
-// it is. A fork assignment and a person's claim name no process, so neither matches from. A task a
-// forced claim took from to stays where that claim put it: to gets it back only by claiming it.
-func adoptSessionClaim(root, id string, from, to ClaimActor) (bool, error) {
-	lock, err := lockTaskOwner(root, id)
+// claimFollowedRestart opens the log.md note an adopted claim leaves (coopLogNotes).
+const claimFollowedRestart = "The editor session restarted, so the claim by "
+
+// adoptedClaimNote says in a task's log.md that its claim changed process and why: the board shows
+// only the new PID, and nothing else records that the old one ever held the task.
+func adoptedClaimNote(previous TaskOwnerRecord, to ClaimActor) string {
+	return fmt.Sprintf("%s%s moved from its old process (PID %d) to its new one (PID %d)",
+		claimFollowedRestart, claimHolder(previous, false), previous.ActorPID, to.PID)
+}
+
+// adoptSessionClaim rewrites one claim's process under the locks a session's own claim takes
+// (lockLeaseThenOwner), re-reading the record and re-inspecting its process there, so a claim
+// released, taken over or revived in between stays as it is. A leased task is refused: its holder
+// works it, and tasks_claim would not get it either. A fork assignment and a person's claim name no
+// process, so neither matches from. A task a forced claim took from to stays where that claim put
+// it: to gets it back only by claiming it. previous is the claim as it was before it moved.
+func adoptSessionClaim(root, id string, from, to ClaimActor) (previous TaskOwnerRecord, adopted bool, err error) {
+	lock, unlock, err := lockLeaseThenOwner(root, id)
 	if err != nil {
-		return false, err
+		return TaskOwnerRecord{}, false, err
 	}
-	defer lock.Close()
 	record, ok, err := lock.Read()
 	if err != nil || !ok {
-		return false, err
+		return TaskOwnerRecord{}, false, unlock(err)
 	}
 	if record.Kind != TaskOwnerHuman || !sameClaimant(record, from) || ownerProcessLive(record) || takenFrom(record, to) {
-		return false, nil
+		return TaskOwnerRecord{}, false, unlock(nil)
 	}
+	previous = record
 	record.ActorPID, record.ActorStart = to.PID, to.StartToken
-	return true, lock.Write(record)
+	if err := lock.Write(record); err != nil {
+		return TaskOwnerRecord{}, false, unlock(err)
+	}
+	return previous, true, unlock(nil)
+}
+
+// lockLeaseThenOwner takes task id's lease authority lock and then its owner lock, the order every
+// path that holds both takes them in. A task somebody leases is refused with ErrTaskLeased, never
+// waited for. unlock releases both and joins what that reports onto the error it is given.
+func lockLeaseThenOwner(root, id string) (owner *taskOwnerLock, unlock func(error) error, err error) {
+	authority, err := lockLeaseAuthorityExclusive(root, id, true)
+	if err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return nil, nil, fmt.Errorf("task %s is %w", id, ErrTaskLeased)
+		}
+		return nil, nil, err
+	}
+	owner, err = lockTaskOwner(root, id)
+	if err != nil {
+		return nil, nil, errors.Join(err, unlockLeaseFile(authority))
+	}
+	return owner, func(err error) error { return errors.Join(err, owner.Close(), unlockLeaseFile(authority)) }, nil
 }
 
 // ClaimSessionTask claims a task for a box session: the in-box half of `coop tasks claim`. Like
@@ -133,18 +177,10 @@ func ClaimSessionTask(root string, t Item, actor ClaimActor) (replaced string, e
 	if !actor.Bound() {
 		return "", errors.New("a session claim needs the identity of the process serving the session")
 	}
-	authority, err := lockLeaseAuthorityExclusive(root, t.ID, true)
+	ownerLock, unlock, err := lockLeaseThenOwner(root, t.ID)
 	if err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return "", fmt.Errorf("task %s is %w", t.ID, ErrTaskLeased)
-		}
 		return "", err
 	}
-	ownerLock, err := lockTaskOwner(root, t.ID)
-	if err != nil {
-		return "", errors.Join(err, unlockLeaseFile(authority))
-	}
-	unlock := func(err error) error { return errors.Join(err, ownerLock.Close(), unlockLeaseFile(authority)) }
 	current, ok, err := CurrentTask(root, t.ID)
 	if err != nil {
 		return "", unlock(err)
@@ -312,18 +348,10 @@ func unblockOrdinaryTask(root string, t Item, actor ClaimActor, answer string) e
 }
 
 func withReturnToTodoLocks(root string, t Item, apply func(Item, TaskOwnerRecord, bool) error) error {
-	authority, err := lockLeaseAuthorityExclusive(root, t.ID, true)
+	ownerLock, unlock, err := lockLeaseThenOwner(root, t.ID)
 	if err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return fmt.Errorf("task %s is %w", t.ID, ErrTaskLeased)
-		}
 		return err
 	}
-	ownerLock, err := lockTaskOwner(root, t.ID)
-	if err != nil {
-		return errors.Join(err, unlockLeaseFile(authority))
-	}
-	unlock := func(err error) error { return errors.Join(err, ownerLock.Close(), unlockLeaseFile(authority)) }
 	current, ok, err := CurrentTask(root, t.ID)
 	if err != nil {
 		return unlock(err)

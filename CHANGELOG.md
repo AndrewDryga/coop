@@ -45,7 +45,9 @@
   saying what it left out and the `git` command that shows it.
 - When your editor restarts and reopens a thread, the tasks its agent claimed are its own again
   with no new claim. They used to read `Owner process has stopped` until the agent claimed each one
-  again. While the editor is closed, another agent's `coop tasks claim` or `coop loop --preflight`
+  again. The new editor session takes every in-progress claim of the old one, including those of
+  threads you did not reopen, and holds them for as long as it runs. Each task's `log.md` notes the
+  move. While the editor is closed, another agent's `coop tasks claim` or `coop loop --preflight`
   can still take them.
 - `coop tasks`, `coop tasks watch`, `coop fork ls` and a running loop no longer fail on a task file
   or a fork's record that another Coop command rewrites or removes at the same moment. They used to

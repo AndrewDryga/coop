@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -88,13 +89,15 @@ func newSessionTaskTools(cfg *config.Config, repo, provider string, claimant int
 	return server, nil
 }
 
-// How long a reopened thread's claims wait for the supervisor that last served the thread to finish
-// exiting, and how often that is checked. A restarting editor starts its new session while the old
-// one is still stopping its boxes. One that outlives the wait is another live session, a second
-// window on the project, and its claims are its own.
+// How often a waiter checks that the supervisor a reopened thread was last served by has exited:
+// each second for the first minute, while a restarting editor's old session is still stopping its
+// boxes, then each half minute for as long as this supervisor lives. One that keeps running is
+// another live session, a second window on the project, and its claims are its own until it exits,
+// whenever that is.
 const (
-	threadClaimsPoll = time.Second
-	threadClaimsWait = 2 * time.Minute
+	threadClaimsPoll     = time.Second
+	threadClaimsSlowPoll = 30 * time.Second
+	threadClaimsFastFor  = time.Minute
 )
 
 // threadClaims moves a stopped editor session's task claims to the session that reopens one of its
@@ -104,45 +107,76 @@ const (
 // it, once that one is provably gone: the agent comes back to tasks that are still its own, where
 // they used to read as stopped, open to another agent's plain claim and the loop's pre-flight.
 type threadClaims struct {
-	cfg        *config.Config
-	repo       string
-	self       tasks.ClaimActor
-	poll, wait time.Duration
-	running    sync.WaitGroup // a test waits on it; the session never does
+	ctx  context.Context // ends when this supervisor stops, and every waiter with it
+	cfg  *config.Config
+	repo string
+	self tasks.ClaimActor
+	// A waiter checks every poll for fastFor, then every slowPoll.
+	poll, slowPoll, fastFor time.Duration
+
+	mu      sync.Mutex
+	waited  map[acpctl.Supervisor]bool // every supervisor a waiter was started for
+	running sync.WaitGroup             // a test waits on it; the session never does
 }
 
 // followThreadClaims has bindings record this supervisor on every thread it saves and adopt the
-// claims of the supervisor a reopened thread was last served by. A supervisor whose own identity
-// cannot be read changes nothing: its boxes can make no claims either (SessionClaimActor).
-func followThreadClaims(cfg *config.Config, repo string, bindings *acpctl.ThreadBindings) *threadClaims {
+// claims of the supervisor a reopened thread was last served by. Its waiters end with ctx, the
+// supervisor's own. A supervisor whose own identity cannot be read changes nothing: its boxes can
+// make no claims either (SessionClaimActor).
+func followThreadClaims(ctx context.Context, cfg *config.Config, repo string, bindings *acpctl.ThreadBindings) *threadClaims {
 	self, err := tasks.SessionClaimActor("", os.Getpid())
 	if err != nil {
 		acpproxy.Trace("task claims will not follow reopened threads: %v", err)
 		return nil
 	}
-	c := &threadClaims{cfg: cfg, repo: repo, self: self, poll: threadClaimsPoll, wait: threadClaimsWait}
+	c := &threadClaims{ctx: ctx, cfg: cfg, repo: repo, self: self, poll: threadClaimsPoll, slowPoll: threadClaimsSlowPoll, fastFor: threadClaimsFastFor}
 	c.follow(bindings)
 	return c
 }
 
 func (c *threadClaims) follow(bindings *acpctl.ThreadBindings) {
-	bindings.ServedBy(acpctl.Supervisor{PID: c.self.PID, Start: c.self.StartToken}, func(from acpctl.Supervisor) {
-		// In the background: the thread's load is answered whatever happens to its claims.
-		c.running.Go(func() { c.adopt(tasks.ClaimActor{PID: from.PID, StartToken: from.Start}) })
-	})
+	bindings.ServedBy(acpctl.Supervisor{PID: c.self.PID, Start: c.self.StartToken}, c.moved)
 }
 
-// adopt waits for from to be gone, then takes over its claims. A supervisor that is still running
-// when the wait ends, or that this kernel cannot check, keeps its claims.
-func (c *threadClaims) adopt(from tasks.ClaimActor) {
-	if !from.Bound() {
-		return
+// moved starts the one waiter a supervisor gets, however many of its threads reopen here and
+// whenever: every one of them would wait for the same process and then read every queue for the
+// same claims. The waiter runs in the background, so a thread's load is answered at once whatever
+// happens to its claims.
+func (c *threadClaims) moved(from acpctl.Supervisor) {
+	c.mu.Lock()
+	known := c.waited[from]
+	if c.waited == nil {
+		c.waited = map[acpctl.Supervisor]bool{}
 	}
-	for deadline := time.Now().Add(c.wait); !from.Gone(); time.Sleep(c.poll) {
-		if time.Now().After(deadline) {
-			acpproxy.Trace("task claims of PID %d stay with it: it still runs, or cannot be checked from here", from.PID)
-			return
+	c.waited[from] = true
+	c.mu.Unlock()
+	if !known {
+		c.running.Go(func() { c.adopt(tasks.ClaimActor{PID: from.PID, StartToken: from.Start}) })
+	}
+}
+
+// gone waits until from provably no longer runs, however long that takes, and reports false when
+// this supervisor stops first. A process this kernel cannot check is asked until then too.
+func (c *threadClaims) gone(from tasks.ClaimActor) bool {
+	for start := time.Now(); !from.Gone(); {
+		wait := c.poll
+		if time.Since(start) >= c.fastFor {
+			wait = c.slowPoll
 		}
+		select {
+		case <-c.ctx.Done():
+			return false
+		case <-time.After(wait):
+		}
+	}
+	return true
+}
+
+// adopt waits for from to be gone, then takes over its claims. A supervisor that still runs when
+// this one stops, or that this kernel cannot check, keeps its claims.
+func (c *threadClaims) adopt(from tasks.ClaimActor) {
+	if !from.Bound() || !c.gone(from) {
+		return
 	}
 	roots, found, err := sessionQueueRoots(c.cfg, c.repo)
 	if err != nil || !found {
@@ -151,7 +185,7 @@ func (c *threadClaims) adopt(from tasks.ClaimActor) {
 		}
 		return
 	}
-	adopted, err := tasks.AdoptSessionClaims(roots, from, c.self)
+	adopted, err := tasks.AdoptSessionClaims(c.repo, roots, from, c.self)
 	if err != nil {
 		acpproxy.Trace("some task claims of PID %d were not taken over: %v", from.PID, err)
 	}

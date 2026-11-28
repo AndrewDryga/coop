@@ -116,6 +116,56 @@ func TestThreadBindingsReportTheSupervisorAThreadMovedFrom(t *testing.T) {
 	}
 }
 
+// The editor loads one thread twice at once. The first load's save has rewritten the binding, which
+// now names this supervisor, when the second load looks it up: that lookup finds nobody to report
+// and drops what the first one remembered. The save took its supervisor before it wrote, so the
+// move is still reported, once.
+func TestThreadBindingsReportAMoveASecondLoadLooksUpDuringTheSave(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "acp-threads")
+	binding := acpproxy.SessionBinding{Provider: "claude", AdapterID: "N1"}
+	first := Supervisor{PID: 4242, Start: "darwin-kinfo-v1:1:1"}
+	second := Supervisor{PID: 4343, Start: "darwin-kinfo-v1:2:2"}
+	old, _ := servedStore(dir, first)
+	old.Save("S1", binding)
+
+	next, moved := servedStore(dir, second)
+	next.Lookup("S1") // the first load
+	// Hold the first load's save at its lock: it has started, and has reported nothing yet.
+	held, err := next.lock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := make(chan struct{})
+	go func() {
+		defer close(saved)
+		next.Save("S1", binding)
+	}()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		next.mu.Lock()
+		_, remembered := next.last["S1"]
+		next.mu.Unlock()
+		if !remembered {
+			break // the save has taken it
+		}
+	}
+	// The record as that save's rename leaves it, written here because the save is held.
+	renamed := `{"editor_id":"S1","provider":"claude","adapter_id":"N1","updated":"2026-11-28T00:00:00Z","supervisor_pid":4343,"supervisor_start":"darwin-kinfo-v1:2:2"}`
+	if err := os.WriteFile(next.path("S1"), []byte(renamed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := next.Lookup("S1"); !ok || got != binding { // the second load
+		t.Fatalf("the second load's Lookup = %+v, %v", got, ok)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	<-saved
+	next.Save("S1", binding) // the second load's save
+	if len(*moved) != 1 || (*moved)[0] != first {
+		t.Fatalf("a thread loaded twice at once reported %v, want %v once", *moved, first)
+	}
+}
+
 // A binding written before bindings named a supervisor, or by a Coop that does not know the
 // fields, loads as it always did and reports no move; so does one whose fields name no process.
 // The next save names the supervisor, and a store that serves as none writes the old shape.

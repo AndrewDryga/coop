@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,17 +117,18 @@ func TestRemoveACPTaskChannelWaitsForTheHelperToLetGo(t *testing.T) {
 }
 
 // An editor restarted: its new supervisor reloads a thread, and the task claims the old supervisor
-// held come along, through the real binding store and the real claim records. A thread made by
-// session/new adopts nothing. A supervisor that still runs keeps its claims however long the new
-// one waits, one that is still exiting gives them up once it is gone, and a queue that cannot be
-// read leaves the load, and the claims, as they were.
+// held come along, through the real binding store and the real claim records, with a note in each
+// task's log.md. A thread made by session/new adopts nothing. A supervisor that still runs keeps
+// its claims for as long as it runs and gives them up once it is gone, however late. One waiter
+// and one read of the queues serve every thread of a supervisor. A supervisor that stops ends its
+// waiters, and a queue that cannot be read leaves the load, and the claims, as they were.
 func TestAReopenedThreadBringsItsTaskClaimsToTheNewSupervisor(t *testing.T) {
 	repo, bindingsDir := t.TempDir(), filepath.Join(t.TempDir(), "bindings")
 	root := filepath.Join(repo, ".agent", "tasks")
 	cfg := &config.Config{}
 	binding := acpproxy.SessionBinding{Provider: "codex", AdapterID: "11111111-1111-4111-8111-111111111111"}
-	// oldSupervisor is a process that served thread, as its only session, and claimed task there.
-	oldSupervisor := func(thread, task string) (tasks.ClaimActor, func()) {
+	// oldSupervisor is a process that served threads and claimed task in one of them.
+	oldSupervisor := func(task string, threads ...string) (tasks.ClaimActor, func()) {
 		t.Helper()
 		process := exec.Command("sleep", "60")
 		if err := process.Start(); err != nil {
@@ -144,8 +148,10 @@ func TestAReopenedThreadBringsItsTaskClaimsToTheNewSupervisor(t *testing.T) {
 			t.Skipf("no stable process identity on this platform: %v", err)
 		}
 		store := acpctl.OpenThreadBindings(bindingsDir)
-		(&threadClaims{cfg: cfg, repo: repo, self: actor}).follow(store)
-		store.Save(thread, binding) // session/new
+		(&threadClaims{ctx: t.Context(), cfg: cfg, repo: repo, self: actor}).follow(store)
+		for _, thread := range threads {
+			store.Save(thread, binding) // session/new
+		}
 		if err := os.MkdirAll(filepath.Join(root, tasks.StateTodo, task), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -161,15 +167,16 @@ func TestAReopenedThreadBringsItsTaskClaimsToTheNewSupervisor(t *testing.T) {
 		}
 		return actor, stop
 	}
-	// newSupervisor is this process, serving the same project after the editor restarted.
-	newSupervisor := func(settings *config.Config, wait time.Duration) (*acpctl.ThreadBindings, *threadClaims) {
+	// newSupervisor is this process, serving the same project after the editor restarted, until
+	// ctx ends. It checks an old supervisor every 5 ms, and every 20 ms once 60 ms have passed.
+	newSupervisor := func(ctx context.Context, settings *config.Config) (*acpctl.ThreadBindings, *threadClaims) {
 		t.Helper()
 		store := acpctl.OpenThreadBindings(bindingsDir)
-		claims := followThreadClaims(settings, repo, store)
+		claims := followThreadClaims(ctx, settings, repo, store)
 		if claims == nil {
 			t.Skip("no stable process identity on this platform")
 		}
-		claims.poll, claims.wait = 5*time.Millisecond, wait
+		claims.poll, claims.slowPoll, claims.fastFor = 5*time.Millisecond, 20*time.Millisecond, 60*time.Millisecond
 		return store, claims
 	}
 	reload := func(store *acpctl.ThreadBindings, thread string) {
@@ -187,58 +194,107 @@ func TestAReopenedThreadBringsItsTaskClaimsToTheNewSupervisor(t *testing.T) {
 		}
 		return record.ActorPID
 	}
+	// settled waits for every waiter of claims to end, and fails the test if one does not.
+	settled := func(claims *threadClaims) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { claims.running.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Fatal("a waiter for an old supervisor never ended")
+		}
+	}
 
-	gone, stopGone := oldSupervisor("restarted", "moved")
+	gone, stopGone := oldSupervisor("moved", "restarted")
 	stopGone()
-	store, claims := newSupervisor(cfg, 30*time.Second)
+	store, claims := newSupervisor(t.Context(), cfg)
 	store.Save("fresh", binding) // session/new in the new supervisor
-	claims.running.Wait()
+	settled(claims)
 	if got := holder("moved"); got != gone.PID {
 		t.Fatalf("a new thread moved the old supervisor's claim to PID %d", got)
 	}
 	reload(store, "restarted")
-	claims.running.Wait()
+	settled(claims)
 	if got := holder("moved"); got != os.Getpid() {
 		t.Fatalf("claim after the thread was reloaded names PID %d, want this supervisor, %d", got, os.Getpid())
 	}
 	if label, err := tasks.SessionClaimLabel(root, "moved", claims.self); err != nil || label != "yours" {
 		t.Fatalf("the reloaded session's task reads %q, %v; want yours", label, err)
 	}
-
-	// Another window's supervisor still runs: its claims are its own when the wait ends.
-	running, _ := oldSupervisor("open-elsewhere", "held")
-	store, claims = newSupervisor(cfg, 100*time.Millisecond)
-	start := time.Now()
-	reload(store, "open-elsewhere")
-	claims.running.Wait()
-	if waited := time.Since(start); waited < 100*time.Millisecond {
-		t.Fatalf("gave up on a running supervisor after %s, before the wait ended", waited)
-	}
-	if got := holder("held"); got != running.PID {
-		t.Fatalf("a running supervisor's claim moved to PID %d", got)
+	note := fmt.Sprintf("- The editor session restarted, so the claim by codex moved from its old process (PID %d) to its new one (PID %d)\n", gone.PID, os.Getpid())
+	if log, err := os.ReadFile(filepath.Join(root, tasks.StateInProgress, "moved", "log.md")); err != nil || !strings.Contains(string(log), note) {
+		t.Fatalf("log.md of the adopted task = %q, %v; want the note %q", log, err, note)
 	}
 
 	// The old supervisor is still stopping its boxes when the new one loads the thread. The load
 	// returns at once, and the claims follow when that supervisor is gone.
-	exiting, stopExiting := oldSupervisor("restarting", "late")
-	store, claims = newSupervisor(cfg, 30*time.Second)
+	exiting, stopExiting := oldSupervisor("late", "restarting")
+	store, claims = newSupervisor(t.Context(), cfg)
 	reload(store, "restarting")
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(30 * time.Millisecond)
 	if got := holder("late"); got != exiting.PID {
 		t.Fatalf("claim moved to PID %d while its supervisor still ran", got)
 	}
 	stopExiting()
-	claims.running.Wait()
+	settled(claims)
 	if got := holder("late"); got != os.Getpid() {
 		t.Fatalf("claim after the old supervisor exited names PID %d, want this supervisor, %d", got, os.Getpid())
 	}
 
+	// Another window's supervisor runs on, past the first, quick checks. Its claims are its own
+	// for as long as it runs, and no wait ends before it does: they follow whenever it exits.
+	slow, stopSlow := oldSupervisor("held", "open-elsewhere")
+	store, claims = newSupervisor(t.Context(), cfg)
+	reload(store, "open-elsewhere")
+	time.Sleep(claims.fastFor + 5*claims.slowPoll)
+	if got := holder("held"); got != slow.PID {
+		t.Fatalf("a running supervisor's claim moved to PID %d", got)
+	}
+	stopSlow()
+	settled(claims)
+	if got := holder("held"); got != os.Getpid() {
+		t.Fatalf("claim of a supervisor that exited late names PID %d, want this supervisor, %d", got, os.Getpid())
+	}
+
+	// Three threads of one old supervisor reopen here, the last long after its claims moved: one
+	// waiter serves them all, and the queues are read once.
+	several, stopSeveral := oldSupervisor("shared", "first", "second", "third")
+	store, claims = newSupervisor(t.Context(), cfg)
+	reads := tasks.TaskTreeReads()
+	reload(store, "first")
+	reload(store, "second")
+	stopSeveral()
+	settled(claims)
+	reload(store, "third")
+	settled(claims)
+	if got := tasks.TaskTreeReads() - reads; got != 1 {
+		t.Fatalf("three threads of one old supervisor read the queues %d times, want once", got)
+	}
+	if got := holder("shared"); got != os.Getpid() {
+		t.Fatalf("claim of PID %d names PID %d after its threads reopened, want this supervisor, %d", several.PID, got, os.Getpid())
+	}
+
+	// This supervisor stops while the old one still runs: its waiter ends with it and takes nothing,
+	// then or later.
+	outlives, stopOutlives := oldSupervisor("kept", "outlived")
+	ctx, shutDown := context.WithCancel(t.Context())
+	store, claims = newSupervisor(ctx, cfg)
+	reload(store, "outlived")
+	shutDown()
+	settled(claims)
+	stopOutlives()
+	time.Sleep(30 * time.Millisecond)
+	if got := holder("kept"); got != outlives.PID {
+		t.Fatalf("a supervisor that stopped still moved a claim, to PID %d", got)
+	}
+
 	// The queues cannot be listed: the thread still loads, and nothing is taken over.
-	lost, stopLost := oldSupervisor("unreadable", "stays")
+	lost, stopLost := oldSupervisor("stays", "unreadable")
 	stopLost()
-	store, claims = newSupervisor(&config.Config{TasksFiles: []string{filepath.Join(t.TempDir(), "elsewhere")}}, 30*time.Second)
+	store, claims = newSupervisor(t.Context(), &config.Config{TasksFiles: []string{filepath.Join(t.TempDir(), "elsewhere")}})
 	reload(store, "unreadable")
-	claims.running.Wait()
+	settled(claims)
 	if got := holder("stays"); got != lost.PID {
 		t.Fatalf("claim moved to PID %d with no readable queue", got)
 	}
