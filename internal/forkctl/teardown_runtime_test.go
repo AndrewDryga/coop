@@ -107,6 +107,29 @@ func TestForkRmKeepsForkWhenRuntimeIsUnreachable(t *testing.T) {
 	}
 }
 
+// A Compose stop that fails for a file Coop accepts keeps the fork as it is. Removing by label is
+// for a file Compose may not run, not a second try after any failure: the label path does not run
+// the file's own stop, and a person who wants it has coop down and --force.
+func TestForkRmDoesNotStopByLabelWhenAnAcceptedComposeStopFails(t *testing.T) {
+	repo, record := forkWithCompose(t, "svc", "services:\n  db:\n    image: postgres:18.4-alpine\n",
+		"  compose*\" down\"*) exit 1 ;;\n  \"ps -q -a --filter label=\"*) echo 0f1e2d3c4b5a ;;\n")
+	c := New(&config.Config{RepoOverride: repo}, runtime.Runtime{}, stubRuntimeHost())
+	code, err := c.ForkRm([]string{"svc", "--yes"})
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "was kept") {
+		t.Fatalf("fork rm = (%d, %v), want a kept fork", code, err)
+	}
+	got, _ := os.ReadFile(record)
+	if !strings.Contains(string(got), " down") {
+		t.Fatalf("the stub never saw the Compose stop, so this test proves nothing:\n%s", got)
+	}
+	if strings.Contains(string(got), "rm -f 0f1e2d3c4b5a") {
+		t.Errorf("fork rm removed containers by label after an accepted file's stop failed:\n%s", got)
+	}
+	if !pathExists(forkspace.Workspace(repo, "svc")) {
+		t.Fatal("fork was deleted although its services may still run")
+	}
+}
+
 // A Compose file that validation refuses cannot run `compose down`, and the fork's containers are
 // still there. Removal stops them by their project label, as coop down does, and runs nothing from
 // the file. A stop that fails still keeps the fork, unless the person forces it.
@@ -165,6 +188,27 @@ func TestForkRemovalStopsServicesByLabelWhenComposeFileIsRefused(t *testing.T) {
 		}
 		if code, err := c.ForkRm([]string{"svc", "--yes", "--force"}); code != 0 || err != nil || pathExists(forkspace.Workspace(repo, "svc")) {
 			t.Fatalf("fork rm --force = (%d, %v), want the fork removed", code, err)
+		}
+	})
+
+	// Unlisted volumes cannot be removed, and deleting the fork would leave them with no owner to
+	// find them by. The containers still go.
+	t.Run("keeps the fork when its volumes cannot be listed", func(t *testing.T) {
+		repo, record := forkWithCompose(t, "svc", refused, "  \"volume ls --filter\"*) exit 1 ;;\n"+listing)
+		c := New(&config.Config{RepoOverride: repo}, runtime.Runtime{}, stubRuntimeHost())
+		code, err := c.ForkRm([]string{"svc", "--yes"})
+		if code != 1 || err == nil || !strings.Contains(err.Error(), "was kept") {
+			t.Fatalf("fork rm = (%d, %v), want a kept fork", code, err)
+		}
+		got, _ := os.ReadFile(record)
+		if !strings.Contains(string(got), "rm -f 0f1e2d3c4b5a\n") {
+			t.Errorf("the fork's containers were left running:\n%s", got)
+		}
+		if strings.Contains(string(got), "volume rm ") {
+			t.Errorf("fork rm removed volumes it could not list:\n%s", got)
+		}
+		if !pathExists(forkspace.Workspace(repo, "svc")) {
+			t.Fatal("fork was deleted although its volumes were not removed")
 		}
 	})
 }
