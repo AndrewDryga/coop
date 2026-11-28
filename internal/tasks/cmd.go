@@ -3311,9 +3311,7 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, all boo
 		actions = append(actions, "Answer blocked tasks: coop tasks decisions -i")
 	}
 	if len(show) == 0 || show[StateDone] {
-		if review := pendingReviewAction(root, items); review != "" {
-			actions = append(actions, review)
-		}
+		actions = append(actions, pendingReviewActions(root, items)...)
 	}
 	if len(actions) > 0 {
 		fmt.Printf("\n%s\n", strings.Join(actions, "\n"))

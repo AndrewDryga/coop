@@ -22,14 +22,15 @@ type PendingReview struct {
 	Since time.Time `json:"since"`
 	// Parked says the task sits in 50_blocked/, where no review runs on it until a person answers.
 	Parked bool `json:"parked,omitempty"`
-
-	workspace string // the checkout whose loop settles the review
+	// LoopRunning says a loop is running over the task's checkout right now. Every task a running
+	// loop completes has a record until that loop reviews it, so this one is not left over.
+	LoopRunning bool `json:"loop_running,omitempty"`
 }
 
 // PendingReviews reads the final review recorded for each of items, the tasks of the queue at root.
 // It is the read a board can afford: one plain read per task, as a task's owner record already
 // costs. It never lists the registry, which holds every lock the host ever took, and unlike
-// LoadPendingReviews it walks no history, rewrites no record and takes no lock, so it does not
+// LoadPendingReviews it walks no history, rewrites no record and waits for no lock, so it does not
 // vouch for a record the way a loop's start does. A record that does not read is reported in
 // unreadable, because a loop's start stops on it.
 func PendingReviews(root string, items []Item) (reviews []PendingReview, unreadable []error) {
@@ -44,6 +45,7 @@ func PendingReviews(root string, items []Item) (reviews []PendingReview, unreada
 		return nil, []error{err}
 	}
 	defer registry.Close()
+	running := map[string]bool{} // by checkout: one probe each, however many tasks its loop left
 	for _, item := range items {
 		var record PendingReviewRecord
 		var pending bool
@@ -55,9 +57,13 @@ func PendingReviews(root string, items []Item) (reviews []PendingReview, unreada
 			unreadable = append(unreadable, fmt.Errorf("task %s: %w", item.ID, err))
 		}
 		if pending {
+			workspace := record.Plan.Workspace
+			if _, probed := running[workspace]; !probed {
+				running[workspace] = loopRunning(workspace)
+			}
 			reviews = append(reviews, PendingReview{
 				Queue: root, ID: item.ID, Phase: record.Phase, Since: record.Plan.CreatedAt,
-				Parked: item.State == StateBlocked, workspace: record.Plan.Workspace,
+				Parked: item.State == StateBlocked, LoopRunning: running[workspace],
 			})
 		}
 	}
@@ -76,13 +82,22 @@ func loopRunning(dir string) bool {
 	return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)
 }
 
-// pendingReviewAction is the listing's footer line for the final reviews a stopped loop left on
-// items, or "". Every task a running loop completes has such a record until that loop's own review
-// settles it, so the tasks of a checkout a loop is running over are left out. A record that does
-// not read is left to coop tasks watch, which lists it as a problem.
-func pendingReviewAction(root string, items []Item) string {
-	reviews, _ := PendingReviews(root, items)
-	return pendingReviewLine(slices.DeleteFunc(reviews, func(r PendingReview) bool { return loopRunning(r.workspace) }))
+// pendingReviewActions are the listing's footer lines for the final reviews a stopped loop left on
+// items. Two kinds of record are not a loop's to finish and are left out: one a running loop will
+// review itself, and one whose task is parked in 50_blocked/, where no review runs until a person
+// answers ("Answer blocked tasks" already asks for that). A record that does not read gets its own
+// line, because a loop's start stops on it and the listing would otherwise hide why.
+func pendingReviewActions(root string, items []Item) []string {
+	reviews, unreadable := PendingReviews(root, items)
+	reviews = slices.DeleteFunc(reviews, func(r PendingReview) bool { return r.LoopRunning || r.Parked })
+	var lines []string
+	if line := pendingReviewLine(reviews); line != "" {
+		lines = append(lines, line)
+	}
+	if len(unreadable) > 0 {
+		lines = append(lines, "See why Coop cannot read the final review of "+ui.Count(len(unreadable), "task")+": coop tasks watch")
+	}
+	return lines
 }
 
 // pendingReviewLine words reviews as one action, the way "Answer blocked tasks" is one: how many
@@ -91,16 +106,13 @@ func pendingReviewLine(reviews []PendingReview) string {
 	if len(reviews) == 0 {
 		return ""
 	}
-	oldest, oneLoop, reopened, parked := reviews[0].Since, true, 0, 0
+	oldest, oneLoop, reopened := reviews[0].Since, true, 0
 	for _, r := range reviews {
 		oneLoop = oneLoop && r.Since.Equal(reviews[0].Since)
 		if r.Since.Before(oldest) {
 			oldest = r.Since
 		}
-		switch {
-		case r.Parked:
-			parked++
-		case r.Phase == PendingReviewReopened:
+		if r.Phase == PendingReviewReopened {
 			reopened++
 		}
 	}
@@ -109,15 +121,8 @@ func pendingReviewLine(reviews []PendingReview) string {
 		line += ", the oldest"
 	}
 	line += " from a loop started " + ui.Ago(oldest)
-	var notes []string
 	if reopened > 0 {
-		notes = append(notes, fmt.Sprintf("%d sent back for more work", reopened))
-	}
-	if parked > 0 {
-		notes = append(notes, fmt.Sprintf("%d blocked", parked))
-	}
-	if len(notes) > 0 {
-		line += " (" + strings.Join(notes, ", ") + ")"
+		line += fmt.Sprintf(" (%d sent back for more work)", reopened)
 	}
 	return line + ": coop loop --review-only"
 }

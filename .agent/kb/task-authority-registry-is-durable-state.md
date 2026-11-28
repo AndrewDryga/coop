@@ -34,8 +34,8 @@ only for a task whose last holder is that run, so an old stop never explains a l
 `PendingReviews` (`internal/tasks/pending_review_board.go`) reads them for `coop tasks` and
 `coop tasks watch --json` by name, one plain read for each task the board already lists, which
 costs what the owner record does (about 20 ms for 1,000 tasks). It walks no history, rewrites no
-record and takes no lock, and a record that does not read comes back as a problem instead of
-failing the board. Listing the registry looks cheaper and is not: on 2026-11-28 the owner's held
+record and waits for no lock, and a record that does not read comes back as a problem instead of
+failing the board (`coop tasks` then points at `coop tasks watch`). Listing the registry looks cheaper and is not: on 2026-11-28 the owner's held
 93,848 files, 86,593 of them locks, and one listing took 230 ms warm and 840 ms cold, for every
 queue of a project. A loop's start and `coop tasks done` pay that once; a board that refreshes
 cannot. The price is that a record whose task folder is gone does not show; a loop's start names
@@ -43,8 +43,11 @@ it. `LoadPendingReviews` is the loop's read and must never be a board's, because
 reopened record on every load and walks git. Two more traps. Every task a *running* loop completes
 has such a record until that loop's own review clears it, so `coop tasks` first asks the checkout's
 run lock (`loopRunning`, a shared probe of `HoldLoopRun`'s lock that creates nothing and never
-waits) and names only what a stopped loop left; the JSON lists them all. And `Plan.CreatedAt`,
-when that loop started, is the only time in a record that a later load does not rewrite.
+waits) and names only what a stopped loop left; the JSON lists them all and marks those with
+`loop_running`. A task parked in `50_blocked/` is left out of the line too: no review runs on it
+until a person answers, so `coop loop --review-only` could not finish it and "Answer blocked tasks"
+already asks. And `Plan.CreatedAt`, when that loop started, is the only time in a record that a
+later load does not rewrite.
 
 `leaseAuthorityRoot` (`internal/tasks/lease.go`) resolves
 `$HOME/.local/state/coop/task-leases/v1` on both Darwin and Linux, the same durable family as the
@@ -85,7 +88,8 @@ collision followed by an unlink also fails the reopen, so it must retry first. T
 ## Changelog
 - 2026-11-28 — recorded how a board reads pending final reviews (`PendingReviews`, `loopRunning`),
   why it must not call `LoadPendingReviews`, and what listing the registry measured (task
-  2026-11-28-show-a-pending-final-review-on-the-coop-tasks-bo).
+  2026-11-28-show-a-pending-final-review-on-the-coop-tasks-bo). Its review then took parked
+  tasks out of the line, gave an unreadable record its own line and added `loop_running`.
 - 2026-11-17 — `defaultSessionStateRoot` lives in internal/cli/session_cmd.go, not
   internal/sessionsvc/http.go (audit find T2-21).
 - 2026-11-17 — `coop tasks rm` also deletes the task's `.holder.json` (audit find T2-18).
