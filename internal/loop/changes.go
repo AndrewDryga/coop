@@ -37,6 +37,7 @@ type loopChangeSet struct {
 	misc                []commitInfo  // untrailered or malformed-binding commits
 	subsystems          []string      // distinct top-level areas of every changed file (internal/box, site, …)
 	stat                string        // `git diff --stat base..head` — the aggregate
+	rng                 string        // base..head, for a reviewer to read what the block left out
 	gateSources         []string      // exact project-declared gate files frozen when the loop started
 	invalidTaskBindings bool          // a commit had an ambiguous/empty binding
 }
@@ -413,6 +414,7 @@ func loopChangesFor(repo, base, head string, gateSources, only []string) (loopCh
 		misc:                misc,
 		subsystems:          subsystemsOf(files),
 		stat:                strings.TrimSpace(forkspace.GitOut(repo, "diff", "--ignore-submodules=dirty", "--submodule=short", "--stat", rng)),
+		rng:                 rng,
 		gateSources:         slices.Clone(gateSources),
 		invalidTaskBindings: invalid,
 	}
@@ -581,24 +583,54 @@ func (cs loopChangeSet) gateFiles() []string {
 	return tasks.ProtectedGateFiles(files, cs.gateSources)
 }
 
+// Byte bounds on the parts of the review block a review can do without. A resumed review of a
+// long-lived queue spans every commit since its saved base: one real range held 196 commits and
+// 1608 files, and its diffstat alone was 99 KB of a prompt that must fit in one program argument
+// (reviewPromptLimit).
+const (
+	reviewOtherTasksBudget = 8 << 10 // tasks in the range that are not under review this pass
+	reviewStatBudget       = 8 << 10 // the aggregate diffstat
+	reviewFieldColumns     = 160     // one commit subject or file path: a box wrote it
+)
+
 // reviewBlock renders the loop's changes + health as a prompt section for the signoff/verify
 // reviewer: one entry per completed task (its commits, the files it touched, and any risk signal the
 // run flagged), the affected areas, the aggregate diffstat, and a "look harder at" callout. Empty
 // string for an empty range, so an unchanged loop appends nothing.
-func (cs loopChangeSet) reviewBlock(h *loopHealth) string {
+//
+// subjects are the tasks under review this pass; nil means every task in the set. Their entries and
+// warnings always appear, whole. The other tasks of the range and the diffstat are shown while they
+// fit their budgets, and the block says what it left out and how to read it.
+func (cs loopChangeSet) reviewBlock(h *loopHealth, subjects []string) string {
 	if cs.empty() {
 		return ""
 	}
-	var b strings.Builder
+	columns := func(xs []string) []string {
+		out := make([]string, len(xs))
+		for i, x := range xs {
+			out[i] = truncate(x, reviewFieldColumns)
+		}
+		return out
+	}
+	var b, others strings.Builder
 	b.WriteString("\n\n## What this loop changed — verify against THIS\n")
 	b.WriteString("Each entry is a task this loop completed (bound by its Coop-Task trailer); \"affected features\" means these tasks.\n")
 	var shaky []string
+	unlisted := 0
 	for _, t := range cs.tasks {
 		subs := make([]string, len(t.commits))
 		for i, c := range t.commits {
 			subs[i] = c.subject
 		}
-		fmt.Fprintf(&b, "- %s — %s\n    files: %s\n", t.id, abbrev(subs, 3), abbrev(t.files, 6))
+		entry := fmt.Sprintf("- %s — %s\n    files: %s\n", t.id, abbrev(columns(subs), 3), abbrev(columns(t.files), 6))
+		if subjects == nil || slices.Contains(subjects, t.id) {
+			b.WriteString(entry)
+		} else if others.Len()+len(entry) <= reviewOtherTasksBudget {
+			others.WriteString(entry)
+		} else {
+			unlisted++
+			continue // its warning goes with its entry
+		}
 		th := h.byTask[t.id]
 		gateFiles := tasks.ProtectedGateFiles(t.files, cs.gateSources)
 		if th != nil {
@@ -610,23 +642,29 @@ func (cs loopChangeSet) reviewBlock(h *loopHealth) string {
 				flags = append(flags, fmt.Sprintf("signoff reopened it %d×", th.reopens))
 			}
 			if len(gateFiles) > 0 {
-				flags = append(flags, "edited gate file(s) "+abbrev(gateFiles, 3)+" — confirm the gate wasn't weakened to pass")
+				flags = append(flags, "edited gate file(s) "+abbrev(columns(gateFiles), 3)+" — confirm the gate wasn't weakened to pass")
 			}
 			shaky = append(shaky, "  • "+t.id+": "+strings.Join(flags, "; "))
 		}
+	}
+	if others.Len() > 0 || unlisted > 0 {
+		b.WriteString("Also in this range, not under review this pass:\n" + others.String())
+	}
+	if unlisted > 0 {
+		fmt.Fprintf(&b, "- +%d more task(s) not listed. Read them with: git log --format='%%h %%s' %s\n", unlisted, cs.rng)
 	}
 	if len(cs.misc) > 0 {
 		misc := make([]string, len(cs.misc))
 		for i, c := range cs.misc {
 			misc[i] = c.sha + " " + c.subject
 		}
-		fmt.Fprintf(&b, "- (untrailered commits: %s)\n", abbrev(misc, 4))
+		fmt.Fprintf(&b, "- (untrailered commits: %s)\n", abbrev(columns(misc), 4))
 	}
 	if len(cs.subsystems) > 0 {
-		fmt.Fprintf(&b, "Affected areas: %s\n", strings.Join(cs.subsystems, ", "))
+		fmt.Fprintf(&b, "Affected areas: %s\n", abbrev(columns(cs.subsystems), 40))
 	}
 	if cs.stat != "" {
-		fmt.Fprintf(&b, "\n%s\n", cs.stat)
+		fmt.Fprintf(&b, "\n%s\n", boundedStat(cs.stat, cs.rng))
 	}
 	if len(shaky) > 0 {
 		b.WriteString("\nLook harder at (the run flagged these):\n" + strings.Join(shaky, "\n") + "\n")
@@ -634,15 +672,37 @@ func (cs loopChangeSet) reviewBlock(h *loopHealth) string {
 	return b.String()
 }
 
+// boundedStat is a diffstat cut to reviewStatBudget: its first files, how many it left out and the
+// command that lists them all, then its own last line, the totals.
+func boundedStat(stat, rng string) string {
+	if len(stat) <= reviewStatBudget {
+		return stat
+	}
+	lines := strings.Split(stat, "\n")
+	files, totals := lines[:len(lines)-1], lines[len(lines)-1]
+	var b strings.Builder
+	shown := 0
+	for _, line := range files {
+		if b.Len()+len(line)+1 > reviewStatBudget {
+			break
+		}
+		b.WriteString(line + "\n")
+		shown++
+	}
+	fmt.Fprintf(&b, " … %d more file(s) not listed. Read them with: git diff --stat %s\n", len(files)-shown, rng)
+	b.WriteString(truncateBytes(totals, 400))
+	return b.String()
+}
+
 // substituteLoopVars replaces the {loop.*} template variables a custom loop.yaml prompt may use, so
 // a reviewer/verify prompt can PLACE the context inline (e.g. "e2e {loop.affected}") instead of only
 // getting the appended block. A no-op when the prompt uses none.
-func substituteLoopVars(prompt string, cs loopChangeSet, h *loopHealth) string {
+func substituteLoopVars(prompt string, cs loopChangeSet, h *loopHealth, subjects []string) string {
 	if !strings.Contains(prompt, "{loop.") {
 		return prompt
 	}
 	for k, v := range map[string]string{
-		"{loop.changes}":  strings.TrimSpace(cs.reviewBlock(h)),
+		"{loop.changes}":  strings.TrimSpace(cs.reviewBlock(h, subjects)),
 		"{loop.tasks}":    strings.Join(cs.taskIDs(), ", "),
 		"{loop.affected}": strings.Join(cs.subsystems, ", "),
 	} {

@@ -2,6 +2,7 @@ package loop
 
 import (
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -35,6 +36,24 @@ func truncate(s string, n int) string {
 		return s[:cut]
 	}
 	return s[:truncateCut(s, n-1)] + "…"
+}
+
+// truncateBytes shortens s to at most n bytes without splitting a character, marking elision with
+// an ellipsis. truncate counts columns, and a column can be four bytes; text bound for a limit in
+// bytes, as a program argument has, needs this.
+func truncateBytes(s string, n int) string {
+	const mark = "…"
+	if len(s) <= n {
+		return s
+	}
+	cut := n - len(mark)
+	if cut < 0 {
+		return ""
+	}
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + mark
 }
 
 // truncateCut is the byte length of s's longest prefix that fits in n columns, by truncate's count.

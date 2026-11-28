@@ -9,6 +9,7 @@ import (
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/preset"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
@@ -312,13 +313,63 @@ func auditEvidencePrompt(subjects []string) string {
 	return b.String()
 }
 
-func seedReviewPrompt(prompt string, blocks ...string) string {
-	const marker = "FINAL RESPONSE FORMAT:"
-	at := strings.Index(prompt, marker)
-	if at < 0 {
-		return prompt + strings.Join(blocks, "")
+// finalReviewPrompt is one final-review round's whole prompt: the subjects (each "id — folder"),
+// the review instructions with the project's own appended, then the host-built context, then the
+// response format.
+func finalReviewPrompt(repo string, queues []string, appendPrompt string, subjects, subjectIDs []string, cs loopChangeSet, health *loopHealth, audits *auditEvidenceStore, policy *project.Project) (string, error) {
+	return seedReviewPrompt(
+		loopSignoffPrompt(repo, queues, substituteLoopVars(appendPrompt, cs, health, subjectIDs), subjects),
+		reviewContext{text: audits.signoffBlock(subjectIDs), standIn: auditEvidenceStandIn},
+		reviewContext{text: cs.reviewBlock(health, subjectIDs)},
+		reviewContext{text: reviewPacket(repo, policy, subjects, cs), standIn: reviewPacketStandIn},
+	)
+}
+
+// reviewPromptLimit is the most bytes a review prompt may have. A box takes the prompt as one
+// program argument, and Linux refuses an argument of 131072 bytes or more with "argument list too
+// long", so a longer prompt never starts its reviewer. The rest is headroom.
+const reviewPromptLimit = 120 << 10
+
+// reviewContext is one host-built block of a review prompt. A block the review can do without
+// carries standIn, the line that takes its place when the prompt would not fit otherwise.
+type reviewContext struct{ text, standIn string }
+
+// Stand-ins for the blocks a review can do without. Each tells the reviewer where the same facts
+// are, since it reads the repository itself.
+const (
+	auditEvidenceStandIn = "(The between-audit evidence was left out so this prompt fits in one program argument. Inspect every task yourself.)"
+	reviewPacketStandIn  = "(The compact review packet was left out so this prompt fits in one program argument. Read each subject's task.md and state.md yourself, and find its commits by their Coop-Task trailer.)"
+)
+
+// seedReviewPrompt places the host-built blocks before the response format, so the format stays
+// the last thing the reviewer reads. The result fits reviewPromptLimit: when it would not, blocks
+// with a stand-in are left out, the last first. A block is never cut, since its own markers must
+// stay paired. The instructions, the subjects, the change block and the response format always
+// stay, so a prompt too long without the other blocks is an error and no reviewer starts.
+func seedReviewPrompt(prompt string, blocks ...reviewContext) (string, error) {
+	build := func() string {
+		var context strings.Builder
+		for _, block := range blocks {
+			context.WriteString(block.text)
+		}
+		const marker = "FINAL RESPONSE FORMAT:"
+		at := strings.Index(prompt, marker)
+		if at < 0 {
+			return prompt + context.String()
+		}
+		return prompt[:at] + context.String() + "\n\n" + prompt[at:]
 	}
-	return prompt[:at] + strings.Join(blocks, "") + "\n\n" + prompt[at:]
+	out := build()
+	for i := len(blocks) - 1; i >= 0 && len(out) > reviewPromptLimit; i-- {
+		if blocks[i].standIn != "" && blocks[i].text != "" {
+			blocks[i].text = "\n\n" + blocks[i].standIn + "\n"
+			out = build()
+		}
+	}
+	if len(out) > reviewPromptLimit {
+		return "", fmt.Errorf("the review prompt is %d KB without its optional context, and a box takes at most %d KB as one program argument", len(out)>>10, reviewPromptLimit>>10)
+	}
+	return out, nil
 }
 
 // loopBetweenPrompt is the opt-in per-task audit run after each completed task. A header names

@@ -1597,10 +1597,14 @@ reviewAgain:
 							reviewHeader("Reviewing task: "+assignedCompletion.Item.Title, activeRotations.between.Active().String())
 						}
 						projectPolicy, _ := project.Load(repo)
-						prompt := seedReviewPrompt(
-							loopBetweenPrompt(repo, queues, substituteLoopVars(setPrompt, stepChanges, health), finishedDirs, auditGateFiles),
-							stepChanges.reviewBlock(health), reviewPacket(repo, projectPolicy, finishedDirs, stepChanges),
+						prompt, promptErr := seedReviewPrompt(
+							loopBetweenPrompt(repo, queues, substituteLoopVars(setPrompt, stepChanges, health, nil), finishedDirs, auditGateFiles),
+							reviewContext{text: stepChanges.reviewBlock(health, nil)},
+							reviewContext{text: reviewPacket(repo, projectPolicy, finishedDirs, stepChanges), standIn: reviewPacketStandIn},
 						)
+						if promptErr != nil {
+							return 1, fmt.Errorf("review %s: %w; shorten between.prompt in .agent/loop.yaml", assignedCompletion.Item.Title, promptErr)
+						}
 						// An ordinary configured audit warns and continues. A protected audit is mandatory:
 						// failure stops before another task can trust the changed gate.
 						stage := "between audit"
@@ -1851,10 +1855,15 @@ reviewAgain:
 		// reviews the work loop's output — and fails CLOSED: if it can't run after retries, stop loudly
 		// rather than let "nothing reopened" read as an accepting signoff.
 		projectPolicy, _ := project.Load(repo)
-		signoff := seedReviewPrompt(
-			loopSignoffPrompt(repo, queues, substituteLoopVars(lc.Signoff.Prompt, cs, health), subjects),
-			audits.signoffBlock(subjectIDs), cs.reviewBlock(health), reviewPacket(repo, projectPolicy, subjects, cs),
-		)
+		signoff, promptErr := finalReviewPrompt(repo, queues, lc.Signoff.Prompt, subjects, subjectIDs, cs, health, audits, projectPolicy)
+		if promptErr != nil {
+			// No reviewer could start on this prompt, so none is tried: the pending review stays
+			// recorded for the next run, as when the changes cannot be read.
+			ui.Failure("The final review prompt is too long",
+				fmt.Sprintf("%v.\nThe final review did not run; the completed tasks still need it.\nIt names %d tasks. Shorten signoff.prompt in .agent/loop.yaml if it is long.", promptErr, len(subjects)),
+				[2]string{"Continue:", continueCmd})
+			return 1, ui.Reported(fmt.Errorf("build final-review round %d prompt: %w", signoffRound, promptErr))
+		}
 		observe := func(run reviewRunResult, start time.Time, headBefore string) {
 			c.recordStage(repo, runid, "signoff", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, nil, run.usage)
 		}
@@ -2015,10 +2024,14 @@ reviewAgain:
 			}
 		} else {
 			projectPolicy, _ := project.Load(repo)
-			vPrompt := seedReviewPrompt(
-				substituteLoopVars(lc.Verify.Prompt, cs, health)+"\n\n"+auditEvidencePrompt(verifyIDs)+"\n\n"+reviewContextFooter(repo, queues),
-				cs.reviewBlock(health), reviewPacket(repo, projectPolicy, nil, cs),
+			vPrompt, promptErr := seedReviewPrompt(
+				substituteLoopVars(lc.Verify.Prompt, cs, health, nil)+"\n\n"+auditEvidencePrompt(verifyIDs)+"\n\n"+reviewContextFooter(repo, queues),
+				reviewContext{text: cs.reviewBlock(health, nil)},
+				reviewContext{text: reviewPacket(repo, projectPolicy, nil, cs), standIn: reviewPacketStandIn},
 			)
+			if promptErr != nil {
+				return 1, fmt.Errorf("build the final checks' prompt: %w; shorten verify.prompt in .agent/loop.yaml", promptErr)
+			}
 			printVerification(activeRotations.verify.Active().String(), len(verifyIDs))
 			if len(cs.subsystems) > 0 {
 				ui.Note("Affected areas: %s", strings.Join(cs.subsystems, ", "))

@@ -67,7 +67,7 @@ func TestReviewBlockAndHealth(t *testing.T) {
 	}
 	h := newLoopHealth()
 	h.noteReopen([]string{"task-json"}) // no iteration health for task-egress: derive its gate flag from committed files
-	block := cs.reviewBlock(h)
+	block := cs.reviewBlock(h, nil)
 	for _, want := range []string{
 		"task-json", "add --json", "internal/cli/output.go", "Affected areas: internal/box, internal/cli",
 		"Look harder at", "signoff reopened it 1×", "edited gate file(s) internal/cli/output.go", "edited gate file(s) Makefile",
@@ -76,7 +76,7 @@ func TestReviewBlockAndHealth(t *testing.T) {
 			t.Errorf("reviewBlock missing %q:\n%s", want, block)
 		}
 	}
-	if (loopChangeSet{}).reviewBlock(newLoopHealth()) != "" {
+	if (loopChangeSet{}).reviewBlock(newLoopHealth(), nil) != "" {
 		t.Error("an empty change set must render no review block")
 	}
 }
@@ -243,11 +243,11 @@ func TestSubstituteLoopVars(t *testing.T) {
 		tasks:      []taskChanges{{id: "task-json", commits: []commitInfo{{"a1", "add json"}}}},
 		subsystems: []string{"internal/cli"},
 	}
-	out := substituteLoopVars("e2e {loop.affected}; tasks: {loop.tasks}", cs, newLoopHealth())
+	out := substituteLoopVars("e2e {loop.affected}; tasks: {loop.tasks}", cs, newLoopHealth(), nil)
 	if !strings.Contains(out, "e2e internal/cli") || !strings.Contains(out, "tasks: task-json") {
 		t.Errorf("substituteLoopVars = %q", out)
 	}
-	if got := substituteLoopVars("plain prompt", cs, newLoopHealth()); got != "plain prompt" {
+	if got := substituteLoopVars("plain prompt", cs, newLoopHealth(), nil); got != "plain prompt" {
 		t.Errorf("no-var prompt changed: %q", got)
 	}
 }
@@ -356,10 +356,10 @@ func TestWithEarlierReviewCommitsShowsAnAnchoredCommit(t *testing.T) {
 	if !slices.Equal(cs.subsystems, []string{"internal/box", "site"}) {
 		t.Fatalf("subsystems = %v", cs.subsystems)
 	}
-	if block := cs.reviewBlock(newLoopHealth()); !strings.Contains(block, "- early-host — early host work") {
+	if block := cs.reviewBlock(newLoopHealth(), nil); !strings.Contains(block, "- early-host — early host work") {
 		t.Fatalf("review block does not show the anchored commit:\n%s", block)
 	}
-	if patch := reviewPatch(repo, cs); !strings.Contains(patch, "site/early.md") {
+	if patch := reviewPatch(repo, cs, nil); !strings.Contains(patch, "site/early.md") {
 		t.Fatalf("review diff does not show the anchored commit:\n%s", patch)
 	}
 

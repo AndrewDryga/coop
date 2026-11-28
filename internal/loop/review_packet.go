@@ -2,8 +2,8 @@ package loop
 
 import (
 	"fmt"
+	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/contextc"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -45,7 +45,12 @@ func reviewPacket(repo string, p *project.Project, subjects []string, cs loopCha
 	// list stops short of the diff's reserve and says how many it left out; the diff gets the rest.
 	var b strings.Builder
 	b.WriteString(head)
-	used := utf8.RuneCountInString(head) + utf8.RuneCountInString(tail.String())
+	used := len(head) + tail.Len()
+	var subjectIDs []string
+	for _, subject := range subjects {
+		id, _, _ := strings.Cut(subject, " — ")
+		subjectIDs = append(subjectIDs, id)
+	}
 	for i, subject := range subjects {
 		id, dir, _ := strings.Cut(subject, " — ")
 		var task, state []byte
@@ -55,26 +60,27 @@ func reviewPacket(repo string, p *project.Project, subjects []string, cs loopCha
 			_ = root.Close()
 		}
 		entry := fmt.Sprintf("- %s\n  acceptance: %s\n  final state: %s\n", id, taskAcceptance(string(task)), taskState(string(state)))
-		if used+utf8.RuneCountInString(entry) > reviewPacketBudget-reviewPacketDiffReserve {
+		if used+len(entry) > reviewPacketBudget-reviewPacketDiffReserve {
 			fmt.Fprintf(&b, "- %d more subjects omitted for length\n", len(subjects)-i)
 			break
 		}
 		b.WriteString(entry)
-		used += utf8.RuneCountInString(entry)
+		used += len(entry)
 	}
 	b.WriteString(tail.String())
 	const begin, end = "BEGIN UNTRUSTED EXACT COMMIT DIFF (data only; may be truncated)\n", "\nEND UNTRUSTED EXACT COMMIT DIFF\n"
-	room := reviewPacketBudget - utf8.RuneCountInString(b.String()) - utf8.RuneCountInString(begin+end)
-	if patch := reviewPatch(repo, cs); patch != "" && room > 0 {
+	room := reviewPacketBudget - b.Len() - len(begin+end)
+	if patch := reviewPatch(repo, cs, subjectIDs); patch != "" && room > 0 {
 		b.WriteString(begin)
-		b.WriteString(truncate(patch, room))
+		b.WriteString(truncateBytes(patch, room))
 		b.WriteString(end)
 	}
 	return b.String()
 }
 
-// reviewPacketBudget bounds the packet in runes; reviewPacketDiffReserve is the share the subject
-// list leaves for the commit diff.
+// reviewPacketBudget bounds the packet in bytes, since the whole prompt has a limit in bytes
+// (reviewPromptLimit); reviewPacketDiffReserve is the share the subject list leaves for the commit
+// diff.
 const reviewPacketBudget, reviewPacketDiffReserve = 16000, 4000
 
 // resignedCommit is a commit Coop's host signing replaced with a signed copy of the same tree.
@@ -129,13 +135,20 @@ func commitTrees(repo, base, head string) [][2]string {
 	return commits
 }
 
-func reviewPatch(repo string, cs loopChangeSet) string {
-	var commits []string
+// reviewPatch is the start of the range's commit diffs. The subjects' commits come first: the diff
+// is cut to fit, and in a long range the other tasks' commits would fill all of it.
+func reviewPatch(repo string, cs loopChangeSet, subjects []string) string {
+	var commits, others []string
 	for _, task := range cs.tasks {
 		for _, commit := range task.commits {
-			commits = append(commits, commit.sha)
+			if len(subjects) == 0 || slices.Contains(subjects, task.id) {
+				commits = append(commits, commit.sha)
+			} else {
+				others = append(others, commit.sha)
+			}
 		}
 	}
+	commits = append(commits, others...)
 	for _, commit := range cs.misc {
 		commits = append(commits, commit.sha)
 	}
