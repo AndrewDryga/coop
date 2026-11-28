@@ -1737,7 +1737,7 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 	if commit != "" {
 		ui.Note("%s\n  %s", closesWithoutACommitNote, commit)
 	}
-	noteBoundTask(project, t.ID)
+	noteClaimedTask(project, root, t.ID)
 	noteForkResume(project, fork)
 	return 0, nil
 }
@@ -1784,8 +1784,9 @@ func noteBoundTask(project, id string) {
 	}
 }
 
-// noteClaimedTask is noteBoundTask for a claim. On a task a final review reopened, the reopen's
-// rule replaces the advice that further commits may carry the trailer: such a commit strands it.
+// noteClaimedTask is noteBoundTask for a claim, and for an unblock that sends a task a final review
+// reopened back to todo. On such a task the reopen's rule replaces the advice that further commits
+// may carry the trailer: such a commit strands it.
 func noteClaimedTask(project, root, id string) {
 	reopened := ReopenedClaimNote(root, id)
 	if reopened == "" {

@@ -336,7 +336,13 @@ func TestUnblockSetsAsideALaterTaskBoundAgain(t *testing.T) {
 			t.Fatalf("coop tasks done on the parked task = %v, want it to name the unblock", err)
 		}
 
-		got := f.unblock(t, "the later commit is that task's follow-up")
+		var got AuditReopenRecord
+		out := captureStderr(t, func() { got = f.unblock(t, "the later commit is that task's follow-up") })
+		// The unblock sends the task back to its rework, so it states the rework's commit rule, not
+		// the bound-task advice that a further commit may carry the trailer.
+		if !strings.Contains(out, reopenedClaimText) || strings.Contains(out, "further commits may carry") {
+			t.Errorf("unblock output =\n%s\nwant the reopened task's commit rule instead of the bound-task advice", out)
+		}
 		want := record
 		// Not repaired: the unbound commit is one the review saw, and the follow-up is bound.
 		want.ReviewedHead, want.BaselineHead, want.History = f.subject, head, []AuditReopenCommit{}
