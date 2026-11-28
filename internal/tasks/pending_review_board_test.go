@@ -161,6 +161,19 @@ func TestPendingReviewLineCountsTasksAndNamesTheOldestLoop(t *testing.T) {
 			},
 			"Finish the final review of 3 tasks from a loop started 23 days ago (2 sent back for more work): coop loop --review-only",
 		},
+		// The command is the loop's own, with its target and queues: a bare coop loop needs a default
+		// agent and reads the default queues.
+		"the loop's own command": {
+			[]PendingReview{{Phase: PendingReviewSignoff, Since: old, resume: "coop loop claude --tasks portal/.agent/tasks"}},
+			"Finish the final review of 1 task from a loop started 23 days ago: coop loop claude --tasks portal/.agent/tasks --review-only",
+		},
+		"several loops, the oldest one's command": {
+			[]PendingReview{
+				{Phase: PendingReviewSignoff, Since: recent, resume: "coop loop codex"},
+				{Phase: PendingReviewSignoff, Since: old, resume: "coop loop claude --tasks web/.agent/tasks"},
+			},
+			"Finish the final review of 2 tasks, the oldest from a loop started 23 days ago: coop loop claude --tasks web/.agent/tasks --review-only",
+		},
 		"several loops": {
 			[]PendingReview{{Phase: PendingReviewSignoff, Since: recent}, {Phase: PendingReviewReopened, Since: old}},
 			"Finish the final review of 2 tasks, the oldest from a loop started 23 days ago (1 sent back for more work): coop loop --review-only",

@@ -25,6 +25,11 @@ type PendingReview struct {
 	// LoopRunning says a loop is running over the task's checkout right now. Every task a running
 	// loop completes has a record until that loop reviews it, so this one is not left over.
 	LoopRunning bool `json:"loop_running,omitempty"`
+
+	// resume is the command that continues the loop that left the review, as that loop recorded it:
+	// its target and its queues. A bare "coop loop" needs a default agent and reads the default
+	// queues, which a review left under --tasks or in a project with no work.agent has neither of.
+	resume string
 }
 
 // PendingReviews reads the final review recorded for each of items, the tasks of the queue at root.
@@ -63,7 +68,7 @@ func PendingReviews(root string, items []Item) (reviews []PendingReview, unreada
 			}
 			reviews = append(reviews, PendingReview{
 				Queue: root, ID: item.ID, Phase: record.Phase, Since: record.Plan.CreatedAt,
-				Parked: item.State == StateBlocked, LoopRunning: running[workspace],
+				Parked: item.State == StateBlocked, LoopRunning: running[workspace], resume: record.Plan.Continue,
 			})
 		}
 	}
@@ -101,16 +106,17 @@ func pendingReviewActions(root string, items []Item) []string {
 }
 
 // pendingReviewLine words reviews as one action, the way "Answer blocked tasks" is one: how many
-// tasks, how long ago their loop started, what is unusual about them, and the command.
+// tasks, how long ago their loop started, what is unusual about them, and the command, which is the
+// oldest loop's own with --review-only.
 func pendingReviewLine(reviews []PendingReview) string {
 	if len(reviews) == 0 {
 		return ""
 	}
-	oldest, oneLoop, reopened := reviews[0].Since, true, 0
+	oldest, resume, oneLoop, reopened := reviews[0].Since, reviews[0].resume, true, 0
 	for _, r := range reviews {
 		oneLoop = oneLoop && r.Since.Equal(reviews[0].Since)
 		if r.Since.Before(oldest) {
-			oldest = r.Since
+			oldest, resume = r.Since, r.resume
 		}
 		if r.Phase == PendingReviewReopened {
 			reopened++
@@ -124,5 +130,8 @@ func pendingReviewLine(reviews []PendingReview) string {
 	if reopened > 0 {
 		line += fmt.Sprintf(" (%d sent back for more work)", reopened)
 	}
-	return line + ": coop loop --review-only"
+	if resume == "" {
+		resume = "coop loop"
+	}
+	return line + ": " + resume + " --review-only"
 }
