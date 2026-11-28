@@ -3347,8 +3347,29 @@ func (u *blockedAuditUnblock) movedNote() string {
 		u.replacement.BaselineHead == u.previous.BaselineHead {
 		return ""
 	}
-	return fmt.Sprintf("Unblock accepted the commits after %s, which leave this task alone; its rework starts at %s",
+	note := fmt.Sprintf("Unblock accepted the commits after %s, which leave this task alone; its rework starts at %s",
 		shortCommit(u.replacement.ReviewedHead), shortCommit(u.replacement.BaselineHead))
+	// A record moved by subjectAloneAuditReopen stops holding later tasks to the commits the review
+	// saw. Say which, so log.md shows that their reviewed commit and its follow-up became work the
+	// rework leaves alone.
+	kept := make(map[string]bool, len(u.replacement.History))
+	for _, commit := range u.replacement.History {
+		kept[commit.TaskID] = true
+	}
+	var released []string
+	for _, commit := range u.previous.History {
+		if commit.TaskID != "" && !kept[commit.TaskID] && !slices.Contains(released, bindingLabel(commit.TaskID)) {
+			released = append(released, bindingLabel(commit.TaskID))
+		}
+	}
+	switch len(released) {
+	case 0:
+		return note
+	case 1:
+		return note + ". It no longer holds task " + released[0] + " to the commit the review saw, since that task gained another commit after the review"
+	default:
+		return note + ". It no longer holds tasks " + strings.Join(released, ", ") + " to the commits the review saw, since each gained another commit after the review"
+	}
 }
 
 func (u *blockedAuditUnblock) markPending() error {

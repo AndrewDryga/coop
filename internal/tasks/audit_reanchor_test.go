@@ -344,8 +344,9 @@ func TestUnblockSetsAsideALaterTaskBoundAgain(t *testing.T) {
 			t.Fatalf("unblocked record = %#v, want the task's commit alone, moved to %s: %#v", got, head, want)
 		}
 		if note := readFile(t, filepath.Join(f.root, StateTodo, f.id, "log.md")); !strings.Contains(note,
-			"Unblock accepted the commits after "+shortCommit(f.subject)+", which leave this task alone; its rework starts at "+shortCommit(head)) {
-			t.Fatalf("log.md does not say what the unblock accepted:\n%s", note)
+			"Unblock accepted the commits after "+shortCommit(f.subject)+", which leave this task alone; its rework starts at "+shortCommit(head)+
+				". It no longer holds task "+reanchorReviewedLater+" to the commit the review saw, since that task gained another commit after the review") {
+			t.Fatalf("log.md does not say what the unblock accepted and which task it no longer holds:\n%s", note)
 		}
 
 		todo, _ = mustCurrentTask(t, f.root, f.id)
