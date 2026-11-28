@@ -15,8 +15,8 @@ import (
 )
 
 // A service may share a Unix socket through a bind, as Compose validation allows, and may bind a
-// folder; a path the project declares as needing a real file must be one, and a device or named pipe
-// is never a bind source.
+// folder; a path the project declares as needing a real file must be one, also when the bind reaches
+// it through a link, and a device or named pipe is never a bind source.
 func TestServiceBindSourcesAllowSocketsUnlessTheProjectNeedsARealFile(t *testing.T) {
 	// A Unix socket path must stay short, so the project lives under /tmp, not t.TempDir().
 	workspace, err := os.MkdirTemp("/tmp", "cbs")
@@ -41,6 +41,9 @@ func TestServiceBindSourcesAllowSocketsUnlessTheProjectNeedsARealFile(t *testing
 	if err := os.WriteFile(filepath.Join(workspace, "config.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink("data", filepath.Join(workspace, "data-link")); err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(agent, "compose.yml")
 	project := func(required string) {
 		t.Helper()
@@ -63,6 +66,7 @@ func TestServiceBindSourcesAllowSocketsUnlessTheProjectNeedsARealFile(t *testing
 		{name: "regular file", source: "../config.txt", required: "config.txt"},
 		{name: "socket the project needs as a real file", source: "../run/app.sock", required: "run/app.sock", refusal: "must be a regular file"},
 		{name: "folder the project needs as a real file", source: "../data", required: "data", refusal: "must be a regular file"},
+		{name: "the same folder through a link", source: "../data-link", required: "data", refusal: "must be a regular file"},
 		{name: "named pipe", source: "../run/pipe", refusal: "must be a regular file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,15 +251,18 @@ func TestTheRunningCheckUsesAStartsSnapshot(t *testing.T) {
 }
 
 // A missing bind source is named by Coop, in a start and in coop up's review, before any Compose
-// command runs, and nothing is created in its place. Stopping the same services still works.
+// command runs, and nothing is created in its place. Stopping the same services still works. The long
+// form binds a host path even when its source is a bare word, which the short form reads as a
+// volume's name.
 func TestAMissingBindSourceIsNamedBeforeComposeRuns(t *testing.T) {
-	for name, volume := range map[string]string{
-		"short": "\"../missing:/data\"",
-		"long":  "{type: bind, source: ../missing, target: /data, read_only: true}",
+	for name, tc := range map[string]struct{ source, volume string }{
+		"short":           {"../missing", "\"../missing:/data\""},
+		"long":            {"../missing", "{type: bind, source: ../missing, target: /data, read_only: true}"},
+		"long, bare word": {"missing", "{type: bind, source: missing, target: /data}"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			repo, file := writeCompose(t, "services:\n  db:\n    image: postgres:18\n    volumes: ["+volume+"]\n")
-			want := `service "db": bind source "../missing" must already exist — create it before starting services`
+			repo, file := writeCompose(t, "services:\n  db:\n    image: postgres:18\n    volumes: ["+tc.volume+"]\n")
+			want := fmt.Sprintf(`service "db": bind source %q must already exist — create it before starting services`, tc.source)
 			recorder := filepath.Join(t.TempDir(), "runtime.log")
 			if _, err := ReviewServiceStart(repo, file, recorderRuntime(t, recorder), true); err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("review = %v\nwant %s", err, want)
@@ -268,7 +275,7 @@ func TestAMissingBindSourceIsNamedBeforeComposeRuns(t *testing.T) {
 			if calls, _ := os.ReadFile(recorder); strings.Contains(string(calls), "compose ") {
 				t.Fatalf("Compose ran before the refusal:\n%s", calls)
 			}
-			if _, err := os.Lstat(filepath.Join(repo, "missing")); !os.IsNotExist(err) {
+			if _, err := os.Lstat(filepath.Join(repo, ".agent", tc.source)); !os.IsNotExist(err) {
 				t.Fatalf("the missing source appeared on disk: %v", err)
 			}
 			if err := DownServicesFile(recorderRuntime(t, recorder), repo, file, false, io.Discard, io.Discard); err != nil {
@@ -276,6 +283,49 @@ func TestAMissingBindSourceIsNamedBeforeComposeRuns(t *testing.T) {
 			}
 			if calls, _ := os.ReadFile(recorder); !strings.Contains(string(calls), " down --remove-orphans") {
 				t.Fatalf("Compose down did not run:\n%s", calls)
+			}
+		})
+	}
+}
+
+// A start needs the bind sources of the services it starts and of those they depend on. The source
+// of any other service may be missing: a default start leaves out a service behind a profile, and a
+// filtered box starts only the services approved for it.
+func TestAStartNeedsBindSourcesOnlyOfTheServicesItStarts(t *testing.T) {
+	const missing = "    volumes: [\"../missing:/data\"]\n"
+	behindProfile := "  app:\n    image: alpine\n  tools:\n    image: alpine\n    profiles: [tools]\n" + missing
+	unrelated := "  app:\n    image: alpine\n  other:\n    image: alpine\n" + missing
+	dependency := "  app:\n    image: alpine\n    depends_on: [db]\n  db:\n    image: postgres:18\n" + missing
+	for _, tc := range []struct {
+		name, services string
+		selected       []string
+		refused        string // the service whose missing source stops the start
+	}{
+		{name: "behind a profile, default start", services: behindProfile},
+		{name: "behind a profile, selected", services: behindProfile, selected: []string{"tools"}, refused: "tools"},
+		{name: "outside the selection", services: unrelated, selected: []string{"app"}},
+		{name: "a dependency of the selection", services: dependency, selected: []string{"app"}, refused: "db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, file := writeCompose(t, "services:\n"+tc.services)
+			data, err := readValidatedCompose(file, repo, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rt := recorderRuntime(t, filepath.Join(t.TempDir(), "runtime.log"))
+			_, cleanup, _, err := snapshotComposeArgsForStartPinned(t.Context(), rt, repo, file, "", data, tc.selected, false)
+			if cleanup != nil {
+				cleanup()
+			}
+			if tc.refused == "" {
+				if err != nil {
+					t.Fatalf("the start was refused for a source it does not mount: %v", err)
+				}
+				return
+			}
+			want := fmt.Sprintf(`service %q: bind source "../missing" must already exist`, tc.refused)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("start = %v\nwant %s", err, want)
 			}
 		})
 	}

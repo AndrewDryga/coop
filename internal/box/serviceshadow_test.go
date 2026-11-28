@@ -117,6 +117,12 @@ volumes:
 			t.Errorf("no read-only policy mount at %s:\n%s", want.target, override)
 		}
 	}
+	// Every mount in the override, a decoy or a policy, is read-only, and Compose may not create its
+	// source on the host if that is missing.
+	mounts := strings.Count(override, "      - type: bind\n")
+	if safe := strings.Count(override, "\n        read_only: true\n        bind: {create_host_path: false}\n"); mounts == 0 || safe != mounts {
+		t.Errorf("%d of the override's %d mounts are read-only and create no host path; want all", safe, mounts)
+	}
 	if err := os.Remove(filepath.Join(repo, ".coopignore")); err != nil {
 		t.Fatal(err)
 	}
