@@ -310,6 +310,13 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
 
+- 2026-11-27 — after review of the entry below: the listener's stop is deferred before the
+  admission's own deferred close, so the signals keep waking coop until the owner is retired on
+  every return path; a retirement that fails now counts as a failed teardown, so a signalled run
+  no longer ends as "stopped" with its box still there; a launch leaves an ignored SIGHUP ignored
+  (`nohup coop run …` outlives its terminal again); and `coop doctor`, which starts several
+  boxes, stops them all on the first signal (`box.UntilInterrupted`) instead of going on to the
+  next check.
 - 2026-11-27 — a signal sent to coop itself (`kill`, or the terminal closing) killed it before
   teardown on an ordinary run, since only filtered launches listened (`listenForInterrupt`), and
   the box's `-owner` container kept running until the next launch swept it. `Run` now listens

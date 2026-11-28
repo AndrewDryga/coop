@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	goruntime "runtime"
 	"strconv"
@@ -530,24 +531,45 @@ func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
 	}{{syscall.SIGTERM, "stopped by SIGTERM"}, {syscall.SIGHUP, "stopped by SIGHUP"}} {
 		t.Run(test.signal.String(), func(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+			// The signal goes to this test binary. This second listener keeps it alive when the run
+			// does not listen, as before the fix or on a host that starts a plain box: the rest of the
+			// suite still runs, and the test says what happened.
+			backstop := make(chan os.Signal, 1)
+			signal.Notify(backstop, test.signal)
+			defer signal.Stop(backstop)
 			var output bytes.Buffer
 			var code int
 			var runErr error
-			started := make(chan []string, 1)
+			started, returned, forced := make(chan []string, 1), make(chan struct{}), make(chan bool, 1)
 			narration := captureStderr(t, func() {
 				go func() {
-					// The box and its owner. The signal goes either way, so the run always ends.
 					var running []string
 					for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline) && len(running) < 2; time.Sleep(500 * time.Millisecond) {
 						running = containers()
 					}
 					started <- running
-					_ = syscall.Kill(os.Getpid(), test.signal)
+					if len(running) >= 2 {
+						_ = syscall.Kill(os.Getpid(), test.signal)
+					}
+					// A run the signal did not stop is ended by removing its containers.
+					select {
+					case <-returned:
+						forced <- false
+					case <-time.After(time.Minute):
+						for _, name := range containers() {
+							_ = exec.Command("docker", "rm", "--force", name).Run()
+						}
+						forced <- true
+					}
 				}()
 				code, runErr = Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Repo: repo, Image: image, Workdir: "/workspace", Stdout: &output, Stderr: &output, Cmd: []string{"sleep", "600"}})
+				close(returned)
 			})
 			if running := <-started; len(running) < 2 {
-				t.Fatalf("the box and its owner never both ran (%v), so the signal stopped nothing\n%s", running, narration)
+				t.Fatalf("the box and its owner never both ran (%v), so no signal was sent\n%s", running, narration)
+			}
+			if <-forced {
+				t.Fatalf("the run did not stop within a minute of %s; its containers were removed to end it\n%s", test.signal, narration)
 			}
 			if code != 128+int(test.signal) {
 				t.Errorf("run code %d (%v), want %d, the status of a command that signal ended\n%s", code, runErr, 128+int(test.signal), narration)

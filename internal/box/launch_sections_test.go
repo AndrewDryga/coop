@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -25,6 +26,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/wait"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -817,6 +819,32 @@ func TestEverySignalAPersonSendsAStopRecordsItself(t *testing.T) {
 // signal and the caller gets the signal's status. A step nothing interrupts reports none, and the
 // signals take their default action again afterwards, so a Ctrl-C in the stretches no handler covers
 // still ends Coop as it always did, instead of being swallowed by a handler nobody reads.
+// A person who starts coop under nohup asked for it to outlive its terminal. Listening for SIGHUP
+// would take it back from being ignored, so a launch leaves an ignored one alone. Checked in a
+// child: once a Go program ignores a signal, every process it starts later inherits that.
+func TestListeningLeavesAnIgnoredHangupIgnored(t *testing.T) {
+	if os.Getenv("COOP_TEST_IGNORED_HANGUP") == "child" {
+		signal.Ignore(syscall.SIGHUP)
+		ctx, interrupt, stop := listenForInterrupt(context.Background())
+		_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
+		// SIGTERM follows it: by the time that one is recorded, the hangup has been dealt with.
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait.Deadline):
+		}
+		stop()
+		fmt.Printf("stop: %q, hangup still ignored: %v\n", interrupt.reason(), signal.Ignored(syscall.SIGHUP))
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestListeningLeavesAnIgnoredHangupIgnored$")
+	cmd.Env = append(os.Environ(), "COOP_TEST_IGNORED_HANGUP=child")
+	out, err := cmd.CombinedOutput()
+	if want := `stop: "stopped by SIGTERM", hangup still ignored: true`; err != nil || !strings.Contains(string(out), want) {
+		t.Fatalf("a launch under an ignored SIGHUP: %v\n%s\nwant %s: an ignored hangup is not a stop and stays ignored", err, out, want)
+	}
+}
+
 func TestUntilInterruptedStopsItsStepAndHandsTheSignalsBack(t *testing.T) {
 	for _, tc := range []struct {
 		sig    syscall.Signal

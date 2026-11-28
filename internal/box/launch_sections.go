@@ -653,7 +653,13 @@ func listenForInterrupt(parent context.Context) (context.Context, *hostInterrupt
 	ctx, cancel := context.WithCancel(parent)
 	h := &hostInterrupt{}
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	stops := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// Listening for a signal takes it back from being ignored, and a person who started coop under
+	// nohup asked for it to outlive its terminal.
+	if !signal.Ignored(syscall.SIGHUP) {
+		stops = append(stops, syscall.SIGHUP)
+	}
+	signal.Notify(signals, stops...)
 	stopped, finished := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(finished)

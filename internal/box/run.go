@@ -1057,6 +1057,18 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if filtered != nil {
 		filesystemBinding, _ = filtered.docker.(*runtime.Docker)
 	}
+	// A filesystem-protected box is torn down by THIS process too: its owner container, which the
+	// admission below starts, goes only when it is retired, by finish or by the deferred close
+	// below. So a host signal has to arrive as a cancellation here as well (hostInterrupt), or it
+	// kills coop where it stands and the owner keeps running. Deferred before that close, so it
+	// runs after it: the signals keep waking this process until the owner is gone. A launch that
+	// turns out to start a plain --rm box has no owner to retire, and gets the signals' default
+	// action back before it starts.
+	var stopFilesystemInterrupt func()
+	if spec.Ctx == nil && filtered == nil {
+		nativeCtx, interrupt, stopFilesystemInterrupt = listenForInterrupt(context.Background())
+		defer stopFilesystemInterrupt()
+	}
 	var admission *filesystemAdmission
 	filesystemClosed := false
 	// Register before the join: together also waits for peers before rethrowing
@@ -1069,7 +1081,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			filteredTornDown = true
 			result, teardownErr = filtered.teardown(spec, sections, execution, exitCode, result, stopped)
 		} else if admission != nil && !filesystemClosed {
-			result = errors.Join(result, admission.close())
+			// A box that could not be removed did not stop cleanly, whatever stopped the launch.
+			teardownErr = admission.close()
+			result = errors.Join(result, teardownErr)
 		}
 	}()
 	// Revoke credentials before filesystem reconciliation can wait on Docker.
@@ -1090,16 +1104,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		var admissionErr error
 		admission, admissionErr = selectFilesystemAdmission(nativeCtx, rt, cfg, filesystemSpec, mounts, filesystemBinding, sections.filesystemProgress)
 		return admissionErr
-	}
-	// A filesystem-protected box is torn down by THIS process too: its owner container, which the
-	// admission below starts, goes only when finish retires it. So a host signal has to arrive as a
-	// cancellation here as well (hostInterrupt), or it kills coop where it stands and the owner
-	// keeps running. A launch that turns out to start a plain --rm box has no teardown of its own
-	// to protect, and gets the signals' default action back before it starts.
-	var stopFilesystemInterrupt func()
-	if spec.Ctx == nil && filtered == nil {
-		nativeCtx, interrupt, stopFilesystemInterrupt = listenForInterrupt(context.Background())
-		defer stopFilesystemInterrupt()
 	}
 	if filtered != nil {
 		err = together(nativeCtx, prepareFilesystem, func() error { return filtered.prepareRuntime(nativeCtx) })
@@ -1703,6 +1707,8 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			if filesystemCleanup != nil {
 				retainArtifacts = true
 				runErr = errors.Join(runErr, failure)
+				// Not a clean stop: a signalled run must not end as "stopped" with the box still there.
+				teardownErr = filesystemCleanup
 			}
 		}
 		// A review's stack is as disposable as its candidate: containers, network and volumes. It is
@@ -2091,6 +2097,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	sections.starting()
 	if spec.filesystem != nil {
 		code, runErr := spec.filesystem.run(spec.Ctx, spec.filesystem.workloadImage, spec.Cmd, finalOptions, stdin, stdout, stderr, func() error { started = true; return nil })
+		if interrupt.exitCode() != 0 && errors.Is(runErr, context.Canceled) {
+			runErr = interruptedRun{} // the stop line names the signal; the cancellation is not a second fault
+		}
 		if started {
 			// Coop removes this box itself, as it does a filtered one: cleanup is announced now, and
 			// finish names the stop once the removal is confirmed.

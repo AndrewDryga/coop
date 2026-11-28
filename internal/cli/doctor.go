@@ -168,65 +168,87 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	report := &doctorReport{}
 	secrets, host, offline, taskSection, credentials, cloneSection := report.doctorSections()
 
-	var out, errOut bytes.Buffer
-	kernel := false
-	_, runErr := box.Run(a.cfg, a.rt, box.RunSpec{
-		Image: img, Repo: fixture, Workdir: "/workspace", Cmd: []string{"sh", "/probe.sh"},
-		Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut,
-		ExtraArgs: []string{"-v", probe + ":/probe.sh:ro"},
-		OnFilesystemReport: func(value box.FilesystemReport) {
-			label := "Filesystem protection: kernel BPF"
-			if value.Backend == "mounts" {
-				label = "Filesystem protection: mounts"
+	// The checks start several boxes, one after another. A box that Coop removes itself stops on a
+	// signal and returns here, so without this a Ctrl-C or kill would end one check and doctor would
+	// go on to the next. The first signal stops the box that runs and every check after it.
+	stopped, _ := box.UntilInterrupted(func(ctx context.Context) error {
+		var out, errOut bytes.Buffer
+		kernel := false
+		_, runErr := box.Run(a.cfg, a.rt, box.RunSpec{
+			Image: img, Repo: fixture, Workdir: "/workspace", Cmd: []string{"sh", "/probe.sh"},
+			Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut,
+			ExtraArgs: []string{"-v", probe + ":/probe.sh:ro"},
+			OnFilesystemReport: func(value box.FilesystemReport) {
+				label := "Filesystem protection: kernel BPF"
+				if value.Backend == "mounts" {
+					label = "Filesystem protection: mounts"
+				}
+				kernel = value.Backend == "bpf"
+				secrets.add(doctorRow{outcome: doctorInfo, label: label, reason: value.Reason})
+			},
+		})
+		results := parseProbeResults(out.String())
+		switch {
+		case runErr != nil || out.Len() == 0:
+			secrets.probeFailed("Could not run the sandbox checks", probeReason(errOut.String(), runErr, "The sandbox probe produced no output."), len(doctorSecretChecks))
+			host.unrun("Host access and privileges could not be checked", len(doctorHostChecks)+3)
+		case results["sandbox.workspace"] == "FAIL":
+			secrets.probeFailed("The test workspace is not mounted", "/workspace", len(doctorSecretChecks))
+			host.unrun("Host access and privileges could not be checked", len(doctorHostChecks)+3)
+		default:
+			for _, def := range doctorSecretChecks {
+				secrets.record(def, results[def.id] == "PASS")
 			}
-			kernel = value.Backend == "bpf"
-			secrets.add(doctorRow{outcome: doctorInfo, label: label, reason: value.Reason})
-		},
+			for _, def := range doctorHostChecks {
+				host.record(def, results[def.id] == "PASS")
+			}
+			doctorCheckUID(host, results["UID"], usingReal)
+			doctorCheckCaps(host, results["CAPS"], hardened)
+			doctorCheckPids(host, results["PIDS"], hardened, a.cfg.Pids)
+			// Launches don't test their share, so this is where kernel protection proves the spellings
+			// and aliases mounts don't cover.
+			if kernel {
+				runKernelSpellings(a, img).record(secrets)
+			}
+		}
+
+		if ctx.Err() != nil {
+			return nil
+		}
+		// Egress fails closed: a run is asked for a network (Network:true) but with COOP_EGRESS=offline;
+		// the box must still come up with only loopback, proving the toggle cuts outbound regardless.
+		doctorCheckEgress(offline, a, fixture, img)
+
+		if ctx.Err() != nil {
+			return nil
+		}
+		// The one host control surface a loop box gets: spoken to through the real transport from
+		// inside a box, it must answer only the task tools and refuse a task another live process holds.
+		if usingReal {
+			doctorCheckTaskChannel(taskSection, a, fixture, img)
+		} else {
+			taskSection.skip("Task channel not checked", "", 4)
+		}
+
+		if ctx.Err() != nil {
+			return nil
+		}
+		// A scoped agent box must preserve both the credential boundary and a writable application
+		// config home under the normal generated-mount composition.
+		doctorCheckCredAndHomeScope(credentials, a, fixture, img, usingReal)
+
+		if ctx.Err() != nil {
+			return nil
+		}
+		clone := fixture + "-clone"
+		defer os.RemoveAll(clone)
+		doctorCheckClone(cloneSection, fixture, clone)
+		return nil
 	})
-	results := parseProbeResults(out.String())
-	switch {
-	case runErr != nil || out.Len() == 0:
-		secrets.probeFailed("Could not run the sandbox checks", probeReason(errOut.String(), runErr, "The sandbox probe produced no output."), len(doctorSecretChecks))
-		host.unrun("Host access and privileges could not be checked", len(doctorHostChecks)+3)
-	case results["sandbox.workspace"] == "FAIL":
-		secrets.probeFailed("The test workspace is not mounted", "/workspace", len(doctorSecretChecks))
-		host.unrun("Host access and privileges could not be checked", len(doctorHostChecks)+3)
-	default:
-		for _, def := range doctorSecretChecks {
-			secrets.record(def, results[def.id] == "PASS")
-		}
-		for _, def := range doctorHostChecks {
-			host.record(def, results[def.id] == "PASS")
-		}
-		doctorCheckUID(host, results["UID"], usingReal)
-		doctorCheckCaps(host, results["CAPS"], hardened)
-		doctorCheckPids(host, results["PIDS"], hardened, a.cfg.Pids)
-		// Launches don't test their share, so this is where kernel protection proves the spellings
-		// and aliases mounts don't cover.
-		if kernel {
-			runKernelSpellings(a, img).record(secrets)
-		}
+	if stopped != 0 {
+		ui.Note("\nStopped before the checks finished.")
+		return stopped, nil
 	}
-
-	// Egress fails closed: a run is asked for a network (Network:true) but with COOP_EGRESS=offline;
-	// the box must still come up with only loopback, proving the toggle cuts outbound regardless.
-	doctorCheckEgress(offline, a, fixture, img)
-
-	// The one host control surface a loop box gets: spoken to through the real transport from
-	// inside a box, it must answer only the task tools and refuse a task another live process holds.
-	if usingReal {
-		doctorCheckTaskChannel(taskSection, a, fixture, img)
-	} else {
-		taskSection.skip("Task channel not checked", "", 4)
-	}
-
-	// A scoped agent box must preserve both the credential boundary and a writable application
-	// config home under the normal generated-mount composition.
-	doctorCheckCredAndHomeScope(credentials, a, fixture, img, usingReal)
-
-	clone := fixture + "-clone"
-	defer os.RemoveAll(clone)
-	doctorCheckClone(cloneSection, fixture, clone)
 
 	a.doctorReportOrphanBoxes(report, repo, withoutProject)
 	root, leftovers, err := box.LeftoverRunFolders(a.cfg, time.Now())
