@@ -590,9 +590,9 @@ func emitLoopNarration(provider string, argv []string, text string) error {
 	return nil
 }
 
-// emitLoopWatchdogEvent emits exactly one adapter-recognized streamed event: a model-progress
-// event, or (tool) an open foreground tool start. These outcomes exist to exercise the host
-// provider watchdog, so a non-streaming attempt is a scenario error.
+// emitLoopWatchdogEvent emits adapter-recognized model progress or an open foreground tool start.
+// Grok tool scenarios emit progress first so the idle deadline is armed before the tool opens.
+// These outcomes exercise the host provider watchdog, so a non-streaming attempt is a scenario error.
 func emitLoopWatchdogEvent(provider string, argv []string, tool bool) error {
 	if !loopStreaming(provider, argv) {
 		return errors.New("watchdog fixture outcomes require a streaming attempt")
@@ -623,6 +623,7 @@ func emitLoopWatchdogEvent(provider string, argv []string, tool bool) error {
 		}
 		_ = encoder.Encode(map[string]any{"type": "message", "role": "assistant", "content": "fixture watchdog progress"})
 	case "grok":
+		_ = encoder.Encode(map[string]any{"type": "text", "data": "fixture watchdog progress"})
 		if tool {
 			_ = encoder.Encode(map[string]any{
 				"type": "tool_call", "toolCallId": loopWatchdogToolID, "toolName": "run_terminal_command", "kind": "execute",
@@ -630,7 +631,6 @@ func emitLoopWatchdogEvent(provider string, argv []string, tool bool) error {
 			})
 			return nil
 		}
-		_ = encoder.Encode(map[string]any{"type": "text", "data": "fixture watchdog progress"})
 	default:
 		return fmt.Errorf("unsupported watchdog provider %q", provider)
 	}

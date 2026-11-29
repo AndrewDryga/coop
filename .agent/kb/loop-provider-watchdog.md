@@ -2,8 +2,8 @@
 name: loop-provider-watchdog
 description: built-in attempts always stream; the watchdog is ARMED by default (10m/30m/2h) and trusts only decoder events, and the box's own process group makes redirected loops handle stop signals themselves
 subsystem: loop
-sources: [internal/loop/watchdog.go, internal/loop/watchdog_test.go, internal/box/supervisor/main.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/loop/loop.go, internal/loop/iteration.go, internal/loop/ratelimit.go, internal/agent/agent.go, internal/agent/grok.go, internal/box/run.go, internal/runtime/runtime.go]
-updated: 2026-11-17
+sources: [internal/loop/watchdog.go, internal/loop/watchdog_test.go, internal/box/supervisor/main.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/loop/loop.go, internal/loop/iteration.go, internal/loop/ratelimit.go, internal/agent/agent.go, internal/agent/grok.go, internal/box/run.go, internal/runtime/runtime.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/scripted_loop_watchdog_process_e2e_test.go]
+updated: 2026-11-29
 ---
 
 Every built-in loop/review/preflight attempt requests the provider's structured stream —
@@ -115,11 +115,15 @@ Traps the code doesn't obviously carry:
   `tool_call` itself (a failing shell completes with a non-zero `rawOutput.exit_code`). A new
   adapter whose stream has no tool ids would have a long gate killed at the idle deadline, so probe
   it first. The process e2e scripts grok TOOL scenarios like the others (`tool-gated-complete`,
-  `tool-wait`).
+  `tool-wait`). These fixtures emit text progress before Grok's tool call: unlike Claude's
+  assistant tool-use envelope, a Grok tool call does not report progress separately. Without
+  that text event, removing the tool-start deadline switch leaves the 20s start deadline
+  running, so the 6s tool hold falsely passes instead of testing suspension of the 4s idle deadline.
 - Parent cancellation always wins over a watchdog fire (`ctx.Err()` guard in runIterationWithMode):
   an interrupted run stays `interrupted`, never a provider timeout.
 
 ## Changelog
+- 2026-11-29 — Grok watchdog fixtures arm idle before opening a tool; pinned the false-positive trap against the decoder and process test.
 - 2026-11-17 — dated the client-version observations as captures and named the current pins (audit K3-5; checked the pins in internal/agent/codex.go, grok.go, claude.go).
 - 2026-11-17 — the 900s drain default lives in the box supervisor (`descendantTimeout`), which the
   deadline test reads; the cancellation guard is in runIterationWithMode. Sources updated.
