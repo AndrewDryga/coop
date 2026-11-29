@@ -16,7 +16,7 @@ lead:
   # signed-in account (rotating on a rate limit); @account pins one. A loop
   # rotates the list top-to-bottom. The configured targets below define the
   # models and effort; a single-item list has no cross-model fallback.
-  agent: [codex:gpt-6-astra/xhigh]
+  agent: [codex:gpt-6-astra/high]
 
   # prompt — OPTIONAL Markdown appended to (never replacing) the generated lead
   # contract. init scaffolds roles/lead.md; edit it, or delete it and this line.

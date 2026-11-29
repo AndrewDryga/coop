@@ -4,7 +4,7 @@ description: validation matches the changed surface; unrelated slow suites run o
 scope: agent-workflow
 sources: [AGENTS.md, internal/loop/prompts.go, .agent/loop.yaml, .agent/skills/work/SKILL.md, .agent/skills/sweep/SKILL.md, .agent/skills/review-board/SKILL.md, Makefile]
 check: none
-updated: 2026-11-07
+updated: 2026-11-28
 ---
 
 # Match validation to the changed surface and honor focused verification requests
@@ -17,7 +17,9 @@ behavioral or provider matrix for prose or metadata it cannot exercise:
 - generated docs only → the owning docs check;
 - executable source → focused tests and `make check-local SCOPE=<owner>` while iterating,
   then broad free proof once on the completed candidate; shared/build/workflow or unknown
-  inputs fall back to broad checks.
+  inputs fall back to broad checks. In `coop loop` the completed candidate is the run: a task's
+  worker stops at `make check-local`, and the final review sends the last task back once for
+  `make check` (`.agent/loop.yaml`).
 
 A copied task-template line saying `make check` does not override this rule. Correct the task to
 name the relevant validation instead of spending time on unrelated tests. Run the full gate for a
@@ -73,6 +75,9 @@ operation approval. CI stays Make-owned and preserves its complete free acceptan
 do not change runtime acceptance to speed supervision.
 
 ## Changelog
+- 2026-11-28 — the owner asked loops to run the full gate once per run, not per task: every task
+  in a long run spent 30-40 minutes on `make check` in its box. Workers stop at
+  `make check-local`; the final review asks the last task for `make check` once.
 - 2026-11-07 — loop worker prompts follow this rule: a task runs the checks its project requires
   ("run the gate, then commit" and "Run the final gate" made every small task run the full gate);
   a broad gate a project defers to final signoff is run by the reopened latest task, which may

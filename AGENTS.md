@@ -53,7 +53,10 @@ need broad proof, not a guessed narrow owner.
 
 `make check` is the broad free gate: lint, ShellCheck, builds, vulnerability scan, generated
 docs, tool tests, rules, scripted-process tests and the unit tests under the race detector. Run it
-once on the completed executable candidate, not after each small edit. CI uses the same Make-owned
+once on the completed executable candidate, not after each small edit. In `coop loop` the candidate
+is the whole run: each task's worker runs only `make check-local SCOPE=<owner>` and the focused
+tests its task names, and the final review sends the run's last task back once to run `make check`
+on the finished tree; a task that says "make check" is met by that run. CI uses the same Make-owned
 checks and also runs the unit tests plain. Live provider calls are explicit and never a release
 prerequisite. Prose-only changes use their actual owner.
 
