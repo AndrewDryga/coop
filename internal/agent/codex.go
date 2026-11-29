@@ -189,6 +189,10 @@ func codexBrokerRoutes(selection string) ([]NativeBrokerRoute, error) {
 	paged("/backend-api/ps/plugins/installed", NativeBrokerQuery{Name: "scope", Values: []string{"GLOBAL", "WORKSPACE"}}, scopedLimit, downloads)
 	paged("/backend-api/ps/plugins/list", NativeBrokerQuery{Name: "scope", Values: []string{"GLOBAL"}}, limit)
 	add("GET", "/backend-api/ps/plugins/suggested/codex", "scope=GLOBAL")
+	// 0.171.0's plugin discovery reads both lines at startup (captured offline through a TLS
+	// proxy with the public broker selector). Keep includeInstalled=false an exact query.
+	add("GET", "/backend-api/ps/plugins/tooling-state/turtle", "")
+	add("GET", "/backend-api/ps/plugins/suggested/codex", "scope=GLOBAL&includeInstalled=false")
 	return out, nil
 }
 

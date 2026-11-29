@@ -103,6 +103,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [native-credential-custody](native-credential-custody.md) — canonical credential custody is read plainly under a flock; a login only the pre-v11 folders hold is refused by name; launch mounts that overlap protected state are refused
 - [native-broker-account-discovery](native-broker-account-discovery.md) — guard-selected public account aliases must match native discovery without changing workspace routing
 - [native-broker-dropped-queries](native-broker-dropped-queries.md) — a route may admit a query parameter and not forward it; only a filtered run drops it, because open runs share the broker (Codex installed-plugin download links)
+- [native-broker-codex-plugin-discovery](native-broker-codex-plugin-discovery.md) — exact Codex startup plugin reads and an offline capture that needs no credential file
 - [native-broker-managed-policy](native-broker-managed-policy.md) — Claude policy retrieval needs its exact native settings route and must retain genuine upstream policy and errors
 - [native-broker-marketplace](native-broker-marketplace.md) — Claude's cold interactive official-marketplace bootstrap uses pointer-gated, bounded public routes on downloads.claude.ai while preserving ordinary policy on every other request
 - [native-broker-images](native-broker-images.md) — Codex generation and editing require exact image routes for each provider credential family
