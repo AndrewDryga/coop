@@ -64,6 +64,39 @@ func TestLocalCheckScopesCoverReverseConsumers(t *testing.T) {
 	}
 }
 
+// check-local splits a TEST_PARTS package only in a scope that runs it, under the same spelling, so
+// a name no LOCAL_ list carries would split nothing.
+func TestTestPartsNameCheckLocalPackages(t *testing.T) {
+	data, err := os.ReadFile("../Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parts []string
+	inScope := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		name, value, ok := strings.Cut(line, " := ")
+		switch {
+		case ok && strings.HasPrefix(name, "LOCAL_"):
+			for _, pkg := range strings.Fields(value) {
+				inScope[pkg] = true
+			}
+		case ok && name == "TEST_PARTS":
+			for _, field := range strings.Fields(value) {
+				pkg, _, _ := strings.Cut(field, "=")
+				parts = append(parts, pkg)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		t.Fatal("the Makefile has no TEST_PARTS")
+	}
+	for _, pkg := range parts {
+		if !inScope[pkg] {
+			t.Errorf("TEST_PARTS names %s, which no LOCAL_ list runs", pkg)
+		}
+	}
+}
+
 // ./... skips testdata folders, so a fixture program the suites build gets vet and Staticcheck only
 // if lint names it. Every testdata folder holding Go source must be in TESTDATA_PACKAGES.
 func TestLintCoversEveryTestdataProgram(t *testing.T) {

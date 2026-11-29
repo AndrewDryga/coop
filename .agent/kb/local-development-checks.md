@@ -2,8 +2,8 @@
 name: local-development-checks
 description: explicit local check scopes, reverse-consumer guard and conservative broad fallback
 subsystem: development
-sources: [Makefile, internal/local_checks_test.go, release_test.go, runtime_selection_test.go, live_selection_test.go, AGENTS.md, CONTRIBUTING.md, .agent/project.yaml, internal/testutil/procharness/binaries.go, internal/testutil/procharness/binaries_test.go, internal/testutil/procharness/stdio.go, internal/testutil/procharness/capture.go, internal/testutil/gitrepo/committed.go, internal/scaffold/adapter_manifest_test.go, internal/scaffold/scaffold_test.go, .github/workflows/ci.yml]
-updated: 2026-11-28
+sources: [Makefile, tools/testshard/main.go, internal/local_checks_test.go, release_test.go, runtime_selection_test.go, live_selection_test.go, AGENTS.md, CONTRIBUTING.md, .agent/project.yaml, internal/testutil/procharness/binaries.go, internal/testutil/procharness/binaries_test.go, internal/testutil/procharness/stdio.go, internal/testutil/procharness/capture.go, internal/testutil/gitrepo/committed.go, internal/scaffold/adapter_manifest_test.go, internal/scaffold/scaffold_test.go, .github/workflows/ci.yml]
+updated: 2026-11-29
 ---
 
 `make check-local SCOPE=<owner>` has explicit rules/docs and six Go scopes: agent, runtime,
@@ -11,6 +11,14 @@ sessions (session + sessionsvc), tasks (internal/tasks only), connector (workerc
 Go scopes include reviewed reverse consumers, capped unit tests and both-platform/all-tag vet.
 Tagged live suites are compiled, not run. For the fastest edit loop, use the owning named test
 with `go test ... -run ...`; reverse-consumer batches can still be substantial.
+
+Go scopes run their tests through `tools/testshard` under `LOCAL_SLOT`: the packages in
+`TEST_PARTS` (sessionsvc and acpproxy, 2026-11-29) run as several `go test` processes. Their tests
+run one at a time and mostly wait, so each outlasted the rest of the suite; `go test -p` overlaps
+packages, not tests. The last part runs every test the other parts were not given, so a test the
+listing misses still runs once. A failing part prints `FAIL ... (part i/N)` and the final
+`testshard: FAIL` line names it; rerun one test with `go test -run '^Name$' ./internal/<pkg>`.
+`TestTestPartsNameCheckLocalPackages` holds the table's names to the `LOCAL_` lists.
 
 Missing/unknown/wildcard/multiword scopes take the full free `make check` gate. There is no
 automatic changed-file selector. Shared foundations, build tags, modules, toolchains, harnesses
@@ -72,6 +80,7 @@ owners still build their real inputs. Pure log cap/rune tests avoid full review 
 large-output pager, HTTP, session custody and failed-review owners remain.
 
 ## Changelog
+- 2026-11-29 — check-local runs sessionsvc and acpproxy as several processes (tools/testshard).
 - 2026-11-28 — isolate corruption checks on an unexecuted copy after Linux ETXTBSY repro.
 - 2026-10-28 — documented the embedded-template output fingerprint after approved skill edits
   passed focused copy checks but left five manifest expectations stale; reproduced the failure

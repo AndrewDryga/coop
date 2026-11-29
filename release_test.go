@@ -493,9 +493,9 @@ func TestReleaseLocalChecksTakeAGateSlot(t *testing.T) {
 	recipe, _, _ = strings.Cut(recipe, "\nelse ")
 	tests := 0
 	for _, line := range strings.Split(recipe, "\n") {
-		if strings.Contains(line, "go test") {
+		if strings.Contains(line, "go test") || strings.Contains(line, "tools/testshard") {
 			tests++
-			if !strings.HasPrefix(line, "\t@$(LOCAL_SLOT) go test ") {
+			if !strings.HasPrefix(line, "\t@$(LOCAL_SLOT) go test ") && !strings.HasPrefix(line, "\t@$(LOCAL_SLOT) go run ./tools/testshard ") {
 				t.Errorf("check-local runs tests without a gate slot: %q", line)
 			}
 		}

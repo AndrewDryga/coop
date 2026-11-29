@@ -55,5 +55,6 @@ gate_sources:
   - tools/aligncomments/main.go
   - tools/gendocs/main.go
   - tools/gateslot/main.go
+  - tools/testshard/main.go
   - tools/staticcheck.mod
   - tools/staticcheck.sum

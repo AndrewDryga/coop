@@ -316,13 +316,20 @@ LOCAL_tasks := . ./internal ./internal/acpctl ./internal/acpproxy ./internal/acp
 LOCAL_connector := . ./internal ./internal/acpctl ./internal/acpproxy ./internal/acpproxy/testdata/acpfixture ./internal/cli ./internal/cli/testdata/providerfixture ./internal/forkctl ./internal/sessionsvc ./internal/workerconnector ./tools/gendocs ./internal/box/testdata/mcpprobe ./internal/fleet
 LOCAL_cli := . ./internal ./internal/acpctl ./internal/acpproxy ./internal/acpproxy/testdata/acpfixture ./internal/cli ./internal/cli/testdata/providerfixture ./tools/gendocs ./internal/box/testdata/mcpprobe
 
+# The packages check-local runs as several processes (tools/testshard), and how many: their tests
+# run one after another and mostly wait, so each alone outlasted the rest of the suite. In a loop
+# box's image, with temp files in memory, the tasks scope's tests took 243 s with go test -p 4 and
+# 158 s split with -p 6 (2026-11-29; sessionsvc 173 s and acpproxy 162 s whole, the next package
+# 68 s), and the whole check-local 377-681 s and 293-313 s beside a running loop.
+TEST_PARTS := ./internal/sessionsvc=3 ./internal/acpproxy=3
+
 ITERATION_SCOPE := $(if $(filter 1,$(words $(SCOPE))),$(filter agent runtime sessions tasks connector cli,$(SCOPE)))
 ifneq ($(ITERATION_SCOPE),)
 check-local: require-git-lfs fmt-check ## Scoped local checks; SCOPE=docs|rules|agent|runtime|sessions|tasks|connector|cli (unknown = broad)
 	@echo 'Local checks: $(ITERATION_SCOPE) owner and reverse consumers; no race or live providers'
 	@for os in linux darwin; do CGO_ENABLED=0 GOOS=$$os go vet $(LOCAL_$(ITERATION_SCOPE)) || exit 1; done
 	@for os in linux darwin; do CGO_ENABLED=0 GOOS=$$os go vet -tags $(VET_TAGS) $(LOCAL_$(ITERATION_SCOPE)) || exit 1; done
-	@$(LOCAL_SLOT) go test -count=1 -p 4 -timeout 20m $(LOCAL_$(ITERATION_SCOPE))
+	@$(LOCAL_SLOT) go run ./tools/testshard -p 6 -parts '$(TEST_PARTS)' -flags '-count=1 -timeout 20m' $(LOCAL_$(ITERATION_SCOPE))
 else ifeq ($(SCOPE),docs)
 check-local: docs-check align rules-check
 	@echo 'Local checks: docs, site content, alignment and rules'
