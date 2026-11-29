@@ -3,7 +3,7 @@ name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
 sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
-updated: 2026-11-17
+updated: 2026-11-29
 ---
 
 A filtered box runs the locked client image, which carries the asdf binary but installs nothing on
@@ -47,7 +47,7 @@ gate share the limit; keep its slot count equal to `tools/gateslot`'s. Both set
 `COOP_GATE_SLOT_HELD` for the gate they run, and a gate that finds it set runs at once: the merge
 gate's `coop-gate-slot make check` takes one slot, not two. Without that, two merges at once held
 both slots and each make check inside waited forever. `make check-local` runs its `go test` step
-under the same slots (`GATE_SLOT` in the Makefile); its vet steps run without one.
+under the same slots (`LOCAL_SLOT` in the Makefile); its vet steps run without one.
 
 On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a quarter of `--memory`,
 at least 512m, 2g with no limit), and a gate with no `TMPDIR` gets a folder of its own in it
@@ -58,13 +58,24 @@ keeps it, and Go's folder with it. The exit trap does not run when dash is kille
 trap on TERM would hold a helper-only SIGTERM until the gate ends, so a killed gate leaves its folder
 and each gate starts by removing `run.*` folders more than four hours old. A filtered launch accepts
 exactly that tmpfs: `validateMountsContext` recomputes it from the `--memory` in the same options.
-`tools/gateslot` sets none of this, so coop's own `make check` keeps `/tmp` unless it runs under
-`coop-gate-slot`.
+coop's own `make check-local` tests do the same through `tools/gateslot -tmp /tmp/coop-gate`
+(`LOCAL_SLOT` in the Makefile, held to `box.GateTmpPath` by `TestReleaseLocalChecksTakeAGateSlot`):
+in the box image internal/tasks took 163 s with its temp files on the VM disk and 54 s in memory,
+and `check-local SCOPE=tasks` 543 s and 322 s, using at most 588 MiB of the 2g folder. coop's own
+`make check` stays on disk (`GATE_SLOT`, no `-tmp`): its five test owners at once filled the 2g
+folder and the linker failed with "no space left on device". Moving only `TMPDIR` there does not
+work either: with `GOTMPDIR` on disk the sessionsvc tests' `t.TempDir` folders landed there while
+teststate's root stayed in memory, and the fork code refused the two disks ("forks need the fork's
+folder ... on one disk"). The fork merge gate runs `coop-gate-slot make check`, which puts the whole
+full gate in that 2g folder, so it can hit the same limit.
 
 `coop init` in this repo also installs its generic `.githooks/` gate and sets `core.hooksPath`; coop
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+- 2026-11-29 — coop's own check-local tests keep their temp files in `/tmp/coop-gate` through
+  `tools/gateslot -tmp`; the full gate does not fit the 2g folder and stays on disk (task
+  2026-11-29-keep-coop-s-own-gate-temp-files-in-the-box-s-mem).
 - 2026-11-17 — ShellCheck is pinned too: the Dockerfile installs the Makefile's SHELLCHECK_VERSION from its release archive by digest instead of Debian's copy; TestShellCheckPinMatchesEverywhere holds Makefile, CI and Dockerfile equal.
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K2-6; checked with grep).
 - 2026-11-10 — added the pinned npm audit tool and its requested registry domain; verified the

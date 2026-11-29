@@ -252,6 +252,12 @@ GATE_GOCACHE ?= $(HOME)/.cache/coop-gate/go-build
 # folder first on PATH, where a stale staticcheck or govulncheck would shadow the caller's pinned
 # ones, so the gate gets the caller's PATH back.
 GATE_SLOT := go run ./tools/gateslot "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
+# check-local's tests also keep their temp files in a coop box's memory folder (box.GateTmpPath), as
+# the box's coop-gate-slot does: on the box's disk an fsync is slow, and internal/tasks' tests took
+# 163 s there and 54 s in memory (2026-11-29, loop box image). They used under 600 MiB of the folder's
+# 2g. The full gate's suites fill it, and Go's build folder and the tests' must share one disk, so
+# make check stays on disk. On a host without the folder nothing changes.
+LOCAL_SLOT := go run ./tools/gateslot -tmp /tmp/coop-gate "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
 check: export GOCACHE := $(GATE_GOCACHE)
 check: export GOFLAGS := $(strip $(shell go env GOFLAGS) -trimpath)
 check: ## Full free gate: the static owner, then the test owners side by side (CI also runs check-unit)
@@ -316,7 +322,7 @@ check-local: require-git-lfs fmt-check ## Scoped local checks; SCOPE=docs|rules|
 	@echo 'Local checks: $(ITERATION_SCOPE) owner and reverse consumers; no race or live providers'
 	@for os in linux darwin; do CGO_ENABLED=0 GOOS=$$os go vet $(LOCAL_$(ITERATION_SCOPE)) || exit 1; done
 	@for os in linux darwin; do CGO_ENABLED=0 GOOS=$$os go vet -tags $(VET_TAGS) $(LOCAL_$(ITERATION_SCOPE)) || exit 1; done
-	@$(GATE_SLOT) go test -count=1 -p 4 -timeout 20m $(LOCAL_$(ITERATION_SCOPE))
+	@$(LOCAL_SLOT) go test -count=1 -p 4 -timeout 20m $(LOCAL_$(ITERATION_SCOPE))
 else ifeq ($(SCOPE),docs)
 check-local: docs-check align rules-check
 	@echo 'Local checks: docs, site content, alignment and rules'

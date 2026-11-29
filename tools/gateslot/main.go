@@ -11,17 +11,22 @@
 // the gate's own timeouts. A gate inside another, such as this repo's make check under the fork
 // merge gate's coop-gate-slot, runs at once in the outer gate's slot.
 //
-//	go run ./tools/gateslot DIR COMMAND [ARG...]
+// With -tmp, a gate keeps its temp files in that folder, as coop-gate-slot does in a box's memory
+// folder: see gateTmpEnv.
+//
+//	go run ./tools/gateslot [-tmp DIR] SLOTDIR COMMAND [ARG...]
 package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -36,16 +41,19 @@ const slots = 2
 const held = "COOP_GATE_SLOT_HELD"
 
 func main() {
-	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: gateslot DIR COMMAND [ARG...]")
+	tmp := flag.String("tmp", "", "keep the gate's temp files in a folder of its own in `DIR` when it exists")
+	flag.Parse()
+	if flag.NArg() < 2 {
+		fmt.Fprintln(os.Stderr, "usage: gateslot [-tmp DIR] SLOTDIR COMMAND [ARG...]")
 		os.Exit(2)
 	}
-	os.Exit(gate(os.Args[1], slots, time.Second, os.Stderr, os.Args[2:]))
+	os.Exit(gate(flag.Arg(0), *tmp, slots, time.Second, os.Stderr, flag.Args()[1:]))
 }
 
 // gate waits for one of n slots under dir, then runs argv with the slot held and returns its exit
-// status. Inside another gate it runs argv at once, in that gate's slot.
-func gate(dir string, n int, poll time.Duration, stderr io.Writer, argv []string) int {
+// status. Inside another gate it runs argv at once, in that gate's slot. tmp, when not empty, is
+// the folder for its temp files (gateTmpEnv).
+func gate(dir, tmp string, n int, poll time.Duration, stderr io.Writer, argv []string) int {
 	if os.Getenv(held) == "" {
 		start := time.Now()
 		slot, err := acquire(dir, n, poll, func() {
@@ -62,7 +70,9 @@ func gate(dir string, n int, poll time.Duration, stderr io.Writer, argv []string
 	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = append(os.Environ(), held+"=1")
+	env, cleanup := gateTmpEnv(tmp, time.Now())
+	defer cleanup()
+	cmd.Env = append(append(os.Environ(), env...), held+"=1")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(stderr, "gateslot: %v\n", err)
@@ -90,6 +100,36 @@ func gate(dir string, n int, poll time.Duration, stderr io.Writer, argv []string
 		return 1
 	}
 	return 0
+}
+
+// gateTmpEnv returns the variables that keep a gate's temp files in a folder of its own in tmp, and
+// the cleanup that removes it, as coop-gate-slot does: TMPDIR, and GOTMPDIR unless the gate set
+// one. A gate with a TMPDIR keeps it, and so does one where tmp is missing or not writable, such as
+// a host. A gate killed before its cleanup leaves its folder, so the ones over four hours old go
+// first.
+func gateTmpEnv(tmp string, now time.Time) ([]string, func()) {
+	nothing := func() {}
+	if tmp == "" || os.Getenv("TMPDIR") != "" {
+		return nil, nothing
+	}
+	entries, _ := os.ReadDir(tmp) // a missing folder lists nothing, and MkdirTemp below fails
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "run.") {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) > 4*time.Hour {
+			_ = os.RemoveAll(filepath.Join(tmp, entry.Name()))
+		}
+	}
+	run, err := os.MkdirTemp(tmp, "run.")
+	if err != nil {
+		return nil, nothing
+	}
+	env := []string{"TMPDIR=" + run}
+	if os.Getenv("GOTMPDIR") == "" {
+		env = append(env, "GOTMPDIR="+run)
+	}
+	return env, func() { _ = os.RemoveAll(run) }
 }
 
 // acquire returns the open file of the first free slot of n under dir, trying again every poll. It

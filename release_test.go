@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"go.yaml.in/yaml/v3"
 )
@@ -475,11 +476,14 @@ func TestReleaseLocalGateRunsEveryCIOwner(t *testing.T) {
 
 // TestReleaseLocalChecksTakeAGateSlot keeps check-local's 20-minute suites under the host's gate
 // slots, as make check is: several agents' local checks at once overloaded the host until suites
-// timed out. Every go test line of the scoped recipe runs through GATE_SLOT, the slots make check
-// takes.
+// timed out. Every go test line of the scoped recipe runs through LOCAL_SLOT, the slots make check
+// takes, with its temp files in a box's memory folder.
 func TestReleaseLocalChecksTakeAGateSlot(t *testing.T) {
 	if slot := makeVariable(t, "GATE_SLOT"); slot != `go run ./tools/gateslot "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"` {
 		t.Errorf("GATE_SLOT = %q; want tools/gateslot on the slots in ~/.cache/coop-gate/slots", slot)
+	}
+	if slot := makeVariable(t, "LOCAL_SLOT"); slot != `go run ./tools/gateslot -tmp `+box.GateTmpPath+` "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"` {
+		t.Errorf("LOCAL_SLOT = %q; want tools/gateslot on the same slots, with -tmp %s", slot, box.GateTmpPath)
 	}
 	makefile, err := os.ReadFile("Makefile")
 	if err != nil {
@@ -491,7 +495,7 @@ func TestReleaseLocalChecksTakeAGateSlot(t *testing.T) {
 	for _, line := range strings.Split(recipe, "\n") {
 		if strings.Contains(line, "go test") {
 			tests++
-			if !strings.HasPrefix(line, "\t@$(GATE_SLOT) go test ") {
+			if !strings.HasPrefix(line, "\t@$(LOCAL_SLOT) go test ") {
 				t.Errorf("check-local runs tests without a gate slot: %q", line)
 			}
 		}
