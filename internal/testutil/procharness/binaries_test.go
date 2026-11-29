@@ -84,8 +84,25 @@ func TestBinaryCacheReusesBytesWithoutSharingCaseFiles(t *testing.T) {
 		}
 		if i == 0 {
 			first = info
-			if err := os.WriteFile(dest, []byte("case-local damage"), 0o700); err != nil {
+			// Linux can still refuse writes to a Go executable after the child exits.
+			// Damage an unexecuted copy so this checks cache isolation, not executable lifetime.
+			damaged := filepath.Join(filepath.Dir(dest), "damaged")
+			if err := cache.Copy(t.Context(), root, damaged, ".", tags...); err != nil {
 				t.Fatal(err)
+			}
+			damagedInfo, err := os.Stat(damaged)
+			if err != nil || os.SameFile(info, damagedInfo) {
+				t.Fatalf("damage copy does not have an independent inode: %v, %v", damagedInfo, err)
+			}
+			damage := []byte("case-local damage")
+			if err := os.WriteFile(damaged, damage, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := cache.Copy(t.Context(), root, damaged, ".", tags...); !os.IsExist(err) {
+				t.Fatalf("existing damage copy was overwritten: %v", err)
+			}
+			if got, err := os.ReadFile(damaged); err != nil || string(got) != string(damage) {
+				t.Fatalf("existing damage copy changed: %q, %v", got, err)
 			}
 		}
 		if err := cache.Copy(t.Context(), root, dest, ".", tags...); !os.IsExist(err) {

@@ -2,8 +2,8 @@
 name: local-development-checks
 description: explicit local check scopes, reverse-consumer guard and conservative broad fallback
 subsystem: development
-sources: [Makefile, internal/local_checks_test.go, release_test.go, runtime_selection_test.go, live_selection_test.go, AGENTS.md, CONTRIBUTING.md, .agent/project.yaml, internal/testutil/procharness/binaries.go, internal/testutil/procharness/stdio.go, internal/testutil/procharness/capture.go, internal/testutil/gitrepo/committed.go, internal/scaffold/adapter_manifest_test.go, internal/scaffold/scaffold_test.go, .github/workflows/ci.yml]
-updated: 2026-10-28
+sources: [Makefile, internal/local_checks_test.go, release_test.go, runtime_selection_test.go, live_selection_test.go, AGENTS.md, CONTRIBUTING.md, .agent/project.yaml, internal/testutil/procharness/binaries.go, internal/testutil/procharness/binaries_test.go, internal/testutil/procharness/stdio.go, internal/testutil/procharness/capture.go, internal/testutil/gitrepo/committed.go, internal/scaffold/adapter_manifest_test.go, internal/scaffold/scaffold_test.go, .github/workflows/ci.yml]
+updated: 2026-11-28
 ---
 
 `make check-local SCOPE=<owner>` has explicit rules/docs and six Go scopes: agent, runtime,
@@ -56,6 +56,11 @@ change PATH/HOME. Canonical source root, package and normalized build tags disti
 builds with different tags never alias. Every case gets a new writable executable inode.
 Do not change source/build inputs during m.Run or treat this as persistent cross-version caching.
 
+Corruption checks use a separate never-executed copy and retain same-inode damage, then verify
+subsequent executable identity and refusal to overwrite an existing destination. An isolated
+Linux/arm64 probe reproduced post-CombinedOutput ETXTBSY without BinaryCache; the kernel holder
+remains unidentified.
+
 ACP/task helpers own their stdout reader independently of Cmd.Wait; final buffered frames cannot
 be lost when the child is reaped. Cleanup is registered before readiness and joins readers and
 the one Wait receipt. Shared capture drains concurrently and restores streams on panic/Goexit,
@@ -67,6 +72,7 @@ owners still build their real inputs. Pure log cap/rune tests avoid full review 
 large-output pager, HTTP, session custody and failed-review owners remain.
 
 ## Changelog
+- 2026-11-28 — isolate corruption checks on an unexecuted copy after Linux ETXTBSY repro.
 - 2026-10-28 — documented the embedded-template output fingerprint after approved skill edits
   passed focused copy checks but left five manifest expectations stale; reproduced the failure
   and confirmed that restoring only the four prior skill templates restores the old fingerprints.
