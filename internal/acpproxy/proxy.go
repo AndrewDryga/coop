@@ -3523,12 +3523,13 @@ func loadRequest(id, sid string, params json.RawMessage) []byte {
 	return append(out, '\n')
 }
 
+// Operational failures use internal error; ACP reserves -32000 for authentication required.
 func errorResponse(id string) []byte {
-	return []byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32000,"message":"The agent restarted — send your message again."}}` + "\n")
+	return []byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32603,"message":"The agent restarted — send your message again."}}` + "\n")
 }
 
 func switchPendingResponse(id string) []byte {
-	return []byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32000,"message":"The agent is switching. Wait for the switch to finish, then retry this request."}}` + "\n")
+	return []byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32603,"message":"The agent is switching. Wait for the switch to finish, then retry this request."}}` + "\n")
 }
 
 func successResponse(id string) []byte {
@@ -3545,7 +3546,7 @@ func sessionUnavailableResponse(id, sessionID, provider string) []byte {
 // noBoxResponse answers a request no box is running to take, as when every start failed: there is no
 // session or provider to name, only where the reason is.
 func noBoxResponse(id string) []byte {
-	return []byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32000,"message":"Coop could not start this project's box, so this request has nowhere to go. The reason is in the agent log."}}` + "\n")
+	return []byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32603,"message":"Coop could not start this project's box, so this request has nowhere to go. The reason is in the agent log."}}` + "\n")
 }
 
 func sessionIDCollisionResponse(id, sessionID string) []byte {

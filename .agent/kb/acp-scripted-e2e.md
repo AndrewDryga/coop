@@ -2,8 +2,8 @@
 name: acp-scripted-e2e
 description: ACP state machines are exhaustive in the scripted runtime; real adapters get an isolated conformance layer
 subsystem: acp
-sources: [Makefile, internal/acpproxy/scripted_matrix_e2e_test.go, internal/acpproxy/scripted_startup_e2e_test.go, internal/acpproxy/scripted_cancel_e2e_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, internal/acpproxy/testdata/acpfixture/main.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/cleanup.go]
-updated: 2026-11-17
+sources: [Makefile, internal/acpproxy/proxy.go, internal/acpproxy/proxy_test.go, internal/acpproxy/scripted_matrix_e2e_test.go, internal/acpproxy/scripted_startup_e2e_test.go, internal/acpproxy/scripted_cancel_e2e_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, internal/acpproxy/testdata/acpfixture/main.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/cleanup.go]
+updated: 2026-11-29
 ---
 
 `COOP_RUNTIME` lets process tests drive the built outer supervisor, inner re-exec, controller,
@@ -51,9 +51,15 @@ scripted `TestScriptedACP*` suite has no build tag and runs with the ordinary un
 `make live-process-control` only compiles the `acpe2e` package, so its live tests keep building.
 The installed-adapter prompts remain opt-in.
 
+ACP reserves `-32000` for authentication required. The proxy's restart, switch-pending and no-box
+responses use `-32603` (internal error), preserving their recovery messages. The proxy tests pin
+those codes, request IDs and newline framing, and preserve upstream authentication errors with
+their data. Protocol tests do not prove how a particular editor renders the response.
+
 Related: [[acp-replay-publication]], [[acp-target-commit]], [[acp-carry-echo]].
 
 ## Changelog
+- 2026-11-29 — documented operational error codes and the boundary between protocol and editor UI proof.
 - 2026-11-17 — the scripted suite runs with the ordinary unit and race tests; live-process-control only compiles acpe2e (audit K1-7; checked the Makefile target and the build tags in internal/acpproxy).
 - 2026-11-04 — dropped the sentence on the removed `cooplivetest` registry, control descriptor and
   credential revocation; the 2026-10-15 entry below records the removal.

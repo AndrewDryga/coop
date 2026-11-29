@@ -944,7 +944,9 @@ func TestProxySerializesResponseRecoveryWithEditorControl(t *testing.T) {
 
 	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":9,"method":"custom","params":{}}`)
 	readLine(t, h.childIn[0])
-	responseWritten := writeLineAsync(h.children[0].outW, `{"jsonrpc":"2.0","id":9,"error":{"code":-32000,"message":"authentication required"}}`)
+	const upstreamMessage = "authentication required"
+	upstreamData := json.RawMessage(`{"account":"work","retryable":false}`)
+	responseWritten := writeLineAsync(h.children[0].outW, `{"jsonrpc":"2.0","id":9,"error":{"code":-32000,"message":"authentication required","data":{"account":"work","retryable":false}}}`)
 	select {
 	case <-responseEntered:
 	case <-time.After(3 * time.Second):
@@ -960,8 +962,23 @@ func TestProxySerializesResponseRecoveryWithEditorControl(t *testing.T) {
 	if err := <-responseWritten; err != nil {
 		t.Fatal(err)
 	}
-	if id := idStr(t, readLine(t, h.clientOut)); id != "9" {
+	firstResponse := readLine(t, h.clientOut)
+	if id := idStr(t, firstResponse); id != "9" {
 		t.Fatalf("first editor response id = %q, want 9", id)
+	}
+	var forwarded struct {
+		JSONRPC string `json:"jsonrpc"`
+		Error   struct {
+			Code    int             `json:"code"`
+			Message string          `json:"message"`
+			Data    json.RawMessage `json:"data"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(firstResponse, &forwarded); err != nil {
+		t.Fatalf("decode forwarded authentication error: %v", err)
+	}
+	if forwarded.JSONRPC != "2.0" || forwarded.Error.Code != -32000 || forwarded.Error.Message != upstreamMessage || !bytes.Equal(forwarded.Error.Data, upstreamData) {
+		t.Fatalf("forwarded authentication error changed: %s", firstResponse)
 	}
 	select {
 	case <-editorEntered:
@@ -1022,7 +1039,7 @@ func TestProxySessionSetupDuringSwitchReportsTemporaryWait(t *testing.T) {
 	if err := json.Unmarshal(response.Error, &rpcError); err != nil {
 		t.Fatal(err)
 	}
-	if rpcError.Code != -32000 || !strings.Contains(strings.ToLower(rpcError.Message), "switch") || !strings.Contains(strings.ToLower(rpcError.Message), "retry") || strings.Contains(rpcError.Message, "new thread") {
+	if rpcError.Code != -32603 || !strings.Contains(strings.ToLower(rpcError.Message), "switch") || !strings.Contains(strings.ToLower(rpcError.Message), "retry") || strings.Contains(rpcError.Message, "new thread") {
 		t.Fatalf("switching setup lacks transient guidance: %s", output.Bytes())
 	}
 	if session.adapterID != "N1" || session.provider != "claude" || p.pending["19"] {
@@ -1042,6 +1059,65 @@ func TestProxySessionSetupDuringSwitchReportsTemporaryWait(t *testing.T) {
 	}
 	if rpcError.Code != -32002 || !strings.Contains(rpcError.Message, "new thread") || !strings.Contains(rpcError.Message, "provider claude.") {
 		t.Fatalf("non-switching unavailable response changed: %s", output.Bytes())
+	}
+}
+
+func TestCoopErrorResponsesUseInternalErrorCodeAndPreserveRequestIDs(t *testing.T) {
+	tests := []struct {
+		name    string
+		respond func(string) []byte
+		message string
+	}{
+		{
+			name:    "restart",
+			respond: errorResponse,
+			message: "The agent restarted — send your message again.",
+		},
+		{
+			name:    "switch pending",
+			respond: switchPendingResponse,
+			message: "The agent is switching. Wait for the switch to finish, then retry this request.",
+		},
+		{
+			name:    "no box",
+			respond: noBoxResponse,
+			message: "Coop could not start this project's box, so this request has nowhere to go. The reason is in the agent log.",
+		},
+	}
+	ids := []struct {
+		name string
+		arg  string
+		want string
+	}{
+		{name: "numeric", arg: "19", want: "19"},
+		{name: "string", arg: `"request-19"`, want: `"request-19"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, id := range ids {
+				t.Run(id.name, func(t *testing.T) {
+					got := tt.respond(id.arg)
+					if !bytes.HasSuffix(got, []byte("\n")) {
+						t.Fatalf("response lacks trailing newline: %q", got)
+					}
+					var response struct {
+						JSONRPC string          `json:"jsonrpc"`
+						ID      json.RawMessage `json:"id"`
+						Error   struct {
+							Code    int    `json:"code"`
+							Message string `json:"message"`
+						} `json:"error"`
+					}
+					if err := json.Unmarshal(got, &response); err != nil {
+						t.Fatalf("decode response %q: %v", got, err)
+					}
+					if response.JSONRPC != "2.0" || !bytes.Equal(response.ID, []byte(id.want)) || response.Error.Code != -32603 || response.Error.Message != tt.message {
+						t.Fatalf("response = %s; want JSON-RPC 2.0 id %s, code -32603, message %q", got, id.want, tt.message)
+					}
+				})
+			}
+		})
 	}
 }
 
