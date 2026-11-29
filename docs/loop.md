@@ -79,7 +79,7 @@ that finishes the review. `coop tasks watch --json` lists the waiting tasks unde
 
 If several earlier runs left reviews, `coop loop` and `coop loop --review-only` choose the oldest
 review with tasks ready to review and keep that run's review settings. Both stop after that review
-when other reviews remain; use the printed continuation command to handle the later reviews in
+when other reviews remain. Use the printed continuation command to handle the later reviews in
 separate runs. Blocked tasks in other reviews are reported separately with `coop tasks decisions -i`
 guidance and do not affect the selected review's exit status.
 
