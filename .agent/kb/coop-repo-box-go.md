@@ -50,7 +50,7 @@ both slots and each make check inside waited forever. `make check-local` runs it
 under the same slots (`LOCAL_SLOT` in the Makefile); its vet steps run without one.
 
 On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a quarter of `--memory`,
-at least 512m, 2g with no limit), and a gate with no `TMPDIR` gets a folder of its own in it
+at least 512m, 4g with no limit), and a gate with no `TMPDIR` gets a folder of its own in it
 (`run.XXXXXX`): `coop-gate-slot` points `TMPDIR` and `GOTMPDIR` there for the gate it runs and removes
 the folder on exit. A box's `/tmp` is on OrbStack's VM disk, where an fsync takes several times what
 it takes on the host, and Go's race tests sync many small files. A gate that already has a `TMPDIR`
@@ -62,20 +62,24 @@ coop's own `make check-local` tests do the same through `tools/gateslot -tmp /tm
 -tmp-min 2048` (`LOCAL_SLOT` in the Makefile, held to `box.GateTmpPath` by
 `TestReleaseLocalChecksTakeAGateSlot`): in the box image internal/tasks took 163 s with its temp
 files on the VM disk and 54 s in memory, and `check-local SCOPE=tasks` 543 s and 322 s. A loop
-worker's check-local used up to 686 MiB, so the folder is used only when its disk holds 2 GiB
-(total size, from statfs): a box with a memory limit under 8g has a smaller folder and runs on disk.
-coop's own `make check` stays on disk (`GATE_SLOT`, no `-tmp`): its five test owners at once
-filled the 2g folder and the linker failed with "no space left on device"; with an 8g folder they
-peaked at 2.62 GiB. Moving only `TMPDIR` there does not
-work either: with `GOTMPDIR` on disk the sessionsvc tests' `t.TempDir` folders landed there while
+worker's check-local used up to 686 MiB, so the folder is used only when 2 GiB of it is free as
+the gate starts (statfs; stale `run.*` folders are swept first): a box with a memory limit under 8g
+has a smaller folder and runs on disk. coop's own `make check` uses the folder when 4 GiB is free
+(`GATE_SLOT`, `-tmp-min 4096`), so only in a box with no limit, or a limit of 16g or more, and only
+with no other gate's files in it (a leftover or a second full gate would not fit). Measured on a
+12-core host, its five test owners peaked at 2.62 GiB with both
+`TMPDIR` and `GOTMPDIR` there, and filled the old 2g folder ("no space left on device"). Both must
+stay together: with `GOTMPDIR` on disk the sessionsvc tests' `t.TempDir` folders landed there while
 teststate's root stayed in memory, and the fork code refused the two disks ("forks need the fork's
 folder ... on one disk"). The fork merge gate runs `coop-gate-slot make check`, which puts the whole
-full gate in that 2g folder, so it can hit the same limit.
+full gate in the folder; the owner chose the 4g size over a too-small fallback in the helper
+(2026-11-29), so a box with a smaller folder can still run out of space in a fork merge.
 
 `coop init` in this repo also installs its generic `.githooks/` gate and sets `core.hooksPath`; coop
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+- 2026-11-29 — the no-limit folder is 4g and coop's `make check` uses it when it holds 4 GiB (task 2026-11-29-make-coop-s-full-gate-fit-the-box-s-gate-memory).
 - 2026-11-29 — check-local uses the memory folder only when it holds 2 GiB (`-tmp-min`); the full gate peaked at 2.62 GiB (task 2026-11-29-use-the-box-memory-folder-for-check-local-only-w).
 - 2026-11-29 — coop's own check-local tests keep their temp files in `/tmp/coop-gate` through
   `tools/gateslot -tmp`; the full gate does not fit the 2g folder and stays on disk (task

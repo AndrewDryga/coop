@@ -1234,7 +1234,7 @@ func TestFilteredMountsTakeOnlyThePlannedGateTmpfs(t *testing.T) {
 		{"twice", []string{"--memory", "4g", "--tmpfs", planned, "--tmpfs", planned}, false},
 		{"twice, no limit", []string{"--tmpfs", noLimit, "--tmpfs", noLimit}, false},
 		{"another path", []string{"--tmpfs", "/home/node:rw,exec,size=1g"}, false},
-		{"wider options", []string{"--tmpfs", GateTmpPath + ":rw,exec,suid,nodev,size=2g"}, false},
+		{"wider options", []string{"--tmpfs", GateTmpPath + ":rw,exec,suid,nodev,size=4g"}, false},
 		{"no value", []string{"--tmpfs"}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

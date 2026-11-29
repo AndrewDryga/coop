@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- A box with no memory limit now gets 4 GB for gate temp files in `/tmp/coop-gate`, up from 2 GB.
+  A box already running keeps 2 GB until it restarts.
 - When multiple runs leave final reviews pending, `coop loop` and `coop loop --review-only` now
   finish the oldest review with tasks ready to review, instead of refusing because the review plans
   differ. Later reviews remain for separate runs.

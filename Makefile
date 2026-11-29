@@ -251,14 +251,15 @@ GATE_GOCACHE ?= $(HOME)/.cache/coop-gate/go-build
 # at once in that gate's slot. check-local's tests take a slot the same way. go run puts Go's own bin
 # folder first on PATH, where a stale staticcheck or govulncheck would shadow the caller's pinned
 # ones, so the gate gets the caller's PATH back.
-GATE_SLOT := go run ./tools/gateslot "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
-# check-local's tests also keep their temp files in a coop box's memory folder (box.GateTmpPath), as
-# the box's coop-gate-slot does: on the box's disk an fsync is slow, and internal/tasks' tests took
-# 163 s there and 54 s in memory (2026-11-29, loop box image). A loop worker's check-local used up
-# to 686 MiB, and a worker and its delegate can run one each, so the folder is used only when it
-# holds 2 GiB: it is a quarter of a box's memory limit, 2g with none. The full gate's suites need
-# 2.6 GiB, and Go's build folder and the tests' must share one disk, so make check stays on disk.
-# On a host without the folder nothing changes.
+# Both keep the gate's temp files in a coop box's memory folder (box.GateTmpPath), as the box's
+# coop-gate-slot does: on the box's disk an fsync is slow, and internal/tasks' tests took 163 s
+# there and 54 s in memory (2026-11-29, loop box image). The folder is a quarter of a box's memory
+# limit, 4g with none, and each gate uses it only when that much of it is free as it starts: the full
+# gate's suites peaked at 2.6 GiB (12 cores; Go's build folder and the tests' must share one disk,
+# so both go there), and check-local at 686 MiB, twice over for a worker and its delegate. With less
+# free the gate runs on disk, which is slower. Under coop-gate-slot, which already chose the folder,
+# neither applies. On a host nothing changes.
+GATE_SLOT := go run ./tools/gateslot -tmp /tmp/coop-gate -tmp-min 4096 "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
 LOCAL_SLOT := go run ./tools/gateslot -tmp /tmp/coop-gate -tmp-min 2048 "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
 check: export GOCACHE := $(GATE_GOCACHE)
 check: export GOFLAGS := $(strip $(shell go env GOFLAGS) -trimpath)

@@ -119,7 +119,7 @@ func TestParseRuntimeTakesOnlyTheGatesTmpfs(t *testing.T) {
 		"another path":         {"/home/node:rw,exec,nosuid,nodev,size=1g"},
 		"wider options":        {box.GateTmpPath + ":rw,exec,suid,nodev,size=1g"},
 		"larger than planned":  {box.GateTmpPath + ":rw,exec,nosuid,nodev,size=99999g"},
-		"planned for no limit": {box.GateTmpPath + ":rw,exec,nosuid,nodev,size=2g"},
+		"planned for no limit": {box.GateTmpPath + ":rw,exec,nosuid,nodev,size=4g"},
 	} {
 		if _, err := parseRuntime(root, "fixture-image", args(tmpfs...)); err == nil {
 			t.Errorf("accepted a run with the gate's tmpfs %s", name)
@@ -688,7 +688,7 @@ func TestFixturePropagatesProviderExitCode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// On Docker the helper comes with the memory folder it points a gate's temp files at.
-	gateTmpfs := box.GateTmpPath + ":rw,exec,nosuid,nodev,size=2g"
+	gateTmpfs := box.GateTmpPath + ":rw,exec,nosuid,nodev,size=4g"
 	run := procharness.Command{
 		Path: fixture,
 		Args: []string{"run", "-v", layout.Repo + ":" + layout.Repo, "-v", slot + ":" + box.GateSlotPath + ":ro", "--tmpfs", gateTmpfs, "-w", layout.Repo, "fixture-image", "future-provider"},

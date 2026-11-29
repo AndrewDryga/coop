@@ -479,8 +479,8 @@ func TestReleaseLocalGateRunsEveryCIOwner(t *testing.T) {
 // timed out. Every go test line of the scoped recipe runs through LOCAL_SLOT, the slots make check
 // takes, with its temp files in a box's memory folder.
 func TestReleaseLocalChecksTakeAGateSlot(t *testing.T) {
-	if slot := makeVariable(t, "GATE_SLOT"); slot != `go run ./tools/gateslot "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"` {
-		t.Errorf("GATE_SLOT = %q; want tools/gateslot on the slots in ~/.cache/coop-gate/slots", slot)
+	if slot := makeVariable(t, "GATE_SLOT"); slot != `go run ./tools/gateslot -tmp `+box.GateTmpPath+` -tmp-min 4096 "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"` {
+		t.Errorf("GATE_SLOT = %q; want tools/gateslot on the slots in ~/.cache/coop-gate/slots, with -tmp %s -tmp-min 4096", slot, box.GateTmpPath)
 	}
 	if slot := makeVariable(t, "LOCAL_SLOT"); slot != `go run ./tools/gateslot -tmp `+box.GateTmpPath+` -tmp-min 2048 "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"` {
 		t.Errorf("LOCAL_SLOT = %q; want tools/gateslot on the same slots, with -tmp %s", slot, box.GateTmpPath)

@@ -23,9 +23,11 @@ const gateTmpfsOptions = "rw,exec,nosuid,nodev"
 
 // gateTmpfs is the --tmpfs value for GateTmpPath. memory is the box's limit (COOP_MEMORY), empty for
 // none. Files in a tmpfs count against that limit, so the folder may take a quarter of it, and never
-// less than 512m, which a build needs. A box with no limit gets 2g.
+// less than 512m, which a build needs. A box with no limit gets 4g: coop's own full gate peaked at
+// 2.6 GiB there (2026-11-29), and its fork merge gate runs in this folder. A tmpfs holds memory
+// only for the files in it, so the size is a cap, not a reservation.
 func gateTmpfs(memory string) string {
-	size := int64(2 << 30)
+	size := int64(4 << 30)
 	if limit, ok := memoryBytes(memory); ok && limit > 0 {
 		size = max(limit/4, 512<<20)
 	}

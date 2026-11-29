@@ -248,7 +248,7 @@ func TestRunMountsTheGateSlotHelperInEveryBox(t *testing.T) {
 }
 
 // A Docker box that carries the helper also gets the memory folder the helper points a gate at: a
-// quarter of the box's memory limit, or 2g with none. A sign-in box has no helper and no folder.
+// quarter of the box's memory limit, or 4g with none. A sign-in box has no helper and no folder.
 func TestRunMountsTheGateTmpfsWhereTheGateHelperIs(t *testing.T) {
 	const folder = GateTmpPath + ":rw,exec,nosuid,nodev,size="
 	for _, tc := range []struct {
@@ -256,7 +256,7 @@ func TestRunMountsTheGateTmpfsWhereTheGateHelperIs(t *testing.T) {
 		login        bool
 		want         []string // every --tmpfs value in the run
 	}{
-		{"no memory limit", "", false, []string{folder + "2g"}},
+		{"no memory limit", "", false, []string{folder + "4g"}},
 		{"a 4g box", "4g", false, []string{folder + "1g"}},
 		{"a 6g box", "6g", false, []string{folder + "1536m"}},
 		{"a small box keeps the minimum", "1g", false, []string{folder + "512m"}},
@@ -294,8 +294,8 @@ func TestRunMountsTheGateTmpfsWhereTheGateHelperIs(t *testing.T) {
 func TestGateTmpfsIsAQuarterOfTheBoxMemory(t *testing.T) {
 	const folder = GateTmpPath + ":rw,exec,nosuid,nodev,size="
 	for memory, size := range map[string]string{
-		"": "2g", "0": "2g", "lots": "2g", "9999p": "2g", // no limit, or none that can be read
-		"4g": "1g", "4G": "1g", "4GiB": "1g", "4 gb": "1g", "8g": "2g", "10g": "2560m", "6g": "1536m",
+		"": "4g", "0": "4g", "lots": "4g", "9999p": "4g", // no limit, or none that can be read
+		"4g": "1g", "4G": "1g", "4GiB": "1g", "4 gb": "1g", "8g": "2g", "10g": "2560m", "6g": "1536m", "16g": "4g",
 		"4194304k": "1g", "4096m": "1g", "4294967296": "1g", "0.5t": "128g",
 		"2g": "512m", "1g": "512m", "1.5G": "512m", "512m": "512m", "64m": "512m", "1": "512m", // the minimum
 	} {
@@ -318,7 +318,8 @@ func TestIsGateTmpfsAcceptsOnlyThePlannedFolder(t *testing.T) {
 		name, value, memory string
 		want                bool
 	}{
-		{"no limit", folder + "2g", "", true},
+		{"no limit", folder + "4g", "", true},
+		{"the old no-limit size", folder + "2g", "", false},
 		{"a 4g box", folder + "1g", "4g", true},
 		{"the minimum", folder + "512m", "1g", true},
 		{"far larger than planned", folder + "99999g", "4g", false},
@@ -327,13 +328,13 @@ func TestIsGateTmpfsAcceptsOnlyThePlannedFolder(t *testing.T) {
 		{"planned for another limit", folder + "2g", "4g", false},
 		{"no size", GateTmpPath + ":rw,exec,nosuid,nodev", "", false},
 		{"a unit that is not a size", folder + "2t", "", false},
-		{"more options", folder + "2g,uid=0", "", false},
-		{"suid", GateTmpPath + ":rw,exec,suid,nodev,size=2g", "", false},
-		{"no exec", GateTmpPath + ":rw,noexec,nosuid,nodev,size=2g", "", false},
+		{"more options", folder + "4g,uid=0", "", false},
+		{"suid", GateTmpPath + ":rw,exec,suid,nodev,size=4g", "", false},
+		{"no exec", GateTmpPath + ":rw,noexec,nosuid,nodev,size=4g", "", false},
 		{"no options", GateTmpPath, "", false},
-		{"another path", "/tmp:rw,exec,nosuid,nodev,size=2g", "", false},
-		{"a home folder", "/home/node:rw,exec,nosuid,nodev,size=2g", "", false},
-		{"a folder below it", GateTmpPath + "/sub:rw,exec,nosuid,nodev,size=2g", "", false},
+		{"another path", "/tmp:rw,exec,nosuid,nodev,size=4g", "", false},
+		{"a home folder", "/home/node:rw,exec,nosuid,nodev,size=4g", "", false},
+		{"a folder below it", GateTmpPath + "/sub:rw,exec,nosuid,nodev,size=4g", "", false},
 		{"nothing", "", "", false},
 	} {
 		if got := IsGateTmpfs(tc.value, tc.memory); got != tc.want {

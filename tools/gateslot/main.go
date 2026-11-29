@@ -12,7 +12,7 @@
 // merge gate's coop-gate-slot, runs at once in the outer gate's slot.
 //
 // With -tmp, a gate keeps its temp files in that folder, as coop-gate-slot does in a box's memory
-// folder, when the folder holds at least -tmp-min MiB: see gateTmpEnv.
+// folder, when it has at least -tmp-min MiB free: see gateTmpEnv.
 //
 //	go run ./tools/gateslot [-tmp DIR [-tmp-min MIB]] SLOTDIR COMMAND [ARG...]
 package main
@@ -42,7 +42,7 @@ const held = "COOP_GATE_SLOT_HELD"
 
 func main() {
 	tmp := flag.String("tmp", "", "keep the gate's temp files in a folder of its own in `DIR` when it exists")
-	tmpMin := flag.Uint64("tmp-min", 0, "use the -tmp folder only when its disk holds at least `MIB` mebibytes")
+	tmpMin := flag.Uint64("tmp-min", 0, "use the -tmp folder only when it has at least `MIB` mebibytes free")
 	flag.Parse()
 	if flag.NArg() < 2 {
 		fmt.Fprintln(os.Stderr, "usage: gateslot [-tmp DIR [-tmp-min MIB]] SLOTDIR COMMAND [ARG...]")
@@ -53,7 +53,7 @@ func main() {
 
 // gate waits for one of n slots under dir, then runs argv with the slot held and returns its exit
 // status. Inside another gate it runs argv at once, in that gate's slot. tmp, when not empty, is
-// the folder for its temp files if its disk holds tmpMin bytes (gateTmpEnv).
+// the folder for its temp files if it has tmpMin bytes free (gateTmpEnv).
 func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.Writer, argv []string) int {
 	if os.Getenv(held) == "" {
 		start := time.Now()
@@ -106,20 +106,17 @@ func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.W
 // gateTmpEnv returns the variables that keep a gate's temp files in a folder of its own in tmp, and
 // the cleanup that removes it, as coop-gate-slot does: TMPDIR, and GOTMPDIR unless the gate set
 // one. A gate with a TMPDIR keeps it, and so does one where tmp is missing or not writable, such as
-// a host, or smaller than need bytes: a box's memory folder is a quarter of its memory limit, and a
-// gate that fills it fails with "no space left on device" where it would pass on disk. The total
-// size decides, not the free space, so another gate's files cannot change the choice. A gate killed
-// before its cleanup leaves its folder, so the ones over four hours old go first.
+// a host, or has less than need bytes free: a box's memory folder is a quarter of its memory limit,
+// and a gate that fills it fails with "no space left on device" where it would pass on disk. Free
+// space decides, once as the gate starts, so a gate running beside it or one killed before its
+// cleanup sends this one to disk instead of into a full folder. Folders a killed gate left over four
+// hours ago are removed first.
 func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
 	nothing := func() {}
 	if tmp == "" || os.Getenv("TMPDIR") != "" {
 		return nil, nothing
 	}
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(tmp, &fs); err != nil || uint64(fs.Blocks)*uint64(fs.Bsize) < need {
-		return nil, nothing
-	}
-	entries, _ := os.ReadDir(tmp) // a missing folder lists nothing, and MkdirTemp below fails
+	entries, _ := os.ReadDir(tmp) // a missing folder lists nothing, and Statfs below fails
 	for _, entry := range entries {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "run.") {
 			continue
@@ -127,6 +124,10 @@ func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
 		if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) > 4*time.Hour {
 			_ = os.RemoveAll(filepath.Join(tmp, entry.Name()))
 		}
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(tmp, &fs); err != nil || uint64(fs.Bavail)*uint64(fs.Bsize) < need {
+		return nil, nothing
 	}
 	run, err := os.MkdirTemp(tmp, "run.")
 	if err != nil {

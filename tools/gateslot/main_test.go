@@ -257,22 +257,21 @@ func TestGateKeepsTheTempFoldersItWasGiven(t *testing.T) {
 	}
 }
 
-// A memory folder smaller than the gate needs is left alone, so the gate runs on disk instead of
-// failing for space; one that size or bigger is used.
-func TestGateUsesOnlyAMemoryFolderThatIsBigEnough(t *testing.T) {
+// A memory folder with less free space than the gate needs is left alone, so the gate runs on disk
+// instead of failing for space; one with room is used. Its free space is never above its size.
+func TestGateUsesOnlyAMemoryFolderWithRoom(t *testing.T) {
 	tmp := t.TempDir()
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(tmp, &fs); err != nil {
 		t.Fatal(err)
 	}
-	size := uint64(fs.Blocks) * uint64(fs.Bsize)
 	t.Setenv("TMPDIR", "")
 	t.Setenv("GOTMPDIR", "")
-	if tmpdir, _, _ := gateTemps(t, tmp, size+1, 0); tmpdir != "" {
-		t.Errorf("TMPDIR %q in a folder one byte too small; want none", tmpdir)
+	if tmpdir, _, _ := gateTemps(t, tmp, uint64(fs.Blocks)*uint64(fs.Bsize)+1, 0); tmpdir != "" {
+		t.Errorf("TMPDIR %q in a folder too small for the gate; want none", tmpdir)
 	}
-	if tmpdir, _, _ := gateTemps(t, tmp, size, 0); filepath.Dir(tmpdir) != tmp {
-		t.Errorf("TMPDIR %q in a folder exactly big enough; want a folder in %s", tmpdir, tmp)
+	if tmpdir, _, _ := gateTemps(t, tmp, 1, 0); filepath.Dir(tmpdir) != tmp {
+		t.Errorf("TMPDIR %q in a folder with room; want a folder in %s", tmpdir, tmp)
 	}
 }
 

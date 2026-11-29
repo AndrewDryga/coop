@@ -424,7 +424,7 @@ and sync many small files. If the gate has no `TMPDIR`, the helper makes it a fo
 `/tmp/coop-gate`, which is memory, and sets `TMPDIR` and `GOTMPDIR` to it for the gate command only.
 The folder is removed when the gate ends. A gate that already has a `TMPDIR` keeps it. The agent and
 the rest of `/tmp` are unchanged. `/tmp/coop-gate` is a quarter of the box's memory limit
-(`COOP_MEMORY`), but never under 512 MB, and 2 GB in a box with no limit. A gate that writes more
+(`COOP_MEMORY`), but never under 512 MB, and 4 GB in a box with no limit. A gate that writes more
 fails with `no space left on device`, and its files count against the box's memory. A gate that is
 killed leaves its folder, and the next gate removes folders more than four hours old.
 
