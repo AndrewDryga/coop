@@ -3,7 +3,7 @@ name: loop-resume-never-rewrites-history
 description: a leaked box descendant un-completes committed work; resuming it later must never amend a non-HEAD commit, because that reparents the whole branch and cannot pass validation
 subsystem: loop
 sources: [internal/tasks/audit.go, internal/tasks/committed_block.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/loop/completion.go, internal/loop/iteration.go, internal/loop/prompts.go, internal/loop/ratelimit.go, internal/loop/loop.go, internal/box/supervisor/main.go, internal/box/run.go]
-updated: 2026-11-20
+updated: 2026-11-29
 ---
 A completed, committed task can land back in the queue with its work already in history. The chain,
 observed twice in emisar on 2026-08-01:
@@ -38,6 +38,15 @@ buy one. The e2e
 `verification-only audit re-close needs fresh host authority` guards exactly that, and relaxing the
 range check breaks it. `Coop-Recovery` is never parsed by any code — it exists only to make an
 in-range commit exist.
+
+**Another task's rejected move does not undo a valid close.** `AuditDoneCandidates` restores
+foreign unleased completions. A successful, uncancelled work attempt keeps its assigned completion
+through the ordinary binding, checklist, receipt and review checks. `unrestoredCompletionDepartures`
+discounts only the archive departures that this audit restored, after checking for ambiguous task
+IDs across queues. Direct archive reopenings, restoration errors and invalid assigned bindings
+still stop the attempt. No historical no-change authority is added: the valid close is accepted in
+its original attempt, even with an accepted host commit after its own. Scripted process coverage
+also restarts with review-only and verifies that the assigned commit remains unchanged.
 
 **Reopened rework committed as a follow-up.** Without host audit authority (a fork's reopened
 task, a resumed crash), a bound task whose new commits carry no binding passes neither way: a
@@ -151,6 +160,8 @@ checked nothing" would again diff to nothing. For the same reason a history that
 parent (a root commit, an unreadable log) leaves the variable unset rather than falling back to HEAD.
 
 ## Changelog
+- 2026-11-29 — foreign unleased completion recovery preserves the independently valid assigned close;
+  checked the loop's audit, finalization and review path and retained historical recovery guards.
 - 2026-11-20 — the fold advice blocks for a person instead when the bound commit is published or
   Coop cannot tell (task 2026-11-20-make-the-fold-advice-for-a-task-s-bound-commit-s).
 - 2026-11-20 — following "make the follow-up unbound" in the next attempt was refused with no way

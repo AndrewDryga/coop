@@ -206,6 +206,10 @@ The worker also can't add a trailer for another task or rewrite that task's comm
 every attempt, including failed attempts, before allowing a retry. Review covers only tasks that
 the host accepted as completed during this run.
 
+If another task reaches done without its lease, co:op restores that task to in progress. A
+successful worker's own completion still goes through its usual checks and review; the rejected
+foreign move alone does not require another commit or a person's intervention.
+
 In the default `writes: tasks` mode, the reviewer can only report findings: the repository and task
 queues are read-only. It returns a PASS/FAIL receipt listing the exact task IDs to reopen, and
 co:op checks the whole proposal and reopens those tasks in one transaction.

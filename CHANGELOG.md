@@ -81,6 +81,9 @@
 - A task moved to done by hand while a loop's review runs goes back to in progress with its notes
   kept, and the review keeps its result instead of failing and blaming its own agent. A review
   stage set to `writes: repo` keeps the old strict check, since its services can reach the queue.
+- A loop keeps its assigned task's verified completion when it restores another task moved to
+  done without a lease. The assigned task proceeds to review without another commit or a person's
+  intervention, even when accepted commits have landed after its own.
 - A box that starts, ends or begins a turn while another Coop command lists the project's boxes no
   longer makes that command fail with `sandbox activity registry is unreadable`.
 - A second SIGHUP sent while an editor session reloads no longer ends the session and its threads.

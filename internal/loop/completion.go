@@ -113,6 +113,21 @@ func touchedTasks(leased string, reopen *tasks.AuditReopenRecord, changed []task
 	return touched
 }
 
+// An archive restored by AuditDoneCandidates also appears to have departed. Only those
+// host restorations can be discounted; a direct reopening still rejects the attempt.
+func unrestoredCompletionDepartures(hosts, departed, restored []string) ([]string, error) {
+	duplicates, err := tasks.NonArchivedDuplicateTaskIDs(hosts)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range duplicates {
+		if slices.Contains(restored, id) {
+			return nil, fmt.Errorf("restored task %s is ambiguous across task queues", id)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(departed), func(id string) bool { return slices.Contains(restored, id) }), nil
+}
+
 func reportConcurrentHostCompletions(assigned tasks.QueuedTask, ids []string) error {
 	if len(ids) == 0 {
 		return nil

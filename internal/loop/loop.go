@@ -1344,6 +1344,11 @@ reviewAgain:
 			// below needs them, and this restore/reject sequence stays in the exact order it ran in
 			// before (departure churn still wins over a binding rejection).
 			departed, departureErr := windows.Departures()
+			keepAssignedCompletion := assignedCompletion != nil && classification.outcome == "success" && iterCtx.Err() == nil &&
+				!slices.Contains(unowned, assigned.Item.ID)
+			if departureErr == nil && keepAssignedCompletion && len(unowned) > 0 {
+				departed, departureErr = unrestoredCompletionDepartures(hosts, departed, unowned)
+			}
 			var restoreErr error
 			if departureErr != nil {
 				if assignedCompletion != nil {
@@ -1478,7 +1483,7 @@ reviewAgain:
 				}
 				return 1, errors.Join(bindErr, unownedErr, releaseErr)
 			}
-			if len(unowned) > 0 {
+			if len(unowned) > 0 && !keepAssignedCompletion {
 				if assignedCompletion != nil {
 					restoreErr = errors.Join(restoreErr, tasks.RestoreCompromisedCompletion(*assignedCompletion, lease.Reopen != nil))
 				}
@@ -1515,8 +1520,19 @@ reviewAgain:
 				return 1, errors.Join(fmt.Errorf("record that task %s was committed before it blocked: %w", assigned.Item.ID, err), releaseErr)
 			}
 			// Finalize only the completion whose lease this controller owns. Concurrent controllers
-			// close their own crash boundaries and unowned moves have already failed closed above.
+			// close their own crash boundaries. The audit restored unowned moves; their rejection
+			// does not undo this task's independently verified completion.
 			if assignedCompletion != nil {
+				if len(unowned) > 0 {
+					note := fmt.Sprintf("Completion rejected for unleased task(s) %s; restored to in progress. Continuing with %s.", strings.Join(unowned, ", "), assigned.Item.ID)
+					if err := tasks.AppendTaskLogStrict(assignedCompletion.Item.Dir, note); err != nil {
+						restoreErr := tasks.RestoreUnrecordedCompletion(*assignedCompletion)
+						releaseErr := errors.Join(lease.Release(), windows.Abandon())
+						refRelease()
+						return 1, errors.Join(err, restoreErr, releaseErr)
+					}
+					ui.Warn("%s", note)
+				}
 				if cleanupErr := tasks.FinalizeQueuedCompletion(*assignedCompletion); cleanupErr != nil {
 					releaseErr := errors.Join(lease.Release(), windows.Abandon())
 					refRelease()

@@ -304,6 +304,9 @@ If a worker forgets the trailer, <code>tasks_complete</code> refuses and the wor
 <p>The worker also can&#39;t add a trailer for another task or rewrite that task&#39;s commit. co:op checks
 every attempt, including failed attempts, before allowing a retry. Review covers only tasks that
 the host accepted as completed during this run.</p>
+<p>If another task reaches done without its lease, co:op restores that task to in progress. A
+successful worker&#39;s own completion still goes through its usual checks and review; the rejected
+foreign move alone does not require another commit or a person&#39;s intervention.</p>
 <p>In the default <code>writes: tasks</code> mode, the reviewer can only report findings: the repository and task
 queues are read-only. It returns a PASS/FAIL receipt listing the exact task IDs to reopen, and
 co:op checks the whole proposal and reopens those tasks in one transaction.</p>

@@ -79,8 +79,8 @@ func TestProviderScriptedLoopInterleavedQueueStaysMovable(t *testing.T) {
 	assertQueueMovable(t, suite, ids, paused)
 
 	// 3. A person moves a todo folder to done by hand while a loop's work box runs. That loop first
-	// settles the paused task's review, then rejects the move: the folder goes back to in progress
-	// with its text, and a plain close then moves it on.
+	// settles the paused task's review, then keeps its own verified completion while restoring the
+	// foreign move. A plain close moves the restored task on.
 	marker := "drafted the outline by hand before any loop ran"
 	handState := "# State - moved by hand\n\n**Status:** in progress\n**Done so far:** " + marker + "\n**Next action:** finish section two\n**Traps:** none\n"
 	if err := os.WriteFile(filepath.Join(suite.layout.Repo, tasksRoot, stateTodo, moved, "state.md"), []byte(handState), 0o600); err != nil {
@@ -102,9 +102,10 @@ func TestProviderScriptedLoopInterleavedQueueStaysMovable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), scriptedLoopBudget(t, suite))
 	rejected := handMove.Wait(ctx)
 	cancel()
-	if rejected.ExitCode != 1 || !in(stateInProgress, moved) ||
-		!strings.Contains(visibleProcessText(rejected.Stdout+rejected.Stderr), "completion rejected for unleased task(s) "+moved) {
-		t.Fatalf("loop beside a hand move = exit %d err %v\nstdout:\n%s\nstderr:\n%s", rejected.ExitCode, rejected.Err, rejected.Stdout, rejected.Stderr)
+	rejectionOutput := visibleProcessText(rejected.Stdout + rejected.Stderr)
+	if rejected.Err != nil || rejected.ExitCode != 0 || !in(stateDone, worked) || commitsFor(worked) != 1 || !in(stateInProgress, moved) || in(stateDone, moved) ||
+		!strings.Contains(rejectionOutput, "Completion rejected for unleased task(s) "+moved) {
+		t.Fatalf("loop beside a hand move = exit %d err %v, %d commits for %s\nstdout:\n%s\nstderr:\n%s", rejected.ExitCode, rejected.Err, commitsFor(worked), worked, rejected.Stdout, rejected.Stderr)
 	}
 	stateText, _ := os.ReadFile(filepath.Join(suite.layout.Repo, tasksRoot, stateInProgress, moved, "state.md"))
 	logText, _ := os.ReadFile(filepath.Join(suite.layout.Repo, tasksRoot, stateInProgress, moved, "log.md"))
@@ -116,11 +117,14 @@ func TestProviderScriptedLoopInterleavedQueueStaysMovable(t *testing.T) {
 	if said := closeMoved.Stdout + closeMoved.Stderr; closeMoved.ExitCode != 0 || !in(stateDone, moved) || strings.Contains(said, "--force") {
 		t.Fatalf("close of the rejected hand move = exit %d\nstdout:\n%s\nstderr:\n%s", closeMoved.ExitCode, closeMoved.Stdout, closeMoved.Stderr)
 	}
-	assertQueueMovable(t, suite, ids)
+	assertQueueMovable(t, suite, ids, worked)
 
 	// 4. The controller dies after the worker's commit and its own folder move, before the host
-	// accepts that move; a plain restart repairs the task.
-	suite.reset(t, loopRecoveryScenario(crashed, []loopProcessAttempt{{TaskID: crashed, Target: crash, Stage: "work", Result: "complete-wait"}}))
+	// accepts that move; settle worked's review first, then a plain restart repairs the task.
+	suite.reset(t, loopRecoveryScenario(crashed, []loopProcessAttempt{
+		{TaskID: worked, Target: signoff, Stage: "signoff", Result: "pass"},
+		{TaskID: crashed, Target: crash, Stage: "work", Result: "complete-wait"},
+	}))
 	crashing := startLoopRecovery(t, suite, crash)
 	defer crashing.Cleanup()
 	awaitProcessEvent(t, suite.layout.Trace, "provider", "ready")
@@ -174,6 +178,9 @@ func TestProviderScriptedLoopInterleavedQueueStaysMovable(t *testing.T) {
 		if !in(stateDone, id) {
 			t.Errorf("task %s did not end in %s", id, stateDone)
 		}
+	}
+	if pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateDone, worked, "decision.md")) {
+		t.Fatal("the reviewed worked task gained a decision.md")
 	}
 }
 
