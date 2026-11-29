@@ -201,6 +201,11 @@ without the limit to finish that review. A task that can&#39;t start before its 
 isn&#39;t work left to do, so a run that leaves only such tasks exits <code>0</code>.</p>
 <p>When a loop stops before its final review, <code>coop tasks</code> says so below the listing, with the command
 that finishes the review. <code>coop tasks watch --json</code> lists the waiting tasks under <code>pending_reviews</code>.</p>
+<p>If several earlier runs left reviews, <code>coop loop</code> and <code>coop loop --review-only</code> choose the oldest
+review with tasks ready to review and keep that run&#39;s review settings. Both stop after that review
+when other reviews remain; use the printed continuation command to handle the later reviews in
+separate runs. Blocked tasks in other reviews are reported separately with <code>coop tasks decisions -i</code>
+guidance and do not affect the selected review&#39;s exit status.</p>
 <p>To finish a pending review without starting other work, add <code>--review-only</code>, as in
 <code>coop loop claude --review-only</code>. The loop runs that review as usual: it works the tasks the review
 reopens, reviews again, and blocks a task for your decision at the round limit. Then it stops.

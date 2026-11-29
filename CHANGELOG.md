@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- When multiple runs leave final reviews pending, `coop loop` and `coop loop --review-only` now
+  finish the oldest review with tasks ready to review, instead of refusing because the review plans
+  differ. Later reviews remain for separate runs.
 - When a closed task's folder changes during a review, the loop now names the archive change
   instead of blaming an unleased move. It still stops and explains how to close the task again
   with `coop tasks done` before rerunning `coop loop`.

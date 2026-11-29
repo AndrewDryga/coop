@@ -2315,7 +2315,7 @@ reviewAgain:
 			fmt.Fprintln(os.Stderr, nudge)
 		}
 	}
-	if spec.ReviewOnly || deferredReviews || hasOtherPendingReviews(pendingReview) {
+	if spec.ReviewOnly || deferredReviews || (resumingPendingReview && hasOtherPendingReviews(pendingReview)) {
 		owed, err := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if err != nil {
 			return 1, fmt.Errorf("read what the final review still covers: %w", err)

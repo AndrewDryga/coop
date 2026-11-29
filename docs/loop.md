@@ -77,6 +77,12 @@ isn't work left to do, so a run that leaves only such tasks exits `0`.
 When a loop stops before its final review, `coop tasks` says so below the listing, with the command
 that finishes the review. `coop tasks watch --json` lists the waiting tasks under `pending_reviews`.
 
+If several earlier runs left reviews, `coop loop` and `coop loop --review-only` choose the oldest
+review with tasks ready to review and keep that run's review settings. Both stop after that review
+when other reviews remain; use the printed continuation command to handle the later reviews in
+separate runs. Blocked tasks in other reviews are reported separately with `coop tasks decisions -i`
+guidance and do not affect the selected review's exit status.
+
 To finish a pending review without starting other work, add `--review-only`, as in
 `coop loop claude --review-only`. The loop runs that review as usual: it works the tasks the review
 reopens, reviews again, and blocks a task for your decision at the round limit. Then it stops.

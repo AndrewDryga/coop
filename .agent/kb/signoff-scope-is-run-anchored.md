@@ -64,7 +64,9 @@ last subject clears. Both loop modes stop after that cohort and name the deferre
 next stored review-only command. Other-plan blocked records remain in `Parked`; they also stop
 continuation into unrelated queue work and get separate decision guidance, without making the
 selected review's verdict blocked. With no active plan selected, review-only still reports all
-parked debt as waiting for a decision, while normal mode can work the queue. Deferred rework stays
+parked debt as waiting for a decision, while normal mode can work the queue. An ordinary run keeps
+the full queue verdict even after its new review plan makes older parked debt belong to another
+cohort; only a resumed review can use that distinction to narrow the verdict. Deferred rework stays
 outside work selection, concurrent-completion subjects and the selected review's verdict.
 Authority carries still include it: older rework or signing may update its audit authority to
 preserve the same task through a shared history rewrite.
@@ -265,6 +267,8 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-29 — broad-gate rework: preserved the ordinary queue verdict beside older parked review
+  debt; the scripted parked-at-cap restart regression catches fresh-plan misclassification.
 - 2026-11-29 — host audit rework: other-plan parked debt participates in cohort stopping and reporting,
   but not the selected verdict; preserved all-parked startup semantics and pending-record identity.
 - 2026-11-29 — oldest-cohort recovery, pinned reloads and deferred records; verified both loop modes,
