@@ -34,7 +34,7 @@ func newQuiescenceCandidate(t *testing.T) *quiescenceValidationFixture {
 	}
 	schema := json.RawMessage(`{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}`)
 	schemaDigest := sha256.Sum256(schema)
-	turn, err := store.SubmitTurn(ctx, "quiescence-validation-turn", SubmitTurnRequest{
+	_, err = store.SubmitTurn(ctx, "quiescence-validation-turn", SubmitTurnRequest{
 		SessionID: sess.ID, ExpectedRevision: sess.Revision, Prompt: "answer",
 		OutputContract: &OutputContract{
 			JSONSchema: schema, SHA256: hex.EncodeToString(schemaDigest[:]), RequireSemanticValidation: true,
