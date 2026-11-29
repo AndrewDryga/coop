@@ -1525,8 +1525,17 @@ func carryAuditReopen(repo, root, id, oldHead string, rework map[AuditReopenComm
 	}
 	defer func() { err = errors.Join(err, unlockLeaseFile(authority)) }()
 	record, ok, err := ReadAuditReopenRecord(root, id)
-	if err != nil || !ok || !auditReopenRecordActive(record) {
+	if err != nil || !ok {
 		return err
+	}
+	observed := record
+	if record.UnblockPending && record.TaggedRepair != nil {
+		// Check signing equivalence without granting the interrupted unblock any authority.
+		// The stored record stays pending until the person explicitly retries the unblock.
+		record.Version, record.UnblockPending = auditReopenVersion, false
+	}
+	if !auditReopenRecordActive(record) {
+		return nil
 	}
 	if AuditReopenCurrentValid(repo, "HEAD", id, record) || !AuditReopenCurrentValid(repo, oldHead, id, record) {
 		return nil
@@ -1542,7 +1551,8 @@ func carryAuditReopen(repo, root, id, oldHead string, rework map[AuditReopenComm
 		if !ok {
 			return nil
 		}
-		return replaceAuditReopenRecordIfMatches(root, record, moved)
+		moved.Version, moved.UnblockPending = observed.Version, observed.UnblockPending
+		return replaceAuditReopenRecordIfMatches(root, observed, moved)
 	}
 	current, err := CaptureAuditReopen(repo, id)
 	if err != nil || current.Subject != record.Subject || len(current.History) < len(record.History) {

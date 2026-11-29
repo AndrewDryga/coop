@@ -171,7 +171,9 @@ unblock cannot create the exception. Recompletion copies it into pending review 
 the reopen authority, including its prepared rollback state. The next review requires both commits
 inside its original review window, can reopen that same pair, and still sees subsequent untagged
 repairs. Signing carries authority only across an unchanged sequence of changes/authors/messages;
-a third binding or a changed accepted repair refuses. This does not prove a repair is correct:
+a third binding or a changed accepted repair refuses. For an interrupted tagged-repair unblock,
+the carry updates the pending record's anchors but keeps its pending version and bit; only an
+explicit host retry activates it, before or after the folder move. This does not prove a repair is correct:
 the worker must verify it and the final review retains its hold. `PendingReviewCommits` resolves
 both identities at the review HEAD. Signoff and final verification include both commits and their
 files even across the run base, and carry their exact IDs in required host-approved prompt
@@ -204,6 +206,8 @@ back to signoff. They never derive authority by scanning historical archives.
 
 ## Changelog
 
+- 2026-11-29 — signing also transports inert pending tagged-repair anchors; tested both interrupted
+  unblock boundaries, explicit activation, changed history denial and retained final-review debt.
 - 2026-11-29 — audit rework: carry validated repair pairs into required reviewer context and include
   both commits/files across the run base; checked signoff and verification callers, range/identity
   denial and bounded prompts.
