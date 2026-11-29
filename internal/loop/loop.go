@@ -701,7 +701,7 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	// (pending, or imported below) names it: a closed task bound after a subject is set aside by that
 	// subject's reopen, so it is not named at every start.
 	for _, e := range tasks.ExtraBindings(repo, snapshot, slices.Concat(pendingReview.IDs(), spec.ReviewTasks)) {
-		ui.Alert("This task has more than one commit", extraBindingsCause(e),
+		ui.Alert("This task has more than one commit", extraBindingsCause(e, snapshot[e.TaskID]),
 			[2]string{"Task:", "coop tasks path " + e.TaskID})
 	}
 	fails, waits, retries, handoffs, timeouts, stalls := 0, 0, 0, 0, 0, 0

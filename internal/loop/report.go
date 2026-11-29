@@ -217,7 +217,10 @@ func offlineLoopRefusal(agent string) error {
 	return &ui.UsageError{Headline: fmt.Sprintf("An offline run cannot reach %s, which %s needs", vendor, name)}
 }
 
-func extraBindingsCause(e *tasks.ExtraBindingsError) string {
+func extraBindingsCause(e *tasks.ExtraBindingsError, state string) string {
+	if state != tasks.StateDone {
+		return wrappedLoopText(e.Cause()+" When its work is finished, close it outside a loop with coop tasks done "+e.TaskID+". A loop cannot finish it.", 6)
+	}
 	return wrappedLoopText(e.Cause()+" A final review cannot reopen it until only one commit carries that trailer. "+e.Remedy()+".", 6)
 }
 

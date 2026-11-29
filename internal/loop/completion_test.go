@@ -772,42 +772,89 @@ func TestAuditReworkRejectionNamesAForgedBinding(t *testing.T) {
 // cannot reopen that task, so its verdict would be lost. An archived task with two old bindings and
 // no review that can reach it is not named: nothing can fix published history.
 func TestLoopStartNamesATaskWithTwoBindings(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
-	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	repo, git := gitrepo.New(t)
-	writeTaskFile(t, filepath.Join(repo, ".gitignore"), ".agent/\n")
-	git("add", ".gitignore")
-	git("commit", "-m", "base")
-	git("commit", "--allow-empty", "-m", "Old work\n\nCoop-Task: archived")
-	git("commit", "--allow-empty", "-m", "Old follow up\n\nCoop-Task: archived")
-	git("commit", "--allow-empty", "-m", "Ship it\n\nCoop-Task: shipped")
-	first := forkspace.GitOut(repo, "rev-parse", "--short", "HEAD")
-	git("commit", "--allow-empty", "-m", "Follow up\n\nCoop-Task: shipped")
-	second := forkspace.GitOut(repo, "rev-parse", "--short", "HEAD")
-	writeTaskFile(t, filepath.Join(repo, tasksRoot, stateDone, "archived", "task.md"), "# Archived\n- [x] verified\n")
-	writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, "shipped", "task.md"), "# Shipped\n- [ ] more\n")
-	writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, "next", "task.md"), "# Next\n- [ ] work\n")
-	cfg := openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), Homes: true})
-	c := New(cfg, runtime.Runtime{Name: "true"}, "test", Host{})
-	refusal := &box.LaunchRefused{Err: errors.New("stop after startup")}
-	c.boxRun = func(box.RunSpec) (int, error) { return -1, refusal }
-	var err error
-	output := captureStderr(t, func() {
-		_, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, MaxTasks: 1, Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
-	})
-	if !errors.Is(err, refusal) {
-		t.Fatalf("loop = %v; want it stopped at the first launch\n%s", err, output)
+	for _, tc := range []struct {
+		name, state string
+	}{
+		{name: "todo", state: stateTodo},
+		{name: "in progress", state: stateInProgress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
+			t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			repo, git := gitrepo.New(t)
+			writeTaskFile(t, filepath.Join(repo, ".gitignore"), ".agent/\n")
+			git("add", ".gitignore")
+			git("commit", "-m", "base")
+			git("commit", "--allow-empty", "-m", "Old work\n\nCoop-Task: archived")
+			git("commit", "--allow-empty", "-m", "Old follow up\n\nCoop-Task: archived")
+			git("commit", "--allow-empty", "-m", "Ship it\n\nCoop-Task: shipped")
+			first := forkspace.GitOut(repo, "rev-parse", "--short", "HEAD")
+			git("commit", "--allow-empty", "-m", "Follow up\n\nCoop-Task: shipped")
+			second := forkspace.GitOut(repo, "rev-parse", "--short", "HEAD")
+			writeTaskFile(t, filepath.Join(repo, tasksRoot, stateDone, "archived", "task.md"), "# Archived\n- [x] verified\n")
+			writeTaskFile(t, filepath.Join(repo, tasksRoot, tc.state, "shipped", "task.md"), "# Shipped\n- [ ] more\n")
+			writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, "next", "task.md"), "# Next\n- [ ] work\n")
+			cfg := openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), Homes: true})
+			c := New(cfg, runtime.Runtime{Name: "true"}, "test", Host{})
+			refusal := &box.LaunchRefused{Err: errors.New("stop after startup")}
+			c.boxRun = func(box.RunSpec) (int, error) { return -1, refusal }
+			var err error
+			output := captureStderr(t, func() {
+				_, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, MaxTasks: 1, Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
+			})
+			if !errors.Is(err, refusal) {
+				t.Fatalf("loop = %v; want it stopped at the first launch\n%s", err, output)
+			}
+			flat := strings.Join(strings.Fields(output), " ")
+			for _, want := range []string{"This task has more than one commit", `Task shipped has 2 commits carrying "Coop-Task: shipped": ` + second + " by ", first + " by ",
+				"When its work is finished, close it outside a loop with coop tasks done shipped. A loop cannot finish it.", "coop tasks path shipped"} {
+				if !strings.Contains(flat, want) {
+					t.Errorf("startup omitted %q:\n%s", want, output)
+				}
+			}
+			if strings.Contains(flat, "dropping its trailer") {
+				t.Errorf("unfinished startup advised rewriting history:\n%s", output)
+			}
+			if strings.Contains(flat, "Task archived") {
+				t.Errorf("startup named an archived task no review can reach:\n%s", output)
+			}
+		})
 	}
-	flat := strings.Join(strings.Fields(output), " ")
-	for _, want := range []string{"This task has more than one commit", `Task shipped has 2 commits carrying "Coop-Task: shipped": ` + second + " by ", first + " by ",
-		"A final review cannot reopen it", "Make the follow-up unbound by dropping its trailer", "coop tasks path shipped"} {
-		if !strings.Contains(flat, want) {
-			t.Errorf("startup omitted %q:\n%s", want, output)
-		}
-	}
-	if strings.Contains(flat, "Task archived") {
-		t.Errorf("startup named an archived task no review can reach:\n%s", output)
+}
+
+func TestExtraBindingsCause(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, want string
+	}{
+		{
+			name:  "todo",
+			state: tasks.StateTodo,
+			want:  `Task task has 2 commits carrying "Coop-Task: task": abc by Ann, def by Bob. A task binds one commit. When its work is finished, close it outside a loop with coop tasks done task. A loop cannot finish it.`,
+		},
+		{
+			name:  "in progress",
+			state: tasks.StateInProgress,
+			want:  `Task task has 2 commits carrying "Coop-Task: task": abc by Ann, def by Bob. A task binds one commit. When its work is finished, close it outside a loop with coop tasks done task. A loop cannot finish it.`,
+		},
+		{
+			name:  "blocked",
+			state: tasks.StateBlocked,
+			want:  `Task task has 2 commits carrying "Coop-Task: task": abc by Ann, def by Bob. A task binds one commit. When its work is finished, close it outside a loop with coop tasks done task. A loop cannot finish it.`,
+		},
+		{
+			name:  "done",
+			state: tasks.StateDone,
+			want:  `Task task has 2 commits carrying "Coop-Task: task": abc by Ann, def by Bob. A task binds one commit. A final review cannot reopen it until only one commit carries that trailer. Make the follow-up unbound by dropping its trailer, or file a new task for that work.`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &tasks.ExtraBindingsError{TaskID: "task", Found: 2, Commits: []string{"abc by Ann", "def by Bob"}}
+			got := strings.Join(strings.Fields(extraBindingsCause(e, tc.state)), " ")
+			if got != tc.want {
+				t.Errorf("extraBindingsCause() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
