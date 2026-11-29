@@ -370,8 +370,14 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 		assertProcessTraceGone(t, trace)
 	})
 
+	// The foreground-tool cases hold a tool open longer than the idle deadline, which proves an open
+	// tool suspends it. When the tool ends the idle clock restarts and covers the fixture's commit and
+	// task move, then the box teardown. Under a loaded full gate that work once took over a second and
+	// a 1s deadline killed a healthy attempt, so idle gives it 4s and the hold outlasts idle by 2s.
+	const toolGateDeadlines, toolGateHold = "start=20s,idle=4s,tool=30s", 6 * time.Second
+
 	t.Run("open foreground tool suspends the idle deadline", func(t *testing.T) {
-		setLoopWatchdogDeadlines(t, suite, "start=20s,idle=1s,tool=30s")
+		setLoopWatchdogDeadlines(t, suite, toolGateDeadlines)
 		resetLoopProcessRepo(t, suite)
 		taskID := "watchdog-tool-gate"
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
@@ -383,7 +389,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 		awaitProcessEvent(t, suite.layout.Trace, "provider", "ready")
 		// Hold the tool open well past the idle deadline; a false idle fire would kill the
 		// provider and fail the run below.
-		time.Sleep(2500 * time.Millisecond)
+		time.Sleep(toolGateHold)
 		if err := os.WriteFile(filepath.Join(suite.layout.State, "loop-release-"+taskID), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -406,7 +412,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 	// Grok's pinned client streams its tools under ids like the others, so a grok foreground gate
 	// holds the idle deadline open the same way — through grok's own decoder and events.
 	t.Run("a grok foreground tool suspends the idle deadline", func(t *testing.T) {
-		setLoopWatchdogDeadlines(t, suite, "start=20s,idle=1s,tool=30s")
+		setLoopWatchdogDeadlines(t, suite, toolGateDeadlines)
 		resetLoopProcessRepo(t, suite)
 		taskID := "watchdog-grok-tool-gate"
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
@@ -418,7 +424,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 		awaitProcessEvent(t, suite.layout.Trace, "provider", "ready")
 		// Hold the tool open well past the idle deadline; a false idle fire would kill the
 		// provider and fail the run below.
-		time.Sleep(2500 * time.Millisecond)
+		time.Sleep(toolGateHold)
 		if err := os.WriteFile(filepath.Join(suite.layout.State, "loop-release-"+taskID), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
