@@ -1672,7 +1672,9 @@ EXAMPLES
 
 Command options: coop help secrets &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-ls-list-saved-secrets"><h2>coop secrets ls: list saved secrets</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets ls: list saved secrets code example" tabindex="0"><code>Usage: coop secrets ls
 
-  Shows each secret&#39;s name and the hosts it may be sent to, never its value.
+  Shows each secret&#39;s name, the hosts it may be sent to and how runs on this
+  machine used it: how many requests carried it, when the last one did, and
+  any refused decoy. Never its value.
 
 EXAMPLES
   coop secrets ls</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-add-save-a-secret-for-the-hosts-it-may-be-sent-to"><h2>coop secrets add: save a secret for the hosts it may be sent to</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets add: save a secret for the hosts it may be sent to code example" tabindex="0"><code>Usage: coop secrets add &lt;NAME&gt; &lt;host&gt;...

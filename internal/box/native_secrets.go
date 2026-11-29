@@ -205,7 +205,24 @@ func (r *nativeRun) prepareSecrets(plan *networkgateway.NativeRunConfig, mint fu
 		return err
 	}
 	defer clear(data)
-	return config.WriteFileAtomicMode(filepath.Join(r.dir, networkgateway.NativeSecretsFile), data, 0o444)
+	if err := config.WriteFileAtomicMode(filepath.Join(r.dir, networkgateway.NativeSecretsFile), data, 0o444); err != nil {
+		return err
+	}
+	// The broker's own writable folder, beside its read-only one and inside the same owner-only
+	// parent: it runs as another user, so the folder is open to it, and only to its mount.
+	r.usageDir = filepath.Join(filepath.Dir(r.dir), "usage")
+	if err := os.Mkdir(r.usageDir, 0o777); err != nil {
+		return err
+	}
+	return os.Chmod(r.usageDir, 0o777)
+}
+
+// usageMount mounts the broker's usage folder, writable, into the container that runs the broker.
+func (r *nativeRun) usageMount() []string {
+	if r == nil || r.usageDir == "" {
+		return nil
+	}
+	return []string{"--mount", networkMount("bind", r.usageDir, networkgateway.NativeUsageDirectory, false)}
 }
 
 // removeSecrets deletes the values once the run is over; the broker that read them has stopped.

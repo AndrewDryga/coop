@@ -15,6 +15,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -560,5 +562,48 @@ func TestLaunchConfigValidatesSecretOrigins(t *testing.T) {
 		if err := config.Validate(); (err == nil) != c.ok {
 			t.Errorf("%s: Validate = %v, want valid %v", name, err, c.ok)
 		}
+	}
+}
+
+// The broker writes each secret's uses and refusals for the host, and a final count at close.
+func TestSecretBrokerWritesItsUsageForTheHost(t *testing.T) {
+	f := newSecretFixture(t, nil, echoAuthorization)
+	dir := t.TempDir()
+	f.broker.trackUsage(strings.Repeat("a", 32), dir)
+	auth := http.Header{"Authorization": {"Bearer " + testSecretDecoy}}
+	for range 3 {
+		f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", auth)
+	}
+	f.do(t, http.MethodPost, "https://api.github.test/gists", auth)
+	f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", nil) // no decoy: not a use
+	_ = f.broker.Close()
+	data, err := os.ReadFile(filepath.Join(dir, NativeUsageFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var usage NativeSecretUsage
+	if err := json.Unmarshal(data, &usage); err != nil {
+		t.Fatal(err)
+	}
+	got := usage.Secrets["GH_TOKEN"]
+	if usage.RunID != strings.Repeat("a", 32) || got.Uses != 3 || got.Refused != 1 || got.LastUse.IsZero() || got.LastRefused.IsZero() {
+		t.Fatalf("usage = %+v", usage)
+	}
+	if strings.Contains(string(data), testSecretValue) || strings.Contains(string(data), testSecretDecoy) {
+		t.Fatal("the usage file must hold counts only")
+	}
+}
+
+// The host reads the counts as its own user, so the broker leaves the file readable; it holds counts
+// only.
+func TestSecretBrokerUsageFileIsReadableByTheHost(t *testing.T) {
+	f := newSecretFixture(t, nil, echoAuthorization)
+	dir := t.TempDir()
+	f.broker.trackUsage(strings.Repeat("a", 32), dir)
+	f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", http.Header{"Authorization": {"Bearer " + testSecretDecoy}})
+	_ = f.broker.Close()
+	info, err := os.Stat(filepath.Join(dir, NativeUsageFile))
+	if err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("usage file = %v, %v; want mode 0644", info, err)
 	}
 }

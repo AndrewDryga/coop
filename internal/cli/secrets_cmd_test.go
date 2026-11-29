@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -100,6 +101,23 @@ func TestSecretsRefusesUnknownVerbsAndArguments(t *testing.T) {
 	for _, args := range [][]string{{"remove"}, {"--all"}, {"ls", "extra"}, {"rm"}, {"rm", "A", "B"}, {"rm", "--force"}} {
 		if code, err := a.cmdSecrets(args); code != 2 || err == nil {
 			t.Errorf("secrets %q = %d, %v; want a usage error", args, code, err)
+		}
+	}
+}
+
+func TestSecretUsageReadsInAFewWords(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		usage box.SecretUse
+		want  string
+	}{
+		{box.SecretUse{}, "never used"},
+		{box.SecretUse{Uses: 1, LastUse: now}, "1 use · last just now"},
+		{box.SecretUse{Uses: 312, LastUse: now.Add(-2 * time.Hour), Refused: 3, LastRefused: now.Add(-26 * time.Hour)}, "312 uses · last 2 hours ago · 3 refused, last yesterday"},
+		{box.SecretUse{Refused: 2, LastRefused: now}, "never used · 2 refused, last just now"},
+	} {
+		if got := usageText(c.usage); got != c.want {
+			t.Errorf("usageText(%+v) = %q, want %q", c.usage, got, c.want)
 		}
 	}
 }

@@ -52,6 +52,7 @@ type storedSecret struct {
 type SecretSummary struct {
 	Name  string
 	Hosts []string
+	Usage SecretUse // on this machine
 }
 
 func secretStorePath(cfg *config.Config) string { return filepath.Join(cfg.BoxHome, secretStoreFile) }
@@ -107,6 +108,9 @@ func RemoveSecret(cfg *config.Config, name string) (bool, error) {
 		delete(store.Secrets, name)
 		return writeSecretStore(path, store)
 	})
+	if err == nil && found {
+		_ = forgetSecretUsage(name) // usage is a hint: a stale record only overstates an old secret
+	}
 	return found, err
 }
 
@@ -116,9 +120,10 @@ func ListSecrets(cfg *config.Config) ([]SecretSummary, error) {
 	if err != nil || store == nil {
 		return nil, err
 	}
+	usage := SecretUsage()
 	out := make([]SecretSummary, 0, len(store.Secrets))
 	for _, name := range slices.Sorted(maps.Keys(store.Secrets)) {
-		out = append(out, SecretSummary{Name: name, Hosts: slices.Clone(store.Secrets[name].Hosts)})
+		out = append(out, SecretSummary{Name: name, Hosts: slices.Clone(store.Secrets[name].Hosts), Usage: usage[name]})
 	}
 	return out, nil
 }

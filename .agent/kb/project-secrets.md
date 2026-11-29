@@ -2,7 +2,7 @@
 name: project-secrets
 description: box.secrets — the owner's store locks a secret to hosts, the network approval records its request lines, the box holds a decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines
 subsystem: networking
-sources: [internal/egress/secret_lines.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go]
+sources: [internal/egress/secret_lines.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go]
 updated: 2026-11-28
 ---
 
@@ -56,5 +56,12 @@ them. `approvalMode` keeps `COOP_EGRESS` as the posture of a first, secrets-only
 `pendingSecrets` skips a project that resolves offline. Remote controller jobs never read
 `box.secrets` (their project is empty in `box.Run`).
 
+Usage: the broker counts per secret (`native_secret_usage.go`) and writes `usage.json` to
+`NativeUsageDirectory`, a writable folder (`nativeRun.usageDir`, 0777 inside the owner-only native
+parent) mounted only into the guard or the open helper. `nativeRun.followUsage`/`mergeUsage` fold the
+growing per-run counts into `<state>/coop/secret-usage.json` every 30 s and at close;
+`coop secrets` prints them (`box.SecretUsage`). Removing a secret drops its usage.
+
 ## Changelog
+- 2026-11-28 — usage counts per secret in `coop secrets`.
 - 2026-11-28 — created with the feature (task 2026-11-28-keep-project-secrets-like-gh-token-outside-the-b).

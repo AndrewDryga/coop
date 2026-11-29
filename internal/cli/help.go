@@ -1620,7 +1620,9 @@ Command options: coop help secrets <command>`,
 
 Usage: coop secrets ls
 
-  Shows each secret's name and the hosts it may be sent to, never its value.
+  Shows each secret's name, the hosts it may be sent to and how runs on this
+  machine used it: how many requests carried it, when the last one did, and
+  any refused decoy. Never its value.
 
 EXAMPLES
   coop secrets ls`,

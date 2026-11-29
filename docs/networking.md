@@ -381,7 +381,8 @@ filtered and open runs for clients that use the box's `HTTPS_PROXY`.
   Range requests go out without their range, so a value never comes back in pieces.
 
 The decoy stays the same for one project on one machine, so a token your app saved in its
-development data keeps working.
+development data keeps working. `coop secrets` shows how often runs on this machine used each
+secret, when they last did, and any refused decoys.
 
 ### What it doesn't cover
 

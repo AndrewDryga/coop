@@ -195,9 +195,12 @@ type nativeRunRuntime struct {
 	secretDial func(pattern, host string) func(context.Context, string, string) (net.Conn, error)
 	// secretRoots is the secret broker's upstream trust; nil is the system roots, and only tests set it.
 	secretRoots *x509.CertPool
-	fallback    http.Handler
-	ordinary    func(string, int) egress.Decision
-	events      *GuardEvents // nil in an open run, which keeps no gateway record
+	// usageDir is where the secret broker writes its counts for the host: NativeUsageDirectory in a
+	// run, "" to keep them in memory.
+	usageDir string
+	fallback http.Handler
+	ordinary func(string, int) egress.Decision
+	events   *GuardEvents // nil in an open run, which keeps no gateway record
 	// read loads one access document; nil is readNativeDocument. Tests point it away from the
 	// fixed private directory.
 	read func(context.Context, string, any) error
@@ -260,6 +263,7 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 		}
 		defer secrets.Close()
 		secrets.ordinary, secrets.events, secrets.roots = r.ordinary, r.events, r.secretRoots
+		secrets.trackUsage(r.config.RunID, r.usageDir)
 		handler = secrets
 	}
 	var brokers []*NativeBroker
@@ -481,7 +485,8 @@ func (g *GuardRuntime) prepareNative(config LaunchConfig, clock *BootClock, cont
 	if !slices.Equal(slices.Sorted(slices.Values(planned)), slices.Sorted(slices.Values(config.SecretOrigins))) {
 		return nil, Failure("native_broker_configuration_invalid")
 	}
-	g.native = &nativeRunRuntime{config: plan, events: g.GuardEvents, dial: map[string]func(context.Context, string, string) (net.Conn, error){}}
+	g.native = &nativeRunRuntime{config: plan, events: g.GuardEvents, usageDir: NativeUsageDirectory,
+		dial: map[string]func(context.Context, string, string) (net.Conn, error){}}
 	var resolvers []*Resolver
 	// A secret origin is reached the way a provider's is: through its own protected resolver and a
 	// controller lease, never a grant the agent's own traffic could use.
@@ -549,7 +554,8 @@ func RunNativeBroker(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	ordinary := newNativeOrdinaryProxy(ctx, nil)
 	defer func() { cancel(); ordinary.close() }()
-	runtime := &nativeRunRuntime{config: plan, fallback: ordinary, dial: map[string]func(context.Context, string, string) (net.Conn, error){}}
+	runtime := &nativeRunRuntime{config: plan, fallback: ordinary, usageDir: NativeUsageDirectory,
+		dial: map[string]func(context.Context, string, string) (net.Conn, error){}}
 	for _, account := range plan.Accounts {
 		for _, origin := range account.Origins {
 			runtime.dial[origin.Host] = (&net.Dialer{}).DialContext

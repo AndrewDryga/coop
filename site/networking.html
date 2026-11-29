@@ -546,7 +546,8 @@ allowed. In a filtered run, a line allows its requests without a network rule.</
 Range requests go out without their range, so a value never comes back in pieces.</li>
 </ul>
 <p>The decoy stays the same for one project on one machine, so a token your app saved in its
-development data keeps working.</p>
+development data keeps working. <code>coop secrets</code> shows how often runs on this machine used each
+secret, when they last did, and any refused decoys.</p>
 <h3 id="what-it-doesnt-cover">What it doesn&#39;t cover</h3>
 <ul>
 <li>The decoy is swapped only in headers. A token sent in a URL or a request body arrives as the

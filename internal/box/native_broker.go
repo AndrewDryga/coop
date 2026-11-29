@@ -61,8 +61,12 @@ type nativeRun struct {
 	workers       sync.WaitGroup
 	// A filtered box can never reach what a Dropped query asks for, so only it drops the query.
 	filtered bool
-	// secrets are the project's approved box.secrets (attachProjectSecrets).
-	secrets []nativeRunSecret
+	// secrets are the project's approved box.secrets (attachProjectSecrets). usageDir is where their
+	// broker writes its counts, and merged what this run already added to the machine's usage.
+	secrets  []nativeRunSecret
+	usageDir string
+	usageMu  sync.Mutex
+	merged   map[string]networkgateway.SecretUsage
 }
 
 func planNativeRun(ctx context.Context, cfg *config.Config, rt runtime.Runtime, spec RunSpec) (*nativeRun, error) {
@@ -786,6 +790,9 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	r.cancel = cancel
+	if r.usageDir != "" {
+		r.workers.Go(func() { r.followUsage(lifetime) })
+	}
 	for _, account := range r.accounts {
 		r.workers.Go(func() {
 			if account.remote != nil {
@@ -922,6 +929,12 @@ func (r *nativeRun) close() error {
 				result = errors.Join(result, r.publish(account, nil, context.Canceled))
 			}
 		}
+	}
+	if r.usageDir != "" {
+		// The broker writes its counts within a tenth of a second of each use. An open run's helper has
+		// stopped by now, so its last write is in; a filtered guard stops after this, so a use in its
+		// final tenth of a second can go uncounted.
+		r.mergeUsage()
 	}
 	return errors.Join(result, r.removeSecrets())
 }

@@ -159,10 +159,12 @@ type secretBroker struct {
 	input  *nativeBrokerListener
 	conns  chan struct{}
 
-	mu         sync.Mutex
-	transports map[string]*http.Transport
-	active     map[*nativeBrokerConn]struct{}
-	workers    sync.WaitGroup
+	mu           sync.Mutex
+	transports   map[string]*http.Transport
+	active       map[*nativeBrokerConn]struct{}
+	usage        map[string]*SecretUsage // per secret, under mu (native_secret_usage.go)
+	usageChanged chan struct{}
+	workers      sync.WaitGroup
 }
 
 func newSecretBroker(parent context.Context, config NativeRunConfig, values map[string]string,
@@ -333,22 +335,26 @@ func (b *secretBroker) serveSecret(w http.ResponseWriter, request *http.Request)
 	for _, secret := range carried {
 		switch {
 		case !clean:
+			b.counted(true, secret)
 			b.refuse(w, request, host, "secret_request_refused", fmt.Sprintf(
 				"coop: %s can be used only on a plain path. This one has an encoded slash, backslash, dot or semicolon, or an empty or dot segment.\n", secret.name))
 			return
 		case !secret.allows(request.Method, host, path):
 			line := requestLineFor(request.Method, host, path)
+			b.counted(true, secret)
 			b.refuse(w, request, host, "secret_request_refused", fmt.Sprintf(
 				"coop: %s is not approved for %s.\nTo allow it, add this line under box.secrets.%s in .agent/project.yaml, then run coop approve on the host:\n  - %s\n",
 				secret.name, line, secret.name, line))
 			return
 		case request.Header.Get("Upgrade") != "":
 			// Coop cannot read what comes back on an upgraded connection, so it could not keep the value out.
+			b.counted(true, secret)
 			b.refuse(w, request, host, "secret_request_refused", fmt.Sprintf(
 				"coop: %s cannot be used on a WebSocket or other upgraded connection.\n", secret.name))
 			return
 		case overridesMethod(request.URL) && !secret.allowsEveryMethod(host, path):
 			// A server that honors _method would run another method than the line approved.
+			b.counted(true, secret)
 			b.refuse(w, request, host, "secret_request_refused", fmt.Sprintf(
 				"coop: %s cannot be used on a request whose _method parameter changes its method.\n", secret.name))
 			return
@@ -369,6 +375,7 @@ func (b *secretBroker) serveSecret(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "coop: too many hosts for this run's secrets", http.StatusServiceUnavailable)
 		return
 	}
+	b.counted(false, carried...)
 	// pairs are what a response must not carry back: each value, and each header token this request
 	// sent upstream re-encoded with one, so an echo of the header returns what the box sent.
 	pairs := b.scrubPairs()

@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -50,15 +51,32 @@ func (a *app) listSecrets() (int, error) {
 		ui.Note("No secrets saved.\n\nSave one:\n  coop secrets add GH_TOKEN api.github.com")
 		return 0, nil
 	}
-	width := 0
+	nameWidth, hostWidth := 0, 0
 	for _, secret := range secrets {
-		width = max(width, len(secret.Name))
+		nameWidth = max(nameWidth, len(secret.Name))
+		hostWidth = max(hostWidth, len(strings.Join(secret.Hosts, ", ")))
 	}
 	fmt.Println("Secrets")
 	for _, secret := range secrets {
-		fmt.Printf("  %s  %s\n", padRight(secret.Name, width), strings.Join(secret.Hosts, ", "))
+		fmt.Printf("  %s  %s  %s\n", padRight(secret.Name, nameWidth), padRight(strings.Join(secret.Hosts, ", "), hostWidth), usageText(secret.Usage))
 	}
 	return 0, nil
+}
+
+// usageText is a secret's use on this machine in a few words: how often its value went out, when it
+// last did, and any refused decoy, which is what a person checks before removing or widening one.
+func usageText(usage box.SecretUse) string {
+	if usage.Uses == 0 && usage.Refused == 0 {
+		return "never used"
+	}
+	text := "never used"
+	if usage.Uses > 0 {
+		text = ui.Count(int(usage.Uses), "use") + " · last " + ui.Ago(usage.LastUse)
+	}
+	if usage.Refused > 0 {
+		text += " · " + strconv.FormatInt(usage.Refused, 10) + " refused, last " + ui.Ago(usage.LastRefused)
+	}
+	return text
 }
 
 func (a *app) addSecret(args []string) (int, error) {
