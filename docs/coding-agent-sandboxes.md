@@ -128,6 +128,8 @@ Approving a registry gives the agent access to other packages there, too. If onl
 
 The CLI gets a placeholder. A separate container checks each provider request and adds the real credential before sending it. Code in the agent container can still make approved requests that count against your account. [How co:op handles provider credentials](networking.md#provider-credentials-stay-outside-the-box)
 
+Your app's own API tokens work the same way. The box gets a decoy, and co:op adds the real token only on the requests you approve. [Keep API secrets outside the box](networking.md#api-secrets)
+
 Files the agent can read can still reach its provider. Add private files such as `customers.csv` to `.coopignore`. Cloud connectors on your provider account keep their own access. [Choose which files to hide](box.md#hiding-secrets)
 
 [Try the file and network checks in a disposable project](https://coop.dryga.com/sandbox-guide.html).

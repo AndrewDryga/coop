@@ -359,6 +359,7 @@
 <p>Approving a registry gives the agent access to other packages there, too. If only the build needs dependencies, install them in your project image and keep the registry closed during agent sessions. <a href="box.html#your-own-image-agentdockerfile">Build a co:op project image</a></p>
 </section><section class="doc-section reference-section" id="how-the-agent-signs-in-without-getting-your-key"><h2>How the agent signs in without getting your key</h2>
 <p>The CLI gets a placeholder. A separate container checks each provider request and adds the real credential before sending it. Code in the agent container can still make approved requests that count against your account. <a href="networking.html#provider-credentials-stay-outside-the-box">How co:op handles provider credentials</a></p>
+<p>Your app&#39;s own API tokens work the same way. The box gets a decoy, and co:op adds the real token only on the requests you approve. <a href="networking.html#api-secrets">Keep API secrets outside the box</a></p>
 <p>Files the agent can read can still reach its provider. Add private files such as <code>customers.csv</code> to <code>.coopignore</code>. Cloud connectors on your provider account keep their own access. <a href="box.html#hiding-secrets">Choose which files to hide</a></p>
 <p><a href="https://coop.dryga.com/sandbox-guide.html">Try the file and network checks in a disposable project</a>.</p>
 </section>

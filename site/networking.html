@@ -118,7 +118,7 @@
 <li class="reference-subsection"><a href="#legacy-sse-servers">Legacy SSE servers</a></li>
 <li class="reference-subsection"><a href="#offline-runs">Offline runs</a></li>
 <li class="reference-subsection"><a href="#open-runs">Open runs</a></li>
-<li><a href="#project-secrets">Project secrets</a></li>
+<li><a href="#api-secrets">API secrets</a></li>
 <li class="reference-subsection"><a href="#what-happens-to-a-request">What happens to a request</a></li>
 <li class="reference-subsection"><a href="#what-it-doesnt-cover">What it doesn&#39;t cover</a></li>
 <li><a href="#project-services">Project services</a></li>
@@ -508,17 +508,17 @@ text followed by one variable reference</li>
 <li>every server, when the box has no network to reach a helper on (Apple&#39;s <code>container</code> runtime,
 <code>--network none</code> or <code>--network container:…</code> in your runtime arguments)</li>
 </ul>
-</section><section class="doc-section reference-section" id="project-secrets"><h2>Project secrets</h2>
+</section><section class="doc-section reference-section" id="api-secrets"><h2>API secrets</h2>
 <p>An app you&#39;re building may need a real API token, such as <code>GH_TOKEN</code> for GitHub. A project secret
 lets the box use it without holding it: the box gets a decoy under the same name, and co:op&#39;s broker
 puts the real value in its place only on the requests you approved.</p>
 <p>Save the secret with the hosts it may be sent to:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Project secrets code example" tabindex="0"><code class="language-sh">coop secrets add GH_TOKEN api.github.com github.com
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="API secrets code example" tabindex="0"><code class="language-sh">coop secrets add GH_TOKEN api.github.com github.com
 </code></pre></div>
 <p>co:op asks for the value without showing it and keeps it beside your accounts in
 <code>~/.config/coop/secrets.json</code>, which no box can mount. The project can&#39;t add hosts to that list.</p>
 <p>Then list the requests the secret may be used for in <code>.agent/project.yaml</code>, and run <code>coop approve</code>:</p>
-<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Project secrets code example" tabindex="0" data-copy-source=""><code class="language-yaml">box:
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="API secrets code example" tabindex="0" data-copy-source=""><code class="language-yaml">box:
   secrets:
     GH_TOKEN:
       - GET  https://api.github.com/repos/acme/app/**
@@ -531,7 +531,7 @@ for <code>*.example.com</code> too. <code>ANY https://api.github.com/**</code> a
 <p><code>coop approve</code> shows each secret&#39;s requests and records them with the project&#39;s network approval. A
 changed list needs approval again, and until then a launch stops, whether the run is filtered or
 open. Offline runs don&#39;t use secrets. A remote session gets its secrets from its controller instead;
-see <a href="session-api.html#project-secrets-in-remote-sessions">the session API</a>.</p>
+see <a href="session-api.html#api-secrets-in-remote-sessions">the session API</a>.</p>
 <h3 id="what-happens-to-a-request">What happens to a request</h3>
 <p>The broker reads each request the box sends to a host that one of the lines names, in filtered and
 open runs. Every client reaches it: the box&#39;s <code>/etc/hosts</code> sends each exact host to the broker, and

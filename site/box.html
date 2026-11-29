@@ -430,7 +430,9 @@ unchanged image restarts nothing.</p>
 <h3 id="box-only-environment-boxenv">Box-only environment: box.env</h3>
 <p>Put non-secret defaults for the box under <code>box.env</code> and commit them with the project. Values are
 literal strings, so quote values that look like numbers. Your <code>~/.config/coop/agents/env</code>
-overrides these defaults. Names beginning with <code>COOP_*</code> are reserved for co:op.</p>
+overrides these defaults. Names beginning with <code>COOP_*</code> are reserved for co:op. For an API token
+your app needs, use <a href="networking.html#api-secrets">API secrets</a>, which keep the real value outside the
+box.</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Box-only environment: box.env code example" tabindex="0" data-copy-source=""><code class="language-yaml">box:
   env:
     PGHOST: db

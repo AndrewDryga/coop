@@ -271,6 +271,7 @@ box:
           <li><code data-copy-source><span class="k">coop</span> net blocked &lt;host&gt;</code><span class="cmd-note"># how to allow a blocked host</span></li>
         </ul>
         <p>Besides <code>filtered</code>, a project can be <code>open</code> (everything) or <code>offline</code> (no network), and <code>open</code> needs your approval too. Filtering also protects API keys: if you sign in with one, the real key stays outside the box and the agent gets a stand-in that works only for that run.</p>
+        <p>Your app's own API tokens can stay outside too. Save one with <code>coop secrets add</code> and list the requests it may be used for under <code>box.secrets</code>; the box gets a decoy, and co:op swaps in the real token only on those requests, in filtered and open runs. <a href="networking.html#api-secrets">How API secrets work</a>.</p>
         <p>Before the first filtered run, co:op checks that Docker can enforce the rules. It repeats those checks when the saved results are no longer valid. Run <code>coop net setup</code> to check ahead of time. The <a href="networking.html">networking guide</a> explains the available rules and each provider’s access.</p>
         <p class="doc-more"><a href="networking.html">Networking in full<span class="go" aria-hidden="true">→</span></a></p>
       </section>

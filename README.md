@@ -133,8 +133,9 @@ ChatGPT sign-in and shows how to check what Codex can read.
 - Networking is filtered by default: the box reaches your AI provider and the domains you approve.
   Everything else is blocked, so your code can't go anywhere you haven't approved.
 - Each repository has its own agent history and settings, so the box can't see your other projects'
-  conversations. Provider credentials stay outside the box, and so do the API secrets your app
-  uses: the box gets a decoy, swapped for the real value only on requests you approve.
+  conversations. Provider credentials stay outside the box, and so do the
+  [API secrets](https://coop.dryga.com/networking.html#api-secrets) your app uses: the box gets a
+  decoy, swapped for the real value only on requests you approve.
 - There are no Git credentials inside. The agent commits in your name, and you decide what leaves
   your computer.
 

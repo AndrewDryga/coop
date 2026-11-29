@@ -834,7 +834,7 @@ Your controller creates `create-session.json` with these fields:
 - `controller_tools` (optional): connects the session to your controller's authenticated tool
   endpoint.
 - `secrets` (optional): the value of each secret the job's `secrets` field names. See
-  [project secrets in remote sessions](#project-secrets-in-remote-sessions).
+  [API secrets in remote sessions](#api-secrets-in-remote-sessions).
 
 co:op refuses a job that is missing a required field, has an unknown field or would change when
 co:op normalizes it. The error is `invalid_request`, and its detail names the problem.
@@ -2111,9 +2111,9 @@ When building a production controller, you are responsible for:
 Never put chat-service tokens, GitHub credentials, Emisar administrative credentials or other
 credentials that authorize publication into a co:op prompt or box.
 
-### Project secrets in remote sessions
+### API secrets in remote sessions
 
-A remote session uses the same [project secrets](networking.md#project-secrets) as a local run, with
+A remote session uses the same [API secrets](networking.md#api-secrets) as a local run, with
 the controller as their authority. The job's `secrets` field lists each secret's request lines,
 written as in `box.secrets`, and the job digest covers them. The create request's `secrets` field
 carries each value:

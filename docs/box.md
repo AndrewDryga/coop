@@ -346,7 +346,9 @@ unchanged image restarts nothing.
 
 Put non-secret defaults for the box under `box.env` and commit them with the project. Values are
 literal strings, so quote values that look like numbers. Your `~/.config/coop/agents/env`
-overrides these defaults. Names beginning with `COOP_*` are reserved for co:op.
+overrides these defaults. Names beginning with `COOP_*` are reserved for co:op. For an API token
+your app needs, use [API secrets](networking.md#api-secrets), which keep the real value outside the
+box.
 
 ```yaml
 box:

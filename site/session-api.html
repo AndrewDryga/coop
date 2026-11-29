@@ -140,7 +140,7 @@
 <li><a href="#errors">Errors</a></li>
 <li><a href="#operational-recovery">Operational recovery</a></li>
 <li><a href="#consumer-responsibilities">Consumer responsibilities</a></li>
-<li class="reference-subsection"><a href="#project-secrets-in-remote-sessions">Project secrets in remote sessions</a></li>
+<li class="reference-subsection"><a href="#api-secrets-in-remote-sessions">API secrets in remote sessions</a></li>
 <li class="reference-subsection"><a href="#controller-owned-model-access">Controller-owned model access</a></li>
 </ul></nav>
       </details>
@@ -904,7 +904,7 @@ controller&#39;s reply.</p>
 <li><code>controller_tools</code> (optional): connects the session to your controller&#39;s authenticated tool
 endpoint.</li>
 <li><code>secrets</code> (optional): the value of each secret the job&#39;s <code>secrets</code> field names. See
-<a href="#project-secrets-in-remote-sessions">project secrets in remote sessions</a>.</li>
+<a href="#api-secrets-in-remote-sessions">API secrets in remote sessions</a>.</li>
 </ul>
 <p>co:op refuses a job that is missing a required field, has an unknown field or would change when
 co:op normalizes it. The error is <code>invalid_request</code>, and its detail names the problem.</p>
@@ -2272,12 +2272,12 @@ only on directory names.</p>
 </ul>
 <p>Never put chat-service tokens, GitHub credentials, Emisar administrative credentials or other
 credentials that authorize publication into a co:op prompt or box.</p>
-<h3 id="project-secrets-in-remote-sessions">Project secrets in remote sessions</h3>
-<p>A remote session uses the same <a href="networking.html#project-secrets">project secrets</a> as a local run, with
+<h3 id="api-secrets-in-remote-sessions">API secrets in remote sessions</h3>
+<p>A remote session uses the same <a href="networking.html#api-secrets">API secrets</a> as a local run, with
 the controller as their authority. The job&#39;s <code>secrets</code> field lists each secret&#39;s request lines,
 written as in <code>box.secrets</code>, and the job digest covers them. The create request&#39;s <code>secrets</code> field
 carries each value:</p>
-<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="Project secrets in remote sessions code example" tabindex="0" data-copy-source=""><code class="language-json">{&#34;job&#34;: {&#34;secrets&#34;: {&#34;GH_TOKEN&#34;: [&#34;GET https://api.github.com/repos/acme/app/**&#34;]}},
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="API secrets in remote sessions code example" tabindex="0" data-copy-source=""><code class="language-json">{&#34;job&#34;: {&#34;secrets&#34;: {&#34;GH_TOKEN&#34;: [&#34;GET https://api.github.com/repos/acme/app/**&#34;]}},
  &#34;secrets&#34;: {&#34;GH_TOKEN&#34;: &#34;ghp_...&#34;}}
 </code></pre></div>
 <p>The worker refuses a create whose values don&#39;t match the job&#39;s secrets exactly, a line it can&#39;t

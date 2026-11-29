@@ -76,6 +76,7 @@
           <p>Files like .env stay where they are, and the box cannot read their contents.</p>
           <p><code>coop check-secrets</code> scans file contents for possible secrets.</p>
           <p>Hide more paths with <code>.coopignore</code>.</p>
+          <p>Your app's API tokens stay outside too: the box gets a decoy.</p>
         </li>
         <li class="step">
           <h2>Networking is restricted</h2>
@@ -114,6 +115,7 @@
                   <div class="case">
                     <p class="threat">Hidden text in a setup guide tells your agent to send its Anthropic API key to an attacker.</p>
                     <p class="stopped">{{check}}<span>The box holds only a stand-in key that works for this run alone. The real key stays outside.</span></p>
+                    <p class="stopped">{{check}}<span>Your app's own tokens, like a GitHub or Stripe key, stay outside the same way.</span></p>
                   </div>
                 </li>
                 <li class="attack" data-attack="env">

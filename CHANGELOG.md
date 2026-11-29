@@ -12,20 +12,20 @@
   and the rest of each session request intact.
 - A loop keeps working, including when a task asks to wait, if another host session commits and
   closes its own task with `coop tasks done` during the attempt.
-- Project secrets: a box can use an API token, such as `GH_TOKEN`, without holding it. Save it with
+- API secrets: a box can use an API token, such as `GH_TOKEN`, without holding it. Save it with
   `coop secrets add GH_TOKEN api.github.com` and list the requests it may be used for under
   `box.secrets` in `.agent/project.yaml`; `coop approve` reviews them. The box gets a decoy, and
   Coop's broker swaps in the real value only on approved requests, in filtered and open runs. A
   decoy on any other request is refused with the line that would allow it. See
-  [project secrets](docs/networking.md#project-secrets). Every client reaches the broker: each exact
+  [API secrets](docs/networking.md#api-secrets). Every client reaches the broker: each exact
   secret host is pinned to it in the box's `/etc/hosts`, and the run's certificate joins the box's
   system list. `coop secrets` shows each secret's uses, refusals and when they last happened. The box
   image changed, so the next run rebuilds it.
-- Remote sessions can use project secrets. The job's `secrets` field lists each secret's request
+- Remote sessions can use API secrets. The job's `secrets` field lists each secret's request
   lines and the create request carries the values. Workers advertise `project-secrets:1`
   (`project_secrets_versions: [1]`), so a controller sends secrets only to a worker that accepts
   them. See
-  [project secrets in remote sessions](docs/session-api.md#project-secrets-in-remote-sessions).
+  [API secrets in remote sessions](docs/session-api.md#api-secrets-in-remote-sessions).
 - On btrfs (the default on Fedora and openSUSE, and in OrbStack's Linux VM), a list of a project's
   running boxes could miss a box whose record was being updated, or call the list unreadable while
   a box ended. Listing and updating the list no longer overlap, and a record that is being removed

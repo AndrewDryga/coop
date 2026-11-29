@@ -331,7 +331,7 @@ The following servers still run with their secrets inside the box. co:op names e
 - every server, when the box has no network to reach a helper on (Apple's `container` runtime,
   `--network none` or `--network container:…` in your runtime arguments)
 
-## Project secrets
+## API secrets
 
 An app you're building may need a real API token, such as `GH_TOKEN` for GitHub. A project secret
 lets the box use it without holding it: the box gets a decoy under the same name, and co:op's broker
@@ -364,7 +364,7 @@ for `*.example.com` too. `ANY https://api.github.com/**` allows every GitHub API
 `coop approve` shows each secret's requests and records them with the project's network approval. A
 changed list needs approval again, and until then a launch stops, whether the run is filtered or
 open. Offline runs don't use secrets. A remote session gets its secrets from its controller instead;
-see [the session API](session-api.md#project-secrets-in-remote-sessions).
+see [the session API](session-api.md#api-secrets-in-remote-sessions).
 
 ### What happens to a request
 
