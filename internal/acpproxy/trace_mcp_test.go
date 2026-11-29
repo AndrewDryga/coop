@@ -1,0 +1,128 @@
+package acpproxy
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type traceMCPFrame struct {
+	tag             string
+	input           []byte
+	sensitiveValues []string
+	want            string
+}
+
+func traceMCPFrames(t *testing.T, frames []traceMCPFrame) []byte {
+	t.Helper()
+
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_STATE_HOME", dir)
+	t.Setenv("COOP_ACP_TRACE", "1")
+	resetTrace(t)
+
+	for _, frame := range frames {
+		before := bytes.Clone(frame.input)
+		traceLine(frame.tag, frame.input)
+		if !bytes.Equal(frame.input, before) {
+			t.Errorf("traceLine changed its input: got %q, want %q", frame.input, before)
+		}
+	}
+
+	path := filepath.Join(dir, "coop", fmt.Sprintf("acp-trace-%d.log", os.Getpid()))
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("trace file not written: %v", err)
+	}
+
+	lines := bytes.Split(bytes.TrimSuffix(got, []byte("\n")), []byte("\n"))
+	if len(lines) != len(frames) {
+		t.Fatalf("trace has %d lines, want %d:\n%s", len(lines), len(frames), got)
+	}
+	for i, frame := range frames {
+		marker := []byte(" | " + frame.tag + " ")
+		at := bytes.Index(lines[i], marker)
+		if at < 0 {
+			t.Errorf("trace line %d missing tag %q:\n%s", i, frame.tag, lines[i])
+			continue
+		}
+
+		want := bytes.TrimSuffix(bytes.Clone(frame.input), []byte("\n"))
+		for _, value := range frame.sensitiveValues {
+			want = bytes.ReplaceAll(want, []byte(`"`+value+`"`), []byte(`"[REDACTED]"`))
+		}
+		if frame.want != "" {
+			want = []byte(frame.want)
+		}
+		body := lines[i][at+len(marker):]
+		if !bytes.Equal(body, want) {
+			t.Errorf("trace JSON bytes differ after replacing sensitive value tokens:\n got: %s\nwant: %s", body, want)
+		}
+	}
+	return got
+}
+
+func TestTraceMCPRedactsSessionSetupValues(t *testing.T) {
+	t.Run("session-new stdio HTTP and SSE", func(t *testing.T) {
+		longSecret := "synthetic-long-mcp-secret-prefix-" + strings.Repeat("q", traceMaxLineLen+100)
+		input := []byte(`{"jsonrpc":"2.0","id":900719925474099312345678901234567890,"method":"session/new","params":{"cwd":"/work","mcpServers":[{"name":"stdio-tools","type":"stdio","command":"node","args":["server.js"],"env":[{"name":"API_TOKEN","value":"synthetic-new-env-token"},{"name":"MODE","value":"synthetic-new-env-mode"},{"name":"LONG_TOKEN","value":"` + longSecret + `"}]},{"name":"http-tools","type":"http","url":"https://http.example.test/mcp","headers":[{"name":"Authorization","value":"Bearer synthetic-new-http-token"},{"name":"X-Tenant","value":"synthetic-new-http-tenant"}]},{"name":"sse-tools","type":"sse","url":"https://sse.example.test/events","headers":[{"name":"Authorization","value":"Bearer synthetic-new-sse-token"},{"name":"X-Session","value":"synthetic-new-sse-session"}]}]}}` + "\n")
+		trace := traceMCPFrames(t, []traceMCPFrame{{
+			tag:   "editor→box",
+			input: input,
+			sensitiveValues: []string{
+				"synthetic-new-env-token", "synthetic-new-env-mode", longSecret,
+				"Bearer synthetic-new-http-token", "synthetic-new-http-tenant",
+				"Bearer synthetic-new-sse-token", "synthetic-new-sse-session",
+			},
+		}})
+		if bytes.Contains(trace, []byte("synthetic-long-mcp-secret-prefix-")) {
+			t.Error("trace contains the long MCP secret prefix; truncation must not hide a leak")
+		}
+	})
+
+	t.Run("session-load escaped keys and duplicate values", func(t *testing.T) {
+		input := []byte(`{"jsonrpc":"2.0","id":900719925474099312345678901234567890,"method":"session/load","params":{"cwd":"/work","sessionId":"S1","mcp\u0053ervers":[{"name":"escaped-stdio","type":"stdio","command":"python","args":["server.py"],"e\u006ev":[{"name":"TOKEN","val\u0075e":"synthetic-load-env-token"},{"name":"DUP_ENV","value":"synthetic-load-env-duplicate-first","val\u0075e":"synthetic-load-env-duplicate-second"}]},{"name":"escaped-http","type":"http","url":"https://escaped.example.test/mcp","head\u0065rs":[{"name":"Authorization","val\u0075e":"Bearer synthetic-load-http-token"},{"name":"DUP_HEADER","value":"synthetic-load-header-duplicate-first","val\u0075e":"synthetic-load-header-duplicate-second"}]},{"name":"escaped-sse","type":"sse","url":"https://escaped.example.test/events","headers":[{"name":"X-Session","value":"synthetic-load-sse-session"},{"name":"X-Trace","value":"synthetic-load-sse-trace"}]}]}}` + "\n")
+		traceMCPFrames(t, []traceMCPFrame{{
+			tag:   "editor→box",
+			input: input,
+			sensitiveValues: []string{
+				"synthetic-load-env-token",
+				"synthetic-load-env-duplicate-first", "synthetic-load-env-duplicate-second",
+				"Bearer synthetic-load-http-token",
+				"synthetic-load-header-duplicate-first", "synthetic-load-header-duplicate-second",
+				"synthetic-load-sse-session", "synthetic-load-sse-trace",
+			},
+		}})
+	})
+}
+
+func TestTraceMCPPreservesOrdinaryFrameBytes(t *testing.T) {
+	input := []byte("{\"jsonrpc\" : \"2.0\", \"id\" : 900719925474099312345678901234567890, \"method\" : \"logging/setLevel\", \"params\" : {\"level\" : \"debug\"}}\n")
+	traceMCPFrames(t, []traceMCPFrame{
+		{tag: "editor→box", input: input},
+		{tag: "box→editor", input: []byte(`{"result":{"value":"mcpServers","text":"\u0061"}}`)},
+		{tag: "editor→box", input: []byte(`{"params":{"mcpServers":null}}`)},
+		{tag: "editor→box", input: []byte(`{"params":{"mcpServers":[]}}`)},
+	})
+}
+
+func TestTraceMCPPreservesUnrelatedValuesAndWhitespace(t *testing.T) {
+	input := ` { "method" : "session/resume", "params" : {"mcpServers" : [{"env" : [{"name":"TOKEN", "value" : "same", "extra":{"value":"keep"}}], "headers":[], "value":"same", "number":1e+09}], "value":"same"}} `
+	want := ` { "method" : "session/resume", "params" : {"mcpServers" : [{"env" : [{"name":"TOKEN", "value" : "[REDACTED]", "extra":{"value":"keep"}}], "headers":[], "value":"same", "number":1e+09}], "value":"same"}} `
+	traceMCPFrames(t, []traceMCPFrame{{tag: "coop→box(resume)", input: []byte(input + "\n"), want: want}})
+}
+
+func TestTraceMCPMalformedFramesDoNotLeak(t *testing.T) {
+	for _, input := range []string{
+		`{"params":{"mcpServers":[{"env":[{"name":"TOKEN","value":"synthetic-malformed-secret"}]`,
+		`{"params":{"mcp\u0053ervers":[{"headers":[{"name":"Authorization","value":"synthetic-malformed-secret"}]}]}} trailing`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			traceMCPFrames(t, []traceMCPFrame{{tag: "editor→box", input: []byte(input), want: "[REDACTED: malformed MCP frame]"}})
+		})
+	}
+}

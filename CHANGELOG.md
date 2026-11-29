@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- ACP traces replace MCP environment and HTTP header values with `[REDACTED]`, keeping their names
+  and the rest of each session request intact.
 - A loop keeps working, including when a task asks to wait, if another host session commits and
   closes its own task with `coop tasks done` during the attempt.
 - Project secrets: a box can use an API token, such as `GH_TOKEN`, without holding it. Save it with

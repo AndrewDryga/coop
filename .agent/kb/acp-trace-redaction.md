@@ -1,0 +1,22 @@
+---
+name: acp-trace-redaction
+description: redact MCP env/header value spans before trace truncation without changing the forwarded wire
+subsystem: acp
+sources: [internal/acpproxy/trace.go, internal/acpproxy/trace_mcp.go, internal/acpproxy/trace_mcp_test.go, internal/acpproxy/proxy.go]
+updated: 2026-11-28
+---
+
+`forwardClientControlled` traces editor and replay frames before parsing or MCP projection.
+`traceLine` therefore calls `redactTraceMCP` on its logging copy before applying the line cap.
+Every `params.mcpServers[*].env[*].value` and `.headers[*].value` becomes `[REDACTED]`.
+Names and all other JSON bytes remain, including duplicate fields, number spelling and whitespace;
+the forwarded input is never modified. Decoded keys match escaped spellings as well.
+
+The cheap path skips frames with neither `mcpServers` nor a Unicode escape. Malformed candidate
+JSON is logged as a fixed omission marker rather than falling back to raw secrets. This is not a
+general secret scrubber: prompts, tool results, URLs and command arguments still need care when
+sharing traces. Existing trace files are not rewritten by this change.
+
+## Changelog
+- 2026-11-28 — reproduced environment/header leakage and pinned redaction, escaped/duplicate keys,
+  truncation ordering, input immutability and preservation of unrelated JSON bytes.

@@ -31,8 +31,8 @@ import (
 //
 // The log is bounded: each file rotates to a single .log.1 backup once it passes traceMaxBytes
 // (≈2×traceMaxBytes per server), and on startup old logs from past processes are pruned to the newest
-// traceKeepFiles (a still-running server's log is never pruned). The log holds raw ACP — prompts,
-// tool output, file contents — so treat it as sensitive and don't share it raw.
+// traceKeepFiles (a still-running server's log is never pruned). MCP env/header values are redacted,
+// but prompts, tool output and file contents remain: treat the log as sensitive and don't share it raw.
 
 const (
 	traceEnvVar     = "COOP_ACP_TRACE"
@@ -277,7 +277,7 @@ func traceLine(tag string, line []byte) {
 	if traceLog() == nil {
 		return
 	}
-	s := line
+	s := redactTraceMCP(line)
 	if n := len(s); n > 0 && s[n-1] == '\n' {
 		s = s[:n-1]
 	}
