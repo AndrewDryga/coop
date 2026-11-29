@@ -2,7 +2,7 @@
 name: project-secrets
 description: box.secrets — the owner's store locks a secret to hosts, the network approval records its request lines, the box holds a decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines
 subsystem: networking
-sources: [internal/egress/secret_lines.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go]
+sources: [internal/egress/secret_lines.go, internal/box/controller_secrets.go, internal/sessionsvc/session_secrets.go, internal/workerproto/job.go, internal/workerconnector/capabilities.go, internal/fleet/jobs.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go]
 updated: 2026-11-28
 ---
 
@@ -53,8 +53,18 @@ override headers are dropped. A request without the decoy passes when any line m
 Elsewhere: `CapturedEgress.Secrets` (`networkstate.SecretsDigest`) lets a filtered `coop acp`
 session move to a new box when only the secrets changed — the policy fingerprint does not cover
 them. `approvalMode` keeps `COOP_EGRESS` as the posture of a first, secrets-only approval, and
-`pendingSecrets` skips a project that resolves offline. Remote controller jobs never read
-`box.secrets` (their project is empty in `box.Run`).
+`pendingSecrets` skips a project that resolves offline. Remote sessions: the controller is the authority. `workerproto.JobSpec.Secrets` (lines, bound by
+the job digest) and `CreateRemoteSessionRequest.Secrets` (values) meet in
+`<state>/acp/<session>/controller-secrets.json` (0600), written by `writeSessionSecrets` in
+`beginCreateOperation` BEFORE the intent is stored (the intent keeps only `SecretsDigest`; never put
+values in an operation result, which outlives failed creates), checked by `verifySessionSecrets`
+before `CompleteCreateSessionOperation`, removed on a failed or rejected create; decoys derive from
+the session ID so a retried write is byte-identical; `sessionSecretsEnv` names it
+in `COOP_CONTROLLER_SECRETS` for each child, and `attachProjectSecrets` reads it with
+`controllerRunSecrets` (job digest must match `COOP_CONTROLLER_JOB`) instead of the store and
+approval. Workers advertise `project-secrets:1`; `coop sessions fleet` refuses jobs with secrets
+(it keeps command bodies). The repository's `box.secrets` never applies to a controller job, and a
+controller job counts no usage on the worker (`nativeRun.countUsage`).
 
 Every client: `secretPins` (exact hosts only; none for an open box serving 443) go as `--add-host
 host:127.0.0.1` on the namespace OWNER (open `coop-native-*` via `pinArgs` in run.go, filtered
@@ -73,6 +83,7 @@ growing per-run counts into `<state>/coop/secret-usage.json` every 30 s and at c
 `coop secrets` prints them (`box.SecretUsage`). Removing a secret drops its usage.
 
 ## Changelog
+- 2026-11-28 — remote sessions take secrets from their controller.
 - 2026-11-28 — exact secret hosts pinned to the broker for clients that ignore HTTPS_PROXY.
 - 2026-11-28 — usage counts per secret in `coop secrets`.
 - 2026-11-28 — created with the feature (task 2026-11-28-keep-project-secrets-like-gh-token-outside-the-b).

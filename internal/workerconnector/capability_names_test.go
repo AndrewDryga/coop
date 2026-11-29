@@ -54,6 +54,22 @@ func TestControllerToolsCapabilityRequiresExactLiveProof(t *testing.T) {
 	}
 }
 
+func TestProjectSecretsCapabilityRequiresExactLiveProof(t *testing.T) {
+	for _, test := range []struct {
+		body string
+		want int
+	}{
+		{`{"project_secrets_versions":[1]}`, 1},
+		{`{}`, 0},
+		{`{"project_secrets_versions":[2]}`, 0},
+	} {
+		got := LiveCapabilities(context.Background(), &capabilityAPI{response: json.RawMessage(test.body)})
+		if len(got) != test.want || (test.want == 1 && (got[0].Name != "project-secrets" || got[0].Version != "1")) {
+			t.Fatalf("capability for %s = %+v", test.body, got)
+		}
+	}
+}
+
 func TestJobSetupCapabilityRequiresExactLiveDaemonProof(t *testing.T) {
 	for _, test := range []struct {
 		body string

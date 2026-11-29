@@ -29,6 +29,8 @@ type sessionCapabilities struct {
 	CheckpointUpstreamVersions []int `json:"checkpoint_upstream_versions,omitempty"`
 	// FastTargetVersions proves a job target may carry +fast.
 	FastTargetVersions []int `json:"fast_target_versions,omitempty"`
+	// ProjectSecretsVersions proves a job may carry secrets and its create request their values.
+	ProjectSecretsVersions []int `json:"project_secrets_versions,omitempty"`
 }
 
 // LiveCapabilities adds implementation capabilities only after the exact local
@@ -89,6 +91,9 @@ func readCapabilities(ctx context.Context, api API) ([]workerproto.Capability, b
 	}
 	if proves(document.ControllerToolsVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "controller-tools", Version: "1"})
+	}
+	if proves(document.ProjectSecretsVersions, 1) {
+		result = append(result, workerproto.Capability{Name: "project-secrets", Version: "1"})
 	}
 	if proves(document.ReviewCommitMessageVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "review-commit-message", Version: "1"})

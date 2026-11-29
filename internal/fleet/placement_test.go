@@ -45,6 +45,15 @@ func TestPlacementReservesMachineAndSharedAccounts(t *testing.T) {
 	if _, err = c.Submit("linux", raw, "hello"); err == nil || !strings.Contains(err.Error(), "Ryker") {
 		t.Fatalf("submitted unsupported central model job: %v", err)
 	}
+	job.ModelCredentials, job.JobRef = "", "with-secrets"
+	job.Secrets = map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}}
+	if raw, err = job.CanonicalDocument(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Submit("linux", raw, "hello"); err == nil || !strings.Contains(err.Error(), "secrets") {
+		t.Fatalf("the fleet took a job whose secret values it would keep: %v", err)
+	}
+	job.Secrets = nil
 	w := workerproto.WorkerHello{ID: "host", WorkspaceRef: "linux", Capabilities: []workerproto.Capability{{Name: "job-setup", Version: "2"}}, Capacity: workerproto.Capacity{TurnSlotsFree: 8, TurnSlotsTotal: 8, Machine: &workerproto.MachineCapacity{Daemon: strings.Repeat("a", 64), CPUMillis: 2500, FreeCPUMillis: 2500, MemoryBytes: 2 << 30, FreeMemoryBytes: 2 << 30}}}
 	placeOnce := func() {
 		t.Helper()

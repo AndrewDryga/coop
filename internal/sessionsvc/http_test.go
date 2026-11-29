@@ -127,8 +127,11 @@ func TestSessionHTTPCapabilitiesAdvertiseSupportedVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	versions, ok := document["repository_freshness_receipt_versions"].([]any)
-	if !ok || len(document) != 11 || len(versions) != 1 || versions[0] != float64(2) {
+	if !ok || len(document) != 12 || len(versions) != 1 || versions[0] != float64(2) {
 		t.Fatalf("capabilities = %#v", document)
+	}
+	if secrets, ok := document["project_secrets_versions"].([]any); !ok || len(secrets) != 1 || secrets[0] != float64(1) {
+		t.Fatalf("capabilities do not prove project secrets: %#v", document)
 	}
 	serviceBudget, ok := document["project_service_budget_versions"].([]any)
 	if !ok || len(serviceBudget) != 1 || serviceBudget[0] != float64(1) || document["model_proxy_versions"] != nil {

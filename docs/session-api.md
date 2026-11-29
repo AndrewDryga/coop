@@ -705,7 +705,7 @@ use up one of those review attempts.
 | --- | --- | --- |
 | `GET` | `/healthz` | `{"healthy":true}` |
 | `GET` | `/readyz` | `{"ready":true}` after daemon startup |
-| `GET` | `/v1/capabilities` | `{"project_service_budget_versions":[1],"job_spec_versions":[2],"project_runtime_versions":[1],"job_preset_versions":[1],"controller_tools_versions":[1],"repository_freshness_receipt_versions":[2],"session_evidence_versions":[1],"review_commit_message_versions":[1],"existing_pr_publication_versions":[1],"checkpoint_upstream_versions":[1],"fast_target_versions":[1]}`. Check these versions before choosing which protocol features to use. |
+| `GET` | `/v1/capabilities` | `{"project_service_budget_versions":[1],"job_spec_versions":[2],"project_runtime_versions":[1],"job_preset_versions":[1],"controller_tools_versions":[1],"repository_freshness_receipt_versions":[2],"session_evidence_versions":[1],"review_commit_message_versions":[1],"existing_pr_publication_versions":[1],"checkpoint_upstream_versions":[1],"fast_target_versions":[1],"project_secrets_versions":[1]}`. Check these versions before choosing which protocol features to use. |
 | `GET` | `/v1/capacity` | Current shared active and warm runtime slots. The connector forwards this measurement in the hello it sends with every poll. |
 | `GET` | `/v1/storage` | Disk use measured by this daemon: `storage` (the summary for a fleet controller), `budget`, `totals`, `roots`, `forks` and `problems` |
 | `GET` | `/v1/usage` | `{"usage": …}`: the allowance each account's provider last reported, read at most every five minutes (see [Account usage](#account-usage)) |
@@ -814,7 +814,7 @@ task writes in its workspace.
 
 Before reporting support for `job-setup:2`, `repository-freshness:2`, `session-evidence:1`,
 `controller-tools:1`, `project-runtime:1`, `job-preset:1`, `review-commit-message:1`,
-`existing-pr-publication:1` or `checkpoint-upstream:1`, the connector checks the running daemon's
+`existing-pr-publication:1`, `checkpoint-upstream:1` or `project-secrets:1`, the connector checks the running daemon's
 `GET /v1/capabilities` response for the matching version. If it can't verify a capability,
 it leaves it out of the next hello.
 
@@ -833,6 +833,8 @@ Your controller creates `create-session.json` with these fields:
 - `expected_job_digest`: the SHA-256 digest of the job's canonical representation.
 - `controller_tools` (optional): connects the session to your controller's authenticated tool
   endpoint.
+- `secrets` (optional): the value of each secret the job's `secrets` field names. See
+  [project secrets in remote sessions](#project-secrets-in-remote-sessions).
 
 co:op refuses a job that is missing a required field, has an unknown field or would change when
 co:op normalizes it. The error is `invalid_request`, and its detail names the problem.
@@ -1002,7 +1004,7 @@ state, prompts and credentials.
 
 | Method | Path | Body/query |
 | --- | --- | --- |
-| `POST` | `/v1/sessions` | `task`, `job`, `expected_job_digest`, and optional `controller_tools` |
+| `POST` | `/v1/sessions` | `task`, `job`, `expected_job_digest`, and optional `controller_tools` and `secrets` |
 | `GET` | `/v1/sessions?after=<session_id>&limit=100` | Oldest first. `limit` is `1..1000`. To read the next page, pass the last session ID you received as `after`; an empty page means you have seen every session. An unknown `after` is `400 invalid_request`. |
 | `GET` | `/v1/sessions/{session_id}` | none |
 | `POST` | `/v1/sessions/{session_id}/prepare` | `expected_revision`. The job must turn on warm execution. Returns the session; prepare records no operation. A failure to start uses the code a failed turn would carry: retry `503` `warm_limit_reached` (all warm slots busy), `rate_limited` or `acp_timeout` later; fix the session for `409` `credential_projection_error` or `invalid_session_target`; `500` `acp_process_error` or `acp_protocol_error` means the agent process failed; `503` `session_cleanup_error` means a runtime is waiting for cleanup. |
@@ -2108,6 +2110,27 @@ When building a production controller, you are responsible for:
 
 Never put chat-service tokens, GitHub credentials, Emisar administrative credentials or other
 credentials that authorize publication into a co:op prompt or box.
+
+### Project secrets in remote sessions
+
+A remote session uses the same [project secrets](networking.md#project-secrets) as a local run, with
+the controller as their authority. The job's `secrets` field lists each secret's request lines,
+written as in `box.secrets`, and the job digest covers them. The create request's `secrets` field
+carries each value:
+
+```json
+{"job": {"secrets": {"GH_TOKEN": ["GET https://api.github.com/repos/acme/app/**"]}},
+ "secrets": {"GH_TOKEN": "ghp_..."}}
+```
+
+The worker refuses a create whose values don't match the job's secrets exactly, a line it can't
+enforce, or an offline job; a run also refuses a line on a host its own agent signs in to. The
+worker keeps the values in one owner-only file in the session's private folder, and the session
+database records only their digest. It gives them only to the session's broker, so the box gets a
+decoy and a response never carries a value. The connector keeps each command, this create included,
+in its owner-only journal until your controller acknowledges it. The repository's `box.secrets` and
+the worker's own `coop secrets` play no part. Send `secrets` only to a worker that reports `project-secrets:1`.
+`coop sessions fleet` refuses a job with secrets, since it keeps every command it sends.
 
 ### Controller-owned model access
 

@@ -2242,6 +2242,11 @@ func (r *sessionTurnRunner) startChildWithRunID(ctx context.Context, bound sessi
 		}
 		env = append(env, box.ControllerModelsEnv+"="+encoded)
 	}
+	secretsEnv, err := sessionSecretsEnv(r.stateRoot, bound.ID, job)
+	if err != nil {
+		return nil, acpFailure(sessionACPProcessError, err.Error())
+	}
+	env = append(env, secretsEnv...)
 	if job.Preset != nil {
 		_, digest, err := box.EncodeControllerPreset(bound.JobDigest, job)
 		if err != nil {

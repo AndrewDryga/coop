@@ -140,6 +140,7 @@
 <li><a href="#errors">Errors</a></li>
 <li><a href="#operational-recovery">Operational recovery</a></li>
 <li><a href="#consumer-responsibilities">Consumer responsibilities</a></li>
+<li class="reference-subsection"><a href="#project-secrets-in-remote-sessions">Project secrets in remote sessions</a></li>
 <li class="reference-subsection"><a href="#controller-owned-model-access">Controller-owned model access</a></li>
 </ul></nav>
       </details>
@@ -782,7 +783,7 @@ use up one of those review attempts.</p>
 <tr>
 <td><code>GET</code></td>
 <td><code>/v1/capabilities</code></td>
-<td><code>{&#34;project_<wbr/>service_<wbr/>budget_<wbr/>versions&#34;:[1],&#34;job_<wbr/>spec_<wbr/>versions&#34;:[2],&#34;project_<wbr/>runtime_<wbr/>versions&#34;:[1],&#34;job_<wbr/>preset_<wbr/>versions&#34;:[1],&#34;controller_<wbr/>tools_<wbr/>versions&#34;:[1],&#34;repository_<wbr/>freshness_<wbr/>receipt_<wbr/>versions&#34;:[2],&#34;session_<wbr/>evidence_<wbr/>versions&#34;:[1],&#34;review_<wbr/>commit_<wbr/>message_<wbr/>versions&#34;:[1],&#34;existing_<wbr/>pr_<wbr/>publication_<wbr/>versions&#34;:[1],&#34;checkpoint_<wbr/>upstream_<wbr/>versions&#34;:[1],&#34;fast_<wbr/>target_<wbr/>versions&#34;:[1]}</code>. Check these versions before choosing which protocol features to use.</td>
+<td><code>{&#34;project_<wbr/>service_<wbr/>budget_<wbr/>versions&#34;:[1],&#34;job_<wbr/>spec_<wbr/>versions&#34;:[2],&#34;project_<wbr/>runtime_<wbr/>versions&#34;:[1],&#34;job_<wbr/>preset_<wbr/>versions&#34;:[1],&#34;controller_<wbr/>tools_<wbr/>versions&#34;:[1],&#34;repository_<wbr/>freshness_<wbr/>receipt_<wbr/>versions&#34;:[2],&#34;session_<wbr/>evidence_<wbr/>versions&#34;:[1],&#34;review_<wbr/>commit_<wbr/>message_<wbr/>versions&#34;:[1],&#34;existing_<wbr/>pr_<wbr/>publication_<wbr/>versions&#34;:[1],&#34;checkpoint_<wbr/>upstream_<wbr/>versions&#34;:[1],&#34;fast_<wbr/>target_<wbr/>versions&#34;:[1],&#34;project_<wbr/>secrets_<wbr/>versions&#34;:[1]}</code>. Check these versions before choosing which protocol features to use.</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -886,7 +887,7 @@ must leave <code>storage.reserve_bytes</code> free. These checks don&#39;t limit
 task writes in its workspace.</p>
 <p>Before reporting support for <code>job-setup:2</code>, <code>repository-freshness:2</code>, <code>session-evidence:1</code>,
 <code>controller-tools:1</code>, <code>project-runtime:1</code>, <code>job-preset:1</code>, <code>review-commit-message:1</code>,
-<code>existing-pr-publication:1</code> or <code>checkpoint-upstream:1</code>, the connector checks the running daemon&#39;s
+<code>existing-pr-publication:1</code>, <code>checkpoint-upstream:1</code> or <code>project-secrets:1</code>, the connector checks the running daemon&#39;s
 <code>GET /v1/capabilities</code> response for the matching version. If it can&#39;t verify a capability,
 it leaves it out of the next hello.</p>
 <p>Worker protocol v2 reports supported features, runtime capacity and optional disk measurements.
@@ -902,6 +903,8 @@ controller&#39;s reply.</p>
 <li><code>expected_job_digest</code>: the SHA-256 digest of the job&#39;s canonical representation.</li>
 <li><code>controller_tools</code> (optional): connects the session to your controller&#39;s authenticated tool
 endpoint.</li>
+<li><code>secrets</code> (optional): the value of each secret the job&#39;s <code>secrets</code> field names. See
+<a href="#project-secrets-in-remote-sessions">project secrets in remote sessions</a>.</li>
 </ul>
 <p>co:op refuses a job that is missing a required field, has an unknown field or would change when
 co:op normalizes it. The error is <code>invalid_request</code>, and its detail names the problem.</p>
@@ -1070,7 +1073,7 @@ state, prompts and credentials.</p>
 <tr>
 <td><code>POST</code></td>
 <td><code>/v1/sessions</code></td>
-<td><code>task</code>, <code>job</code>, <code>expected_<wbr/>job_<wbr/>digest</code>, and optional <code>controller_<wbr/>tools</code></td>
+<td><code>task</code>, <code>job</code>, <code>expected_<wbr/>job_<wbr/>digest</code>, and optional <code>controller_<wbr/>tools</code> and <code>secrets</code></td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -2269,6 +2272,22 @@ only on directory names.</p>
 </ul>
 <p>Never put chat-service tokens, GitHub credentials, Emisar administrative credentials or other
 credentials that authorize publication into a co:op prompt or box.</p>
+<h3 id="project-secrets-in-remote-sessions">Project secrets in remote sessions</h3>
+<p>A remote session uses the same <a href="networking.html#project-secrets">project secrets</a> as a local run, with
+the controller as their authority. The job&#39;s <code>secrets</code> field lists each secret&#39;s request lines,
+written as in <code>box.secrets</code>, and the job digest covers them. The create request&#39;s <code>secrets</code> field
+carries each value:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="Project secrets in remote sessions code example" tabindex="0" data-copy-source=""><code class="language-json">{&#34;job&#34;: {&#34;secrets&#34;: {&#34;GH_TOKEN&#34;: [&#34;GET https://api.github.com/repos/acme/app/**&#34;]}},
+ &#34;secrets&#34;: {&#34;GH_TOKEN&#34;: &#34;ghp_...&#34;}}
+</code></pre></div>
+<p>The worker refuses a create whose values don&#39;t match the job&#39;s secrets exactly, a line it can&#39;t
+enforce, or an offline job; a run also refuses a line on a host its own agent signs in to. The
+worker keeps the values in one owner-only file in the session&#39;s private folder, and the session
+database records only their digest. It gives them only to the session&#39;s broker, so the box gets a
+decoy and a response never carries a value. The connector keeps each command, this create included,
+in its owner-only journal until your controller acknowledges it. The repository&#39;s <code>box.secrets</code> and
+the worker&#39;s own <code>coop secrets</code> play no part. Send <code>secrets</code> only to a worker that reports <code>project-secrets:1</code>.
+<code>coop sessions fleet</code> refuses a job with secrets, since it keeps every command it sends.</p>
 <h3 id="controller-owned-model-access">Controller-owned model access</h3>
 <p>A job may set <code>model_credentials</code> to <code>controller</code>. The controller then keeps all
 provider keys and OAuth tokens and issues temporary proxy grants to the worker.

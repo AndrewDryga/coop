@@ -530,7 +530,8 @@ the path, <code>*</code> matches one segment and <code>**</code> any number of t
 for <code>*.example.com</code> too. <code>ANY https://api.github.com/**</code> allows every GitHub API request.</p>
 <p><code>coop approve</code> shows each secret&#39;s requests and records them with the project&#39;s network approval. A
 changed list needs approval again, and until then a launch stops, whether the run is filtered or
-open. Offline runs don&#39;t use secrets.</p>
+open. Offline runs don&#39;t use secrets. A remote session gets its secrets from its controller instead;
+see <a href="session-api.html#project-secrets-in-remote-sessions">the session API</a>.</p>
 <h3 id="what-happens-to-a-request">What happens to a request</h3>
 <p>The broker reads each request the box sends to a host that one of the lines names, in filtered and
 open runs. Every client reaches it: the box&#39;s <code>/etc/hosts</code> sends each exact host to the broker, and

@@ -37,6 +37,10 @@ type JobSpec struct {
 	Resources          JobResources      `json:"resources"`
 	Runtime            *JobRuntime       `json:"runtime,omitempty"`
 	Preset             *JobPreset        `json:"preset,omitempty"`
+	// Secrets is controller authority for project secrets: each name's request lines, as box.secrets
+	// spells them ("GET https://api.github.com/repos/o/r/**"). The values never travel in the job;
+	// the create request carries them beside it, so the digest binds what they may be used for.
+	Secrets map[string][]string `json:"secrets,omitempty"`
 }
 
 // JobRuntime is the narrow project setup a controller resolved at the frozen source. Empty
@@ -463,6 +467,9 @@ func (s JobSpec) Validate() error {
 	if err := s.Egress.validate(); err != nil {
 		return err
 	}
+	if err := validJobSecrets(s.Secrets, s.Egress.Mode); err != nil {
+		return err
+	}
 	if !s.Limits.valid() || !s.Resources.Valid() ||
 		!validJobEnvironment(s.Environment) || !validJobEnvironment(s.Check.Environment) ||
 		!validJobCheck(s.Check) {
@@ -649,4 +656,39 @@ func (s JobSpec) Digest() (string, error) {
 	}
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// validJobSecrets checks a job's secrets by shape; the worker parses each request line before a
+// session uses it. An offline job reaches nothing, so it may name none.
+func validJobSecrets(secrets map[string][]string, mode string) error {
+	if len(secrets) == 0 {
+		return nil
+	}
+	if mode == "none" {
+		return errors.New("job secrets need network access")
+	}
+	if len(secrets) > 16 {
+		return errors.New("job names more than 16 secrets")
+	}
+	for name, lines := range secrets {
+		if !validSecretName(name) {
+			return fmt.Errorf("job secret %q must be a POSIX environment name of at most 64 characters outside COOP_", name)
+		}
+		if len(lines) == 0 || len(lines) > 64 {
+			return fmt.Errorf("job secret %s needs 1..64 request lines", name)
+		}
+		for _, line := range lines {
+			if line == "" || len(line) > 512 || strings.ContainsAny(line, "\x00\r\n") {
+				return fmt.Errorf("job secret %s has an invalid request line", name)
+			}
+		}
+	}
+	return nil
+}
+
+func validSecretName(name string) bool {
+	if name == "" || len(name) > 64 || name[0] >= '0' && name[0] <= '9' || strings.HasPrefix(name, "COOP_") {
+		return false
+	}
+	return strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == ""
 }

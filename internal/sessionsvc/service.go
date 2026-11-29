@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -126,6 +127,9 @@ type CreateRemoteSessionRequest struct {
 	Job               json.RawMessage          `json:"job"`
 	ExpectedJobDigest string                   `json:"expected_job_digest"`
 	ControllerTools   *session.ControllerTools `json:"controller_tools,omitempty"`
+	// Secrets is each job secret's value, by the names job.secrets lists. Coop keeps them out of
+	// the box and gives them only to the session's broker (session_secrets.go).
+	Secrets map[string]string `json:"secrets,omitempty"`
 }
 
 type EnsureWorkspaceTaskRequest struct {
@@ -1876,6 +1880,12 @@ func (s *Service) beginCreateOperation(
 	if err != nil {
 		return session.Operation{}, s.failServiceOperation(ctx, op.ID, err)
 	}
+	if job, err := workerproto.DecodeJobSpec(intent.JobDocument); err == nil {
+		if err := writeSessionSecrets(s.stateRoot, intent.SessionID, intent.JobDigest, job, intent.Secrets); err != nil {
+			return session.Operation{}, s.failServiceOperation(ctx, op.ID, err)
+		}
+	}
+	clear(intent.Secrets)
 	data, err := json.Marshal(intent)
 	if err != nil {
 		return session.Operation{}, s.failServiceOperation(ctx, op.ID, err)
@@ -1934,6 +1944,10 @@ type sessionCreateIntent struct {
 	SessionID       string                   `json:"session_id"`
 	ForkName        string                   `json:"fork_name"`
 	ControllerTools *session.ControllerTools `json:"controller_tools,omitempty"`
+	// Secrets lives only in memory while the create writes the session's secrets file; the stored
+	// intent keeps SecretsDigest.
+	Secrets       map[string]string `json:"-"`
+	SecretsDigest string            `json:"secrets_digest,omitempty"`
 }
 
 func (s *Service) captureCreateIntent(ctx context.Context, op session.Operation, req CreateRemoteSessionRequest) (sessionCreateIntent, error) {
@@ -1948,11 +1962,14 @@ func (s *Service) captureCreateIntent(ctx context.Context, op session.Operation,
 	if req.ControllerTools != nil && execution.Egress.Mode == egress.None {
 		return sessionCreateIntent{}, &session.Error{Code: session.CodeInvalidRequest, Detail: controllerToolsNeedsNetwork}
 	}
+	if err := checkJobSecrets(job, req.Secrets); err != nil {
+		return sessionCreateIntent{}, &session.Error{Code: session.CodeInvalidRequest, Detail: err.Error()}
+	}
 	return sessionCreateIntent{
 		OperationID: op.ID, OwnerStoreID: s.store.ID(), Task: req.Task,
 		JobDocument: append(json.RawMessage(nil), req.Job...), JobDigest: req.ExpectedJobDigest,
 		SessionID: deterministicSessionID(op.ID), ForkName: deterministicForkName(op.ID),
-		ControllerTools: cloneControllerTools(req.ControllerTools),
+		ControllerTools: cloneControllerTools(req.ControllerTools), Secrets: maps.Clone(req.Secrets), SecretsDigest: secretsDigest(req.Secrets),
 	}, nil
 }
 
@@ -2019,6 +2036,11 @@ func (s *Service) executeCreateIntent(ctx context.Context, op session.Operation,
 		if workspace.Path != "" {
 			if cleanupErr := rollbackSessionCreate(workspace, companions); cleanupErr != nil {
 				cause = errors.Join(cause, fmt.Errorf("rollback partial session creation: %w", cleanupErr))
+			}
+		}
+		if len(job.Secrets) != 0 {
+			if err := removeSessionSecrets(s.stateRoot, intent.SessionID); err != nil {
+				cause = errors.Join(cause, fmt.Errorf("remove the session's secrets: %w", err))
 			}
 		}
 		return session.Session{}, s.failServiceOperation(ctx, op.ID, cause)
@@ -2089,6 +2111,9 @@ func (s *Service) executeCreateIntent(ctx context.Context, op session.Operation,
 	if latest.Method != "CreateRemoteSession" || !bytes.Equal(latest.Result, expectedIntent) {
 		return session.Session{}, session.ErrOperationIntentConflict
 	}
+	if err := verifySessionSecrets(s.stateRoot, intent.SessionID, job, intent.SecretsDigest); err != nil {
+		return failCreate(err)
+	}
 	sess, err := s.store.CompleteCreateSessionOperation(ctx, latest, createReq)
 	if err != nil {
 		receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
@@ -2115,6 +2140,7 @@ func (s *Service) rejectCreateIntent(
 	if op.ID == "" {
 		op.ID = operationID
 	}
+	_ = removeSessionSecrets(s.stateRoot, deterministicSessionID(operationID)) // no session will use them
 	return session.Session{}, s.makeOperationUncertain(ctx, op, detail)
 }
 

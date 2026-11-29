@@ -31,6 +31,10 @@ func (c *Controller) Submit(pool string, raw []byte, prompt string) (string, err
 	if spec.ModelCredentials != "" {
 		return "", errors.New("controller-managed model access requires submitting the job to Ryker")
 	}
+	if len(spec.Secrets) != 0 {
+		// The fleet keeps every command it sends, so it never holds a secret's value.
+		return "", errors.New("a job with secrets needs a controller that holds their values; submit it to Ryker")
+	}
 	if spec.Runtime != nil && spec.Runtime.Compose != "" && spec.Runtime.MaxServices == 0 {
 		return "", errors.New("fleet Compose jobs require runtime.max_services to reserve sidecars")
 	}

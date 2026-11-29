@@ -315,6 +315,8 @@ type sessionCapabilitiesDTO struct {
 	JobPresetVersions                  []int `json:"job_preset_versions"`
 	ControllerToolsVersions            []int `json:"controller_tools_versions"`
 	RepositoryFreshnessReceiptVersions []int `json:"repository_freshness_receipt_versions"`
+	// ProjectSecretsVersions proves a job may carry secrets and its create request their values.
+	ProjectSecretsVersions []int `json:"project_secrets_versions,omitempty"`
 	// SessionEvidenceVersions is the proof that this daemon serves GET /v1/sessions/{id}/evidence
 	// in the named contract version. A controller reads it off the worker's advertised
 	// capability, so an older worker's missing evidence reads as "not exported by this build"
@@ -417,6 +419,7 @@ func (h *sessionHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ExistingPRPublicationVersions:      []int{1},
 			CheckpointUpstreamVersions:         []int{1},
 			FastTargetVersions:                 []int{1},
+			ProjectSecretsVersions:             []int{1},
 		})
 		return
 	case "/v1/capacity":

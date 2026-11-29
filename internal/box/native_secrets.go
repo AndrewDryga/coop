@@ -31,15 +31,26 @@ type nativeRunSecret struct {
 // (offline), a sign-in, or a box that runs no project work uses none. Anything else is refused
 // rather than started without a secret it asked for: the app would fail later, and less clearly.
 func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, policyRepo string) (*nativeRun, error) {
-	secrets := p.Box.Secrets
-	if len(secrets) == 0 || spec.Login || spec.FormatCorrection || spec.HandshakeOnly || spec.ControllerJob || cfg.Egress == "none" {
+	if spec.Login || spec.FormatCorrection || spec.HandshakeOnly || cfg.Egress == "none" {
 		return spec.native, nil
 	}
 	if spec.CapturedEgress != nil && spec.CapturedEgress.Pending != nil {
 		return spec.native, nil // a box that only holds an editor session while approval waits runs no project work
 	}
-	attached, err := approvedRunSecrets(cfg, spec, secrets, policyRepo)
-	if err != nil {
+	var attached []nativeRunSecret
+	var err error
+	switch {
+	case spec.ControllerJob:
+		// A remote session's secrets are its controller's: the repository's box.secrets and this
+		// worker's store and approvals decide nothing for it.
+		attached, err = controllerRunSecrets()
+	case len(p.Box.Secrets) != 0:
+		attached, err = approvedRunSecrets(cfg, spec, p.Box.Secrets, policyRepo)
+	}
+	if err == nil && len(attached) != 0 {
+		err = checkRunSecrets(cfg, spec, attached)
+	}
+	if err != nil || len(attached) == 0 {
 		return spec.native, err
 	}
 	pins := secretPins(attached, cfg.Egress == "open" && slices.Contains(spec.servePorts, 443))
@@ -53,7 +64,35 @@ func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, 
 		run = &nativeRun{cfg: cfg.NativeAuthorityConfig(), runID: randid.Hex(16), filtered: cfg.Egress == "filtered"}
 	}
 	run.secrets, run.pins = attached, pins
+	// A remote job's use is its controller's to count; folding it into this machine's usage would
+	// show it under the worker owner's own secret of the same name.
+	run.countUsage = !spec.ControllerJob
 	return run, nil
+}
+
+// checkRunSecrets refuses what no source of secrets may do: carry a value in through -e, take a
+// name an agent's sign-in sets in the box, or name a host its sign-in broker owns.
+func checkRunSecrets(cfg *config.Config, spec RunSpec, secrets []nativeRunSecret) error {
+	provider := spec.native.origins()
+	for _, secret := range secrets {
+		name := secret.name
+		if extraEnvAssigns(cfg.ExtraRunArgs, name) || extraEnvAssigns(spec.ExtraArgs, name) {
+			return fmt.Errorf("%s is a secret Coop keeps outside the box, so it cannot enter through -e", name)
+		}
+		for _, account := range spec.native.accountsOrNone() {
+			if _, ok := account.seed.Env[name]; ok || slices.Contains(account.agent.CredentialEnvKeys(), name) {
+				return fmt.Errorf("the secret %s has the name %s's sign-in sets in the box; give the secret another name", name, account.agent.DisplayName())
+			}
+		}
+		for _, line := range secret.lines {
+			for _, host := range provider {
+				if egress.MatchesDomain(line.Host, host) {
+					return fmt.Errorf("the secret %s names %s, which belongs to the agent's provider; Coop's sign-in broker already handles it", name, host)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // secretPins are the exact secret hosts the box's /etc/hosts sends to the broker, so a client that
@@ -127,7 +166,6 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets map[string][]s
 	if err != nil {
 		return nil, err
 	}
-	provider := spec.native.origins()
 	var attached []nativeRunSecret
 	for _, name := range slices.Sorted(maps.Keys(requested)) {
 		saved, ok := storedSecret{}, false
@@ -138,14 +176,6 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets map[string][]s
 			return nil, fmt.Errorf("box.secrets in %s uses %s, which is not saved on this machine\n\n  Save it: coop secrets add %s %s",
 				project.File, name, name, shellHosts(secretHosts(requested[name])))
 		}
-		if extraEnvAssigns(cfg.ExtraRunArgs, name) || extraEnvAssigns(spec.ExtraArgs, name) {
-			return nil, fmt.Errorf("%s is a secret Coop keeps outside the box, so it cannot enter through -e", name)
-		}
-		for _, account := range spec.native.accountsOrNone() {
-			if _, ok := account.seed.Env[name]; ok || slices.Contains(account.agent.CredentialEnvKeys(), name) {
-				return nil, fmt.Errorf("box.secrets in %s uses %s, which %s's sign-in sets in the box; give the secret another name", project.File, name, account.agent.DisplayName())
-			}
-		}
 		var lines []egress.RequestLine
 		for _, text := range requested[name] {
 			line, err := egress.ParseRequestLine(text)
@@ -155,11 +185,6 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets map[string][]s
 			if !saved.allows(line.Host) {
 				return nil, fmt.Errorf("box.secrets in %s uses %s on %s, but you saved %s only for %s\n\n  To allow it, save it again with every host: coop secrets add %s %s",
 					project.File, name, line.Host, name, strings.Join(saved.Hosts, ", "), name, shellHosts(appendNew(saved.Hosts, line.Host)))
-			}
-			for _, host := range provider {
-				if egress.MatchesDomain(line.Host, host) {
-					return nil, fmt.Errorf("box.secrets in %s names %s, which belongs to the agent's provider; Coop's sign-in broker already handles it", project.File, host)
-				}
 			}
 			lines = append(lines, line)
 		}
@@ -246,6 +271,9 @@ func (r *nativeRun) prepareSecrets(plan *networkgateway.NativeRunConfig, mint fu
 	defer clear(data)
 	if err := config.WriteFileAtomicMode(filepath.Join(r.dir, networkgateway.NativeSecretsFile), data, 0o444); err != nil {
 		return err
+	}
+	if !r.countUsage {
+		return nil
 	}
 	// The broker's own writable folder, beside its read-only one and inside the same owner-only
 	// parent: it runs as another user, so the folder is open to it, and only to its mount.

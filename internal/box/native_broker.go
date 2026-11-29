@@ -64,11 +64,12 @@ type nativeRun struct {
 	// secrets are the project's approved box.secrets (attachProjectSecrets), and pins the exact hosts
 	// among them the box's /etc/hosts sends to the broker. usageDir is where their broker writes its
 	// counts, and merged what this run already added to the machine's usage.
-	secrets  []nativeRunSecret
-	pins     []string
-	usageDir string
-	usageMu  sync.Mutex
-	merged   map[string]networkgateway.SecretUsage
+	secrets    []nativeRunSecret
+	pins       []string
+	countUsage bool // local secrets only: a controller job's use is its controller's
+	usageDir   string
+	usageMu    sync.Mutex
+	merged     map[string]networkgateway.SecretUsage
 }
 
 func planNativeRun(ctx context.Context, cfg *config.Config, rt runtime.Runtime, spec RunSpec) (*nativeRun, error) {

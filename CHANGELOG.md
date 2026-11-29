@@ -21,6 +21,11 @@
   secret host is pinned to it in the box's `/etc/hosts`, and the run's certificate joins the box's
   system list. `coop secrets` shows each secret's uses, refusals and when they last happened. The box
   image changed, so the next run rebuilds it.
+- Remote sessions can use project secrets. The job's `secrets` field lists each secret's request
+  lines and the create request carries the values. Workers advertise `project-secrets:1`
+  (`project_secrets_versions: [1]`), so a controller sends secrets only to a worker that accepts
+  them. See
+  [project secrets in remote sessions](docs/session-api.md#project-secrets-in-remote-sessions).
 - On btrfs (the default on Fedora and openSUSE, and in OrbStack's Linux VM), a list of a project's
   running boxes could miss a box whose record was being updated, or call the list unreadable while
   a box ended. Listing and updating the list no longer overlap, and a record that is being removed
