@@ -532,8 +532,10 @@ for <code>*.example.com</code> too. <code>ANY https://api.github.com/**</code> a
 changed list needs approval again, and until then a launch stops, whether the run is filtered or
 open. Offline runs don&#39;t use secrets.</p>
 <h3 id="what-happens-to-a-request">What happens to a request</h3>
-<p>The broker reads each request the box sends to a host that one of the lines names. This works in
-filtered and open runs for clients that use the box&#39;s <code>HTTPS_PROXY</code>.</p>
+<p>The broker reads each request the box sends to a host that one of the lines names, in filtered and
+open runs. Every client reaches it: the box&#39;s <code>/etc/hosts</code> sends each exact host to the broker, and
+clients that use the box&#39;s <code>HTTPS_PROXY</code> reach it that way too. The run&#39;s certificate is added to the
+box&#39;s system list, and Python&#39;s <code>requests</code> is pointed at it.</p>
 <ul>
 <li>If a line approves a request that carries the decoy in a header, the request goes out with the
 real value. In the <code>Authorization</code> header this includes a decoy inside a base64 value, such as
@@ -556,10 +558,14 @@ decoy.</li>
 <li>A WebSocket or other upgraded connection can&#39;t use a secret, and a response compressed in a way
 co:op can&#39;t read is refused, since co:op couldn&#39;t check what comes back.</li>
 <li>Compose services don&#39;t get secrets.</li>
-<li>A client that ignores <code>HTTPS_PROXY</code> reaches only what the network policy allows, and it sends only
-the decoy. Node&#39;s built-in <code>fetch</code> is one: set <code>NODE_USE_ENV_PROXY: &#34;1&#34;</code> in <code>box.env</code>.</li>
-<li>The broker answers TLS for a secret&#39;s hosts with the run&#39;s certificate. Clients that bring their
-own certificate list, such as Python&#39;s certifi, need to use <code>$SSL_CERT_FILE</code> instead.</li>
+<li>A wildcard host such as <code>*.github.com</code> can&#39;t go in <code>/etc/hosts</code>, so only clients that use
+<code>HTTPS_PROXY</code> reach it through the broker. Node&#39;s built-in <code>fetch</code> needs <code>NODE_USE_ENV_PROXY: &#34;1&#34;</code>
+in <code>box.env</code> for that.</li>
+<li>Clients that bring their own certificate list, such as Java or Elixir&#39;s CAStore, need to be pointed
+at <code>/etc/ssl/certs/ca-certificates.crt</code>. An image with its own base keeps its system list as it is,
+so point clients at <code>$SSL_CERT_FILE</code> there.</li>
+<li>An open box that serves port 443 itself keeps that port, so its secret hosts are reached only
+through <code>HTTPS_PROXY</code>.</li>
 <li>A response that repeats the value in another encoding, such as hex, reaches the box.</li>
 <li>A provider&#39;s own hosts, such as <code>api.openai.com</code>, can&#39;t be named in <code>box.secrets</code>.</li>
 <li>The agent can still do everything the approved requests allow, so give the token only the access

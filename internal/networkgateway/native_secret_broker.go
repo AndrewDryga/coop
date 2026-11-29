@@ -27,13 +27,16 @@ import (
 // responses carry the decoy wherever they repeat it.
 
 const (
-	maxRunSecrets        = 16
-	maxSecretOrigins     = 32
-	maxSecretHosts       = 64 // concrete names a run's wildcard origins may reach
-	maxSecretDecoyBytes  = 128
-	maxSecretValueBytes  = 32 << 10
-	secretDecoyPrefix    = "coop_decoy_"
-	NativeSecretsFile    = "secrets.json"
+	maxRunSecrets       = 16
+	maxSecretOrigins    = 32
+	maxSecretHosts      = 64 // concrete names a run's wildcard origins may reach
+	maxSecretDecoyBytes = 128
+	maxSecretValueBytes = 32 << 10
+	secretDecoyPrefix   = "coop_decoy_"
+	NativeSecretsFile   = "secrets.json"
+	// NativeSecretAddress is where the broker also answers TLS for the exact secret hosts a box's
+	// /etc/hosts pins to it, for clients that ignore HTTPS_PROXY.
+	NativeSecretAddress  = "127.0.0.1:443"
 	nativeSecretsVersion = 1
 )
 
@@ -78,6 +81,12 @@ func validateNativeSecrets(config NativeRunConfig, provider []string) error {
 			}
 		}
 		origins = append(origins, host)
+	}
+	for i, pin := range config.SecretPins {
+		// A pin is an exact origin: a hosts file cannot hold a wildcard.
+		if strings.HasPrefix(pin, "*.") || !slices.Contains(origins, pin) || slices.Contains(config.SecretPins[:i], pin) {
+			return invalid
+		}
 	}
 	names := map[string]bool{}
 	for _, secret := range config.Secrets {
@@ -163,6 +172,7 @@ type secretBroker struct {
 	transports   map[string]*http.Transport
 	active       map[*nativeBrokerConn]struct{}
 	usage        map[string]*SecretUsage // per secret, under mu (native_secret_usage.go)
+	direct       net.Listener            // NativeSecretAddress, when the run pins hosts
 	usageChanged chan struct{}
 	workers      sync.WaitGroup
 }
@@ -208,6 +218,9 @@ func (b *secretBroker) Close() error {
 	_ = b.server.Close()
 	_ = b.input.Close()
 	b.mu.Lock()
+	if b.direct != nil {
+		_ = b.direct.Close()
+	}
 	conns := make([]*nativeBrokerConn, 0, len(b.active))
 	for conn := range b.active {
 		conns = append(conns, conn)
@@ -310,6 +323,65 @@ func (b *secretBroker) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	case b.input.accepted <- secure:
 	case <-b.ctx.Done():
 		_ = tracked.Close()
+	}
+}
+
+// serveDirect answers TLS on listener for clients that reach a pinned secret host without the proxy:
+// the box's /etc/hosts sends the name to this namespace's NativeSecretAddress. Each connection gets
+// the secret host's own certificate by its server name, then the same handling as a CONNECT.
+func (b *secretBroker) serveDirect(listener net.Listener) {
+	b.mu.Lock()
+	b.direct = listener
+	b.mu.Unlock()
+	b.workers.Go(func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			select {
+			case b.conns <- struct{}{}:
+			default:
+				_ = conn.Close()
+				continue
+			}
+			tracked := &nativeBrokerConn{Conn: conn}
+			tracked.closed = func() { b.mu.Lock(); delete(b.active, tracked); b.mu.Unlock(); <-b.conns }
+			b.mu.Lock()
+			if b.ctx.Err() != nil {
+				b.mu.Unlock()
+				_ = conn.Close()
+				<-b.conns
+				return
+			}
+			b.active[tracked] = struct{}{}
+			b.mu.Unlock()
+			go b.acceptDirect(tracked)
+		}
+	})
+}
+
+func (b *secretBroker) acceptDirect(conn *nativeBrokerConn) {
+	secure := tls.Server(conn, &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"},
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			name, err := egress.NormalizeDomain(hello.ServerName, false)
+			origin, ok := b.origin(name)
+			if err != nil || !ok {
+				return nil, Failure("native_broker_tls_name_mismatch")
+			}
+			return &origin.certificate, nil
+		}})
+	handshake, done := context.WithTimeout(b.ctx, GuardAdmissionTimeout)
+	err := secure.HandshakeContext(handshake)
+	done()
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	select {
+	case b.input.accepted <- secure:
+	case <-b.ctx.Done():
+		_ = conn.Close()
 	}
 }
 

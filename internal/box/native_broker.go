@@ -61,9 +61,11 @@ type nativeRun struct {
 	workers       sync.WaitGroup
 	// A filtered box can never reach what a Dropped query asks for, so only it drops the query.
 	filtered bool
-	// secrets are the project's approved box.secrets (attachProjectSecrets). usageDir is where their
-	// broker writes its counts, and merged what this run already added to the machine's usage.
+	// secrets are the project's approved box.secrets (attachProjectSecrets), and pins the exact hosts
+	// among them the box's /etc/hosts sends to the broker. usageDir is where their broker writes its
+	// counts, and merged what this run already added to the machine's usage.
 	secrets  []nativeRunSecret
+	pins     []string
 	usageDir string
 	usageMu  sync.Mutex
 	merged   map[string]networkgateway.SecretUsage
@@ -531,8 +533,15 @@ func (r *nativeRun) hostname() string {
 	return ""
 }
 
-func nativeCACommand(cmd []string) []string {
-	return append([]string{"sh", "-c", "umask 077; cat /etc/ssl/certs/ca-certificates.crt /run/coop-native-ca.pem > /tmp/coop-native-ca.pem || exit 1; export SSL_CERT_FILE=/tmp/coop-native-ca.pem GIT_SSL_CAINFO=/tmp/coop-native-ca.pem; exec \"$@\"", "coop-native"}, cmd...)
+func nativeCACommand(cmd []string, secrets bool) []string {
+	script := "umask 077; cat /etc/ssl/certs/ca-certificates.crt /run/coop-native-ca.pem > /tmp/coop-native-ca.pem || exit 1; export SSL_CERT_FILE=/tmp/coop-native-ca.pem GIT_SSL_CAINFO=/tmp/coop-native-ca.pem; "
+	if secrets {
+		// A project secret's host can be reached by any client, so the run CA joins the system list
+		// that clients reading the OS store use (Erlang, OpenSSL defaults), where the image lets the
+		// box user write it, and Python's requests, which brings its own list, is pointed at both.
+		script += "if [ -w /etc/ssl/certs/ca-certificates.crt ]; then cat /run/coop-native-ca.pem >> /etc/ssl/certs/ca-certificates.crt; fi; export REQUESTS_CA_BUNDLE=/tmp/coop-native-ca.pem; "
+	}
+	return append([]string{"sh", "-c", script + "exec \"$@\"", "coop-native"}, cmd...)
 }
 
 func mergeNativeSeed(destination, seed map[string]any) {

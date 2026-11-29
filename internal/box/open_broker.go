@@ -134,6 +134,12 @@ func openBrokerUnreachable(rt runtime.Runtime, argSets ...[]string) string {
 
 // extraHostsEntry reports whether runtime arguments bind the broker's own name themselves.
 func extraHostsEntry(args []string) bool {
+	_, ok := extraHostFor(args, func(name string) bool { return name == networkgateway.OpenBrokerHost })
+	return ok
+}
+
+// extraHostFor finds an --add-host entry whose name match accepts, and returns that name.
+func extraHostFor(args []string, match func(string) bool) (string, bool) {
 	for i := 0; i < len(args); i++ {
 		flag, value, inline := strings.Cut(args[i], "=")
 		if flag != "--add-host" {
@@ -141,7 +147,7 @@ func extraHostsEntry(args []string) bool {
 		}
 		if !inline {
 			if i+1 >= len(args) {
-				return false
+				return "", false
 			}
 			i++
 			value = args[i]
@@ -151,11 +157,11 @@ func extraHostsEntry(args []string) bool {
 		if !ok {
 			name, _, _ = strings.Cut(value, ":")
 		}
-		if name == networkgateway.OpenBrokerHost {
-			return true
+		if match(name) {
+			return name, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // boxNetworkArg is the last --network (or --net) the runtime arguments give the box, "" for none.

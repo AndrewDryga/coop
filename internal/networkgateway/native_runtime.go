@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -40,6 +41,8 @@ type NativeRunConfig struct {
 	// separate NativeSecretsFile.
 	Secrets       []NativeSecretConfig `json:",omitempty"`
 	SecretOrigins []NativeSecretOrigin `json:",omitempty"`
+	// SecretPins are the exact secret hosts the box's /etc/hosts sends to NativeSecretAddress.
+	SecretPins []string `json:",omitempty"`
 }
 
 type NativeAccountConfig struct {
@@ -198,9 +201,11 @@ type nativeRunRuntime struct {
 	// usageDir is where the secret broker writes its counts for the host: NativeUsageDirectory in a
 	// run, "" to keep them in memory.
 	usageDir string
-	fallback http.Handler
-	ordinary func(string, int) egress.Decision
-	events   *GuardEvents // nil in an open run, which keeps no gateway record
+	// secretListen opens NativeSecretAddress; nil binds it. Tests bind an ephemeral port.
+	secretListen func() (net.Listener, error)
+	fallback     http.Handler
+	ordinary     func(string, int) egress.Decision
+	events       *GuardEvents // nil in an open run, which keeps no gateway record
 	// read loads one access document; nil is readNativeDocument. Tests point it away from the
 	// fixed private directory.
 	read func(context.Context, string, any) error
@@ -264,6 +269,19 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 		defer secrets.Close()
 		secrets.ordinary, secrets.events, secrets.roots = r.ordinary, r.events, r.secretRoots
 		secrets.trackUsage(r.config.RunID, r.usageDir)
+		if len(r.config.SecretPins) != 0 {
+			listen := r.secretListen
+			if listen == nil {
+				listen = func() (net.Listener, error) { return net.Listen("tcp4", NativeSecretAddress) }
+			}
+			// Without it, proxy-aware clients still reach the broker; the pinned ones fail to connect,
+			// which is the same as before pins existed.
+			if listener, err := listen(); err == nil {
+				secrets.serveDirect(listener)
+			} else {
+				log.Printf("secret_broker_direct_unavailable")
+			}
+		}
 		handler = secrets
 	}
 	var brokers []*NativeBroker
@@ -569,7 +587,7 @@ func RunNativeBroker(ctx context.Context, in io.Reader, out io.Writer) error {
 			if !egress.MatchesDomain(pattern, host) {
 				return nil
 			}
-			return (&net.Dialer{Timeout: credentialBrokerTimeout}).DialContext
+			return dialSkippingHosts(resolvConfPath)
 		}
 	}
 	return runtime.serve(ctx, func() { _, _ = io.WriteString(out, "ready\n") })

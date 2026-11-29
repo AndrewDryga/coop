@@ -17,7 +17,10 @@
   `box.secrets` in `.agent/project.yaml`; `coop approve` reviews them. The box gets a decoy, and
   Coop's broker swaps in the real value only on approved requests, in filtered and open runs. A
   decoy on any other request is refused with the line that would allow it. See
-  [project secrets](docs/networking.md#project-secrets).
+  [project secrets](docs/networking.md#project-secrets). Every client reaches the broker: each exact
+  secret host is pinned to it in the box's `/etc/hosts`, and the run's certificate joins the box's
+  system list. `coop secrets` shows each secret's uses, refusals and when they last happened. The box
+  image changed, so the next run rebuilds it.
 - On btrfs (the default on Fedora and openSUSE, and in OrbStack's Linux VM), a list of a project's
   running boxes could miss a box whose record was being updated, or call the list unreadable while
   a box ended. Listing and updating the list no longer overlap, and a record that is being removed

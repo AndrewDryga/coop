@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 const (
@@ -605,5 +606,134 @@ func TestSecretBrokerUsageFileIsReadableByTheHost(t *testing.T) {
 	info, err := os.Stat(filepath.Join(dir, NativeUsageFile))
 	if err != nil || info.Mode().Perm() != 0o644 {
 		t.Fatalf("usage file = %v, %v; want mode 0644", info, err)
+	}
+}
+
+// fakeNameServer answers every A query with answer, on a loopback UDP port.
+func fakeNameServer(t *testing.T, answers ...string) uint16 {
+	t.Helper()
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	go func() {
+		buffer := make([]byte, 4096)
+		for {
+			n, peer, err := conn.ReadFrom(buffer)
+			if err != nil {
+				return
+			}
+			var query dnsmessage.Message
+			if query.Unpack(buffer[:n]) != nil || len(query.Questions) != 1 {
+				continue
+			}
+			response := dnsmessage.Message{Header: dnsmessage.Header{ID: query.ID, Response: true}, Questions: query.Questions}
+			for _, answer := range answers {
+				response.Answers = append(response.Answers, dnsmessage.Resource{
+					Header: dnsmessage.ResourceHeader{Name: query.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+					Body:   &dnsmessage.AResource{A: netip.MustParseAddr(answer).As4()}})
+			}
+			data, _ := response.Pack()
+			_, _ = conn.WriteTo(data, peer)
+		}
+	}()
+	return uint16(conn.LocalAddr().(*net.UDPAddr).Port)
+}
+
+// The open broker resolves its upstream by DNS alone: the namespace's /etc/hosts pins the name to the
+// broker itself, and a loopback answer is never one to dial.
+func TestLookupSkippingHostsAsksTheNameServer(t *testing.T) {
+	old := dnsPort
+	t.Cleanup(func() { dnsPort = old })
+	dnsPort = fakeNameServer(t, "127.0.0.1", "93.184.216.34")
+	conf := filepath.Join(t.TempDir(), "resolv.conf")
+	if err := os.WriteFile(conf, []byte("search example\nnameserver 127.0.0.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := lookupSkippingHosts(t.Context(), conf, "api.github.test")
+	if err != nil || len(got) != 1 || got[0] != netip.MustParseAddr("93.184.216.34") {
+		t.Fatalf("lookup = %v, %v", got, err)
+	}
+	if _, err := lookupSkippingHosts(t.Context(), filepath.Join(t.TempDir(), "missing"), "api.github.test"); err == nil {
+		t.Fatal("no name server must fail")
+	}
+}
+
+// A client that ignores HTTPS_PROXY reaches a pinned host over plain TLS to the broker's local
+// address and gets the same swap.
+func TestNativeRuntimeAnswersPinnedHostsWithoutTheProxy(t *testing.T) {
+	runCA, runKey, runPEM := newMarketplaceTestCA(t)
+	_, secretPEM, secretKey := newMarketplaceLeafCert(t, runCA, runKey, "api.github.test")
+	upstreamCA, upstreamKey, _ := newMarketplaceTestCA(t)
+	upstreamCert, _, _ := newMarketplaceLeafCert(t, upstreamCA, upstreamKey, "api.github.test")
+	seen := make(chan string, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Get("Authorization")
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{upstreamCert}}
+	server.StartTLS()
+	defer server.Close()
+	runID := strings.Repeat("e", 32)
+	config := NativeRunConfig{Version: 1, RunID: runID, SecretPins: []string{"api.github.test"},
+		Secrets:       []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: mustLines(t, "GET https://api.github.test/user")}},
+		SecretOrigins: []NativeSecretOrigin{{Host: "api.github.test", Certificate: secretPEM, Key: secretKey}}}
+	if err := validateNativeRunConfig(config, runID, []string{}); err != nil {
+		t.Fatal(err)
+	}
+	var direct string
+	runtime := &nativeRunRuntime{config: config, fallback: http.NotFoundHandler(), dial: map[string]func(context.Context, string, string) (net.Conn, error){},
+		secretDial: func(_, _ string) func(context.Context, string, string) (net.Conn, error) {
+			return func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+			}
+		},
+		secretListen: func() (net.Listener, error) {
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err == nil {
+				direct = listener.Addr().String()
+			}
+			return listener, err
+		},
+		read: func(_ context.Context, name string, value any) error {
+			data, _ := json.Marshal(NativeSecretValues{Version: 1, RunID: runID, Values: map[string]string{"GH_TOKEN": testSecretValue}})
+			return json.Unmarshal(data, value)
+		}}
+	runtime.secretRoots = x509.NewCertPool()
+	runtime.secretRoots.AddCert(upstreamCA)
+	startNativeRunRuntime(t, runtime)
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(runPEM)
+	client := &http.Client{Transport: &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "api.github.test"},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, direct)
+		}}}
+	defer client.CloseIdleConnections()
+	request, _ := http.NewRequest(http.MethodGet, "https://api.github.test/user", nil)
+	request.Header.Set("Authorization", "Bearer "+testSecretDecoy)
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if got := <-seen; got != "Bearer "+testSecretValue {
+		t.Fatalf("upstream saw %q", got)
+	}
+	if err := validateNativeRunConfig(NativeRunConfig{Version: 1, RunID: runID, SecretPins: []string{"*.github.test"}, Secrets: config.Secrets, SecretOrigins: config.SecretOrigins}, runID, []string{}); err == nil {
+		t.Fatal("a wildcard pin was accepted")
+	}
+}
+
+func TestOwnAddressNeverDialsThisNamespace(t *testing.T) {
+	for address, want := range map[string]bool{"127.0.0.1": true, "0.0.0.0": true, "93.184.216.34": false} {
+		if got := ownAddress(netip.MustParseAddr(address)); got != want {
+			t.Errorf("ownAddress(%s) = %v, want %v", address, got, want)
+		}
+	}
+	local, _ := net.InterfaceAddrs()
+	for _, item := range local {
+		if prefix, err := netip.ParsePrefix(item.String()); err == nil && prefix.Addr().Is4() && !ownAddress(prefix.Addr()) {
+			t.Errorf("an interface address %s was dialable", prefix.Addr())
+		}
 	}
 }

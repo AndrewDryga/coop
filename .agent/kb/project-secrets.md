@@ -2,7 +2,7 @@
 name: project-secrets
 description: box.secrets — the owner's store locks a secret to hosts, the network approval records its request lines, the box holds a decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines
 subsystem: networking
-sources: [internal/egress/secret_lines.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go]
+sources: [internal/egress/secret_lines.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go]
 updated: 2026-11-28
 ---
 
@@ -56,6 +56,16 @@ them. `approvalMode` keeps `COOP_EGRESS` as the posture of a first, secrets-only
 `pendingSecrets` skips a project that resolves offline. Remote controller jobs never read
 `box.secrets` (their project is empty in `box.Run`).
 
+Every client: `secretPins` (exact hosts only; none for an open box serving 443) go as `--add-host
+host:127.0.0.1` on the namespace OWNER (open `coop-native-*` via `pinArgs` in run.go, filtered
+controller in `helperOptions`) — Docker refuses `--add-host` on a `container:` box, which shares the
+owner's /etc/hosts. The broker also listens on `NativeSecretAddress` (127.0.0.1:443, `serveDirect`,
+SNI picks the origin cert). In open runs the broker shares that hosts file, so its upstream dial
+resolves by a direct DNS query (`dialSkippingHosts`, resolv.conf name servers, loopback answers
+dropped); the filtered guard resolves through DoH and is unaffected. Trust: with secrets,
+`nativeCACommand` appends the run CA to /etc/ssl/certs/ca-certificates.crt (the base image chowns it
+to node) and exports REQUESTS_CA_BUNDLE.
+
 Usage: the broker counts per secret (`native_secret_usage.go`) and writes `usage.json` to
 `NativeUsageDirectory`, a writable folder (`nativeRun.usageDir`, 0777 inside the owner-only native
 parent) mounted only into the guard or the open helper. `nativeRun.followUsage`/`mergeUsage` fold the
@@ -63,5 +73,6 @@ growing per-run counts into `<state>/coop/secret-usage.json` every 30 s and at c
 `coop secrets` prints them (`box.SecretUsage`). Removing a secret drops its usage.
 
 ## Changelog
+- 2026-11-28 — exact secret hosts pinned to the broker for clients that ignore HTTPS_PROXY.
 - 2026-11-28 — usage counts per secret in `coop secrets`.
 - 2026-11-28 — created with the feature (task 2026-11-28-keep-project-secrets-like-gh-token-outside-the-b).

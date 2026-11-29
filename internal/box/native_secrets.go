@@ -42,12 +42,50 @@ func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, 
 	if err != nil {
 		return spec.native, err
 	}
+	pins := secretPins(attached, cfg.Egress == "open" && slices.Contains(spec.servePorts, 443))
+	for _, args := range [][]string{cfg.ExtraRunArgs, spec.ExtraArgs} {
+		if name, ok := extraHostFor(args, func(host string) bool { return slices.Contains(pins, strings.ToLower(host)) }); ok {
+			return spec.native, fmt.Errorf("--add-host %s would send a secret's host past Coop's broker; remove it from the runtime arguments", name)
+		}
+	}
 	run := spec.native
 	if run == nil {
 		run = &nativeRun{cfg: cfg.NativeAuthorityConfig(), runID: randid.Hex(16), filtered: cfg.Egress == "filtered"}
 	}
-	run.secrets = attached
+	run.secrets, run.pins = attached, pins
 	return run, nil
+}
+
+// secretPins are the exact secret hosts the box's /etc/hosts sends to the broker, so a client that
+// ignores HTTPS_PROXY reaches it too. A wildcard cannot be written in a hosts file, and an open box
+// that serves port 443 itself keeps that port, so it gets none.
+func secretPins(secrets []nativeRunSecret, servesTLSPort bool) []string {
+	if servesTLSPort {
+		return nil
+	}
+	var pins []string
+	for _, secret := range secrets {
+		for _, line := range secret.lines {
+			if !strings.HasPrefix(line.Host, "*.") {
+				pins = appendNew(pins, line.Host)
+			}
+		}
+	}
+	slices.Sort(pins)
+	return pins
+}
+
+// pinArgs are the --add-host options that pin the run's secret hosts to the broker. They go on the
+// container that owns the box's network namespace: a box sharing it shares its /etc/hosts.
+func (r *nativeRun) pinArgs() []string {
+	if r == nil {
+		return nil
+	}
+	var args []string
+	for _, host := range r.pins {
+		args = append(args, "--add-host", host+":127.0.0.1")
+	}
+	return args
 }
 
 func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets map[string][]string, policyRepo string) ([]nativeRunSecret, error) {
@@ -188,6 +226,7 @@ func (r *nativeRun) prepareSecrets(plan *networkgateway.NativeRunConfig, mint fu
 	if len(r.secrets) == 0 {
 		return nil
 	}
+	plan.SecretPins = slices.Clone(r.pins)
 	values := networkgateway.NativeSecretValues{Version: 1, RunID: r.runID, Values: map[string]string{}}
 	for _, secret := range r.secrets {
 		plan.Secrets = append(plan.Secrets, networkgateway.NativeSecretConfig{Name: secret.name, Decoy: secret.decoy, Lines: slices.Clone(secret.lines)})

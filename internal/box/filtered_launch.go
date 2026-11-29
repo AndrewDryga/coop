@@ -243,6 +243,7 @@ func (f *filteredExecution) helperOptions(role string) []string {
 		// authority of its own; it only inherits the namespace.
 		options = append(options, "--user", "0:65532", "--cap-add", "NET_ADMIN", "--network", "bridge",
 			"--mount", networkMount("volume", f.ref("ipc").Name, "/ipc", false))
+		options = append(options, f.native.pinArgs()...) // the agent shares this namespace's /etc/hosts
 		return append(options, f.publish...)
 	}
 	options = append(options, "--user", "65532:65532", "--network", "container:"+f.ref("controller").ID,

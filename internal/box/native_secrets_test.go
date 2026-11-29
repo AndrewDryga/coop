@@ -201,9 +201,13 @@ func TestPrepareSecretsWritesValuesOnlyBesideTheBrokerConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	run.pins = []string{"api.github.com"}
 	var plan networkgateway.NativeRunConfig
 	if err := run.prepareSecrets(&plan, func(host string) ([]byte, []byte, error) { return nativeLeafCertificate(ca, key, host) }); err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(plan.SecretPins, []string{"api.github.com"}) {
+		t.Fatalf("pins = %q", plan.SecretPins)
 	}
 	if len(plan.SecretOrigins) != 2 || plan.SecretOrigins[0].Host != "*.github.com" || plan.SecretOrigins[1].Host != "api.github.com" {
 		t.Fatalf("origins = %+v", plan.SecretOrigins)
@@ -239,5 +243,47 @@ func TestApprovalModeKeepsTheHostPreferenceForASecretsOnlyApproval(t *testing.T)
 func TestShellHostsQuotesWildcards(t *testing.T) {
 	if got := shellHosts([]string{"api.github.com", "*.github.com"}); got != "api.github.com '*.github.com'" {
 		t.Fatalf("shellHosts = %q", got)
+	}
+}
+
+func TestSecretPinsAreExactHostsOnly(t *testing.T) {
+	secrets := []nativeRunSecret{{lines: []egress.RequestLine{{Host: "api.github.com"}, {Host: "*.github.com"}, {Host: "github.com"}, {Host: "api.github.com"}}}}
+	if got := secretPins(secrets, false); !slices.Equal(got, []string{"api.github.com", "github.com"}) {
+		t.Fatalf("pins = %q", got)
+	}
+	if got := secretPins(secrets, true); got != nil {
+		t.Fatalf("an open box serving 443 got pins %q", got)
+	}
+	run := &nativeRun{pins: []string{"api.github.com"}}
+	if got := run.pinArgs(); !slices.Equal(got, []string{"--add-host", "api.github.com:127.0.0.1"}) {
+		t.Fatalf("pin args = %q", got)
+	}
+}
+
+func TestAttachProjectSecretsPinsHostsAndRefusesAShadowingEntry(t *testing.T) {
+	l := newSecretsLaunch(t)
+	l.approve(t, l.project.Box.Secrets)
+	run, err := l.attach(RunSpec{})
+	if err != nil || !slices.Equal(run.pins, []string{"api.github.com"}) {
+		t.Fatalf("pins = %q, %v", run.pins, err)
+	}
+	if _, err := l.attach(RunSpec{ExtraArgs: []string{"--add-host=api.github.com:10.0.0.1"}}); err == nil || !strings.Contains(err.Error(), "--add-host api.github.com") {
+		t.Fatalf("a shadowing --add-host = %v", err)
+	}
+	if _, err := l.attach(RunSpec{ExtraArgs: []string{"--add-host", "db.local:10.0.0.1"}}); err != nil {
+		t.Fatalf("an unrelated --add-host was refused: %v", err)
+	}
+}
+
+func TestNativeCACommandTrustsTheRunCAEverywhereOnlyForSecrets(t *testing.T) {
+	plain := strings.Join(nativeCACommand([]string{"true"}, false), " ")
+	withSecrets := strings.Join(nativeCACommand([]string{"true"}, true), " ")
+	if strings.Contains(plain, "REQUESTS_CA_BUNDLE") || strings.Contains(plain, ">> /etc/ssl") {
+		t.Fatalf("a run without secrets changed its trust: %s", plain)
+	}
+	for _, want := range []string{"REQUESTS_CA_BUNDLE=/tmp/coop-native-ca.pem", "[ -w /etc/ssl/certs/ca-certificates.crt ]", ">> /etc/ssl/certs/ca-certificates.crt"} {
+		if !strings.Contains(withSecrets, want) {
+			t.Fatalf("wrapper %s lacks %q", withSecrets, want)
+		}
 	}
 }

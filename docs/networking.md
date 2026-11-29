@@ -367,8 +367,10 @@ open. Offline runs don't use secrets.
 
 ### What happens to a request
 
-The broker reads each request the box sends to a host that one of the lines names. This works in
-filtered and open runs for clients that use the box's `HTTPS_PROXY`.
+The broker reads each request the box sends to a host that one of the lines names, in filtered and
+open runs. Every client reaches it: the box's `/etc/hosts` sends each exact host to the broker, and
+clients that use the box's `HTTPS_PROXY` reach it that way too. The run's certificate is added to the
+box's system list, and Python's `requests` is pointed at it.
 
 - If a line approves a request that carries the decoy in a header, the request goes out with the
   real value. In the `Authorization` header this includes a decoy inside a base64 value, such as
@@ -392,10 +394,14 @@ secret, when they last did, and any refused decoys.
 - A WebSocket or other upgraded connection can't use a secret, and a response compressed in a way
   co:op can't read is refused, since co:op couldn't check what comes back.
 - Compose services don't get secrets.
-- A client that ignores `HTTPS_PROXY` reaches only what the network policy allows, and it sends only
-  the decoy. Node's built-in `fetch` is one: set `NODE_USE_ENV_PROXY: "1"` in `box.env`.
-- The broker answers TLS for a secret's hosts with the run's certificate. Clients that bring their
-  own certificate list, such as Python's certifi, need to use `$SSL_CERT_FILE` instead.
+- A wildcard host such as `*.github.com` can't go in `/etc/hosts`, so only clients that use
+  `HTTPS_PROXY` reach it through the broker. Node's built-in `fetch` needs `NODE_USE_ENV_PROXY: "1"`
+  in `box.env` for that.
+- Clients that bring their own certificate list, such as Java or Elixir's CAStore, need to be pointed
+  at `/etc/ssl/certs/ca-certificates.crt`. An image with its own base keeps its system list as it is,
+  so point clients at `$SSL_CERT_FILE` there.
+- An open box that serves port 443 itself keeps that port, so its secret hosts are reached only
+  through `HTTPS_PROXY`.
 - A response that repeats the value in another encoding, such as hex, reaches the box.
 - A provider's own hosts, such as `api.openai.com`, can't be named in `box.secrets`.
 - The agent can still do everything the approved requests allow, so give the token only the access

@@ -229,7 +229,8 @@ RUN if [ "$COOP_BOX_UID:$COOP_BOX_GID" != "1000:1000" ]; then \
       if ! getent group "$COOP_BOX_GID" >/dev/null; then groupmod -g "$COOP_BOX_GID" node; fi \
    && usermod -u "$COOP_BOX_UID" -g "$COOP_BOX_GID" node \
    && chown -R "$COOP_BOX_UID:$COOP_BOX_GID" /home/node; \
-    fi
+    fi \
+ && chown node /etc/ssl/certs/ca-certificates.crt
 USER node
 ENTRYPOINT ["/usr/local/bin/coop-entry"]
 WORKDIR /workspace

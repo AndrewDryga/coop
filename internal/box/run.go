@@ -1693,7 +1693,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		tmpFiles = append(tmpFiles, spec.native.publicFiles...)
 		// SSL_CERT_FILE replaces Rust/OpenSSL's system roots. Compose the
 		// run-local public CA with the image's normal trust store instead.
-		spec.Cmd = nativeCACommand(spec.Cmd)
+		spec.Cmd = nativeCACommand(spec.Cmd, len(spec.native.secrets) != 0)
 	}
 
 	if err := ctxStep(spec.Ctx, "sibling services"); err != nil {
@@ -1987,6 +1987,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return finish(-1, err)
 		}
 		ownerOptions = append(ownerOptions, extraOwner...)
+		ownerOptions = append(ownerOptions, spec.native.pinArgs()...)
 		ownerNetwork := configuredNetwork
 		if requestedNetwork != "" {
 			ownerNetwork = requestedNetwork
