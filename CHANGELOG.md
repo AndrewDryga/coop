@@ -74,7 +74,7 @@
   such a closed task when it starts.
 - A startup warning for an unfinished task with several commits carrying its `Coop-Task` trailer
   now says to finish its work and close it from the host with `coop tasks done <id>` outside a
-  running loop; it no longer suggests rewriting Git history.
+  running loop. It no longer suggests rewriting Git history.
 - Remote session workers confirm the selected model and effort before starting work, including
   when they resume an existing thread.
 - Reopening an empty Codex or Gemini thread in Zed now starts a fresh session under the same thread ID.
