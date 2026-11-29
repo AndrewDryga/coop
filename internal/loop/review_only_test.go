@@ -3,10 +3,13 @@ package loop
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
@@ -24,10 +27,18 @@ import (
 // the queue's root too.
 func pendingReviewRepo(t *testing.T, reviewed, queued string, rounds int) (repo, root string) {
 	t.Helper()
+	repo, root, _ = pendingReviewRepoWithGit(t, reviewed, queued, rounds)
+	return repo, root
+}
+
+// pendingReviewRepoWithGit exposes the fixture's hermetic Git runner for adding another completed
+// task.
+func pendingReviewRepoWithGit(t *testing.T, reviewed, queued string, rounds int) (repo, root string, git func(...string)) {
+	t.Helper()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
-	repo, git := gitrepo.NewCommitted(t)
+	repo, git = gitrepo.NewCommitted(t)
 	writeTaskFile(t, filepath.Join(repo, ".gitignore"), ".agent/\n")
 	git("add", ".gitignore")
 	git("commit", "-q", "-m", "ignore the queue")
@@ -60,7 +71,7 @@ func pendingReviewRepo(t *testing.T, reviewed, queued string, rounds int) (repo,
 	}
 	writeTaskFile(t, filepath.Join(root, stateTodo, queued, "task.md"), "# "+queued+"\n")
 	writeAnsweredTask(t, root)
-	return repo, root
+	return repo, root, git
 }
 
 const answeredTask = "answered-task"
@@ -74,7 +85,7 @@ func writeAnsweredTask(t *testing.T, root string) {
 }
 
 // reviewOnlyControl is a loop whose only boxes are reviewers answering with verdict. A work box
-// fails the test: a review-only run that starts one took a task it was told to leave.
+// fails the test because the run took a task it was told to leave.
 func reviewOnlyControl(t *testing.T, repo, verdict string) (c *Control, reviews *int) {
 	t.Helper()
 	host := Host{BuildRotation: func(_ string, rungs []agents.Target) (*ladder.Rotation, error) {
@@ -84,7 +95,7 @@ func reviewOnlyControl(t *testing.T, repo, verdict string) (c *Control, reviews 
 	reviews = new(int)
 	c.boxRun = func(s box.RunSpec) (int, error) {
 		if s.TaskTools != nil {
-			t.Errorf("a review-only run started a work box: %q", s.Cmd)
+			t.Errorf("a review run started a work box: %q", s.Cmd)
 			return 1, nil
 		}
 		*reviews++
@@ -160,6 +171,174 @@ func TestReviewOnlySettlesThePendingReviewAndLeavesTheQueue(t *testing.T) {
 					t.Errorf("review-only output says %q:\n%s", never, out)
 				}
 			}
+		})
+	}
+}
+
+// A later completion keeps its own review contract when two runs left separate pending cohorts.
+// The first run settles only the oldest cohort and tells the operator how to resume the newer one;
+// the next review-only run applies that newer cohort's stored prompt and settles it.
+func TestLoopDefersNewerPendingReviewCohort(t *testing.T) {
+	const reviewed, queued, newer = "reviewed-task", "queued-task", "newer-reviewed-task"
+	const newerPrompt = "newer cohort prompt marker"
+	for _, tc := range []struct {
+		name       string
+		reviewOnly bool
+	}{
+		{name: "normal RunSpec"},
+		{name: "review-only", reviewOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, root, git := pendingReviewRepoWithGit(t, reviewed, queued, 3)
+			oldest, err := tasks.LoadPendingReviews(repo, []string{root})
+			if err != nil || len(oldest.Subjects) != 1 || oldest.Subjects[0].Task.Ref.ID != reviewed {
+				t.Fatalf("oldest pending review = %+v, %v; want %s", oldest.Subjects, err, reviewed)
+			}
+
+			newerDir := filepath.Join(root, stateTodo, newer)
+			writeTaskFile(t, filepath.Join(newerDir, "task.md"), "# "+newer+"\n")
+			if err := tasks.RewriteSubtasks(newerDir, []tasks.Subtask{{Text: "work verified", Done: true}}); err != nil {
+				t.Fatal(err)
+			}
+			baseHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			writeTaskFile(t, filepath.Join(repo, "newer-work.txt"), "newer work\n")
+			git("add", "newer-work.txt")
+			git("commit", "-q", "-m", "newer work\n\nCoop-Task: "+newer)
+			newerTask, ok, err := tasks.CurrentTask(root, newer)
+			if err != nil || !ok {
+				t.Fatalf("newer task = %+v, %v, %v", newerTask, ok, err)
+			}
+			if err := tasks.CompleteTrustedTask(repo, root, newerTask); err != nil {
+				t.Fatal(err)
+			}
+			newerTask, ok, err = tasks.CurrentTask(root, newer)
+			if err != nil || !ok || newerTask.State != stateDone {
+				t.Fatalf("completed newer task = %+v, %v, %v; want it archived", newerTask, ok, err)
+			}
+			newerInstance, err := tasks.EnsureTaskInstance(root, newerTask)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newerFingerprint, err := tasks.CompletionFingerprintFor(root, newerTask)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newerPlan, err := tasks.NewPendingReviewPlan(repo, []string{root}, baseHead, "digest", "coop loop claude --max-tasks 2",
+				tasks.PendingReviewStage{Targets: []string{"claude@review"}, Prompt: newerPrompt, Writes: "tasks"},
+				3, false, tasks.PendingReviewStage{}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newerPlan.CreatedAt = oldest.Plan.CreatedAt.Add(time.Second)
+			if newerPlan.CreatedAt.IsZero() || !newerPlan.CreatedAt.After(oldest.Plan.CreatedAt) ||
+				newerPlan.BaseHead == oldest.Plan.BaseHead || newerPlan.Signoff.Prompt == oldest.Plan.Signoff.Prompt {
+				t.Fatalf("new plan = %+v; want a later plan with a different base and prompt than %+v", newerPlan, oldest.Plan)
+			}
+			if err := tasks.EnrollExistingPendingReviews(repo, []string{root}, []string{newer}, newerPlan); err != nil {
+				t.Fatal(err)
+			}
+			enrolledAt := time.Now()
+
+			untouched := map[string]string{}
+			for _, path := range []string{
+				filepath.Join(root, stateTodo, queued, "task.md"),
+				filepath.Join(root, stateBlocked, answeredTask, "task.md"),
+				filepath.Join(root, stateBlocked, answeredTask, "decision.md"),
+			} {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				untouched[path] = string(data)
+			}
+			assertQueueUntouched := func(stage string) {
+				t.Helper()
+				for id, state := range map[string]string{queued: stateTodo, answeredTask: stateBlocked} {
+					current, ok, err := tasks.CurrentTask(root, id)
+					if err != nil || !ok || current.State != state {
+						t.Errorf("%s: task %s = %+v, %v, %v; want it in %s", stage, id, current, ok, err, state)
+					}
+					if _, owned, err := tasks.ReadTaskOwnerRecord(root, id); err != nil || owned {
+						t.Errorf("%s: task %s claim = %t, %v; want it never claimed", stage, id, owned, err)
+					}
+				}
+				for path, want := range untouched {
+					got, err := os.ReadFile(path)
+					if err != nil || string(got) != want {
+						t.Errorf("%s: %s changed from %q to %q: %v", stage, path, want, got, err)
+					}
+				}
+			}
+
+			c, reviews := reviewOnlyControl(t, repo,
+				"AUDIT EVIDENCE — "+reviewed+" — gate: focused tests passed — findings: none\nREVIEW COMPLETE — PASS — reopened: none")
+			var commands []string
+			boxRun := c.boxRun
+			c.boxRun = func(spec box.RunSpec) (int, error) {
+				commands = append(commands, strings.Join(spec.Cmd, "\n"))
+				return boxRun(spec)
+			}
+
+			var code int
+			var out string
+			if tc.reviewOnly {
+				code, out = runReviewOnly(t, c, repo)
+			} else {
+				var runErr error
+				out = captureStderr(t, func() {
+					code, runErr = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard,
+						Continue: "coop loop claude", Rotation: ladder.NewRotation([]agents.Target{target("claude", "work")})})
+				})
+				if runErr != nil {
+					t.Fatalf("normal loop run = (%d, %v)\n%s", code, runErr, out)
+				}
+			}
+			if code != 0 {
+				t.Fatalf("first review exit = %d, want 0\n%s", code, out)
+			}
+			if *reviews != 1 || len(commands) != 1 || !strings.Contains(commands[0], reviewed) || strings.Contains(commands[0], newerPrompt) {
+				t.Errorf("first run used %d reviewer calls and commands %q; want one review of %s under its older plan", *reviews, commands, reviewed)
+			}
+			for _, want := range []string{newer, "deferred", newerPlan.ReviewOnlyCommand()} {
+				if !strings.Contains(out, want) {
+					t.Errorf("first run output lacks %q:\n%s", want, out)
+				}
+			}
+			assertQueueUntouched("after the first run")
+
+			remaining, err := tasks.LoadPendingReviews(repo, []string{root})
+			if err != nil || len(remaining.Subjects) != 1 {
+				t.Fatalf("newer pending review = %+v, %v; want exactly one subject", remaining.Subjects, err)
+			}
+			record := remaining.Subjects[0]
+			if record.Version == 0 || record.Task.Ref.ID != newer ||
+				!reflect.DeepEqual(record.Task, newerInstance) ||
+				!record.Fingerprint.Matches(newerFingerprint) || record.Base != "" ||
+				!reflect.DeepEqual(record.Plan, newerPlan) || record.UpdatedAt.IsZero() ||
+				record.UpdatedAt.After(enrolledAt) || record.Phase != tasks.PendingReviewSignoff ||
+				record.Round != 0 || record.RoundStarted ||
+				record.Prepared || record.Reviewed != nil || record.Previous != nil || record.Finding != "" || record.ReclosedWithoutCommit {
+				t.Errorf("newer pending record changed after the first run: %+v; want it retained under %+v", record, newerPlan)
+			}
+
+			c, secondReviews := reviewOnlyControl(t, repo,
+				"AUDIT EVIDENCE — "+newer+" — gate: focused tests passed — findings: none\nREVIEW COMPLETE — PASS — reopened: none")
+			secondBoxRun := c.boxRun
+			c.boxRun = func(spec box.RunSpec) (int, error) {
+				commands = append(commands, strings.Join(spec.Cmd, "\n"))
+				return secondBoxRun(spec)
+			}
+			code, out = runReviewOnly(t, c, repo)
+			if code != 0 || *reviews+*secondReviews != 2 || len(commands) != 2 {
+				t.Fatalf("second review-only run = exit %d after %d reviewer calls and %d commands, want exit 0 after two total reviews\n%s", code, *reviews, len(commands), out)
+			}
+			if !strings.Contains(commands[1], newer) || !strings.Contains(commands[1], newerPrompt) {
+				t.Errorf("second review command %q does not use newer task %s and its stored prompt", commands[1], newer)
+			}
+			if cohort, err := tasks.LoadPendingReviews(repo, []string{root}); err != nil || len(cohort.Subjects) != 0 {
+				t.Errorf("pending reviews after the second run = %+v, %v; want all settled", cohort.Subjects, err)
+			}
+			assertQueueUntouched("after the second run")
 		})
 	}
 }

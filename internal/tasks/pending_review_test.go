@@ -103,6 +103,119 @@ func TestPendingReviewEnrollmentSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestPendingReviewSelectsOldestContractWithoutChangingDeferredRecords(t *testing.T) {
+	for _, mode := range []string{"done", "reopened", "prepared", "timestamp tie", "conflicting contract", "changed archive"} {
+		t.Run(mode, func(t *testing.T) {
+			repo, root, _, assignment, done, plan := pendingReviewTestCompletion(t)
+			plan.CohortID = strings.Repeat("ff", 16)
+			plan.CreatedAt = time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+			if err := assignment.Lease.MarkCompletedForReview(repo, done, plan, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := assignment.Lease.Release(); err != nil {
+				t.Fatal(err)
+			}
+			later := taskWithCompletedChecklist(t, root, StateDone, "z-later")
+			writeTaskFile(t, filepath.Join(repo, "later.txt"), "later\n")
+			git(t, repo, "add", "later.txt")
+			git(t, repo, "commit", "-qm", "later work\n\nCoop-Task: z-later")
+			if err := CompleteTrustedTask("", root, later); err != nil {
+				t.Fatal(err)
+			}
+			newer := clonePendingReviewPlan(plan)
+			newer.CohortID = strings.Repeat("11", 16)
+			newer.CreatedAt = plan.CreatedAt.Add(time.Hour)
+			newer.Signoff.Prompt = "a different contract"
+			if mode == "timestamp tie" {
+				newer.CreatedAt = plan.CreatedAt
+			}
+			if mode == "conflicting contract" {
+				newer.CohortID = plan.CohortID
+			}
+			if err := EnrollExistingPendingReviews(repo, []string{root}, []string{later.ID}, newer); err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "reopened":
+				reopenForRework(t, repo, root, later)
+			case "prepared":
+				record, ok, err := readPendingReviewRecord(root, later.ID)
+				if err != nil || !ok {
+					t.Fatalf("read preparation: %v, %v", ok, err)
+				}
+				record.Prepared = true
+				if err := writePendingReviewRecord(root, record); err != nil {
+					t.Fatal(err)
+				}
+			case "changed archive":
+				writeTaskFile(t, filepath.Join(later.Dir, "extra.md"), "unaccepted archive edit\n")
+			}
+			registry, err := leaseAuthorityRoot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot := func(id string) string {
+				t.Helper()
+				name, err := pendingReviewRecordName(root, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(filepath.Join(registry, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			wantID, deferredID, wantPlan := done.ID, later.ID, plan
+			if mode == "timestamp tie" {
+				wantID, deferredID, wantPlan = later.ID, done.ID, newer
+			}
+			before := snapshot(deferredID)
+			for _, load := range []func(string, []string) (PendingReviewCohort, error){LoadPendingReviews, RecoverPendingReviews} {
+				cohort, err := load(repo, []string{root})
+				if mode == "conflicting contract" || mode == "changed archive" {
+					if err == nil {
+						t.Fatal("accepted an inconsistent deferred record")
+					}
+				} else if err != nil || !pendingReviewPlanEqual(cohort.Plan, wantPlan) ||
+					len(cohort.Subjects) != 1 || cohort.Subjects[0].Task.Ref.ID != wantID ||
+					len(cohort.Deferred) != 1 || cohort.Deferred[0].Task.Ref.ID != deferredID || len(cohort.IDs()) != 2 {
+					t.Fatalf("selected cohort = %+v, %v", cohort, err)
+				}
+				if after := snapshot(deferredID); after != before {
+					t.Fatalf("deferred record changed:\nbefore %s\nafter %s", before, after)
+				}
+			}
+			if mode == "conflicting contract" || mode == "changed archive" {
+				return
+			}
+			// Settle the selected review through its actual round and receipt checks, then reload
+			// with the same contract: an empty selected cohort must not adopt the remaining one.
+			if _, err := BeginPendingReviewRound([]string{root}, []string{wantID}, 1); err != nil {
+				t.Fatal(err)
+			}
+			selected, err := LoadPendingReviewCohort(repo, []string{root}, wantPlan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ClearPendingReviews([]string{root}, selected.Subjects); err != nil {
+				t.Fatal(err)
+			}
+			selected, err = LoadPendingReviewCohort(repo, []string{root}, wantPlan)
+			if err != nil || len(selected.Subjects) != 0 || len(selected.Deferred) != 1 || !pendingReviewPlanEqual(selected.Plan, wantPlan) {
+				t.Fatalf("pinned empty cohort = %+v, %v", selected, err)
+			}
+			if snapshot(deferredID) != before {
+				t.Fatal("settling the selected review changed deferred debt")
+			}
+			next, err := LoadPendingReviews(repo, []string{root})
+			if err != nil || len(next.Subjects) != 1 || next.Subjects[0].Task.Ref.ID != deferredID || next.Subjects[0].Prepared {
+				t.Fatalf("next invocation cohort = %+v, %v", next, err)
+			}
+		})
+	}
+}
+
 // A subject the round cap parked in 50_blocked/ keeps its debt but leaves the cohort: it cannot be
 // reviewed until a person unblocks it, so it must not hold the rest of the queue or clash with the
 // next run's plan. Every 2026-11-05 loop start stopped on such a record until a human answered it.

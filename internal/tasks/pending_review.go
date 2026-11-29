@@ -131,6 +131,8 @@ type PendingReviewCohort struct {
 	Plan     PendingReviewPlan
 	Subjects []PendingReviewRecord
 	Parked   []PendingReviewRecord
+	// Deferred belongs to other active cohorts, left unchanged for a later invocation.
+	Deferred []PendingReviewRecord
 	Dropped  []string
 }
 
@@ -1042,9 +1044,21 @@ func pendingReviewPlanMatches(repo string, hosts []string, plan PendingReviewPla
 }
 
 // LoadPendingReviews discovers host-private records, validates their exact accepted generations,
-// and returns at most one coherent cohort. Multiple review contracts never get silently mixed.
+// and returns the oldest active cohort. Other review contracts wait for a later invocation.
 func LoadPendingReviews(repo string, hosts []string) (PendingReviewCohort, error) {
-	return loadPendingReviews(repo, hosts, false)
+	return loadPendingReviews(repo, hosts, false, PendingReviewPlan{})
+}
+
+// LoadPendingReviewCohort keeps a running review on its original contract, even after its last
+// subject is accepted. A reload must never adopt the next cohort under the previous settings.
+func LoadPendingReviewCohort(repo string, hosts []string, plan PendingReviewPlan) (PendingReviewCohort, error) {
+	if err := validatePendingReviewPlan(plan); err != nil {
+		return PendingReviewCohort{}, err
+	}
+	if err := pendingReviewPlanMatches(repo, hosts, plan); err != nil {
+		return PendingReviewCohort{}, err
+	}
+	return loadPendingReviews(repo, hosts, false, plan)
 }
 
 // RecoverPendingReviews is LoadPendingReviews for a loop start. A subject that left the archive
@@ -1053,10 +1067,10 @@ func LoadPendingReviews(repo string, hosts []string) (PendingReviewCohort, error
 // instead of refusing this and every later loop, it drops that subject's record, returns the task
 // to todo with a log line saying why, and names it in Dropped. The other subjects load as usual.
 func RecoverPendingReviews(repo string, hosts []string) (PendingReviewCohort, error) {
-	return loadPendingReviews(repo, hosts, true)
+	return loadPendingReviews(repo, hosts, true, PendingReviewPlan{})
 }
 
-func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (PendingReviewCohort, error) {
+func loadPendingReviews(repo string, hosts []string, dropDeparted bool, selected PendingReviewPlan) (PendingReviewCohort, error) {
 	workspace, err := canonicalPendingReviewWorkspace(repo)
 	if err != nil {
 		return PendingReviewCohort{}, err
@@ -1113,9 +1127,17 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 	}
 	directory.Close()
 	closeRegistry()
-	var cohort PendingReviewCohort
-	var reworked []AuditReopenRecord
-	roots := map[string]string{}
+	// Discover contracts before recovery can rewrite any record. Directory order must not choose
+	// a reviewer, and two records claiming the same cohort must agree on its entire contract.
+	type candidate struct {
+		name   string
+		record PendingReviewRecord
+	}
+	var candidates []candidate
+	plans := map[string]PendingReviewPlan{}
+	if selected.CohortID != "" {
+		plans[selected.CohortID] = selected
+	}
 	for _, entry := range entries {
 		// The root and task id are inside the strict record. Records for other workspaces are
 		// ignored; records claiming this workspace must validate against this invocation.
@@ -1141,6 +1163,26 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 		if err := validatePendingReviewRecord(record); err != nil {
 			return PendingReviewCohort{}, fmt.Errorf("validate pending-review record %q: %w", entry.Name(), err)
 		}
+		if prior, ok := plans[record.Plan.CohortID]; ok && !pendingReviewPlanEqual(prior, record.Plan) {
+			return PendingReviewCohort{}, errors.New("pending final reviews in the same cohort have different stored review plans")
+		}
+		plans[record.Plan.CohortID] = record.Plan
+		candidates = append(candidates, candidate{entry.Name(), record})
+	}
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		if order := a.record.Plan.CreatedAt.Compare(b.record.Plan.CreatedAt); order != 0 {
+			return order
+		}
+		if order := strings.Compare(a.record.Plan.CohortID, b.record.Plan.CohortID); order != 0 {
+			return order
+		}
+		return strings.Compare(a.record.Task.Ref.ID, b.record.Task.Ref.ID)
+	})
+	cohort := PendingReviewCohort{Plan: selected}
+	var reworked []AuditReopenRecord
+	roots := map[string]string{}
+	for _, candidate := range candidates {
+		record := candidate.record
 		var root string
 		for _, queue := range record.Plan.Queues {
 			if queue.ID == record.Task.Ref.QueueID {
@@ -1152,8 +1194,8 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 			return PendingReviewCohort{}, fmt.Errorf("pending final review for %s requires its original queue selection", record.Task.Ref.ID)
 		}
 		wantName, err := pendingReviewRecordName(root, record.Task.Ref.ID)
-		if err != nil || wantName != entry.Name() {
-			return PendingReviewCohort{}, fmt.Errorf("pending-review record %q has the wrong authority key", entry.Name())
+		if err != nil || wantName != candidate.name {
+			return PendingReviewCohort{}, fmt.Errorf("pending-review record %q has the wrong authority key", candidate.name)
 		}
 		if err := pendingReviewPlanMatches(repo, hosts, record.Plan); err != nil {
 			return PendingReviewCohort{}, err
@@ -1161,6 +1203,28 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 		current, ok, err := CurrentTask(root, record.Task.Ref.ID)
 		if err != nil || !ok {
 			return PendingReviewCohort{}, errors.Join(err, fmt.Errorf("pending-review task %s is missing", record.Task.Ref.ID))
+		}
+		if cohort.Plan.CohortID != "" && !pendingReviewPlanEqual(cohort.Plan, record.Plan) {
+			// Leave other cohorts out of prepared/reopened recovery and verification resets. Their
+			// ordinary generations still validate; a preparation is reconciled on its own turn.
+			if !record.Prepared {
+				instance, err := ReadTaskInstance(root, current)
+				if err != nil || !sameTaskInstance(instance, record.Task) {
+					return PendingReviewCohort{}, errors.Join(err, fmt.Errorf("pending-review task %s changed generation", current.ID))
+				}
+				if current.State == StateDone {
+					fingerprint, err := CompletionFingerprintFor(root, current)
+					if err != nil || !record.Fingerprint.Matches(fingerprint) {
+						return PendingReviewCohort{}, errors.Join(err, fmt.Errorf("pending-review task %s completion receipt or archive changed", current.ID))
+					}
+				}
+			}
+			if current.State == StateBlocked {
+				cohort.Parked = append(cohort.Parked, record)
+			} else {
+				cohort.Deferred = append(cohort.Deferred, record)
+			}
+			continue
 		}
 		if record.Prepared {
 			var currentFingerprint CompletionFingerprint
@@ -1237,9 +1301,6 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 				cohort.Parked = append(cohort.Parked, record)
 				continue
 			}
-			if err := sameCohortPlan(cohort, record); err != nil {
-				return PendingReviewCohort{}, err
-			}
 			cohort.Plan = record.Plan
 			cohort.Subjects = append(cohort.Subjects, record)
 			roots[record.Task.Ref.ID] = root
@@ -1248,9 +1309,6 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 		fingerprint, err := CompletionFingerprintFor(root, current)
 		if err != nil || !record.Fingerprint.Matches(fingerprint) {
 			return PendingReviewCohort{}, errors.Join(err, fmt.Errorf("pending-review task %s completion receipt or archive changed", current.ID))
-		}
-		if err := sameCohortPlan(cohort, record); err != nil {
-			return PendingReviewCohort{}, err
 		}
 		cohort.Plan = record.Plan
 		cohort.Subjects = append(cohort.Subjects, record)
@@ -1282,22 +1340,14 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 	return cohort, nil
 }
 
-// IDs names every subject with review debt, parked ones included, for work that must keep all
+// IDs names every subject with review debt, parked and deferred ones included, for work that must keep all
 // of their authority current, such as carrying it across a rewrite of history.
 func (c PendingReviewCohort) IDs() []string {
 	var ids []string
-	for _, subject := range slices.Concat(c.Subjects, c.Parked) {
+	for _, subject := range slices.Concat(c.Subjects, c.Parked, c.Deferred) {
 		ids = append(ids, subject.Task.Ref.ID)
 	}
 	return ids
-}
-
-// sameCohortPlan refuses to mix review contracts in one cohort.
-func sameCohortPlan(cohort PendingReviewCohort, record PendingReviewRecord) error {
-	if len(cohort.Subjects) > 0 && !pendingReviewPlanEqual(cohort.Plan, record.Plan) {
-		return errors.New("pending final reviews have different stored review plans; finish the oldest cohort explicitly")
-	}
-	return nil
 }
 
 // returnChangedToSignoff sends back to signoff each subject awaiting verification whose reviewed

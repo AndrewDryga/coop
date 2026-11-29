@@ -9,6 +9,30 @@ import (
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
+func TestNewlyFinishedReviewExcludesDeferredCompletions(t *testing.T) {
+	record := func(id, cohort string) tasks.PendingReviewRecord {
+		return tasks.PendingReviewRecord{
+			Task: tasks.TaskInstance{Ref: tasks.TaskRef{ID: id}},
+			Plan: tasks.PendingReviewPlan{CohortID: cohort},
+		}
+	}
+	// The snapshot predates another session unblocking and completing both parked tasks.
+	cohort := tasks.PendingReviewCohort{
+		Plan:     tasks.PendingReviewPlan{CohortID: "old"},
+		Deferred: []tasks.PendingReviewRecord{record("newer", "new")},
+		Parked:   []tasks.PendingReviewRecord{record("newer-parked", "new"), record("selected-parked", "old")},
+	}
+	before := map[string]string{"accepted": "accepted-dir"}
+	now := map[string]string{
+		"accepted": "accepted-dir", "newer": "newer-dir", "concurrent": "concurrent-dir",
+		"newer-parked": "newer-parked-dir", "selected-parked": "selected-parked-dir",
+	}
+	want := []string{"concurrent — concurrent-dir", "selected-parked — selected-parked-dir"}
+	if got := newlyFinishedForReview(before, now, cohort); !reflect.DeepEqual(got, want) {
+		t.Fatalf("review subjects = %v, want %v", got, want)
+	}
+}
+
 func TestPendingReviewHonorsConfiguredModelsWithoutChangingAcceptance(t *testing.T) {
 	plan := tasks.PendingReviewPlan{
 		Signoff:       tasks.PendingReviewStage{Targets: []string{"codex:old"}, Prompt: "saved review", Writes: "tasks"},

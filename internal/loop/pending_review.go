@@ -26,6 +26,41 @@ func pendingReviewIDs(cohort tasks.PendingReviewCohort, phases ...tasks.PendingR
 	return slices.Compact(ids)
 }
 
+// A host can complete a deferred cohort's rework during this review. Its existing contract
+// still owns that completion; it must not enter this run's folder-diff subject list.
+func deferredReviewIDs(cohort tasks.PendingReviewCohort) []string {
+	return pendingReviewIDs(tasks.PendingReviewCohort{Subjects: cohort.Deferred})
+}
+
+func otherReviewIDs(cohort tasks.PendingReviewCohort) []string {
+	records := slices.Clone(cohort.Deferred)
+	for _, record := range cohort.Parked {
+		// A parked task may be unblocked and completed after this snapshot was loaded.
+		if record.Plan.CohortID != cohort.Plan.CohortID {
+			records = append(records, record)
+		}
+	}
+	return pendingReviewIDs(tasks.PendingReviewCohort{Subjects: records})
+}
+
+func newlyFinishedForReview(before, now map[string]string, cohort tasks.PendingReviewCohort) []string {
+	other := otherReviewIDs(cohort)
+	return slices.DeleteFunc(newlyFinished(before, now), func(subject string) bool {
+		id, _, _ := strings.Cut(subject, " — ")
+		return slices.Contains(other, id)
+	})
+}
+
+func noteDeferredFinalReviews(cohort tasks.PendingReviewCohort) {
+	if len(cohort.Deferred) == 0 {
+		return
+	}
+	// The loader orders deferred contracts by creation time, then cohort ID.
+	ui.Note("Final review deferred to the next run for %s: %s. Continue with: %s",
+		ui.Count(len(cohort.Deferred), "task"), strings.Join(deferredReviewIDs(cohort), ", "),
+		cohort.Deferred[0].Plan.ReviewOnlyCommand())
+}
+
 func pendingReviewRecordsForIDs(cohort tasks.PendingReviewCohort, ids []string) ([]tasks.PendingReviewRecord, error) {
 	wanted := map[string]bool{}
 	for _, id := range ids {

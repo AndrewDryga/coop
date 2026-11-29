@@ -56,6 +56,15 @@ this bounded cohort before unrelated work, resumes only those subjects, then con
 queue under a fresh cohort after the older debt settles. It never scans historical `99_done/`
 entries to guess what needs review.
 
+When several active cohorts remain, loading selects the oldest stored `CreatedAt` (cohort ID breaks
+ties), leaving other contracts in `Deferred` without running their recovery or changing their
+pending records. Records claiming the same cohort ID must still agree on the whole plan.
+`LoadPendingReviewCohort` pins every in-run reload to the selected contract, including after its
+last subject clears. Both loop modes stop after that cohort and name the deferred tasks and the
+next stored review-only command. Deferred rework stays outside work selection, concurrent-completion
+subjects and the selected review's verdict. Authority carries still include it: older rework or
+signing may update its audit authority to preserve the same task through a shared history rewrite.
+
 A review finds each subject's commit by its `Coop-Task` trailer, only in base..HEAD as git reads it:
 the commits reachable from HEAD and not from the host-recorded run base. A box writes commit
 messages, so a trailer the base already had never counts. The base need not stay an ancestor: the
@@ -252,6 +261,8 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-29 — oldest-cohort recovery, pinned reloads and deferred records; verified both loop modes,
+  independent subsequent review, reopened/prepared deferral, timestamp ties and conflicting plans.
 - 2026-11-29 — live review diagnostics distinguish receipted baseline archive edits outside the
   subject set from new unleased moves; checked auditReview and focused restoration regressions.
 - 2026-11-28 — a task moved to done by hand while a review with subjects runs goes back to in

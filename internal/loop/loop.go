@@ -260,6 +260,8 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		return 1, fmt.Errorf("recover pending final review: %w", err)
 	}
 	noteDroppedFinalReviews(pendingReview.Dropped)
+	recoveredReviewCompletions = withoutReviewIDs(recoveredReviewCompletions, otherReviewIDs(pendingReview))
+	deferredReviews := len(pendingReview.Deferred) > 0
 	duplicates, err := tasks.NonArchivedDuplicateTaskIDs(hosts)
 	if err != nil {
 		return 1, err
@@ -754,7 +756,7 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		if err := tasks.EnrollExistingPendingReviews(repo, hosts, spec.ReviewTasks, reviewPlan); err != nil {
 			return 1, fmt.Errorf("import archived task for final review: %w", err)
 		}
-		pendingReview, err = tasks.LoadPendingReviews(repo, hosts)
+		pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if err != nil {
 			return 1, fmt.Errorf("reload imported final review: %w", err)
 		}
@@ -765,7 +767,7 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		if err := tasks.EnrollExistingPendingReviews(repo, hosts, recoveredReviewCompletions, reviewPlan); err != nil {
 			return 1, fmt.Errorf("preserve recovered final-review subjects: %w", err)
 		}
-		pendingReview, err = tasks.LoadPendingReviews(repo, hosts)
+		pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if err != nil {
 			return 1, fmt.Errorf("reload recovered final review: %w", err)
 		}
@@ -1638,7 +1640,7 @@ reviewAgain:
 					protectedAudit := len(auditGateFiles) > 0
 					runAudit := shouldRunBetweenAudit(action == actContinue, auditAvailable, protectedAudit)
 					if runAudit {
-						betweenCohort, loadErr := tasks.LoadPendingReviews(repo, hosts)
+						betweenCohort, loadErr := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 						if loadErr != nil {
 							return 1, fmt.Errorf("capture between-review subjects: %w", loadErr)
 						}
@@ -1689,7 +1691,7 @@ reviewAgain:
 							}
 						}
 						if len(btRun.concurrent) > 0 || len(btRun.blocked) > 0 {
-							pendingReview, err = tasks.LoadPendingReviews(repo, hosts)
+							pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 							if err != nil {
 								return 1, fmt.Errorf("reload concurrent between-review subjects: %w", err)
 							}
@@ -1861,7 +1863,7 @@ reviewAgain:
 		if err != nil {
 			return 1, err
 		}
-		subjects := newlyFinished(reviewBaseline, doneNow)
+		subjects := newlyFinishedForReview(reviewBaseline, doneNow, pendingReview)
 		if len(subjects) == 0 {
 			break // nothing newly completed: a review with no subject is not a verdict
 		}
@@ -1894,7 +1896,7 @@ reviewAgain:
 		if err != nil {
 			return 1, fmt.Errorf("record final-review round %d: %w", signoffRound, err)
 		}
-		roundCohort, err := tasks.LoadPendingReviews(repo, hosts)
+		roundCohort, err := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if err != nil {
 			return 1, fmt.Errorf("capture final-review round %d subjects: %w", signoffRound, err)
 		}
@@ -1984,7 +1986,7 @@ reviewAgain:
 				return 1, fmt.Errorf("clear accepted final-review subjects: %w", err)
 			}
 		}
-		pendingReview, err = tasks.LoadPendingReviews(repo, hosts)
+		pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if err != nil {
 			return 1, fmt.Errorf("reload final-review subjects: %w", err)
 		}
@@ -2018,7 +2020,7 @@ reviewAgain:
 			if err != nil {
 				return 1, err
 			}
-			if pending := taskIDsOf(newlyFinished(reviewBaseline, doneNow)); len(pending) > 0 {
+			if pending := taskIDsOf(newlyFinishedForReview(reviewBaseline, doneNow, pendingReview)); len(pending) > 0 {
 				noteConcurrentCompletions(pending, requeued, soRun.concurrent)
 				signoffRound = nextRoundAfterPending(signoffRound, pending, requeued)
 				goto reviewAgain
@@ -2033,7 +2035,7 @@ reviewAgain:
 			if err != nil {
 				return 1, err
 			}
-			if pending := taskIDsOf(newlyFinished(reviewBaseline, doneNow)); len(pending) > 0 {
+			if pending := taskIDsOf(newlyFinishedForReview(reviewBaseline, doneNow, pendingReview)); len(pending) > 0 {
 				noteConcurrentCompletions(pending, requeued, soRun.concurrent)
 				signoffRound = nextRoundAfterPending(signoffRound, pending, requeued)
 				goto reviewAgain
@@ -2050,7 +2052,7 @@ reviewAgain:
 	// work.command or a requested stop. Ordinary process failures preserve completed work but make
 	// the final verdict unverified and nonzero; completion ownership setup/audit failures stop here.
 	if verifyEnabled && !reviewCapped && !softStop.Load() && iterCtx.Err() == nil {
-		pendingVerify, pendingErr := tasks.LoadPendingReviews(repo, hosts)
+		pendingVerify, pendingErr := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if pendingErr != nil {
 			return 1, fmt.Errorf("capture final-verification subjects: %w", pendingErr)
 		}
@@ -2087,7 +2089,7 @@ reviewAgain:
 			if err := tasks.ClearPendingReviews(hosts, verifyRecords); err != nil {
 				return 1, fmt.Errorf("clear no-op final-verification subjects: %w", err)
 			}
-			pendingReview, err = tasks.LoadPendingReviews(repo, hosts)
+			pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 			if err != nil {
 				return 1, fmt.Errorf("reload no-op final-verification subjects: %w", err)
 			}
@@ -2159,7 +2161,7 @@ reviewAgain:
 				if err := tasks.ClearPendingReviews(hosts, expected); err != nil {
 					return 1, fmt.Errorf("clear accepted final-verification subjects: %w", err)
 				}
-				pendingReview, err = tasks.LoadPendingReviews(repo, hosts)
+				pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 				if err != nil {
 					return 1, fmt.Errorf("reload final-verification subjects: %w", err)
 				}
@@ -2188,7 +2190,7 @@ reviewAgain:
 			if err != nil {
 				return 1, err
 			}
-			if pending := taskIDsOf(newlyFinished(reviewBaseline, doneNow)); len(pending) > 0 {
+			if pending := taskIDsOf(newlyFinishedForReview(reviewBaseline, doneNow, pendingReview)); len(pending) > 0 {
 				noteConcurrentCompletions(pending, requeued, vRun.concurrent)
 				signoffRound = nextRoundAfterPending(signoffRound, pending, requeued)
 				goto reviewAgain
@@ -2205,12 +2207,12 @@ reviewAgain:
 	// tasks wait in 50_blocked/ with their debt and decision, and the unrelated queue goes on. A
 	// review-only run stops here instead. It stays a resumed review to its end, which is what keeps
 	// the work loop above to the tasks that review reopened.
-	if resumingPendingReview && !spec.ReviewOnly && !verificationFailed && !softStop.Load() && iterCtx.Err() == nil {
-		remaining, pendingErr := tasks.LoadPendingReviews(repo, hosts)
+	if resumingPendingReview && !spec.ReviewOnly && !deferredReviews && !verificationFailed && !softStop.Load() && iterCtx.Err() == nil {
+		remaining, pendingErr := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if pendingErr != nil {
 			return 1, fmt.Errorf("validate resumed final review: %w", pendingErr)
 		}
-		if len(remaining.Subjects) == 0 {
+		if len(remaining.Subjects) == 0 && len(remaining.Deferred) == 0 {
 			// The older cohort is fully receipt-accepted or parked. Restore this invocation's settings
 			// before touching unrelated queue work, and give new completions their own run-anchored cohort.
 			resumingPendingReview = false
@@ -2313,11 +2315,12 @@ reviewAgain:
 			fmt.Fprintln(os.Stderr, nudge)
 		}
 	}
-	if spec.ReviewOnly {
-		owed, err := tasks.LoadPendingReviews(repo, hosts)
+	if spec.ReviewOnly || deferredReviews || len(pendingReview.Deferred) > 0 {
+		owed, err := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if err != nil {
 			return 1, fmt.Errorf("read what the final review still covers: %w", err)
 		}
+		noteDeferredFinalReviews(owed)
 		cleanupServices()
 		// Every task this run completed was a review subject or its rework: it took no other work.
 		own := func(id string) bool { return completedThisRun[id] || health.wasReopened(id) }
@@ -2395,7 +2398,8 @@ func (c *Control) closeReviewOnly(hosts []string, scopes map[string]string, owed
 	if err != nil {
 		return 1, err
 	}
-	recorded := owed.IDs()
+	// Deferred cohorts retain authority, but this verdict says nothing about their work.
+	recorded := (tasks.PendingReviewCohort{Subjects: owed.Subjects, Parked: owed.Parked}).IDs()
 	outside := func(t taskLine) bool { return !slices.Contains(recorded, t.id) && (own == nil || !own(t.id)) }
 	unfinished, parked := slices.DeleteFunc(actionable, outside), slices.DeleteFunc(blocked, outside)
 	for i := range unfinished {
