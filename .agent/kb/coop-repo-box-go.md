@@ -58,12 +58,15 @@ keeps it, and Go's folder with it. The exit trap does not run when dash is kille
 trap on TERM would hold a helper-only SIGTERM until the gate ends, so a killed gate leaves its folder
 and each gate starts by removing `run.*` folders more than four hours old. A filtered launch accepts
 exactly that tmpfs: `validateMountsContext` recomputes it from the `--memory` in the same options.
-coop's own `make check-local` tests do the same through `tools/gateslot -tmp /tmp/coop-gate`
-(`LOCAL_SLOT` in the Makefile, held to `box.GateTmpPath` by `TestReleaseLocalChecksTakeAGateSlot`):
-in the box image internal/tasks took 163 s with its temp files on the VM disk and 54 s in memory,
-and `check-local SCOPE=tasks` 543 s and 322 s, using at most 588 MiB of the 2g folder. coop's own
-`make check` stays on disk (`GATE_SLOT`, no `-tmp`): its five test owners at once filled the 2g
-folder and the linker failed with "no space left on device". Moving only `TMPDIR` there does not
+coop's own `make check-local` tests do the same through `tools/gateslot -tmp /tmp/coop-gate
+-tmp-min 2048` (`LOCAL_SLOT` in the Makefile, held to `box.GateTmpPath` by
+`TestReleaseLocalChecksTakeAGateSlot`): in the box image internal/tasks took 163 s with its temp
+files on the VM disk and 54 s in memory, and `check-local SCOPE=tasks` 543 s and 322 s. A loop
+worker's check-local used up to 686 MiB, so the folder is used only when its disk holds 2 GiB
+(total size, from statfs): a box with a memory limit under 8g has a smaller folder and runs on disk.
+coop's own `make check` stays on disk (`GATE_SLOT`, no `-tmp`): its five test owners at once
+filled the 2g folder and the linker failed with "no space left on device"; with an 8g folder they
+peaked at 2.62 GiB. Moving only `TMPDIR` there does not
 work either: with `GOTMPDIR` on disk the sessionsvc tests' `t.TempDir` folders landed there while
 teststate's root stayed in memory, and the fork code refused the two disks ("forks need the fork's
 folder ... on one disk"). The fork merge gate runs `coop-gate-slot make check`, which puts the whole
@@ -73,6 +76,7 @@ full gate in that 2g folder, so it can hit the same limit.
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+- 2026-11-29 — check-local uses the memory folder only when it holds 2 GiB (`-tmp-min`); the full gate peaked at 2.62 GiB (task 2026-11-29-use-the-box-memory-folder-for-check-local-only-w).
 - 2026-11-29 — coop's own check-local tests keep their temp files in `/tmp/coop-gate` through
   `tools/gateslot -tmp`; the full gate does not fit the 2g folder and stays on disk (task
   2026-11-29-keep-coop-s-own-gate-temp-files-in-the-box-s-mem).

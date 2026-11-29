@@ -482,7 +482,7 @@ func TestReleaseLocalChecksTakeAGateSlot(t *testing.T) {
 	if slot := makeVariable(t, "GATE_SLOT"); slot != `go run ./tools/gateslot "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"` {
 		t.Errorf("GATE_SLOT = %q; want tools/gateslot on the slots in ~/.cache/coop-gate/slots", slot)
 	}
-	if slot := makeVariable(t, "LOCAL_SLOT"); slot != `go run ./tools/gateslot -tmp `+box.GateTmpPath+` "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"` {
+	if slot := makeVariable(t, "LOCAL_SLOT"); slot != `go run ./tools/gateslot -tmp `+box.GateTmpPath+` -tmp-min 2048 "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"` {
 		t.Errorf("LOCAL_SLOT = %q; want tools/gateslot on the same slots, with -tmp %s", slot, box.GateTmpPath)
 	}
 	makefile, err := os.ReadFile("Makefile")

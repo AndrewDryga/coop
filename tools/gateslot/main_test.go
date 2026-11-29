@@ -20,7 +20,7 @@ import (
 // slots in that folder instead, so a test can start one gate inside another.
 func TestMain(m *testing.M) {
 	if dir := os.Getenv("GATESLOT_TEST_GATE"); dir != "" {
-		os.Exit(gate(dir, "", 2, 10*time.Millisecond, os.Stderr, os.Args[1:]))
+		os.Exit(gate(dir, "", 0, 2, 10*time.Millisecond, os.Stderr, os.Args[1:]))
 	}
 	os.Unsetenv(held)
 	os.Exit(m.Run())
@@ -116,7 +116,7 @@ func TestSecondGateWaitsForTheFirst(t *testing.T) {
 	release, started, second := filepath.Join(dir, "release"), filepath.Join(dir, "started"), filepath.Join(dir, "second")
 	first := make(chan int, 1)
 	go func() {
-		first <- gate(slotDir, "", 1, 10*time.Millisecond, &bytes.Buffer{},
+		first <- gate(slotDir, "", 0, 1, 10*time.Millisecond, &bytes.Buffer{},
 			[]string{"sh", "-c", `touch "$1"; while [ ! -e "$2" ]; do sleep 0.01; done`, "sh", started, release})
 	}()
 	waitFor(t, started)
@@ -125,7 +125,7 @@ func TestSecondGateWaitsForTheFirst(t *testing.T) {
 	var out bytes.Buffer
 	done := make(chan int, 1)
 	go func() {
-		done <- gate(slotDir, "", 1, 10*time.Millisecond, &lockedWriter{&mu, &out}, []string{"touch", second})
+		done <- gate(slotDir, "", 0, 1, 10*time.Millisecond, &lockedWriter{&mu, &out}, []string{"touch", second})
 	}()
 	waitUntil(t, func() bool {
 		mu.Lock()
@@ -165,14 +165,14 @@ func TestGatesUpToTheLimitDoNotWait(t *testing.T) {
 	}
 	defer held.Close()
 	var out bytes.Buffer
-	if code := gate(dir, "", 2, time.Hour, &out, []string{"true"}); code != 0 || out.Len() != 0 {
+	if code := gate(dir, "", 0, 2, time.Hour, &out, []string{"true"}); code != 0 || out.Len() != 0 {
 		t.Fatalf("exit = %d, output %q; want 0 and no wait", code, out.String())
 	}
 }
 
 // TestGateReturnsTheCommandsStatus keeps a failed gate failed.
 func TestGateReturnsTheCommandsStatus(t *testing.T) {
-	if code := gate(t.TempDir(), "", 1, time.Millisecond, &bytes.Buffer{}, []string{"sh", "-c", "exit 3"}); code != 3 {
+	if code := gate(t.TempDir(), "", 0, 1, time.Millisecond, &bytes.Buffer{}, []string{"sh", "-c", "exit 3"}); code != 3 {
 		t.Fatalf("exit = %d, want 3", code)
 	}
 }
@@ -180,11 +180,11 @@ func TestGateReturnsTheCommandsStatus(t *testing.T) {
 // gateTemps runs a gate on a fresh slot with tmp as the box's memory folder, and returns the TMPDIR
 // and GOTMPDIR its command saw, and its exit status. The command leaves a file in its TMPDIR, and
 // exits 97 if it cannot.
-func gateTemps(t *testing.T, tmp string, exit int) (tmpdir, gotmpdir string, code int) {
+func gateTemps(t *testing.T, tmp string, need uint64, exit int) (tmpdir, gotmpdir string, code int) {
 	t.Helper()
 	seen := filepath.Join(t.TempDir(), "seen")
 	script := fmt.Sprintf(`printf '%%s\n%%s\n' "${TMPDIR-}" "${GOTMPDIR-}" > "$1"; [ -z "${TMPDIR-}" ] || touch "$TMPDIR/left" || exit 97; exit %d`, exit)
-	code = gate(t.TempDir(), tmp, 1, time.Millisecond, &bytes.Buffer{}, []string{"sh", "-c", script, "sh", seen})
+	code = gate(t.TempDir(), tmp, need, 1, time.Millisecond, &bytes.Buffer{}, []string{"sh", "-c", script, "sh", seen})
 	data, err := os.ReadFile(seen)
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +211,7 @@ func TestGateKeepsItsTempFilesInTheMemoryFolder(t *testing.T) {
 	t.Setenv("TMPDIR", "")
 	t.Setenv("GOTMPDIR", "")
 
-	tmpdir, gotmpdir, code := gateTemps(t, tmp, 3)
+	tmpdir, gotmpdir, code := gateTemps(t, tmp, 0, 3)
 	if code != 3 {
 		t.Errorf("exit = %d, want the command's 3", code)
 	}
@@ -234,26 +234,45 @@ func TestGateKeepsTheTempFoldersItWasGiven(t *testing.T) {
 	t.Run("a TMPDIR", func(t *testing.T) {
 		t.Setenv("TMPDIR", given)
 		t.Setenv("GOTMPDIR", "")
-		if tmpdir, gotmpdir, _ := gateTemps(t, tmp, 0); tmpdir != given || gotmpdir != "" {
+		if tmpdir, gotmpdir, _ := gateTemps(t, tmp, 0, 0); tmpdir != given || gotmpdir != "" {
 			t.Errorf("TMPDIR %q, GOTMPDIR %q; want %s and none", tmpdir, gotmpdir, given)
 		}
 	})
 	t.Run("a GOTMPDIR", func(t *testing.T) {
 		t.Setenv("TMPDIR", "")
 		t.Setenv("GOTMPDIR", given)
-		if tmpdir, gotmpdir, _ := gateTemps(t, tmp, 0); filepath.Dir(tmpdir) != tmp || gotmpdir != given {
+		if tmpdir, gotmpdir, _ := gateTemps(t, tmp, 0, 0); filepath.Dir(tmpdir) != tmp || gotmpdir != given {
 			t.Errorf("TMPDIR %q, GOTMPDIR %q; want a folder in %s and %s", tmpdir, gotmpdir, tmp, given)
 		}
 	})
 	t.Run("no memory folder", func(t *testing.T) {
 		t.Setenv("TMPDIR", "")
 		t.Setenv("GOTMPDIR", "")
-		if tmpdir, gotmpdir, code := gateTemps(t, filepath.Join(tmp, "missing"), 0); tmpdir != "" || gotmpdir != "" || code != 0 {
+		if tmpdir, gotmpdir, code := gateTemps(t, filepath.Join(tmp, "missing"), 0, 0); tmpdir != "" || gotmpdir != "" || code != 0 {
 			t.Errorf("TMPDIR %q, GOTMPDIR %q, exit %d; want both unset and 0", tmpdir, gotmpdir, code)
 		}
 	})
 	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
 		t.Errorf("memory folder holds %v; want nothing left", entries)
+	}
+}
+
+// A memory folder smaller than the gate needs is left alone, so the gate runs on disk instead of
+// failing for space; one that size or bigger is used.
+func TestGateUsesOnlyAMemoryFolderThatIsBigEnough(t *testing.T) {
+	tmp := t.TempDir()
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(tmp, &fs); err != nil {
+		t.Fatal(err)
+	}
+	size := uint64(fs.Blocks) * uint64(fs.Bsize)
+	t.Setenv("TMPDIR", "")
+	t.Setenv("GOTMPDIR", "")
+	if tmpdir, _, _ := gateTemps(t, tmp, size+1, 0); tmpdir != "" {
+		t.Errorf("TMPDIR %q in a folder one byte too small; want none", tmpdir)
+	}
+	if tmpdir, _, _ := gateTemps(t, tmp, size, 0); filepath.Dir(tmpdir) != tmp {
+		t.Errorf("TMPDIR %q in a folder exactly big enough; want a folder in %s", tmpdir, tmp)
 	}
 }
 

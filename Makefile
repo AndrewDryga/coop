@@ -254,10 +254,12 @@ GATE_GOCACHE ?= $(HOME)/.cache/coop-gate/go-build
 GATE_SLOT := go run ./tools/gateslot "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
 # check-local's tests also keep their temp files in a coop box's memory folder (box.GateTmpPath), as
 # the box's coop-gate-slot does: on the box's disk an fsync is slow, and internal/tasks' tests took
-# 163 s there and 54 s in memory (2026-11-29, loop box image). They used under 600 MiB of the folder's
-# 2g. The full gate's suites fill it, and Go's build folder and the tests' must share one disk, so
-# make check stays on disk. On a host without the folder nothing changes.
-LOCAL_SLOT := go run ./tools/gateslot -tmp /tmp/coop-gate "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
+# 163 s there and 54 s in memory (2026-11-29, loop box image). A loop worker's check-local used up
+# to 686 MiB, and a worker and its delegate can run one each, so the folder is used only when it
+# holds 2 GiB: it is a quarter of a box's memory limit, 2g with none. The full gate's suites need
+# 2.6 GiB, and Go's build folder and the tests' must share one disk, so make check stays on disk.
+# On a host without the folder nothing changes.
+LOCAL_SLOT := go run ./tools/gateslot -tmp /tmp/coop-gate -tmp-min 2048 "$(HOME)/.cache/coop-gate/slots" env PATH="$$PATH"
 check: export GOCACHE := $(GATE_GOCACHE)
 check: export GOFLAGS := $(strip $(shell go env GOFLAGS) -trimpath)
 check: ## Full free gate: the static owner, then the test owners side by side (CI also runs check-unit)
