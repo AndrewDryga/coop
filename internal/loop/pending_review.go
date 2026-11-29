@@ -43,6 +43,11 @@ func otherReviewIDs(cohort tasks.PendingReviewCohort) []string {
 	return pendingReviewIDs(tasks.PendingReviewCohort{Subjects: records})
 }
 
+func hasOtherPendingReviews(cohort tasks.PendingReviewCohort) bool {
+	// With no active plan selected, parked debt must not stop ordinary queue work.
+	return cohort.Plan.CohortID != "" && len(otherReviewIDs(cohort)) > 0
+}
+
 func newlyFinishedForReview(before, now map[string]string, cohort tasks.PendingReviewCohort) []string {
 	other := otherReviewIDs(cohort)
 	return slices.DeleteFunc(newlyFinished(before, now), func(subject string) bool {
@@ -52,13 +57,19 @@ func newlyFinishedForReview(before, now map[string]string, cohort tasks.PendingR
 }
 
 func noteDeferredFinalReviews(cohort tasks.PendingReviewCohort) {
-	if len(cohort.Deferred) == 0 {
-		return
+	if len(cohort.Deferred) > 0 {
+		// The loader orders deferred contracts by creation time, then cohort ID.
+		ui.Note("Final review deferred to the next run for %s: %s. Continue with: %s",
+			ui.Count(len(cohort.Deferred), "task"), strings.Join(deferredReviewIDs(cohort), ", "),
+			cohort.Deferred[0].Plan.ReviewOnlyCommand())
 	}
-	// The loader orders deferred contracts by creation time, then cohort ID.
-	ui.Note("Final review deferred to the next run for %s: %s. Continue with: %s",
-		ui.Count(len(cohort.Deferred), "task"), strings.Join(deferredReviewIDs(cohort), ", "),
-		cohort.Deferred[0].Plan.ReviewOnlyCommand())
+	if cohort.Plan.CohortID != "" {
+		parked := withoutReviewIDs(otherReviewIDs(cohort), deferredReviewIDs(cohort))
+		if len(parked) > 0 {
+			ui.Note("Final review deferred for %s blocked in other cohorts: %s. Answer with: coop tasks decisions -i",
+				ui.Count(len(parked), "task"), strings.Join(parked, ", "))
+		}
+	}
 }
 
 func pendingReviewRecordsForIDs(cohort tasks.PendingReviewCohort, ids []string) ([]tasks.PendingReviewRecord, error) {

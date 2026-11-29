@@ -123,8 +123,9 @@ type PendingReviewPrevious struct {
 
 // Parked holds the subjects whose tasks sit in 50_blocked/ waiting for a person, such as one the
 // review round cap parked. Their records keep the debt, but they are outside the cohort: no review
-// can run on them until a human unblocks the task, so they never hold up the rest of the queue or
-// conflict with a newer cohort's plan. Unblocking returns the task to the cohort as a reopened subject.
+// can run on them until a human unblocks the task, and they do not conflict with another plan.
+// With no active cohort, normal queue work can continue. A run settling one of several cohorts
+// reports other-plan parked debt before stopping. Unblocking returns a reopened subject to its cohort.
 // Dropped names the subjects RecoverPendingReviews retired because they left the archive without
 // host review authority.
 type PendingReviewCohort struct {

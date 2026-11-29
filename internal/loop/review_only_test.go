@@ -184,9 +184,12 @@ func TestLoopDefersNewerPendingReviewCohort(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		reviewOnly bool
+		blocked    bool
 	}{
 		{name: "normal RunSpec"},
 		{name: "review-only", reviewOnly: true},
+		{name: "normal RunSpec with blocked newer cohort", blocked: true},
+		{name: "review-only with blocked newer cohort", reviewOnly: true, blocked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, root, git := pendingReviewRepoWithGit(t, reviewed, queued, 3)
@@ -237,7 +240,37 @@ func TestLoopDefersNewerPendingReviewCohort(t *testing.T) {
 			if err := tasks.EnrollExistingPendingReviews(repo, []string{root}, []string{newer}, newerPlan); err != nil {
 				t.Fatal(err)
 			}
+			if tc.blocked {
+				newerCohort, err := tasks.LoadPendingReviewCohort(repo, []string{root}, newerPlan)
+				if err != nil || len(newerCohort.Subjects) != 1 || newerCohort.Subjects[0].Task.Ref.ID != newer {
+					t.Fatalf("newer pending review before blocking = %+v, %v; want %s", newerCohort, err, newer)
+				}
+				if err := tasks.MarkExpectedPendingReviewsReopened([]string{root}, newerCohort.Subjects); err != nil {
+					t.Fatal(err)
+				}
+				authority, err := tasks.CaptureAuditReopen(repo, newer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := tasks.WriteAuditReopenRecord(root, authority); err != nil {
+					t.Fatal(err)
+				}
+				if err := tasks.MoveTaskDir(root, newerTask, stateBlocked); err != nil {
+					t.Fatal(err)
+				}
+			}
 			enrolledAt := time.Now()
+
+			var blockedRecordBefore *tasks.PendingReviewRecord
+			if tc.blocked {
+				pinned, err := tasks.LoadPendingReviewCohort(repo, []string{root}, oldest.Plan)
+				if err != nil || len(pinned.Parked) != 1 || pinned.Parked[0].Task.Ref.ID != newer ||
+					pinned.Parked[0].Phase != tasks.PendingReviewReopened || len(pinned.Deferred) != 0 {
+					t.Fatalf("pinned pending review before the run = %+v, %v; want only %s parked outside the oldest cohort", pinned, err, newer)
+				}
+				record := pinned.Parked[0]
+				blockedRecordBefore = &record
+			}
 
 			untouched := map[string]string{}
 			for _, path := range []string{
@@ -273,9 +306,18 @@ func TestLoopDefersNewerPendingReviewCohort(t *testing.T) {
 			c, reviews := reviewOnlyControl(t, repo,
 				"AUDIT EVIDENCE — "+reviewed+" — gate: focused tests passed — findings: none\nREVIEW COMPLETE — PASS — reopened: none")
 			var commands []string
+			var workStarted bool
 			boxRun := c.boxRun
 			c.boxRun = func(spec box.RunSpec) (int, error) {
-				commands = append(commands, strings.Join(spec.Cmd, "\n"))
+				if spec.TaskTools != nil {
+					commands = append(commands, "work box for "+queued)
+					if tc.blocked && !tc.reviewOnly {
+						workStarted = true
+						return -1, &box.LaunchRefused{Err: fmt.Errorf("unexpected queued work box for %s", queued)}
+					}
+				} else {
+					commands = append(commands, strings.Join(spec.Cmd, "\n"))
+				}
 				return boxRun(spec)
 			}
 
@@ -290,14 +332,51 @@ func TestLoopDefersNewerPendingReviewCohort(t *testing.T) {
 						Continue: "coop loop claude", Rotation: ladder.NewRotation([]agents.Target{target("claude", "work")})})
 				})
 				if runErr != nil {
-					t.Fatalf("normal loop run = (%d, %v)\n%s", code, runErr, out)
+					if !tc.blocked {
+						t.Fatalf("normal loop run = (%d, %v)\n%s", code, runErr, out)
+					}
+					t.Errorf("normal loop run = (%d, %v), want no error\n%s", code, runErr, out)
 				}
 			}
 			if code != 0 {
-				t.Fatalf("first review exit = %d, want 0\n%s", code, out)
+				if !tc.blocked {
+					t.Fatalf("first review exit = %d, want 0\n%s", code, out)
+				}
+				t.Errorf("first review exit = %d, want 0\n%s", code, out)
 			}
-			if *reviews != 1 || len(commands) != 1 || !strings.Contains(commands[0], reviewed) || strings.Contains(commands[0], newerPrompt) {
-				t.Errorf("first run used %d reviewer calls and commands %q; want one review of %s under its older plan", *reviews, commands, reviewed)
+			if workStarted {
+				t.Errorf("first run requested a work box for queued task %s", queued)
+			}
+			firstCommandReviewsOldest := len(commands) > 0 && strings.Contains(commands[0], reviewed)
+			firstCommandUsesNewerPrompt := len(commands) > 0 && strings.Contains(commands[0], newerPrompt)
+			if *reviews != 1 || len(commands) != 1 || !firstCommandReviewsOldest || firstCommandUsesNewerPrompt {
+				t.Errorf("first run used %d reviewer calls and %d box commands; first command reviews oldest=%t, uses newer prompt=%t; want one review of %s under its older plan",
+					*reviews, len(commands), firstCommandReviewsOldest, firstCommandUsesNewerPrompt, reviewed)
+			}
+			if tc.blocked {
+				for _, want := range []string{newer, "deferred", "blocked", "coop tasks decisions -i"} {
+					if !strings.Contains(strings.ToLower(out), strings.ToLower(want)) {
+						t.Errorf("first run output lacks blocked deferred-review report %q:\n%s", want, out)
+					}
+				}
+				for _, never := range []string{"Stopped for your decision", newerPlan.ReviewOnlyCommand()} {
+					if strings.Contains(out, never) {
+						t.Errorf("first run output treats blocked deferred review as selected or immediately runnable (%q):\n%s", never, out)
+					}
+				}
+				assertQueueUntouched("after the first run")
+				if current, ok, err := tasks.CurrentTask(root, newer); err != nil || !ok || current.State != stateBlocked {
+					t.Errorf("newer task = %+v, %v, %v; want it still blocked", current, ok, err)
+				}
+				remaining, err := tasks.LoadPendingReviewCohort(repo, []string{root}, oldest.Plan)
+				if err != nil || len(remaining.Subjects) != 0 || len(remaining.Parked) != 1 ||
+					remaining.Parked[0].Task.Ref.ID != newer {
+					t.Fatalf("pinned pending review after the first run = %+v, %v; want only %s parked", remaining, err, newer)
+				}
+				if !reflect.DeepEqual(*blockedRecordBefore, remaining.Parked[0]) {
+					t.Errorf("blocked newer pending record changed after the first run:\nbefore: %+v\nafter:  %+v", *blockedRecordBefore, remaining.Parked[0])
+				}
+				return
 			}
 			for _, want := range []string{newer, "deferred", newerPlan.ReviewOnlyCommand()} {
 				if !strings.Contains(out, want) {

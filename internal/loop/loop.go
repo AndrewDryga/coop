@@ -261,7 +261,7 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	}
 	noteDroppedFinalReviews(pendingReview.Dropped)
 	recoveredReviewCompletions = withoutReviewIDs(recoveredReviewCompletions, otherReviewIDs(pendingReview))
-	deferredReviews := len(pendingReview.Deferred) > 0
+	deferredReviews := hasOtherPendingReviews(pendingReview)
 	duplicates, err := tasks.NonArchivedDuplicateTaskIDs(hosts)
 	if err != nil {
 		return 1, err
@@ -2212,7 +2212,7 @@ reviewAgain:
 		if pendingErr != nil {
 			return 1, fmt.Errorf("validate resumed final review: %w", pendingErr)
 		}
-		if len(remaining.Subjects) == 0 && len(remaining.Deferred) == 0 {
+		if len(remaining.Subjects) == 0 && !hasOtherPendingReviews(remaining) {
 			// The older cohort is fully receipt-accepted or parked. Restore this invocation's settings
 			// before touching unrelated queue work, and give new completions their own run-anchored cohort.
 			resumingPendingReview = false
@@ -2315,7 +2315,7 @@ reviewAgain:
 			fmt.Fprintln(os.Stderr, nudge)
 		}
 	}
-	if spec.ReviewOnly || deferredReviews || len(pendingReview.Deferred) > 0 {
+	if spec.ReviewOnly || deferredReviews || hasOtherPendingReviews(pendingReview) {
 		owed, err := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if err != nil {
 			return 1, fmt.Errorf("read what the final review still covers: %w", err)
@@ -2400,6 +2400,9 @@ func (c *Control) closeReviewOnly(hosts []string, scopes map[string]string, owed
 	}
 	// Deferred cohorts retain authority, but this verdict says nothing about their work.
 	recorded := (tasks.PendingReviewCohort{Subjects: owed.Subjects, Parked: owed.Parked}).IDs()
+	if owed.Plan.CohortID != "" {
+		recorded = withoutReviewIDs(recorded, otherReviewIDs(owed))
+	}
 	outside := func(t taskLine) bool { return !slices.Contains(recorded, t.id) && (own == nil || !own(t.id)) }
 	unfinished, parked := slices.DeleteFunc(actionable, outside), slices.DeleteFunc(blocked, outside)
 	for i := range unfinished {

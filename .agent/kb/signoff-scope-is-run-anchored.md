@@ -61,9 +61,13 @@ ties), leaving other contracts in `Deferred` without running their recovery or c
 pending records. Records claiming the same cohort ID must still agree on the whole plan.
 `LoadPendingReviewCohort` pins every in-run reload to the selected contract, including after its
 last subject clears. Both loop modes stop after that cohort and name the deferred tasks and the
-next stored review-only command. Deferred rework stays outside work selection, concurrent-completion
-subjects and the selected review's verdict. Authority carries still include it: older rework or
-signing may update its audit authority to preserve the same task through a shared history rewrite.
+next stored review-only command. Other-plan blocked records remain in `Parked`; they also stop
+continuation into unrelated queue work and get separate decision guidance, without making the
+selected review's verdict blocked. With no active plan selected, review-only still reports all
+parked debt as waiting for a decision, while normal mode can work the queue. Deferred rework stays
+outside work selection, concurrent-completion subjects and the selected review's verdict.
+Authority carries still include it: older rework or signing may update its audit authority to
+preserve the same task through a shared history rewrite.
 
 A review finds each subject's commit by its `Coop-Task` trailer, only in base..HEAD as git reads it:
 the commits reachable from HEAD and not from the host-recorded run base. A box writes commit
@@ -261,6 +265,8 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-29 — host audit rework: other-plan parked debt participates in cohort stopping and reporting,
+  but not the selected verdict; preserved all-parked startup semantics and pending-record identity.
 - 2026-11-29 — oldest-cohort recovery, pinned reloads and deferred records; verified both loop modes,
   independent subsequent review, reopened/prepared deferral, timestamp ties and conflicting plans.
 - 2026-11-29 — live review diagnostics distinguish receipted baseline archive edits outside the
