@@ -72,6 +72,9 @@
   because a final review waits on an earlier task. It closes the task, names the earlier one and
   says where its review stands, and a box's `tasks_complete` says the same. A loop no longer lists
   such a closed task when it starts.
+- A startup warning for an unfinished task with several commits carrying its `Coop-Task` trailer
+  now says to finish its work and close it from the host with `coop tasks done <id>` outside a
+  running loop; it no longer suggests rewriting Git history.
 - Remote session workers confirm the selected model and effort before starting work, including
   when they resume an existing thread.
 - Reopening an empty Codex or Gemini thread in Zed now starts a fresh session under the same thread ID.

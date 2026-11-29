@@ -202,6 +202,10 @@ in-progress. When review reopens a task, the worker never amends or rewrites the
 adds zero new commits when only check evidence was missing, or one repair commit without a trailer
 on top of `HEAD`, which co:op binds to the task.
 
+If startup warns that an unfinished task has several commits with its `Coop-Task` trailer, finish
+the work, then close it from the host with `coop tasks done <id>` while no loop is running. A loop
+cannot finish that task. You do not need to rewrite its commits.
+
 co:op adds that trailer, and a `Co-authored-by` line naming co:op and the target, to the box's commits
 itself with a Git hook. Gemini CLI runs its shell commands with Git hooks turned off, so a Gemini
 worker writes the `Coop-Task` trailer as the loop asks, and its commits carry no co:op co-author line.
