@@ -440,7 +440,9 @@ inspection.</li>
 <li>Zero counts mean no queued or running work remains. Still shut the service down gracefully so it
 can finish its runtime cleanup.</li>
 <li>Create and discard operations in the uncertain state stay unresolved and don&#39;t count as running
-work.</li>
+work. An uncertain candidate acceptance also stops counting when its intact saved request matches
+a cancelled candidate in a discarded, parked session with no active or queued turns. Its receipt
+stays unresolved; missing or conflicting evidence keeps it counted.</li>
 </ul>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Restart and recovery table"><table class="ref">
 <thead>

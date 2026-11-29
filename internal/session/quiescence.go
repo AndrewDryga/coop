@@ -1,8 +1,11 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -77,6 +80,56 @@ func ReadQuiescence(ctx context.Context, root string) (Quiescence, error) {
  `).Scan(&out.ActiveTurns, &out.ActiveOperations, &out.ActiveSessions); err != nil {
 		return out, fmt.Errorf("read active session work: %w", err)
 	}
+	dormant, err := countDormantValidations(ctx, tx)
+	if err != nil {
+		return out, fmt.Errorf("read dormant validations: %w", err)
+	}
+	out.ActiveOperations -= dormant
 	out.Idle = out.ActiveTurns == 0 && out.ActiveOperations == 0 && out.ActiveSessions == 0
 	return out, nil
+}
+
+// An uncertain acceptance cannot apply after cancellation: the service's runtime lock and
+// CompleteTurn both require an awaiting candidate. Keep its receipt, and require exact saved
+// request evidence before discounting it. Rejections can replay an applied decision and stay busy.
+func countDormantValidations(ctx context.Context, tx *sql.Tx) (int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT o.request_hash, o.result, t.candidate_sha256
+		FROM operations o JOIN turns t ON t.id=CASE WHEN json_valid(o.result)
+			THEN json_extract(o.result, '$.TurnID') END
+		JOIN sessions s ON s.id=t.session_id
+		WHERE o.method='ValidateTurnCandidate' AND o.state='uncertain'
+			AND o.resource_type='' AND o.resource_id=''
+			AND t.session_id=CASE WHEN json_valid(o.result) THEN json_extract(o.result, '$.SessionID') END
+			AND t.state='cancelled'
+			AND s.state='discarded' AND s.activity='parked'
+			AND s.active_turn_id='' AND s.queued_turn_count=0`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var hash, digest string
+		var intent []byte
+		if err := rows.Scan(&hash, &intent, &digest); err != nil {
+			return 0, err
+		}
+		// This is the durable request written by sessionsvc.AcceptTurnCandidate.
+		var request struct {
+			SessionID, TurnID, Digest, Verdict string
+		}
+		if err := json.Unmarshal(intent, &request); err != nil || request.Verdict != "accept" ||
+			request.SessionID == "" || request.TurnID == "" || len(request.Digest) != sha256.Size*2 || request.Digest != digest {
+			continue
+		}
+		canonical, err := json.Marshal(request)
+		if err != nil || !bytes.Equal(canonical, intent) {
+			continue // Unknown fields, duplicate keys and alternate shapes are not proof.
+		}
+		wantHash, err := CanonicalRequestHash(request)
+		if err == nil && hash == wantHash {
+			count++
+		}
+	}
+	return count, rows.Err()
 }

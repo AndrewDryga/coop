@@ -365,7 +365,9 @@ Before you restart or replace a worker, stop new submissions at the controller, 
 - Zero counts mean no queued or running work remains. Still shut the service down gracefully so it
   can finish its runtime cleanup.
 - Create and discard operations in the uncertain state stay unresolved and don't count as running
-  work.
+  work. An uncertain candidate acceptance also stops counting when its intact saved request matches
+  a cancelled candidate in a discarded, parked session with no active or queued turns. Its receipt
+  stays unresolved; missing or conflicting evidence keeps it counted.
 
 | Exit | Meaning |
 | --- | --- |

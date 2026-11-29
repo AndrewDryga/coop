@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop sessions quiescence` no longer holds an idle worker busy for an uncertain acceptance of a
+  cancelled candidate in a discarded session when the saved evidence matches. The receipt stays intact.
 - On btrfs, pending final reviews no longer disappear from a scan while their records are updated,
   so a loop finds the review work and signing can keep its reopen authority current.
 - `coop-delegate` no longer refuses a delegate for changing Git history when another worktree of the

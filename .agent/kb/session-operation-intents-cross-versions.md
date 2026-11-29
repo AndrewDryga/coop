@@ -2,8 +2,8 @@
 name: session-operation-intents-cross-versions
 description: persisted operation intents survive upgrades; replay requires proven frozen job authority and never reconstructs it from retired local policies
 subsystem: session-api
-sources: [internal/sessionsvc/service.go, internal/sessionsvc/review.go, internal/sessionsvc/publication.go, internal/session/store.go, internal/workerproto/publication_retry.go, internal/workerconnector/publication.go]
-updated: 2026-11-04
+sources: [internal/sessionsvc/service.go, internal/sessionsvc/review.go, internal/sessionsvc/publication.go, internal/session/store.go, internal/session/quiescence.go, internal/workerproto/publication_retry.go, internal/workerconnector/publication.go]
+updated: 2026-11-29
 ---
 
 operations.result doubles as the write-ahead intent for a running cross-process operation.
@@ -42,6 +42,14 @@ operation. Correlated failures retain the operation ID while public errors redac
 Startup and the watchdog reconcile other stale operations rather than guessing external effects;
 a stranded reserved row can fail as interrupted admission because no effect was attempted.
 
+An uncertain candidate validation is not selected by `ListIncompleteOperations`, but an explicit
+retry can still settle it. Quiescence discounts only an intact acceptance intent whose canonical
+request hash and session/turn/candidate digest match a cancelled turn in a discarded, parked
+session with no active or queued turn. Its operation resource fields must still be empty. This
+uses the same read-only snapshot as the counts and never changes the uncertain receipt. Both the
+service's runtime lock and the store's completion transaction refuse acceptance after cancellation.
+Rejection intents stay busy: an already-applied rejection can replay even after later cancellation.
+
 Publication retries keep their exact intent running because Git or GitHub may have accepted a
 write before its response was lost. Each failed attempt records only a finite host-owned stage
 and optional HTTP status in the operation's error fields; it never stores a provider body or
@@ -50,6 +58,8 @@ replace a completed receipt, and completion clears the old diagnosis. A controll
 checks do not count actual worker executions: the operation may be waiting for a background slot.
 
 ## Changelog
+- 2026-11-29 — traced validation retry/cancellation and documented the narrow read-only dormant
+  acceptance exclusion; malformed or mismatched evidence and recoverable validations stay busy.
 - 2026-11-04 — a stored session with no saved job or mode is quarantined at start instead of read as a historical row; the jobless-review test stays (task 2026-11-04-drop-the-old-session-store-row-readers).
 - 2026-10-30 — retain safe publication retry diagnostics without changing intent or replay custody.
 - 2026-10-18 — no durability barrier to repeat any more: an interrupted publication is retried (task 2026-10-15-drop-directory-fsyncs-and-sync-retry-ladders).
