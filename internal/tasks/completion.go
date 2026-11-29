@@ -599,11 +599,9 @@ func (s *CompletionWindowSet) AuditDoneCandidates(assigned QueuedTask) ([]Queued
 	return s.auditDoneCandidates(assigned, nil, nil)
 }
 
-// auditDoneCandidates is AuditDoneCandidates for a window whose review subjects are known: a
-// subject restored here had its archived folder change while the review ran, and nobody needs to
-// have moved it, so its log says that instead of blaming the iteration. outside picks the tasks a
-// process outside the loop moved to done (see rejectUnownedCompletions).
-func (s *CompletionWindowSet) auditDoneCandidates(assigned QueuedTask, subjects []string, outside func(QueuedTask) bool) ([]QueuedTask, []string, error) {
+// auditDoneCandidates uses the review's classifications only to select recovery diagnostics.
+// Ownership checks and receipt invalidation are the same for every candidate.
+func (s *CompletionWindowSet) auditDoneCandidates(assigned QueuedTask, changedArchive, outside func(QueuedTask) bool) ([]QueuedTask, []string, error) {
 	candidates, err := s.candidates()
 	if err != nil {
 		return nil, nil, err
@@ -613,7 +611,7 @@ func (s *CompletionWindowSet) auditDoneCandidates(assigned QueuedTask, subjects 
 			return candidates, nil, err
 		}
 	}
-	rejected, err := rejectUnownedCompletions(candidates, assigned, subjects, outside)
+	rejected, err := rejectUnownedCompletions(candidates, assigned, changedArchive, outside)
 	return candidates, rejected, err
 }
 
@@ -929,6 +927,18 @@ func (s *CompletionWindowSet) pendingReviewPlan() (PendingReviewPlan, bool, erro
 // reviewErr is a completed comparison that found lifecycle or ownership churn. moved are the tasks
 // a process outside the loop put in done, restored without failing the review.
 func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectScoped bool) (concurrent, moved []string, scanErr, reviewErr error) {
+	changedArchive := func(task QueuedTask) bool {
+		if slices.Contains(subjectIDs, task.Item.ID) {
+			return true
+		}
+		for _, window := range s.windows {
+			if window.root == task.Root {
+				before := window.record.Baseline[task.Item.ID]
+				return before.Receipt != "" && !before.ReceiptBusy
+			}
+		}
+		return false
+	}
 	// Under a subject contract, a task restored here that reached done during a review whose box
 	// could not write any queue (QueueSealed) was moved by a process outside the loop: that box
 	// mounts the repository read-only and gets no task tools. The verdict covers only the subjects,
@@ -938,23 +948,25 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 	if subjectScoped && s.queueSealed {
 		outside = func(task QueuedTask) bool { return !slices.Contains(subjectIDs, task.Item.ID) && s.arrived(task) }
 	}
-	candidates, rejected, err := s.auditDoneCandidates(QueuedTask{}, subjectIDs, outside)
+	candidates, rejected, err := s.auditDoneCandidates(QueuedTask{}, changedArchive, outside)
 	if err != nil {
 		return nil, nil, err, nil
 	}
 	changed, concurrent := classifyReviewCompletionCandidates(candidates, rejected, subjectIDs, subjectScoped)
-	// A subject restored here had its archived folder change while the review ran: a host note
+	// A subject or previously receipted archive restored here changed while the review ran: a host note
 	// appended to its log.md is enough, since the completion fingerprint binds ctime. Nobody needs
 	// to have moved it, so it is reported once as the archive change it is, not also as an unleased
 	// completion and a lifecycle change.
-	var restored, folders []string
+	var restored, folders, unowned []string
 	for _, candidate := range candidates {
 		switch id := candidate.Item.ID; {
 		case !slices.Contains(rejected, id):
-		case slices.Contains(subjectIDs, id):
+		case changedArchive(candidate):
 			restored, folders = append(restored, id), append(folders, candidate.Item.Dir)
 		case outside != nil && outside(candidate):
 			moved = append(moved, id)
+		default:
+			unowned = append(unowned, id)
 		}
 	}
 	others := func(ids []string) []string {
@@ -964,14 +976,14 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 	}
 	var archiveErr error
 	if len(folders) > 0 {
-		archiveErr = fmt.Errorf("the archive changed during the review: task folder(s) %s changed after it started, so their completions were restored to in_progress; the next `coop loop` works and reviews them again", strings.Join(folders, ", "))
+		archiveErr = fmt.Errorf("the archive changed during the review: task folder(s) %s changed after it started. The loop fails closed and restored their completions to in_progress. Verify the tasks are finished, close each again from the host with `coop tasks done <id>` while no loop is running, then run `coop loop`", strings.Join(folders, ", "))
 	}
 	var changedErr error
 	if changed := others(changed); len(changed) > 0 {
 		changedErr = fmt.Errorf("review completion set changed for %s", strings.Join(changed, ", "))
 	}
 	var ownershipErr error
-	if unowned := others(rejected); len(unowned) > 0 {
+	if len(unowned) > 0 {
 		ownershipErr = UnownedCompletionError(unowned, nil)
 	}
 	relevant := slices.Clone(subjectIDs)

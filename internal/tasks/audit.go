@@ -1487,12 +1487,12 @@ func restoreTaskMetadata(taskDir string, snapshots map[string]taskMetadataSnapsh
 // rejectUnownedCompletions restores folders this iteration moved without owning their lease. A
 // foreign-held folder belongs to another live controller and is ignored. After both locks are
 // acquired, only a matching host-only completion receipt proves a released foreign controller
-// finalized the folder; provider-writable task metadata is never ownership evidence. A review's
-// own subjects are restored the same way, under a note that names the archive change instead.
+// finalized the folder; provider-writable task metadata is never ownership evidence. changedArchive
+// selects a review's subjects and previously receipted archives for an archive-change note.
 // outside, set only for a review under a subject contract, picks the tasks that reached done during
 // the window: a review box mounts every queue read-only, so a process outside the loop moved them,
 // and their note says so instead of blaming the box.
-func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, subjects []string, outside func(QueuedTask) bool) ([]string, error) {
+func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, changedArchive, outside func(QueuedTask) bool) ([]string, error) {
 	var rejected []string
 	var errs []error
 	for _, task := range tasks {
@@ -1514,8 +1514,8 @@ func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, subjects 
 		rejected = append(rejected, task.Item.ID)
 		restore := restoreUnownedCompletion
 		switch {
-		case slices.Contains(subjects, task.Item.ID):
-			restore = restoreChangedReviewSubject
+		case changedArchive != nil && changedArchive(task):
+			restore = restoreChangedReviewArchive
 		case outside != nil && outside(task):
 			restore = restoreOutsideCompletion
 		}
@@ -4224,21 +4224,21 @@ func restoreUnownedCompletion(task QueuedTask) error {
 	)
 }
 
-// restoreChangedReviewSubject restores a final-review subject whose archived folder changed while
-// the review ran. The review's verdict no longer covers what is in the folder, but nobody needs to
-// have moved it, so the note names the change. The next loop start returns it to todo.
-func restoreChangedReviewSubject(task QueuedTask) error {
+// restoreChangedReviewArchive names the observed archive change without attributing a move or
+// claiming that the task was a subject of this review.
+func restoreChangedReviewArchive(task QueuedTask) error {
 	id := task.Item.ID
 	if task.Item.State == StateDone {
 		if err := MoveTaskDir(task.Root, task.Item, StateInProgress); err != nil {
-			return fmt.Errorf("restore review subject %s: %w", id, err)
+			return fmt.Errorf("restore changed review archive %s: %w", id, err)
 		}
 	}
 	dir := filepath.Join(task.Root, StateInProgress, id)
-	note := "completion restored: this task's archived folder changed while a final review was running, so the review could not keep its verdict; the next `coop loop` works and reviews it again"
+	next := fmt.Sprintf("verify this task is finished, close it again from the host with `coop tasks done %s` while no loop is running, then run `coop loop`", id)
+	note := "completion restored: this task's archive changed during the review. The loop fails closed when an archived task's folder changes, so it is back in progress. To finish, " + next
 	return errors.Join(
 		AppendTaskLogStrict(dir, note),
-		NormalizeTaskState(id, dir, "in progress — archive changed during review", "re-run `coop loop`; it works and reviews this task again", "its archived folder changed during a final review", "—"),
+		NormalizeTaskState(id, dir, "in progress — archive changed during the review (loop fails closed)", next, "its archived folder changed during the review", "—"),
 	)
 }
 

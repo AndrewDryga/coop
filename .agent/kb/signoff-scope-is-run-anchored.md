@@ -3,7 +3,7 @@ name: signoff-scope-is-run-anchored
 description: the signoff reviews a run-anchored folder-diff subject list — re-anchor the baseline ONLY on a receipt-consistent round, or reworked reopens silently escape the next review
 subsystem: loop
 sources: [internal/loop/loop.go, internal/cli/loop_cmd.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 The signoff pass does NOT review all of `99_done/` (that dir holds every prior run's history until a
@@ -38,6 +38,14 @@ placements that fail silently:
   Before 2026-11-28 the review failed, its tasks stayed pending, and the note blamed the provider.
   A work box can move folders, so the same move there is still rejected as the box's. A changed
   non-subject archive and any move under a subject-free window (pre-flight, rebase) stay strict.
+
+The live review audit names an edited archive separately from a new unleased completion. Besides
+its subjects, it recognizes a task whose matching queue's baseline held a valid completion receipt.
+Even appending to that task's log invalidates the snapshot. `auditReview` uses this baseline only
+for the restore note and error: the loop still fails closed, clears stale completion evidence and
+returns the task to in progress. Verify it is finished, close it again on the host with
+`coop tasks done <id>` while no loop runs, then run `coop loop`. A new unleased move keeps its own
+diagnostic. Crash-window replay below retains its separate recovery policy.
 
 Accepted tasks now remain review debt across a graceful pause, hard process death, task limit, or
 interrupted signoff/verification. The host writes a versioned pending record under task authority
@@ -244,6 +252,8 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-29 — live review diagnostics distinguish receipted baseline archive edits outside the
+  subject set from new unleased moves; checked auditReview and focused restoration regressions.
 - 2026-11-28 — a task moved to done by hand while a review with subjects runs goes back to in
   progress with a note naming an outside process, and the review keeps its result (task
   2026-11-28-name-an-outside-process-not-the-review-when-a-ta).

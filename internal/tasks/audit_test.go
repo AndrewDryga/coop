@@ -611,13 +611,205 @@ func TestReviewCompletionWindowNamesAnArchiveThatChangedDuringTheReview(t *testi
 		t.Errorf("tasks moved outside the loop = %v, want [%s]", moved, rogue.ID)
 	}
 	logs := map[string]string{
-		archived.ID: "archived folder changed while a final review was running",
+		archived.ID: "archive changed during the review",
 		rogue.ID:    "a process outside this loop moved this task to done while a review ran",
 	}
 	for id, want := range logs {
 		log, readErr := os.ReadFile(filepath.Join(root, StateInProgress, id, "log.md"))
 		if readErr != nil || !strings.Contains(string(log), want) {
 			t.Errorf("restored %s log = %q, %v; want %q", id, log, readErr, want)
+		}
+	}
+}
+
+func TestReviewCompletionWindowNamesReceiptedArchiveChangesAcrossWindows(t *testing.T) {
+	recoveryInOrder := func(text string) bool {
+		closeAt := strings.Index(text, "coop tasks done")
+		loopAt := strings.Index(text, "coop loop")
+		return closeAt >= 0 && loopAt > closeAt
+	}
+	cases := []struct {
+		name             string
+		archiveIsSubject bool
+		noSubjects       bool
+		queueSealed      bool
+	}{
+		{name: "subject, writable", archiveIsSubject: true},
+		{name: "subject, queue sealed", archiveIsSubject: true, queueSealed: true},
+		{name: "non-subject, writable"},
+		{name: "non-subject, queue sealed", queueSealed: true},
+		{name: "no subjects", noSubjects: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			archived := taskWithCompletedChecklist(t, root, StateDone, "receipted-archive-changed-during-review")
+			if err := CompleteTrustedTask("", root, archived); err != nil {
+				t.Fatal(err)
+			}
+			archived, _ = mustCurrentTask(t, root, archived.ID)
+			if !HasCompletionReceipt(root, archived) {
+				t.Fatal("archive has no host completion receipt before the review")
+			}
+
+			var subjects []string
+			switch {
+			case tc.archiveIsSubject:
+				subjects = []string{archived.ID}
+			case !tc.noSubjects:
+				subject := taskWithCompletedChecklist(t, root, StateDone, "separate-review-subject")
+				if err := CompleteTrustedTask("", root, subject); err != nil {
+					t.Fatal(err)
+				}
+				subjects = []string{subject.ID}
+			}
+			windows, err := BeginReviewCompletionWindows([]string{root}, subjects)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.queueSealed {
+				windows.QueueSealed()
+			}
+			const appended = "host gate: make check passed during review"
+			if err := AppendTaskLogStrict(archived.Dir, appended); err != nil {
+				t.Fatal(err)
+			}
+			_, err = windows.FinishReview()
+			if err == nil {
+				t.Fatal("changed archived folder was accepted")
+			}
+			for _, want := range []string{
+				filepath.Join(root, StateDone, archived.ID),
+				"archive changed during the review",
+				"fails closed",
+				"coop tasks done",
+				"coop loop",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("archive change error = %v, want %q", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), "unleased task(s) "+archived.ID) {
+				t.Errorf("archive change was blamed on an unleased move: %v", err)
+			}
+			if !recoveryInOrder(err.Error()) {
+				t.Errorf("archive change error gives recovery out of order: %v", err)
+			}
+			if moved := windows.MovedOutside(); len(moved) != 0 {
+				t.Errorf("changed archive was named as moved outside the loop: %v", moved)
+			}
+
+			current, ok := mustCurrentTask(t, root, archived.ID)
+			if !ok || current.State != StateInProgress || pathExists(filepath.Join(root, StateDone, archived.ID)) {
+				t.Fatalf("changed archive after review = %+v, ok=%v; want restored in progress", current, ok)
+			}
+			if HasCompletionReceipt(root, current) {
+				t.Fatal("restored archive retained its completion receipt")
+			}
+			for _, name := range []string{"log.md", "state.md"} {
+				body, readErr := os.ReadFile(filepath.Join(current.Dir, name))
+				if readErr != nil {
+					t.Errorf("read restored %s: %v", name, readErr)
+					continue
+				}
+				wants := []string{"archive changed during the review", "fails closed", "coop tasks done", "coop loop"}
+				if name == "log.md" {
+					wants = append(wants, appended)
+				}
+				for _, want := range wants {
+					if !strings.Contains(string(body), want) {
+						t.Errorf("restored %s = %q, want %q", name, body, want)
+					}
+				}
+				if !recoveryInOrder(string(body)) {
+					t.Errorf("restored %s gives recovery out of order: %s", name, body)
+				}
+				for _, blame := range []string{"moved to done while a loop ran", "without its lease"} {
+					if strings.Contains(string(body), blame) {
+						t.Errorf("restored %s falsely blames %q: %s", name, blame, body)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestReviewCompletionWindowNamesArchiveChangeAlongsideUnleasedMove(t *testing.T) {
+	root := t.TempDir()
+	subject := taskWithCompletedChecklist(t, root, StateDone, "archive-change-and-raw-move-subject")
+	archive := taskWithCompletedChecklist(t, root, StateDone, "edited-non-subject-archive")
+	for _, task := range []Item{subject, archive} {
+		if err := CompleteTrustedTask("", root, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	subject, _ = mustCurrentTask(t, root, subject.ID)
+	archive, _ = mustCurrentTask(t, root, archive.ID)
+	raw := taskWithCompletedChecklist(t, root, StateTodo, "raw-move-during-writable-review")
+	windows, err := BeginReviewCompletionWindows([]string{root}, []string{subject.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const appended = "host gate: make check passed during review"
+	if err := AppendTaskLogStrict(archive.Dir, appended); err != nil {
+		t.Fatal(err)
+	}
+	if err := MoveTaskDir(root, raw, StateDone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := windows.FinishReview(); err == nil {
+		t.Fatal("review accepted an edited archive and unleased move")
+	} else {
+		for _, want := range []string{
+			filepath.Join(root, StateDone, archive.ID),
+			"archive changed during the review",
+			"unleased task(s) " + raw.ID,
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("writable review error = %v, want %q", err, want)
+			}
+		}
+		if strings.Contains(err.Error(), "unleased task(s) "+archive.ID) {
+			t.Errorf("edited archive was blamed on an unleased move: %v", err)
+		}
+	}
+	if moved := windows.MovedOutside(); len(moved) != 0 {
+		t.Errorf("writable review named tasks moved outside the loop: %v", moved)
+	}
+
+	archivedNow, ok := mustCurrentTask(t, root, archive.ID)
+	if !ok || archivedNow.State != StateInProgress || pathExists(filepath.Join(root, StateDone, archive.ID)) {
+		t.Fatalf("edited non-subject archive = %+v, ok=%v; want restored in progress", archivedNow, ok)
+	}
+	if HasCompletionReceipt(root, archivedNow) {
+		t.Fatal("restored edited archive retained its completion receipt")
+	}
+	archiveLog, err := os.ReadFile(filepath.Join(archivedNow.Dir, "log.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{appended, "archive changed during the review", "fails closed", "coop tasks done", "coop loop"} {
+		if !strings.Contains(string(archiveLog), want) {
+			t.Errorf("edited archive log = %q, want %q", archiveLog, want)
+		}
+	}
+	for _, blame := range []string{"moved to done while a loop ran", "without its lease"} {
+		if strings.Contains(string(archiveLog), blame) {
+			t.Errorf("edited archive log falsely blames %q: %s", blame, archiveLog)
+		}
+	}
+
+	rawNow, ok := mustCurrentTask(t, root, raw.ID)
+	if !ok || rawNow.State != StateInProgress || pathExists(filepath.Join(root, StateDone, raw.ID)) {
+		t.Fatalf("raw moved task = %+v, ok=%v; want restored in progress", rawNow, ok)
+	}
+	rawLog, err := os.ReadFile(filepath.Join(rawNow.Dir, "log.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"completion rejected: this task was moved to done while a loop ran", "without its lease", "coop tasks done"} {
+		if !strings.Contains(string(rawLog), want) {
+			t.Errorf("raw moved task log = %q, want original unleased-move note %q", rawLog, want)
 		}
 	}
 }
@@ -931,8 +1123,10 @@ func TestReviewCompletionWindowStaysStrictForOtherChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeTaskFile(t, filepath.Join(archived.Dir, "task.md"), "# changed in place\n")
-		if _, err := windows.FinishReview(); err == nil || !strings.Contains(err.Error(), "unleased task(s) "+archived.ID) {
-			t.Fatalf("changed archive audit = %v, want it rejected", err)
+		if _, err := windows.FinishReview(); err == nil || !strings.Contains(err.Error(), "archive changed during the review") {
+			t.Fatalf("changed archive audit = %v, want archive-change rejection", err)
+		} else if strings.Contains(err.Error(), "unleased task(s) "+archived.ID) {
+			t.Fatalf("changed archive audit falsely blames an unleased move: %v", err)
 		}
 		if moved := windows.MovedOutside(); len(moved) != 0 {
 			t.Fatalf("a changed archive was named as moved outside the loop: %v", moved)

@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- When a closed task's folder changes during a review, the loop now names the archive change
+  instead of blaming an unleased move. It still stops and explains how to close the task again
+  with `coop tasks done` before rerunning `coop loop`.
 - Remote sessions reliably report missing box images with `coop build` guidance instead of
   an intermittent closed-pipe error.
 - `coop net forget` now names the project folder in its confirmation prompt and success message,
