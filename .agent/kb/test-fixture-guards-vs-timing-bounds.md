@@ -19,6 +19,13 @@ healthy run pays nothing (the poll returns as soon as the condition holds), whil
 now use `internal/testutil/wait` (`wait.For`, `wait.ForFile`, `wait.Deadline` = 60 s, 5 ms poll),
 whose failure names the missing event and the deadline.
 
+`TestRunRejectsRepositoryMCPSourceBeforeOpeningIt` has the same fixture-guard shape. In a loaded
+race reproduction, some timeout stacks showed fsync during synchronous host/native initialization
+before MCP isolation; FIFO writer probes returned `ENXIO`, and one timeout stack showed `Run` had
+already returned. Use `wait.Deadline` for the guard and cleanup while retaining the exact isolation
+refusal and no-runtime-call assertions. These observations do not prove every timeout had that
+cause or indicate a production change.
+
 **A timing bound** is the behavior: a coop-owned consult must be reaped in seconds and never sit
 through the 30 s drain window; a forwarder must not delay a failed provider by more than a
 moment. Those stay tight — and attribute what they measure, so a slow run says which phase
@@ -140,6 +147,10 @@ that asserts running/sent after a cancel waits for `SendStateSent` in the store 
 (`TestSessionTurnRunnerLeavesATurnTheServiceStopsForRestart`).
 
 ## Changelog
+- 2026-11-29 — the repository MCP-source guard now uses `wait.Deadline`, captures stacks for both
+  timeout cases, and logs cleanup completion or pending state while retaining refusal and
+  no-runtime-call assertions. Loaded race evidence showed fsync before isolation but does not
+  establish that every original timeout had the same cause; production behavior is unchanged.
 - 2026-11-29 — the service-stop restart test cancelled on the child's prompt log and found the
   turn at send intent in 6 of 220 container runs. In the five caught with diagnostic prints, the
   prompt write had returned without error but the cancel won the select. A 30 ms sleep before that

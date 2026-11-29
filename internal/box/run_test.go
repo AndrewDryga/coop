@@ -1,6 +1,7 @@
 package box
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -2123,22 +2125,32 @@ func TestRunRejectsRepositoryMCPSourceBeforeOpeningIt(t *testing.T) {
 				resultCh <- result{code: code, err: err}
 			}()
 
+			// Run synchronously initializes host/native state before checking isolation.
+			// This deadline guards a hang, not one-second launch latency.
 			var got result
 			select {
 			case got = <-resultCh:
-			case <-time.After(time.Second):
+			case <-time.After(wait.Deadline):
+				var stacks bytes.Buffer
+				if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+					t.Logf("writing goroutine stacks: %v", err)
+				}
+				t.Logf("goroutine stacks before timeout cleanup:\n%s", stacks.String())
 				if tc.name == "fifo" {
 					writer, err := os.OpenFile(mcpFile, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+					t.Logf("nonblocking FIFO writer open: writer=%v err=%v", writer, err)
 					if err == nil {
 						_, _ = writer.WriteString("{}")
 						_ = writer.Close()
 					}
 				}
 				select {
-				case <-resultCh:
-				case <-time.After(time.Second):
+				case cleanupResult := <-resultCh:
+					t.Logf("Run completed during timeout cleanup: code=%d err=%v", cleanupResult.code, cleanupResult.err)
+				case <-time.After(wait.Deadline):
+					t.Log("Run remains pending after timeout cleanup")
 				}
-				t.Fatal("Run blocked opening a repository-contained MCP source before isolation")
+				t.Fatalf("Run did not reject the repository-contained MCP source within %s", wait.Deadline)
 			}
 			if got.code != -1 || got.err == nil || !strings.Contains(got.err.Error(), "inside mounted repository") {
 				t.Fatalf("Run = (%d, %v), want repository source refusal before file read", got.code, got.err)
