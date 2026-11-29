@@ -4218,9 +4218,12 @@ func TestSessionTurnRunnerLeavesATurnTheServiceStopsForRestart(t *testing.T) {
 	defer cancel(nil)
 	done := make(chan error, 1)
 	go func() { _, err := fixture.runner.Run(ctx, fixture.session, turn); done <- err }()
+	// Stop once the delivery receipt is durable. The child's log is too early: the child can read
+	// the prompt before the runner sees its write return, and a stop in that gap rightly leaves the
+	// turn at send intent, which a restart interrupts all the same.
 	waitForSessionTest(t, func() bool {
-		data, err := os.ReadFile(fixture.childLog)
-		return err == nil && bytes.Contains(data, []byte(`"method":"session/prompt"`))
+		got, err := fixture.store.GetTurn(context.Background(), fixture.session.ID, turn.ID)
+		return err == nil && got.SendState == session.SendStateSent
 	})
 	cancel(errSessionServiceStopping)
 	select {

@@ -2,8 +2,8 @@
 name: test-fixture-guards-vs-timing-bounds
 description: a test wait that guards a broken fixture is generous (testutil/wait, 60 s); a tight wall-clock bound is reserved for timing that IS the behavior under test, and then attributes its phases
 subsystem: testing
-sources: [Makefile, internal/testutil/wait/wait.go, internal/testutil/procharness/harness_test.go, internal/box/runtime_init_e2e_test.go, internal/cli/fork_cmd_test.go, internal/forkctl/testhelpers_test.go, internal/forkctl/supervise_test.go, internal/forkctl/supervise.go, internal/cli/acp_cmd.go, internal/cli/acp_execution_test.go, internal/acpproxy/scripted_matrix_e2e_test.go, internal/consult/instructions_test.go, internal/consult/capture_ownership_test.go, internal/box/run_test.go, internal/runtime/runtime_test.go, internal/sessionsvc/acp_test.go, internal/sessionsvc/service_test.go, internal/sessionsvc/helpers_test.go, internal/sessionsvc/storage_test.go, tools/lifecyclebench/cases.go, tools/lifecyclebench/cases_test.go, internal/agent/usage_report_test.go, internal/workerconnector/job_sources.go, internal/workerconnector/job_sources_refresh_test.go]
-updated: 2026-11-05
+sources: [Makefile, internal/testutil/wait/wait.go, internal/testutil/procharness/harness_test.go, internal/box/runtime_init_e2e_test.go, internal/cli/fork_cmd_test.go, internal/forkctl/testhelpers_test.go, internal/forkctl/supervise_test.go, internal/forkctl/supervise.go, internal/cli/acp_cmd.go, internal/cli/acp_execution_test.go, internal/acpproxy/scripted_matrix_e2e_test.go, internal/consult/instructions_test.go, internal/consult/capture_ownership_test.go, internal/box/run_test.go, internal/runtime/runtime_test.go, internal/sessionsvc/acp.go, internal/sessionsvc/acp_test.go, internal/sessionsvc/service_test.go, internal/sessionsvc/helpers_test.go, internal/sessionsvc/storage_test.go, tools/lifecyclebench/cases.go, tools/lifecyclebench/cases_test.go, internal/agent/usage_report_test.go, internal/workerconnector/job_sources.go, internal/workerconnector/job_sources_refresh_test.go]
+updated: 2026-11-29
 ---
 
 Two kinds of waits look alike in a test and fail alike on a loaded host, but mean opposite things.
@@ -132,7 +132,20 @@ marker must remain absent until release, then contain the exact PGID. Report joi
 on failure and reap its resident group on every assertion path. The editor-stdin and
 stable-leader assertions remain unchanged.
 
+**A child's prompt log is not the delivery receipt.** The ACP fixture child logs `session/prompt`
+as soon as it reads the frame, which can be before the runner's `writeSessionACP` sees its write
+return. A cancel in that gap wins the select, and the turn rightly stays at send intent: delivery
+was never confirmed, and a restart interrupts an intent turn the same way as a sent one. A test
+that asserts running/sent after a cancel waits for `SendStateSent` in the store instead
+(`TestSessionTurnRunnerLeavesATurnTheServiceStopsForRestart`).
+
 ## Changelog
+- 2026-11-29 — the service-stop restart test cancelled on the child's prompt log and found the
+  turn at send intent in 6 of 220 container runs. In the five caught with diagnostic prints, the
+  prompt write had returned without error but the cancel won the select. A 30 ms sleep before that
+  select failed the old barrier 11 of 20 times. Waiting for the durable receipt: 0 of 190, and 0 of
+  20 with the sleep.
+  Production unchanged (task 2026-11-28-investigate-the-service-stop-restart-race-test-o).
 - 2026-11-05 — the scripted provider suite's guards had been sized from quiet runs; process starts
   dominate its cases and load multiplies them, so they now use `wait.Deadline` (per attempt for loop
   runs) and the shards a 40-minute bound. Its 2 s consult and delegate timeout cases keep 2 s, since
