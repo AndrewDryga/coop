@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop net forget` now names the project folder in its confirmation prompt and success message,
+  making clear which project's network approval it removes.
 - `coop sessions quiescence` no longer holds an idle worker busy for an uncertain acceptance of a
   cancelled candidate in a discarded session when the saved evidence matches. The receipt stays intact.
 - On btrfs, pending final reviews no longer disappear from a scan while their records are updated,

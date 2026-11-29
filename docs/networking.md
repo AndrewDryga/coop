@@ -831,12 +831,13 @@ The box can see the marker, so co:op also checks the paths in runtime mount argu
 
 ### Forgetting an approval
 
-`coop net forget` removes a project's approval. It says that it resets the project's network
-approvals, that `.agent/project.yaml` stays as it is, and that `coop approve` restores approval. It
-never lists the saved access, so run `coop net` first if you want to see the mode and rules. When
-you confirm in the terminal, it removes only that approval record. Run it in the project, or pass
-`--project <path>` if the checkout is already gone. Run records, their receipts and this host's
-setup results stay. Until you approve again, only offline runs of that project start.
+`coop net forget` removes a project's network approval. Its confirmation prompt and success message
+name the project's canonical folder path. It leaves `.agent/project.yaml` unchanged; `coop approve`
+restores approval. It never lists the saved access, so run `coop net` first if you want to see the
+mode and rules. When you confirm in the terminal, it removes only that approval record. Run it in
+the project, or pass `--project <path>` if the checkout is already gone. Run records, their
+receipts and this host's setup results stay. Until you approve again, only offline runs of that
+project start.
 
 If the approved path was a symlink, the approval belongs to the directory it pointed to. Once both
 the symlink and directory are gone, co:op can't find the approval from that path. `coop net forget`
