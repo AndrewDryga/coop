@@ -70,7 +70,7 @@ var (
 		"preflight: ", "host parked this task", "host preflight parked this task",
 		"Previous decision before completion repair was exhausted:", "Closed with coop tasks done --force",
 		"Closed without counting the commits carrying its Coop-Task trailer: ", "Completed with coop tasks done --from-fork",
-		"a commit in task ", "loop stopped ",
+		"a commit in task ", "loop stopped ", "Concurrent task(s) ",
 		"Unblock lets the next worker close this task", "Unblock accepted the commits after ",
 		"completion rejected because ", "implementation completion rejected because ",
 		"completion restored: ", "final review could not resume: ", "candidate review: fail",

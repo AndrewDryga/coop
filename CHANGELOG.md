@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- A loop keeps working, including when a task asks to wait, if another host session commits and
+  closes its own task with `coop tasks done` during the attempt.
 - Project secrets: a box can use an API token, such as `GH_TOKEN`, without holding it. Save it with
   `coop secrets add GH_TOKEN api.github.com` and list the requests it may be used for under
   `box.secrets` in `.agent/project.yaml`; `coop approve` reviews them. The box gets a decoy, and

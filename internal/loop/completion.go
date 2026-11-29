@@ -3,6 +3,7 @@ package loop
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -55,7 +56,7 @@ func checkAssignedCompletion(repo, base, id string, reopen *tasks.AuditReopenRec
 			done[taskID] = true
 		}
 	}
-	touched := touchedTasks(id, nil, nil, done)
+	touched := touchedTasks(id, nil, nil, done, nil)
 	missing, _ := tasks.CompletionUnbindableTasks(repo, base, head, []string{id}, reopen, touched)
 	if len(missing) == 0 {
 		return nil
@@ -91,8 +92,9 @@ func boundReworkRecovery(repo, id, bound string) string {
 // touchedTasks maps every task id a binding check must refuse a foreign trailer for to why it
 // counts: the leased task, the task held under review-reopen authority, each archive the completion
 // window saw change, and each task already done when the window opened. All of it is host-side
-// knowledge the box cannot write. Later entries win, so the most specific reason is the one quoted.
-func touchedTasks(leased string, reopen *tasks.AuditReopenRecord, changed []tasks.QueuedTask, alreadyDone map[string]bool) map[string]string {
+// knowledge the box cannot write. Proven concurrent host arrivals are excluded, but never a
+// baseline archive or the leased/reopened task. Later entries win, naming the most specific reason.
+func touchedTasks(leased string, reopen *tasks.AuditReopenRecord, changed []tasks.QueuedTask, alreadyDone map[string]bool, concurrent []string) map[string]string {
 	touched := map[string]string{}
 	for id := range alreadyDone {
 		touched[id] = "was already done before this attempt started"
@@ -100,7 +102,7 @@ func touchedTasks(leased string, reopen *tasks.AuditReopenRecord, changed []task
 	for _, t := range changed {
 		if touched[t.Item.ID] != "" {
 			touched[t.Item.ID] = "was already done, and its archived folder changed during this attempt"
-		} else {
+		} else if !slices.Contains(concurrent, t.Item.ID) {
 			touched[t.Item.ID] = "moved to done during this attempt"
 		}
 	}
@@ -109,6 +111,22 @@ func touchedTasks(leased string, reopen *tasks.AuditReopenRecord, changed []task
 	}
 	touched[leased] = "is the task this attempt works on"
 	return touched
+}
+
+func reportConcurrentHostCompletions(assigned tasks.QueuedTask, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	current, ok, err := tasks.CurrentTask(assigned.Root, assigned.Item.ID)
+	if err != nil || !ok {
+		return errors.Join(err, fmt.Errorf("find task %s to record concurrent host completions", assigned.Item.ID))
+	}
+	note := "Concurrent task(s) " + strings.Join(ids, ", ") + " completed by another host session; this attempt continues."
+	if err := tasks.AppendTaskLogStrict(current.Dir, note); err != nil {
+		return err
+	}
+	ui.Warn("%s", note)
+	return nil
 }
 
 // failRejectedCompletion tells the operator why the run stopped on a task binding Coop cannot verify:

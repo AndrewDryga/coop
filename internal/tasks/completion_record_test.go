@@ -151,6 +151,7 @@ func TestLogHasEntry(t *testing.T) {
 		{"title without the comment", "# Log — Fix the parser\n", false},
 		{"missing log.md", "", false},
 		{"only Coop's own notes", template + coopNotes, false},
+		{"only a concurrent host completion note", template + "\n- Concurrent task(s) external-task completed by another host session; this attempt continues.\n", false},
 		{"log.md with one entry", template + "\n## 2026-11-05 — one parse site\n- The fallback has one home now.\n", true},
 		{"an entry under Coop's notes", template + coopNotes + "\n- 2026-11-05: moved the fallback into the parser.\n", true},
 		{"a bullet right after a note", template + "\n- Claimed by claude (PID 101)\n- Checks: go test ./internal/parser passed.\n", true},

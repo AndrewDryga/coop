@@ -629,6 +629,41 @@ func (s *CompletionWindowSet) arrived(task QueuedTask) bool {
 	return false
 }
 
+// ConcurrentHostCompletions names new arrivals whose host close accepted exactly the binding
+// still reachable at head. A receipt alone is insufficient: box task tools also mint receipts.
+// Ambiguous IDs, baseline archives, missing proof and unreadable history grant no exception.
+func (s *CompletionWindowSet) ConcurrentHostCompletions(repo, head string, candidates []QueuedTask) []string {
+	counts := map[string]int{}
+	for _, task := range candidates {
+		counts[task.Item.ID]++
+	}
+	proofs := map[string]string{}
+	for _, task := range candidates {
+		if counts[task.Item.ID] != 1 || task.Item.State != StateDone || !s.arrived(task) {
+			continue
+		}
+		receipt, valid, _ := inspectTaskCompletionReceipt(task.Root, task.Item)
+		if valid && receipt.HostCommit != "" {
+			proofs[task.Item.ID] = receipt.HostCommit
+		}
+	}
+	if len(proofs) == 0 {
+		return nil
+	}
+	bindings, ok := rawTaskBindings(repo, head)
+	if !ok {
+		return nil
+	}
+	var concurrent []string
+	for id, commit := range proofs {
+		if shas := bindings[id]; len(shas) == 1 && shas[0] == commit {
+			concurrent = append(concurrent, id)
+		}
+	}
+	slices.Sort(concurrent)
+	return concurrent
+}
+
 func completionWindowBaselineChanges(root string, record CompletionWindowRecord) ([]Item, []string, error) {
 	currentByID := map[string]Item{}
 	items, err := ReadTaskTree(root)

@@ -2,7 +2,7 @@
 name: loop-range-rejects-outside-commits
 description: any commit landing while an iteration runs joins its range; it only rejects that iteration's completion when its Coop-Task trailer names a task this iteration's authority could touch — an untouched one is tolerated and journaled instead. The per-worktree ref-authority lock closes the narrower race where HEAD moves between a validated headAfter and much-later authority consumption
 subsystem: loop
-sources: [internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/refauthority.go, internal/tasks/queue.go, internal/tasks/pending_review.go, internal/tasks/completion_record.go, internal/tasks/session_claim.go, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/completion.go, internal/loop/lock.go, internal/cli/sign.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/tasks/lease.go, internal/tasks/completion.go, internal/config/private.go]
+sources: [internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/refauthority.go, internal/tasks/queue.go, internal/tasks/pending_review.go, internal/tasks/completion_record.go, internal/tasks/session_claim.go, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/completion.go, internal/loop/lock.go, internal/cli/sign.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/tasks/lease.go, internal/tasks/completion.go, internal/config/private.go, internal/cli/scripted_loop_host_completion_process_e2e_test.go]
 updated: 2026-11-28
 ---
 `coop loop` validates a completion over the commits between the iteration's starting HEAD and the
@@ -17,7 +17,8 @@ the leased task id, the audit-reopen record's task, any task whose queue state t
 window observed change (`windows.AuditDoneCandidates`/`windows.Departures()`), or any task ALREADY
 archived before the box ever ran (`windows.BaselineDoneIDs()`, the completion window's baseline
 snapshot — captured at the very start of `runIterationWithMode`, so it is queue state the box could not have
-influenced either). All of it is host-side knowledge the box cannot influence — never anything the box
+influenced either). A new arrival with exact host-close proof is excluded by
+`ConcurrentHostCompletions`, as described below. All of it is host-side knowledge the box cannot influence — never anything the box
 itself could write, like a commit author or timestamp. That is deliberate: it stops an iteration from
 smuggling in a binding it does not own — completing a second task, reopening an archived one while
 leased for only one, or forging an EXTRA commit for a task that's already done and was never touched
@@ -87,12 +88,24 @@ failing to answer counts as published. That check picks advice only. What the co
 accepts is unchanged, and the box can delete its remote refs, which only earns it advice it could
 ignore anyway.
 
-**A host lifecycle move cannot be told apart from a box's, so it is not tolerated.** The tempting
-fix for the operator case is to tolerate a binding for a task the host CLI closed. There is no
-host-only evidence for that: a loop box's `tasks_complete` on another, unclaimed task runs
-`CompleteBoxTask` → `completeTrustedTask`, the very path `coop tasks done` takes, and writes the same
-lease completion receipt; the trailer and its commit are box-writable too. Tolerating a receipted
-task would let a box plant a binding and close that task itself. Note also that one commit with two
+**A concurrent host close needs proof beyond a receipt.** A loop box's `tasks_complete` on another,
+unclaimed task runs `CompleteBoxTask` → `completeTrustedTask`, the same completion helper as
+`coop tasks done`. Only the host entry (`!completionOptions.claimed`) sets the private lease's
+`hostCommit`: the sole task binding from the raw commit graph. Both receipt writers preserve it,
+including the prepared → receipt → active pending-review path. Old receipts and box closes leave
+it empty. `ConcurrentHostCompletions` requires a new arrival, a valid receipt, an unambiguous ID,
+and exactly that binding still reachable at the audited head. The raw walk cannot be truncated by
+a planted shallow or graft file. Missing proof, an extra binding or a rewrite within the same
+attempt grants no exception; baseline archives and the leased/reopened task remain protected.
+The work and wait checks use the same filtered touched set. The loop names accepted host closes
+once at the terminal and in its own task's log, leaving the other task's archive and review
+fingerprint intact. A later host signing rewrite also fails this exact-commit comparison.
+
+Observed 2026-11-28: an outside session committed and closed its task while a loop worker called
+`tasks_wait`; the wait was rejected solely because that other task moved to done. The scripted
+`TestProviderScriptedLoopAcceptsConcurrentHostCompletion` reproduces the outside close during work,
+and wait tests cover both sides of the tool call. A receipt alone remains insufficient: otherwise
+a box could plant a binding and close the other task itself. One commit with two
 `Coop-Task` trailers (the 2026-11-05 incident's `d47340b0`) is refused before `touched` is consulted,
 so no provenance rule would have saved that completion. The run's
 recorded base (`loopStartHead`) also counts as a base for rewrites, so a binding dropped or rewritten
@@ -208,14 +221,11 @@ strands the task until it is rewritten. On the host, a record Coop cannot read a
 claim. A box's claim refuses such a record already.
 
 
-The single-writer rule for a loop's checkout still covers **commits**, not just file edits — for two
-narrower reasons now instead of one. A commit that touches a task this iteration also leases,
-finishes, reopens, or moves still destroys that iteration's completion exactly as before. And even a
-genuinely unrelated commit lands in a shared, possibly-dirty tree the running box did not expect, so
-it is still worth avoiding. While a loop is running against a repo, do not commit to it from the host.
-If work is unavoidable, stop the loop first — and stop it at an iteration boundary, because a hard
-kill between the agent's commit and its folder move leaves the task in the state
-[[loop-resume-never-rewrites-history]] describes.
+Outside sessions and a loop share the checkout. Each must claim its own task, preserve the other's
+edits and stage only owned paths or hunks. A host close with the proof above can coexist with the
+loop; a binding for a task the attempt leases, finishes or reopens still fails the same checks.
+Stopping a loop mid-attempt can leave a commit without its folder move; see
+[[loop-resume-never-rewrites-history]].
 
 ## The worst source of a foreign commit is a second loop
 
@@ -284,6 +294,9 @@ loop holds its iteration lease before entering the short ref window; host comple
 authority before attempting task-completion authority.
 
 ## Changelog
+- 2026-11-28 — host-only exact-commit receipt proof lets work and waits accept another session's
+  close; box receipts, archived tasks, extra bindings and rewrites retain refusal. The notice goes
+  on the current task, preserving the host task's review fingerprint.
 - 2026-11-28 — a claim outside a loop, host or box, now tells the agent how a task a final review
   reopened takes its fix; before, the bound-task advice invited the trailer commit that strands it,
   and so did AGENTS.md (task 2026-11-28-tell-an-agent-that-claims-a-reopened-task-to-com).

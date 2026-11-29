@@ -39,6 +39,9 @@ type leaseCompletionReceipt struct {
 	Inode                 uint64 `json:"inode"`
 	Nonce                 string `json:"nonce"`
 	AuditReopenGeneration string `json:"audit_reopen_generation,omitempty"`
+	// HostCommit is the sole binding accepted by a host close, never by a box's task tools.
+	// Old receipts leave it empty and grant no concurrent-work exception.
+	HostCommit string `json:"host_commit,omitempty"`
 }
 
 type AuditReopenCommit struct {
@@ -111,13 +114,14 @@ type taskLeaseMetadata struct {
 // TaskLease holds the host-only authoritative flock for one agent iteration. Metadata is keyed by
 // repository and task id, so heartbeats remain stable while the worker moves the task folder.
 type TaskLease struct {
-	root      string
-	id        string
-	authority *os.File
-	meta      taskLeaseMetadata
-	now       func() time.Time
-	ticker    func(time.Duration) (<-chan time.Time, func())
-	Reopen    *AuditReopenRecord
+	root       string
+	id         string
+	authority  *os.File
+	meta       taskLeaseMetadata
+	now        func() time.Time
+	ticker     func(time.Duration) (<-chan time.Time, func())
+	Reopen     *AuditReopenRecord
+	hostCommit string // set only by completeTrustedTask for a host close
 
 	releaseOnce sync.Once
 	quiesceOnce sync.Once
@@ -186,11 +190,24 @@ func (l *TaskLease) MarkCompleted(taskDir string) error {
 		}
 		return l.MarkCompletedForReview(prior.Plan.Workspace, current, prior.Plan, false)
 	}
-	generation := ""
-	if l.Reopen != nil {
-		generation = l.Reopen.Generation
+	receipt, err := l.completionReceipt(taskDir)
+	if err != nil {
+		return err
 	}
-	return writeLeaseCompletionReceipt(l.authority, taskDir, generation)
+	return writeLeaseCompletionReceiptValue(l.authority, receipt)
+}
+
+func (l *TaskLease) completionReceipt(taskDir string) (leaseCompletionReceipt, error) {
+	receipt, err := completionReceiptFor(taskDir)
+	if err != nil {
+		return leaseCompletionReceipt{}, err
+	}
+	receipt.Nonce = randid.Hex(16)
+	receipt.HostCommit = l.hostCommit
+	if l.Reopen != nil {
+		receipt.AuditReopenGeneration = l.Reopen.Generation
+	}
+	return receipt, nil
 }
 
 func (l *TaskLease) ClearCompleted() error {

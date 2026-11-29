@@ -866,13 +866,9 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 	if err != nil {
 		return err
 	}
-	receipt, err := completionReceiptFor(task.Dir)
+	receipt, err := l.completionReceipt(task.Dir)
 	if err != nil {
 		return err
-	}
-	receipt.Nonce = randid.Hex(16)
-	if l.Reopen != nil {
-		receipt.AuditReopenGeneration = l.Reopen.Generation
 	}
 	fingerprint, err := completionFingerprintWithReceipt(task, receipt.Nonce, false)
 	if err != nil {

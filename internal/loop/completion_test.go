@@ -605,22 +605,22 @@ func TestAuditReworkOutcomeRefusalNamesTheNormalCompletion(t *testing.T) {
 	}
 }
 
-// A host commit landing in the loop's checkout mid-attempt, for tasks the host closed meanwhile, still
-// rejects the attempt — but the refusal names the commit, the task ids and why they count, and says
-// how to retry, instead of only that some binding did not verify.
+// A box task tool's receipt cannot stand in for host-close proof: its binding still rejects the
+// attempt with the task ids and why they count. A commit with two task trailers remains rejected.
 func TestLoopRejectionNamesTheForeignCommit(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
 	for _, tc := range []struct {
 		name, message string
+		boxClose      bool
 		want          func(sha string) string
 	}{
-		{"one commit binds two tasks", "Close two tasks\n\nCoop-Task: task-a\nCoop-Task: task-b",
-			func(sha string) string {
+		{name: "one commit binds two tasks", message: "Close two tasks\n\nCoop-Task: task-a\nCoop-Task: task-b",
+			want: func(sha string) string {
 				return "Commit " + sha + " carries 2 Coop-Task trailers (task-a, task-b); one commit can bind only one task."
 			}},
-		{"a commit binds a task the host closed", "Close task-a\n\nCoop-Task: task-a",
-			func(sha string) string {
+		{name: "a commit binds a task the box closed", message: "Close task-a\n\nCoop-Task: task-a", boxClose: true,
+			want: func(sha string) string {
 				return "Commit " + sha + " binds task task-a, which moved to done during this attempt."
 			}},
 	} {
@@ -644,7 +644,7 @@ func TestLoopRejectionNamesTheForeignCommit(t *testing.T) {
 				writeTaskFile(t, filepath.Join(repo, "answer.txt"), "implemented\n")
 				git("add", "answer.txt")
 				git("commit", "-m", "Implement the contract\n\nCoop-Task: decision")
-				// The operator's commit and `coop tasks done`, made on the host during the attempt.
+				// A foreign commit and close during the attempt; a box close must not gain host proof.
 				git("commit", "--allow-empty", "-m", tc.message)
 				foreign = forkspace.GitOut(repo, "rev-parse", "HEAD")[:12]
 				for _, id := range []string{"task-a", "task-b"} {
@@ -652,7 +652,11 @@ func TestLoopRejectionNamesTheForeignCommit(t *testing.T) {
 					if err != nil || !ok {
 						t.Fatalf("find %s: %v %v", id, ok, err)
 					}
-					if err := tasks.CompleteTrustedTask(repo, root, task); err != nil {
+					if tc.boxClose && id == "task-a" {
+						if _, err := tasks.CompleteBoxTask(repo, root, task, tasks.ClaimActor{}); err != nil {
+							t.Fatalf("box task-tool completion of %s: %v", id, err)
+						}
+					} else if err := tasks.CompleteTrustedTask(repo, root, task); err != nil {
 						t.Fatalf("host completion of %s: %v", id, err)
 					}
 				}
@@ -681,6 +685,29 @@ func TestLoopRejectionNamesTheForeignCommit(t *testing.T) {
 				t.Fatalf("the task's log does not name the foreign commit: %s, %v", log, err)
 			}
 		})
+	}
+}
+
+func TestTouchedTasksConcurrentHostCompletionsOnlyExcludeNewArrivals(t *testing.T) {
+	reopen := &tasks.AuditReopenRecord{TaskID: "reopened"}
+	changed := []tasks.QueuedTask{
+		{Item: tasks.Item{ID: "concurrent"}},
+		{Item: tasks.Item{ID: "leased"}},
+		{Item: tasks.Item{ID: "reopened"}},
+		{Item: tasks.Item{ID: "baseline"}},
+	}
+	got := touchedTasks("leased", reopen, changed, map[string]bool{"baseline": true}, []string{"concurrent", "leased", "reopened", "baseline"})
+	if _, ok := got["concurrent"]; ok {
+		t.Fatalf("concurrent host arrival remains touched: %v", got)
+	}
+	for id, want := range map[string]string{
+		"leased":   "is the task this attempt works on",
+		"reopened": "is under review rework in this attempt",
+		"baseline": "was already done, and its archived folder changed during this attempt",
+	} {
+		if got[id] != want {
+			t.Errorf("touched reason for %s = %q, want %q", id, got[id], want)
+		}
 	}
 }
 

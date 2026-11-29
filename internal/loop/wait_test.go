@@ -308,21 +308,49 @@ func TestLoopKeepsAWaitPastAnotherSessionsCommit(t *testing.T) {
 	for _, tc := range []struct {
 		name, trailer string
 		afterWait     bool
+		hostClose     bool
 	}{
 		{name: "unbound commit before the wait"},
 		{name: "another task's commit before the wait", trailer: "elsewhere-task"},
 		{name: "another task's commit after the wait", trailer: "elsewhere-task", afterWait: true},
+		{name: "host close before the wait", hostClose: true},
+		{name: "host close after the wait", hostClose: true, afterWait: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, git, queue, c := waitLoopFixture(t)
+			const hostTaskID = "zz-host-completion"
+			if tc.hostClose {
+				writeTaskFile(t, filepath.Join(queue, stateTodo, hostTaskID, "task.md"), "# Host completion\n- [x] verified outside the loop\n")
+				writeTaskFile(t, filepath.Join(queue, stateTodo, hostTaskID, "log.md"), "# Log — Host completion\n")
+			}
+			var hostFingerprint tasks.CompletionFingerprint
 			outside := func() {
 				writeTaskFile(t, filepath.Join(repo, "outside.txt"), "another session's work\n")
 				git("add", "outside.txt")
 				message := "Another session's work"
-				if tc.trailer != "" {
+				if tc.hostClose {
+					message += "\n\nCoop-Task: " + hostTaskID
+				} else if tc.trailer != "" {
 					message += "\n\nCoop-Task: " + tc.trailer
 				}
 				git("commit", "-m", message)
+				if tc.hostClose {
+					task, ok, err := tasks.CurrentTask(queue, hostTaskID)
+					if err != nil || !ok {
+						t.Fatalf("find concurrent host task: %v, %v", ok, err)
+					}
+					if err := tasks.CompleteTrustedTask(repo, queue, task); err != nil {
+						t.Fatalf("complete task from host while loop runs: %v", err)
+					}
+					done, ok, err := tasks.CurrentTask(queue, hostTaskID)
+					if err != nil || !ok || done.State != tasks.StateDone {
+						t.Fatalf("host task after close = %+v, %v, %v", done, ok, err)
+					}
+					hostFingerprint, err = tasks.CompletionFingerprintFor(queue, done)
+					if err != nil {
+						t.Fatalf("fingerprint concurrent host archive: %v", err)
+					}
+				}
 			}
 			var worked []string
 			c.boxRun = func(s box.RunSpec) (int, error) {
@@ -365,6 +393,35 @@ func TestLoopKeepsAWaitPastAnotherSessionsCommit(t *testing.T) {
 			for _, id := range []string{"alpha-docs", "zeta-bridge"} {
 				if item, ok, err := tasks.CurrentTask(queue, id); err != nil || !ok || item.State != tasks.StateDone {
 					t.Errorf("%s after the run = %+v, %v, %v", id, item, ok, err)
+				}
+			}
+			if tc.hostClose {
+				const notice = "Concurrent task(s) " + hostTaskID + " completed by another host session; this attempt continues."
+				if got := strings.Count(output, notice); got != 1 {
+					t.Errorf("terminal concurrent-host notice count = %d, want 1\n%s", got, output)
+				}
+				current, ok, err := tasks.CurrentTask(queue, "alpha-docs")
+				if err != nil || !ok {
+					t.Fatalf("find waiting task after run: %v, %v", ok, err)
+				}
+				log, err := os.ReadFile(filepath.Join(current.Dir, "log.md"))
+				if err != nil || strings.Count(string(log), notice) != 1 {
+					t.Errorf("waiting task log concurrent-host notice count = %d, err %v\n%s", strings.Count(string(log), notice), err, log)
+				}
+				host, ok, err := tasks.CurrentTask(queue, hostTaskID)
+				if err != nil || !ok || host.State != tasks.StateDone || !tasks.HasCompletionReceipt(queue, host) {
+					t.Fatalf("host archive after the run = %+v, %v, %v; want a receipted archive", host, ok, err)
+				}
+				if err := tasks.RequireCompletedChecklist(host); err != nil {
+					t.Errorf("host archive checklist: %v", err)
+				}
+				afterFingerprint, err := tasks.CompletionFingerprintFor(queue, host)
+				if err != nil || !hostFingerprint.Matches(afterFingerprint) {
+					t.Errorf("host archive changed after its close: before %+v, after %+v, err %v", hostFingerprint, afterFingerprint, err)
+				}
+				hostLog, err := os.ReadFile(filepath.Join(host.Dir, "log.md"))
+				if err != nil || strings.Contains(string(hostLog), "tolerated as harmless") || strings.Contains(string(hostLog), "without this task's queue state changing during that iteration") {
+					t.Errorf("host archive has a stray-binding note or cannot be read: %v\n%s", err, hostLog)
 				}
 			}
 		})

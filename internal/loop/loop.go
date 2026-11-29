@@ -1079,7 +1079,7 @@ reviewAgain:
 			// The touched set is host-side knowledge the box cannot influence — everything this
 			// attempt's authority consumption could affect: the leased task id, the audit-reopen
 			// record's task, every id whose queue state this completion window observed change
-			// (AuditDoneCandidates' full candidate list, the finished set among them), and every id
+			// (except a new arrival with exact host-close proof), and every id
 			// already archived when the window's baseline was captured — before the box ever ran, so
 			// an already-closed task stays protected even when its folder never moves; an archived
 			// task's history is meant to be closed, and a forged extra commit corrupts that closed
@@ -1088,12 +1088,14 @@ reviewAgain:
 			// than rejecting — see unbindableTasks, tasks.CompletionWindowSet.baselineDoneIDs, and
 			// .agent/kb/loop-range-rejects-outside-commits.md. Each id maps to why it counts, the clause
 			// a refusal names it with.
-			touched := touchedTasks(assigned.Item.ID, lease.Reopen, completedTasks, windows.BaselineDoneIDs())
+			headAfter := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			concurrent := windows.ConcurrentHostCompletions(repo, headAfter, completedTasks)
+			touched := touchedTasks(assigned.Item.ID, lease.Reopen, completedTasks, windows.BaselineDoneIDs(), concurrent)
+			concurrent = slices.DeleteFunc(concurrent, func(id string) bool { return touched[id] != "" })
 			// Every attempt's commits are checked, not only a completing one's: a box that forged or
 			// rewrote a binding in an attempt that then failed would otherwise leave it below every
 			// later attempt's base. Audit rework is checked too; the commits a rewrite of its task's
 			// commit replays are the semantic replay check's to judge.
-			headAfter := forkspace.GitOut(repo, "rev-parse", "HEAD")
 			tolerated, refused := tasks.AttemptBindingsRefused(repo, loopStartHead, iterHead, headAfter, assigned.Item.ID, lease.Reopen, touched)
 			// Check waits before any retry can advance the iteration base over committed work,
 			// including failed providers, background handoffs and audit rework. A wait is checked from
@@ -1173,7 +1175,14 @@ reviewAgain:
 				}
 				return 1, errors.Join(bindErr, departureErr, unownedErr, windowErr, releaseErr)
 			}
-			if reportErr := tasks.ReportToleratedForeignBindings(repo, hosts, iterHead, headAfter, assigned.Item.ID, tolerated); reportErr != nil {
+			// Do not append stray-binding warnings to an accepted host archive: that would change
+			// its fingerprint and misdescribe a valid completion. Note it on our own task once.
+			tolerated = slices.DeleteFunc(tolerated, func(id string) bool { return slices.Contains(concurrent, id) })
+			reportErr := reportConcurrentHostCompletions(assigned, concurrent)
+			if reportErr == nil {
+				reportErr = tasks.ReportToleratedForeignBindings(repo, hosts, iterHead, headAfter, assigned.Item.ID, tolerated)
+			}
+			if reportErr != nil {
 				var restoreErr error
 				if assignedCompletion != nil {
 					restoreErr = tasks.RestoreQueuedCompletion(*assignedCompletion, lease.Reopen != nil)

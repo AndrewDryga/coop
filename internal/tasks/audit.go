@@ -547,6 +547,14 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 		generation = reopen.Generation
 	}
 	lease := &TaskLease{root: root, id: current.ID, authority: authority}
+	// A box can close another unclaimed task through this helper too. Only the host entry
+	// grants proof that a concurrent work attempt may set aside, tied to the exact binding.
+	if !opts.claimed {
+		repo, head := auditHistory(project)
+		if bindings, ok := rawTaskBindings(repo, head); ok && len(bindings[current.ID]) == 1 {
+			lease.hostCommit = bindings[current.ID][0]
+		}
+	}
 	if reopened {
 		lease.Reopen = &reopen
 	}
