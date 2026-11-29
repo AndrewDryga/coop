@@ -3,7 +3,7 @@ name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
 sources: [internal/tasks/lease_cmd.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 Coop has FOUR separate authorities over a task and its checkout. Each answers a different question,
 each is held a different length of time, and each fails differently — conflating any two of them is
@@ -128,9 +128,11 @@ refused, not followed.
 
 Known gaps. A `SIGHUP` reload of the new supervisor during the wait, or while a leased task waits,
 loses the adoption: the re-exec ends the waiter, and the thread's binding already names that
-process, so the old supervisor is reported again only if another of its threads is reopened. And
-while no supervisor serves the thread, its claim is a stopped claim like any other, open to a plain
-claim and to pre-flight.
+process, so the old supervisor is reported again only if another of its threads is reopened.
+
+Owner decision (2026-11-29): no hold once the editor's process is gone, so a loop or another agent
+may take the task and continue from its notes; a reopened thread gets its claim back only if the
+task is still free.
 
 ## Why checkout and ref are separate short-lived locks, not one big one
 
@@ -172,6 +174,7 @@ but never replace — the folder is still the only source of a task's lifecycle 
 decide who may act on it.
 
 ## Changelog
+- 2026-11-29 — recorded the owner's accepted no-hold policy; checked `ReleaseGoneOwners` and `adoptSessionClaim` against the existing behavior.
 - 2026-11-28 — `coop tasks ls` marks a done task whose loop stopped before Coop accepted it, from the lease metadata left behind and the missing receipt (task 2026-11-28-clear-a-killed-loop-s-execution-record-and-its-d). Checked cmd.go, lease.go and audit.go.
 - 2026-11-28 — a claim the adoption leaves because somebody holds a lease on its task is tried again by the same waiter, on its schedule, until it moves or stops being the old supervisor's (`LeasedClaim`, `RetryLeasedClaims`); the "skipped once" gap is gone (task 2026-11-28-retry-an-adopted-claim-that-a-lease-held-back).
 - 2026-11-28 — follow-up to the adoption after two reviews: it notes each adopted task's `log.md`, leaves a leased task, reads queues through real folders only, and waits with one waiter per old supervisor for as long as the new one lives (the two-minute end is gone). The card now says the scope is the supervisor, not the thread, and that a `SIGHUP` reload during the wait loses the adoption.
