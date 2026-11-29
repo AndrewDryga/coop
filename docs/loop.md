@@ -182,6 +182,11 @@ If a check is missing, failed or outdated, the reviewer reopens the task and tel
 to check. Reviewers never edit an archived task in place. If they find that a task moved through
 the queue incorrectly, they reopen it and report it too.
 
+If an already-completed task's folder changes during review—even a note added to its `log.md`—the
+loop fails closed and returns that task to `10_in_progress/`. Verify the task is finished, then
+close it again on the host with `coop tasks done <id>` while no loop is running. Run `coop loop`
+to resume.
+
 The loop then works the queue and reviews again, until nothing is reopened or the round limit is
 reached. At the limit, co:op blocks that task for your decision and doesn't report it as done.
 
