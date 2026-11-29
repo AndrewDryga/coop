@@ -100,6 +100,59 @@ func TestTraceMCPRedactsSessionSetupValues(t *testing.T) {
 	})
 }
 
+func TestTraceMCPRedactsBatchValues(t *testing.T) {
+	t.Run("batch preserves unrelated members and whitespace", func(t *testing.T) {
+		input := []byte(strings.NewReplacer("\n", "", "\t", " ").Replace(` [
+	 { "jsonrpc" : "2.0", "id" : 1, "method" : "session/new", "params" : {"cwd":"/work","mcpServers" : [{"name":"batch-new-stdio","type":"stdio","command":"node","args":["server.js"],"env":[{"name":"API_TOKEN","value":"synthetic-batch-new-env"}]},{"name":"batch-new-http","type":"http","url":"https://batch.example.test/mcp","headers":[{"name":"Authorization","value":"Bearer synthetic-batch-new-header"}]}]} },
+	 { "jsonrpc" : "2.0", "id" : 2, "method" : "logging/setLevel", "params" : {"level":"debug","mcpServers":"ordinary-request-mcpServers","value":"ordinary-request-value"} },
+	 { "jsonrpc" : "2.0", "id" : 3, "method" : "session/load", "params" : {"sessionId":"S3","mcp\u0053ervers":[{"name":"batch-load-stdio","env":[{"name":"TOKEN","value":"synthetic-batch-load-env"}]},{"name":"batch-load-http","type":"http","url":"https://load.example.test/mcp","head\u0065rs":[{"name":"Authorization","val\u0075e":"Bearer synthetic-batch-load-header"}]}]} },
+	 { "jsonrpc" : "2.0", "id" : 4, "result" : {"mcpServers":"ordinary-response-mcpServers","value":"ordinary-response-value"} },
+	 { "jsonrpc" : "2.0", "id" : 5, "method" : "session/new", "params" : {"mcpServers":[{"name":"duplicate-new-env","env":[{"name":"TOKEN","value":"synthetic-batch-duplicate-new-env"}]}]}, "params" : {"mcpServers":[{"name":"duplicate-new-header","type":"http","headers":[{"name":"Authorization","value":"Bearer synthetic-batch-duplicate-new-header"}]}]} },
+	 { "jsonrpc" : "2.0", "id" : 6, "method" : "session/load", "params" : {"mcpServers":[{"name":"duplicate-load-env","env":[{"name":"TOKEN","value":"synthetic-batch-duplicate-load-env"}]}]}, "params" : {"mcp\u0053ervers":[{"name":"duplicate-load-header","type":"http","head\u0065rs":[{"name":"Authorization","val\u0075e":"Bearer synthetic-batch-duplicate-load-header"}]}]} }
+	]
+`) + "\n")
+		traceMCPFrames(t, []traceMCPFrame{{
+			tag:   "editor→box",
+			input: input,
+			sensitiveValues: []string{
+				"synthetic-batch-new-env", "Bearer synthetic-batch-new-header",
+				"synthetic-batch-load-env", "Bearer synthetic-batch-load-header",
+				"synthetic-batch-duplicate-new-env", "Bearer synthetic-batch-duplicate-new-header",
+				"synthetic-batch-duplicate-load-env", "Bearer synthetic-batch-duplicate-load-header",
+			},
+		}})
+	})
+
+	t.Run("long batch secret is redacted before truncation", func(t *testing.T) {
+		longSecret := "synthetic-batch-long-secret-prefix-" + strings.Repeat("z", traceMaxLineLen)
+		input := []byte(`[{"jsonrpc":"2.0","id":7,"method":"session/new","params":{"mcpServers":[{"env":[{"name":"LONG_TOKEN","value":"` + longSecret + `"}]}]}}]` + "\n")
+		redactedBatch := bytes.ReplaceAll(input, []byte(`"`+longSecret+`"`), []byte(`"[REDACTED]"`))
+		if len(input) <= traceMaxLineLen || len(bytes.TrimSuffix(redactedBatch, []byte("\n"))) >= traceMaxLineLen {
+			t.Fatalf("test setup does not cross the cap before redaction and fit after it: input=%d redacted=%d cap=%d", len(input), len(redactedBatch), traceMaxLineLen)
+		}
+		trace := traceMCPFrames(t, []traceMCPFrame{{
+			tag:             "editor→box",
+			input:           input,
+			sensitiveValues: []string{longSecret},
+		}})
+		if bytes.Contains(trace, []byte("synthetic-batch-long-secret-prefix-")) {
+			t.Error("trace contains the long MCP secret prefix; truncation must not hide a leak")
+		}
+	})
+
+	t.Run("no-secrets and empty batches stay byte-exact", func(t *testing.T) {
+		traceMCPFrames(t, []traceMCPFrame{
+			{tag: "editor→box", input: []byte(`[ { "jsonrpc" : "2.0", "id" : 8, "method" : "logging/setLevel", "params" : {"level":"debug","mcpServers":"ordinary-mcpServers","value":"ordinary-value"} }, {"jsonrpc":"2.0","id":8,"result":{"value":"mcpServers"}} ]` + "\n")},
+			{tag: "editor→box", input: []byte("[]\n")},
+		})
+	})
+
+	t.Run("malformed batch with secrets is omitted", func(t *testing.T) {
+		input := []byte(`[{"jsonrpc":"2.0","id":9,"method":"session/new","params":{"mcpServers":[{"env":[{"name":"TOKEN","value":"synthetic-batch-malformed-secret"}]}]}}, {"jsonrpc":`)
+		traceMCPFrames(t, []traceMCPFrame{{tag: "editor→box", input: input, want: "[REDACTED: malformed MCP frame]"}})
+	})
+}
+
 func TestTraceMCPPreservesOrdinaryFrameBytes(t *testing.T) {
 	input := []byte("{\"jsonrpc\" : \"2.0\", \"id\" : 900719925474099312345678901234567890, \"method\" : \"logging/setLevel\", \"params\" : {\"level\" : \"debug\"}}\n")
 	traceMCPFrames(t, []traceMCPFrame{
@@ -108,6 +161,14 @@ func TestTraceMCPPreservesOrdinaryFrameBytes(t *testing.T) {
 		{tag: "editor→box", input: []byte(`{"params":{"mcpServers":null}}`)},
 		{tag: "editor→box", input: []byte(`{"params":{"mcpServers":[]}}`)},
 	})
+}
+
+func TestTraceMCPPreservesPrimitiveBatchMembers(t *testing.T) {
+	traceMCPFrames(t, []traceMCPFrame{{
+		tag:             "editor→box",
+		input:           []byte(`[1e400,-1e400,true,null,"mcpServers",{"params":{"mcpServers":[{"env":[{"name":"TOKEN","value":"synthetic-numeric-batch-secret"}]}]}}]`),
+		sensitiveValues: []string{"synthetic-numeric-batch-secret"},
+	}})
 }
 
 func TestTraceMCPPreservesUnrelatedValuesAndWhitespace(t *testing.T) {

@@ -19,6 +19,10 @@ func redactTraceMCP(line []byte) []byte {
 	}
 	// Each level selects object keys; nil selects every array element.
 	path := [][]string{{"params"}, {"mcpServers"}, nil, {"env", "headers"}, nil, {"value"}}
+	if bytes.HasPrefix(bytes.TrimSpace(line), []byte("[")) {
+		// Tracing precedes protocol parsing, so even a refused batch must hide its secrets.
+		path = append([][]string{nil}, path...)
+	}
 	var out bytes.Buffer
 	copied := 0
 	var walk func(json.RawMessage, int, int) error
@@ -35,6 +39,7 @@ func redactTraceMCP(line []byte) []byte {
 			opening = '['
 		}
 		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
 		token, err := dec.Token()
 		if err != nil {
 			return err
