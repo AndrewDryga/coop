@@ -553,9 +553,10 @@ func TestLaunchConfigValidatesSecretOrigins(t *testing.T) {
 		"duplicate":              {func(c *LaunchConfig) { c.SecretOrigins = []string{"api.github.com", "api.github.com"} }, false},
 		"not normalized":         {func(c *LaunchConfig) { c.SecretOrigins = []string{"API.github.com"} }, false},
 		"public suffix wildcard": {func(c *LaunchConfig) { c.SecretOrigins = []string{"*.com"} }, false},
-		"covers a provider": {func(c *LaunchConfig) {
-			c.NativeOrigins, c.SecretOrigins = []string{"api.openai.com"}, []string{"*.openai.com"}
-		}, false},
+		// The launch list mixes sign-in and download hosts; the guard's run config decides overlap.
+		"shares a native origin": {func(c *LaunchConfig) {
+			c.NativeOrigins, c.SecretOrigins = []string{"github.com"}, []string{"github.com"}
+		}, true},
 		"serves the broker port": {func(c *LaunchConfig) { c.SecretOrigins, c.Serve = []string{"api.github.com"}, []int{15445} }, false},
 	} {
 		config := base
@@ -735,5 +736,27 @@ func TestOwnAddressNeverDialsThisNamespace(t *testing.T) {
 		if prefix, err := netip.ParsePrefix(item.String()); err == nil && prefix.Addr().Is4() && !ownAddress(prefix.Addr()) {
 			t.Errorf("an interface address %s was dialable", prefix.Addr())
 		}
+	}
+}
+
+// A secret may share a host that is only a download upstream, reached through a rewritten local URL,
+// but never one a sign-in broker answers CONNECT for.
+func TestNativeRunConfigSeparatesDownloadHostsFromSignInHosts(t *testing.T) {
+	runID := strings.Repeat("f", 32)
+	binding := NativeBrokerBinding{RunID: runID, Provider: "codex", Account: "selected", Epoch: 7}
+	config := NativeRunConfig{Version: 1, RunID: runID,
+		Accounts: []NativeAccountConfig{{Binding: binding, Origins: []NativeOriginConfig{{Host: "chatgpt.com", Certificate: []byte("c"), Key: []byte("k"),
+			Requests: []NativeBrokerRequestLine{{Method: http.MethodGet, Path: "/http", Header: "Authorization", HeaderPrefix: "Bearer "}}}}}},
+		Downloads: []CredentialBrokerRoute{{Name: "plugins", Kind: CredentialBrokerDownload, Upstream: "github.com", Port: 443,
+			Allow: []BrokerRequestLine{{Method: http.MethodGet, Path: "/openai/plugins.git/info/refs"}}}},
+		Secrets:       []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: mustLines(t, "GET https://github.com/acme/app.git/info/refs")}},
+		SecretOrigins: []NativeSecretOrigin{{Host: "github.com", Certificate: []byte("c"), Key: []byte("k")}}}
+	if err := validateNativeRunConfig(config, runID, []string{"chatgpt.com", "github.com"}); err != nil {
+		t.Fatalf("a secret beside a download upstream was refused: %v", err)
+	}
+	config.Secrets[0].Lines = mustLines(t, "GET https://chatgpt.com/backend-api/x")
+	config.SecretOrigins[0].Host = "chatgpt.com"
+	if err := validateNativeRunConfig(config, runID, []string{"chatgpt.com", "github.com"}); err == nil {
+		t.Fatal("a secret on a sign-in host was accepted")
 	}
 }

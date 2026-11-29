@@ -73,7 +73,7 @@ func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, 
 // checkRunSecrets refuses what no source of secrets may do: carry a value in through -e, take a
 // name an agent's sign-in sets in the box, or name a host its sign-in broker owns.
 func checkRunSecrets(cfg *config.Config, spec RunSpec, secrets []nativeRunSecret) error {
-	provider := spec.native.origins()
+	provider := spec.native.accountOrigins()
 	for _, secret := range secrets {
 		name := secret.name
 		if extraEnvAssigns(cfg.ExtraRunArgs, name) || extraEnvAssigns(spec.ExtraArgs, name) {
@@ -301,4 +301,23 @@ func (r *nativeRun) removeSecrets() error {
 		return err
 	}
 	return nil
+}
+
+// accountOrigins are the hosts whose CONNECT the run's sign-in brokers answer. A download upstream is
+// not one: a box reaches a download through a rewritten local URL, so a secret may share its host.
+func (r *nativeRun) accountOrigins() []string {
+	if r == nil {
+		return nil
+	}
+	var hosts []string
+	for _, account := range r.accounts {
+		for _, route := range account.routes {
+			if !r.filtered && publicDownloadOrigin(account.routes, route.Host) {
+				continue
+			}
+			hosts = appendNew(hosts, route.Host)
+		}
+	}
+	slices.Sort(hosts)
+	return hosts
 }

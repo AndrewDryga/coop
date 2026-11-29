@@ -82,7 +82,15 @@ parent) mounted only into the guard or the open helper. `nativeRun.followUsage`/
 growing per-run counts into `<state>/coop/secret-usage.json` every 30 s and at close;
 `coop secrets` prints them (`box.SecretUsage`). Removing a secret drops its usage.
 
+Provider overlap is per run and per KIND of host: `checkRunSecrets` and the gateway's
+`validateNativeRunConfig` compare secret hosts with sign-in route hosts only
+(`nativeRun.accountOrigins`), never download upstreams such as Codex's `github.com` plugin
+download, which a box reaches through a rewritten `http://127.0.0.1:15445` URL and never by
+CONNECT. Do not refuse provider hosts at `coop approve`: a project may run other agents, and an
+app's own OpenAI key on `api.openai.com` is fine in a Claude run.
+
 ## Changelog
+- 2026-11-28 — overlap compares sign-in hosts only; download upstreams may be secret hosts.
 - 2026-11-28 — remote sessions take secrets from their controller.
 - 2026-11-28 — exact secret hosts pinned to the broker for clients that ignore HTTPS_PROXY.
 - 2026-11-28 — usage counts per secret in `coop secrets`.

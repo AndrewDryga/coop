@@ -404,7 +404,8 @@ secret, when they last did, and any refused decoys.
 - An open box that serves port 443 itself keeps that port, so its secret hosts are reached only
   through `HTTPS_PROXY`.
 - A response that repeats the value in another encoding, such as hex, reaches the box.
-- A provider's own hosts, such as `api.openai.com`, can't be named in `box.secrets`.
+- A run refuses a secret on a host its own agent signs in to, such as `api.openai.com` in a Codex
+  run. Other agents' runs, and hosts an agent only downloads from, are fine.
 - The agent can still do everything the approved requests allow, so give the token only the access
   your app needs.
 

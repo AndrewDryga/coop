@@ -287,3 +287,31 @@ func TestNativeCACommandTrustsTheRunCAEverywhereOnlyForSecrets(t *testing.T) {
 		}
 	}
 }
+
+// Codex's plugin download names github.com, which a box reaches through a rewritten local URL; a
+// GH_TOKEN line there is fine, while a line on Codex's own sign-in host is not.
+func TestRunSecretsMayShareADownloadHostButNotASignInHost(t *testing.T) {
+	codex, ok := agents.Get("codex")
+	if !ok {
+		t.Fatal("no codex adapter")
+	}
+	run := &nativeRun{filtered: true, accounts: []*nativeRunAccount{{agent: codex, seed: agents.NativeBrokerSeed{Env: map[string]string{}},
+		routes: []agents.NativeBrokerRoute{{Host: "chatgpt.com"}}}}}
+	if !slices.Contains(run.origins(), "github.com") || slices.Contains(run.accountOrigins(), "github.com") {
+		t.Fatalf("origins %q, account origins %q", run.origins(), run.accountOrigins())
+	}
+	cfg := &config.Config{}
+	line := func(text string) []nativeRunSecret {
+		parsed, err := egress.ParseRequestLine(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []nativeRunSecret{{name: "GH_TOKEN", lines: []egress.RequestLine{parsed}}}
+	}
+	if err := checkRunSecrets(cfg, RunSpec{native: run}, line("GET https://github.com/acme/app.git/info/refs")); err != nil {
+		t.Fatalf("a line on a download host = %v", err)
+	}
+	if err := checkRunSecrets(cfg, RunSpec{native: run}, line("GET https://chatgpt.com/backend-api/x")); err == nil {
+		t.Fatal("a line on Codex's sign-in host was accepted")
+	}
+}

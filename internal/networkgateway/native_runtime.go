@@ -159,6 +159,7 @@ func validateNativeRunConfig(config NativeRunConfig, runID string, origins []str
 			seen = append(seen, host)
 		}
 	}
+	accountHosts := slices.Clone(seen) // before the download upstreams join: a secret may share one
 	if len(config.Downloads) > 4 {
 		return Failure("native_broker_configuration_invalid")
 	}
@@ -177,7 +178,7 @@ func validateNativeRunConfig(config NativeRunConfig, runID string, origins []str
 			seen = append(seen, download.Upstream)
 		}
 	}
-	if err := validateNativeSecrets(config, seen); err != nil {
+	if err := validateNativeSecrets(config, accountHosts); err != nil {
 		return err
 	}
 	if origins != nil {

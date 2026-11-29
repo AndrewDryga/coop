@@ -568,7 +568,8 @@ so point clients at <code>$SSL_CERT_FILE</code> there.</li>
 <li>An open box that serves port 443 itself keeps that port, so its secret hosts are reached only
 through <code>HTTPS_PROXY</code>.</li>
 <li>A response that repeats the value in another encoding, such as hex, reaches the box.</li>
-<li>A provider&#39;s own hosts, such as <code>api.openai.com</code>, can&#39;t be named in <code>box.secrets</code>.</li>
+<li>A run refuses a secret on a host its own agent signs in to, such as <code>api.openai.com</code> in a Codex
+run. Other agents&#39; runs, and hosts an agent only downloads from, are fine.</li>
 <li>The agent can still do everything the approved requests allow, so give the token only the access
 your app needs.</li>
 </ul>

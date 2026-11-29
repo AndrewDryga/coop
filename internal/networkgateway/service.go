@@ -325,8 +325,8 @@ func (c LaunchConfig) Validate() error {
 	}
 	for i, pattern := range c.SecretOrigins {
 		name, err := egress.NormalizeDomain(pattern, true)
-		if err != nil || name != pattern || slices.Contains(c.SecretOrigins[:i], pattern) ||
-			slices.ContainsFunc(c.NativeOrigins, func(host string) bool { return egress.MatchesDomain(pattern, host) }) {
+		// NativeOrigins mixes sign-in and download hosts; the guard's run config check tells them apart.
+		if err != nil || name != pattern || slices.Contains(c.SecretOrigins[:i], pattern) {
 			return Failure("gateway_configuration_invalid")
 		}
 	}
