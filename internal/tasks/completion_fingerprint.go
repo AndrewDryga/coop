@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -24,10 +25,32 @@ func CheckoutFingerprint(repo string) (string, error) {
 		return "", err
 	}
 	defer root.Close()
-	return checkoutFingerprint(repo, root, nil)
+	return checkoutFingerprint(repo, root, nil, nil)
 }
 
-func checkoutFingerprint(repo string, root *os.Root, ancestors []os.FileInfo) (string, error) {
+func checkoutStatus(repo string) (string, error) {
+	cmd, err := forkspace.GitCommand(context.Background(), repo, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all")
+	if err != nil {
+		return "", err
+	}
+	// Status normally refreshes the real index's stat cache. A completion proof must
+	// leave even that metadata untouched, regardless of the caller's Git environment.
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.Output()
+	if err != nil {
+		err = forkspace.GitStalled(cmd, err)
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if detail := strings.TrimSpace(string(exitErr.Stderr)); detail != "" {
+				return "", fmt.Errorf("inspect checkout status: %w: %s", err, detail)
+			}
+		}
+		return "", fmt.Errorf("inspect checkout status: %w", err)
+	}
+	return string(out), nil
+}
+
+func checkoutFingerprint(repo string, root *os.Root, ancestors []os.FileInfo, snapshot *CheckoutSnapshot) (string, error) {
 	identity, err := root.Stat(".")
 	if err != nil {
 		return "", err
@@ -65,7 +88,7 @@ func checkoutFingerprint(repo string, root *os.Root, ancestors []os.FileInfo) (s
 		}
 		head = "unborn:" + ref
 	}
-	status, err := forkspace.GitOutput(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all")
+	status, err := checkoutStatus(repo)
 	if err != nil {
 		return "", err
 	}
@@ -80,6 +103,11 @@ func checkoutFingerprint(repo string, root *os.Root, ancestors []os.FileInfo) (s
 	if err := checkIdentity(); err != nil {
 		return "", err
 	}
+	if snapshot != nil {
+		if err := snapshot.recordMetadata(strings.TrimSpace(head), status); err != nil {
+			return "", err
+		}
+	}
 	sum := sha256.New()
 	// Porcelain also captures intent-to-add, which is not exposed by ls-files --stage -v.
 	fingerprintFields(sum, head, status, index, untracked)
@@ -93,15 +121,24 @@ func checkoutFingerprint(repo string, root *os.Root, ancestors []os.FileInfo) (s
 		if !ok || len(fields) != 4 {
 			return "", fmt.Errorf("invalid checkout index entry %q", record)
 		}
+		if snapshot != nil {
+			entry := snapshot.paths[path]
+			entry.index += record + "\x00"
+			snapshot.paths[path] = entry
+		}
 		if seen[path] {
 			continue // All stages are bound above; read the worktree path only once.
 		}
 		seen[path] = true
-		digest, err := checkoutPathFingerprint(repo, root, path, true, fields[1] == "160000", ancestors)
+		var mode os.FileMode
+		digest, err := checkoutPathFingerprint(repo, root, path, true, fields[1] == "160000", ancestors, &mode)
 		if err != nil {
 			return "", fmt.Errorf("inspect tracked %q: %w", path, err)
 		}
 		fingerprintFields(sum, path, digest)
+		if snapshot != nil {
+			snapshot.recordPath(path, digest, mode)
+		}
 	}
 	for _, path := range strings.Split(untracked, "\x00") {
 		if path == "" {
@@ -109,11 +146,15 @@ func checkoutFingerprint(repo string, root *os.Root, ancestors []os.FileInfo) (s
 		}
 		// Git reports an opaque nested repository with a trailing slash.
 		nested := strings.HasSuffix(path, "/")
-		digest, err := checkoutPathFingerprint(repo, root, strings.TrimSuffix(path, "/"), false, nested, ancestors)
+		var mode os.FileMode
+		digest, err := checkoutPathFingerprint(repo, root, strings.TrimSuffix(path, "/"), false, nested, ancestors, &mode)
 		if err != nil {
 			return "", fmt.Errorf("inspect untracked %q: %w", path, err)
 		}
 		fingerprintFields(sum, path, digest)
+		if snapshot != nil {
+			snapshot.recordPath(strings.TrimSuffix(path, "/"), digest, mode)
+		}
 	}
 	if err := checkIdentity(); err != nil {
 		return "", err
@@ -130,7 +171,7 @@ func fingerprintFields(dst io.Writer, fields ...string) {
 
 // Open each real ancestor separately: an inherited directory-to-symlink replacement is valid
 // dirty work, but its literal target must be bound instead of following it outside the checkout.
-func checkoutPathFingerprint(repo string, root *os.Root, rel string, tracked, nested bool, ancestors []os.FileInfo) (string, error) {
+func checkoutPathFingerprint(repo string, root *os.Root, rel string, tracked, nested bool, ancestors []os.FileInfo, mode *os.FileMode) (string, error) {
 	rel = filepath.FromSlash(rel)
 	if !filepath.IsLocal(rel) || filepath.Clean(rel) != rel || rel == "." {
 		return "", fmt.Errorf("invalid checkout path %q", rel)
@@ -158,6 +199,7 @@ func checkoutPathFingerprint(repo string, root *os.Root, rel string, tracked, ne
 			parent = next
 			continue
 		}
+		*mode = info.Mode()
 		if i == len(parts)-1 && info.IsDir() && nested {
 			child, err := openRealSubroot(parent, name)
 			if err != nil {
@@ -185,7 +227,7 @@ func checkoutPathFingerprint(repo string, root *os.Root, rel string, tracked, ne
 			if !metadata.IsDir() && !metadata.Mode().IsRegular() {
 				return "", errors.New("nested checkout Git metadata is not a file or directory")
 			}
-			digest, err := checkoutFingerprint(filepath.Join(repo, rel), child, ancestors)
+			digest, err := checkoutFingerprint(filepath.Join(repo, rel), child, ancestors, nil)
 			if err != nil {
 				return "", err
 			}

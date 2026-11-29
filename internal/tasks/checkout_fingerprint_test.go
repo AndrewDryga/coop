@@ -132,7 +132,7 @@ func TestNoChangeCompletionRejectsSameStatusEdits(t *testing.T) {
 			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
 
 			test.inherit(t, repo, git)
-			baseline, err := CheckoutFingerprint(repo)
+			baseline, err := CaptureCheckoutSnapshot(repo)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +144,7 @@ func TestNoChangeCompletionRejectsSameStatusEdits(t *testing.T) {
 					"before: %q\nafter:  %q", before, after)
 			}
 
-			err = NoChangeCompletionAllowed(repo, head, head, "task", baseline)
+			err = NoChangeCompletionAllowed(repo, head, head, "task", baseline, NoChangeCompletionAuthority{})
 			if test.refuse && err == nil {
 				t.Fatal("a same-status content edit was accepted as a no-change completion")
 			}

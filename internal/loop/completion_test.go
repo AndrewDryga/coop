@@ -394,7 +394,7 @@ func TestAssignedNoChangeCompletionPreservesUnrelatedIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	git("add", "unrelated.txt")
-	baseline, err := tasks.CheckoutFingerprint(repo)
+	baseline, err := tasks.CaptureCheckoutSnapshot(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestAssignedNoChangeCompletionPreservesUnrelatedIndex(t *testing.T) {
 			t.Errorf("refusal still prescribes a fake commit: %v", err)
 		}
 	}
-	if err := checkNoChangeCompletion(repo, base, "decision", baseline); err != nil {
+	if err := checkNoChangeCompletion(repo, base, "decision", baseline, tasks.NoChangeCompletionAuthority{}); err != nil {
 		t.Fatalf("explicit no-change completion refused: %v", err)
 	}
 	if head := forkspace.GitOut(repo, "rev-parse", "HEAD"); head != base {
@@ -434,7 +434,7 @@ func TestAssignedNoChangeCompletionRejectsSameStatusRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	git("add", "unrelated.txt")
-	baseline, err := tasks.CheckoutFingerprint(repo)
+	baseline, err := tasks.CaptureCheckoutSnapshot(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +448,7 @@ func TestAssignedNoChangeCompletionRejectsSameStatusRewrite(t *testing.T) {
 	if after := forkspace.GitOut(repo, "status", "--porcelain", "--untracked-files=all"); after != before {
 		t.Fatalf("the fixture moved a status label, so it does not test what it claims: %q vs %q", before, after)
 	}
-	if err := checkNoChangeCompletion(repo, base, "decision", baseline); err == nil {
+	if err := checkNoChangeCompletion(repo, base, "decision", baseline, tasks.NoChangeCompletionAuthority{}); err == nil {
 		t.Fatal("a same-status content rewrite completed as no-change")
 	}
 }

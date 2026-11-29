@@ -73,7 +73,7 @@ func checkAssignedCompletion(repo, base, id string, reopen *tasks.AuditReopenRec
 	if problems := tasks.UnbindableTaskProblems(repo, base, head, missing, touched); len(problems) > 0 {
 		cause = " (" + strings.Join(problems, "; ") + ")"
 	}
-	return fmt.Errorf("%w%s: exactly one new and reachable Coop-Task: %s binding is required; commit the verified implementation work, or repair its missing trailer without including unrelated staged work; never add a second binding or rewrite an older task commit. If existing implementation already satisfies the task, retry tasks_complete with outcome already_satisfied; an investigation may use could_not_reproduce or wont_fix. Include concrete reason and evidence after required verification. No-change completion requires unchanged Git history and checkout/index state, with no existing task binding. Do not create an empty commit; human decisions use tasks_block", errCompletionBinding, cause, id)
+	return fmt.Errorf("%w%s: exactly one new and reachable Coop-Task: %s binding is required; commit the verified implementation work, or repair its missing trailer without including unrelated staged work; never add a second binding or rewrite an older task commit. If existing implementation already satisfies the task, retry tasks_complete with outcome already_satisfied; an investigation may use could_not_reproduce or wont_fix. Include concrete reason and evidence after required verification. No-change completion requires unchanged uncommitted content, no existing task binding, and only independently accepted other-task commits since its first attempt. Do not create an empty commit; human decisions use tasks_block", errCompletionBinding, cause, id)
 }
 
 // boundReworkRecovery answers a task that was bound before this attempt and gained no binding in it:
@@ -142,12 +142,12 @@ func failRejectedCompletion(active, id, continueCmd string, problems []string) {
 		[2]string{"Retry this task:", continueCmd})
 }
 
-func checkNoChangeCompletion(repo, base, id, baseline string) error {
+func checkNoChangeCompletion(repo, base, id string, baseline *tasks.CheckoutSnapshot, authority tasks.NoChangeCompletionAuthority) error {
 	head, err := forkspace.GitOutErr(repo, "rev-parse", "HEAD")
 	if err != nil {
 		return fmt.Errorf("read completion HEAD: %w", err)
 	}
-	return tasks.NoChangeCompletionAllowed(repo, base, head, id, baseline)
+	return tasks.NoChangeCompletionAllowed(repo, base, head, id, baseline, authority)
 }
 
 // checkTaskWait runs after the worker exits, since tasks_wait cannot see a commit made after it

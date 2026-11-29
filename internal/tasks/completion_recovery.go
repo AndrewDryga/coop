@@ -7,28 +7,37 @@ import (
 	"strings"
 )
 
+// NoChangeCompletionAuthority is host evidence for work that landed while a task waited.
+// LoopCommits records exact bindings accepted by this controller, never worker-reported IDs.
+type NoChangeCompletionAuthority struct {
+	QueueRoots  []string
+	LoopCommits map[string]string
+}
+
+// RecordLoopCommit runs only after the loop's completion audit and receipt succeeded.
+func (a NoChangeCompletionAuthority) RecordLoopCommit(repo, head, id string) error {
+	bindings, ok := rawTaskBindings(repo, head)
+	if !ok || len(bindings[id]) != 1 {
+		return fmt.Errorf("record accepted commit for task %s: history has no unique binding", id)
+	}
+	a.LoopCommits[id] = bindings[id][0]
+	return nil
+}
+
 // UncommittedCompletionCanRetry admits only a genuine no-change attempt. Advancing the base
 // after an unbound code commit would hide its diff from the next attempt's gate/signoff audit.
 // A raw walk also prevents a graft, shallow boundary, or replacement from hiding an old binding.
-func UncommittedCompletionCanRetry(repo, base, head, id, baseline string) bool {
-	return NoChangeCompletionAllowed(repo, base, head, id, baseline) == nil
+func UncommittedCompletionCanRetry(repo, base, head, id string, baseline *CheckoutSnapshot, authority NoChangeCompletionAuthority) bool {
+	return NoChangeCompletionAllowed(repo, base, head, id, baseline, authority) == nil
 }
 
 // NoChangeCompletionAllowed proves that a no-change conclusion did not smuggle code or history
 // changes into completion. Pre-existing unrelated checkout state is allowed when unchanged — which
-// means UNCHANGED IN CONTENT: baseline is a CheckoutFingerprint, not a status listing, because an
+// means UNCHANGED IN CONTENT: baseline is a CheckoutSnapshot, not a status listing, because an
 // agent that inherits a dirty file can rewrite it without moving a single status label.
-func NoChangeCompletionAllowed(repo, base, head, id, baseline string) error {
-	if base == "" || base != head {
-		return errors.New("no-change completion changed Git history")
-	}
-	// Content, not labels: see CheckoutFingerprint for what `git status` alone lets through.
-	fingerprint, err := CheckoutFingerprint(repo)
-	if err != nil {
-		return fmt.Errorf("inspect no-change completion: %w", err)
-	}
-	if fingerprint != baseline {
-		return errors.New("no-change completion changed the working tree or index")
+func NoChangeCompletionAllowed(repo, base, head, id string, baseline *CheckoutSnapshot, authority NoChangeCompletionAuthority) error {
+	if base == "" || baseline == nil || baseline.head != base {
+		return errors.New("no-change completion has no matching first-attempt baseline")
 	}
 	commits, err := rawReachableAuditCommits(repo, head)
 	if err != nil {
@@ -43,6 +52,101 @@ func NoChangeCompletionAllowed(repo, base, head, id, baseline string) error {
 				return errors.New("task already has a commit binding, so outcome is refused: close it with a normal completion, calling tasks_complete without outcome")
 			}
 		}
+	}
+	if base != head {
+		rangeCommits, err := rawAuditCommitsBetween(repo, base, head)
+		if err != nil {
+			return fmt.Errorf("inspect no-change completion range: %w", err)
+		}
+		bindings := taskBindingsOf(commits)
+		accepted, err := authority.acceptedCommits()
+		if err != nil {
+			return err
+		}
+		for _, commit := range rangeCommits {
+			if commit.taskBindingInvalid || len(commit.taskValues) != 1 ||
+				len(bindings[commit.taskValues[0]]) != 1 || accepted[commit.taskValues[0]] != commit.sha {
+				return fmt.Errorf("no-change completion changed Git history without other-task acceptance at %s", commit.sha)
+			}
+		}
+	}
+	current, err := captureCheckoutSnapshot(repo, baseline)
+	if err != nil {
+		return fmt.Errorf("inspect no-change completion: %w", err)
+	}
+	if current.head != head {
+		return errors.New("no-change completion HEAD moved while inspecting the checkout")
+	}
+	return baseline.unchangedExceptCommitted(repo, current)
+}
+
+func (a NoChangeCompletionAuthority) acceptedCommits() (map[string]string, error) {
+	accepted := map[string]string{}
+	seen := map[string]bool{}
+	for _, root := range a.QueueRoots {
+		items, err := ReadTaskTree(root)
+		if err != nil {
+			return nil, fmt.Errorf("inspect accepted no-change tasks: %w", err)
+		}
+		for _, task := range items {
+			if seen[task.ID] {
+				delete(accepted, task.ID)
+				continue
+			}
+			seen[task.ID] = true
+			if task.State != StateDone {
+				continue
+			}
+			receipt, valid, _ := inspectTaskCompletionReceipt(root, task)
+			if !valid {
+				continue
+			}
+			if commit := a.LoopCommits[task.ID]; commit != "" {
+				accepted[task.ID] = commit
+			} else if receipt.HostCommit != "" {
+				accepted[task.ID] = receipt.HostCommit
+			}
+		}
+	}
+	return accepted, nil
+}
+
+// CarrySigning is called only after the host successfully signs. Even there, retain the exact
+// accepted identity unless the replacement keeps its tree, author and message unchanged.
+func (a NoChangeCompletionAuthority) CarrySigning(repo, before, after string) (retErr error) {
+	oldBindings, oldOK := rawTaskBindings(repo, before)
+	newBindings, newOK := rawTaskBindings(repo, after)
+	if !oldOK || !newOK {
+		return errors.New("could not carry accepted task commits across host signing")
+	}
+	batch, err := openAuditCommitBatch(repo)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, batch.close()) }()
+	for id, accepted := range a.LoopCommits {
+		old, next := oldBindings[id], newBindings[id]
+		if len(old) != 1 || old[0] != accepted || len(next) != 1 || next[0] == accepted {
+			continue
+		}
+		var pair [2]rawAuditCommit
+		for i, sha := range []string{accepted, next[0]} {
+			raw, err := batch.commit(sha)
+			if err != nil {
+				return err
+			}
+			pair[i], err = rawAuditCommitFromObject(sha, raw)
+			if err != nil {
+				return err
+			}
+		}
+		oldCommit, newCommit := pair[0], pair[1]
+		if oldCommit.tree != newCommit.tree || oldCommit.authorName != newCommit.authorName ||
+			oldCommit.authorEmail != newCommit.authorEmail || oldCommit.authorDate != newCommit.authorDate ||
+			oldCommit.commitMessage != newCommit.commitMessage {
+			return fmt.Errorf("host signing changed accepted task %s", id)
+		}
+		a.LoopCommits[id] = next[0]
 	}
 	return nil
 }
@@ -75,7 +179,7 @@ func ParkUncommittedCompletion(task QueuedTask) error {
 	}
 	if err := WriteDecision(dir, id, Decision{
 		Question: "Is this task already satisfied, or does it still need work?",
-		Why:      "Two attempts claimed completion without a task-bound commit or an accepted no-change outcome. No source or Git history changed, so Coop preserved the task as unfinished and continued the queue.",
+		Why:      "Two attempts claimed completion without a task-bound commit or an accepted no-change outcome. Coop found no new uncommitted work or unaccepted commits, preserved the task as unfinished and continued the queue.",
 		Options: []string{
 			"A — confirm an eligible no-change outcome: review the acceptance and required checks, then unblock for completion through tasks_complete with outcome, reason and evidence; create no commit.",
 			"B — clarify unfinished implementation or missing acceptance: update the task and unblock it for another attempt.",
@@ -84,10 +188,10 @@ func ParkUncommittedCompletion(task QueuedTask) error {
 	}); err != nil {
 		return rollback(err)
 	}
-	if err := AppendTaskLogStrict(dir, "host parked this task after two no-commit completion refusals; no completion was accepted and the checkout is unchanged from this task's first attempt"); err != nil {
+	if err := AppendTaskLogStrict(dir, "host parked this task after two no-commit completion refusals; no completion was accepted, and no new uncommitted work or unaccepted commits remain since this task's first attempt"); err != nil {
 		return rollback(err)
 	}
-	if err := NormalizeTaskState(id, dir, "blocked — completion needs clarification", "resolve decision.md, then explicitly unblock this task", "completion was refused twice without source or history changes", "this task is not complete; preserve its acceptance and required gates"); err != nil {
+	if err := NormalizeTaskState(id, dir, "blocked — completion needs clarification", "resolve decision.md, then explicitly unblock this task", "completion was refused twice without new uncommitted work or unaccepted commits", "this task is not complete; preserve its acceptance and required gates"); err != nil {
 		return rollback(err)
 	}
 	return nil

@@ -2,9 +2,9 @@
 name: loop-completion-refusals-keep-work-moving
 description: ordinary completion mistakes get immediate feedback and bounded safe repair without weakening task acceptance
 scope: loop
-sources: [internal/loop/loop.go, internal/loop/completion.go, internal/loop/prompts.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_checklist.go, internal/tasks/cmd.go, internal/tasks/audit.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/pending_review.go, internal/tasks/pending_review_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go]
-check: "go test ./internal/tasks -run 'TestUncommittedCompletionCanRetry|TestParkUncommittedCompletion|TestTrustedCompletionRequiresCurrentChecklist|TestIncompleteForkCompletionRefusesAcceptanceButCanResume|TestForkChecklistCheckedAgainAtPublicationAndLanding|TestPendingReviewKeepsEarlierDebtAcrossLaterTaskRework|TestCarryReopenedReviewsAcrossSiblingRework|TestPendingReviewResumesInterruptedReworkForItsSiblings|TestIncompleteChecklistNamesOpenItems|TestDoneRefusalShowsOpenItemsAndWhereToTickThem|TestDoneForceClosesAnUnfinishedChecklistAndRecordsIt|TestDoneForceNeedsATerminal|TestDoneForceKeepsEveryOtherRefusal|TestForcedCloseNoteWaitsForTheReceipt|TestDoneFromForkNeedsATerminal|TestDoneFromForkRefusesWithoutALandedCommit'"
-updated: 2026-11-06
+sources: [internal/loop/loop.go, internal/loop/completion.go, internal/loop/prompts.go, internal/loop/wait_test.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/tasks/checkout_snapshot.go, internal/tasks/completion_dependency_test.go, internal/tasks/completion_checklist.go, internal/tasks/cmd.go, internal/tasks/audit.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/pending_review.go, internal/tasks/pending_review_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go]
+check: "go test ./internal/tasks -run 'TestNoChangeCompletionDoesNotRefreshIndex|TestNoChangeCompletionAfterAcceptedDependency|TestUncommittedCompletionCanRetry|TestParkUncommittedCompletion|TestTrustedCompletionRequiresCurrentChecklist|TestIncompleteForkCompletionRefusesAcceptanceButCanResume|TestForkChecklistCheckedAgainAtPublicationAndLanding|TestPendingReviewKeepsEarlierDebtAcrossLaterTaskRework|TestCarryReopenedReviewsAcrossSiblingRework|TestPendingReviewResumesInterruptedReworkForItsSiblings|TestIncompleteChecklistNamesOpenItems|TestDoneRefusalShowsOpenItemsAndWhereToTickThem|TestDoneForceClosesAnUnfinishedChecklistAndRecordsIt|TestDoneForceNeedsATerminal|TestDoneForceKeepsEveryOtherRefusal|TestForcedCloseNoteWaitsForTheReceipt|TestDoneFromForkNeedsATerminal|TestDoneFromForkRefusesWithoutALandedCommit'"
+updated: 2026-11-28
 ---
 
 # Recover ordinary completion mistakes without losing work or acceptance
@@ -31,12 +31,28 @@ forbid the flag. The other person-only path, `coop tasks done --from-fork`, waiv
 alone, and only for a stopped fork whose task's one `Coop-Task` commit is already on the branch;
 the checklist and every other refusal still apply.
 
-If a successful attempt ends after an ordinary no-commit completion refusal, allow one fresh
-repair only when HEAD and the checkout/index content fingerprint match the first leased attempt
-for this queue/task in the controller run, and raw history has no existing binding. Unchanged
-inherited work is allowed; automatic retries never refresh that baseline over their own edits.
-Park a repeated unchanged refusal with an unanswered decision and continue
-the remaining queue. A blocked task is unfinished, including in telemetry and the final verdict.
+No-change completion and its one automatic repair share the first leased attempt's checkout
+evidence for this queue/task in the controller run. Unchanged inherited work is allowed;
+unfinished retries and waits never refresh that baseline over their own edits. Raw history must
+have no binding to this task. When HEAD advances, every intervening commit must have a unique
+other-task binding backed by a matching host completion receipt or this loop's exact accepted
+commit. A box receipt or a done folder alone is insufficient. Refuse unbound, malformed,
+duplicate, rewritten or non-ancestral history. Only successful host signing may carry an accepted
+commit identity to a replacement with the same tree, author and message.
+
+Compare actual checkout bytes, index flags, status records and existing permissions against the
+original snapshot. New regular files must stay within `0644`/`0755`, reduced by umask; Git cannot
+attest their exact creation mode, and newly added group-writable files conservatively refuse.
+An accepted commit may consume inherited edits, but a changed committed path must finish clean
+at the accepted tree; unchanged committed paths must retain their original state.
+Inspect removed baseline paths directly, including tracked-but-ignored files Git no longer
+lists. Refuse ambiguous remaining dirty overlaps, changed ignore rules (including case variants
+on case-insensitive filesystems) or gitlinks, and changed
+paths whose checkout bytes cannot be proved against raw blobs (such as CRLF/LFS conversions).
+Disable optional Git index refreshes and do not run checkout filters to prove acceptance.
+Release the snapshot only after host acceptance, retaining the separate review base.
+Park a repeated eligible refusal with an unanswered decision
+and continue the remaining queue. A blocked task is unfinished, including in the final verdict.
 
 Never advance the audit base over unbound code, hide dirty work from the next task, loosen task
 ownership or raw-history checks, or accept failed/unrun required gates. An already-satisfied task
@@ -70,6 +86,14 @@ code. The check above pins the conservative recovery boundary; the tagged script
 also runs in `make check` and proves continuation and both terminal modes.
 
 ## Changelog
+- 2026-11-28 — a task waited for a prerequisite whose accepted commit supplied its work, then
+  could not close without a fabricated commit. Swept MCP precheck, post-exit acceptance and retry:
+  all use one raw-history and immutable-checkout proof. Added receipt/loop-identity, hidden-edit,
+  permission, staged-rollback and deleted-file denials, plus real task-tool wait/resume coverage
+  with and without host signing. The scripted case must fail when the old HEAD-equality guard
+  is restored; accepted prerequisites never justify refreshing an unfinished task's baseline.
+  Swept the ignore guard: uppercase and mixed-case names also refuse, since Git can read them
+  as `.gitignore` on a case-insensitive filesystem and hide otherwise untracked worker edits.
 - 2026-11-06 — named the second person-only path, `coop tasks done --from-fork`, and added its
   terminal and no-landed-commit refusals to the check (task
   2026-11-05-let-the-owner-complete-a-fork-held-task-whose-co).

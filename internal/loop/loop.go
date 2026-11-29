@@ -709,7 +709,11 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	// Automatic retries must not reclassify an earlier attempt's edits as inherited work.
 	// Normal implementation audits still use each attempt's iterHead below. The task's review base
 	// is kept the same way, so a retry's checks still see what an earlier attempt committed.
-	noChangeBaselines := map[string]struct{ head, checkout, reviewBase string }{}
+	noChangeBaselines := map[string]struct {
+		head, reviewBase string
+		checkout         *tasks.CheckoutSnapshot
+	}{}
+	noChangeAuthority := tasks.NoChangeCompletionAuthority{QueueRoots: hosts, LoopCommits: map[string]string{}}
 	completedThisRun := map[string]bool{}
 	settledBaseline := c0.Done + c0.Blocked // "settled" = tasks out of the actionable set (done OR blocked)
 	// A commit between iterations is progress too (see below), and every completion is validated
@@ -895,13 +899,17 @@ reviewAgain:
 			// An explicit controller restart is a new operator inspection boundary.
 			baselineKey := filepath.Join(assigned.Root, assigned.Item.ID)
 			noChangeBase, captured := noChangeBaselines[baselineKey]
-			if !captured {
-				checkout, captureErr := tasks.CheckoutFingerprint(repo)
+			// A nil payload belongs only to a host-accepted completion, never an unfinished
+			// retry or wait. A later reopen starts fresh evidence but keeps its review base.
+			if !captured || noChangeBase.checkout == nil {
+				checkout, captureErr := tasks.CaptureCheckoutSnapshot(repo)
 				if captureErr != nil {
 					return 1, errors.Join(fmt.Errorf("capture task %s checkout state: %w", assigned.Item.ID, captureErr), lease.Release())
 				}
 				noChangeBase.head, noChangeBase.checkout = iterHead, checkout
-				noChangeBase.reviewBase = taskReviewBase(repo, assigned.Item.ID, iterHead)
+				if !captured {
+					noChangeBase.reviewBase = taskReviewBase(repo, assigned.Item.ID, iterHead)
+				}
 				noChangeBaselines[baselineKey] = noChangeBase
 			}
 			if authorityErr := tasks.ValidateLeasedAuditReopen(repo, iterHead, assigned.Item.ID, lease.Reopen); authorityErr != nil {
@@ -952,7 +960,7 @@ reviewAgain:
 						if lease.Reopen != nil {
 							return errAuditReworkOutcome
 						}
-						if err := checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout); err != nil {
+						if err := checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority); err != nil {
 							return err
 						}
 						copy := claim
@@ -1373,7 +1381,7 @@ reviewAgain:
 				if ok && current.State == tasks.StateInProgress {
 					checkErr := checkAssignedCompletion(repo, iterHead, assigned.Item.ID, nil, snapshot)
 					if claim := completionClaim.Load(); claim != nil && claim.NoChange() {
-						checkErr = checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout)
+						checkErr = checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority)
 					}
 					if !errors.Is(checkErr, errCompletionBinding) {
 						// A repaired commit without a successful final tool call is not completion.
@@ -1409,7 +1417,7 @@ reviewAgain:
 			noChangeAccepted := false
 			if assignedCompletion != nil {
 				missing, _ = tasks.CompletionUnbindableTasks(repo, iterHead, headAfter, finished, lease.Reopen, touched)
-				if claim := completionClaim.Load(); claim != nil && claim.NoChange() && checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout) == nil {
+				if claim := completionClaim.Load(); claim != nil && claim.NoChange() && checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority) == nil {
 					missing = slices.DeleteFunc(missing, func(id string) bool { return id == assigned.Item.ID })
 					noChangeAccepted = true
 				}
@@ -1421,7 +1429,7 @@ reviewAgain:
 				}
 				restoreErr = errors.Join(restoreErr, tasks.RestoreQueuedCompletion(*completionCandidate, lease.Reopen != nil, problems...))
 				canRepair := restoreErr == nil && len(unowned) == 0 && lease.Reopen == nil && classification.outcome == "success" && iterCtx.Err() == nil &&
-					tasks.UncommittedCompletionCanRetry(repo, noChangeBase.head, headAfter, assigned.Item.ID, noChangeBase.checkout)
+					tasks.UncommittedCompletionCanRetry(repo, noChangeBase.head, headAfter, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority)
 				parked := canRepair && completionRepairs[assigned.Item.ID] > 0
 				if parked {
 					restoreErr = tasks.ParkUncommittedCompletion(assigned)
@@ -1538,7 +1546,14 @@ reviewAgain:
 				return 1, fmt.Errorf("release task lease %s: %w", assigned.Item.ID, releaseErr)
 			}
 			if assignedCompletion != nil {
+				noChangeBase.checkout = nil // release per-path evidence once the host accepted it
+				noChangeBaselines[baselineKey] = noChangeBase
 				completedThisRun[assignedCompletion.Item.ID] = true
+				if !noChangeAccepted {
+					if err := noChangeAuthority.RecordLoopCommit(repo, headAfter, assignedCompletion.Item.ID); err != nil {
+						return 1, err
+					}
+				}
 				if noChangeAccepted {
 					reviewBaseline[assignedCompletion.Item.ID] = assignedCompletion.Item.Dir
 				}
@@ -1565,10 +1580,14 @@ reviewAgain:
 			// Host signing rewrites commit SHAs. Do it before recording successful work so telemetry and
 			// every reviewer name the final commits rather than the unsigned pre-rebase heads.
 			if action == actContinue && forkspace.WantsSigning() {
+				unsignedHead := headAfter
 				if signed, serr := c.host.signUnpushed(repo, iterHead); serr != nil {
 					printSigningFailure(0, serr)
 				} else if signed > 0 {
 					ui.Note("Signed %s with your host key.", ui.Count(signed, "commit"))
+					if err := noChangeAuthority.CarrySigning(repo, unsignedHead, forkspace.GitOut(repo, "rev-parse", "HEAD")); err != nil {
+						return 1, err
+					}
 				}
 				headAfter = forkspace.GitOut(repo, "rev-parse", "HEAD")
 			}

@@ -42,7 +42,7 @@ func TestUncommittedCompletionCanRetry(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			baseline, err := CheckoutFingerprint(repo)
+			baseline, err := CaptureCheckoutSnapshot(repo)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +61,7 @@ func TestUncommittedCompletionCanRetry(t *testing.T) {
 					t.Fatalf("fixture edit must be hidden: %s", status)
 				}
 			case "missing baseline":
-				baseline = ""
+				baseline = nil
 			case "advanced":
 				git("commit", "--allow-empty", "-m", "unbound work")
 			case "graft":
@@ -76,7 +76,7 @@ func TestUncommittedCompletionCanRetry(t *testing.T) {
 				head = base
 			}
 			wantAllowed := scenario == "clean" || strings.HasPrefix(scenario, "inherited ")
-			if got := UncommittedCompletionCanRetry(repo, base, head, "task", baseline); got != wantAllowed {
+			if got := UncommittedCompletionCanRetry(repo, base, head, "task", baseline, NoChangeCompletionAuthority{}); got != wantAllowed {
 				t.Fatalf("can retry %s = %v", scenario, got)
 			}
 		})
@@ -151,7 +151,7 @@ func TestNoChangeCompletionAllowed(t *testing.T) {
 				writeTaskFile(t, filepath.Join(repo, "unrelated"), "preserve me\n")
 				git("add", "unrelated")
 			}
-			baseline, err := CheckoutFingerprint(repo)
+			baseline, err := CaptureCheckoutSnapshot(repo)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -161,7 +161,7 @@ func TestNoChangeCompletionAllowed(t *testing.T) {
 			case "advanced history":
 				git("commit", "--allow-empty", "-m", "new history")
 			}
-			err = NoChangeCompletionAllowed(repo, base, forkspace.GitOut(repo, "rev-parse", "HEAD"), "task", baseline)
+			err = NoChangeCompletionAllowed(repo, base, forkspace.GitOut(repo, "rev-parse", "HEAD"), "task", baseline, NoChangeCompletionAuthority{})
 			wantAllowed := scenario == "unchanged" || scenario == "unrelated staged"
 			if (err == nil) != wantAllowed {
 				t.Fatalf("no-change completion %s: %v", scenario, err)

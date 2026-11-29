@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- A task that waited for another can close as already satisfied after the prerequisite's accepted
+  commit supplies its work. It needs no empty commit; its own edits and unaccepted commits still refuse.
 - Opening a new editor thread no longer restarts a box when its saved Account choice matches the
   account Auto already picked. The choice still pins that account for later spawns and recovery.
 - ACP traces replace MCP environment and HTTP header values with `[REDACTED]`, keeping their names

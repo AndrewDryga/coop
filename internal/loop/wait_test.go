@@ -139,6 +139,130 @@ func TestLoopWorksAWaitingTaskOnceTheTaskItWaitsForIsDone(t *testing.T) {
 	}
 }
 
+func TestLoopWaitingTaskClosesWithoutChangeAfterDependency(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		signing bool
+	}{
+		{name: "unsigned"},
+		{name: "host signing", signing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, git, queue, c := waitLoopFixture(t)
+			var signingRewrites int
+			var rewrittenHead string
+			if tc.signing {
+				global := filepath.Join(t.TempDir(), "gitconfig")
+				writeTaskFile(t, global, "[commit]\n\tgpgsign = true\n")
+				t.Setenv("GIT_CONFIG_GLOBAL", global)
+				c.host.SignUnpushed = func(_, base string) (int, error) {
+					head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+					if head == base || signingRewrites != 0 {
+						return 0, nil
+					}
+					beforeTree := forkspace.GitOut(repo, "show", "-s", "--format=%T", "HEAD")
+					beforeAuthor := forkspace.GitOut(repo, "show", "-s", "--format=%an <%ae>", "HEAD")
+					beforeMessage := forkspace.GitOut(repo, "show", "-s", "--format=%B", "HEAD")
+					beforeCommitter := forkspace.GitOut(repo, "show", "-s", "--format=%cn <%ce>", "HEAD")
+					git("-c", "user.name=Host signer", "commit", "--amend", "--no-edit")
+					rewrittenHead = forkspace.GitOut(repo, "rev-parse", "HEAD")
+					if rewrittenHead == head {
+						t.Fatal("host signing rewrite did not change HEAD")
+					}
+					if got := forkspace.GitOut(repo, "show", "-s", "--format=%T", "HEAD"); got != beforeTree {
+						t.Fatalf("signed tree = %q, want unchanged tree %q", got, beforeTree)
+					}
+					if got := forkspace.GitOut(repo, "show", "-s", "--format=%an <%ae>", "HEAD"); got != beforeAuthor {
+						t.Fatalf("signed author = %q, want unchanged author %q", got, beforeAuthor)
+					}
+					if got := forkspace.GitOut(repo, "show", "-s", "--format=%B", "HEAD"); got != beforeMessage {
+						t.Fatalf("signed message = %q, want unchanged message %q", got, beforeMessage)
+					}
+					if got := forkspace.GitOut(repo, "show", "-s", "--format=%cn <%ce>", "HEAD"); got == beforeCommitter || !strings.HasPrefix(got, "Host signer <") {
+						t.Fatalf("signed committer = %q, want changed committer named Host signer", got)
+					}
+					signingRewrites++
+					return 1, nil
+				}
+			}
+			var attempted []string
+			c.boxRun = func(s box.RunSpec) (int, error) {
+				if len(attempted) == 3 || s.TaskTools == nil {
+					t.Fatalf("unexpected attempt after %v", attempted)
+				}
+				if len(attempted) == 2 && tc.signing {
+					if signingRewrites != 1 {
+						t.Fatalf("third worker attempt began after %d signing rewrites, want one", signingRewrites)
+					}
+					if head := forkspace.GitOut(repo, "rev-parse", "HEAD"); head != rewrittenHead {
+						t.Fatalf("third worker attempt sees HEAD %s, want signed HEAD %s", head, rewrittenHead)
+					}
+				}
+				id := "zeta-bridge"
+				if strings.Contains(strings.Join(s.Cmd, "\n"), "Work task alpha-docs") {
+					id = "alpha-docs"
+				}
+				attempted = append(attempted, id)
+				switch len(attempted) {
+				case 1:
+					callWaitTestTaskTool(t, s, "tasks_wait", map[string]any{
+						"id": id, "on": "zeta-bridge", "reason": "its example must not land before the bridge fix",
+					})
+				case 2:
+					writeTaskFile(t, filepath.Join(repo, "shared.txt"), "implemented\n")
+					git("add", "shared.txt")
+					git("commit", "-m", "Implement shared behavior\n\nCoop-Task: zeta-bridge")
+					callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}})
+				case 3:
+					content, err := os.ReadFile(filepath.Join(repo, "shared.txt"))
+					if err != nil || string(content) != "implemented\n" {
+						t.Fatalf("shared.txt = %q, %v; want implemented behavior from zeta-bridge", content, err)
+					}
+					callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{
+						"id": id, "outcome": "already_satisfied",
+						"reason":       "the dependency implemented the shared behavior",
+						"evidence":     "shared.txt contains implemented and only zeta-bridge has a commit",
+						"unrun_checks": []string{},
+					})
+				}
+				_, err := io.WriteString(s.Stdout, waitTestResult)
+				return 0, err
+			}
+			var code int
+			var err error
+			output := captureStderr(t, func() {
+				code, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, MaxTasks: 2,
+					Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
+			})
+			if code != 0 || err != nil || strings.Join(attempted, " ") != "alpha-docs zeta-bridge alpha-docs" {
+				t.Fatalf("loop = %d, %v, attempted %v; want 0, nil, alpha-docs zeta-bridge alpha-docs\n%s", code, err, attempted, output)
+			}
+			if tc.signing && signingRewrites != 1 {
+				t.Fatalf("host signing rewrites = %d, want exactly one", signingRewrites)
+			}
+			for _, id := range []string{"alpha-docs", "zeta-bridge"} {
+				item, ok, err := tasks.CurrentTask(queue, id)
+				if err != nil || !ok || item.State != tasks.StateDone || item.WaitsOn != "" || !item.NotBefore.IsZero() {
+					t.Errorf("%s after the run = %+v, %v, %v; want done with no wait metadata", id, item, ok, err)
+					continue
+				}
+				task, err := os.ReadFile(filepath.Join(item.Dir, "task.md"))
+				if err != nil || strings.Contains(string(task), "waits_on:") || strings.Contains(string(task), "not_before:") {
+					t.Errorf("%s task metadata = %q, %v; want no wait metadata", id, task, err)
+				}
+			}
+			history := forkspace.GitOut(repo, "log", "--format=%B")
+			if got := strings.Count(history, "Coop-Task:"); got != 1 || strings.Count(history, "Coop-Task: alpha-docs") != 0 || strings.Count(history, "Coop-Task: zeta-bridge") != 1 {
+				t.Errorf("task bindings in history = %q; want zero alpha-docs and one zeta-bridge binding", history)
+			}
+			log, err := os.ReadFile(filepath.Join(queue, stateDone, "alpha-docs", "log.md"))
+			if err != nil || !strings.Contains(string(log), "the dependency implemented the shared behavior") || !strings.Contains(string(log), "shared.txt contains implemented and only zeta-bridge has a commit") {
+				t.Errorf("alpha-docs log = %q, %v; want no-change reason and evidence", log, err)
+			}
+		})
+	}
+}
+
 // tasks_wait checks history only when it is called. A commit the worker makes afterwards, bound or
 // not, must not ride into 00_todo/ behind the wait, however the worker exits, and one that forges a
 // binding for an archived task is named as the binding check names it.
