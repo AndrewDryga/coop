@@ -2763,22 +2763,27 @@ func sessionACPChildClosedFailure(process *sessionACPProcess) error {
 }
 
 func startSessionACPProcess(cmd *exec.Cmd) (*sessionACPProcess, error) {
+	// Wait must not close stdout while the frame reader still has output to drain.
+	stdout, stdoutWriter, err := os.Pipe()
+	if err != nil {
+		return nil, acpFailure(sessionACPProcessError, "ACP stdout pipe could not be created")
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		stdout.Close()
+		stdoutWriter.Close()
 		return nil, acpFailure(sessionACPProcessError, "ACP stdin pipe could not be created")
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		stdin.Close()
-		return nil, acpFailure(sessionACPProcessError, "ACP stdout pipe could not be created")
 	}
 	process := &sessionACPProcess{
 		cmd: cmd, stdin: stdin, stdout: stdout,
 		wait: make(chan error, 1), waitDone: make(chan struct{}), readStop: make(chan struct{}),
 		frames: make(chan sessionACPFrame, 1), stderr: &sessionACPStderr{},
 	}
+	cmd.Stdout = stdoutWriter
 	cmd.Stderr = process.stderr
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	_ = stdoutWriter.Close()
+	if err != nil {
 		process.closePipes()
 		return nil, acpFailure(sessionACPProcessError, "ACP child could not be started")
 	}

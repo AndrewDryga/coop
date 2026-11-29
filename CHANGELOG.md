@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Remote sessions reliably report missing box images with `coop build` guidance instead of
+  an intermittent closed-pipe error.
 - `coop net forget` now names the project folder in its confirmation prompt and success message,
   making clear which project's network approval it removes.
 - `coop sessions quiescence` no longer holds an idle worker busy for an uncertain acceptance of a

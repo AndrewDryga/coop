@@ -2146,6 +2146,89 @@ func TestSessionACPChildExitBeforeFirstFrameKeepsLaunchDiagnostic(t *testing.T) 
 	}
 }
 
+func TestSessionACPProcessDrainsStdoutAfterExit(t *testing.T) {
+	cmd := exec.Command("sh", "-c", `printf '%s\n' '{"frame":1}' '{"frame":2}' '{"frame":3}'`)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	process, err := startSessionACPProcess(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := process.stop(); err != nil {
+			t.Errorf("stop ACP process: %v", err)
+		}
+	})
+	if cap(process.frames) != 1 {
+		t.Fatalf("ACP frame buffer capacity = %d, want 1", cap(process.frames))
+	}
+	timer := time.NewTimer(wait.Deadline)
+	defer timer.Stop()
+	select {
+	case <-process.waitDone:
+	case <-timer.C:
+		t.Fatalf("ACP child did not exit within %s", wait.Deadline)
+	}
+	timer.Stop()
+
+	for _, want := range []string{`{"frame":1}`, `{"frame":2}`, `{"frame":3}`} {
+		timer := time.NewTimer(wait.Deadline)
+		select {
+		case frame := <-process.frames:
+			timer.Stop()
+			if frame.err != nil || string(frame.line) != want {
+				t.Fatalf("ACP frame = %q, %v; want %q", frame.line, frame.err, want)
+			}
+		case <-timer.C:
+			t.Fatalf("timed out waiting for ACP frame %s", want)
+		}
+	}
+
+	timer = time.NewTimer(wait.Deadline)
+	defer timer.Stop()
+	select {
+	case frame := <-process.frames:
+		if len(frame.line) != 0 || !errors.Is(frame.err, io.EOF) {
+			t.Fatalf("ACP end frame = %q, %v; want EOF", frame.line, frame.err)
+		}
+	case <-timer.C:
+		t.Fatalf("timed out waiting for ACP stdout EOF")
+	}
+}
+
+func TestSessionACPStopKeepsStdoutDuringGrace(t *testing.T) {
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	cleanup := filepath.Join(dir, "cleanup")
+	cmd := exec.Command("sh", "-c", `
+		printf '%s\n' '{"frame":1}' '{"frame":2}' '{"frame":3}'
+		: > "$1"
+		while IFS= read -r line; do :; done
+		printf '%s\n' '{"frame":4}' && : > "$2"
+	`, "fixture", ready, cleanup)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	process, err := startSessionACPProcess(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	process.stopGrace = time.Second
+	t.Cleanup(func() {
+		if err := process.stop(); err != nil {
+			t.Errorf("stop ACP process: %v", err)
+		}
+	})
+	if cap(process.frames) != 1 {
+		t.Fatalf("ACP frame buffer capacity = %d, want 1", cap(process.frames))
+	}
+	wait.ForFile(t, ready)
+
+	if err := process.stop(); err != nil {
+		t.Fatalf("stop ACP process: %v", err)
+	}
+	if _, err := os.Stat(cleanup); err != nil {
+		t.Fatalf("graceful child cleanup marker: %v", err)
+	}
+}
+
 func TestSessionACPChildClosedFailureWaitsForExitStderr(t *testing.T) {
 	process := &sessionACPProcess{stderr: &sessionACPStderr{}, waitDone: make(chan struct{})}
 	go func() {
