@@ -75,7 +75,7 @@ func acceptedRepairCommits(repo, head, id string, pair *AcceptedTaskRepair) ([]s
 	}
 	if len(read) != 2 || !slices.ContainsFunc(read, func(sha string) bool { return strings.HasPrefix(shas[0], sha) }) ||
 		!slices.ContainsFunc(read, func(sha string) bool { return strings.HasPrefix(shas[1], sha) }) {
-		return nil, fmt.Errorf("Git binds task %s to %s instead of its original and accepted repair", id, shortCommits(read))
+		return nil, fmt.Errorf("git binds task %s to %s instead of its original and accepted repair", id, shortCommits(read))
 	}
 	return shas, nil
 }

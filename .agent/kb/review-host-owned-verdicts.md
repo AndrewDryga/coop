@@ -2,7 +2,7 @@
 name: review-host-owned-verdicts
 description: reviews report bounded evidence; Coop alone applies validated task lifecycle changes
 subsystem: box
-sources: [internal/tasks/tagged_repair.go, internal/tasks/tagged_repair_review_test.go, internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
+sources: [internal/loop/prompts.go, internal/loop/changes_test.go, internal/tasks/tagged_repair.go, internal/tasks/tagged_repair_review_test.go, internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
 updated: 2026-11-29
 ---
 
@@ -172,7 +172,11 @@ the reopen authority, including its prepared rollback state. The next review req
 inside its original review window, can reopen that same pair, and still sees subsequent untagged
 repairs. Signing carries authority only across an unchanged sequence of changes/authors/messages;
 a third binding or a changed accepted repair refuses. This does not prove a repair is correct:
-the worker must verify it and the final review retains its hold.
+the worker must verify it and the final review retains its hold. `PendingReviewCommits` resolves
+both identities at the review HEAD. Signoff and final verification include both commits and their
+files even across the run base, and carry their exact IDs in required host-approved prompt
+context. Only that context permits the pair; task notes and parsed duplicate trailers do not.
+Prompt size pressure drops optional excerpts or refuses launch, never the approval context.
 
 `writes: repo` is the explicit escape hatch for a review stage that must repair source. It makes
 repository source writable, then overlays every real queue root with a nested read-only mount.
@@ -192,14 +196,17 @@ Commit trailers describe task changes but do not authorize review. A work iterat
 it introduces a binding for any task other than its assigned task. Final signoff and verify can act
 only on archived generations this controller accepted or exact host-private pending-review records
 that revalidate their completion receipt and task/queue identity and still find the task's one
-commit by trailer after the host-recorded run base (or after its own anchor, for a host completion
-committed before the run), and show that anchored commit to the reviewer. A verdict covers the
+commit (or exact host-approved pair) by trailer after the host-recorded run base (or after its own
+anchor, for a host completion committed before the run), and show those commits to the reviewer. A verdict covers the
 content its round recorded, every commit in the subject's review range up to HEAD, so verification
 never clears a commit that changed after signoff, an untrailered repair included; that task goes
 back to signoff. They never derive authority by scanning historical archives.
 
 ## Changelog
 
+- 2026-11-29 — audit rework: carry validated repair pairs into required reviewer context and include
+  both commits/files across the run base; checked signoff and verification callers, range/identity
+  denial and bounded prompts.
 - 2026-11-29 — explicit unblock accepts one exact tagged repair, carries it through completion and the next review, and preserves the original review hold.
 
 - 2026-11-28 — the completion audit now relies on the read-only queue mount: a task moved to done

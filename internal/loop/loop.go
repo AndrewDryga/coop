@@ -2068,7 +2068,7 @@ reviewAgain:
 		}
 		cs, changeErr := finalVerificationChanges(repo, loopStartHead, gateSources)
 		if changeErr == nil {
-			cs, changeErr = withEarlierReviewCommits(repo, "HEAD", cs, verifyRecords)
+			cs, changeErr = withReviewCommits(repo, "HEAD", cs, verifyRecords)
 		}
 		// A prompt that does not fit a box starts no checks either: the work stays unverified.
 		var vPrompt string
@@ -2076,6 +2076,7 @@ reviewAgain:
 			projectPolicy, _ := project.Load(repo)
 			vPrompt, changeErr = seedReviewPrompt(
 				substituteLoopVars(lc.Verify.Prompt, cs, health, verifyIDs)+"\n\n"+auditEvidencePrompt(verifyIDs)+"\n\n"+reviewContextFooter(repo, queues),
+				reviewContext{text: cs.acceptedRepairBlock(verifyIDs)},
 				reviewContext{text: cs.reviewBlock(health, verifyIDs)},
 				reviewContext{text: reviewPacket(repo, projectPolicy, nil, cs), standIn: reviewPacketStandIn},
 			)

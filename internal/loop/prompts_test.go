@@ -17,6 +17,21 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
+func TestDefaultSignoffAllowsOnlyHostApprovedTaggedRepair(t *testing.T) {
+	for _, want := range []string{
+		"diff of its commits",
+		"exactly one reachable commit",
+		"ONLY the exact original/repair pair named in the host-approved tagged-repair context block",
+		"examine both commits",
+		"later untagged repairs",
+		"reject every other duplicate",
+	} {
+		if !strings.Contains(defaultSignoffPrompt, want) {
+			t.Errorf("default signoff instructions missing %q", want)
+		}
+	}
+}
+
 // The loop prompts must name the queue AND AGENTS.md as absolute in-box paths: gemini's
 // read_file rejects a relative path, so a relative ".agent/tasks" left gemini/codex fork loops
 // unable to read their own queue (claude resolved it against cwd and was fine).

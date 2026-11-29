@@ -3,6 +3,7 @@ package tasks
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,14 @@ func TestTaggedRepairSurvivesCompletionAndAnotherReview(t *testing.T) {
 			}
 			if err := assignment.Lease.Release(); err != nil {
 				t.Fatal(err)
+			}
+			initial, err := LoadPendingReviews(repo, []string{root})
+			if err != nil || len(initial.Subjects) != 1 {
+				t.Fatalf("initial review debt = %+v, %v", initial, err)
+			}
+			ordinary, err := PendingReviewCommits(repo, "HEAD", initial.Subjects)
+			if err != nil || !slices.Equal(ordinary[done.ID], pendingReviewTaskCommitSHAs(t, repo, done.ID)) || len(ordinary[done.ID]) != 1 {
+				t.Fatalf("ordinary pending-review commits = %v, %v", ordinary, err)
 			}
 			reopen := reopenForRework(t, repo, root, done)
 			reopen.Finding = "handle the error path"
@@ -64,6 +73,16 @@ func TestTaggedRepairSurvivesCompletionAndAnotherReview(t *testing.T) {
 				cohort.Subjects[0].Finding != reopen.Finding || cohort.Subjects[0].ReclosedWithoutCommit {
 				t.Fatalf("completed debt lost accepted repair/finding: %+v, %v", cohort, err)
 			}
+			resolved, err := PendingReviewCommits(repo, "HEAD", cohort.Subjects)
+			want := pendingReviewTaskCommitSHAs(t, repo, done.ID)
+			if err != nil || !slices.Equal(resolved[done.ID], want) || len(resolved[done.ID]) != 2 {
+				t.Fatalf("accepted pending-review pair = %v, %v; want %v", resolved, err, want)
+			}
+			outside := cohort.Subjects[0]
+			outside.Base = resolved[done.ID][0]
+			if _, err := PendingReviewCommits(repo, "HEAD", []PendingReviewRecord{outside}); err == nil {
+				t.Fatal("pending-review API accepted a range that excludes the original commit")
+			}
 			if extra := ExtraBindings(repo, map[string]string{done.ID: StateDone}, []string{done.ID}, []string{root}); len(extra) != 0 {
 				t.Fatalf("accepted pair reported as extra bindings: %v", extra)
 			}
@@ -85,7 +104,7 @@ func TestTaggedRepairSurvivesCompletionAndAnotherReview(t *testing.T) {
 			if restored, ok, err := readPendingReviewRecord(root, done.ID); err != nil || !ok || !pendingReviewRecordMatchesExpected(restored, priorCompletion) {
 				t.Fatalf("rollback changed approval: %+v, %v, %v", restored, ok, err)
 			}
-			outside := priorCompletion
+			outside = priorCompletion
 			outside.Base = audit.BaselineHead
 			if _, err := pendingReviewSubjectCommits(repo, "HEAD", []PendingReviewRecord{outside}); err == nil {
 				t.Fatal("review accepted a range that omits its pair")
@@ -144,6 +163,26 @@ func TestTaggedRepairSurvivesCompletionAndAnotherReview(t *testing.T) {
 			}
 		})
 	}
+}
+
+func pendingReviewTaskCommitSHAs(t *testing.T, repo, id string) []string {
+	t.Helper()
+	commits, err := TaskTrailerCommits(repo, "HEAD", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shas []string
+	for _, commit := range commits {
+		if commit.Malformed || len(commit.Values) != 1 || commit.Values[0] != id {
+			continue
+		}
+		sha := forkspace.GitOut(repo, "rev-parse", commit.Info.SHA)
+		if !validAuditReopenHead(sha) {
+			t.Fatalf("resolved task commit %q is not a full SHA", sha)
+		}
+		shas = append(shas, sha)
+	}
+	return shas
 }
 
 func TestTaggedRepairCannotBeGrantedByAutomaticUnblock(t *testing.T) {

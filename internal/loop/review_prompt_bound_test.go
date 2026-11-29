@@ -248,6 +248,40 @@ func TestSeedReviewPromptLeavesOutWholeOptionalBlocksUntilItFits(t *testing.T) {
 	}
 }
 
+func TestSeedReviewPromptKeepsRequiredTaggedRepairWhenPacketIsDropped(t *testing.T) {
+	cs := loopChangeSet{tasks: []taskChanges{{
+		id: "task-a", acceptedRepair: [2]string{
+			"0123456789abcdef0123456789abcdef01234567",
+			"89abcdef0123456789abcdef0123456789abcdef",
+		},
+	}}}
+	required := reviewContext{text: cs.acceptedRepairBlock([]string{"task-a"})}
+	packetBody := strings.Repeat("optional packet ", reviewPromptLimit/len("optional packet ")+1)
+	packet := reviewContext{text: "\n\nBEGIN PACKET\n" + packetBody + "\nEND PACKET\n", standIn: reviewPacketStandIn}
+	base := "Review the task.\n\nFINAL RESPONSE FORMAT: one line."
+
+	got, err := seedReviewPrompt(base, required, packet)
+	if err != nil || len(got) > reviewPromptLimit {
+		t.Fatalf("prompt after dropping optional packet = %d bytes, %v", len(got), err)
+	}
+	for _, want := range []string{
+		"Host-approved tagged-repair context", "task-a",
+		"0123456789abcdef0123456789abcdef01234567",
+		"89abcdef0123456789abcdef0123456789abcdef",
+		reviewPacketStandIn, "FINAL RESPONSE FORMAT: one line.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("bounded prompt lost required context %q:\n%s", want, got)
+		}
+	}
+	if got, err := seedReviewPrompt(strings.Repeat("x", reviewPromptLimit)+base, required, packet); err == nil || got != "" {
+		t.Fatal("oversized required context did not refuse the prompt")
+	}
+	if strings.Contains(got, "BEGIN PACKET") || strings.Contains(got, "optional packet") || strings.Contains(got, "END PACKET") {
+		t.Error("optional packet was not dropped as a whole")
+	}
+}
+
 // The packet's budget is in bytes, like the limit it serves: a diff in a script of two bytes a
 // character, each one column wide, must not double it, and the cut must not split a character or
 // lose the END marker.

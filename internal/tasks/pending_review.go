@@ -358,20 +358,24 @@ func pendingReviewSubjectBase(subject PendingReviewRecord) string {
 	return subject.Plan.BaseHead
 }
 
-// pendingReviewSubjectCommits finds each subject's one commit: the commit in its review range whose
+// PendingReviewCommits resolves subjects supplied by host pending-review authority, never task
+// notes. It finds each subject's commit in its review range whose
 // sole Coop-Task trailer names it. A box writes commit messages, so the search never looks at
 // history the host-recorded base already had. The range is read the way git reads it, as the
 // commits reachable from HEAD and not from the base, so a start commit the run amended (the recovery
 // recipe for a commit that lost its folder move) or re-signed still bounds it. Signing rewrites
 // commit IDs but keeps every trailer, so a signed run still finds its commits. A dropped or
 // duplicated commit is a *PendingReviewCommitsError, except for an exact host-accepted repair pair.
-func pendingReviewSubjectCommits(repo, head string, subjects []PendingReviewRecord) (map[string]string, error) {
+func PendingReviewCommits(repo, head string, subjects []PendingReviewRecord) (map[string][]string, error) {
+	if len(subjects) == 0 {
+		return nil, nil
+	}
 	after, err := rawReachableAuditCommits(repo, head)
 	if err != nil {
 		return nil, fmt.Errorf("read the history final review covers: %w", err)
 	}
 	earlier := map[string]map[string]bool{}
-	found := make(map[string]string, len(subjects))
+	found := make(map[string][]string, len(subjects))
 	for _, subject := range subjects {
 		id, base := subject.Task.Ref.ID, pendingReviewSubjectBase(subject)
 		before, ok := earlier[base]
@@ -400,14 +404,14 @@ func pendingReviewSubjectCommits(repo, head string, subjects []PendingReviewReco
 			if len(shas) != 2 || !slices.Contains(shas, pair[0]) || !slices.Contains(shas, pair[1]) {
 				return nil, fmt.Errorf("task %s's original and accepted repair must both be inside its final-review range", id)
 			}
-			found[id] = pair[0]
+			found[id] = pair
 			continue
 		}
 		if len(shas) != 1 {
 			return nil, &PendingReviewCommitsError{TaskID: id, Base: base, OwnBase: subject.Base != "", Found: len(shas),
 				Commits: describeTaskCommits(repo, shas)}
 		}
-		found[id] = shas[0]
+		found[id] = shas
 	}
 	return found, nil
 }
@@ -446,20 +450,18 @@ func pendingReviewNewBase(repo string, subject PendingReviewRecord) (string, err
 	return anchor, err
 }
 
-// PendingReviewEarlierCommits returns the commit of each subject anchored before the run's base, a
-// task another session committed before the loop started: the run's own range does not show it, and
-// a reviewer must see what its verdict accepts.
-func PendingReviewEarlierCommits(repo, head string, subjects []PendingReviewRecord) (map[string]string, error) {
-	var anchored []PendingReviewRecord
-	for _, subject := range subjects {
-		if subject.Base != "" {
-			anchored = append(anchored, subject)
-		}
+// pendingReviewSubjectCommits keeps the original binding as each subject's anchor after validating
+// all its commits. Callers building reviewer context use PendingReviewCommits to retain the pair.
+func pendingReviewSubjectCommits(repo, head string, subjects []PendingReviewRecord) (map[string]string, error) {
+	commits, err := PendingReviewCommits(repo, head, subjects)
+	if err != nil {
+		return nil, err
 	}
-	if len(anchored) == 0 {
-		return nil, nil
+	anchors := make(map[string]string, len(commits))
+	for id, shas := range commits {
+		anchors[id] = shas[0]
 	}
-	return pendingReviewSubjectCommits(repo, head, anchored)
+	return anchors, nil
 }
 
 // pendingReviewHead resolves the one commit a final-review step reads all of its history from, so a

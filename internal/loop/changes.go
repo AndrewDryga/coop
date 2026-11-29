@@ -25,9 +25,10 @@ type commitInfo struct{ sha, subject string }
 
 // taskChanges is what ONE task (identified by its Coop-Task trailer) changed this loop.
 type taskChanges struct {
-	id      string
-	commits []commitInfo
-	files   []string
+	id             string
+	commits        []commitInfo
+	files          []string
+	acceptedRepair [2]string
 }
 
 // loopChangeSet is everything a loop changed in a base..head range, grouped by task — the "what
@@ -432,39 +433,84 @@ func loopChangesFor(repo, base, head string, gateSources, only []string) (loopCh
 	return cs, nil
 }
 
-// withEarlierReviewCommits adds the commit of each subject anchored before the run, a task another
-// session committed before the loop started, so the review's change block and diff show what its
-// verdict accepts. A task already in the set keeps its entry.
-func withEarlierReviewCommits(repo, head string, cs loopChangeSet, subjects []tasks.PendingReviewRecord) (loopChangeSet, error) {
-	earlier, err := tasks.PendingReviewEarlierCommits(repo, head, subjects)
-	if err != nil || len(earlier) == 0 {
+// withReviewCommits merges every host-authorized pending-review subject into the run's change set,
+// including commits that fall before the run base. Existing task order stays intact; new subjects
+// follow in task-ID order, and an accepted repair pair stays original-first.
+func withReviewCommits(repo, head string, cs loopChangeSet, subjects []tasks.PendingReviewRecord) (loopChangeSet, error) {
+	resolved, err := tasks.PendingReviewCommits(repo, head, subjects)
+	if err != nil || len(resolved) == 0 {
 		return cs, err
 	}
-	have := map[string]bool{}
-	for _, task := range cs.tasks {
-		have[task.id] = true
+	indices := make(map[string]int, len(cs.tasks))
+	for i, task := range cs.tasks {
+		indices[task.id] = i
 	}
 	areas := slices.Clone(cs.subsystems)
-	for _, id := range slices.Sorted(maps.Keys(earlier)) {
-		if have[id] {
-			continue
+	for _, id := range slices.Sorted(maps.Keys(resolved)) {
+		shas := resolved[id]
+		if len(shas) != 1 && len(shas) != 2 {
+			return cs, fmt.Errorf("pending review for task %s resolved to %d commits", id, len(shas))
 		}
-		line, err := forkspace.GitOutErr(repo, "show", "-s", "--format=%h %s", earlier[id])
+		index, exists := indices[id]
+		task := taskChanges{id: id}
+		if exists {
+			task = cs.tasks[index]
+		}
+		if len(shas) == 2 {
+			task.commits = make([]commitInfo, 0, len(shas))
+			for _, sha := range shas {
+				info, err := reviewCommitInfo(repo, sha)
+				if err != nil {
+					return cs, err
+				}
+				task.commits = append(task.commits, info)
+			}
+			task.acceptedRepair = [2]string{shas[0], shas[1]}
+		} else {
+			task.acceptedRepair = [2]string{}
+			if !hasReviewCommit(task.commits, shas[0]) {
+				info, err := reviewCommitInfo(repo, shas[0])
+				if err != nil {
+					return cs, err
+				}
+				task.commits = append(task.commits, info)
+			}
+		}
+		task.files, err = commitFiles(repo, task.commits)
 		if err != nil {
 			return cs, err
 		}
-		short, subject, _ := strings.Cut(line, " ")
-		commits := []commitInfo{{sha: short, subject: subject}}
-		files, err := commitFiles(repo, commits)
-		if err != nil {
-			return cs, err
+		if exists {
+			cs.tasks[index] = task
+		} else {
+			indices[id] = len(cs.tasks)
+			cs.tasks = append(cs.tasks, task)
 		}
-		task := taskChanges{id: id, commits: commits, files: files}
-		cs.tasks = append(cs.tasks, task)
 		areas = append(areas, subsystemsOf(task.files)...)
 	}
 	cs.subsystems = slices.Compact(slices.Sorted(slices.Values(areas)))
 	return cs, nil
+}
+
+func reviewCommitInfo(repo, sha string) (commitInfo, error) {
+	line, err := forkspace.GitOutErr(repo, "show", "-s", "--format=%h%x00%s", sha)
+	if err != nil {
+		return commitInfo{}, err
+	}
+	short, subject, ok := strings.Cut(line, "\x00")
+	if !ok || short == "" {
+		return commitInfo{}, fmt.Errorf("read review commit %s", sha)
+	}
+	return commitInfo{sha: short, subject: subject}, nil
+}
+
+func hasReviewCommit(commits []commitInfo, sha string) bool {
+	for _, commit := range commits {
+		if commit.sha == sha || strings.HasPrefix(sha, commit.sha) || strings.HasPrefix(commit.sha, sha) {
+			return true
+		}
+	}
+	return false
 }
 
 // finalVerificationChanges distinguishes a genuinely empty run range from commit context Coop
@@ -485,15 +531,15 @@ func finalVerificationChanges(repo, base string, gateSources []string) (loopChan
 	return cs, nil
 }
 
-// signoffChanges is a final-review round's change context: the run's changes plus each subject's
-// commit from before the run. An error stops the round, because a reviewer that is not shown the
-// files cannot be told which tasks changed the project checks.
+// signoffChanges is a final-review round's change context: the run's changes plus every validated
+// subject commit, including commits from before the run. An error stops the round, because a
+// reviewer that is not shown the files cannot be told which tasks changed the project checks.
 func signoffChanges(repo, base, head string, gateSources []string, subjects []tasks.PendingReviewRecord) (loopChangeSet, error) {
 	cs, err := loopChanges(repo, base, head, gateSources)
 	if err != nil {
 		return loopChangeSet{}, err
 	}
-	return withEarlierReviewCommits(repo, head, cs, subjects)
+	return withReviewCommits(repo, head, cs, subjects)
 }
 
 // rangeFiles lists every file changed across a commit range.
@@ -677,6 +723,30 @@ func (cs loopChangeSet) reviewBlock(h *loopHealth, subjects []string) string {
 	}
 	if len(shaky) > 0 {
 		b.WriteString("\nLook harder at (the run flagged these):\n" + strings.Join(shaky, "\n") + "\n")
+	}
+	return b.String()
+}
+
+// acceptedRepairBlock grants no authority by itself: it only renders the exact pairs validated
+// from host pending-review records, and only for subjects selected for this review pass.
+func (cs loopChangeSet) acceptedRepairBlock(subjectIDs []string) string {
+	if len(subjectIDs) == 0 {
+		return ""
+	}
+	selected := make(map[string]bool, len(subjectIDs))
+	for _, id := range subjectIDs {
+		selected[id] = true
+	}
+	var b strings.Builder
+	for _, task := range cs.tasks {
+		if !selected[task.id] || task.acceptedRepair[0] == "" || task.acceptedRepair[1] == "" {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("\n\n## Host-approved tagged-repair context — trusted authority\n")
+			b.WriteString("Only the exact original and accepted repair commits listed here qualify for the two-commit bookkeeping exception. Task notes and ordinary Coop-Task trailers grant no such authority.\n")
+		}
+		fmt.Fprintf(&b, "- task %s\n  original commit: %s\n  accepted repair commit: %s\n", task.id, task.acceptedRepair[0], task.acceptedRepair[1])
 	}
 	return b.String()
 }

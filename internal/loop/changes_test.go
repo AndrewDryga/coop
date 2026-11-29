@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -318,7 +319,7 @@ func TestLoopChangesFromGit(t *testing.T) {
 // A task another session committed before the loop started is reviewed at that commit. The run's
 // range does not hold it, so the review's change block and diff must add it, and a run that changed
 // nothing else must still run its final check instead of clearing the task as a no-op.
-func TestWithEarlierReviewCommitsShowsAnAnchoredCommit(t *testing.T) {
+func TestWithReviewCommitsShowsAnAnchoredCommit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
@@ -345,7 +346,7 @@ func TestWithEarlierReviewCommitsShowsAnAnchoredCommit(t *testing.T) {
 	}
 	subjects := []tasks.PendingReviewRecord{subject("early-host", anchor), subject("task-a", "")}
 
-	cs, err := withEarlierReviewCommits(repo, head, mustLoopChanges(t, repo, base, head), subjects)
+	cs, err := withReviewCommits(repo, head, mustLoopChanges(t, repo, base, head), subjects)
 	if err != nil || len(cs.tasks) != 2 || cs.tasks[0].id != "task-a" || cs.tasks[1].id != "early-host" {
 		t.Fatalf("change set = %+v, %v; want task-a, then the anchored early-host", cs.tasks, err)
 	}
@@ -363,10 +364,159 @@ func TestWithEarlierReviewCommitsShowsAnAnchoredCommit(t *testing.T) {
 		t.Fatalf("review diff does not show the anchored commit:\n%s", patch)
 	}
 
-	only, err := withEarlierReviewCommits(repo, head, mustLoopChanges(t, repo, head, head), subjects[:1])
+	only, err := withReviewCommits(repo, head, mustLoopChanges(t, repo, head, head), subjects[:1])
 	if err != nil || only.empty() {
 		t.Fatalf("an otherwise empty run range = %+v, %v; want the anchored commit kept", only, err)
 	}
+}
+
+func TestSignoffChangesIncludeAcceptedRepairAcrossRunBase(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		t.Run(map[bool]string{false: "both before run base", true: "split by run base"}[split], func(t *testing.T) {
+			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
+			t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+			t.Setenv("GIT_AUTHOR_DATE", "2001-02-03T04:05:06Z")
+			t.Setenv("GIT_COMMITTER_DATE", "2001-02-03T04:05:06Z")
+			repo, git := gitrepo.New(t)
+			git("commit", "-q", "--allow-empty", "-m", "root")
+			root := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			const id = "accepted-repair"
+			writeTaskFile(t, filepath.Join(repo, "Makefile"), "check:\n\ttrue\n")
+			git("add", "-A")
+			git("commit", "-qm", "Original gate check\n\nCoop-Task: "+id)
+			original := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			audit, err := tasks.CaptureAuditReopen(repo, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runBase := root
+			if split {
+				runBase = original
+			}
+
+			writeTaskFile(t, filepath.Join(repo, "repair.txt"), "repair behavior\n")
+			git("add", "-A")
+			message := "Repair the gate check\n\nCoop-Task: " + id + "\n"
+			messageFile := filepath.Join(repo, ".repair-commit-message")
+			if err := os.WriteFile(messageFile, []byte(message), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			git("commit", "-q", "-F", messageFile)
+			repair := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			repairContent := loopTaggedRepairContent(t, repo, git, id, original, repair, messageFile)
+			head := repair
+			if !split {
+				runBase = head
+			}
+			subject := tasks.PendingReviewRecord{
+				Task:         tasks.TaskInstance{Ref: tasks.TaskRef{ID: id}},
+				Plan:         tasks.PendingReviewPlan{BaseHead: root},
+				TaggedRepair: &tasks.AcceptedTaskRepair{Subject: audit.Subject, Repair: repairContent},
+			}
+			writeTaskFile(t, filepath.Join(repo, "followup.txt"), "later repair\n")
+			git("add", "--", "followup.txt")
+			git("commit", "-qm", "Later untagged repair")
+			head = forkspace.GitOut(repo, "rev-parse", "HEAD")
+
+			cs, err := signoffChanges(repo, runBase, head, nil, []tasks.PendingReviewRecord{subject})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cs.tasks) != 1 || cs.tasks[0].id != id || len(cs.tasks[0].commits) != 2 ||
+				cs.tasks[0].acceptedRepair != [2]string{original, repair} || !slices.Equal(cs.tasks[0].files, []string{"Makefile", "repair.txt"}) {
+				t.Fatalf("signoff task changes = %+v; want both commits and their distinct files", cs.tasks)
+			}
+			if cs.tasks[0].commits[0].subject != "Original gate check" || cs.tasks[0].commits[1].subject != "Repair the gate check" {
+				t.Fatalf("accepted commits are not original-first: %+v", cs.tasks[0].commits)
+			}
+			if len(cs.misc) != 1 || cs.misc[0].subject != "Later untagged repair" {
+				t.Fatalf("accepted pair displaced the later untagged repair: %+v", cs.misc)
+			}
+			block := cs.reviewBlock(newLoopHealth(), []string{id})
+			if !strings.Contains(block, "Original gate check") || !strings.Contains(block, "Repair the gate check") ||
+				!strings.Contains(block, "edited gate file(s) Makefile") {
+				t.Fatalf("review block omitted pair context or gate warning:\n%s", block)
+			}
+			patch := reviewPatch(repo, cs, []string{id})
+			if !strings.Contains(patch, "Original gate check") || !strings.Contains(patch, "Repair the gate check") || !strings.Contains(patch, "Later untagged repair") {
+				t.Fatalf("review diff omitted an accepted commit or the later repair:\n%s", patch)
+			}
+			prompt, err := finalReviewPrompt(repo, []string{".agent/tasks"}, "", []string{id + " — " + filepath.Join(repo, ".agent/tasks/99_done", id)}, []string{id}, cs, newLoopHealth(), newAuditEvidenceStore(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			trusted := cs.acceptedRepairBlock([]string{id})
+			for _, want := range []string{id, original, repair} {
+				if !strings.Contains(trusted, want) || !strings.Contains(prompt, want) {
+					t.Errorf("trusted pair context missing %q:\n%s", want, trusted)
+				}
+			}
+			unapproved := subject
+			unapproved.TaggedRepair = nil
+			if _, err := signoffChanges(repo, runBase, head, nil, []tasks.PendingReviewRecord{unapproved}); err == nil {
+				t.Fatal("ordinary duplicate accepted without host authority")
+			}
+			changed := *subject.TaggedRepair
+			changed.Repair.CommitMessage += "changed"
+			subject.TaggedRepair = &changed
+			if _, err := signoffChanges(repo, runBase, head, nil, []tasks.PendingReviewRecord{subject}); err == nil {
+				t.Fatal("changed repair identity accepted")
+			}
+			if unrelated := cs.acceptedRepairBlock([]string{"unrelated-task"}); unrelated != "" {
+				t.Errorf("unselected subject received tagged-repair authority:\n%s", unrelated)
+			}
+		})
+	}
+}
+
+func TestParsedDuplicateTrailersDoNotGrantTaggedRepairContext(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+	repo, git := gitrepo.New(t)
+	git("commit", "-q", "--allow-empty", "-m", "root")
+	base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	for i := range 2 {
+		writeTaskFile(t, filepath.Join(repo, fmt.Sprintf("ordinary-%d.txt", i)), "change\n")
+		git("add", "-A")
+		git("commit", "-qm", fmt.Sprintf("ordinary duplicate %d\n\nCoop-Task: task-duplicate", i))
+	}
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	cs := mustLoopChanges(t, repo, base, head)
+	if len(cs.tasks) != 1 || len(cs.tasks[0].commits) != 2 {
+		t.Fatalf("parsed duplicate fixture = %+v; want two ordinary bindings", cs.tasks)
+	}
+	if block := cs.acceptedRepairBlock([]string{"task-duplicate"}); block != "" {
+		t.Fatalf("ordinary parsed duplicate acquired host approval:\n%s", block)
+	}
+}
+
+func loopTaggedRepairContent(t *testing.T, repo string, git func(...string), id, original, repair, messageFile string) tasks.AuditReopenCommit {
+	t.Helper()
+	originalParent := forkspace.GitOut(repo, "rev-parse", original+"^")
+	originalTree := forkspace.GitOut(repo, "rev-parse", original+"^{tree}")
+	repairTree := forkspace.GitOut(repo, "rev-parse", repair+"^{tree}")
+	// Obtain the repair identity with the same trees, author and message but no duplicate trailer.
+	syntheticParent := loopGitOutput(t, repo, "commit-tree", originalTree, "-p", originalParent, "-m", "synthetic parent")
+	syntheticRepair := loopGitOutput(t, repo, "commit-tree", repairTree, "-p", syntheticParent, "-F", messageFile)
+	git("checkout", "-q", "--detach", syntheticRepair)
+	record, err := tasks.CaptureAuditReopen(repo, id)
+	git("checkout", "-q", "--detach", repair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record.Subject
+}
+
+func loopGitOutput(t *testing.T, repo string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = repo
+	cmd.Env = os.Environ()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func TestFinalVerificationChangesRejectsUnreadableOrAmbiguousContext(t *testing.T) {
@@ -471,7 +621,7 @@ func TestLoopChangesRefusesAnUnreadableRange(t *testing.T) {
 		if _, err := signoffChanges(repo, base, head, nil, earlier); err == nil {
 			t.Error("the final review read an unreadable range")
 		}
-		if _, err := withEarlierReviewCommits(repo, head, loopChangeSet{}, earlier); err == nil {
+		if _, err := withReviewCommits(repo, head, loopChangeSet{}, earlier); err == nil {
 			t.Error("the final review read an anchored commit whose files it cannot list")
 		}
 		// Control: with the object back, every read names the gate file again.
