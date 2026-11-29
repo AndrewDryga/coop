@@ -4,3 +4,5 @@ It does not change .agent/project.yaml.
 
 To restore approval:
   coop approve
+
+Remove the network approval for /Users/example/Projects/coop-test? [y/N] ✓ Network approval removed for /Users/example/Projects/coop-test

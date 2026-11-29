@@ -67,14 +67,14 @@ func (a *app) cmdNetForget(args []string) (int, error) {
 	if path, err = filepath.Abs(path); err != nil {
 		return 1, err
 	}
-	return forgetProject(context.Background(), path, func() bool {
+	return forgetProject(context.Background(), path, func(prompt string) bool {
 		fmt.Fprintln(os.Stderr)
-		return ui.Confirm(netForgetPrompt, false)
+		return ui.Confirm(prompt, false)
 	})
 }
 
 // forgetProject is `coop net forget` for the project at path, with a person there to answer.
-func forgetProject(ctx context.Context, path string, confirm func() bool) (int, error) {
+func forgetProject(ctx context.Context, path string, confirm func(string) bool) (int, error) {
 	review, err := box.ReviewProjectNetworkForget(path)
 	if err != nil {
 		return 1, err
@@ -92,7 +92,9 @@ func forgetProject(ctx context.Context, path string, confirm func() bool) (int, 
 		ui.Detail("If it was a symlink, its approval belongs to the folder it pointed to: forget that folder instead.")
 		return 0, nil
 	}
-	err = confirmNetForget(ctx, review, os.Stderr, confirm)
+	err = confirmNetForget(ctx, review, os.Stderr, func() bool {
+		return confirm(netForgetPromptForPath(review.Path()))
+	})
 	declined := errors.Is(err, errNetDeclined)
 	if declined {
 		err = nil
@@ -104,7 +106,7 @@ func forgetProject(ctx context.Context, path string, confirm func() bool) (int, 
 		ui.Note("%s", netForgetCancelled)
 		return 1, nil
 	}
-	return reportNetChange(err, netForgetForgotten)
+	return reportNetChange(err, netForgetSuccessForPath(review.Path()))
 }
 
 // errNetDeclined is a confirmation answered "no". It carries no message of its
@@ -115,8 +117,6 @@ var errNetDeclined = errors.New("declined")
 // for a fresh approval — so the review above them can be the approval itself.
 const (
 	netForgetTitle     = "This resets this project's network approvals."
-	netForgetPrompt    = "Reset approvals?"
-	netForgetForgotten = "Network approvals reset"
 	netForgetCancelled = "Cancelled. Network approvals were kept."
 	netForgetNothing   = "No network approval is saved for this project."
 	netForgetRestore   = "To restore approval:"
@@ -124,6 +124,14 @@ const (
 	netForgetGone      = "The project folder no longer exists."
 	netForgetEffect    = "It does not change .agent/project.yaml."
 )
+
+func netForgetPromptForPath(path string) string {
+	return fmt.Sprintf("Remove the network approval for %s?", ui.SafeInline(path))
+}
+
+func netForgetSuccessForPath(path string) string {
+	return fmt.Sprintf("Network approval removed for %s", ui.SafeInline(path))
+}
 
 // netForgetReview is what the confirmation needs: the approval it would remove,
 // whether the project is gone, and one commit that consumes it.

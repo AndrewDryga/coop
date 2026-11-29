@@ -65,6 +65,9 @@ func ReviewProjectNetworkForget(project string) (_ *ProjectNetworkForget, err er
 // Approval is what would be removed, nil when nothing is remembered here.
 func (f *ProjectNetworkForget) Approval() *networkstate.Approval { return f.record.Approval }
 
+// Path is the canonical project path the approval was reviewed for.
+func (f *ProjectNetworkForget) Path() string { return f.record.Path }
+
 // OldFiles are the records an older coop filed for this project, which a commit also removes.
 func (f *ProjectNetworkForget) OldFiles() []string { return f.record.OldFiles() }
 

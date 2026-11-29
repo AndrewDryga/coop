@@ -223,12 +223,49 @@ func TestForgetDeclinedKeepsTheApprovalAndExitsOne(t *testing.T) {
 	}
 	var code int
 	var err error
-	out := captureStderr(t, func() { code, err = forgetProject(t.Context(), repo, func() bool { return false }) })
+	var asked string
+	out := captureStderr(t, func() {
+		code, err = forgetProject(t.Context(), repo, func(prompt string) bool {
+			asked = prompt
+			return false
+		})
+	})
 	if code != 1 || err != nil || !strings.HasSuffix(out, netForgetCancelled+"\n") || strings.Contains(out, "✗") {
 		t.Fatalf("code=%d err=%v out=%s", code, err, out)
 	}
+	if asked != netForgetPromptForPath(repo) {
+		t.Errorf("forget prompt = %q, want %q", asked, netForgetPromptForPath(repo))
+	}
 	if access, err := box.ProjectNetworkAccess(t.Context(), a.cfg, repo); err != nil || access.Approval == nil {
 		t.Fatalf("a declined forget removed the approval: %+v, %v", access.Approval, err)
+	}
+}
+
+func TestForgetUsesCanonicalPathForPromptAndSuccess(t *testing.T) {
+	a, repo := servicesProject(t, approveOtherRule, "")
+	if code, _, out, err := runApprove(t, a, repo, func(string) bool { return true }); code != 0 || err != nil {
+		t.Fatalf("approval: code=%d err=%v out=%s", code, err, out)
+	}
+	alias := filepath.Join(t.TempDir(), "project-link")
+	if err := os.Symlink(repo, alias); err != nil {
+		t.Fatal(err)
+	}
+	var asked string
+	var code int
+	var err error
+	out := captureStderr(t, func() {
+		code, err = forgetProject(t.Context(), alias, func(prompt string) bool {
+			asked = prompt
+			return true
+		})
+	})
+	wantPrompt := netForgetPromptForPath(repo)
+	wantSuccess := netForgetSuccessForPath(repo)
+	if code != 0 || err != nil || asked != wantPrompt || !strings.Contains(out, "✓ "+wantSuccess+"\n") {
+		t.Fatalf("code=%d err=%v asked=%q output=%s; want prompt %q and success %q", code, err, asked, out, wantPrompt, wantSuccess)
+	}
+	if strings.Contains(asked, alias) || strings.Contains(out, alias) {
+		t.Fatalf("forget output used symlink path %q: prompt=%q output=%s", alias, asked, out)
 	}
 }
 
@@ -240,7 +277,7 @@ func TestForgetAPathWithNothingSavedSaysSo(t *testing.T) {
 	var code int
 	var err error
 	out := captureStderr(t, func() {
-		code, err = forgetProject(t.Context(), path, func() bool {
+		code, err = forgetProject(t.Context(), path, func(string) bool {
 			t.Error("it asked about nothing")
 			return false
 		})

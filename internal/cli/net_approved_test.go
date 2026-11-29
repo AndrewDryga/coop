@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -496,11 +498,22 @@ func (f netForgetFixture) Commit(context.Context) error     { return nil }
 func TestApprovedNetForget(t *testing.T) {
 	filtered := netForgetFixture{approval: &networkstate.Approval{Posture: egress.Filtered,
 		Envelope: []egress.Rule{netApprovedRule("github.com"), netApprovedRule("registry.npmjs.org")}}}
+	const project = "/Users/example/Projects/coop-test"
 	var b bytes.Buffer
-	if err := confirmNetForget(context.Background(), filtered, &b, func() bool { return true }); err != nil {
-		t.Fatalf("confirm: %v", err)
-	}
-	assertApprovedOutput(t, "25a-net-forget-confirm", b.String())
+	restore := ui.AnswerConfirmationsFrom(strings.NewReader("y\n"))
+	t.Cleanup(restore)
+	printed := captureStderr(t, func() {
+		if err := confirmNetForget(context.Background(), filtered, &b, func() bool {
+			fmt.Fprintln(os.Stderr)
+			return ui.Confirm(netForgetPromptForPath(project), false)
+		}); err != nil {
+			t.Fatalf("confirm: %v", err)
+		}
+		if code, err := reportNetChange(nil, netForgetSuccessForPath(project)); code != 0 || err != nil {
+			t.Fatalf("success: (%d, %v)", code, err)
+		}
+	})
+	assertApprovedOutput(t, "25a-net-forget-confirm", b.String()+printed)
 
 	gone := netForgetFixture{approval: &networkstate.Approval{Posture: egress.Open}, gone: true}
 	b.Reset()
