@@ -2,8 +2,8 @@
 name: session-awaiting-validation-runtime-cleanup
 description: every started turn retains its exact runtime receipt through teardown; awaiting-validation owns durable candidate authority but no live provider runtime
 subsystem: sessions
-sources: [internal/session/store.go, internal/sessionsvc/acp.go, internal/sessionsvc/service.go, internal/forkspace/generation.go, internal/forkspace/reservation.go]
-updated: 2026-11-04
+sources: [internal/session/store.go, internal/sessionsvc/acp.go, internal/sessionsvc/service.go, internal/sessionsvc/cancellation_settlement_test.go, internal/forkspace/generation.go, internal/forkspace/reservation.go]
+updated: 2026-11-29
 ---
 
 # Awaiting validation is durable authority, not runtime authority
@@ -100,6 +100,11 @@ cleanup ownership and unsettled usage, including cleanup failures nested in join
 Successful settlement clears the earlier uncertainty diagnostic. A natural completion remains
 completed while the cancellation receipt records the observed terminal result.
 
+The cancellation-settlement fake waits for the accepted cancel request before it finishes:
+`ctx.Done()` also closes for an expired deadline, which can otherwise let `FailTurn` run before
+cancellation admission. The recorded-cleanup path marks cleanup failure before the terminal
+failure, matching the ACP runner's ordering.
+
 A quarantined idle session may close after exact private-runtime proof under the session runtime
 lock. The runner must support unproven-session cleanup; ordinary workspace cleanup is never a
 fallback. The current revision, parked activity and empty active/queued turn set are required,
@@ -109,6 +114,7 @@ before validating the workspace's later identity; a fresh key cannot close a ter
 
 ## Changelog
 
+- 2026-11-29 — added deadline cases to cancellation-settlement coverage and matched cleanup recording before terminal failure.
 - 2026-11-04 — preserved unused foreign warm receipts after container restarts while fencing reuse; exact runtime proof releases capacity, and busy/crossed/mixed evidence stays held.
 - 2026-10-29 — separated quarantined close from workspace authority and preserved closed receipt replay after later workspace loss; covered missing/failed proof, stale state, queued turns and racing admission.
 - 2026-10-28 — tied uncertain cancellation settlement to completed runtime/usage cleanup; verified delayed teardown, caller cancellation, natural completion, and retained cleanup failures.
