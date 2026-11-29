@@ -2932,11 +2932,20 @@ func (c *Control) fromEditor(line []byte) (handled bool, resp []byte, toAdapter 
 	changed := next != c.sel
 	// A preset owns its accounts, so an Account write there is a refused no-op. On Auto, a spawn
 	// resolves the default account; only a recovery rotation off it makes Auto a real change.
-	if h.Params.ConfigID == CoopAccountID && c.sel.Preset == "" && (h.Params.Value == "auto" || next.Account == h.Params.Value) {
+	if h.Params.ConfigID == CoopAccountID && c.sel.Preset == "" && (h.Params.Value == "auto" || next.Account != "" && next.Account == h.Params.Value) {
+		// Pinning the account Auto already runs changes future recovery policy, not the box.
+		// Keep the pick before clearing Auto, without interrupting or resending an active turn.
+		if c.sel.Account == "" && next.Account != "" && next.Account == c.autoAccount &&
+			(next.Provider == "" || next.Provider == c.lead) {
+			c.sel = next
+			changed = false
+		}
 		if h.Params.Value == "auto" && c.autoAccount != "" && (len(c.accounts) == 0 || c.autoAccount != c.accounts[0]) {
 			changed = true
 		}
-		c.autoAccount = ""
+		if h.Params.Value != "auto" || changed {
+			c.autoAccount = ""
+		}
 		c.authFailed = map[string]bool{} // an explicit account action is a deliberate retry boundary
 	}
 	if changed {

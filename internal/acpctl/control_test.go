@@ -2557,9 +2557,9 @@ roles:
 	if _, restart := set("coop_provider", "codex"); !restart || c.sel.Provider != "codex" {
 		t.Errorf("provider set: restart=%v sel=%+v, want provider codex", restart, c.sel)
 	}
-	// The Account dropdown switches to one of the (current) lead's credentials.
-	if _, restart := set("coop_account", "work"); !restart || c.sel.Account != "work" {
-		t.Errorf("account set: restart=%v sel=%+v, want account work", restart, c.sel)
+	// SpawnTarget resolved Auto to codex@work, so selecting work pins the running account.
+	if _, restart := set("coop_account", "work"); restart || c.sel != (Selection{Provider: "codex", Account: "work"}) {
+		t.Errorf("account set: restart=%v sel=%+v, want work pinned without restart", restart, c.sel)
 	}
 	// Auto clears an explicit account selection; unknown accounts are refused no-ops.
 	if _, restart := set("coop_account", "auto"); !restart || c.sel.Account != "" {
@@ -2568,8 +2568,8 @@ roles:
 	if _, restart := set("coop_account", "ghost"); restart || c.sel.Account != "" {
 		t.Errorf("unknown account: restart=%v sel=%+v, want a refused ack", restart, c.sel)
 	}
-	if _, restart := set("coop_account", "work"); !restart {
-		t.Fatal("restoring the work pin should restart")
+	if _, restart := set("coop_account", "work"); restart || c.sel != (Selection{Provider: "codex", Account: "work"}) {
+		t.Fatalf("pinning the Auto-resolved work account: restart=%v sel=%+v, want no restart and work pinned", restart, c.sel)
 	}
 	// Preset on clears plain state; while active Provider and Account replay is a no-op.
 	if _, restart := set("coop_preset", "frontier"); !restart || c.sel != (Selection{Preset: "frontier"}) {
@@ -2618,6 +2618,199 @@ roles:
 	c.mu.Unlock()
 	if !kept {
 		t.Error("Auto replay under a preset reset the preset's rotation")
+	}
+}
+
+func TestACPControlPinResolvedAccount(t *testing.T) {
+	const session = "pin-session"
+	prompt := []byte(`{"jsonrpc":"2.0","id":"pin-prompt","method":"session/prompt","params":{"sessionId":"` + session + `","prompt":[{"type":"text","text":"hi"}]}}` + "\n")
+	limitErr := []byte(`{"jsonrpc":"2.0","id":"pin-prompt","error":{"code":-32000,"message":"You've hit your session limit"}}` + "\n")
+	cases := []struct {
+		name               string
+		initialAutoAccount string
+		replayValues       []string
+		pendingProvider    string
+		preset             bool
+		value              string
+		wantSelection      Selection
+		wantCurrentValue   string
+		wantAccountOption  bool
+		wantSpawnAccount   string
+		wantRestart        bool
+		wantResend         bool
+		checkPinnedLimit   bool
+	}{
+		{
+			name:              "default personal pins without restart",
+			value:             "personal",
+			wantSelection:     Selection{Account: "personal"},
+			wantCurrentValue:  "personal",
+			wantAccountOption: true,
+			wantSpawnAccount:  "personal",
+			checkPinnedLimit:  true,
+		},
+		{
+			name:              "Auto replay then personal pins without restart",
+			replayValues:      []string{"auto"},
+			value:             "personal",
+			wantSelection:     Selection{Account: "personal"},
+			wantCurrentValue:  "personal",
+			wantAccountOption: true,
+			wantSpawnAccount:  "personal",
+		},
+		{
+			name:              "refused replays then personal pins without restart",
+			replayValues:      []string{"ghost", ""},
+			value:             "personal",
+			wantSelection:     Selection{Account: "personal"},
+			wantCurrentValue:  "personal",
+			wantAccountOption: true,
+			wantSpawnAccount:  "personal",
+		},
+		{
+			name:               "rotated Auto on work pins without restart",
+			initialAutoAccount: "work",
+			value:              "work",
+			wantSelection:      Selection{Account: "work"},
+			wantCurrentValue:   "work",
+			wantAccountOption:  true,
+			wantSpawnAccount:   "work",
+		},
+		{
+			name:              "different account restarts and resends",
+			value:             "work",
+			wantSelection:     Selection{Account: "work"},
+			wantCurrentValue:  "work",
+			wantAccountOption: true,
+			wantSpawnAccount:  "work",
+			wantRestart:       true,
+			wantResend:        true,
+		},
+		{
+			name:              "another provider still restarts",
+			pendingProvider:   "codex",
+			value:             "personal",
+			wantSelection:     Selection{Provider: "codex", Account: "personal"},
+			wantCurrentValue:  "personal",
+			wantAccountOption: true,
+			wantSpawnAccount:  "personal",
+			wantRestart:       true,
+			wantResend:        true,
+		},
+		{
+			name:              "Auto replay stays Auto",
+			value:             "auto",
+			wantSelection:     Selection{},
+			wantCurrentValue:  "auto",
+			wantAccountOption: true,
+			wantSpawnAccount:  "personal",
+		},
+		{
+			name:              "unknown account is refused",
+			value:             "ghost",
+			wantSelection:     Selection{},
+			wantCurrentValue:  "auto",
+			wantAccountOption: true,
+			wantSpawnAccount:  "personal",
+		},
+		{
+			name:             "preset refuses account write",
+			preset:           true,
+			value:            "work",
+			wantSelection:    Selection{Preset: "frontier"},
+			wantCurrentValue: "frontier",
+			wantSpawnAccount: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestControl(t)
+			c.accounts = []string{"personal", "work"}
+			if tc.preset {
+				c.sel = Selection{Preset: "frontier"}
+			} else if tc.initialAutoAccount != "" {
+				// An earlier automatic rotation has already moved this session to work.
+				c.mu.Lock()
+				c.autoAccount = tc.initialAutoAccount
+				c.mu.Unlock()
+			}
+			before, _, ok := c.SpawnTarget()
+			if !ok {
+				t.Fatal("initial SpawnTarget was not available")
+			}
+			if tc.initialAutoAccount != "" && before.Account() != tc.initialAutoAccount {
+				t.Fatalf("initial target account = %q, want rotated Auto account %q", before.Account(), tc.initialAutoAccount)
+			}
+			if handled, _, _, restart := fromEditorPrompt(c, prompt); handled || restart {
+				t.Fatalf("prompt fixture was handled or restarted (handled=%v restart=%v)", handled, restart)
+			}
+			if tc.pendingProvider != "" {
+				c.host = withTestAccounts(c.host, map[string][]string{tc.pendingProvider: {"personal"}})
+				c.sel.Provider = tc.pendingProvider
+			}
+			for _, value := range tc.replayValues {
+				line := []byte(`{"jsonrpc":"2.0","id":"account-replay","method":"session/set_config_option","params":{"sessionId":"` + session + `","configId":"coop_account","value":"` + value + `"}}`)
+				if handled, _, _, restart := c.fromEditor(line); !handled || restart {
+					t.Fatalf("replay %q: handled=%v restart=%v, want a no-op ack", value, handled, restart)
+				}
+			}
+
+			line := []byte(`{"jsonrpc":"2.0","id":"pin-selector","method":"session/set_config_option","params":{"sessionId":"` + session + `","configId":"coop_account","value":"` + tc.value + `"}}` + "\n")
+			handled, ack, toAdapter, restart := c.fromEditor(line)
+			if !handled || len(ack) == 0 || len(toAdapter) != 0 {
+				t.Fatalf("account selector = handled %v ack %s toAdapter %s; want handled ack and no adapter request", handled, ack, toAdapter)
+			}
+			if restart != tc.wantRestart {
+				t.Errorf("restart = %v, want %v", restart, tc.wantRestart)
+			}
+			ids, result := configOptionIDs(t, ack)
+			var options []json.RawMessage
+			if err := json.Unmarshal(result["configOptions"], &options); err != nil {
+				t.Fatalf("ack configOptions: %v", err)
+			}
+			values := coopCurrentValues(t, options)
+			if tc.wantAccountOption {
+				if got := values[CoopAccountID]; got != tc.wantCurrentValue {
+					t.Errorf("ack Account currentValue = %q, want %q (options %v)", got, tc.wantCurrentValue, ids)
+				}
+			} else if got := values[CoopPresetID]; got != tc.wantCurrentValue || slices.Contains(ids, CoopAccountID) {
+				t.Errorf("preset ack currentValue = %q, options %v; want preset %q and no Account option", got, ids, tc.wantCurrentValue)
+			}
+			if got := c.selection(); got != tc.wantSelection {
+				t.Errorf("selection = %+v, want %+v", got, tc.wantSelection)
+			}
+			if tc.wantSelection.Account != "" && c.autoAccount != "" {
+				t.Errorf("pinned selection retained Auto account %q", c.autoAccount)
+			}
+			if got := c.resumePrompt(session); tc.wantResend {
+				if !bytes.Equal(got, prompt) {
+					t.Errorf("armed resend = %s, want captured prompt %s", got, prompt)
+				}
+			} else if got != nil {
+				t.Errorf("unexpected in-flight prompt resend: %s", got)
+			}
+			after, _, ok := c.SpawnTarget()
+			if !ok || after.Account() != tc.wantSpawnAccount {
+				t.Errorf("next SpawnTarget account = %q (ok=%v), want %q", after.Account(), ok, tc.wantSpawnAccount)
+			}
+
+			if tc.checkPinnedLimit {
+				out, restart := c.toEditor(limitErr)
+				if !restart || !bytes.Contains(out, []byte(`Waiting for account \"personal\" on Claude Code to reset its usage limit`)) {
+					t.Fatalf("same-account pin limit should wait on personal: restart=%v output=%s", restart, out)
+				}
+				if c.selection() != (Selection{Account: "personal"}) || !c.Cooling("claude", "personal") || c.Cooling("claude", "work") {
+					t.Errorf("rate limit changed the pinned account or cooled the wrong account: selection=%+v personal=%v work=%v", c.selection(), c.Cooling("claude", "personal"), c.Cooling("claude", "work"))
+				}
+				if got := c.resumePrompt(session); !bytes.Equal(got, prompt) {
+					t.Errorf("pinned wait resend = %s, want captured prompt %s", got, prompt)
+				}
+				if target, _, ok := c.SpawnTarget(); !ok || target.Account() != "personal" {
+					t.Errorf("pinned wait next SpawnTarget account = %q (ok=%v), want personal", target.Account(), ok)
+				}
+			}
+		})
 	}
 }
 

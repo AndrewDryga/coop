@@ -3,7 +3,7 @@ name: acp-preset-owns-toolbar
 description: Active ACP presets own the whole lead target and refuse stale Provider/Account editor replays; the box's own wire messages are the only truth the controller may cache
 subsystem: acp
 sources: [internal/agent/agent.go, internal/acpctl/control.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_e2e_test.go, internal/acpproxy/e2e_test.go, internal/cli/help.go, internal/acpctl/visible_selects.go]
-updated: 2026-11-17
+updated: 2026-11-28
 ---
 
 ACP selection is tagged: `Preset != ""` means Provider and Account are empty. A preset's ladder
@@ -16,6 +16,12 @@ it replays Preset=frontier and then hidden Provider or Account, those writes are
 no-ops and do not restart. Selecting Preset=None keeps the current effective `c.lead` as the plain
 Provider, clears Account to Auto, and never restores hidden pre-preset values.
 Manual Provider or Account selection therefore starts by selecting Preset=None.
+On plain Auto, selecting the account already resolved in `autoAccount` records an explicit pin
+without restarting the box or arming prompt resends. Compare before clearing `autoAccount`, and
+only for the same effective provider: the account name alone cannot identify the running target.
+The pin lives in `Selection.Account`, so later spawns use it and rate-limit recovery waits on that
+account instead of rotating. A different account still restarts; refused account writes stay no-ops.
+A no-op Auto replay keeps its resolved account, so a following pin still recognizes the running box.
 Only `session/set_config_option` can dispatch a Coop selector; matching `configId`/`value` fields
 on another method are not a setting change and must pass through without restart or acknowledgement.
 
@@ -56,6 +62,8 @@ provider or message type is safe only when it is plumbed through one of those �
 "routed through" the resync path is a design read, not a grep), so review is what catches a violation.
 
 ## Changelog
+- 2026-11-28 — verified Auto-to-current-account pinning against selector, spawn and recovery paths;
+  regression covers no restart/resend, later pinned recovery, real switches and refused writes.
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K1-5; checked with grep).
 - 2026-11-04 — `git log --follow` names `internal/acpctl/control.go`; `internal/cli/acpcontrol.go`
   is gone.
