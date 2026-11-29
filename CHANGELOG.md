@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop-delegate` no longer refuses a delegate for changing Git history when another worktree of the
+  same repository commits while it works. A delegate's commits, resets and ref changes in its own
+  worktree still fail; a change to a branch another worktree has checked out is no longer caught.
 - A task that waited for another can close as already satisfied after the prerequisite's accepted
   commit supplies its work. It needs no empty commit; its own edits and unaccepted commits still refuse.
 - Opening a new editor thread no longer restarts a box when its saved Account choice matches the

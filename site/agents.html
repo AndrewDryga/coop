@@ -690,7 +690,9 @@ below.</p>
 <h3 id="delegates">Delegates</h3>
 <p>Delegates share the working tree and run one at a time, and they must never commit. co:op checks
 <code>HEAD</code>, Git refs and reflogs before and after each attempt. If a delegate changes Git history,
-co:op reports an error and keeps the evidence.</p>
+co:op reports an error and keeps the evidence. Commits made meanwhile in another worktree of the
+same repository don&#39;t count, so a delegate&#39;s change to a branch another worktree has checked out
+is not caught either.</p>
 <p>co:op tries the next delegate target only after a confirmed rate limit, a failure to start or a
 refused login, and it skips that target for the rest of the run. Before trying another, it checks
 that the failed attempt changed no Git history or files, including tracked, untracked, staged and

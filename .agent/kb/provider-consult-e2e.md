@@ -3,7 +3,7 @@ name: provider-consult-e2e
 description: Verify generated coop-consult behavior through all provider arms, fallback pairs, and a four-edge live ring
 subsystem: testing
 sources: [Makefile, internal/box/image.go, internal/consult/wrapper.go, internal/consult/instructions.go, internal/preset/contract.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/agent/consult_shell.go, internal/consult/capture_ownership_test.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/preset/wrapper.go, internal/preset/wrapper_test.go, internal/loop/telemetry.go, internal/loop/iteration.go, internal/loop/streamjson_providers.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/cleanup.go, docs/agents.md, internal/loop/host.go]
-updated: 2026-11-17
+updated: 2026-11-28
 ---
 
 `make provider-scripted-e2e` is the blocking consult contract. A strict external Coop binary mounts
@@ -103,7 +103,10 @@ anchoring; `TestRoleWrappersJudgeRefusedLoginsLikeTheLoop` holds it to the loop'
 wrapper: the consult's `coop_failure_permanent` adds the generic broken-invocation phrases over the same
 text; the delegate records only exit 126/127 and the refused login. Both hand a permanent failure on. The ledger sits in the worktree, so
 the delegate's "nothing changed" snapshot excludes `.agent/runs`: its own failure row, appended before
-the comparison, otherwise stopped every in-run fallback as "changed ignored files".
+the comparison, otherwise stopped every in-run fallback as "changed ignored files". Its history
+snapshot likewise leaves out another linked worktree's HEAD reflog and checked-out branch: linked
+worktrees share refs and reflogs, so another session's commit there used to fail the delegate with
+exit 3 (`TestDelegateWrapperIgnoresAnotherWorktreesCommit`).
 
 `make provider-consult-live-e2e COOP_LIVE_TARGETS='claude,codex,gemini,grok'` is the permissive
 upstream ring; `make provider-consult-live-e2e-all` is strict. The clean child directly invokes each
@@ -139,6 +142,8 @@ in final/state/log. Wrapper fixtures preserve a partial reply at exit0; they do 
 native lead carries its caveats through synthesis. No prose-to-verdict parser is involved.
 
 ## Changelog
+- 2026-11-28 — the delegate's history snapshot leaves out another linked worktree's HEAD reflog and
+  checked-out branch (task 2026-11-28-investigate-a-delegate-history-refusal-during-an).
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K4-7; checked with grep).
 - 2026-11-06 — the loop, not the preset wiring, passes `COOP_RUN_ID` to every consult box with a
   ledger; an unusable ledger is reported once per box instead of skipped silently.

@@ -37,7 +37,9 @@ func delegateArm(name, body string) string {
 // shared worktree, with the role's contract prepended to the prompt, and enforces the
 // guarantees the host can't watch from outside the box:
 //   - commit: never — HEAD, refs, and reflogs are recorded before and after; if the
-//     delegate mutates history, the wrapper exits non-zero and leaves the evidence.
+//     delegate mutates history, the wrapper exits non-zero and leaves the evidence. Another
+//     linked worktree's HEAD and checked-out branch are left out: its commits are not the
+//     delegate's.
 //   - concurrent: never — a kernel flock serializes delegate runs; a second call waits
 //     for the bounded lock deadline.
 //   - one level — a delegate child receives COOP_DELEGATE_DEPTH=1, and another wrapper
@@ -243,12 +245,29 @@ snapshot_tree() {
 	)
 }
 
-snapshot_reflog() {
-	git reflog --all --format='%H %gD %gs' >"$1" 2>/dev/null
-}
-
-snapshot_refs() {
-	git for-each-ref --sort=refname --format='%(refname) %(objectname) %(*objectname)' >"$1" 2>/dev/null
+# Linked worktrees of one repository share its refs and reflogs, so a commit in another worktree
+# while the delegate works shows up here too: in that worktree's HEAD reflog (worktrees/<id>/HEAD,
+# or main-worktree/HEAD from a linked one) and in the branch it has checked out. Nothing here can
+# tell who moved those, so both are left out: a delegate that commits in another worktree, or moves
+# a branch checked out there with update-ref, is no longer caught. This worktree's HEAD and branch,
+# every other ref, and their reflogs are still compared. The reflog is read before the refs, so a
+# worktree added between the two reads is left out of both. Another worktree that switches branch,
+# or detaches for a rebase or bisect, during the run still refuses the delegate.
+snapshot_history() {
+	own_branch=$(git symbolic-ref -q HEAD 2>/dev/null)
+	case $? in 0 | 1) ;; *) return 1 ;; esac
+	git reflog --all --format='%H %gD %gs' >"$1-all-reflog" 2>/dev/null || return 1
+	git for-each-ref --sort=refname \
+		--format='%(if)%(worktreepath)%(then)+%(else)-%(end) %(refname) %(objectname) %(*objectname)' \
+		>"$1-all-refs" 2>/dev/null || return 1
+	awk -v own="$own_branch" '$1 == "-" || $2 == own { print substr($0, 3) }' "$1-all-refs" >"$1-refs" || return 1
+	awk -v own="$own_branch" '$1 == "+" && $2 != own { print $2 }' "$1-all-refs" >"$1-elsewhere" || return 1
+	awk -v elsewhere="$1-elsewhere" '
+		BEGIN { while ((getline ref <elsewhere) > 0) skip[ref] = 1 }
+		{ ref = substr($2, 1, index($2, "@{") - 1) }
+		ref ~ /^(main-worktree|worktrees)\// || (ref in skip) { next }
+		{ print }
+	' "$1-all-reflog" >"$1-reflog"
 }
 
 lock_file_safe() {
@@ -459,8 +478,7 @@ log_updates=$(git config --bool core.logAllRefUpdates 2>/dev/null || :)
 [ "$log_updates" != false ] || die "Git reflogs are disabled; commit: never cannot be verified"
 reflog_head=$(git rev-parse --verify 'HEAD@{0}^{commit}' 2>/dev/null) || die "cannot verify the Git HEAD reflog before delegate dispatch"
 [ "$reflog_head" = "$before" ] || die "Git HEAD and its reflog disagree before delegate dispatch"
-snapshot_reflog "$attempt_dir/reflog-before" || die "cannot verify Git reflog before delegate dispatch"
-snapshot_refs "$attempt_dir/refs-before" || die "cannot verify Git refs before delegate dispatch"
+snapshot_history "$attempt_dir/before" || die "cannot verify Git refs and reflogs before delegate dispatch"
 baseline_state=unknown
 if [ "$total" -gt 1 ]; then
 	if baseline_status=$(git status --porcelain --untracked-files=all 2>/dev/null); then
@@ -508,8 +526,7 @@ for target do
 		echo "coop-delegate: $role changed or removed Git HEAD despite commit: never — inspect the repository and own the history" >&2
 		exit 3
 	}
-	if ! snapshot_reflog "$attempt_dir/reflog-after" ||
-		! snapshot_refs "$attempt_dir/refs-after"; then
+	if ! snapshot_history "$attempt_dir/after"; then
 		echo "coop-delegate: $role left Git history unverifiable despite commit: never — inspect the repository and own the history" >&2
 		exit 3
 	fi
@@ -518,8 +535,8 @@ for target do
 		echo "coop-delegate: $role COMMITTED ($before -> $after) despite commit: never — inspect 'git log', decide what to keep, and own the history" >&2
 		exit 3
 	fi
-	if ! cmp -s "$attempt_dir/refs-before" "$attempt_dir/refs-after" ||
-		! cmp -s "$attempt_dir/reflog-before" "$attempt_dir/reflog-after"; then
+	if ! cmp -s "$attempt_dir/before-refs" "$attempt_dir/after-refs" ||
+		! cmp -s "$attempt_dir/before-reflog" "$attempt_dir/after-reflog"; then
 		echo "coop-delegate: $role changed Git history or refs despite commit: never — inspect 'git log' and 'git reflog', decide what to keep, and own the history" >&2
 		exit 3
 	fi

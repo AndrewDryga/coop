@@ -624,6 +624,69 @@ func TestDelegateWrapperStopsFallbackAfterRefMutation(t *testing.T) {
 	}
 }
 
+// Linked worktrees of one repository share its refs and reflogs, so a commit made in another
+// worktree while a delegate works lands in the history the wrapper compares. The wrapper used to
+// refuse the delegate for it (exit 3) although the delegate had only edited a file. The wrapper
+// cannot see who committed, so the stub makes the other worktree's commit itself: the history it
+// leaves is the same as another session's.
+func TestDelegateWrapperIgnoresAnotherWorktreesCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		add        []string // git worktree add options for the linked worktree
+		fromLinked bool     // the delegate works in the linked worktree and the main one commits
+	}{
+		{name: "linked worktree on a branch", add: []string{"-b", "other"}},
+		{name: "detached linked worktree", add: []string{"--detach"}},
+		{name: "main worktree", add: []string{"-b", "other"}, fromLinked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newDelegateHarness(t)
+			linked := filepath.Join(t.TempDir(), "linked")
+			h.git(h.repo, append(append([]string{"worktree", "add", "-q"}, tc.add...), linked)...)
+			committer := linked
+			if tc.fromLinked {
+				committer, h.repo = h.repo, linked
+			}
+			base := h.git(committer, "rev-parse", "HEAD")
+			h.stub("gemini", fmt.Sprintf("echo work >delegate.txt; git -C %q commit --allow-empty -qm concurrent", committer))
+			out, code := h.run("fast", "task")
+			if code != 0 || !strings.Contains(out, "finished on") {
+				t.Fatalf("another worktree's commit = (exit %d), want the delegate's edit accepted:\n%s", code, out)
+			}
+			if h.git(committer, "rev-parse", "HEAD") == base {
+				t.Fatal("the other worktree did not commit, so the test proved nothing")
+			}
+			if _, err := os.Stat(filepath.Join(h.repo, "delegate.txt")); err != nil {
+				t.Fatalf("the delegate's edit is missing: %v", err)
+			}
+		})
+	}
+}
+
+// Only another worktree's HEAD and branch are left out: a delegate in a linked worktree still
+// answers for that worktree's own history and for every shared ref, also when its worktree is
+// detached and has no branch of its own.
+func TestDelegateWrapperDetectsHistoryChangesInALinkedWorktree(t *testing.T) {
+	for mode, add := range map[string][]string{"on a branch": {"-b", "linked"}, "detached": {"--detach"}} {
+		for name, change := range map[string]string{
+			"commit and reset": "git commit --allow-empty -qm transient; git reset --hard HEAD^ >/dev/null",
+			"new branch":       "git branch spare",
+		} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				h := newDelegateHarness(t)
+				linked := filepath.Join(t.TempDir(), "linked")
+				h.git(h.repo, append(append([]string{"worktree", "add", "-q"}, add...), linked)...)
+				h.repo = linked
+				h.stub("gemini", change)
+				out, code := h.run("fast", "task")
+				if code != 3 || !strings.Contains(out, "Git history") || strings.Contains(out, "finished on") {
+					t.Fatalf("%s in a linked worktree %s = (exit %d), want the commit:never refusal:\n%s", name, mode, code, out)
+				}
+			})
+		}
+	}
+}
+
 func TestDelegateWrapperFailsClosedWhenGitHeadIsUnverifiable(t *testing.T) {
 	h := newDelegateHarness(t)
 	realGit, err := exec.LookPath("git")
@@ -880,6 +943,18 @@ func (h *delegateHarness) stub(agent, extra string) {
 func (h *delegateHarness) run(args ...string) (string, int) {
 	h.t.Helper()
 	return h.runContext(context.Background(), args...)
+}
+
+// git runs a fixture git command in dir under the harness's pinned config and returns its output.
+func (h *delegateHarness) git(dir string, args ...string) string {
+	h.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		h.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func (h *delegateHarness) runContext(ctx context.Context, args ...string) (string, int) {
