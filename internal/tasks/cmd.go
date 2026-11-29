@@ -1929,7 +1929,7 @@ func unblockRetryError(id string, hasAnswer bool, err error) error {
 		stage = failure.stage
 		switch failure.stage {
 		case "audit authority validation":
-			remedy = "undo the change the error names (a commit loses a trailer only through a history rewrite)"
+			remedy = "inspect the commits and review authority named by the error"
 		case "decision write":
 			remedy = fmt.Sprintf("make %q a writable regular decision file", failure.artifact)
 		case "fork decision copy":

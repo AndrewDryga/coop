@@ -111,7 +111,7 @@ func TestExtraBindingsNamesOnlyTasksAReviewCanReach(t *testing.T) {
 	}
 	ids := func(subjects ...string) []string {
 		var out []string
-		for _, e := range ExtraBindings(repo, snapshot, subjects) {
+		for _, e := range ExtraBindings(repo, snapshot, subjects, nil) {
 			out = append(out, e.TaskID)
 		}
 		return out
@@ -158,7 +158,7 @@ func TestDoneAcceptsSeveralBindingsNoReviewCanLoseBy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if extra := ExtraBindings(repo, snapshot, nil); len(extra) != 1 || extra[0].TaskID != id || extra[0].Found != 3 {
+	if extra := ExtraBindings(repo, snapshot, nil, nil); len(extra) != 1 || extra[0].TaskID != id || extra[0].Found != 3 {
 		t.Fatalf("startup report while open = %+v; want %s with 3 commits", extra, id)
 	}
 	if code, err := tasksFolderMoveWith(root, []string{id}, StateDone, "done", claimOptions{project: repo}); code != 0 || err != nil {
@@ -194,7 +194,7 @@ func TestDoneAcceptsSeveralBindingsNoReviewCanLoseBy(t *testing.T) {
 	if snapshot, err = QueueSnapshot([]string{root}); err != nil {
 		t.Fatal(err)
 	}
-	if extra := ExtraBindings(repo, snapshot, nil); len(extra) != 0 {
+	if extra := ExtraBindings(repo, snapshot, nil, nil); len(extra) != 0 {
 		t.Fatalf("startup report after the close = %+v; want nothing", extra)
 	}
 
@@ -469,7 +469,7 @@ func TestDoneClosesSeveralBindingsWhileAReviewWaitsOnAnEarlierTask(t *testing.T)
 		t.Fatal(err)
 	}
 	var listed []string
-	for _, e := range ExtraBindings(repo, snapshot, []string{subject.ID}) {
+	for _, e := range ExtraBindings(repo, snapshot, []string{subject.ID}, []string{root}) {
 		listed = append(listed, e.TaskID)
 	}
 	if !slices.Equal(listed, []string{"nobody-claimed"}) {
@@ -785,7 +785,7 @@ func TestDoneAcceptsSeveralBindingsPastAMergeAfterAPendingReviewSubject(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if extra := ExtraBindings(repo, snapshot, []string{subject.ID}); len(extra) != 0 {
+	if extra := ExtraBindings(repo, snapshot, []string{subject.ID}, []string{root}); len(extra) != 0 {
 		t.Errorf("startup report lists a closed task past the merge: %+v", extra[0])
 	}
 	// The review still reopens its subject, at HEAD, with every later commit set aside.
@@ -1079,7 +1079,7 @@ func TestUnblockAndClaimSayTheTaskIsAlreadyBound(t *testing.T) {
 // rather than call ReopenedClaimNote, so a change to the wording has to change them too.
 const reopenedClaimText = "A final review reopened this task: commit its fix as one commit without a Coop-Task trailer, " +
 	"or close it again without a commit if the finding does not hold. A commit with this task's trailer " +
-	"leaves the task stuck until that commit is rewritten."
+	"needs a person's explicit coop tasks unblock before work can continue."
 
 // answeredClaimText is the same rule for a task a person's answer let go on from its own commit.
 const answeredClaimText = "This task goes on from the commit it already made: commit any fix as one commit without a " +

@@ -2,8 +2,8 @@
 name: review-host-owned-verdicts
 description: reviews report bounded evidence; Coop alone applies validated task lifecycle changes
 subsystem: box
-sources: [internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
-updated: 2026-11-28
+sources: [internal/tasks/tagged_repair.go, internal/tasks/tagged_repair_review_test.go, internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
+updated: 2026-11-29
 ---
 
 `between`, `signoff`, and `verify` default to `writes: tasks`. The name is retained for
@@ -108,7 +108,7 @@ baseline HEAD as its only candidate, then validates the rewritten subject plus f
 allowing a later host suffix. The unblock transaction first persists a non-authorizing v4 form,
 moves the folder, then activates v3. Both a pre-move blocked task and a post-move todo task require
 explicit host recovery; a lease never self-activates pending authority. Unsupported versions,
-unknown fields, changed records, direct folder moves, overflow, and semantic mismatches fail
+changed records, direct folder moves, overflow, and semantic mismatches fail
 closed without changing or discarding the host record. Provider-written resolution prose cannot
 invoke the host transition. Finalization copies the generation into the host completion receipt
 before consuming it, so crash replay can finish consumption and an accepted generation cannot be
@@ -146,8 +146,7 @@ for a later task, which Coop allows outside a loop), the record cannot move and 
 again: before 2026-11-28 the unblock refused, `coop tasks done` refused even with `--force`, and
 only a history rewrite moved the task on. The unblock now pins the task's commit alone and sets
 every commit after it aside (`subjectAloneAuditReopen`), the record a review capturing then would
-make. Every check of the task itself stays, and a commit after the review that names the task, in
-either reading, still refuses (`TestUnblockSetsAsideALaterTaskBoundAgain`,
+make. Every check of the task itself stays, and an ambiguous binding still refuses (`TestUnblockSetsAsideALaterTaskBoundAgain`,
 `TestUnblockRefusesACommitThatNamesTheReopenedTask`). A rewrite of the reviewed history still
 takes the rewrite path above, not this one. Every audit-rework attempt also gets the attempt
 binding scan (`AttemptBindingsRefused`), which names a forged binding at once; only a rewrite of the task's
@@ -161,6 +160,19 @@ task's own for good. So a review's reopen (`captureReviewReopen`) falls back whe
 it aside as other work, as an unblock does, for any task whose later history holds such commits.
 It checks the record it captures as every later use does, and keeps `Repaired` false, since the
 review saw every commit it set aside.
+
+A person's explicit host unblock can accept one real, single-parent repair that carries the
+reopened task's own trailer (`acceptTaggedRepair`). Its original reviewed baseline must remain
+an ancestor of the repair; raw objects and Git must agree on exactly the original and repair.
+`TaggedRepair` records their change, author and message in host authority, preserving the finding
+and generation. The existing pending/move/activate transaction protects retries. The moved record
+permits only that exact pair and grants no rewrite authority. Automatic preflight and session
+unblock cannot create the exception. Recompletion copies it into pending review before consuming
+the reopen authority, including its prepared rollback state. The next review requires both commits
+inside its original review window, can reopen that same pair, and still sees subsequent untagged
+repairs. Signing carries authority only across an unchanged sequence of changes/authors/messages;
+a third binding or a changed accepted repair refuses. This does not prove a repair is correct:
+the worker must verify it and the final review retains its hold.
 
 `writes: repo` is the explicit escape hatch for a review stage that must repair source. It makes
 repository source writable, then overlays every real queue root with a nested read-only mount.
@@ -187,6 +199,8 @@ never clears a commit that changed after signoff, an untrailered repair included
 back to signoff. They never derive authority by scanning historical archives.
 
 ## Changelog
+
+- 2026-11-29 — explicit unblock accepts one exact tagged repair, carries it through completion and the next review, and preserves the original review hold.
 
 - 2026-11-28 — the completion audit now relies on the read-only queue mount: a task moved to done
   during a review is an outside process's move (task

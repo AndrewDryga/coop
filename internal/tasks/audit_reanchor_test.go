@@ -231,10 +231,8 @@ func TestUnblockPastBoundCommitsOnlyIsNoRepair(t *testing.T) {
 	}
 }
 
-// A commit after the review that binds the reopened task, in either reading, leaves the task's
-// review resting on two commits, so the unblock refuses it. A commit binding a task the review
-// recorded after this one is not refused: the unblock then sets it aside
-// (TestUnblockSetsAsideALaterTaskBoundAgain), and still refuses when the task itself is named too.
+// Ambiguous trailers and bindings only Git reads cannot become an accepted tagged repair.
+// Later tasks bound again may be set aside, but do not excuse ambiguity in this task's binding.
 func TestUnblockRefusesACommitThatNamesTheReopenedTask(t *testing.T) {
 	for _, tc := range []struct {
 		name, message string
@@ -242,14 +240,10 @@ func TestUnblockRefusesACommitThatNamesTheReopenedTask(t *testing.T) {
 		laterAgain    bool // a commit binding the task the review recorded after this one lands first
 		want          string
 	}{
-		{name: "a second binding", message: "Bound again\n\nCoop-Task: reopened-task",
-			want: ", made after the review, also carries Coop-Task: reopened-task"},
 		{name: "one of two trailers", message: "Two tasks\n\nCoop-Task: other-task\nCoop-Task: reopened-task",
 			want: ", made after the review, also carries Coop-Task: reopened-task"},
 		{name: "a binding only Git reads", message: "Folded\n\nCoop-Task:\n  reopened-task",
 			want: "the review recorded one commit for task reopened-task, but Git reads "},
-		{name: "a second binding after a later task was bound again", message: "Bound again\n\nCoop-Task: reopened-task",
-			withHistory: true, laterAgain: true, want: ", made after the review, also carries Coop-Task: reopened-task"},
 		{name: "a binding only Git reads after a later task was bound again", message: "Folded\n\nCoop-Task:\n  reopened-task",
 			withHistory: true, laterAgain: true, want: "the review recorded one commit for task reopened-task, but Git reads "},
 	} {

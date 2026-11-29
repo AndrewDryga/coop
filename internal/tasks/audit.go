@@ -810,6 +810,11 @@ func extraBindingsRisk(project, root, id string, own *CompletionWindowSet, opts 
 	if len(shas) < 2 {
 		return nil, release, nil
 	}
+	if record, exists, err := ReadAuditReopenRecord(root, id); err != nil {
+		return nil, release, err
+	} else if exists && record.TaggedRepair != nil && AuditReopenCurrentValid(repo, head, id, record) {
+		return nil, release, nil
+	}
 	extra = extraBindings(repo, id, shas)
 	refuse := func(why, after string) (*ExtraBindingsError, func() error, error) {
 		extra.Why, extra.After = why, after
@@ -1041,9 +1046,8 @@ func boundTaskNote(project, id string) (fact, remedy string) {
 
 // ReopenedClaimNote is what an agent claiming a reopened task must know before it commits: the
 // reopen's authority accepts one repair commit without the trailer, or a close with no commit, so a
-// commit carrying the trailer strands the task, past even a person's --force. That holds for a final
-// review's reopen and for the authority a person's answer grants a task that committed and then
-// blocked (answeredBlockReopen). The loop tells its own agents (auditResumeLine, answeredResumeLine);
+// commit carrying the trailer needs explicit host acceptance. A committed-block answer keeps its
+// original one-binding rule (answeredBlockReopen). The loop tells its own agents (auditResumeLine, answeredResumeLine);
 // a claim outside it tells the rest. Empty for any other task and when the record cannot be read:
 // the claim already holds, and this is advice.
 func ReopenedClaimNote(root, id string) string {
@@ -1051,10 +1055,13 @@ func ReopenedClaimNote(root, id string) string {
 	if err != nil || !ok || !auditReopenRecordActive(record) {
 		return ""
 	}
-	const stuck = " A commit with this task's trailer leaves the task stuck until that commit is rewritten."
+	const stuck = " A commit with this task's trailer needs a person's explicit coop tasks unblock before work can continue."
 	if record.Answered {
 		return "This task goes on from the commit it already made: commit any fix as one commit without a " +
-			"Coop-Task trailer, or close it without a new commit." + stuck
+			"Coop-Task trailer, or close it without a new commit. A commit with this task's trailer leaves the task stuck until that commit is rewritten."
+	}
+	if record.TaggedRepair != nil {
+		return "A person's unblock accepted this task's original commit and tagged repair. Verify the finding and close it without another commit if the repair resolves it; any further fix must be one commit without a Coop-Task trailer. The final review still checks both accepted commits."
 	}
 	return "A final review reopened this task: commit its fix as one commit without a Coop-Task trailer, " +
 		"or close it again without a commit if the finding does not hold." + stuck
@@ -1072,7 +1079,7 @@ func extraBindings(repo, id string, shas []string) *ExtraBindingsError {
 // reopens the archived task, and published history cannot drop the trailer. The loop names them
 // before a final review spends a run on a verdict the host could not apply. A history Coop cannot
 // walk lists nothing here; the checks that need it fail closed on their own.
-func ExtraBindings(repo string, snapshot map[string]string, reviewSubjects []string) []*ExtraBindingsError {
+func ExtraBindings(repo string, snapshot map[string]string, reviewSubjects, hosts []string) []*ExtraBindingsError {
 	head := forkspace.GitOut(repo, "rev-parse", "--verify", "HEAD^{commit}")
 	if head == "" {
 		return nil
@@ -1086,6 +1093,17 @@ func ExtraBindings(repo string, snapshot map[string]string, reviewSubjects []str
 		shas := bindings[id]
 		if len(shas) < 2 {
 			continue
+		}
+		if task, err := uniqueTaskAcrossRoots(hosts, id); err == nil {
+			if audit, ok, err := ReadAuditReopenRecord(task.Root, id); err == nil && ok &&
+				audit.TaggedRepair != nil && AuditReopenCurrentValid(repo, head, id, audit) {
+				continue
+			}
+			if pending, ok, err := readPendingReviewRecord(task.Root, id); err == nil && ok && pending.TaggedRepair != nil {
+				if _, err := pendingReviewSubjectCommits(repo, head, []PendingReviewRecord{pending}); err == nil {
+					continue
+				}
+			}
 		}
 		if snapshot[id] != StateDone || slices.Contains(reviewSubjects, id) {
 			extra = append(extra, extraBindings(repo, id, shas))
@@ -1806,7 +1824,7 @@ func semanticHistoryCommitsFromChangeTrees(
 		if len(commit.Values) == 1 {
 			taskIDs[i] = commit.Values[0]
 			if seen[taskIDs[i]] {
-				return nil, fmt.Errorf("history contains duplicate task binding %s", taskIDs[i])
+				return nil, fmt.Errorf("commit %s adds a duplicate task binding %s", shortCommit(commit.fullSHA), taskIDs[i])
 			}
 			seen[taskIDs[i]] = true
 		}
@@ -2857,9 +2875,15 @@ func auditReopenCurrentHistory(repo, head, id string, record AuditReopenRecord) 
 		return nil, errors.New("read reachable task bindings for current audit history")
 	}
 	for _, commit := range complete {
+		if commit.semantic.TaskID == id && record.TaggedRepair != nil {
+			if _, err := acceptedRepairCommits(repo, resolvedHead, id, record.TaggedRepair); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if commit.semantic.TaskID != "" &&
 			len(bindings[commit.semantic.TaskID]) != 1 {
-			return nil, fmt.Errorf("task %s no longer has exactly one reachable history binding", commit.semantic.TaskID)
+			return nil, fmt.Errorf("task %s no longer has exactly one reachable history binding: %s", commit.semantic.TaskID, shortCommits(bindings[commit.semantic.TaskID]))
 		}
 	}
 	// The raw parse above judged every commit after the baseline, and a moved record's accepted
@@ -2904,6 +2928,12 @@ func auditReopenGitBindings(repo, head, id string, record AuditReopenRecord, raw
 		}
 	}
 	for i, task := range tasks {
+		if task == id && record.TaggedRepair != nil {
+			if _, err := acceptedRepairCommits(repo, head, id, record.TaggedRepair); err != nil {
+				return err
+			}
+			continue
+		}
 		var read []string
 		for _, commit := range commits {
 			if !commit.Malformed && len(commit.Values) == 1 && commit.Values[0] == task {
@@ -2984,6 +3014,12 @@ func auditReopenMovedChain(repo, head, id string, record AuditReopenRecord, revi
 		return nil, fmt.Errorf("read the commits accepted after the review of task %s: %w", id, err)
 	}
 	for _, commit := range accepted {
+		if record.TaggedRepair != nil && len(commit.taskValues) == 1 && commit.taskValues[0] == id {
+			content, ok := bindingContent(repo, commit.sha)
+			if ok && content == record.TaggedRepair.Repair {
+				continue
+			}
+		}
 		if err := auditReopenUnrelated(commit.sha, commit.taskValues, id, record); err != nil {
 			return nil, err
 		}
@@ -3181,11 +3217,19 @@ func rebaseBlockedAuditReopen(repo, head, id string, record AuditReopenRecord) (
 	if validateAuditReopenRecord(record, id) != nil || !auditReopenRecordActive(record) {
 		return AuditReopenRecord{}, fmt.Errorf("invalid audit reopen authority for task %s", id)
 	}
+	if record.TaggedRepair == nil && !record.Answered {
+		if repaired, err := acceptTaggedRepair(repo, head, id, record); err == nil {
+			return repaired, nil
+		}
+	}
 	reviewed := unmovedAuditReopen(record)
 	if err := auditShallowRefusal(repo, id); err != nil {
 		return AuditReopenRecord{}, err
 	}
-	if !AuditReopenCurrentValid(repo, reviewed.BaselineHead, id, reviewed) {
+	baselineRecord := reviewed
+	// Accepted repairs are later than the original reviewed prefix; check that prefix on its own.
+	baselineRecord.TaggedRepair = nil
+	if !AuditReopenCurrentValid(repo, reviewed.BaselineHead, id, baselineRecord) {
 		return AuditReopenRecord{}, fmt.Errorf(
 			"the review's record of task %s no longer matches its recorded baseline %s: the record was changed, or that commit is gone",
 			id, reviewed.BaselineHead,
@@ -3378,6 +3422,10 @@ type blockedAuditUnblock struct {
 // movedNote is the task log's account of an unblock that moved the record past later work, or ""
 // when it did not move it.
 func (u *blockedAuditUnblock) movedNote() string {
+	if u != nil && u.replacement != nil && u.replacement.TaggedRepair != nil &&
+		(u.previous == nil || u.previous.TaggedRepair == nil) {
+		return "Unblock accepted the task-tagged repair; the final review still holds this task and will check both its original commit and repair."
+	}
 	if u == nil || u.previous == nil || u.replacement == nil || u.replacement.ReviewedHead == "" ||
 		u.replacement.BaselineHead == u.previous.BaselineHead {
 		return ""
@@ -3544,7 +3592,10 @@ func lockBlockedAuditReopenUnblock(project, root string, task Item, observed Aud
 	}
 	if record.DisputedReceipt != "" {
 		// A human's resolution starts a new attempt, not another automatic dispute cycle.
-		replacement.Finding, replacement.DisputedReceipt, replacement.Repaired = "", "", false
+		replacement.DisputedReceipt = ""
+		if replacement.TaggedRepair == nil {
+			replacement.Finding, replacement.Repaired = "", false
+		}
 	}
 	pending := replacement
 	pending.Version = auditReopenPendingVersion
@@ -3713,9 +3764,14 @@ func CompletionUnbindableTasks(repo, base, head string, finished []string, reope
 	if reopen == nil || len(finished) != 1 || finished[0] != reopen.TaskID {
 		return unbindableTasks(repo, base, head, finished, touched)
 	}
-	if auditReopenCompletionValid(repo, base, head, finished[0], *reopen) &&
-		ordinaryBindingMatchesRaw(repo, head, finished[0]) {
-		return nil, nil
+	if auditReopenCompletionValid(repo, base, head, finished[0], *reopen) {
+		if reopen.TaggedRepair != nil {
+			if _, err := acceptedRepairCommits(repo, head, finished[0], reopen.TaggedRepair); err == nil {
+				return nil, nil
+			}
+		} else if ordinaryBindingMatchesRaw(repo, head, finished[0]) {
+			return nil, nil
+		}
 	}
 	return slices.Clone(finished), nil
 }

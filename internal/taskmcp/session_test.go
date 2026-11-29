@@ -178,7 +178,7 @@ func TestSessionClaimOfAReopenedTaskSaysToCommitTheFixWithoutTheTrailer(t *testi
 	}
 	want := claimed("reworked") + ". A final review reopened this task: commit its fix as one commit without a Coop-Task trailer, " +
 		"or close it again without a commit if the finding does not hold. A commit with this task's trailer " +
-		"leaves the task stuck until that commit is rewritten."
+		"needs a person's explicit coop tasks unblock before work can continue."
 	if got := sess.mustCall("tasks_claim", map[string]any{"id": "reworked"}); got != want {
 		t.Errorf("claim of a reopened task answered\n%q\nwant\n%q", got, want)
 	}

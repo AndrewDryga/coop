@@ -698,11 +698,11 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 			alreadyCommittedCause(taskTitle(hosts, t.ID), t.Commit),
 			[2]string{"Task:", "coop tasks path " + t.ID})
 	}
-	// A final review can reopen a task only while it has one binding, so a second one is named now,
-	// not after a review's verdict is lost to it. Archived work counts only when this run's review
+	// Name unapproved extra bindings now, before a review's verdict could be lost to them.
+	// An exact tagged repair accepted by host unblock can be reviewed with its original. Archived work counts only when this run's review
 	// (pending, or imported below) names it: a closed task bound after a subject is set aside by that
 	// subject's reopen, so it is not named at every start.
-	for _, e := range tasks.ExtraBindings(repo, snapshot, slices.Concat(pendingReview.IDs(), spec.ReviewTasks)) {
+	for _, e := range tasks.ExtraBindings(repo, snapshot, slices.Concat(pendingReview.IDs(), spec.ReviewTasks), hosts) {
 		ui.Alert("This task has more than one commit", extraBindingsCause(e, snapshot[e.TaskID]),
 			[2]string{"Task:", "coop tasks path " + e.TaskID})
 	}

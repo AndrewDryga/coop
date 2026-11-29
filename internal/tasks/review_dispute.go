@@ -169,7 +169,18 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 // supplies the returned pending record to the move transaction to reject intervening changes.
 // Oversized findings still reopen normally; a truncated display must never identify a dispute.
 func PrepareReviewReopen(repo, root, id, finding string) (AuditReopenRecord, *PendingReviewRecord, error) {
-	audit, err := captureReviewReopen(repo, id)
+	prior, ok, err := readPendingReviewRecord(root, id)
+	if err != nil {
+		// Keep the history refusal visible even when the task's authority cannot be read.
+		_, historyErr := captureReviewReopen(repo, id)
+		return AuditReopenRecord{}, nil, errors.Join(historyErr, err)
+	}
+	var audit AuditReopenRecord
+	if ok && prior.TaggedRepair != nil {
+		audit, err = captureAcceptedRepairReopen(repo, id, prior.TaggedRepair)
+	} else {
+		audit, err = captureReviewReopen(repo, id)
+	}
 	if err != nil {
 		return audit, nil, err
 	}
@@ -177,9 +188,8 @@ func PrepareReviewReopen(repo, root, id, finding string) (AuditReopenRecord, *Pe
 	if ValidTaskText(finding, false, TaskLineLimit) {
 		audit.Finding = finding
 	}
-	prior, ok, err := readPendingReviewRecord(root, id)
-	if err != nil || !ok {
-		return audit, nil, err
+	if !ok {
+		return audit, nil, nil
 	}
 	if prior.Prepared || prior.Phase == PendingReviewReopened {
 		return audit, nil, fmt.Errorf("task %s is not ready for a review verdict", id)

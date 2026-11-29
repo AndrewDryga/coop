@@ -94,8 +94,9 @@ combined with `--max-tasks`. With `--review-task`, it reviews those tasks and st
 The resumed review uses the `Coop-Task: <id>` trailer to find each task's commit among the
 commits made since the run started. You can sign those commits between runs. If any commit seen
 by a previous review has changed, including a repair commit that was on top of the branch, co:op
-reviews the task again. If it finds no matching commit or more than one, it stops before review
-and lists the task and commits. The review reads only a straight line of commits. If a merge
+reviews the task again. If it finds no matching commit or an unapproved extra binding, it stops before review
+and lists the task and commits. A tagged repair accepted by your explicit unblock is reviewed
+alongside the original commit. The review reads only a straight line of commits. If a merge
 commit has landed among them, such as upstream work merged while the loop was stopped, co:op
 cannot tell whether the merge hides work from the review. It drops that review, blocks the task
 for your decision and goes on. Check the work, including what the merge brought in, then close it
@@ -207,6 +208,12 @@ match reachable from `HEAD`. co:op rejects a second matching commit and returns 
 in-progress. When review reopens a task, the worker never amends or rewrites the bound commit: it
 adds zero new commits when only check evidence was missing, or one repair commit without a trailer
 on top of `HEAD`, which co:op binds to the task.
+
+If a repair already carries the reopened task's trailer, block the task and run
+`coop tasks unblock <id> "accept this repair"` on the host. co:op accepts exactly one additional,
+tree-changing commit built on the reviewed history. The task returns to Todo for verification;
+its final review keeps the original finding and checks both commits. Extra or changed bindings
+still refuse, with the commits named.
 
 If startup warns that an unfinished task has several commits with its `Coop-Task` trailer, finish
 the work, then close it from the host with `coop tasks done <id>` while no loop is running. A loop

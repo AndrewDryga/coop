@@ -71,6 +71,8 @@ type AuditReopenRecord struct {
 	// Answered marks authority a person's unblock granted a task its own attempt committed and then
 	// blocked (answeredBlockReopen), rather than a review's reopen.
 	Answered bool `json:"answered,omitempty"`
+	// TaggedRepair is the exact pair a person's unblock accepted, never inferred from trailers.
+	TaggedRepair *AcceptedTaskRepair `json:"tagged_repair,omitempty"`
 }
 
 // TaskLeaseOwner identifies the controller in lease metadata. The kernel lock, rather than any
@@ -532,6 +534,12 @@ func auditReopenRecordName(root, id string) (string, error) {
 }
 
 func validateAuditReopenRecord(record AuditReopenRecord, id string) error {
+	if err := validateAcceptedTaskRepair(record.TaggedRepair, id); err != nil {
+		return err
+	}
+	if record.TaggedRepair != nil && (record.Answered || record.ReviewedHead == "" || record.TaggedRepair.Subject != record.Subject) {
+		return errors.New("invalid accepted repair authority")
+	}
 	if record.Finding != "" && !ValidTaskText(record.Finding, false, TaskLineLimit) {
 		return errors.New("invalid audit reopen finding")
 	}
@@ -580,7 +588,7 @@ func AuditReopenRecordsEqual(a, b AuditReopenRecord) bool {
 		a.BaselineHead == b.BaselineHead && a.ReviewedHead == b.ReviewedHead && a.Subject == b.Subject &&
 		slices.Equal(a.History, b.History) && a.UnblockPending == b.UnblockPending &&
 		a.Finding == b.Finding && a.DisputedReceipt == b.DisputedReceipt && a.Repaired == b.Repaired &&
-		a.Answered == b.Answered
+		a.Answered == b.Answered && acceptedTaskRepairsEqual(a.TaggedRepair, b.TaggedRepair)
 }
 
 func ReadAuditReopenRecord(root, id string) (AuditReopenRecord, bool, error) {

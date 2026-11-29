@@ -5378,7 +5378,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 			"unblock " + f.id + " failed during audit authority validation",
 			"no longer matches its recorded baseline",
 			"task remains blocked, and your answer is saved in decision.md",
-			"undo the change the error names", "then retry: coop tasks unblock " + f.id,
+			"inspect the commits and review authority named by the error", "then retry: coop tasks unblock " + f.id,
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("unblock error missing %q: %v", want, err)

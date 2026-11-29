@@ -106,6 +106,7 @@ type PendingReviewRecord struct {
 	UpdatedAt             time.Time              `json:"updated_at"`
 	Finding               string                 `json:"finding,omitempty"`
 	ReclosedWithoutCommit bool                   `json:"reclosed_without_commit,omitempty"`
+	TaggedRepair          *AcceptedTaskRepair    `json:"tagged_repair,omitempty"`
 }
 
 // PendingReviewPrevious is the active debt displaced by a prepared recompletion. If publication
@@ -119,6 +120,7 @@ type PendingReviewPrevious struct {
 	RoundStarted          bool                  `json:"round_started,omitempty"`
 	Finding               string                `json:"finding,omitempty"`
 	ReclosedWithoutCommit bool                  `json:"reclosed_without_commit,omitempty"`
+	TaggedRepair          *AcceptedTaskRepair   `json:"tagged_repair,omitempty"`
 }
 
 // Parked holds the subjects whose tasks sit in 50_blocked/ waiting for a person, such as one the
@@ -362,7 +364,7 @@ func pendingReviewSubjectBase(subject PendingReviewRecord) string {
 // commits reachable from HEAD and not from the base, so a start commit the run amended (the recovery
 // recipe for a commit that lost its folder move) or re-signed still bounds it. Signing rewrites
 // commit IDs but keeps every trailer, so a signed run still finds its commits. A dropped or
-// duplicated commit is a *PendingReviewCommitsError.
+// duplicated commit is a *PendingReviewCommitsError, except for an exact host-accepted repair pair.
 func pendingReviewSubjectCommits(repo, head string, subjects []PendingReviewRecord) (map[string]string, error) {
 	after, err := rawReachableAuditCommits(repo, head)
 	if err != nil {
@@ -390,6 +392,17 @@ func pendingReviewSubjectCommits(repo, head string, subjects []PendingReviewReco
 				shas = append(shas, commit.sha)
 			}
 		}
+		if subject.TaggedRepair != nil {
+			pair, err := acceptedRepairCommits(repo, head, id, subject.TaggedRepair)
+			if err != nil {
+				return nil, err
+			}
+			if len(shas) != 2 || !slices.Contains(shas, pair[0]) || !slices.Contains(shas, pair[1]) {
+				return nil, fmt.Errorf("task %s's original and accepted repair must both be inside its final-review range", id)
+			}
+			found[id] = pair[0]
+			continue
+		}
 		if len(shas) != 1 {
 			return nil, &PendingReviewCommitsError{TaskID: id, Base: base, OwnBase: subject.Base != "", Found: len(shas),
 				Commits: describeTaskCommits(repo, shas)}
@@ -412,6 +425,9 @@ func pendingReviewNewBase(repo string, subject PendingReviewRecord) (string, err
 		return subject.Base, err
 	}
 	_, err = pendingReviewSubjectCommits(repo, head, []PendingReviewRecord{subject})
+	if subject.TaggedRepair != nil {
+		return subject.Base, err
+	}
 	var missing *PendingReviewCommitsError
 	if subject.Base != "" || (err != nil && (!errors.As(err, &missing) || missing.Found != 0)) {
 		return subject.Base, err
@@ -617,6 +633,9 @@ func validatePendingReviewPlan(plan PendingReviewPlan) error {
 }
 
 func validatePendingReviewRecord(record PendingReviewRecord) error {
+	if err := validateAcceptedTaskRepair(record.TaggedRepair, record.Task.Ref.ID); err != nil {
+		return err
+	}
 	if err := validateReclosedFinding(record.Finding, record.ReclosedWithoutCommit); err != nil {
 		return err
 	}
@@ -649,6 +668,9 @@ func validatePendingReviewRecord(record PendingReviewRecord) error {
 	}
 	if record.Previous != nil {
 		previous := record.Previous
+		if err := validateAcceptedTaskRepair(previous.TaggedRepair, record.Task.Ref.ID); err != nil {
+			return err
+		}
 		if err := validateReclosedFinding(previous.Finding, previous.ReclosedWithoutCommit); err != nil {
 			return err
 		}
@@ -866,7 +888,8 @@ func pendingReviewRecordMatchesExpected(current, expected PendingReviewRecord) b
 		(current.Reviewed == nil || *current.Reviewed == *expected.Reviewed) &&
 		current.Phase == expected.Phase && current.Round == expected.Round &&
 		current.Finding == expected.Finding && current.ReclosedWithoutCommit == expected.ReclosedWithoutCommit &&
-		current.RoundStarted == expected.RoundStarted && current.Prepared == expected.Prepared
+		current.RoundStarted == expected.RoundStarted && current.Prepared == expected.Prepared &&
+		acceptedTaskRepairsEqual(current.TaggedRepair, expected.TaggedRepair)
 }
 
 // MarkCompletedForReview publishes pending debt and the ordinary completion receipt under the
@@ -897,6 +920,13 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 	subject := PendingReviewRecord{Plan: plan, Task: instance}
 	if hadPrior {
 		subject.Plan, subject.Base = prior.Plan, prior.Base
+		subject.TaggedRepair = prior.TaggedRepair
+	}
+	if l.Reopen != nil && l.Reopen.TaggedRepair != nil {
+		if !AuditReopenCurrentValid(repo, "HEAD", task.ID, *l.Reopen) {
+			return fmt.Errorf("task %s's accepted repair authority no longer matches history", task.ID)
+		}
+		subject.TaggedRepair = l.Reopen.TaggedRepair
 	}
 	base, err := pendingReviewNewBase(repo, subject)
 	if err != nil {
@@ -913,6 +943,7 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 	record := PendingReviewRecord{
 		Version: pendingReviewVersion, Plan: subject.Plan, Task: instance, Fingerprint: fingerprint, Base: base,
 		Phase: PendingReviewSignoff, Prepared: true, UpdatedAt: time.Now().UTC(),
+		TaggedRepair: subject.TaggedRepair,
 	}
 	if l.Reopen != nil {
 		record.Finding = l.Reopen.Finding
@@ -937,6 +968,7 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 			Task: prior.Task, Fingerprint: prior.Fingerprint,
 			Phase: prior.Phase, Round: prior.Round, RoundStarted: prior.RoundStarted,
 			Finding: prior.Finding, ReclosedWithoutCommit: prior.ReclosedWithoutCommit,
+			TaggedRepair: prior.TaggedRepair,
 		}
 	}
 	if err := writePendingReviewRecord(l.root, record); err != nil {
@@ -977,6 +1009,7 @@ func previousPendingReview(record PendingReviewRecord) PendingReviewRecord {
 		Version: record.Version, Plan: record.Plan, Task: previous.Task, Fingerprint: previous.Fingerprint, Base: record.Base,
 		Phase: previous.Phase, Round: previous.Round, RoundStarted: previous.RoundStarted, UpdatedAt: time.Now().UTC(),
 		Finding: previous.Finding, ReclosedWithoutCommit: previous.ReclosedWithoutCommit,
+		TaggedRepair: previous.TaggedRepair,
 	}
 }
 
@@ -1292,6 +1325,7 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool, selected
 				reworked = append(reworked, *replaced)
 			}
 			record.Phase = PendingReviewReopened
+			record.TaggedRepair = audit.TaggedRepair
 			record.Prepared = false
 			record.Reviewed = nil
 			record.UpdatedAt = time.Now().UTC()
@@ -1498,7 +1532,11 @@ func carryAuditReopen(repo, root, id, oldHead string, rework map[AuditReopenComm
 	if record.ReviewedHead != "" {
 		// The commits a moved record accepted cannot be found again by trailer. Anything but a
 		// rewrite that kept them as they were leaves the record for a person's unblock.
-		moved, ok := carriedMovedAuditReopen(repo, oldHead, id, record)
+		carry := carriedMovedAuditReopen
+		if record.TaggedRepair != nil {
+			carry = carriedTaggedRepair
+		}
+		moved, ok := carry(repo, oldHead, id, record)
 		if !ok {
 			return nil
 		}
@@ -1935,7 +1973,7 @@ func MarkExpectedPendingReviewsVerify(hosts []string, expected []PendingReviewRe
 }
 
 // ClearPendingReviews retires the debt of subjects a receipt-consistent review accepted. Each
-// subject must still be the archived generation with exactly one commit in its review range; a
+// subject must still be the archived generation with its one binding or accepted repair pair in range; a
 // crash before the last removal only means those subjects are reviewed again. A subject whose
 // commits no longer do what its signoff reviewed goes back to signoff instead: the verdict covered
 // other content.
