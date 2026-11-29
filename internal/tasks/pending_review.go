@@ -734,11 +734,11 @@ func writePendingReviewRecord(root string, record PendingReviewRecord) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
+	registry, closeRegistry, err := openPendingReviewRegistry(syscall.LOCK_EX)
 	if err != nil {
 		return err
 	}
-	defer registry.Close()
+	defer closeRegistry()
 	return AtomicWriteTaskFile(registry, name, append(data, '\n'))
 }
 
@@ -747,16 +747,49 @@ func removePendingReviewRecord(root, id string) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
+	registry, closeRegistry, err := openPendingReviewRegistry(syscall.LOCK_EX)
 	if err != nil {
 		return err
 	}
-	defer registry.Close()
+	defer closeRegistry()
 	err = registry.Remove(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return err
+}
+
+// openPendingReviewRegistry locks the directory against pending-review replacements.
+// On btrfs a listing can omit a name renamed over after the directory was opened:
+// callers must open their enumeration descriptor only AFTER taking this lock.
+// Writers can already hold task authority, so scans must release the shared lock
+// before acquiring task locks or doing lifecycle work that can write a record.
+func openPendingReviewRegistry(how int) (*os.Root, func(), error) {
+	registry, err := OpenLeaseAuthorityRoot()
+	if err != nil {
+		return nil, nil, err
+	}
+	directory, err := registry.Open(".")
+	if err != nil {
+		registry.Close()
+		return nil, nil, err
+	}
+	fd := int(directory.Fd())
+	for {
+		if err = syscall.Flock(fd, how); err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		directory.Close()
+		registry.Close()
+		return nil, nil, fmt.Errorf("lock the pending-review registry: %w", err)
+	}
+	return registry, func() {
+		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = directory.Close()
+		_ = registry.Close()
+	}, nil
 }
 
 // dropDepartedPendingReview retires the review debt of a subject that left the archive without
@@ -1042,13 +1075,13 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 		}
 		wantedPrefixes = append(wantedPrefixes, prefix)
 	}
-	registry, err := OpenLeaseAuthorityRoot()
+	registry, closeRegistry, err := openPendingReviewRegistry(syscall.LOCK_SH)
 	if err != nil {
 		return PendingReviewCohort{}, err
 	}
 	directory, err := registry.Open(".")
 	if err != nil {
-		registry.Close()
+		closeRegistry()
 		return PendingReviewCohort{}, err
 	}
 	var entries []os.DirEntry
@@ -1065,7 +1098,7 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 			entries = append(entries, entry)
 			if len(entries) > pendingReviewScanLimit {
 				directory.Close()
-				registry.Close()
+				closeRegistry()
 				return PendingReviewCohort{}, fmt.Errorf("pending-review authority registry exceeds %d records", pendingReviewScanLimit)
 			}
 		}
@@ -1074,12 +1107,12 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool) (Pending
 		}
 		if readErr != nil {
 			directory.Close()
-			registry.Close()
+			closeRegistry()
 			return PendingReviewCohort{}, readErr
 		}
 	}
 	directory.Close()
-	registry.Close()
+	closeRegistry()
 	var cohort PendingReviewCohort
 	var reworked []AuditReopenRecord
 	roots := map[string]string{}
@@ -1445,11 +1478,11 @@ func carryAuditReopen(repo, root, id, oldHead string, rework map[AuditReopenComm
 // workspacePendingReviews reads every pending final-review record that names workspace. The
 // registry is host-wide, so a record for another workspace, or one that does not read, is skipped.
 func workspacePendingReviews(workspace string) ([]PendingReviewRecord, error) {
-	registry, err := OpenLeaseAuthorityRoot()
+	registry, closeRegistry, err := openPendingReviewRegistry(syscall.LOCK_SH)
 	if err != nil {
 		return nil, err
 	}
-	defer registry.Close()
+	defer closeRegistry()
 	directory, err := registry.Open(".")
 	if err != nil {
 		return nil, err
@@ -1499,11 +1532,11 @@ func pendingReviewSubjects(repo, root string) ([]PendingReviewRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
+	registry, closeRegistry, err := openPendingReviewRegistry(syscall.LOCK_SH)
 	if err != nil {
 		return nil, err
 	}
-	defer registry.Close()
+	defer closeRegistry()
 	directory, err := registry.Open(".")
 	if err != nil {
 		return nil, err

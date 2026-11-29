@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- On btrfs, pending final reviews no longer disappear from a scan while their records are updated,
+  so a loop finds the review work and signing can keep its reopen authority current.
 - `coop-delegate` no longer refuses a delegate for changing Git history when another worktree of the
   same repository commits while it works. A delegate's commits, resets and ref changes in its own
   worktree still fail; a change to a branch another worktree has checked out is no longer caught.

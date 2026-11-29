@@ -2,8 +2,8 @@
 name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
-sources: [internal/forkspace/state_root.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go]
-updated: 2026-11-28
+sources: [internal/forkspace/state_root.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
+updated: 2026-11-29
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
@@ -351,16 +351,34 @@ over a name skips that name, because btrfs gives the new entry a new directory i
 And a record being removed answers for milliseconds with a file that has no link left, longer than
 eight instant looks: so after them `ReadSettled` keeps looking with a doubling pause from 1 ms
 (`recordWaits`, about a quarter second in all), which settles every reader that looks a record up
-by name (reservations, generation records, the task registries). The listing gap needs a lock, and
-only the execution registry renames records over while it is listed, so only it is locked: a scan
+by name (reservations, generation records, the task registries). The execution registry's scan
 (`executionsInRegistry`) holds a shared `flock` on the registry folder's own descriptor while it
 lists and reads, and opens the folder it reads only after it holds it, while
 `publishExecutionRecord`, `replaceExecutionRole` and `EndExecution` hold it exclusively for their
 rename or removal (`lockExecutionRegistry`). Nothing waits on anything slow: a writer holds it
-for one rename. A binary from before the lock still races. The other registries that are renamed
-over while something lists them have not been checked against btrfs yet.
+for one rename. A binary from before the lock still races.
+
+Measured the task readers on direct btrfs on 2026-11-29. `workspacePendingReviews`,
+`pendingReviewSubjects` and `loadPendingReviews` missed unchanged pending-review records during
+replacement (72/57,853, 54/37,619 and 2/316 scans). They now share a directory lock with pending
+record writes/removals; a load releases it before task lifecycle work, which may write records.
+See [[task-authority-registry-is-durable-state]]. Owner discovery already reads records by name:
+zero misses in 31,518 scans. Assignment indexes miss under artificial replacement, but their
+production publisher refuses replacement of an existing index; no lock was added there.
+
+Both production callers of `syncProjectionTree` consume `snapshotForkProjection`'s private copy,
+which a fork cannot write while the host lists it. Syncing a live mutable source instead lost a
+file in 1/1,203 probe runs; that is not the production path. Source replacement caused 10/1,204
+`copyOpenedProjectionTree` attempts and 4/247 snapshot captures to refuse inconsistent bytes;
+none of the successful copies or snapshot syncs lost a file. These bounded probes do not prove
+every interleaving safe: repeated omission across source hashes and copy was not observed.
+Keep the snapshot and digest checks; concurrent changes can require retrying the capture.
 
 ## Changelog
+- 2026-11-29 — measured task registry and projection readers on direct btrfs; locked the three
+  pending-review scans and their writers, recorded by-name owners, immutable assignment indexes,
+  private-snapshot sync and the limits of the copy measurements (task
+  2026-11-28-measure-the-btrfs-listing-gap-in-the-registries).
 - 2026-11-28 — `ReadSettled` waits with a doubling pause after its instant looks, so a record
   being removed on btrfs no longer reads as "kept changing" (the workspace-reservation test failed
   in a loop box's gate; task 2026-11-28-check-the-other-registries-coop-lists-while-it-r).

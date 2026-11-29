@@ -3,7 +3,7 @@ name: task-authority-registry-is-durable-state
 description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly, and only completion-window locks are ever unlinked
 subsystem: tasks
 sources: [internal/tasks/lease.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
 host-global registry: the `<sha>.lock` files whose kernel flock makes one controller the single
@@ -77,6 +77,16 @@ about 250 files in the developer's registry: on 2026-10-06 the owner's held 121,
 `LoadPendingReviews` lists this host-wide folder, so its 4,096-record bound counts only the
 selected queues' records; counting every queue's let leftovers elsewhere stop a final review.
 
+Pending-review discovery takes a shared flock on the registry directory before opening the
+descriptor it lists; pending-record writes and removals take it exclusively
+(`openPendingReviewRegistry`). Direct btrfs measurements found unchanged records disappearing
+from all three scans during atomic replacement. A miss can omit review work, skip the carry of
+reopened authority after signing, or report no pending review. `loadPendingReviews` releases the
+listing lock before reading records by name and doing lifecycle work: task locks precede the
+registry lock, never the reverse. The other two scans hold it through their read-only decoding.
+The board and owner readers still read by name without this lock. No new lock file or format is
+introduced; older binaries do not take the directory lock and can still race.
+
 **Cleaning the registry is not free space.** Of those 180 MB, 75,613 empty `.lock` files took
 0 bytes; the space was one 4 KB block per small record (`.windows.json` alone 94 MB). A cleaner
 that unlinks locks needs the inode re-check above, and must not take `LOCK_EX` on a done task's
@@ -86,6 +96,8 @@ collision followed by an unlink also fails the reopen, so it must retry first. T
 2026-10-05-task-lease-authority-keeps-every-lock-file-it-ev.
 
 ## Changelog
+- 2026-11-29 — measured all pending-review scans on btrfs and documented their directory lock
+  and lock ordering; by-name owner discovery had no misses during record replacement.
 - 2026-11-28 — recorded how a board reads pending final reviews (`PendingReviews`, `loopRunning`),
   why it must not call `LoadPendingReviews`, and what listing the registry measured (task
   2026-11-28-show-a-pending-final-review-on-the-coop-tasks-bo). Its review then took parked
