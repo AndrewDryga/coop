@@ -2,8 +2,8 @@
 name: project-secrets
 description: box.secrets — the owner's store locks a secret to hosts, the network approval records its request lines, the box holds a decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines
 subsystem: networking
-sources: [internal/egress/secret_lines.go, internal/box/controller_secrets.go, internal/sessionsvc/session_secrets.go, internal/workerproto/job.go, internal/workerconnector/capabilities.go, internal/fleet/jobs.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go]
-updated: 2026-11-28
+sources: [internal/egress/secret_lines.go, internal/box/controller_secrets.go, internal/sessionsvc/session_secrets.go, internal/workerproto/job.go, internal/workerconnector/capabilities.go, internal/fleet/jobs.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go, internal/cli/net_diagnostic.go]
+updated: 2026-11-30
 ---
 
 Three authorities, one per question, so no single file can widen a secret:
@@ -43,7 +43,10 @@ sent. Never decode other headers — the broker would base64-encode the value on
 endpoint (security review, 2026-11-28). A carried decoy is refused when no line of THAT secret
 matches, on a path `egress.CleanRequestPath` rejects (decoded `..` prefixes, `;`, slashes, invalid
 UTF-8), on an `Upgrade`, and with a `_method` query unless an `ANY` line covers it; method/URL
-override headers are dropped. A request without the decoy passes when any line matches it or
+override headers are dropped. Each refusal records its own reason (`secret_request_refused` only for
+"no line", then `secret_path_refused`, `secret_upgrade_refused`, `secret_method_override_refused`):
+`coop net blocked` turns only the first into a line to add (`netSecretLines`, from the recorded
+request class, whose withheld parts stay `*`). A request without the decoy passes when any line matches it or
 `ordinary(host, 443)` allows it (open runs have no `ordinary`). Responses: `Accept-Encoding`,
 `Range` and `If-Range` are dropped so the transport takes gzip and decodes it; any other
 `Content-Encoding` on a carried request is refused (`secret_broker_encoding_refused`).
@@ -90,6 +93,7 @@ CONNECT. Do not refuse provider hosts at `coop approve`: a project may run other
 app's own OpenAI key on `api.openai.com` is fine in a Claude run.
 
 ## Changelog
+- 2026-11-30 — refusal reasons split so `coop net blocked` can name the missing line.
 - 2026-11-28 — overlap compares sign-in hosts only; download upstreams may be secret hosts.
 - 2026-11-28 — remote sessions take secrets from their controller.
 - 2026-11-28 — exact secret hosts pinned to the broker for clients that ignore HTTPS_PROXY.

@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop net blocked` shows the `box.secrets` line to add when a secret was refused because no line
+  lists the request, as the refusal inside the box already does. A secret refused for another
+  reason, such as an unplain path or a WebSocket, now says that reason instead of "box.secrets
+  does not list it".
+
 - `coop net` lists the requests each secret asks for when a `box.secrets` change waits for
   approval, marked approved, requested or removed like the network rules.
 

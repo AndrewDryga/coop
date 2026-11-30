@@ -201,8 +201,12 @@ func TestSecretBrokerRefusesTheDecoyOnRequestsNoLineApproves(t *testing.T) {
 		t.Fatalf("a refused request reached the upstream %d times", f.count())
 	}
 	denials, _ := f.broker.events.Drain(64)
-	if len(denials) == 0 || denials[0].Reason != "secret_request_refused" || denials[0].Name != "api.github.test" || denials[0].Request != "POST /gists" {
+	if len(denials) != 5 || denials[0].Reason != "secret_request_refused" || denials[0].Name != "api.github.test" || denials[0].Request != "POST /gists" {
 		t.Fatalf("refusal events = %+v", denials)
+	}
+	// A path no line could ever match is its own reason: a line to add would not help.
+	if denials[2].Reason != "secret_request_refused" || denials[3].Reason != "secret_path_refused" || denials[4].Reason != "secret_path_refused" {
+		t.Fatalf("refusal reasons = %+v", denials)
 	}
 }
 
@@ -510,6 +514,16 @@ func TestSecretBrokerClosesTheResponseChannelsTheScrubCannotRead(t *testing.T) {
 	}
 	if f.count() != before {
 		t.Fatal("a refused request reached the upstream")
+	}
+	// Each refusal keeps its own reason: "box.secrets does not list it" would send the reader to add a
+	// line that changes nothing.
+	denials, _ := f.broker.events.Drain(64)
+	var reasons []string
+	for _, denial := range denials {
+		reasons = append(reasons, denial.Reason)
+	}
+	if n := len(reasons); n < 2 || reasons[n-2] != "secret_upgrade_refused" || reasons[n-1] != "secret_method_override_refused" {
+		t.Errorf("refusal reasons = %q", reasons)
 	}
 }
 

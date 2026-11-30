@@ -356,6 +356,44 @@ func TestExplainNamesTheRequestASignInBrokerRefused(t *testing.T) {
 	}
 }
 
+// A secret refused because no box.secrets line lists the request names the line to add, as the 403
+// inside the box does. A part of the path the record withheld stays a "*", and a refusal no line
+// can settle (an unplain path, a truncated request) gets no line.
+func TestExplainNamesTheSecretLineToAdd(t *testing.T) {
+	refusal := func(reason, request string) netExplainCause {
+		return netExplainCause{Count: 1, Explanation: networkstate.EventExplanation{RunID: netTestRun, CandidateState: "none",
+			Message: networkstate.DiagnosticReason(reason),
+			Event: networkview.Denial{ID: netTestEventID, Kind: "admission_failed", Reason: reason,
+				Name: "httpbin.org", Request: request, At: time.Unix(1, 0).UTC()}}}
+	}
+	render := func(causes ...netExplainCause) string {
+		var b bytes.Buffer
+		writeNetExplanation(&b, ui.Palette{}, time.Now(), netExplanation{RunID: netTestRun, Host: "httpbin.org", Causes: causes})
+		return b.String()
+	}
+	got := render(refusal("secret_request_refused", "GET /bearer"))
+	want := "\nCoop refused to use a project secret on this request because box.secrets does not list it.\n" +
+		"\nTo use the secret on this request, add this line under the secret's name in box.secrets in .agent/project.yaml:\n\n" +
+		"  - GET https://httpbin.org/bearer\n" +
+		"\nThen run:\n  coop approve\n"
+	if !strings.HasSuffix(got, want) {
+		t.Errorf("no line to add:\n%s\nwant to end with:\n%s", got, want)
+	}
+	got = render(refusal("secret_request_refused", "POST /repos/*/issues/?page"))
+	if !strings.Contains(got, "  - POST https://httpbin.org/repos/*/issues\n") || !strings.Contains(got, "A * stands for a part of the path") {
+		t.Errorf("a withheld path part:\n%s", got)
+	}
+	for _, c := range []struct{ reason, request string }{
+		{"secret_path_refused", "GET /a/*/b"},
+		{"secret_request_refused", "GET /a/b/c/d/e/f/g/h/…"},
+		{"secret_request_refused", "OTHER /a"},
+	} {
+		if got := render(refusal(c.reason, c.request)); strings.Contains(got, "box.secrets in .agent/project.yaml") {
+			t.Errorf("%s %s earned a line:\n%s", c.reason, c.request, got)
+		}
+	}
+}
+
 // netDenial is one retained refusal of host, in the shape the guard records
 // it: an id, its producer sequence and the time it happened.
 func netDenial(id string, seq networkview.Count, kind, reason, host string, at time.Time) networkview.Denial {

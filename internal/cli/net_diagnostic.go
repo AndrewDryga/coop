@@ -763,9 +763,52 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 			assumption, netRuleYAML(rule), p.Cyan("coop approve"))
 		return
 	}
+	if lines := netSecretLines(explanation); len(lines) != 0 {
+		fmt.Fprintf(w, "\nTo use the secret on this request, add this line under the secret's name in box.secrets in .agent/project.yaml:\n\n")
+		for _, line := range lines {
+			fmt.Fprintf(w, "  - %s\n", line)
+		}
+		if slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "/*") }) {
+			fmt.Fprintln(w, "\nA * stands for a part of the path Coop did not record, because it may hold a value.")
+			fmt.Fprintln(w, "It matches any one part. Write the exact part instead to allow less.")
+		}
+		fmt.Fprintf(w, "\nThen run:\n  %s\n", p.Cyan("coop approve"))
+		return
+	}
 	if reason := netNoDraftReason(first); reason != "" {
 		fmt.Fprintf(w, "\n%s\n", reason)
 	}
+}
+
+// netSecretLines are the box.secrets lines that would have let a secret be used on the requests it
+// was refused on because no line lists them. The record keeps the request's method and path with
+// every part that could hold a value shown as "*", which a line reads as any one part, so the line
+// is never narrower than the request. A request whose class lost its end ("…") or names a method a
+// line cannot gets no line: a guessed one could allow the wrong thing.
+func netSecretLines(explanation netExplanation) []string {
+	var out []string
+	for _, cause := range explanation.Causes {
+		event := cause.Explanation.Event
+		if event.Reason != "secret_request_refused" || event.Request == "" {
+			continue
+		}
+		method, path, ok := strings.Cut(event.Request, " ")
+		if !ok || strings.Contains(path, "…") {
+			continue
+		}
+		path, _, _ = strings.Cut(path, "?") // a line matches every query
+		if path != "/" {
+			path = strings.TrimSuffix(path, "/")
+		}
+		line, err := egress.ParseRequestLine(method + " https://" + event.Name + path)
+		if err != nil {
+			continue
+		}
+		if text := line.String(); !slices.Contains(out, text) {
+			out = append(out, text)
+		}
+	}
+	return out
 }
 
 // netTitlePort is the port the title names: the first cause's, unless another cause recorded a
@@ -962,7 +1005,8 @@ func netNoDraftReason(event networkview.Denial) string {
 	case "protected_destination", "unsafe_dns_answer", "tls_name_missing", "tls_name_invalid", "dns_type_unsupported",
 		"native_account_unavailable", "native_broker_revoked", "native_broker_request_refused",
 		"native_broker_account_refused", "native_broker_origin_refused", "native_broker_connect_refused",
-		"secret_request_refused", "secret_host_request_refused", "secret_broker_connect_refused",
+		"secret_request_refused", "secret_path_refused", "secret_upgrade_refused", "secret_method_override_refused",
+		"secret_host_request_refused", "secret_broker_connect_refused",
 		"secret_broker_origin_refused", "secret_broker_encoding_refused":
 		return ""
 	}

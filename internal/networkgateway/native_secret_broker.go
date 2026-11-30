@@ -408,7 +408,7 @@ func (b *secretBroker) serveSecret(w http.ResponseWriter, request *http.Request)
 		switch {
 		case !clean:
 			b.counted(true, secret)
-			b.refuse(w, request, host, "secret_request_refused", fmt.Sprintf(
+			b.refuse(w, request, host, "secret_path_refused", fmt.Sprintf(
 				"coop: %s can be used only on a plain path. This one has an encoded slash, backslash, dot or semicolon, or an empty or dot segment.\n", secret.name))
 			return
 		case !secret.allows(request.Method, host, path):
@@ -421,13 +421,13 @@ func (b *secretBroker) serveSecret(w http.ResponseWriter, request *http.Request)
 		case request.Header.Get("Upgrade") != "":
 			// Coop cannot read what comes back on an upgraded connection, so it could not keep the value out.
 			b.counted(true, secret)
-			b.refuse(w, request, host, "secret_request_refused", fmt.Sprintf(
+			b.refuse(w, request, host, "secret_upgrade_refused", fmt.Sprintf(
 				"coop: %s cannot be used on a WebSocket or other upgraded connection.\n", secret.name))
 			return
 		case overridesMethod(request.URL) && !secret.allowsEveryMethod(host, path):
 			// A server that honors _method would run another method than the line approved.
 			b.counted(true, secret)
-			b.refuse(w, request, host, "secret_request_refused", fmt.Sprintf(
+			b.refuse(w, request, host, "secret_method_override_refused", fmt.Sprintf(
 				"coop: %s cannot be used on a request whose _method parameter changes its method.\n", secret.name))
 			return
 		}
