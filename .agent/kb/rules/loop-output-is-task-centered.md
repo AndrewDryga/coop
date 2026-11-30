@@ -2,9 +2,9 @@
 name: loop-output-is-task-centered
 description: loop output groups startup and environment work around dim task banners and canonical per-attempt targets
 scope: cli-output
-sources: [internal/loop/report.go, internal/loop/loop.go, internal/loop/iteration.go, internal/loop/review.go, internal/box/services.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/loop/banners.go, internal/box/launch_sections.go, internal/box/run.go, internal/box/filtered_services.go, internal/box/services_note.go, internal/cli/acp_cmd.go, internal/cli/commands.go, internal/cli/boxsweep.go, internal/cli/loop_cmd.go, internal/cli/fork_cmd.go, internal/forkctl/supervise.go, internal/tasks/dir.go, internal/tasks/cmd.go, internal/cli/help.go, internal/ui/ui.go, internal/ui/wrap.go]
+sources: [internal/cli/fork_loop_report.go, internal/cli/fork_loop_report_test.go, internal/loop/report.go, internal/loop/loop.go, internal/loop/iteration.go, internal/loop/review.go, internal/box/services.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/loop/banners.go, internal/box/launch_sections.go, internal/box/run.go, internal/box/filtered_services.go, internal/box/services_note.go, internal/cli/acp_cmd.go, internal/cli/commands.go, internal/cli/boxsweep.go, internal/cli/loop_cmd.go, internal/cli/fork_cmd.go, internal/forkctl/supervise.go, internal/tasks/dir.go, internal/tasks/cmd.go, internal/cli/help.go, internal/ui/ui.go, internal/ui/wrap.go]
 check: make check
-updated: 2026-11-06
+updated: 2026-11-29
 ---
 
 # Center loop output on the task and the actual attempt
@@ -41,6 +41,9 @@ updated: 2026-11-06
   When an explicitly enabled final verification cannot run or return an accepted verdict, keep
   completed tasks intact but end nonzero with an unverified result; never follow its failure with
   an all-passed banner or claim a fresh loop will recover historical verification subjects.
+- A no-work report must name host-required tasks and their reasons, retain a host-wait loop
+  note, and exit unfinished. Excluding tasks from assignment must not turn their host wait into
+  a false ownership/dependency explanation or a successful exit. Keep other waits visible.
 - A failed tool row keeps its identity and exit status while leaving room for an available
   cause. Long commands must not consume the whole live row. Skip generic leading exit-code
   boilerplate when a useful failure follows; preserve meaningful MCP errors and never replace
@@ -89,6 +92,9 @@ card. The full transcript and failure matrix are in queued task
 `2026-09-12-polish-loop-output-with-task-banners-and-grouped`.
 
 ## Changelog
+- 2026-11-29 — host audit caught fresh forks misreporting unassigned host tasks. Swept the plain
+  loop, retained fork handoff and fresh-fork no-work reports. Fixed the fresh-fork gap and pinned
+  its status, saved note, untouched assignment and mixed waits in TestForkLoopWithHostTasksSaysWhy.
 - 2026-11-06 — `coop fork stop`'s Continue line named only the fork's remembered agent. A detached
   start now notes the loop's own Continue command beside its worker record
   (`forkspace.WriteWorkerContinue`), and stop prints it, every `--tasks` queue and network flag

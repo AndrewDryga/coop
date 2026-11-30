@@ -251,6 +251,170 @@ func TestForkLoopWithNothingToTakeSaysWhy(t *testing.T) {
 	})
 }
 
+func TestForkLoopWithHostTasksSaysWhy(t *testing.T) {
+	const (
+		hostTaskID = "2026-11-29-fork-host-wait"
+		hostReason = "check the live editor"
+	)
+
+	insertFrontmatter := func(t *testing.T, repo, state, id, fields string) {
+		t.Helper()
+		path := filepath.Join(repo, ".agent", "tasks", state, id, "task.md")
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opening := strings.Index(string(body), "---\n")
+		if opening < 0 {
+			t.Fatalf("task %s has no opening frontmatter delimiter", id)
+		}
+		insertAt := opening + len("---\n")
+		updated := string(body[:insertAt]) + fields + string(body[insertAt:])
+		if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moveTask := func(t *testing.T, repo, id, from, to string) {
+		t.Helper()
+		queue := filepath.Join(repo, ".agent", "tasks")
+		if err := tasks.ScaffoldStateDirs(queue); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(queue, from, id), filepath.Join(queue, to, id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertHostTaskUnassigned := func(t *testing.T, repo, id, state string) {
+		t.Helper()
+		queue := filepath.Join(repo, ".agent", "tasks")
+		item, ok, err := tasks.CurrentTask(queue, id)
+		if err != nil || !ok || item.State != state || item.NeedsHost != hostReason {
+			t.Errorf("host task = (%+v, exists=%v, err=%v), want state %s and needs_host %q", item, ok, err, state, hostReason)
+		}
+		record, owned, err := tasks.ReadTaskOwnerRecord(queue, id)
+		if err != nil || owned {
+			t.Errorf("host task owner = (%+v, owned=%v, err=%v), want no assignment", record, owned, err)
+		}
+	}
+	runAndReport := func(t *testing.T, a *app, repo, name string, detached bool) (int, string, string, error) {
+		t.Helper()
+		ws, identity := setUpForkForDecision(t, repo, name)
+		code, out, err := runForkLoopAs(t, a, repo, ws, identity, detached)
+		listing := captureStdout(t, func() {
+			if code, err := a.forkctl().ForkLs(nil); code != 0 || err != nil {
+				t.Fatalf("fork ls = (%d, %v)", code, err)
+			}
+		})
+		return code, out, listing, err
+	}
+	type scenario struct {
+		name          string
+		state         string
+		frontmatter   string
+		futureTask    bool
+		detached      bool
+		dependency    bool
+		foreignHeld   bool
+		wantOtherWait bool
+		wantForeign   bool
+	}
+	for _, tc := range []scenario{
+		{name: "todo foreground", state: tasks.StateTodo},
+		{name: "todo detached", state: tasks.StateTodo, detached: true},
+		{name: "in progress", state: tasks.StateInProgress},
+		{name: "host and future not_before", state: tasks.StateTodo, frontmatter: "not_before: 2999-06-15T12:00:00Z\n"},
+		{name: "host beside a future task", state: tasks.StateTodo, futureTask: true},
+		{name: "host and dependency wait", state: tasks.StateTodo, dependency: true, wantOtherWait: true},
+		{name: "host and foreign-held task", state: tasks.StateTodo, foreignHeld: true, wantForeign: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := initRepo(t)
+			ignoreTheQueue(t, repo)
+			queue := filepath.Join(repo, ".agent", "tasks")
+			if err := tasks.ScaffoldStateDirs(queue); err != nil {
+				t.Fatal(err)
+			}
+			seedForkDecisionTaskIn(t, queue, hostTaskID)
+			insertFrontmatter(t, repo, tasks.StateTodo, hostTaskID, "needs_host: "+hostReason+"\n"+tc.frontmatter)
+			if tc.state == tasks.StateInProgress {
+				moveTask(t, repo, hostTaskID, tasks.StateTodo, tasks.StateInProgress)
+			}
+			if tc.futureTask {
+				const futureID = "2026-11-29-fork-future"
+				seedForkDecisionTaskIn(t, queue, futureID)
+				insertFrontmatter(t, repo, tasks.StateTodo, futureID, "not_before: 2999-06-15T12:00:00Z\n")
+			}
+			if tc.dependency {
+				const dependencyID = "2026-11-29-fork-host-dependency"
+				const waitingID = "2026-11-29-fork-host-waiter"
+				seedForkDecisionTaskIn(t, queue, dependencyID)
+				moveTask(t, repo, dependencyID, tasks.StateTodo, tasks.StateBlocked)
+				seedForkDecisionTaskIn(t, queue, waitingID)
+				insertFrontmatter(t, repo, tasks.StateTodo, waitingID, "waits_on: "+dependencyID+"\n")
+			}
+
+			a := forkNetworkPreflightApp(t, repo)
+			var workRuns, reviewRuns int
+			a.forkLoopRun = func(spec loop.RunSpec) (int, error) {
+				if spec.CandidateReview != nil {
+					reviewRuns++
+				} else {
+					workRuns++
+				}
+				return 0, nil
+			}
+			if tc.foreignHeld {
+				const heldTaskID = "2026-11-29-fork-host-foreign-held"
+				seedForkDecisionTaskIn(t, queue, heldTaskID)
+				ws, identity := setUpForkForDecision(t, repo, "holder")
+				if code, out, err := runForkLoopAs(t, a, repo, ws, identity, false); code != 0 || err != nil {
+					t.Fatalf("the holder fork's loop = (%d, %v)\n%s", code, err, out)
+				}
+				if _, ok, err := tasks.ReadTaskOwnerRecord(queue, heldTaskID); err != nil || !ok {
+					t.Fatalf("foreign task owner = (present=%v, err=%v), want the holder assignment", ok, err)
+				}
+				workRuns, reviewRuns = 0, 0
+			}
+
+			code, out, listing, err := runAndReport(t, a, repo, "waiting", tc.detached)
+			if err != nil || code != 1 {
+				t.Errorf("fresh fork loop = (%d, %v), want exit 1 without an error\n%s", code, err, out)
+			}
+			if workRuns != 0 || reviewRuns != 0 {
+				t.Errorf("fresh fork ran %d work passes and %d review passes, want none", workRuns, reviewRuns)
+			}
+			for _, want := range []string{"needs a host session", hostReason, "remove needs_host"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("fresh fork output lacks %q:\n%s", want, out)
+				}
+			}
+			var lastLoop string
+			for _, line := range strings.Split(listing, "\n") {
+				if strings.Contains(line, "Last loop:") {
+					lastLoop = line
+					break
+				}
+			}
+			if !strings.Contains(lastLoop, "needs a host session") {
+				t.Errorf("fork ls Last loop note does not name the host wait:\n%s", listing)
+			}
+			if !tc.wantForeign && !tc.wantOtherWait && strings.Contains(out, "held by other agents") {
+				t.Errorf("fresh fork attributed host-only work to other agents:\n%s", out)
+			}
+			if tc.wantOtherWait && !strings.Contains(out, "wait for tasks that are not done") {
+				t.Errorf("fresh fork hid the unrelated dependency wait:\n%s", out)
+			}
+			if tc.futureTask && !strings.Contains(out, "1 task cannot start yet") {
+				t.Errorf("fresh fork hid the unrelated future task:\n%s", out)
+			}
+			if tc.wantForeign && !strings.Contains(out, "held by other agents") {
+				t.Errorf("fresh fork hid the task held by another fork:\n%s", out)
+			}
+			assertHostTaskUnassigned(t, repo, hostTaskID, tc.state)
+		})
+	}
+}
+
 // The real background start on an empty queue, with the worker re-executed as coop: it used to print
 // "Started" and leave a log of 0 bytes. The worker's log now says why it stopped, `coop fork logs`
 // shows it, and so does the idle fork's row in `coop fork ls`.

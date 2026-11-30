@@ -74,19 +74,37 @@ func forkNoWork(ws string, identity forkspace.Identity, queues []string, detache
 	if counts.Todo+counts.Doing == 0 {
 		reason, code = loop.NoActionableTasks(counts)
 	} else {
-		// Tasks remain, so the queue is not empty: other agents hold them, they wait for tasks that
-		// are not done, which a fork never takes (the scheduler leaves them to the plain loop), or
-		// they cannot start before their time, which the reader is told.
-		reason = "No task is available for fork " + identity.Name + "."
-		ui.Note("%s", reason)
+		hostTasks, err := forkTasksNeedingHost(queues)
+		if err != nil {
+			return 1, err
+		}
 		early, notYet, err := loop.CannotStartYetLine(queues)
 		if err != nil {
 			return 1, err
 		}
+		reason = "No task is available for fork " + identity.Name + "."
+		if len(hostTasks) > 0 {
+			reason, code = "Fork "+identity.Name+" needs a host session.", 1
+		}
+		ui.Note("%s", reason)
+		for i, task := range hostTasks {
+			if i == 5 {
+				ui.Note("  … and %d more tasks need a host session: coop tasks ls", len(hostTasks)-i)
+				break
+			}
+			ui.Note("  %s: %s", ui.SafeInline(task.Title), ui.SafeInline(task.NeedsHost))
+		}
+		if len(hostTasks) > 0 {
+			ui.Note("  Resume in a host session, then remove needs_host from task.md when the task can run in a box again.")
+		}
+		// Host waits and future-only waits are disjoint. Only the remaining tasks can be
+		// attributed to other agents or unfinished dependencies.
+		remaining := counts.Todo + counts.Doing - len(hostTasks)
 		switch {
+		case remaining == 0:
 		case notYet == 0:
 			ui.Note("  Its remaining tasks are held by other agents, or wait for tasks that are not done.")
-		case notYet == counts.Todo+counts.Doing:
+		case notYet == remaining:
 			ui.Note("  %s", early)
 		default:
 			ui.Note("  %s The others are held by other agents, or wait for tasks that are not done.", early)
@@ -97,6 +115,22 @@ func forkNoWork(ws string, identity forkspace.Identity, queues []string, detache
 		forkctl.ForkNextSteps(identity.Name)
 	}
 	return code, nil
+}
+
+func forkTasksNeedingHost(queues []string) ([]tasks.Item, error) {
+	var hostTasks []tasks.Item
+	for _, queue := range queues {
+		items, err := tasks.ReadTaskTree(queue)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if (item.State == tasks.StateTodo || item.State == tasks.StateInProgress) && item.NeedsHost != "" {
+				hostTasks = append(hostTasks, item)
+			}
+		}
+	}
+	return hostTasks, nil
 }
 
 // printForkReady says a fork's reviewed work waits for a merge, and the two commands that go on.

@@ -6,7 +6,7 @@
 
 - Tasks can set `needs_host` with a short reason. The loop and forks skip them until host work
   makes them ready to run in a box again, and `coop tasks ls` and `coop tasks watch` show the
-  reason.
+  reason. A fresh fork also reports host work left in the queue and exits with status 1.
 - Pending final reviews now remember where their run ended, so a merge added afterward does not
   block the review. Merges inside the run still require a person; older records keep their existing
   review range.

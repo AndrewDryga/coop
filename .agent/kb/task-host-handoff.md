@@ -2,7 +2,7 @@
 name: task-host-handoff
 description: host-required tasks keep their lifecycle and evidence while box scheduling leaves them for a host session
 subsystem: tasks
-sources: [internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/channel.go, internal/tasks/assignment.go, internal/tasks/projection.go, internal/tasks/watch.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/banners.go, internal/tasks/needs_host_test.go, internal/taskmcp/needs_host_test.go, internal/loop/needs_host_test.go]
+sources: [internal/cli/fork_loop_report.go, internal/cli/fork_loop_report_test.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/channel.go, internal/tasks/assignment.go, internal/tasks/projection.go, internal/tasks/watch.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/banners.go, internal/tasks/needs_host_test.go, internal/taskmcp/needs_host_test.go, internal/loop/needs_host_test.go]
 updated: 2026-11-29
 ---
 
@@ -18,6 +18,11 @@ also releases the task-limit selection and skips terminal-action correction, but
 through the attempt's history and completion-window audits. Completed work still gets final
 review; host work remains unfinished.
 
+A fresh fork can reach `forkNoWork` without any assignment because host tasks were excluded
+before selection. Its report must read canonical host markers, preserve their reasons in the
+output and the host-wait headline in the saved loop note, and exit 1. Subtract host tasks before
+explaining other waits. `TasksNotYetDue` already excludes tasks with a host marker.
+
 A fork retains its paused assignment and candidate. Record host results in the retained fork's
 projected task, then clear the marker in both canonical and projected task.md. Clearing only the
 canonical marker clears the projected copy only when it matches the last accepted digest; a
@@ -25,5 +30,7 @@ newer unaccepted handoff survives. That write uses the already-open projection/t
 never the path returned by validation.
 
 ## Changelog
+- 2026-11-29 — fresh-fork no-work reporting now includes unassigned host waits and preserves
+  mixed future/dependency/foreign-owner explanations without changing assignment authority.
 - 2026-11-29 — introduced host handoff; regressions reproduce ownership bypass, newer-marker
   loss, and terminal correction wrongly retrying a host handoff.
