@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/rsa"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
+	"os"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -36,6 +41,7 @@ func TestNewRefusesUnsafeSetups(t *testing.T) {
 		"junk host key":    {Grant{Host: "a", UseKey: "SHA256:x", HostKeys: []string{"ssh-ed25519 junk"}}, dial, &memRecorder{}},
 		"certificate pin":  {Grant{Host: "a", UseKey: "SHA256:x", HostKeys: []string{authorized(cert)}}, dial, &memRecorder{}},
 		"two keys on line": {Grant{Host: "a", UseKey: "SHA256:x", HostKeys: []string{good.HostKeys[0] + "\n" + good.HostKeys[0]}}, dial, &memRecorder{}},
+		"pin with options": {Grant{Host: "a", UseKey: "SHA256:x", HostKeys: []string{"cert-authority " + good.HostKeys[0]}}, dial, &memRecorder{}},
 	} {
 		if _, err := New([]Grant{tc.grant}, tc.dial, nil, tc.recorder); err == nil {
 			t.Errorf("%s: New accepted it", name)
@@ -248,6 +254,9 @@ func TestBindRefusals(t *testing.T) {
 			}
 			if slices.Contains(f.up.seen(), "list") {
 				t.Fatal("a spent connection asked the person's agent for its keys")
+			}
+			if ev := f.rec.last(t); ev.Kind != KindList || ev.Allowed || ev.Reason != ReasonConnectionSpent || ev.Cause != tc.reason {
+				t.Fatalf("a spent connection's list recorded %+v", ev)
 			}
 			ev = wantRefused(t, f, c.sign(f.keyA.PublicKey(), userAuthData(newSession(t), "git", f.keyA.PublicKey(), nil)), ReasonConnectionSpent)
 			if ev.Cause != tc.reason {
@@ -774,4 +783,288 @@ func TestClean(t *testing.T) {
 			t.Errorf("clean(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// pipeDialer dials the fixture's agent and keeps each upstream connection's agent side, so a test
+// can break one.
+type pipeDialer struct {
+	f     *fixture
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func (d *pipeDialer) dial() (io.ReadWriteCloser, error) {
+	client, server := net.Pipe()
+	d.mu.Lock()
+	d.conns = append(d.conns, server)
+	d.mu.Unlock()
+	go func() { _ = agent.ServeAgent(d.f.up, server) }()
+	return client, nil
+}
+
+func (d *pipeDialer) breakFirst() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.conns[0].Close()
+}
+
+// An upstream error drops the upstream connection, so the next request dials a fresh one rather
+// than reuse a client left out of step.
+func TestUpstreamErrorRedials(t *testing.T) {
+	setup := func(t *testing.T) (*fixture, *boxConn, *pipeDialer) {
+		f := newFixture(t, nil)
+		d := &pipeDialer{f: f}
+		proxy, err := New(f.grants, d.dial, nil, f.rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.proxy = proxy
+		return f, f.conn(), d
+	}
+	t.Run("list", func(t *testing.T) {
+		_, c, d := setup(t)
+		if got := len(c.list()); got != 2 {
+			t.Fatalf("listed %d keys", got)
+		}
+		d.breakFirst()
+		if got := len(c.list()); got != 0 {
+			t.Fatalf("listed %d keys through a broken agent connection", got)
+		}
+		if got := len(c.list()); got != 2 {
+			t.Fatalf("listed %d keys after the agent connection broke, want 2 from a new one", got)
+		}
+	})
+	t.Run("sign", func(t *testing.T) {
+		f, c, d := setup(t)
+		session := newSession(t)
+		wantSuccess(t, c.bind(bindFor(t, f.hostA, session, false)))
+		d.breakFirst()
+		data := userAuthData(session, "git", f.keyA.PublicKey(), nil)
+		wantRefused(t, f, c.sign(f.keyA.PublicKey(), data), ReasonAgentRefused)
+		signed(t, c.sign(f.keyA.PublicKey(), data))
+	})
+}
+
+// A request stuck in the person's agent (an ssh-add -c confirmation, an untouched key, a wedged
+// agent) must not keep Serve running once the box hangs up or the run ends.
+func TestStuckAgentDoesNotHoldServe(t *testing.T) {
+	for _, end := range []string{"context ends", "box hangs up"} {
+		t.Run(end, func(t *testing.T) {
+			f := newFixture(t, nil)
+			dialed := make(chan struct{}, 1)
+			stuck := func() (io.ReadWriteCloser, error) {
+				client, server := net.Pipe()
+				t.Cleanup(func() { server.Close() })
+				go func() { _, _ = io.Copy(io.Discard, server) }() // reads requests, never answers
+				dialed <- struct{}{}
+				return client, nil
+			}
+			proxy, err := New(f.grants, stuck, nil, f.rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, server := net.Pipe()
+			defer client.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- proxy.Serve(ctx, server) }()
+			if _, err := client.Write(frame([]byte{msgRequestIdentities})); err != nil {
+				t.Fatal(err)
+			}
+			<-dialed
+			if end == "context ends" {
+				cancel()
+			} else {
+				client.Close()
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Serve waits on the person's agent after the connection ended")
+			}
+		})
+	}
+}
+
+// A run holds at most 16 agent connections open; the 17th is refused and recorded, and a closed
+// connection frees its place.
+func TestConnectionLimit(t *testing.T) {
+	f := newFixture(t, nil)
+	var open []*boxConn
+	for range 16 {
+		c := f.conn()
+		c.list() // Serve has counted it
+		open = append(open, c)
+	}
+	client, server := net.Pipe()
+	defer client.Close()
+	done := make(chan error, 1)
+	go func() { done <- f.proxy.Serve(context.Background(), server) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the 17th connection was served")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the 17th connection was served")
+	}
+	if ev := f.rec.last(t); ev.Allowed || ev.Reason != ReasonConnectionLimit || ev.Kind != KindRequest {
+		t.Fatalf("recorded %+v", ev)
+	}
+	open[0].conn.Close()
+	<-open[0].done
+	open[0].done <- nil // for the cleanup
+	if got := len(f.conn().list()); got != 2 {
+		t.Fatalf("a connection after one closed lists %d keys", got)
+	}
+}
+
+// A frame's header alone must not make the host allocate the 256 KiB it claims.
+func TestFrameBodyGrowsWithItsBytes(t *testing.T) {
+	in := append(binary.BigEndian.AppendUint32(nil, maxFrame), make([]byte, 16)...)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := readFrame(bytes.NewReader(in))
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("readFrame = %v, want unexpected EOF", err)
+	}
+	if grew := after.TotalAlloc - before.TotalAlloc; grew >= maxFrame/2 {
+		t.Fatalf("a 16-byte body allocated %d bytes", grew)
+	}
+}
+
+func TestIdleConnectionCloses(t *testing.T) {
+	f := newFixture(t, nil)
+	f.proxy.idle = 50 * time.Millisecond
+	c := f.conn()
+	select {
+	case err := <-c.done:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("Serve returned %v", err)
+		}
+		c.done <- nil // for the cleanup
+	case <-time.After(5 * time.Second):
+		t.Fatal("an idle connection stayed open")
+	}
+}
+
+type slowPrompter struct{ wait time.Duration }
+
+func (p slowPrompter) Ask(context.Context, Question) Answer {
+	time.Sleep(p.wait)
+	return Allowed
+}
+
+// The idle limit counts only time spent waiting for the box, never time spent answering it.
+func TestIdleLimitSparesALongAnswer(t *testing.T) {
+	f := newFixture(t, alwaysGitHub(slowPrompter{300 * time.Millisecond}))
+	f.proxy.idle = 100 * time.Millisecond
+	signed(t, signGitHub(t, f))
+}
+
+type ctxPrompter struct{ asked, ended chan struct{} }
+
+func (p ctxPrompter) Ask(ctx context.Context, _ Question) Answer {
+	p.asked <- struct{}{}
+	<-ctx.Done()
+	close(p.ended)
+	return TimedOut
+}
+
+// A question ends when the box that asked it hangs up, not only when the run ends.
+func TestQuestionEndsWithItsConnection(t *testing.T) {
+	p := ctxPrompter{asked: make(chan struct{}), ended: make(chan struct{})}
+	f := newFixture(t, alwaysGitHub(p))
+	c := f.conn()
+	session := newSession(t)
+	wantSuccess(t, c.bind(bindFor(t, f.hostA, session, false)))
+	request := frame(signRequest(f.keyA.PublicKey().Marshal(), userAuthData(session, "git", f.keyA.PublicKey(), nil)))
+	if _, err := c.conn.Write(request); err != nil {
+		t.Fatal(err)
+	}
+	<-p.asked
+	c.conn.Close()
+	select {
+	case <-p.ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the question outlived its connection")
+	}
+}
+
+// The person must see the user name exactly as the server gets it, so a name that sanitizing
+// would change is refused rather than asked about.
+func TestPromptRefusesAUserItCannotShow(t *testing.T) {
+	for name, user := range map[string]string{
+		"control characters": "git\x1b[2J",
+		"too long":           strings.Repeat("g", 65),
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &fixedPrompter{answer: Allowed}
+			f := newFixture(t, alwaysGitHub(p))
+			c := f.conn()
+			session := newSession(t)
+			wantSuccess(t, c.bind(bindFor(t, f.hostA, session, false)))
+			wantRefused(t, f, c.sign(f.keyA.PublicKey(), userAuthData(session, user, f.keyA.PublicKey(), nil)), ReasonPromptUserUnsafe)
+			if len(p.asked) != 0 {
+				t.Fatalf("asked %+v", p.asked)
+			}
+		})
+	}
+}
+
+// Only the RSA hash flags reach the person's agent.
+func TestSignFlagsAreMasked(t *testing.T) {
+	f := newFixture(t, nil)
+	c := f.conn()
+	session := newSession(t)
+	wantSuccess(t, c.bind(bindFor(t, f.hostA, session, false)))
+	req := ssh.Marshal(struct {
+		KeyBlob []byte `sshtype:"13"`
+		Data    []byte
+		Flags   uint32
+	}{f.keyA.PublicKey().Marshal(), userAuthData(session, "git", f.keyA.PublicKey(), nil), ^uint32(agent.SignatureFlagRsaSha256 | agent.SignatureFlagRsaSha512)})
+	signed(t, c.call(req))
+}
+
+// Several grants may pin one host key: the bind names them all, a sign the ones that approved it.
+func TestSharedHostKeyNamesEveryHost(t *testing.T) {
+	f := newFixture(t, func(f *fixture) {
+		f.grants = append(f.grants, Grant{Host: "ssh.github.com", Port: 443, User: "deploy", UseKey: f.grants[0].UseKey, HostKeys: f.grants[0].HostKeys})
+	})
+	c := f.conn()
+	session := newSession(t)
+	wantSuccess(t, c.bind(bindFor(t, f.hostA, session, false)))
+	if ev := f.rec.last(t); ev.Host != "github.com, ssh.github.com" || ev.Port != 0 {
+		t.Fatalf("bind recorded %+v", ev)
+	}
+	signed(t, c.sign(f.keyA.PublicKey(), userAuthData(session, "git", f.keyA.PublicKey(), nil)))
+	if ev := f.rec.last(t); ev.Host != "github.com" || ev.Port != 22 {
+		t.Fatalf("sign recorded %+v", ev)
+	}
+}
+
+// OpenSSH signs no key exchange with SHA-1 RSA, so a bind signed that way is refused.
+func TestRSAHostKeyBindNeedsSHA2(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := ssh.NewSignerFromKey(rsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(f *fixture) { f.grants[0].HostKeys = []string{authorized(host.PublicKey())} })
+	bind := func(alg string) []byte {
+		session := newSession(t)
+		sig, err := host.(ssh.AlgorithmSigner).SignWithAlgorithm(rand.Reader, session, alg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.conn().bind(ssh.Marshal(bindPayload{host.PublicKey().Marshal(), session, ssh.Marshal(sig), false}))
+	}
+	wantRefused(t, f, bind(ssh.KeyAlgoRSA), ReasonBindSignature)
+	wantSuccess(t, bind(ssh.KeyAlgoRSASHA256))
+	wantSuccess(t, bind(ssh.KeyAlgoRSASHA512))
 }

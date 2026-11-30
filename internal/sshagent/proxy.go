@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/safetext"
@@ -39,6 +40,7 @@ const (
 	ReasonAgentUnavailable  = "ssh_agent_unavailable"
 	ReasonAgentRefused      = "ssh_agent_refused"
 	ReasonConnectionSpent   = "ssh_connection_spent"
+	ReasonConnectionLimit   = "ssh_connection_limit"
 	ReasonBindRepeated      = "ssh_bind_repeated"
 	ReasonBindReplayed      = "ssh_bind_replayed"
 	ReasonBindLimit         = "ssh_bind_limit"
@@ -56,14 +58,15 @@ const (
 	ReasonPromptTimeout     = "ssh_prompt_timeout"
 	ReasonPromptUnattended  = "ssh_prompt_unattended"
 	ReasonPromptBusy        = "ssh_prompt_busy"
+	ReasonPromptUserUnsafe  = "ssh_prompt_user_unsafe" // the user name cannot be shown as sent
 )
 
 // Event kinds.
 const (
 	KindBind    = "bind"
 	KindSign    = "sign"
-	KindRequest = "request" // a refused or unreadable request
-	KindList    = "list"    // once per connection
+	KindRequest = "request" // a refused or unreadable request, or a refused connection
+	KindList    = "list"    // once per connection, and each list a spent connection asks for
 )
 
 const (
@@ -71,6 +74,12 @@ const (
 	maxSessionID   = 64        // SHA-512, the longest exchange hash
 	maxRunSessions = 4096      // successful binds remembered per run, never forgotten
 	maxRecordedLen = 64
+	maxConns       = 16 // open connections per run
+
+	// idleTimeout closes a connection whose box sends nothing for this long after a reply. A real
+	// ssh asks its agent within moments of connecting and between requests; only a stalled or
+	// hostile client waits longer, and it would hold one of the run's 16 connections forever.
+	idleTimeout = 2 * time.Minute
 
 	// Agent protocol message numbers (PROTOCOL.agent).
 	msgFailure           = 5
@@ -80,6 +89,9 @@ const (
 	msgSignRequest       = 13
 	msgSignResponse      = 14
 	msgExtension         = 27
+
+	// The only sign flags a user-auth signature needs: which RSA hash to use (PROTOCOL.agent).
+	signFlags = agent.SignatureFlagRsaSha256 | agent.SignatureFlagRsaSha512
 
 	sessionBindExtension     = "session-bind@openssh.com"
 	userAuthRequest          = 50 // SSH_MSG_USERAUTH_REQUEST
@@ -170,7 +182,9 @@ type Proxy struct {
 	mu          sync.Mutex
 	sessions    map[[sha256.Size]byte]struct{} // hashes of successfully bound session IDs
 	maxSessions int
-	conns       int
+	conns       int // connections served so far, for their numbers
+	open        int // connections open now
+	idle        time.Duration
 	asking      atomic.Bool
 }
 
@@ -188,15 +202,15 @@ func New(grants []Grant, dial func() (io.ReadWriteCloser, error), prompter Promp
 		return nil, errors.New("sshagent: an agent dialer and a recorder are required")
 	}
 	p := &Proxy{dial: dial, prompter: prompter, recorder: recorder,
-		sessions: map[[sha256.Size]byte]struct{}{}, maxSessions: maxRunSessions}
+		sessions: map[[sha256.Size]byte]struct{}{}, maxSessions: maxRunSessions, idle: idleTimeout}
 	for _, g := range grants {
 		if g.UseKey == "" || len(g.HostKeys) == 0 {
 			return nil, fmt.Errorf("sshagent: grant for %s names no client key or no host key", g.Host)
 		}
 		pinned := grant{Grant: g}
 		for _, line := range g.HostKeys {
-			key, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(line))
-			if err != nil || len(bytes.TrimSpace(rest)) != 0 {
+			key, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(line))
+			if err != nil || len(options) != 0 || len(bytes.TrimSpace(rest)) != 0 {
 				return nil, fmt.Errorf("sshagent: grant for %s has a host key that does not parse", g.Host)
 			}
 			if _, ok := key.(*ssh.Certificate); ok {
@@ -209,20 +223,65 @@ func New(grants []Grant, dial func() (io.ReadWriteCloser, error), prompter Promp
 	return p, nil
 }
 
-// Serve answers one box connection until it closes, a frame is invalid or ctx ends.
+// Serve answers one box connection until it closes, idles, a frame is invalid or ctx ends.
 func (p *Proxy) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
-	p.mu.Lock()
-	p.conns++
-	c := &connection{proxy: p, id: p.conns}
-	p.mu.Unlock()
-	defer c.closeUpstream()
 	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
+	c, err := p.openConn()
+	if err != nil {
+		return err
+	}
+	// connCtx ends with the connection, whatever ends it, so a question asked for it does not
+	// outlive it. Ending it closes both sides: a request stuck in the person's agent (an ssh-add -c
+	// confirmation, an untouched security key, a wedged agent) cannot hold Serve open.
+	connCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(connCtx, func() { conn.Close(); c.closeUpstream() })
+	frames, readErr := make(chan []byte), make(chan error, 1)
+	var reading sync.WaitGroup
+	defer func() {
+		cancel()
+		stop()
+		conn.Close()
+		c.closeUpstream()
+		reading.Wait()
+		p.closeConn()
+	}()
+	// The box is read while a request is answered, so a hang-up is seen even then.
+	reading.Go(func() {
+		defer cancel()
+		for {
+			body, err := readFrame(conn)
+			if errors.Is(err, errFrameLength) {
+				c.record(Event{Kind: KindRequest, Reason: ReasonFrameInvalid})
+			}
+			if err != nil {
+				readErr <- err
+				return
+			}
+			select {
+			case frames <- body:
+			case <-connCtx.Done():
+				return
+			}
+		}
+	})
 
-	var header [4]byte
+	// Only time spent waiting for the box counts as idle, not time spent answering it.
+	idle, _ := conn.(interface{ SetReadDeadline(time.Time) error })
+	setIdle := func(d time.Duration) {
+		if idle != nil {
+			deadline := time.Time{}
+			if d > 0 {
+				deadline = time.Now().Add(d)
+			}
+			_ = idle.SetReadDeadline(deadline)
+		}
+	}
+	setIdle(p.idle)
 	for {
-		if _, err := io.ReadFull(conn, header[:]); err != nil {
+		var body []byte
+		select {
+		case body = <-frames:
+		case err := <-readErr:
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -231,25 +290,64 @@ func (p *Proxy) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 			}
 			return err
 		}
-		n := binary.BigEndian.Uint32(header[:])
-		if n == 0 || n > maxFrame {
-			c.record(Event{Kind: KindRequest, Reason: ReasonFrameInvalid})
-			return errors.New("sshagent: agent frame of invalid length")
-		}
-		body := make([]byte, n)
-		if _, err := io.ReadFull(conn, body); err != nil {
-			return err
-		}
-		reply, ok := c.handle(ctx, body)
+		setIdle(0)
+		reply, ok := c.handle(connCtx, body)
 		if !ok {
 			c.record(Event{Kind: KindRequest, Reason: ReasonFrameInvalid})
 			return errors.New("sshagent: agent request does not parse")
 		}
 		frame := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(reply)), uint32(len(reply)))
 		if _, err := conn.Write(append(frame, reply...)); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return err
 		}
+		setIdle(p.idle)
 	}
+}
+
+// openConn numbers a new connection, or refuses it past the run's limit.
+func (p *Proxy) openConn() (*connection, error) {
+	p.mu.Lock()
+	p.conns++
+	c := &connection{proxy: p, id: p.conns}
+	full := p.open >= maxConns
+	if !full {
+		p.open++
+	}
+	p.mu.Unlock()
+	if full {
+		c.record(Event{Kind: KindRequest, Request: "connect", Reason: ReasonConnectionLimit})
+		return nil, errors.New("sshagent: too many open agent connections")
+	}
+	return c, nil
+}
+
+func (p *Proxy) closeConn() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.open--
+}
+
+var errFrameLength = errors.New("sshagent: agent frame of invalid length")
+
+// readFrame reads one length-prefixed agent message.
+func readFrame(r io.Reader) ([]byte, error) {
+	var header [4]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return nil, err
+	}
+	n := binary.BigEndian.Uint32(header[:])
+	if n == 0 || n > maxFrame {
+		return nil, errFrameLength
+	}
+	// The body grows as its bytes arrive, so a header alone cannot make the host hold 256 KiB.
+	body, err := io.ReadAll(io.LimitReader(r, int64(n)))
+	if err == nil && len(body) < int(n) {
+		err = io.ErrUnexpectedEOF
+	}
+	return body, err
 }
 
 // connection is one box agent connection. It gets one bind attempt: after a refused one it lists
@@ -261,10 +359,13 @@ type connection struct {
 	bindTried  bool
 	bindReason string   // why the bind was refused; set means the connection is spent
 	binding    *binding // set after a successful bind
-	upstream   agent.ExtendedAgent
-	upConn     io.Closer
 	listed     bool
 	reportedUp bool
+
+	upMu     sync.Mutex // the connection's end closes upstream from another goroutine
+	upstream agent.ExtendedAgent
+	upConn   io.Closer
+	closed   bool
 }
 
 type binding struct {
@@ -346,6 +447,10 @@ func (c *connection) allowedGrants() []*grant {
 // list answers REQUEST_IDENTITIES with the person's keys that the connection's grants use, each
 // commented with the hosts it is for, so the box learns nothing about the agent's other keys.
 func (c *connection) list() []byte {
+	if c.bindReason != "" {
+		c.refuse(Event{Kind: KindList}, ReasonConnectionSpent)
+		return []byte{msgIdentitiesAnswer, 0, 0, 0, 0}
+	}
 	grants := c.allowedGrants()
 	var keys []*agent.Key
 	if len(grants) > 0 {
@@ -355,6 +460,7 @@ func (c *connection) list() []byte {
 		}
 		if err != nil {
 			keys = nil
+			c.dropUpstream()
 			if !c.reportedUp {
 				c.reportedUp = true
 				c.record(Event{Kind: KindList, Reason: ReasonAgentUnavailable})
@@ -421,7 +527,8 @@ func (c *connection) bind(contents []byte) ([]byte, bool) {
 		return c.refuse(ev, reason), true
 	}
 	c.binding = &binding{hostKey: p.HostKey, hostKeyFP: ev.HostKey, session: p.SessionID, grants: grants}
-	ev.Allowed, ev.Host, ev.Port = true, grants[0].Host, grants[0].Port
+	ev.Allowed = true
+	ev.Host, ev.Port = where(grants)
 	c.record(ev)
 	// Forward the verified bind so an OpenSSH agent applies its own checks and names the server in
 	// ssh-add -c confirmations. Its answer does not matter: agents without the extension refuse it,
@@ -450,6 +557,10 @@ func (p *Proxy) checkBind(b bindPayload) ([]*grant, string) {
 	}
 	var sig ssh.Signature
 	if ssh.Unmarshal(b.Signature, &sig) != nil || len(sig.Rest) != 0 || hostKey.Verify(b.SessionID, &sig) != nil {
+		return nil, ReasonBindSignature
+	}
+	// OpenSSH no longer signs a key exchange with SHA-1 RSA, so such a bind is weaker than any real one.
+	if hostKey.Type() == ssh.KeyAlgoRSA && sig.Format != ssh.KeyAlgoRSASHA256 && sig.Format != ssh.KeyAlgoRSASHA512 {
 		return nil, ReasonBindSignature
 	}
 	// Pins are plain keys, so a certificate host key never equals one.
@@ -502,7 +613,8 @@ func (c *connection) sign(ctx context.Context, keyBlob, data []byte, flags uint3
 	if b == nil {
 		return c.refuse(ev, ReasonSignUnbound)
 	}
-	ev.HostKey, ev.Host, ev.Port = b.hostKeyFP, b.grants[0].Host, b.grants[0].Port
+	ev.HostKey = b.hostKeyFP
+	ev.Host, ev.Port = where(b.grants)
 	auth, ok := parseUserAuth(data)
 	if !ok {
 		return c.refuse(ev, ReasonSignNotUserAuth)
@@ -531,16 +643,24 @@ func (c *connection) sign(ctx context.Context, keyBlob, data []byte, flags uint3
 	if len(matching) == 0 {
 		return c.refuse(ev, ReasonKeyNotAllowed)
 	}
-	ev.Host, ev.Port = matching[0].Host, matching[0].Port
-	userOK, always := false, false
+	ev.Host, ev.Port = where(matching)
+	var approved []*grant
+	always := false
 	for _, g := range matching {
-		userOK = userOK || g.User == "" || g.User == string(auth.user)
+		if g.User == "" || g.User == string(auth.user) {
+			approved = append(approved, g)
+		}
 		always = always || g.Always
 	}
-	if !userOK {
+	if len(approved) == 0 {
 		return c.refuse(ev, ReasonUserNotApproved)
 	}
+	ev.Host, ev.Port = where(approved)
 	if always {
+		// The person must see the user exactly as the server will get it, not a cleaned stand-in.
+		if ev.User != string(auth.user) {
+			return c.refuse(ev, ReasonPromptUserUnsafe)
+		}
 		var reason string
 		ev.Prompt, reason = c.proxy.ask(ctx, Question{Host: ev.Host, Port: ev.Port, User: ev.User, Key: fp})
 		if reason != "" {
@@ -555,8 +675,9 @@ func (c *connection) sign(ctx context.Context, keyBlob, data []byte, flags uint3
 	if err != nil {
 		return c.refuse(ev, ReasonAgentUnavailable)
 	}
-	sig, err := up.SignWithFlags(key, data, agent.SignatureFlags(flags))
+	sig, err := up.SignWithFlags(key, data, agent.SignatureFlags(flags)&signFlags)
 	if err != nil {
+		c.dropUpstream()
 		return c.refuse(ev, ReasonAgentRefused)
 	}
 	ev.Allowed = true
@@ -584,24 +705,65 @@ func (p *Proxy) ask(ctx context.Context, q Question) (string, string) {
 	}
 }
 
+// where names the hosts a bind or sign is for: several grants may pin one host key, and naming only
+// the first would hide the others. The port is 0 when they differ.
+func where(grants []*grant) (string, int) {
+	var hosts []string
+	port := grants[0].Port
+	for _, g := range grants {
+		if !slices.Contains(hosts, g.Host) {
+			hosts = append(hosts, g.Host)
+		}
+		if g.Port != port {
+			port = 0
+		}
+	}
+	return strings.Join(hosts, ", "), port
+}
+
+var errConnClosed = errors.New("sshagent: connection closed")
+
 // agent returns this connection's upstream client, dialing on first use. A failed dial is tried
 // again next time, since the person's agent may start later.
 func (c *connection) agent() (agent.ExtendedAgent, error) {
-	if c.upstream != nil {
-		return c.upstream, nil
+	c.upMu.Lock()
+	up, closed := c.upstream, c.closed
+	c.upMu.Unlock()
+	if closed {
+		return nil, errConnClosed
+	}
+	if up != nil {
+		return up, nil
 	}
 	conn, err := c.proxy.dial()
 	if err != nil {
 		return nil, err
 	}
+	c.upMu.Lock()
+	defer c.upMu.Unlock()
+	if c.closed { // the connection ended while dialing
+		_ = conn.Close()
+		return nil, errConnClosed
+	}
 	c.upstream, c.upConn = agent.NewClient(conn), conn
 	return c.upstream, nil
 }
 
-func (c *connection) closeUpstream() {
+// dropUpstream closes the upstream connection after an error, which may have left it out of step,
+// so the next request dials afresh.
+func (c *connection) dropUpstream() { c.shutUpstream(false) }
+
+// closeUpstream closes the upstream connection for good when the box connection ends.
+func (c *connection) closeUpstream() { c.shutUpstream(true) }
+
+func (c *connection) shutUpstream(final bool) {
+	c.upMu.Lock()
+	defer c.upMu.Unlock()
 	if c.upConn != nil {
 		_ = c.upConn.Close()
 	}
+	c.upstream, c.upConn = nil, nil
+	c.closed = c.closed || final
 }
 
 // userAuth is the RFC 4252 publickey user-auth request a sign-in signs.
