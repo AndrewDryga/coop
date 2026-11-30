@@ -46,7 +46,7 @@ func TestProviderScriptedConsultArms(t *testing.T) {
 					Reply: reply, Model: model, Effort: effort, UsageIn: consultUsage(peer, 3), UsageOut: consultUsage(peer, 2),
 				}},
 			)
-			result, trace := suite.run(t, []string{lead, "--peer", peer}, scenario)
+			result, trace := suite.session(t, []string{lead, "--peer", peer}, scenario)
 			if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stdout, reply) {
 				t.Fatalf("coop %s --peer %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", lead, peer, result.ExitCode, result.Err, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))
 			}
@@ -124,7 +124,7 @@ func TestProviderScriptedConsultDirectedFallbackPairs(t *testing.T) {
 					consultPairStep(firstTarget, "fresh", "limited", exhaustPrompt, ""),
 					consultPairStep(secondTarget, "fresh", "limited", exhaustPrompt, ""),
 				}
-				result, trace := suite.run(t, []string{presetName}, consultProcessScenario(lead, providers, calls, steps))
+				result, trace := suite.session(t, []string{presetName}, consultProcessScenario(lead, providers, calls, steps))
 				if result.Err != nil || result.ExitCode != 75 || !strings.Contains(result.Stdout, reply) || !strings.Contains(result.Stdout, continuedReply) ||
 					!strings.Contains(result.Stderr, "exhausted all 2 targets") {
 					t.Fatalf("pair %s -> %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", first, second, result.ExitCode, result.Err, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))
@@ -184,7 +184,7 @@ func TestProviderScriptedConsultContinuityRecoveryMatrix(t *testing.T) {
 					consultDirectStep(peer, "resume", "usable", q2, r2),
 					consultDirectStep(peer, "fresh", "usable", consultRecoveryPrompt([]consultTurn{{q1, r1}, {q2, r2}}, q3), r3),
 				}
-				result, trace := suite.run(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
+				result, trace := suite.session(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
 				if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stdout, r3) || !strings.Contains(result.Stdout, "started FRESH from the saved transcript") {
 					t.Fatalf("deleted-id recovery for %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s", peer, result.ExitCode, result.Err, result.Stdout, result.Stderr)
 				}
@@ -207,7 +207,7 @@ func TestProviderScriptedConsultContinuityRecoveryMatrix(t *testing.T) {
 					consultDirectStep(peer, "resume", "failed-resume", q2, ""),
 					consultDirectStep(peer, "fresh", "usable", consultRecoveryPrompt([]consultTurn{{q1, r1}}, q3), r3),
 				}
-				result, trace := suite.run(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
+				result, trace := suite.session(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
 				if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stdout, r3) {
 					t.Fatalf("failed-resume recovery for %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", peer, result.ExitCode, result.Err, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))
 				}
@@ -243,7 +243,7 @@ func TestProviderScriptedConsultFailureMatrix(t *testing.T) {
 			calls = append(calls, consultCallSpec{Target: peer, Mode: "fresh", Prompt: "ordinary failure question", ExitCode: 23})
 			ordinary := consultDirectDiagnosticStep(peer, "ordinary", "ordinary failure question", "fixture ordinary diagnostic")
 			steps = append(steps, ordinary, ordinary)
-			result, trace := suite.run(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
+			result, trace := suite.session(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
 			if result.Err != nil || result.ExitCode != 23 || strings.Contains(result.Stdout, "fixture stderr diagnostic") || !strings.Contains(result.Stderr, "fixture stderr diagnostic") {
 				t.Fatalf("failure matrix for %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s", peer, result.ExitCode, result.Err, result.Stdout, result.Stderr)
 			}
@@ -303,7 +303,7 @@ func TestProviderScriptedConsultTimeoutAndOverflowMatrix(t *testing.T) {
 			t.Run(peer, func(t *testing.T) {
 				calls := []consultCallSpec{{Target: peer, Mode: "fresh", Prompt: "timeout question", ExitCode: 124}}
 				steps := []consultStepSpec{consultDirectStep(peer, "fresh", "timeout", "timeout question", "")}
-				result, trace := suite.run(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
+				result, trace := suite.session(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
 				if result.Err != nil || result.ExitCode != 124 || !strings.Contains(result.Stderr, "no reply within 2s") {
 					t.Fatalf("timeout for %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s", peer, result.ExitCode, result.Err, result.Stdout, result.Stderr)
 				}
@@ -338,7 +338,7 @@ func TestProviderScriptedConsultTimeoutAndOverflowMatrix(t *testing.T) {
 					overflow, overflow,
 					consultDirectStep(peer, "fresh", "diagnostic-overflow", "diagnostic overflow question", ""),
 				}
-				result, trace := suite.run(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
+				result, trace := suite.session(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
 				replyOverflow := strings.Contains(result.Stderr, "reply exceeded") ||
 					(peer == "codex" && strings.Contains(result.Stderr, "Codex output exceeded")) ||
 					(peer == "claude" && strings.Contains(result.Stderr, "Claude output exceeded")) ||
@@ -381,7 +381,7 @@ func TestProviderScriptedConsultPromptAndTranscriptBounds(t *testing.T) {
 				consultDirectStep(peer, "fresh", "large-reply", "first bounded turn", ""),
 				consultDirectStep(peer, "resume", "large-reply", "second bounded turn", ""),
 			}
-			result, trace := suite.run(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
+			result, trace := suite.session(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
 			if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stderr, "question exceeds 524288 bytes") ||
 				!strings.Contains(result.Stderr, "continuity exceeded 524288 bytes") {
 				t.Fatalf("prompt/transcript bounds for %s = exit %d err %v\nstdout-bytes: %d\nstderr:\n%s", peer, result.ExitCode, result.Err, len(result.Stdout), result.Stderr)
@@ -410,7 +410,7 @@ func TestProviderScriptedConsultConstructedPromptBound(t *testing.T) {
 	question := strings.Repeat("q", 20<<10)
 	scenario := consultProcessScenario(lead, suite.providers,
 		[]consultCallSpec{{Target: "advisor", Mode: "fresh", Prompt: question, ExitCode: 2}}, nil)
-	result, trace := suite.run(t, []string{presetName}, scenario)
+	result, trace := suite.session(t, []string{presetName}, scenario)
 	if result.ExitCode != 2 || !strings.Contains(result.Stderr, "constructed prompt exceeds 524288 bytes") {
 		t.Fatalf("constructed prompt bound = exit %d err %v\n%s", result.ExitCode, result.Err, result.Stderr)
 	}
@@ -600,7 +600,7 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 
 	t.Run("unauthenticated ad hoc peer fails before runtime", func(t *testing.T) {
 		disableProcessCredential(t, suite, "gemini")
-		result, trace := suite.run(t, []string{"claude", "--peer", "gemini"}, processScenario("claude", nil, 0, ""))
+		result, trace := suite.session(t, []string{"claude", "--peer", "gemini"}, processScenario("claude", nil, 0, ""))
 		// A missing login is a failed job, not rejected input: exit 1.
 		if result.Err != nil || result.ExitCode != 1 || len(trace) != 0 ||
 			!strings.Contains(result.Stderr, "Gemini needs a usable account") {
@@ -618,7 +618,7 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "preset.yaml"), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		result, trace := suite.run(t, []string{name}, processScenario("claude", nil, 0, ""))
+		result, trace := suite.session(t, []string{name}, processScenario("claude", nil, 0, ""))
 		// A preset that exists but does not load is a run that cannot start, not rejected input: exit 1.
 		if result.Err != nil || result.ExitCode != 1 || len(trace) != 0 ||
 			!strings.Contains(result.Stderr, `is not a valid target`) {
@@ -633,7 +633,7 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 		}
 		scenario := consultProcessScenario("claude", suite.providers,
 			[]consultCallSpec{{Target: "gemini", Mode: "fresh", Prompt: "out of scope", ExitCode: 2}}, nil)
-		result, trace := suite.run(t, []string{"claude", "--peer", "codex"}, scenario)
+		result, trace := suite.session(t, []string{"claude", "--peer", "codex"}, scenario)
 		if result.Err != nil || result.ExitCode != 2 || !strings.Contains(result.Stderr, "not in this run's credential scope") {
 			t.Fatalf("unlisted peer rejection = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
 		}
@@ -655,7 +655,7 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 		scenario := consultProcessScenario("claude", suite.providers,
 			[]consultCallSpec{{Target: "advisor", Mode: "fresh", Prompt: question, ExitCode: 0}},
 			[]consultStepSpec{consultPairStep(target, "fresh", "usable", consultPersonaPrompt(persona, question), "available rung reply")})
-		result, trace := suite.run(t, []string{name}, scenario)
+		result, trace := suite.session(t, []string{name}, scenario)
 		if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stderr, "skipping gemini") {
 			t.Fatalf("missing fallback handling = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
 		}
@@ -678,7 +678,7 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 		writeSingleConsultPreset(t, suite.layout.Repo, name, "claude", "gemini")
 		scenario := consultProcessScenario("claude", suite.providers,
 			[]consultCallSpec{{Target: "advisor", Mode: "fresh", Prompt: "no mounted target", ExitCode: 2}}, nil)
-		result, trace := suite.run(t, []string{name}, scenario)
+		result, trace := suite.session(t, []string{name}, scenario)
 		if result.Err != nil || result.ExitCode != 2 || !strings.Contains(result.Stderr, "no target with mounted credentials") {
 			t.Fatalf("all-unmounted role rejection = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
 		}

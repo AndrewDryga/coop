@@ -22,7 +22,7 @@ func TestProviderScriptedSessionGetsTaskTools(t *testing.T) {
 	}
 	for _, provider := range suite.providers {
 		t.Run(provider, func(t *testing.T) {
-			result, trace := suite.run(t, []string{provider}, processScenario(provider, nil, 0, ""))
+			result, trace := suite.session(t, []string{provider}, processScenario(provider, nil, 0, ""))
 			assertDirectSuccess(t, result, provider, "fixture-ok-"+provider)
 			contract := directProviderContracts[provider]
 			model, effort := contract.models[0], contract.efforts[0]

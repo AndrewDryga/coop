@@ -52,7 +52,7 @@ func TestProviderScriptedPresetCompositionMatrix(t *testing.T) {
 				replies = append(replies, reply)
 			}
 
-			result, trace := suite.run(t, []string{presetName}, consultProcessScenario(lead, providers, calls, steps))
+			result, trace := suite.session(t, []string{presetName}, consultProcessScenario(lead, providers, calls, steps))
 			if result.Err != nil || result.ExitCode != 0 {
 				t.Fatalf("preset composition %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", lead, result.ExitCode, result.Err, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))
 			}
@@ -124,7 +124,7 @@ func TestProviderScriptedPresetExplicitPeerAndRoleIdentities(t *testing.T) {
 		consultPairStep(roleTargets["analyst"], "fresh", "usable", consultPersonaPrompt(personas["analyst"], calls[1].Prompt), "analyst reply"),
 		consultPairStep(roleTargets["critic"], "fresh", "usable", consultPersonaPrompt(personas["critic"], calls[2].Prompt), "critic reply"),
 	}
-	result, trace := suite.run(t, []string{name, "--peer", peerTarget.String()}, consultProcessScenario(lead, suite.providers, calls, steps))
+	result, trace := suite.session(t, []string{name, "--peer", peerTarget.String()}, consultProcessScenario(lead, suite.providers, calls, steps))
 	if result.Err != nil || result.ExitCode != 0 {
 		t.Fatalf("mixed preset = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))
 	}
@@ -162,7 +162,7 @@ func TestProviderScriptedNativeRoleRunsInEveryProvidersSession(t *testing.T) {
 				Name: "thinker", Mode: preset.ModeNative, Targets: []agents.Target{{Provider: provider, Model: "composition-native-" + provider}},
 				PromptText: "Deterministic native persona.",
 			}})
-			result, trace := suite.run(t, []string{name}, processScenario(provider, nil, 0, ""))
+			result, trace := suite.session(t, []string{name}, processScenario(provider, nil, 0, ""))
 			if result.Err != nil || result.ExitCode != 0 {
 				t.Fatalf("native %s role = exit %d err %v\nstdout:\n%s\nstderr:\n%s", provider, result.ExitCode, result.Err, result.Stdout, result.Stderr)
 			}
@@ -250,7 +250,7 @@ func TestProviderScriptedPresetTerminalPinsFirstLeadRung(t *testing.T) {
 	}
 	question := "terminal rung question"
 	step := consultPairStep(roleTarget, "fresh", "usable", question, "terminal rung reply")
-	result, trace := suite.run(t, []string{name}, consultProcessScenario(first, suite.providers,
+	result, trace := suite.session(t, []string{name}, consultProcessScenario(first, suite.providers,
 		[]consultCallSpec{{Target: "critic", Mode: "fresh", Prompt: question, ExitCode: 0}}, []consultStepSpec{step}))
 	if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stdout, "terminal rung reply") {
 		t.Fatalf("terminal first rung = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))

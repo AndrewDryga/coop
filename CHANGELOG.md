@@ -4,6 +4,13 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop claude`, a preset, or `coop fork <name> <agent>` started without a terminal, for example
+  from a script or with input piped in, now stops at once with exit 2 and names what works instead:
+  `coop claude -p "…"` for one prompt, or `coop fork <name> <agent> -d` for a fork. Before, Coop
+  started the whole box, the agent failed with its own error, and a fork then printed review and
+  merge steps for work that never happened. Agent commands that end on their own, such as `-p`,
+  `--version` or a subcommand, still run without a terminal.
+
 - The start line of `coop fork <name> claude:haiku --loop -d` now shows `Agent: claude:haiku`, the
   target the fork saved, as `coop fork ls` does. Before, it dropped the model and showed
   `Agent: claude`.

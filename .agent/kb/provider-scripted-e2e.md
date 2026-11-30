@@ -3,7 +3,7 @@ name: provider-scripted-e2e
 description: Drive the external Coop CLI through strict runtime/provider fixtures without ambient state
 subsystem: testing
 sources: [Makefile, internal/box/run.go, internal/box/run_test.go, internal/testutil/procharness/harness.go, internal/loop/loop.go, internal/loop/iteration.go, internal/tasks/audit.go, internal/cli/fork_cmd.go, internal/forkctl/meta.go, internal/forkctl/supervise.go, internal/forkctl/merge.go, internal/tasks/lease.go, internal/loop/streamjson.go, internal/loop/telemetry.go, internal/loop/review.go, internal/cli/scripted_process_e2e_test.go, internal/cli/direct_process_e2e_test.go, internal/cli/scripted_fork_process_e2e_test.go, internal/cli/scripted_detached_process_e2e_test.go, internal/cli/scripted_loop_process_e2e_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go, internal/cli/scripted_loop_recovery_process_e2e_test.go, internal/cli/scripted_loop_interleave_process_e2e_test.go, internal/cli/scripted_loop_handoff_telemetry_process_e2e_test.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/scripted_loop_review_process_e2e_test.go, internal/cli/scripted_delegate_process_e2e_test.go, internal/cli/scripted_preset_process_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/cli/testdata/providerfixture/main_test.go, internal/cli/testdata/providerfixture/runtime_state.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/testdata/providerfixture/delegate.go]
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 `make provider-scripted-e2e` builds fresh Coop and fixture executables inside a disposable root,
@@ -14,6 +14,12 @@ proves marked-default and explicit
 account selection, configured and inline model/effort precedence, exact adapter argv/env, forwarded
 arguments, credential stripping, output passthrough, fail-fast validation, nonzero exit propagation,
 and ready-synchronized cancellation (`internal/cli/direct_process_e2e_test.go`).
+
+**An interactive launch runs on a terminal.** Coop refuses an agent's interactive session (`coop
+<agent>`, a preset, `coop fork <name> <agent>`) when its input is not a terminal, so those runs use
+`suite.session`, which sets `procharness.Command.Terminal`: a pseudo-terminal as stdin while output
+stays captured. Their box therefore runs with `-it`, and `assertDirectRunContract` expects it. Loops,
+`-p` runs and fork review/merge keep `suite.run`, with no terminal.
 
 The same target also crosses the full consult boundary: external CLI dispatch, `box.Run`, exact
 generated wrapper/persona mounts, scoped homes, native provider argv/output, continuation state,
@@ -189,6 +195,8 @@ deleted with the test root (`internal/cli/testdata/providerfixture/main.go`,
 `internal/cli/scripted_process_e2e_test.go`).
 
 ## Changelog
+- 2026-11-30 — interactive launches run on a pseudo-terminal (`suite.session`) since Coop refuses
+  an agent session without one.
 - 2026-11-28 — added the interleaved stuck-queue replay and its `assertQueueMovable` check (task
   2026-11-28-replay-the-stuck-queue-in-one-scripted-test).
 - 2026-11-21 — box lifelines: `awaitDescendantPID` skips them, `reset` waits out orphaned ones, and

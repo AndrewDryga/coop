@@ -370,6 +370,24 @@ func TestRunWithEmptyEnvironmentDoesNotInherit(t *testing.T) {
 	}
 }
 
+// A Terminal command reads a terminal and still has its output captured; any other reads none.
+func TestRunGivesATerminalInputOnlyWhenAsked(t *testing.T) {
+	layout, err := NewLayout(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, terminal := range []bool{true, false} {
+		result := Run(context.Background(), Command{
+			Path: "/bin/sh", Args: []string{"-c", `if [ -t 0 ]; then printf terminal; else printf none; fi`},
+			Dir: layout.Root, MaxOutput: 1024, Terminal: terminal,
+		})
+		want := map[bool]string{true: "terminal", false: "none"}[terminal]
+		if result.Err != nil || result.ExitCode != 0 || result.Stdout != want {
+			t.Fatalf("Terminal=%v run = exit %d err %v stdout %q, want %q", terminal, result.ExitCode, result.Err, result.Stdout, want)
+		}
+	}
+}
+
 func TestRunRejectsSuccessfulLeaderThatLeavesAChild(t *testing.T) {
 	layout, err := NewLayout(t.TempDir())
 	if err != nil {

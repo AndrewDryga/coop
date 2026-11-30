@@ -473,6 +473,9 @@ func (a *app) launchAgent(target string, args []string) (int, error) {
 	if err != nil {
 		return refusalExit(err), err
 	}
+	if err := a.refuseSessionWithoutTerminal("coop "+shellWord(target), ui.HelpCommand("coop "+tool), tool, args); err != nil {
+		return 2, err
+	}
 	return a.runAgentCommandInBox(tool, peers, args)
 }
 
@@ -510,6 +513,9 @@ func (a *app) launchPreset(p *preset.Preset, args []string) (int, error) {
 	peers, err := a.resolvePeers("coop "+p.Name, peerVals)
 	if err != nil {
 		return refusalExit(err), err
+	}
+	if err := a.refuseSessionWithoutTerminal("coop "+p.Name, "coop help presets", tool, args); err != nil {
+		return 2, err
 	}
 	return a.runAgentCommandInBox(tool, peers, args)
 }
@@ -658,6 +664,44 @@ func refuseEmptyPrompt(command string, args []string) error {
 		}
 	}
 	return ui.MissingOptionValue("-p", command, command+` -p "fix the failing test"`)
+}
+
+// sessionInputIsTerminal reports whether coop's input is a terminal. Only then does a box get a TTY
+// (box.decideTTY), so only then can an agent open its interactive session. Output does not matter:
+// a terminal input still gives the box its TTY. A var so a test can drive both sides.
+var sessionInputIsTerminal = func() bool { return ui.IsTerminal(os.Stdin) }
+
+// refuseSessionWithoutTerminal stops a launch that would open an agent's interactive session when
+// coop's input is not a terminal, before any box or network work. The box would have no TTY, and an
+// agent session never reads piped input, so the agent could only fail inside it (Claude Code with
+// its own --print error). A command the adapter knows ends at once (-p, --version) runs as before,
+// and so does any typed word (a prompt, a subcommand, an option's value): the agent decides those.
+func (a *app) refuseSessionWithoutTerminal(command, help, agent string, args []string) error {
+	if sessionInputIsTerminal() {
+		return nil
+	}
+	ag, ok := agents.Get(agent)
+	typed := agentArgs(agent, args)
+	if !ok || !ag.InteractiveInvocation(slices.Concat(a.defaultCmd(agent), typed)) {
+		return nil
+	}
+	for _, arg := range typed {
+		if !strings.HasPrefix(arg, "-") {
+			return nil
+		}
+	}
+	return sessionNeedsTerminal(command, ag.DisplayName(),
+		[2]string{"Run one prompt:", command + ` -p "fix the failing test"`}, [2]string{"Help:", help})
+}
+
+// sessionNeedsTerminal is the refusal for an interactive agent session started without a terminal;
+// rows name what does the same work without one.
+func sessionNeedsTerminal(command, agentName string, rows ...[2]string) *ui.UsageError {
+	return &ui.UsageError{
+		Headline: fmt.Sprintf("%q needs a terminal", command),
+		Cause:    "It opens " + agentName + "'s interactive session, and this input is not a terminal.\nCoop does not pass piped input to an agent.",
+		Rows:     rows,
+	}
 }
 
 // agentArgs is what an agent's CLI receives from a launch: the arguments typed after its name, without

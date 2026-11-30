@@ -32,7 +32,7 @@ func TestProviderScriptedSharedSkillsReachEveryCapableClient(t *testing.T) {
 			t.Fatalf("registered provider %q has no adapter", provider)
 		}
 		t.Run(provider, func(t *testing.T) {
-			_, trace := suite.run(t, []string{provider}, processScenario(provider, nil, 0, ""))
+			_, trace := suite.session(t, []string{provider}, processScenario(provider, nil, 0, ""))
 			run := oneProcessEvent(t, trace, "runtime", "run")
 			if run.Run == nil {
 				t.Fatal("the runtime was never asked to run a box")

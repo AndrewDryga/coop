@@ -31,7 +31,7 @@ func TestProviderScriptedSharedMCPReachesEveryClient(t *testing.T) {
 
 	for _, provider := range agents.Names() {
 		t.Run(provider, func(t *testing.T) {
-			_, trace := suite.run(t, []string{provider}, processScenario(provider, nil, 0, ""))
+			_, trace := suite.session(t, []string{provider}, processScenario(provider, nil, 0, ""))
 			run := oneProcessEvent(t, trace, "runtime", "run")
 			if run.Run == nil {
 				t.Fatal("the runtime was never asked to run a box")
@@ -83,7 +83,7 @@ func TestProviderScriptedDefaultMCPTokensStayOutOfAnOfflineBox(t *testing.T) {
 	if err := os.WriteFile(envFile, append(env, "DEFAULT_MCP_TOKEN=default-secret\n"...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, trace := suite.run(t, []string{"claude"}, processScenario("claude", nil, 0, ""))
+	_, trace := suite.session(t, []string{"claude"}, processScenario("claude", nil, 0, ""))
 	run := oneProcessEvent(t, trace, "runtime", "run")
 	if run.Run == nil {
 		t.Fatal("the runtime was never asked to run a box")

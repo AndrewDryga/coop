@@ -72,7 +72,7 @@ func TestProviderScriptedDelegateArms(t *testing.T) {
 				[]delegateCallSpec{{Role: "worker", Prompt: question, ExitCode: 0}},
 				[]delegateStepSpec{delegateTargetStep(target, "edit", prompt)},
 			)
-			result, trace := suite.run(t, []string{name}, scenario)
+			result, trace := suite.session(t, []string{name}, scenario)
 			if result.Err != nil || result.ExitCode != 0 {
 				t.Fatalf("delegate arm %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", provider, result.ExitCode, result.Err, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))
 			}
@@ -124,7 +124,7 @@ func TestProviderScriptedDelegateDirectedFallbackPairs(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				result, trace := suite.run(t, []string{name}, delegateProcessScenario(lead, delegateHomes(lead, firstTarget, secondTarget), contract,
+				result, trace := suite.session(t, []string{name}, delegateProcessScenario(lead, delegateHomes(lead, firstTarget, secondTarget), contract,
 					[]delegateCallSpec{
 						{Role: "worker", Prompt: recoveryQuestion, ExitCode: 0},
 						{Role: "worker", Prompt: exhaustionQuestion, ExitCode: 75},
@@ -189,7 +189,7 @@ func TestProviderScriptedDelegateSafety(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, trace := suite.run(t, []string{"delegate-safety"}, delegateProcessScenario(lead, delegateHomes(lead, first, second), contract,
+			result, trace := suite.session(t, []string{"delegate-safety"}, delegateProcessScenario(lead, delegateHomes(lead, first, second), contract,
 				[]delegateCallSpec{{Role: "worker", Prompt: question, ExitCode: tc.exitCode}}, []delegateStepSpec{step}))
 			if result.Err != nil || result.ExitCode != tc.exitCode {
 				t.Fatalf("delegate safety %s = exit %d err %v, want %d\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", tc.name, result.ExitCode, result.Err, tc.exitCode, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))
@@ -209,7 +209,7 @@ func TestProviderScriptedDelegateSafety(t *testing.T) {
 		contract := suite.writeDelegatePreset(t, "delegate-recursive", lead, first)
 		question := "attempt one nested delegate"
 		step := delegateTargetStep(first, "recursive", delegateRolePrompt(contract, question))
-		result, trace := suite.run(t, []string{"delegate-recursive"}, delegateProcessScenario(lead, delegateHomes(lead, first), contract,
+		result, trace := suite.session(t, []string{"delegate-recursive"}, delegateProcessScenario(lead, delegateHomes(lead, first), contract,
 			[]delegateCallSpec{{Role: "worker", Prompt: question, ExitCode: 0}}, []delegateStepSpec{step}))
 		if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stdout+result.Stderr, "recursive delegation is not allowed") {
 			t.Fatalf("recursive delegate = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
@@ -222,7 +222,7 @@ func TestProviderScriptedDelegateSafety(t *testing.T) {
 		disableProcessCredential(t, suite, first.Provider)
 		disableProcessCredential(t, suite, second.Provider)
 		contract := suite.writeDelegatePreset(t, "delegate-unmounted", lead, first, second)
-		result, trace := suite.run(t, []string{"delegate-unmounted"}, delegateProcessScenario(lead, []string{lead}, contract,
+		result, trace := suite.session(t, []string{"delegate-unmounted"}, delegateProcessScenario(lead, []string{lead}, contract,
 			[]delegateCallSpec{{Role: "worker", Prompt: "no mounted target", ExitCode: 2}}, nil))
 		if result.Err != nil || result.ExitCode != 2 || !strings.Contains(result.Stderr, "no target with mounted credentials") {
 			t.Fatalf("unmounted delegate = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
@@ -246,7 +246,7 @@ func TestProviderScriptedDelegateCanConsult(t *testing.T) {
 	scenario := delegateProcessScenario(lead, delegateHomes(lead, worker, advisor), contract,
 		[]delegateCallSpec{{Role: "worker", Prompt: question, ExitCode: 0}}, []delegateStepSpec{delegateStep})
 	scenario.Delegate.Consult = &delegateConsultProcessPlan{Steps: []consultStepSpec{consultStep}}
-	result, trace := suite.run(t, []string{"delegate-consult"}, scenario)
+	result, trace := suite.session(t, []string{"delegate-consult"}, scenario)
 	if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stdout, "nested consult reply") {
 		t.Fatalf("delegate consult = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))
 	}
@@ -279,7 +279,7 @@ func TestProviderScriptedDelegateSerialization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, trace := suite.run(t, []string{"delegate-serialized"}, scenario)
+	result, trace := suite.session(t, []string{"delegate-serialized"}, scenario)
 	if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stdout, "fixture delegate success "+worker.Provider) {
 		t.Fatalf("serialized delegates = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr, readProcessFile(t, suite.layout.Trace))
 	}

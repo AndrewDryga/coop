@@ -93,7 +93,7 @@ func TestProviderScriptedDirectMatrix(t *testing.T) {
 		contract := directProviderContracts[provider]
 		t.Run(provider, func(t *testing.T) {
 			t.Run("marked default and configured precedence", func(t *testing.T) {
-				result, trace := suite.run(t, []string{provider}, processScenario(provider, nil, 0, ""))
+				result, trace := suite.session(t, []string{provider}, processScenario(provider, nil, 0, ""))
 				assertDirectSuccess(t, result, provider, "fixture-ok-"+provider)
 				model, effort := contract.models[0], contract.efforts[0]
 				assertDirectRunContract(t, suite, trace, provider, "personal", directExpectedArgv(contract, model, effort, nil), model, effort, noOrphanBoxSweep)
@@ -107,21 +107,21 @@ func TestProviderScriptedDirectMatrix(t *testing.T) {
 				}
 				target += "@work"
 				extra := []string{"--fixture-flag", "fixture-value"}
-				result, trace := suite.run(t, append([]string{target, "--"}, extra...), processScenario(provider, nil, 0, ""))
+				result, trace := suite.session(t, append([]string{target, "--"}, extra...), processScenario(provider, nil, 0, ""))
 				assertDirectSuccess(t, result, provider, "fixture-ok-"+provider)
 				assertDirectRunContract(t, suite, trace, provider, "work", directExpectedArgv(contract, model, effort, extra), model, effort, noOrphanBoxSweep)
 			})
 
 			if contract.supportsEffort {
 				t.Run("effort only target", func(t *testing.T) {
-					result, trace := suite.run(t, []string{provider + "/high@work"}, processScenario(provider, nil, 0, ""))
+					result, trace := suite.session(t, []string{provider + "/high@work"}, processScenario(provider, nil, 0, ""))
 					assertDirectSuccess(t, result, provider, "fixture-ok-"+provider)
 					assertDirectRunContract(t, suite, trace, provider, "work", directExpectedArgv(contract, contract.models[0], "high", nil), contract.models[0], "high", noOrphanBoxSweep)
 				})
 			}
 
 			t.Run("exit propagation", func(t *testing.T) {
-				result, trace := suite.run(t, []string{provider}, processScenario(provider, nil, 23, ""))
+				result, trace := suite.session(t, []string{provider}, processScenario(provider, nil, 23, ""))
 				if result.Err != nil || result.ExitCode != 23 {
 					t.Fatalf("coop %s exit = %d, err %v\nstdout:\n%s\nstderr:\n%s", provider, result.ExitCode, result.Err, result.Stdout, result.Stderr)
 				}
@@ -167,7 +167,7 @@ func TestProviderScriptedDirectMatrix(t *testing.T) {
 
 	t.Run("plain output passes through", func(t *testing.T) {
 		output := "plain-provider-bytes"
-		result, _ := suite.run(t, []string{"codex"}, processScenario("codex", &output, 0, ""))
+		result, _ := suite.session(t, []string{"codex"}, processScenario("codex", &output, 0, ""))
 		if result.Err != nil || result.ExitCode != 0 || result.Stdout != output {
 			t.Fatalf("plain output = exit %d err %v stdout %q", result.ExitCode, result.Err, result.Stdout)
 		}
@@ -175,7 +175,7 @@ func TestProviderScriptedDirectMatrix(t *testing.T) {
 
 	t.Run("silent success stays silent", func(t *testing.T) {
 		output := ""
-		result, _ := suite.run(t, []string{"grok"}, processScenario("grok", &output, 0, ""))
+		result, _ := suite.session(t, []string{"grok"}, processScenario("grok", &output, 0, ""))
 		if result.Err != nil || result.ExitCode != 0 || result.Stdout != "" {
 			t.Fatalf("silent output = exit %d err %v stdout %q", result.ExitCode, result.Err, result.Stdout)
 		}
@@ -316,12 +316,24 @@ func newDirectProcessSuite(t *testing.T) *directProcessSuite {
 
 func (s *directProcessSuite) run(t *testing.T, args []string, scenario any) (procharness.Result, []*processTrace) {
 	t.Helper()
+	return s.runWith(t, args, scenario, false)
+}
+
+// session runs a launch that opens an agent's interactive session, on a terminal as a person does:
+// without one Coop refuses it before the runtime.
+func (s *directProcessSuite) session(t *testing.T, args []string, scenario any) (procharness.Result, []*processTrace) {
+	t.Helper()
+	return s.runWith(t, args, scenario, true)
+}
+
+func (s *directProcessSuite) runWith(t *testing.T, args []string, scenario any, terminal bool) (procharness.Result, []*processTrace) {
+	t.Helper()
 	s.reset(t, scenario)
 	ctx, cancel := context.WithTimeout(context.Background(), wait.Deadline)
 	defer cancel()
 	result := procharness.Run(ctx, procharness.Command{
 		Path: s.coopBin, Args: args, Dir: s.layout.Repo, Env: s.env,
-		MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+		MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond, Terminal: terminal,
 	})
 	trace := readProcessTrace(t, s.layout.Trace)
 	if plan, ok := scenario.(*consultProcessSpec); ok {
@@ -394,7 +406,7 @@ func (s *directProcessSuite) cancelReadyProvider(t *testing.T, provider string) 
 	s.reset(t, processScenario(provider, nil, 0, "wait"))
 	process, err := procharness.Start(procharness.Command{
 		Path: s.coopBin, Args: []string{provider}, Dir: s.layout.Repo, Env: s.env,
-		MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+		MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond, Terminal: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -500,8 +512,9 @@ func assertDirectRunContract(t *testing.T, suite *directProcessSuite, trace []*p
 	if run.Run.Network != "none" || len(run.Run.EnvFiles) != 1 || !recordedFixturePath(run.Run.EnvFiles[0]) {
 		t.Fatalf("scoped runtime network/env files = %q/%q", run.Run.Network, run.Run.EnvFiles)
 	}
-	if !shape.sweeps() && (run.Run.Interactive || run.Run.TTY || !reflect.DeepEqual(boxLabelsWithoutDynamicAuthorities(t, run.Run.Labels, provider), []string{"coop=box"})) {
-		t.Fatalf("direct headless runtime labels/interactive/tty = %q/%v/%v", run.Run.Labels, run.Run.Interactive, run.Run.TTY)
+	// A direct session runs on a terminal (suite.session), so its box gets one too.
+	if !shape.sweeps() && (!run.Run.Interactive || !run.Run.TTY || !reflect.DeepEqual(boxLabelsWithoutDynamicAuthorities(t, run.Run.Labels, provider), []string{"coop=box"})) {
+		t.Fatalf("direct session runtime labels/interactive/tty = %q/%v/%v", run.Run.Labels, run.Run.Interactive, run.Run.TTY)
 	}
 	assertProcessMounts(t, suite.layout, provider, account, run.Run.Mounts)
 	assertDirectEnvironment(t, run.Run.Environment, suite.allCredKeys, provider, directProviderContracts[provider], model, effort)

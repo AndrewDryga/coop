@@ -595,6 +595,21 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			}
 		}
 	}
+	// An interactive fork opens the agent's session, which needs a terminal (see
+	// refuseSessionWithoutTerminal). Refuse before --fresh destroys anything or a box starts.
+	if !fa.loop && fa.agent != "" && !sessionInputIsTerminal() {
+		who := forkTarget(fa.agent, fa.model, fa.effort, fa.credential).String()
+		if fa.preset != "" {
+			who = fa.preset
+		}
+		name := fa.agent
+		if ag, ok := agents.Get(fa.agent); ok {
+			name = ag.DisplayName()
+		}
+		return 2, sessionNeedsTerminal("coop fork "+fa.name, name,
+			[2]string{"Work its tasks in the background:", "coop fork " + shellWord(fa.name) + " " + shellWord(who) + " -d"},
+			[2]string{"Help:", "coop help fork"})
+	}
 	// A filtered box cannot start without a sign-in, so an interactive fork must not be created just to
 	// fail. An open one can still sign in from inside, so that stays the warning it was.
 	if !fa.loop && !fa.fresh && fa.agent != "" && !pathExists(ws) && a.forkRunsFiltered(repo, fa.network.admission().InvocationMode) {

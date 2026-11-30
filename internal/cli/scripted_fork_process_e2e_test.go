@@ -281,7 +281,7 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 		override.reset(t, processScenario(provider, nil, 0, "wait"))
 		first, err := procharness.Start(procharness.Command{
 			Path: override.coopBin, Args: []string{"fork", "overlap-a", target},
-			Dir: override.layout.Repo, Env: override.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+			Dir: override.layout.Repo, Env: override.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond, Terminal: true,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -291,7 +291,7 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 		sameCtx, sameCancel := context.WithTimeout(context.Background(), wait.Deadline)
 		same := procharness.Run(sameCtx, procharness.Command{
 			Path: override.coopBin, Args: []string{"fork", "overlap-same", target},
-			Dir: override.layout.Repo, Env: override.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+			Dir: override.layout.Repo, Env: override.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond, Terminal: true,
 		})
 		sameCancel()
 		if same.Err != nil || same.ExitCode != 1 || !strings.Contains(same.Stderr, "another interactive codex session is active") {
@@ -342,7 +342,7 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 		contenderCtx, contenderCancel := context.WithTimeout(context.Background(), wait.Deadline)
 		contended := procharness.Run(contenderCtx, procharness.Command{
 			Path: override.coopBin, Args: []string{"fork", "overlap-b", target},
-			Dir: secondRepo, Env: secondEnv, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+			Dir: secondRepo, Env: secondEnv, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond, Terminal: true,
 		})
 		contenderCancel()
 		if contended.Err != nil || contended.ExitCode != 0 {
@@ -352,7 +352,7 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 		directCtx, directCancel := context.WithTimeout(context.Background(), wait.Deadline)
 		direct := procharness.Run(directCtx, procharness.Command{
 			Path: override.coopBin, Args: []string{target}, Dir: secondRepo, Env: secondEnv,
-			MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+			MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond, Terminal: true,
 		})
 		directCancel()
 		if direct.Err != nil || direct.ExitCode != 0 {
@@ -376,7 +376,7 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 		consultCtx, consultCancel := context.WithTimeout(context.Background(), wait.Deadline)
 		consult := procharness.Run(consultCtx, procharness.Command{
 			Path: override.coopBin, Args: []string{target, "--peer", peerTarget.String()},
-			Dir: secondRepo, Env: consultEnv, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+			Dir: secondRepo, Env: consultEnv, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond, Terminal: true,
 		})
 		consultCancel()
 		if consult.Err != nil || consult.ExitCode != 0 {
@@ -423,7 +423,7 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 		secondCtx, secondCancel := context.WithTimeout(context.Background(), wait.Deadline)
 		secondResult := procharness.Run(secondCtx, procharness.Command{
 			Path: override.coopBin, Args: []string{"fork", "overlap-b", target},
-			Dir: secondRepo, Env: secondEnv, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+			Dir: secondRepo, Env: secondEnv, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond, Terminal: true,
 		})
 		secondCancel()
 		if secondResult.Err != nil || secondResult.ExitCode != 0 {
@@ -749,7 +749,7 @@ func runForkProcess(t *testing.T, suite *directProcessSuite, args []string, prov
 
 func runForkProcessScenario(t *testing.T, suite *directProcessSuite, args []string, scenario any) (procharness.Result, []*processTrace) {
 	t.Helper()
-	return suite.run(t, append([]string{"fork"}, args...), scenario)
+	return suite.session(t, append([]string{"fork"}, args...), scenario)
 }
 
 func assertForkProcessSuccess(t *testing.T, result procharness.Result, provider string) {

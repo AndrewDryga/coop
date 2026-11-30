@@ -241,6 +241,9 @@ type Command struct {
 	Env       []string
 	MaxOutput int
 	KillGrace time.Duration
+	// Terminal gives the command a pseudo-terminal as its input, as a person's shell does. Output
+	// stays captured. Coop opens an agent's interactive session only on a terminal input.
+	Terminal bool
 }
 
 // Result is the bounded output and terminal state of a managed process.
@@ -259,6 +262,7 @@ type Process struct {
 	cmd            *exec.Cmd
 	done           <-chan error
 	stdout, stderr *boundedBuffer
+	terminal       *os.File // the harness's side of a Terminal command's input, closed after Wait
 	grace          time.Duration
 	waitOnce       sync.Once
 	result         Result
@@ -282,12 +286,24 @@ func Start(spec Command) (*Process, error) {
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = grace
+	var terminal *os.File
+	if spec.Terminal {
+		master, tty, err := openTerminal()
+		if err != nil {
+			return nil, fmt.Errorf("open a terminal for %s: %w", spec.Path, err)
+		}
+		defer tty.Close() // the child holds its own copy
+		cmd.Stdin, terminal = tty, master
+	}
 	if err := cmd.Start(); err != nil {
+		if terminal != nil {
+			terminal.Close()
+		}
 		return nil, fmt.Errorf("start %s: %w", spec.Path, err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	return &Process{cmd: cmd, done: done, stdout: stdout, stderr: stderr, grace: grace}, nil
+	return &Process{cmd: cmd, done: done, stdout: stdout, stderr: stderr, terminal: terminal, grace: grace}, nil
 }
 
 // PID returns the process-group leader's pid.
@@ -313,7 +329,12 @@ func (p *Process) SignalGroup(sig syscall.Signal) error {
 // cleanup as Run. A normal leader exit with surviving descendants is a test failure and is cleaned;
 // a descendant that is only exiting gets a moment to be reaped first.
 func (p *Process) Wait(ctx context.Context) Result {
-	p.waitOnce.Do(func() { p.result = p.wait(ctx) })
+	p.waitOnce.Do(func() {
+		p.result = p.wait(ctx)
+		if p.terminal != nil {
+			p.terminal.Close()
+		}
+	})
 	return p.result
 }
 
