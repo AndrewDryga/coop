@@ -602,8 +602,10 @@ Engine 26 or later for this. Where co:op&#39;s <a href="#filesystem-protection-c
 can&#39;t run, a service start still waits until the other boxes in the checkout have stopped.</p>
 <h3 id="starting-and-stopping">Starting and stopping</h3>
 <p>When services are ready, <code>coop up</code> prints a message such as <code>✓ Services ready: db, redis</code>, using the
-actual service names in Compose order, followed by each URL it published and the service and
-container port it reaches, such as <code>http://localhost:43517 → web port 8080</code>. If it can&#39;t read the
+actual service names in the order your Compose file lists them, followed by each URL it published and the service and
+container port it reaches, such as <code>http://localhost:43517 → web port 8080</code>. A filtered box moves
+the services onto its private network, which turns those URLs off until you run <code>coop up</code> again;
+co:op warns when that happens. If it can&#39;t read the
 service list from Compose, it starts nothing. If a service exits or fails its healthcheck, <code>coop up</code>
 names it as your Compose file does and shows the last lines it printed.</p>
 <p><code>coop down --delete-volumes</code> lists each of this project&#39;s volumes and its contents, then asks before

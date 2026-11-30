@@ -275,8 +275,8 @@ CLI:
 | Gemini | its thinking setting (`low` or `high` only) |
 
 Haiku 4.5 doesn't support reasoning-effort settings, and co:op refuses the combination before
-starting. Use `claude:haiku` without an effort suffix, or a model that supports the setting, such
-as `claude:opus/low`.
+starting. Run it without an effort suffix, or choose a model that supports the setting. The
+`claude:haiku` alias names Haiku 5.5, which takes an effort like the other current models.
 
 co:op accepts `low` or `high` for Gemini models it can map to the thinking setting, and checks the
 value before launch. If you've explicitly saved a thinking setting for a model in your own Gemini

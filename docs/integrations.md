@@ -114,7 +114,8 @@ use separate storage.
 
 ### The toolbar
 
-A plain session shows the Preset, Provider and Account menus:
+A plain session shows the Preset, Provider and Account menus. co:op hides a menu with only one
+choice, such as Preset when you have no presets:
 
 - Changing accounts or other choices within the same provider keeps the conversation.
 - Changing providers creates a new session. co:op tries to carry over the message text and

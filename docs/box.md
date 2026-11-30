@@ -533,8 +533,10 @@ can't run, a service start still waits until the other boxes in the checkout hav
 ### Starting and stopping
 
 When services are ready, `coop up` prints a message such as `✓ Services ready: db, redis`, using the
-actual service names in Compose order, followed by each URL it published and the service and
-container port it reaches, such as `http://localhost:43517 → web port 8080`. If it can't read the
+actual service names in the order your Compose file lists them, followed by each URL it published and the service and
+container port it reaches, such as `http://localhost:43517 → web port 8080`. A filtered box moves
+the services onto its private network, which turns those URLs off until you run `coop up` again;
+co:op warns when that happens. If it can't read the
 service list from Compose, it starts nothing. If a service exits or fails its healthcheck, `coop up`
 names it as your Compose file does and shows the last lines it printed.
 
