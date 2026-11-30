@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- When a launch, loop or `coop fork stop` recovers interrupted filtered network runs, its note now
+  points at `coop net runs --all-projects`. The recovery covers every project on this computer, so
+  the old pointer at `coop net runs` often showed none of the runs it named.
 - An editor session started with `+fast`, such as `coop acp codex+fast` or
   `coop fork <name> acp claude+fast`, now runs in fast mode, and the editor's toolbar shows it on.
   Before, the session accepted `+fast` and ran at normal speed. Turning fast mode off in the toolbar

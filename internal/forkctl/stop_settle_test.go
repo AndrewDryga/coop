@@ -93,7 +93,7 @@ func TestForkStopSettlesTheRunsAKilledWorkerLeft(t *testing.T) {
 	if string(data) != want {
 		t.Errorf("stop's calls = %q, want the box reaped, then the workspace's runs settled: %q", data, want)
 	}
-	if !strings.Contains(stderr, "recovered 1 interrupted filtered run") || strings.Contains(stderr, "could not finish") {
+	if !strings.Contains(stderr, "recovered 1 interrupted filtered run whose coop process is gone (coop net runs --all-projects)") || strings.Contains(stderr, "could not finish") {
 		t.Errorf("stop did not say what it settled:\n%s", stderr)
 	}
 	if pathExists(forkspace.PidPath(fx.repo, "perf")) {
@@ -168,7 +168,7 @@ func TestForkStopSettlesTheRunsOfAForegroundLoopThatWasKilled(t *testing.T) {
 	if len(asked) != 1 || asked[0] != workspace {
 		t.Errorf("settled workspaces = %v, want only %s", asked, workspace)
 	}
-	if !strings.Contains(stderr, "recovered 2 interrupted filtered runs") {
+	if !strings.Contains(stderr, "recovered 2 interrupted filtered runs whose coop process is gone (coop net runs --all-projects)") {
 		t.Errorf("stop did not say what it settled:\n%s", stderr)
 	}
 }

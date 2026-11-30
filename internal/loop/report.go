@@ -113,7 +113,8 @@ func printLoopPreparation(prep Preparation, nudges []string, awake bool) {
 	if prep.RecoveredFilteredRuns > 0 {
 		ui.Caution("Recovered %s", ui.Count(prep.RecoveredFilteredRuns, "interrupted filtered network run"))
 		ui.Note("    Their Coop processes are no longer running.")
-		ui.Note("    Details: coop net runs")
+		// The recovery pass settles every project's runs on this host, not only this one's.
+		ui.Note("    Details: coop net runs --all-projects")
 	}
 	for _, nudge := range nudges {
 		printLoopStaleness(nudge)

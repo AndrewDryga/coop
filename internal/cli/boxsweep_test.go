@@ -192,7 +192,7 @@ func TestRunBoxSettlesBeforeOnlyAFilteredLaunch(t *testing.T) {
 		t.Fatalf("an unfiltered launch settled %d times and said %q, want neither", *calls, out)
 	}
 	filtered := box.RunSpec{Ctx: canceled, CapturedEgress: &box.CapturedEgress{}}
-	if out := launch(filtered); *calls != 1 || !strings.Contains(out, "recovered 1 interrupted filtered run") {
+	if out := launch(filtered); *calls != 1 || !strings.Contains(out, "recovered 1 interrupted filtered run whose coop process is gone (coop net runs --all-projects)") {
 		t.Fatalf("a filtered launch settled %d times and said %q, want once, noted", *calls, out)
 	}
 	filtered.Quiet = true
@@ -219,7 +219,7 @@ func TestForkGatesSettleInterruptedFilteredRuns(t *testing.T) {
 		cli.SettleFilteredRuns(gateRuntime)
 		cli.SettleFilteredRuns(gateRuntime)
 	})
-	if *calls != 1 || !strings.Contains(out, "recovered 1 interrupted filtered run") {
+	if *calls != 1 || !strings.Contains(out, "recovered 1 interrupted filtered run whose coop process is gone (coop net runs --all-projects)") {
 		t.Fatalf("the CLI's gates settled %d times and said %q, want once, noted", *calls, out)
 	}
 

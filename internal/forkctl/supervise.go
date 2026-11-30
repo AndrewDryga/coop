@@ -716,7 +716,7 @@ func (c *Control) settleForkRuns(name, workspace string) {
 	defer cancel()
 	settled, err := settle(ctx, c.rt, workspace)
 	if settled > 0 {
-		ui.Detail("recovered %s whose coop process is gone (coop net runs)", ui.Count(settled, "interrupted filtered run"))
+		ui.Detail("recovered %s whose coop process is gone (coop net runs --all-projects)", ui.Count(settled, "interrupted filtered run"))
 	}
 	if err != nil {
 		ui.Warning("Coop could not finish removing the network containers of fork "+name,

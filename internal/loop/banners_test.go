@@ -446,7 +446,7 @@ func TestLoopPreparationAndPreflightUseTheApprovedHierarchy(t *testing.T) {
 	want := "\nPreparing loop\n" +
 		"  ⚠ Recovered 4 interrupted filtered network runs\n" +
 		"    Their Coop processes are no longer running.\n" +
-		"    Details: coop net runs\n" +
+		"    Details: coop net runs --all-projects\n" +
 		"\n  ⚠ Box image is out of date\n" +
 		"    The box Dockerfile or .tool-versions changed since it was built.\n" +
 		"    To rebuild: coop build --egress open\n" +

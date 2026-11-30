@@ -65,7 +65,7 @@ func noteRemovedOrphans(result loop.Preparation) {
 // noteSettledFilteredRuns is the line a launch prints for what settleInterruptedFilteredRuns settled.
 func noteSettledFilteredRuns(settled int) {
 	if settled > 0 {
-		ui.Detail("recovered %s whose coop process is gone (coop net runs)", ui.Count(settled, "interrupted filtered run"))
+		ui.Detail("recovered %s whose coop process is gone (coop net runs --all-projects)", ui.Count(settled, "interrupted filtered run"))
 	}
 }
 
