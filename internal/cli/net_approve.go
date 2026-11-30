@@ -366,45 +366,56 @@ func writeSecretsChange(w io.Writer, p ui.Palette, before *networkstate.Approval
 	if before != nil {
 		approved = before.Secrets
 	}
+	names, sections := secretChangeRows(approved, requested, netRuleLabels{})
+	if len(names) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n%s%s\n", p.Bold(p.Cyan("SECRETS")), netRuleLegend(p, slices.Concat(sections...)))
+	writeSecretSections(w, p, names, sections, requested, 2)
+	if mode == egress.Filtered && len(requested) != 0 {
+		fmt.Fprintln(w, "  Filtered runs also allow these requests without the secret.")
+	}
+}
+
+// secretChangeRows is the secrets' diff in the rules' shape: the names in order, and for each its
+// retained, added and removed lines. `coop approve` and a pending `coop net` both read it.
+func secretChangeRows(approved, requested map[string][]string, labels netRuleLabels) ([]string, [][]netRuleRow) {
 	names := slices.Sorted(maps.Keys(requested))
 	for name := range approved {
 		if _, ok := requested[name]; !ok {
 			names = append(names, name)
 		}
 	}
-	if len(names) == 0 {
-		return
-	}
 	slices.Sort(names)
-	var all []netRuleRow
 	sections := make([][]netRuleRow, len(names))
 	for i, name := range names {
 		was, now := approved[name], requested[name]
 		for _, line := range was {
-			marker := " "
+			row := netRuleRow{marker: " ", text: line, label: labels.retained}
 			if !slices.Contains(now, line) {
-				marker = "-"
+				row.marker, row.label = "-", labels.removed
 			}
-			sections[i] = append(sections[i], netRuleRow{marker: marker, text: line})
+			sections[i] = append(sections[i], row)
 		}
 		for _, line := range now {
 			if !slices.Contains(was, line) {
-				sections[i] = append(sections[i], netRuleRow{marker: "+", text: line})
+				sections[i] = append(sections[i], netRuleRow{marker: "+", text: line, label: labels.added})
 			}
 		}
-		all = append(all, sections[i]...)
 	}
-	fmt.Fprintf(w, "\n%s%s\n", p.Bold(p.Cyan("SECRETS")), netRuleLegend(p, all))
+	return names, sections
+}
+
+// writeSecretSections prints each secret's name over its rows, indent spaces in.
+func writeSecretSections(w io.Writer, p ui.Palette, names []string, sections [][]netRuleRow, requested map[string][]string, indent int) {
+	pad := strings.Repeat(" ", indent)
 	for i, name := range names {
 		verb := "may be used for"
 		if len(requested[name]) == 0 {
 			verb = "will no longer be used for"
 		}
-		fmt.Fprintf(w, "  %s %s:\n", ui.SafeInline(name), verb)
-		writeNetRuleRows(w, p, sections[i], 4)
-	}
-	if mode == egress.Filtered && len(requested) != 0 {
-		fmt.Fprintln(w, "  Filtered runs also allow these requests without the secret.")
+		fmt.Fprintf(w, "%s%s %s:\n", pad, ui.SafeInline(name), verb)
+		writeNetRuleRows(w, p, sections[i], indent+2)
 	}
 }
 

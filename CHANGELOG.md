@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop net` lists the requests each secret asks for when a `box.secrets` change waits for
+  approval, marked approved, requested or removed like the network rules.
+
 - The blocked traffic list after a filtered run and in `coop net inspect` names each remote address
   once, with each reason it was refused for beneath it. The count in "Traffic to N remote addresses
   was blocked" now matches the addresses listed.

@@ -303,6 +303,21 @@ func TestPostureShowsAnUnapprovedProjectRequestInsteadOfRefusing(t *testing.T) {
 	}
 }
 
+// `coop net` lists a pending box.secrets change, so the view carries the requested lines.
+func TestPostureCarriesTheRequestedSecretLines(t *testing.T) {
+	cfg, repo, _ := postureFixture(t, "box:\n  secrets:\n    FAKE_TOKEN:\n      - GET https://httpbin.org/headers\n")
+	access, err := ProjectNetworkAccess(context.Background(), cfg, repo)
+	if err != nil {
+		t.Fatalf("ProjectNetworkAccess: %v", err)
+	}
+	if access.Pending == nil {
+		t.Fatal("an unapproved box.secrets was not reported as pending")
+	}
+	if got := access.Secrets["FAKE_TOKEN"]; len(got) != 1 || got[0] != "GET https://httpbin.org/headers" || access.ApprovedSecrets != nil {
+		t.Errorf("secrets = %q, approved = %q; want the canonical requested line and none approved", access.Secrets, access.ApprovedSecrets)
+	}
+}
+
 func TestPostureFollowsAnExplicitHostPreference(t *testing.T) {
 	cfg, repo, _ := postureFixture(t, "")
 	cfg.SetEgress(string(egress.None))

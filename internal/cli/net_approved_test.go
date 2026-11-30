@@ -106,6 +106,31 @@ func TestNetPostureShowsAWideningToOpen(t *testing.T) {
 	}
 }
 
+// A pending box.secrets change lists its lines as the rules are listed, so `coop net` shows what
+// `coop approve` would ask for instead of only saying the secrets changed.
+func TestNetPendingListsRequestedSecretLines(t *testing.T) {
+	approval := &networkstate.Approval{Posture: egress.Filtered}
+	access := box.NetworkAccess{Mode: egress.Filtered, Approval: approval, RequestedMode: egress.Filtered,
+		Pending: &networkstate.PendingApproval{Reason: "this project asks to use secrets in ways that have not been approved",
+			Cause: ".agent/project.yaml requests changes to how its secrets may be used."},
+		ApprovedSecrets: map[string][]string{"FAKE_TOKEN": {"GET https://httpbin.org/headers"}, "OLD": {"GET https://old.example/x"}},
+		Secrets:         map[string][]string{"FAKE_TOKEN": {"GET https://httpbin.org/basic-auth/**", "GET https://httpbin.org/headers"}}}
+	var b bytes.Buffer
+	writeNetAccess(&b, ui.Palette{}, access, nil)
+	want := "⚠ " + netPendingHeadline + "\n\n" +
+		"      .agent/project.yaml requests changes to how its secrets may be used.\n\n" +
+		"  Secrets:\n" +
+		"  FAKE_TOKEN may be used for:\n" +
+		"      GET https://httpbin.org/headers        approved\n" +
+		"    + GET https://httpbin.org/basic-auth/**  requested\n" +
+		"  OLD will no longer be used for:\n" +
+		"    - GET https://old.example/x  removed\n\n" +
+		"  " + netPendingReview + "\n"
+	if b.String() != want {
+		t.Errorf("pending secrets:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
 // A COOP_EGRESS that opens a project its file keeps offline is said under the mode it chose.
 func TestNetPostureWarnsWhenCOOPEgressWidensTheProject(t *testing.T) {
 	notice := "COOP_EGRESS=open overrides box.egress: offline in .agent/project.yaml. For one run, use --egress offline."
