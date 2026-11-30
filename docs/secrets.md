@@ -68,13 +68,19 @@ file.
 
 ### SSH keys and agent forwarding
 
-A coding agent can use an SSH key without reading the key file if you forward your
-computer's SSH-agent socket into the box. co:op does not forward that socket by
-default. It also hides `.ssh` folders in your project.
+co:op hides `.ssh` folders in your project and doesn't forward your computer's SSH-agent socket
+into the box. We don't recommend forwarding it. The agent never reads your key, but with the socket
+it can sign in anywhere your keys work, with all the access you have there. What it runs over SSH
+happens outside the sandbox, where co:op's file and network rules don't apply, and if your keys
+open your own computer, the agent can control that too.
 
-While the socket is in the box, the agent can sign in anywhere your keys work. Forward it only for
-a run that needs it, such as one that pushes over SSH, with `COOP_RUN_ARGS`. With Docker Desktop
-or OrbStack on a Mac, the socket lives in Docker's VM. On Linux, mount your own agent's socket:
+For secure access to servers, we recommend [emisar](https://emisar.dev/). It gives the agent only
+the actions it needs, such as reading container logs, without your SSH key, and can ask for your
+approval before a change like a restart.
+
+If a run still needs your key, such as one that pushes over SSH, forward the socket for that run
+only, with `COOP_RUN_ARGS`. With Docker Desktop or OrbStack on a Mac, the socket lives in Docker's
+VM. On Linux, mount your own agent's socket:
 
 ```sh macos
 COOP_RUN_ARGS="-v /run/host-services/ssh-auth.sock:/run/ssh-agent.sock -e SSH_AUTH_SOCK=/run/ssh-agent.sock" \
