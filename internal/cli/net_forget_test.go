@@ -288,3 +288,28 @@ func TestForgetAPathWithNothingSavedSaysSo(t *testing.T) {
 		t.Fatalf("code=%d err=%v printed\n%s\nwant\n%s", code, err, out, want)
 	}
 }
+
+// Without a terminal (confirm is nil), nothing saved is still reported as nothing saved: the
+// terminal is needed only to confirm a removal. A saved approval is refused and kept.
+func TestForgetWithoutATerminalAsksOnlyWhenSomethingIsSaved(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "never-existed")
+	var code int
+	var err error
+	out := captureStderr(t, func() { code, err = forgetProject(t.Context(), path, nil) })
+	if code != 0 || err != nil || !strings.HasPrefix(out, "No network approval is saved for "+path+".\n") {
+		t.Fatalf("nothing saved, no terminal: code=%d err=%v out=%s", code, err, out)
+	}
+
+	a, repo := servicesProject(t, approveOtherRule, "")
+	if code, _, out, err := runApprove(t, a, repo, func(string) bool { return true }); code != 0 || err != nil {
+		t.Fatalf("approval: code=%d err=%v out=%s", code, err, out)
+	}
+	captureStderr(t, func() { code, err = forgetProject(t.Context(), repo, nil) })
+	if got := usageBlock(t, err); code != 1 || !strings.Contains(got, `"coop net forget" needs your confirmation in a terminal`) {
+		t.Fatalf("saved approval, no terminal: code=%d:\n%s", code, got)
+	}
+	if access, err := box.ProjectNetworkAccess(t.Context(), a.cfg, repo); err != nil || access.Approval == nil {
+		t.Fatalf("a forget with no terminal removed the approval: %+v, %v", access.Approval, err)
+	}
+}

@@ -53,9 +53,6 @@ func (a *app) cmdNetForget(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if !ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr) {
-		return 1, netTerminalOnly("coop net forget")
-	}
 	if path == "" {
 		// No --project means this project, resolved the way coop approve
 		// resolves it. A gone checkout has no git top level, which is why
@@ -67,13 +64,19 @@ func (a *app) cmdNetForget(args []string) (int, error) {
 	if path, err = filepath.Abs(path); err != nil {
 		return 1, err
 	}
-	return forgetProject(context.Background(), path, func(prompt string) bool {
-		fmt.Fprintln(os.Stderr)
-		return ui.Confirm(prompt, false)
-	})
+	var confirm func(string) bool // nil: nobody is there to answer
+	if ui.IsTerminal(os.Stdin) && ui.IsTerminal(os.Stderr) {
+		confirm = func(prompt string) bool {
+			fmt.Fprintln(os.Stderr)
+			return ui.Confirm(prompt, false)
+		}
+	}
+	return forgetProject(context.Background(), path, confirm)
 }
 
-// forgetProject is `coop net forget` for the project at path, with a person there to answer.
+// forgetProject is `coop net forget` for the project at path. confirm asks the person there; nil
+// means no terminal, which is refused only once there is something to remove, so a run with
+// nothing saved says so wherever it runs.
 func forgetProject(ctx context.Context, path string, confirm func(string) bool) (int, error) {
 	review, err := box.ReviewProjectNetworkForget(path)
 	if err != nil {
@@ -91,6 +94,12 @@ func forgetProject(ctx context.Context, path string, confirm func(string) bool) 
 		ui.Note("No network approval is saved for %s.", ui.SafeInline(path))
 		ui.Detail("If it was a symlink, its approval belongs to the folder it pointed to: forget that folder instead.")
 		return 0, nil
+	}
+	if confirm == nil {
+		if err := review.Close(); err != nil {
+			return 1, err
+		}
+		return 1, netTerminalOnly("coop net forget")
 	}
 	err = confirmNetForget(ctx, review, os.Stderr, func() bool {
 		return confirm(netForgetPromptForPath(review.Path()))

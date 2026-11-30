@@ -14,6 +14,8 @@
 - `coop net --bogus` now reports an unknown option instead of an unknown command. An unknown
   agent after `--peer` is now named as the peer's, and its suggestion keeps `--peer`, for example
   `coop claude --peer claude` instead of `coop claude claude`.
+- `coop net forget` without a terminal now says when no network approval is saved. It asks for a
+  terminal only when there is an approval to remove.
 
 - `coop credentials <agent> <account> export` now says to run the matching `import` on the other
   computer, which prints the receive code it asks for.
