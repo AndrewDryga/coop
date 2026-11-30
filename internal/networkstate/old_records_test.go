@@ -75,7 +75,7 @@ func TestKeyedApprovalRefusesItsProjectByNameAndNoOther(t *testing.T) {
 	wantOldRecords(t, err, name, "coop net forget --project "+canonicalOf(t, project))
 	_, err = s.admissionPreview(project, Admission{Requests: requests})
 	wantOldRecords(t, err, name)
-	_, err = s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil)
+	_, err = s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil, nil)
 	wantOldRecords(t, err, name)
 	_, err = s.Withdrawn(project)
 	wantOldRecords(t, err, name)

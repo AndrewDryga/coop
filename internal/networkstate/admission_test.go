@@ -122,11 +122,11 @@ func TestMovedCheckoutWithEmptyPolicyKeepsNetworkReviewBarrier(t *testing.T) {
 	if _, err := store.Admit(newPath, Admission{}); !errors.As(err, &pending) {
 		t.Fatalf("moved empty-policy launch = %v, want denial", err)
 	}
-	review, err := store.ReviewApproval(newPath, egress.None, nil, nil, nil, nil)
+	review, err := store.ReviewApproval(newPath, egress.None, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Approve(t.Context(), newPath, egress.None, nil, nil, nil, nil, review.Digest); err != nil {
+	if err := store.Approve(t.Context(), newPath, egress.None, nil, nil, nil, nil, nil, review.Digest); err != nil {
 		t.Fatal(err)
 	}
 	if mode, err := previewLaunchMode(root, newPath, nil, Admission{}); err != nil || mode != egress.None {

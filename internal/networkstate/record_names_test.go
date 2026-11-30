@@ -64,7 +64,7 @@ func legacyProjectRecords(t *testing.T, s *Store, project string) string {
 func TestApprovalDigestWithoutTheStoreKeyNeverApproves(t *testing.T) {
 	s, project := openStore(t), t.TempDir()
 	requests := []egress.Rule{rule("docs.example.com")}
-	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil)
+	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,10 +81,10 @@ func TestApprovalDigestWithoutTheStoreKeyNeverApproves(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := sha256.Sum256(append([]byte("network-approval-review-v3\x00"), view...))
-	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, hex.EncodeToString(plain[:])); !errors.Is(err, ErrApprovalChanged) {
+	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, nil, hex.EncodeToString(plain[:])); !errors.Is(err, ErrApprovalChanged) {
 		t.Fatalf("an unkeyed digest of the review = %v; want ErrApprovalChanged", err)
 	}
-	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, review.Digest); err != nil {
+	if err := s.Approve(context.Background(), project, egress.Filtered, requests, nil, nil, nil, nil, review.Digest); err != nil {
 		t.Fatalf("the review's own digest = %v", err)
 	}
 }

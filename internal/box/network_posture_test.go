@@ -363,9 +363,9 @@ func TestPostureNamesAChangedBoxEgressUnderCOOPEgress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		review, err := store.ReviewApproval(repo, egress.Filtered, nil, nil, nil, nil)
+		review, err := store.ReviewApproval(repo, egress.Filtered, nil, nil, nil, nil, nil)
 		if err == nil {
-			err = store.Approve(t.Context(), repo, egress.Filtered, nil, nil, nil, nil, review.Digest)
+			err = store.Approve(t.Context(), repo, egress.Filtered, nil, nil, nil, nil, nil, review.Digest)
 		}
 		if err = errors.Join(err, store.Close()); err != nil {
 			t.Fatal(err)
@@ -440,11 +440,11 @@ func TestReviewCanReplaceRememberedOfflineWithFiltered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := store.ReviewApproval(repo, egress.None, nil, nil, nil, nil)
+	before, err := store.ReviewApproval(repo, egress.None, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Approve(t.Context(), repo, egress.None, nil, nil, nil, nil, before.Digest); err != nil {
+	if err := store.Approve(t.Context(), repo, egress.None, nil, nil, nil, nil, nil, before.Digest); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {

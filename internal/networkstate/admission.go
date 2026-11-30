@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/project"
 )
 
 // Admission separates presence from defaults and authority from requests. Only
@@ -32,6 +33,9 @@ type Admission struct {
 	// Secrets is box.secrets: the requests each saved secret may be used for. A request like the
 	// rules, but one every online mode compares, since it limits the secret rather than the network.
 	Secrets map[string][]string
+	// SSH is box.ssh: the hosts the box may sign in to with a key from the person's SSH agent. Like
+	// Secrets it limits a credential, so every online mode compares it.
+	SSH []project.SSHHost
 }
 
 // AdmissionPreview separates two questions a launch answers at once: which
@@ -109,10 +113,10 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 		return nil, err
 	}
 	if a.HostOffline() || a.InvocationMode != nil && *a.InvocationMode == egress.None {
-		return nil, nil // an offline box reaches nothing, so neither rules nor secrets decide anything
+		return nil, nil // an offline box reaches nothing, so neither rules, secrets nor SSH hosts decide anything
 	}
 	if a.InvocationMode != nil && *a.InvocationMode != egress.Filtered {
-		return a.pendingSecrets(approval)
+		return a.pendingUse(approval)
 	}
 	const asks = "this project asks for network access that has not been approved"
 	const requests = ".agent/project.yaml requests changes to network access."
@@ -125,7 +129,7 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 		if len(rules) != 0 {
 			return &PendingApproval{Reason: asks, Cause: requests}, nil
 		}
-		return a.pendingSecrets(nil)
+		return a.pendingUse(nil)
 	}
 	// A project that names no mode keeps the one that was approved; rules alone
 	// imply filtered, exactly as they do when a launch resolves the mode.
@@ -152,7 +156,7 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 		}
 		return &PendingApproval{Reason: asks, Cause: requests}, nil
 	}
-	return a.pendingSecrets(approval)
+	return a.pendingUse(approval)
 }
 
 // pendingSecrets is pending when box.secrets is not exactly what was approved, a narrowing included,

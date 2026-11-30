@@ -88,10 +88,11 @@ func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool
 	if review.Unchanged() {
 		prompt, done = "Remember this file access for future runs and service starts using mount protection?", "File access approved for future runs and service starts using mount protection"
 	}
-	err = confirmProjectApproval(ctx, review, caseReview, os.Stderr, func() bool {
+	ssh := projectSSHApproval(review, confirm)
+	err = confirmProjectApproval(ctx, review, caseReview, ssh, os.Stderr, func() bool {
 		return confirm(prompt)
 	})
-	code, err := reportNetChange(errors.Join(err, review.Close()), done)
+	code, err := reportApproval(errors.Join(err, review.Close()), done, approvedExcept(ssh.unsettled))
 	if err != nil {
 		return code, err
 	}
@@ -233,6 +234,21 @@ func reportNetChange(err error, done string) (int, error) {
 	return 0, nil
 }
 
+// reportApproval is reportNetChange for `coop approve`, whose yes may leave box.ssh hosts out of
+// the approval: then the closing line names them in place of the plain ✓.
+func reportApproval(err error, done string, except []string) (int, error) {
+	if len(except) == 0 || err != nil && !errors.Is(err, networkstate.ErrSessionsNotTold) {
+		return reportNetChange(err, done)
+	}
+	for _, line := range except {
+		ui.Warn("%s", line)
+	}
+	if err != nil {
+		ui.Warn("%s", netSessionsNotTold)
+	}
+	return 0, nil
+}
+
 func confirmTerminalPrompt(ctx context.Context, prompt string) bool {
 	if ctx.Err() != nil {
 		return false
@@ -280,7 +296,7 @@ type netApprovalReview interface {
 	Discard(context.Context) error
 }
 
-func confirmProjectApproval(ctx context.Context, review netApprovalReview, cases *box.CaseExposureReview, out io.Writer, confirm func() bool) error {
+func confirmProjectApproval(ctx context.Context, review netApprovalReview, cases *box.CaseExposureReview, ssh *sshApproval, out io.Writer, confirm func() bool) error {
 	after := review.After()
 	if after == nil && (cases == nil || len(cases.Pending) == 0) {
 		return errors.New("there is nothing to approve for this project")
@@ -294,6 +310,9 @@ func confirmProjectApproval(ctx context.Context, review netApprovalReview, cases
 	if after != nil {
 		writeNetAccessChange(&b, p, review.Before(), after.Posture, after.Envelope)
 		writeSecretsChange(&b, p, review.Before(), after.Secrets, after.Posture)
+		if ssh != nil {
+			writeSSHChange(&b, p, ssh.plan)
+		}
 	}
 	if cases != nil && len(cases.Pending) > 0 {
 		fmt.Fprintln(&b, "\nFILE ACCESS WITH MOUNT PROTECTION")
@@ -321,6 +340,16 @@ func confirmProjectApproval(ctx context.Context, review netApprovalReview, cases
 			return fmt.Errorf("cancelled — nothing was approved, but the pending marker could not be removed: %w", err)
 		}
 		return errors.New("cancelled — nothing was approved")
+	}
+	// Servers are contacted only now, after the yes: the project file, which the box can edit, chose
+	// them. A host the person does not trust stays out of the approval, and so stays pending.
+	if ssh != nil && after != nil {
+		if err := ssh.settle(ctx, out, p); err != nil {
+			if discardErr := review.Discard(context.WithoutCancel(ctx)); discardErr != nil {
+				err = errors.Join(err, discardErr)
+			}
+			return fmt.Errorf("nothing was approved: %w", err)
+		}
 	}
 	// Save file access before the network generation wakes editor supervisors.
 	if cases != nil {

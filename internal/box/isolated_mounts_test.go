@@ -399,7 +399,7 @@ func TestIsolatedMountAcceptsOnlyValidatedPublicMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if _, err := store.ReviewApproval(ws, egress.None, nil, nil, nil, nil); err != nil {
+	if _, err := store.ReviewApproval(ws, egress.None, nil, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := serviceApprovalAnchor(ws, true); err != nil {

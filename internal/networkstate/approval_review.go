@@ -32,24 +32,25 @@ type ApprovalReview struct {
 // snapshot and binding by their digest. Never re-read repository YAML between review and Approve.
 // services carries each `service:` grant's reviewed Compose definition plus its
 // startup dependencies. Only the rules grant network access. secrets is box.secrets: the requests
-// each saved secret may be used for.
-func (s *Store) ReviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string) (ApprovalReview, error) {
-	review, _, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, true)
+// each saved secret may be used for. ssh is the box.ssh hosts with the client key and host keys the
+// person saw and accepted; an entry left out of it stays pending.
+func (s *Store) ReviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant) (ApprovalReview, error) {
+	review, _, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, ssh, true)
 	return review, err
 }
 
 // ReviewApprovalExisting prepares a review only when the project's current hardlink binding can
 // be reused byte-for-byte. transition is true when creating or re-enrolling the binding would be
 // required; the caller can then take its cross-box exclusive lock and retry ReviewApproval.
-func (s *Store) ReviewApprovalExisting(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string) (review ApprovalReview, transition bool, err error) {
-	review, _, err = s.reviewApproval(project, mode, requests, bundles, services, secrets, false)
+func (s *Store) ReviewApprovalExisting(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant) (review ApprovalReview, transition bool, err error) {
+	review, _, err = s.reviewApproval(project, mode, requests, bundles, services, secrets, ssh, false)
 	if errors.Is(err, errProjectAnchorTransition) {
 		return ApprovalReview{}, true, nil
 	}
 	return review, false, err
 }
 
-func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, allowAnchorTransition bool) (ApprovalReview, []egress.Bundle, error) {
+func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant, allowAnchorTransition bool) (ApprovalReview, []egress.Bundle, error) {
 	if err := s.intactAuthority(); err != nil {
 		return ApprovalReview{}, nil, err
 	}
@@ -97,6 +98,9 @@ func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egre
 		return ApprovalReview{}, nil, err
 	}
 	if after.Secrets, err = CanonicalSecrets(secrets); err != nil {
+		return ApprovalReview{}, nil, err
+	}
+	if after.SSH, err = CanonicalSSH(ssh); err != nil {
 		return ApprovalReview{}, nil, err
 	}
 	if data, err := json.Marshal(after); err != nil || len(data) > maxPrivateRecordBytes {
@@ -172,11 +176,11 @@ func copyApproval(value *Approval) *Approval {
 // Approve is a host operation. It never rereads repository configuration: the
 // caller passes back the exact rules it displayed plus the review digest, and
 // a changed pending request or stored approval fails with ErrApprovalChanged.
-func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, digest string) error {
+func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant, digest string) error {
 	if !lowerHex(digest, 64) {
 		return errors.New("network approval requires the digest of a current review")
 	}
-	review, selected, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, false)
+	review, selected, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, ssh, false)
 	if errors.Is(err, errProjectAnchorTransition) {
 		return ErrApprovalChanged
 	}
@@ -187,7 +191,7 @@ func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, r
 		return ErrApprovalChanged
 	}
 	err = s.lockRecord(ctx, "approval", review.After.ProjectID, func() error {
-		current, _, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, false)
+		current, _, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, ssh, false)
 		if errors.Is(err, errProjectAnchorTransition) {
 			return ErrApprovalChanged
 		}

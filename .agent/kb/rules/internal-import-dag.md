@@ -46,6 +46,7 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+- 2026-11-30 — +3 edges for box.ssh approval: `networkstate -> project` (an `Admission` carries the `box.ssh` entries and an approval checks fingerprints and user names with the project's own validators, so the file and the record cannot disagree on what is valid); `box -> sshagent` (the review lists the person's agent keys for the one-key rule, and converts approved grants to the proxy's); `cli -> sshagent` (`coop approve` reads the servers' host keys and compares them with known_hosts after the person's yes).
 - 2026-11-30 — +1 package and +1 edge: `sshagent`, the host-side SSH agent proxy behind box.ssh, imports only `safetext`, so a box-chosen extension or user name is recorded under the same hidden-character rule the terminal uses. Its grants are its own plain type, so it needs no `networkstate` edge.
 - 2026-11-26 — CLI wires the standalone fleet controller. It uses workerproto for worker requests and agent for canonical account selection.
 - 2026-11-09 — added stdlib-only `box/supervisor`, the container descendant supervisor compiled from embedded source. No new internal import edge.

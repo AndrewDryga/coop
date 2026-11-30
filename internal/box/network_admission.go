@@ -341,7 +341,7 @@ func AdmitHoldingNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, o
 func holdingAdmission(input networkstate.Admission) networkstate.Admission {
 	filtered := egress.Filtered
 	input.InvocationMode, input.ProjectMode = &filtered, nil
-	input.Requests, input.Services, input.Secrets = nil, nil, nil
+	input.Requests, input.Services, input.Secrets, input.SSH = nil, nil, nil, nil
 	return input
 }
 
@@ -524,7 +524,7 @@ func reachesMore(mode, than egress.Mode) bool {
 // request. The built-in default is nobody's choice, so an unset COOP_EGRESS
 // contributes no host preference at all.
 func networkAdmissionInput(cfg *config.Config, p *project.Project, options NetworkAdmission, exposed []string) (networkstate.Admission, error) {
-	input := networkstate.Admission{InvocationMode: options.InvocationMode, Requests: p.Box.EgressRules, Secrets: p.Box.Secrets}
+	input := networkstate.Admission{InvocationMode: options.InvocationMode, Requests: p.Box.EgressRules, Secrets: p.Box.Secrets, SSH: p.Box.SSH}
 	if cfg.Explicit("COOP_EGRESS") {
 		preference, err := egress.ParseMode(cfg.Egress)
 		if err != nil {

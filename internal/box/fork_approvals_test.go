@@ -223,14 +223,14 @@ func TestSnapshotForkServiceApprovalRollsBackWhenNetworkSnapshotFails(t *testing
 	}
 	defer store.Close()
 	requests := []egress.Rule{{To: egress.Destination{Domain: "parent.example.com"}, Protocol: "tls", Ports: []int{443}}}
-	review, err := store.ReviewApproval(parent, egress.Filtered, requests, nil, nil, nil)
+	review, err := store.ReviewApproval(parent, egress.Filtered, requests, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Approve(t.Context(), parent, egress.Filtered, requests, nil, nil, nil, review.Digest); err != nil {
+	if err := store.Approve(t.Context(), parent, egress.Filtered, requests, nil, nil, nil, nil, review.Digest); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ReviewApproval(fork, egress.Filtered, requests, nil, nil, nil); err != nil {
+	if _, err := store.ReviewApproval(fork, egress.Filtered, requests, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	parentNetworkApproval, err := store.Approval(parent)
@@ -441,11 +441,11 @@ func forkWithSnapshotApprovals(t *testing.T) (parent, fork, parentFile, forkFile
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	requests := []egress.Rule{{To: egress.Destination{Domain: "parent.example.com"}, Protocol: "tls", Ports: []int{443}}}
-	review, err := store.ReviewApproval(parent, egress.Filtered, requests, nil, nil, nil)
+	review, err := store.ReviewApproval(parent, egress.Filtered, requests, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Approve(t.Context(), parent, egress.Filtered, requests, nil, nil, nil, review.Digest); err != nil {
+	if err := store.Approve(t.Context(), parent, egress.Filtered, requests, nil, nil, nil, nil, review.Digest); err != nil {
 		t.Fatal(err)
 	}
 	if err := SnapshotForkApprovals(t.Context(), nil, parent, fork); err != nil {

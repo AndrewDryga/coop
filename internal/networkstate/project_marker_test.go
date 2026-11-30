@@ -12,7 +12,7 @@ import (
 
 func TestProjectMarkerInfoDoesNotGrantNetworkAuthority(t *testing.T) {
 	s, project := openStore(t), t.TempDir()
-	if _, err := s.ReviewApproval(project, egress.None, nil, nil, nil, nil); err != nil {
+	if _, err := s.ReviewApproval(project, egress.None, nil, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ProjectMarkerInfo(project); err != nil {
@@ -84,7 +84,7 @@ func TestAnOverwrittenMarkerCanBeApprovedAgain(t *testing.T) {
 			}
 			// The review that reuses a binding without the transition lock hands this to the locked one,
 			// and removes nothing itself.
-			if _, transition, err := s.ReviewApprovalExisting(project, egress.Filtered, requests, nil, nil, nil); err != nil || !transition {
+			if _, transition, err := s.ReviewApprovalExisting(project, egress.Filtered, requests, nil, nil, nil, nil); err != nil || !transition {
 				t.Fatalf("existing review: transition=%v err=%v", transition, err)
 			}
 			for _, name := range []string{filepath.Join(project, ProjectApprovalMarker), filepath.Join(s.Path(), oldAnchor)} {
@@ -145,7 +145,7 @@ func TestAnOverwrittenMarkerRetiresOnlyItsOwnPair(t *testing.T) {
 	if err := os.Rename(stranger, marker); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "rm -- ./.coop-network-approval") {
+	if _, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "rm -- ./.coop-network-approval") {
 		t.Fatalf("review over a stranger marker = %v, want the steps to look and remove it", err)
 	}
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "junk\n" {
@@ -164,7 +164,7 @@ func TestAnOverwrittenMarkerRetiresOnlyItsOwnPair(t *testing.T) {
 	if err := os.Rename(project, moved); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReviewApproval(moved, egress.Filtered, requests, nil, nil, nil); err == nil {
+	if _, err := s.ReviewApproval(moved, egress.Filtered, requests, nil, nil, nil, nil); err == nil {
 		t.Fatal("a moved overwritten marker was reviewed without a look")
 	}
 	if approval, err := s.Approval(moved); err != nil || approval != nil {

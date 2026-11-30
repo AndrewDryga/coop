@@ -186,6 +186,8 @@ type ProjectNetworkApproval struct {
 	requests  []egress.Rule
 	services  map[string]string
 	secrets   map[string][]string
+	sshPlan   SSHPlan
+	ssh       []networkstate.SSHGrant
 	review    networkstate.ApprovalReview
 	pending   *networkstate.PendingApproval
 	unchanged bool
@@ -199,6 +201,7 @@ type projectNetworkReviewInputs struct {
 	exposed   []string
 	admission networkstate.Admission
 	pending   *networkstate.PendingApproval
+	sshPlan   SSHPlan
 	needs     bool
 }
 
@@ -230,8 +233,10 @@ func loadProjectNetworkReviewInputs(cfg *config.Config, repo string) (projectNet
 		return projectNetworkReviewInputs{}, previewErr
 	}
 	pending := preview.Pending
+	// An approved SSH key the agent no longer holds is a question too when one key can replace it.
+	plan := projectSSHPlan(p, before)
 	return projectNetworkReviewInputs{canonical: canonical, project: p, root: root, exposed: exposed,
-		admission: input, pending: pending, needs: modeChanged || pending != nil}, nil
+		admission: input, pending: pending, sshPlan: plan, needs: modeChanged || pending != nil || plan.Repicks()}, nil
 }
 
 // ProjectNetworkReviewNeeded reports whether `coop approve` has a network question to ask about this
@@ -276,11 +281,12 @@ func ReviewProjectNetworkContext(ctx context.Context, cfg *config.Config, repo s
 			var review networkstate.ApprovalReview
 			var transition bool
 			review, transition, reviewErr = existing.ReviewApprovalExisting(inputs.canonical, mode,
-				inputs.project.Box.EgressRules, nil, inputs.admission.Services, inputs.project.Box.Secrets)
+				inputs.project.Box.EgressRules, nil, inputs.admission.Services, inputs.project.Box.Secrets, inputs.sshPlan.Settled())
 			if reviewErr == nil && !transition {
 				return &ProjectNetworkApproval{store: existing, project: inputs.canonical, mode: mode,
 					requests: inputs.project.Box.EgressRules, services: inputs.admission.Services,
-					secrets: inputs.project.Box.Secrets, review: review, pending: inputs.pending}, nil
+					secrets: inputs.project.Box.Secrets, sshPlan: inputs.sshPlan, ssh: inputs.sshPlan.Settled(),
+					review: review, pending: inputs.pending}, nil
 			}
 		}
 		closeErr := existing.Close()
@@ -327,12 +333,14 @@ func ReviewProjectNetworkContext(ctx context.Context, cfg *config.Config, repo s
 		return nil, err
 	}
 	mode := approvalMode(inputs.admission, before)
-	review, err := store.ReviewApproval(inputs.canonical, mode, inputs.project.Box.EgressRules, nil, inputs.admission.Services, inputs.project.Box.Secrets)
+	review, err := store.ReviewApproval(inputs.canonical, mode, inputs.project.Box.EgressRules, nil, inputs.admission.Services,
+		inputs.project.Box.Secrets, inputs.sshPlan.Settled())
 	if err != nil {
 		return nil, err
 	}
 	return &ProjectNetworkApproval{store: store, project: inputs.canonical, mode: mode, requests: inputs.project.Box.EgressRules,
-		services: inputs.admission.Services, secrets: inputs.project.Box.Secrets, review: review, pending: inputs.pending}, nil
+		services: inputs.admission.Services, secrets: inputs.project.Box.Secrets, sshPlan: inputs.sshPlan, ssh: inputs.sshPlan.Settled(),
+		review: review, pending: inputs.pending}, nil
 }
 
 func (a *ProjectNetworkApproval) Before() *networkstate.Approval { return a.review.Before }
@@ -356,7 +364,42 @@ func (a *ProjectNetworkApproval) Commit(ctx context.Context) error {
 		return errors.New("this approval was already answered")
 	}
 	a.used = true
-	return a.store.Approve(ctx, a.project, a.mode, a.requests, nil, a.services, a.secrets, a.review.Digest)
+	return a.store.Approve(ctx, a.project, a.mode, a.requests, nil, a.services, a.secrets, a.ssh, a.review.Digest)
+}
+
+// SSHPlan is what the review resolved for box.ssh before anything was contacted.
+func (a *ProjectNetworkApproval) SSHPlan() SSHPlan {
+	if a == nil {
+		return SSHPlan{}
+	}
+	return a.sshPlan
+}
+
+// SSHGrants is the box.ssh grants a Commit would store now.
+func (a *ProjectNetworkApproval) SSHGrants() []networkstate.SSHGrant {
+	if a == nil {
+		return nil
+	}
+	return slices.Clone(a.ssh)
+}
+
+// UseSSH replaces the box.ssh grants with the ones the person settled after the review: host keys
+// read from the servers and trusted, a re-picked client key. The rest of the review stays exactly
+// what was shown; an approval stored in between makes it ErrApprovalChanged, so a yes never covers a
+// change nobody saw.
+func (a *ProjectNetworkApproval) UseSSH(grants []networkstate.SSHGrant) error {
+	if a == nil || a.store == nil || a.used {
+		return errors.New("this approval was already answered")
+	}
+	review, transition, err := a.store.ReviewApprovalExisting(a.project, a.mode, a.requests, nil, a.services, a.secrets, grants)
+	if err != nil {
+		return err
+	}
+	if transition || !sameJSON(review.Before, a.review.Before) {
+		return networkstate.ErrApprovalChanged
+	}
+	a.review, a.ssh = review, slices.Clone(grants)
+	return nil
 }
 
 // Discard is the answer "no" to a review: a first review leaves nothing behind, so the next one

@@ -12,11 +12,11 @@ import (
 
 func approveSecrets(t *testing.T, s *Store, project string, mode egress.Mode, secrets map[string][]string) {
 	t.Helper()
-	review, err := s.ReviewApproval(project, mode, nil, nil, nil, secrets)
+	review, err := s.ReviewApproval(project, mode, nil, nil, nil, secrets, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(context.Background(), project, mode, nil, nil, nil, secrets, review.Digest); err != nil {
+	if err := s.Approve(context.Background(), project, mode, nil, nil, nil, secrets, nil, review.Digest); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -80,7 +80,7 @@ func TestApprovalStoresSecretsCanonicallyAndRefusesATamperedRecord(t *testing.T)
 	if !reflect.DeepEqual(approval.Secrets, want) {
 		t.Fatalf("stored secrets = %v, want %v", approval.Secrets, want)
 	}
-	if _, err := s.ReviewApproval(project, egress.Filtered, nil, nil, nil, map[string][]string{"GH_TOKEN": {"GET http://api.github.com/user"}}); err == nil {
+	if _, err := s.ReviewApproval(project, egress.Filtered, nil, nil, nil, map[string][]string{"GH_TOKEN": {"GET http://api.github.com/user"}}, nil); err == nil {
 		t.Fatal("a line Coop cannot read must not be reviewable")
 	}
 

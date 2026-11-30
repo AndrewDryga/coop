@@ -55,11 +55,11 @@ func (l *secretsLaunch) approve(t *testing.T, secrets map[string][]string) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	review, err := store.ReviewApproval(l.repo, egress.Open, nil, nil, nil, secrets)
+	review, err := store.ReviewApproval(l.repo, egress.Open, nil, nil, nil, secrets, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Approve(t.Context(), l.repo, egress.Open, nil, nil, nil, secrets, review.Digest); err != nil {
+	if err := store.Approve(t.Context(), l.repo, egress.Open, nil, nil, nil, secrets, nil, review.Digest); err != nil {
 		t.Fatal(err)
 	}
 }

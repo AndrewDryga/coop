@@ -48,7 +48,7 @@ func TestApprovalReviewIsOneStableDiff(t *testing.T) {
 		before: &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{approvalRule("github.com"), approvalRule("registry.npmjs.org")}},
 		after:  &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{approvalRule("github.com"), approvalRule("api.example.com")}}}
 	var out bytes.Buffer
-	if err := confirmProjectApproval(context.Background(), review, nil, &out, func() bool { return true }); err != nil {
+	if err := confirmProjectApproval(context.Background(), review, nil, nil, &out, func() bool { return true }); err != nil {
 		t.Fatalf("confirmNetApproval: %v", err)
 	}
 	assertApprovedOutput(t, "21m-net-approve-review", out.String())
@@ -74,7 +74,7 @@ func TestApprovalReviewShowsTheModeChange(t *testing.T) {
 		before: &networkstate.Approval{Posture: egress.None},
 		after:  &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{approvalRule("docs.example.com")}}}
 	var out bytes.Buffer
-	if err := confirmProjectApproval(context.Background(), review, nil, &out, func() bool { return true }); err != nil {
+	if err := confirmProjectApproval(context.Background(), review, nil, nil, &out, func() bool { return true }); err != nil {
 		t.Fatalf("confirmNetApproval: %v", err)
 	}
 	assertApprovedOutput(t, "21n-net-approve-mode-change", out.String())
@@ -90,7 +90,7 @@ func TestApprovalReviewExplainsIdentityOnlyReapproval(t *testing.T) {
 			approved := &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{approvalRule("docs.example.com")}}
 			review := &fakeApprovalReview{before: approved, after: approved, pending: &networkstate.PendingApproval{Cause: cause}}
 			var out bytes.Buffer
-			if err := confirmProjectApproval(context.Background(), review, nil, &out, func() bool { return true }); err != nil {
+			if err := confirmProjectApproval(context.Background(), review, nil, nil, &out, func() bool { return true }); err != nil {
 				t.Fatal(err)
 			}
 			for _, want := range []string{"Why approval is needed:", cause, "NETWORK RULES\n    docs.example.com:443 · TLS\n"} {
@@ -168,7 +168,7 @@ func TestApprovalReviewExplainsTheModeInHumanWords(t *testing.T) {
 func TestApprovalCancelledLeavesNothingBehind(t *testing.T) {
 	review := &fakeApprovalReview{after: &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{approvalRule("new.example")}}}
 	var out bytes.Buffer
-	err := confirmProjectApproval(context.Background(), review, nil, &out, func() bool {
+	err := confirmProjectApproval(context.Background(), review, nil, nil, &out, func() bool {
 		if out.Len() == 0 {
 			t.Error("the confirmation was asked before the review was shown")
 		}
@@ -188,7 +188,7 @@ func TestApprovalCancelledLeavesNothingBehind(t *testing.T) {
 func TestApprovalContextCancellationCannotCommitAnAnswer(t *testing.T) {
 	review := &fakeApprovalReview{after: &networkstate.Approval{Posture: egress.Filtered}}
 	ctx, cancel := context.WithCancel(context.Background())
-	err := confirmProjectApproval(ctx, review, nil, &bytes.Buffer{}, func() bool {
+	err := confirmProjectApproval(ctx, review, nil, nil, &bytes.Buffer{}, func() bool {
 		cancel()
 		return true
 	})
@@ -201,7 +201,7 @@ func TestApprovalContextCancellationCannotCommitAnAnswer(t *testing.T) {
 }
 
 func TestApprovalRefusesAnEmptyReview(t *testing.T) {
-	err := confirmProjectApproval(context.Background(), &fakeApprovalReview{}, nil, &bytes.Buffer{}, func() bool { return true })
+	err := confirmProjectApproval(context.Background(), &fakeApprovalReview{}, nil, nil, &bytes.Buffer{}, func() bool { return true })
 	if err == nil {
 		t.Fatal("a review with nothing to approve was confirmed")
 	}
@@ -210,7 +210,7 @@ func TestApprovalRefusesAnEmptyReview(t *testing.T) {
 func TestApprovalSurfacesACommitFailure(t *testing.T) {
 	review := &fakeApprovalReview{after: &networkstate.Approval{Posture: egress.Filtered},
 		commitErr: errors.New("network approval changed after review")}
-	err := confirmProjectApproval(context.Background(), review, nil, &bytes.Buffer{}, func() bool { return true })
+	err := confirmProjectApproval(context.Background(), review, nil, nil, &bytes.Buffer{}, func() bool { return true })
 	if err == nil || !strings.Contains(err.Error(), "changed after review") {
 		t.Fatalf("commit failure = %v", err)
 	}
@@ -965,12 +965,12 @@ func TestApprovalIncludesCaseOnlyAccessAndFreezesPaths(t *testing.T) {
 				network.after = &networkstate.Approval{Posture: egress.Filtered}
 			}
 			var out bytes.Buffer
-			err = confirmProjectApproval(t.Context(), network, cases, &out, func() bool { return false })
+			err = confirmProjectApproval(t.Context(), network, cases, nil, &out, func() bool { return false })
 			if err == nil || len(box.UnapprovedCaseExposures(repo, []string{"credentials.json"})) != 1 {
 				t.Fatal("declined approval persisted")
 			}
 			out.Reset()
-			err = confirmProjectApproval(t.Context(), network, cases, &out, func() bool {
+			err = confirmProjectApproval(t.Context(), network, cases, nil, &out, func() bool {
 				if err := os.WriteFile(filepath.Join(repo, "production-secret.pem"), []byte("inert"), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -1008,7 +1008,7 @@ func TestApprovalFileFailureDoesNotPublishNetworkOrReportSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	network := &fakeApprovalReview{after: &networkstate.Approval{Posture: egress.Filtered}, commitErr: networkstate.ErrSessionsNotTold}
-	err = confirmProjectApproval(t.Context(), network, cases, &bytes.Buffer{}, func() bool {
+	err = confirmProjectApproval(t.Context(), network, cases, nil, &bytes.Buffer{}, func() bool {
 		if err := os.Remove(filepath.Join(repo, ".coop-service-approval")); err != nil {
 			t.Fatal(err)
 		}

@@ -124,6 +124,7 @@ type Box struct {
 	// ("GET https://api.github.com/repos/o/r/**"), in canonical text. The box holds a decoy under the
 	// name; a request, like the rules, until `coop approve` records it.
 	Secrets map[string][]string `yaml:"secrets"`
+	SSH     []SSHHost           `yaml:"ssh"`     // hosts the box may sign in to with a key from your SSH agent; a request until coop approve
 	AutoUp  *bool               `yaml:"auto_up"` // auto-start .agent/compose.yml services (default true)
 	Network *bool               `yaml:"network"` // join the sibling-services network (default true)
 	Memory  string              `yaml:"memory"`  // docker --memory syntax, passed through (e.g. 4g)
@@ -388,6 +389,9 @@ func Parse(data []byte) (*Project, error) {
 		return nil, err
 	}
 	if err := normalizeSecrets(p.Box.Secrets, p.Box.Env); err != nil {
+		return nil, err
+	}
+	if err := normalizeSSH(p.Box.SSH, data); err != nil {
 		return nil, err
 	}
 	if err := validateLiteralEnv("review.env", p.Review.Env); err != nil {
