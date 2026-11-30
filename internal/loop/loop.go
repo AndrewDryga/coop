@@ -821,14 +821,15 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	signoffRound, maxReviewRounds := pendingSignoffStartRound(pendingReview), 0
 	reviewCapped := false
 	verificationFailed := false
-	reviewRan := false // a final review or verification returned a verdict this run
+	reviewRan := false              // a final review or verification returned a verdict this run
+	reviewingReservedQueue := false // finish this batch without adopting another controller's work
 	reuseWorkServices := make(map[string]bool)
 reviewAgain:
 	for ; ; signoffRound++ {
 		for {
 			// Cross-run debt is settled before unrelated queue work. Reopened subjects are the only
 			// work eligible here; an already-completed cohort goes straight to its stored reviewer.
-			if resumingPendingReview && len(pendingReopened) == 0 {
+			if (resumingPendingReview || reviewingReservedQueue) && len(pendingReopened) == 0 {
 				break
 			}
 			// A first Ctrl-C (soft stop) that arrived between iterations — or that woke a wait
@@ -841,7 +842,7 @@ reviewAgain:
 			if snapshotErr != nil {
 				return 1, snapshotErr
 			}
-			if !resumingPendingReview {
+			if !resumingPendingReview && !reviewingReservedQueue {
 				if limit.scope() != "" {
 					current, ok, currentErr := tasks.CurrentTask(limit.currentRoot, limit.currentID)
 					if currentErr != nil {
@@ -866,7 +867,7 @@ reviewAgain:
 			// Select and host-claim one authoritative task before the box starts. The returned task
 			// drives both the banner and prompt, so the model cannot guess a different "next" task.
 			onlyID := limit.scope()
-			if onlyID == "" && resumingPendingReview && len(pendingReopened) > 0 {
+			if onlyID == "" && (resumingPendingReview || reviewingReservedQueue) && len(pendingReopened) > 0 {
 				onlyID = pendingReopened[0]
 			}
 			owner := tasks.TaskLeaseOwner{
@@ -884,17 +885,28 @@ reviewAgain:
 				return 1, assignErr
 			}
 			if assignment.Outcome == tasks.AssignmentUnavailable {
-				// Foreign-held work is not a drained queue. Do not sign off a batch another live
-				// controller still owns; its kernel lock will make the task adoptable on death.
-				// The work remains, so the run does not succeed.
 				printBusyQueue(assignment.Busy)
-				return 1, nil
+				if onlyID != "" || len(custom) > 0 || len(completedThisRun) == 0 ||
+					assignment.Busy.Owned+assignment.Busy.Busy+assignment.Busy.Stalled == 0 ||
+					assignment.Busy.Waiting+assignment.Busy.Host > 0 {
+					return 1, nil
+				}
+				// The queue is not drained, but this run still owes its completed work a review.
+				// From here only review reopens are eligible, even if a foreign reservation ends.
+				remaining, _, err := queueTaskLines(hosts, scopes, notYetDue{})
+				if err != nil {
+					return 1, err
+				}
+				ui.Note("Reviewing completed work. Tasks still in the queue:")
+				printTaskList(remaining)
+				reviewingReservedQueue = true
+				break
 			}
 			if assignment.Outcome == tasks.AssignmentDrained {
 				if limit.scope() != "" {
 					continue // the selected task settled between scans; observe and count its final state
 				}
-				if resumingPendingReview && len(pendingReopened) > 0 && onlyID == pendingReopened[0] {
+				if (resumingPendingReview || reviewingReservedQueue) && len(pendingReopened) > 0 && onlyID == pendingReopened[0] {
 					// The reopened subject is no longer workable, typically parked in 50_blocked/ for a
 					// person; its record keeps the debt. Work the next reopened subject instead.
 					pendingReopened = pendingReopened[1:]
@@ -904,7 +916,7 @@ reviewAgain:
 				break
 			}
 			assigned, lease := assignment.Task, assignment.Lease
-			if !resumingPendingReview {
+			if !resumingPendingReview && !reviewingReservedQueue {
 				limit.assign(assigned.Root, assigned.Item.ID, assigned.Item.Title)
 			}
 			// The active profile is shown on the model line (streamjson) — don't repeat it on the header.
@@ -1729,6 +1741,9 @@ reviewAgain:
 							if err := tasks.MarkExpectedPendingReviewsReopened(hosts, reopenedRecords); err != nil {
 								return 1, fmt.Errorf("record between-review reopens: %w", err)
 							}
+							if resumingPendingReview || reviewingReservedQueue {
+								pendingReopened = slices.Compact(slices.Sorted(slices.Values(append(pendingReopened, reopenedIDs...))))
+							}
 						}
 						if len(btRun.concurrent) > 0 || len(btRun.blocked) > 0 {
 							pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
@@ -1884,7 +1899,7 @@ reviewAgain:
 			c.closeWith(func() { printInterrupted(cf, continueCmd, false) })
 			return LoopInterruptedExitCode, nil
 		}
-		if limit.enabled() {
+		if limit.enabled() && !reviewingReservedQueue {
 			cf, _, err := tasks.QueueProgress(hosts)
 			if err != nil {
 				return 1, err
@@ -2016,7 +2031,7 @@ reviewAgain:
 			if err := tasks.MarkExpectedPendingReviewsReopened(hosts, reopenedRecords); err != nil {
 				return 1, fmt.Errorf("record final-review reopens: %w", err)
 			}
-			if resumingPendingReview {
+			if resumingPendingReview || reviewingReservedQueue {
 				pendingReopened = slices.Compact(slices.Sorted(slices.Values(append(pendingReopened, reopenedIDs...))))
 			}
 		}
@@ -2194,7 +2209,7 @@ reviewAgain:
 				if err := tasks.MarkExpectedPendingReviewsReopened(hosts, reopenedRecords); err != nil {
 					return 1, fmt.Errorf("record verification reopens: %w", err)
 				}
-				if resumingPendingReview {
+				if resumingPendingReview || reviewingReservedQueue {
 					pendingReopened = slices.Compact(slices.Sorted(slices.Values(append(pendingReopened, reopenedIDs...))))
 				}
 			}
@@ -2277,7 +2292,7 @@ reviewAgain:
 	// tasks wait in 50_blocked/ with their debt and decision, and the unrelated queue goes on. A
 	// review-only run stops here instead. It stays a resumed review to its end, which is what keeps
 	// the work loop above to the tasks that review reopened.
-	if resumingPendingReview && !spec.ReviewOnly && !deferredReviews && !verificationFailed && !softStop.Load() && iterCtx.Err() == nil {
+	if resumingPendingReview && !spec.ReviewOnly && !reviewingReservedQueue && !deferredReviews && !verificationFailed && !softStop.Load() && iterCtx.Err() == nil {
 		remaining, pendingErr := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if pendingErr != nil {
 			return 1, fmt.Errorf("validate resumed final review: %w", pendingErr)
@@ -2385,7 +2400,7 @@ reviewAgain:
 			fmt.Fprintln(os.Stderr, nudge)
 		}
 	}
-	if spec.ReviewOnly || deferredReviews || (resumingPendingReview && hasOtherPendingReviews(pendingReview)) {
+	if spec.ReviewOnly || reviewingReservedQueue || deferredReviews || (resumingPendingReview && hasOtherPendingReviews(pendingReview)) {
 		owed, err := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 		if err != nil {
 			return 1, fmt.Errorf("read what the final review still covers: %w", err)

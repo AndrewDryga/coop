@@ -221,6 +221,14 @@ record" alone is not "nothing to review". A window its owner still holds is skip
 skips it, and any error reading leaves the answer to `Run`
 (`TestLoopReviewOnlyWithNothingPendingStopsBeforeTheRuntime`).
 
+When a normal run completes work and only foreign reservations remain, `reviewingReservedQueue`
+keeps its final review on this same path: signoff can request worker checks and rework, then final
+verification runs as configured. Only reopened subjects remain eligible for work, even if another
+agent releases its reservation meanwhile. The closing review verdict excludes the named reserved
+tasks; it never claims the whole queue passed. An empty run, a custom work command, or an unavailable
+scoped reopen still exits unfinished. A reached task limit keeps its explicit pause; an unreached
+limit does not suppress this review.
+
 A subject that left the archive with NO active review authority can never resume: the completion
 fingerprint binds ctime, so even a host note appended to its archived log.md breaks the match, and
 the review audit restores such a subject to in_progress ("the archive changed during the review",
@@ -279,6 +287,8 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-29 — reserved-only queues no longer bypass a completed batch's signoff; scoped rework
+  and the review verdict preserve foreign reservations and review failure status.
 - 2026-11-29 — audit rework preserves endpoint provenance in merge decisions; mixed legacy and
   unreachable endpoints cannot borrow a sibling's current-HEAD hash as proof of a recorded run.
 - 2026-11-29 — record the run end, checkpoint worker and writable-review attempts, and bound signoff
