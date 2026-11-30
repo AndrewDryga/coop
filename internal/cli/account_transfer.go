@@ -25,7 +25,7 @@ func (a *app) accountTransfer(provider, account, action string) (int, error) {
 		return 1, errors.New("manage accounts on the installation that owns the sign-in")
 	}
 	if action == "export" {
-		fmt.Fprintf(os.Stderr, "On the other computer, run coop credentials %s %s import. Paste the receive code it prints here, then press Enter.\n", provider, account)
+		fmt.Fprintf(os.Stderr, "On the other computer, run coop credentials %s <account> import. Paste the receive code it prints here, then press Enter.\n", provider)
 		reader := bufio.NewReaderSize(os.Stdin, 4096)
 		codeBytes, err := reader.ReadSlice('\n')
 		code := string(codeBytes)
