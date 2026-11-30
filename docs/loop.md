@@ -1,9 +1,9 @@
 # The loop
 
-`coop loop` works through your task queue with a fresh agent for each task. When the queue is
-empty, a reviewer checks the completed work and reopens anything unfinished. Tasks that need
-your decision wait for you. Start with the [loop guide](https://coop.dryga.com/docs.html#loop),
-or use this page for the details.
+`coop loop` works through your task queue with a fresh agent for each task. When the queue is empty
+or only tasks reserved by other agents remain, a reviewer checks this run's completed work and
+reopens anything unfinished. Tasks that need your decision wait for you. Start with the
+[loop guide](https://coop.dryga.com/docs.html#loop), or use this page for the details.
 
 ```bash
 coop init                 # scaffold AGENTS.md, the .agent/ working folder, and the hooks
@@ -95,6 +95,12 @@ A cron job or CI can act on the loop's exit code without parsing its output:
 A successful `--max-tasks` pause exits `0`, but the work still needs review. Run the same command
 without the limit to finish that review. A task that can't start before its `not_before` time
 isn't work left to do, so a run that leaves only such tasks exits `0`.
+
+When other agents reserve the remaining tasks, the built-in loop runs final review and enabled
+verification if this run completed tasks. It works only on tasks that review reopens, names the
+reserved tasks in its report, and stops without waiting for or taking them over. Its exit status is
+scoped to that review: `0` when accepted, `1` when it fails or remains unfinished, or `3` if a
+reviewed task is blocked. When reserved work remains, a run that completed no tasks still exits `1`.
 
 When a loop stops before its final review, `coop tasks` says so below the listing, with the command
 that finishes the review. `coop tasks watch --json` lists the waiting tasks under `pending_reviews`.
@@ -189,8 +195,7 @@ skip the format check for one commit, use `git commit --no-verify`.
 
 ## Final review
 
-When the queue empties, a fresh final review (the signoff) checks each task the run
-completed:
+The final review (the signoff) checks each task the run completed:
 
 - every acceptance criterion and subtask is met
 - the change follows `AGENTS.md` and `.agent/kb/rules`, with no scope creep

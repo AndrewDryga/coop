@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop loop` finishes final review of work it completed when the remaining tasks are reserved by
+  another agent, reports those tasks, and exits with that review's status.
 - Tasks can set `needs_host` with a short reason. The loop and forks skip them until host work
   makes them ready to run in a box again, and `coop tasks ls` and `coop tasks watch` show the
   reason. A fresh fork also reports host work left in the queue and exits with status 1.
