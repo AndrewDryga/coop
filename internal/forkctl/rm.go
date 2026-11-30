@@ -259,6 +259,66 @@ func rmGuardRefusal(repo, name string, unmerged, dirty bool) error {
 	}
 }
 
+// taskStateRefusal is the task-state guard for `coop fork rm`: it names what this fork actually
+// holds, read from the same summary the --force preview shows, and offers only the ways out that
+// apply. Unmerged commits were refused before this, so merge is offered only for a reviewed change.
+func taskStateRefusal(name string, needsRebase bool, s tasks.ForkTaskStateSummary) error {
+	var held []string
+	if s.Assignments > 0 {
+		held = append(held, ui.Count(s.Assignments, "assigned task")+": "+listTaskIDs(s.AssignedTasks))
+	}
+	if s.Candidate {
+		held = append(held, "a reviewed change waiting to merge")
+	}
+	if proposed := s.PreparedProposals + s.PendingProposals; proposed > 0 {
+		held = append(held, ui.Count(proposed, "proposed task")+" not yet added to the project")
+	}
+	if s.ImportedReceipts > 0 {
+		held = append(held, "a record of "+ui.Count(s.ImportedReceipts, "task")+" it added to the project")
+	}
+	if s.DiscardPending {
+		held = append(held, "an earlier forced delete that stopped partway")
+	}
+	headline, cause := fmt.Sprintf("Fork %q still has %s", name, held[0]), ""
+	if len(held) > 1 {
+		headline = fmt.Sprintf("Fork %q still has task work", name)
+		lines := make([]string, len(held))
+		for i, h := range held {
+			lines[i] = strings.ToUpper(h[:1]) + h[1:] + "."
+		}
+		cause = strings.Join(lines, "\n")
+	}
+	var rows [][2]string
+	switch {
+	case s.Candidate && needsRebase:
+		rows = append(rows, [2]string{"Rebase and review it:", "coop fork " + name + " --loop"})
+	case s.Candidate:
+		rows = append(rows, [2]string{"Merge it:", "coop fork merge " + name})
+	case s.Assignments > 0 || s.PreparedProposals+s.PendingProposals > 0:
+		rows = append(rows, [2]string{"Finish it:", "coop fork " + name + " --loop"})
+	}
+	force := "coop fork rm " + name + " --force"
+	switch {
+	case s.Assignments == 1:
+		rows = append(rows, [2]string{"Return the task and delete it:", force})
+	case s.Assignments > 1:
+		rows = append(rows, [2]string{"Return the tasks and delete it:", force})
+	case s.DiscardPending && len(held) == 1:
+		rows = append(rows, [2]string{"Finish deleting it:", force})
+	default:
+		rows = append(rows, [2]string{"Delete it anyway:", force})
+	}
+	return ui.CommandFailed(headline, cause, rows...)
+}
+
+// listTaskIDs names up to three tasks, then counts the rest, so a refusal stays one line.
+func listTaskIDs(ids []string) string {
+	if len(ids) <= 3 {
+		return strings.Join(ids, ", ")
+	}
+	return strings.Join(ids[:3], ", ") + fmt.Sprintf(" and %d more", len(ids)-3)
+}
+
 // forkNeedsRebase says whether the fork's last merge left an open request for its loop to rebase the
 // reviewed commits and review them again (a conflict, or a change that would land changed). Its merge
 // refuses until then, so a refusal that names merge as the way on sends the person in a circle. An
@@ -502,7 +562,7 @@ func (c *Control) ForkRm(args []string) (int, error) {
 			return 1, err
 		}
 		if initialTaskState.Active() && !force {
-			return 1, fmt.Errorf("fork %q still owns canonical task assignments, a reviewed candidate, proposals, or cleanup state — merge it, or use --force to resolve them before deletion", name)
+			return 1, taskStateRefusal(name, forkNeedsRebase(repo, name), initialTaskState)
 		}
 	}
 	// Confirm the (unrecoverable) delete — default-No at a TTY, refuse piped without --yes. Distinct
@@ -580,7 +640,7 @@ func (c *Control) ForkRm(args []string) (int, error) {
 			return 1, fmt.Errorf("fork %q task authority changed while awaiting confirmation — retry to review the new deletion impact", name)
 		}
 		if currentTaskState.Active() && !force {
-			return 1, fmt.Errorf("fork %q acquired canonical task work while awaiting confirmation", name)
+			return 1, fmt.Errorf("fork %q took on task work while awaiting confirmation — retry to review the new deletion impact", name)
 		}
 		if currentTaskState.Active() {
 			if err := tasks.DiscardForkTaskStateLocked(repo, identity); err != nil {

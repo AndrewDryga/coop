@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop fork rm` on a fork that still holds task work now names what it holds, such as
+  `Fork "f2" still has 1 assigned task: fix-login`, and offers only the ways out that apply. Before,
+  it listed every kind of task work a fork can hold and said to merge a fork that had nothing to
+  merge.
 - `coop context --task <id>` says when the task lists no paths. Before, its answer looked the same
   as plain `coop context`, as if the task were ignored.
 - `coop tasks watch --json` writes an empty `tasks`, `executions` or `forks` list as `[]`. Before,

@@ -20,15 +20,16 @@ import (
 )
 
 type ForkTaskStateSummary struct {
-	Assignments       int    `json:"assignments"`
-	Candidate         bool   `json:"candidate"`
-	CandidatePhase    string `json:"candidate_phase,omitempty"`
-	CandidateRound    uint64 `json:"candidate_round,omitempty"`
-	PreparedProposals int    `json:"prepared_proposals"`
-	ImportedReceipts  int    `json:"imported_proposal_receipts"`
-	PendingProposals  int    `json:"pending_proposals"`
-	DiscardPending    bool   `json:"discard_pending"`
-	Fingerprint       string `json:"fingerprint"`
+	Assignments       int      `json:"assignments"`
+	AssignedTasks     []string `json:"assigned_tasks,omitempty"` // their task IDs, so a refusal can name them
+	Candidate         bool     `json:"candidate"`
+	CandidatePhase    string   `json:"candidate_phase,omitempty"`
+	CandidateRound    uint64   `json:"candidate_round,omitempty"`
+	PreparedProposals int      `json:"prepared_proposals"`
+	ImportedReceipts  int      `json:"imported_proposal_receipts"`
+	PendingProposals  int      `json:"pending_proposals"`
+	DiscardPending    bool     `json:"discard_pending"`
+	Fingerprint       string   `json:"fingerprint"`
 }
 
 func (summary ForkTaskStateSummary) Active() bool {
@@ -58,6 +59,10 @@ func ReadForkTaskStateSummary(repo string, identity forkspace.Identity) (ForkTas
 		return ForkTaskStateSummary{}, errors.Join(proposalProblems...)
 	}
 	summary := ForkTaskStateSummary{Assignments: len(indexes), DiscardPending: hasDiscard}
+	for _, index := range indexes {
+		summary.AssignedTasks = append(summary.AssignedTasks, index.Task.Ref.ID)
+	}
+	sort.Strings(summary.AssignedTasks)
 	if hasCandidateState {
 		state := forkCandidateState{manifest: candidateState.Manifest}
 		status := forkCandidateStateStatus(state)
