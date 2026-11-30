@@ -376,3 +376,37 @@ func TestComparisonTablesKeepHeadersWhenStacked(t *testing.T) {
 		}
 	}
 }
+
+func TestPlatformFencesBecomeOneTabbedExample(t *testing.T) {
+	source := "# Secrets\n\n```sh macos\nmount the VM socket\n```\n\n```sh linux\nmount $SSH_AUTH_SOCK\n```\n\nAfter.\n"
+	_, content, _, err := renderReference(docsPage{Slug: "secrets", Source: "docs/secrets.md"}, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(content, "reference-code-frame") != 1 || strings.Count(content, "Shell examples") != 1 {
+		t.Fatalf("want one frame for the pair: %s", content)
+	}
+	for _, want := range []string{"data-terminal-outputs", `data-output-platform="macOS"`, `data-output-platform="Linux"`, `<p class="terminal-platform">Linux</p>`, `class="language-sh"`, "mount the VM socket", "mount $SSH_AUTH_SOCK"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("missing %s in %s", want, content)
+		}
+	}
+	if strings.Contains(content, "data-platform") || strings.Contains(content, "sh:") {
+		t.Errorf("the fence mark leaked into the page: %s", content)
+	}
+	if strings.Index(content, "mount the VM socket") > strings.Index(content, "After.") {
+		t.Errorf("the pair moved: %s", content)
+	}
+}
+
+func TestAPlatformFenceNeedsItsPair(t *testing.T) {
+	for name, source := range map[string]string{
+		"alone":      "# A\n\n```sh linux\nx\n```\n",
+		"split":      "# A\n\n```sh macos\nx\n```\n\nOn Linux:\n\n```sh linux\ny\n```\n",
+		"same twice": "# A\n\n```sh macos\nx\n```\n\n```sh macos\ny\n```\n",
+	} {
+		if _, _, _, err := renderReference(docsPage{Slug: "a", Source: "docs/a.md"}, source); err == nil {
+			t.Errorf("%s: rendered an unpaired platform fence", name)
+		}
+	}
+}

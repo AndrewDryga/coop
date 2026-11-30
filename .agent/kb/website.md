@@ -3,7 +3,7 @@ name: website
 description: site/ is static and partly generated; tools/gendocs owns index.html, orchestrator.html, the docs menu and search index, and the docs' terminal regions, which copy real CLI output; the night board, code-block, cache-bust and social-card traps
 subsystem: website
 sources: [.github/workflows/pages.yml, tools/gendocs/references.go, tools/gendocs/references_test.go, tools/gendocs/search.go, tools/gendocs/docsmap_test.go, docs/README.md, site/search-index.json, tools/site/reference.tpl.html, docs/networking.md, site/networking.html, tools/site/sandbox-guide.tpl.html, tools/site/overnight-guide.tpl.html, site/sandbox-guide.html, site/overnight-guide.html, tools/gendocs/site.go, tools/gendocs/scenes.go, tools/gendocs/site_test.go, tools/lifecyclebench/main.go, tools/servicesbench/main.go, tools/site/index.tpl.html, tools/site/orchestrator.tpl.html, site/index.html, site/orchestrator.html, site/docs.html, site/README.md, site/assets/css/site.css, site/assets/css/orchestrator.css, site/assets/js/site.js, site/assets/js/orchestrator.js, tools/aligncomments/main.go, internal/cli/eval_cmd_test.go]
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 The homepage and docs are static files in `site/`, published by `.github/workflows/pages.yml` once
@@ -52,6 +52,11 @@ page or terminal, then the site's content tests in `tools/gendocs/site_test.go`:
   Tables scroll locally and expose keyboard-focusable labeled regions. Code bytes remain
   intact. Explicit configuration fences copy as a block; shell examples and unlabelled
   transcripts stay selectable because one fence can mix alternatives and destructive steps.
+  A command that differs by system is two adjacent fences, ` ```sh macos ` then ` ```sh linux `:
+  the generator joins them into one frame whose tabs replace the label, and refuses a lone or
+  repeated platform fence. `site.js` opens every platform tab group, guide output included, on the
+  reader's saved pick (`localStorage` `coop-platform`) or else their system, and a pick switches
+  them all. GitHub shows the two plain blocks, so the prose before them names both systems.
 - **The docs' terminal windows** fill `site/docs.html` between `<!-- gen_site: NAME -->` and
   `<!-- /gen_site -->` (`docsScenes`: secrets-find, doctor, claude, loop, fork). The markers keep
   the Python generator's name because they are bytes of the page. Outside these and the generated
@@ -240,6 +245,8 @@ Orchestrator board at morning (`og-orchestrator.png`). They and the icons, drawn
 nothing. A site test checks each landing page names its committed card.
 
 ## Changelog
+- 2026-11-30 — platform fences (` ```sh macos ` / ` ```sh linux `) render as one tabbed example;
+  the reader's platform pick is shared by every tab group on the site.
 - 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task
   2026-11-29-rename-coop-check-secrets-to-coop-secrets-find).
 - 2026-11-17 — the site and install.sh deploy only after CI passes on main (task

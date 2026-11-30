@@ -663,12 +663,12 @@ body:has(.docs-shell) .wrap { width: min(93rem, 100% - 2 * var(--gutter)); }
 .guide .terminal-platform { margin: 16px 24px 0; color: var(--muted); font: 400 0.875rem/1.5 var(--mono); }
 .guide .terminal-platform + pre.code { margin-top: 8px; }
 .guide .terminal-output-tabs { display: flex; gap: 16px; margin: 0 24px 8px; border-bottom: 1px solid var(--line); }
-.guide .terminal-output-tabs button { padding: 8px 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: 500 0.875rem/1.5 var(--sans); cursor: pointer; }
+.terminal-output-tabs button { padding: 8px 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: 500 0.875rem/1.5 var(--sans); cursor: pointer; }
 .guide .terminal-example > .terminal-output-tabs + .cmds { margin-top: 0; }
-.guide .terminal-output-tabs button:hover { color: var(--text); }
-.guide .terminal-output-tabs button[aria-selected="true"] { border-bottom-color: currentColor; color: var(--text); }
-.guide [data-output-tabs-ready] .terminal-platform { display: none; }
-.guide [data-output-platform][hidden] { display: none; }
+.terminal-output-tabs button:hover { color: var(--text); }
+.terminal-output-tabs button[aria-selected="true"] { border-bottom-color: currentColor; color: var(--text); }
+[data-output-tabs-ready] .terminal-platform { display: none; }
+[data-output-platform][hidden] { display: none; }
 
 .guide-checkpoint { padding-left: 20px; border-left: 2px solid var(--cyan); }
 .guide-checkpoint > p + p { margin-top: 8px; }
@@ -749,6 +749,11 @@ body:has(.docs-shell) .wrap { width: min(93rem, 100% - 2 * var(--gutter)); }
 .reference-example { border-radius: 12px; background: var(--surface); }
 .reference-example .code-file-name { padding-block: 12px; border-bottom: 1px solid var(--divider); }
 .reference-example pre.code { background: none; }
+/* A docs example with one version per system: the tabs take the label's place (site.js). */
+.reference-example > .terminal-output-tabs { order: -2; display: flex; gap: 24px; margin: 0; padding: 0 24px; border-bottom: 1px solid var(--divider); }
+.reference-example > .terminal-output-tabs button { padding-block: 12px; font: 400 1rem/1.7 var(--mono); }
+.reference-example .terminal-platform { margin: 16px 24px 0; color: var(--muted); font: 400 0.875rem/1.5 var(--mono); }
+.reference-example [data-output-tabs-ready] pre.code { margin-top: 0; }
 .reference-content .code-file pre.code { min-width: 0; grid-row: 3; }
 .reference-list { display: grid; gap: 24px; padding-left: 0 !important; list-style: none !important; }
 .reference-list > li + li { margin-top: 0 !important; }
@@ -1008,6 +1013,8 @@ html:has(.docs-search[open]) { overflow: hidden; }
   .cmd-note { grid-column: 1; grid-row: 2; padding-left: 4ch; text-indent: -2ch; }
   .cmds .copy { grid-column: 2; grid-row: 1 / span 2; }
   .code-file-name { padding-left: 16px; }
+  .reference-example > .terminal-output-tabs { margin-inline: 0; padding-inline: 16px; }
+  .reference-example .terminal-platform { margin-inline: 16px; }
   .guide .terminal-example pre.code { padding-inline: 16px; }
   .guide .terminal-platform, .guide .terminal-output-tabs { margin-inline: 16px; }
   .footer > p { margin-left: 0; }

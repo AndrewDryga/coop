@@ -269,6 +269,7 @@ func referencePages(root string, generated map[string]string, version string) (m
 func renderReference(ref docsPage, source string) (title, content, toc string, err error) {
 	var rendered bytes.Buffer
 	source = copyFence.ReplaceAllString(source, "```$1")
+	source = platformFence.ReplaceAllString(source, "```$1:$2")
 	if err = goldmark.New(goldmark.WithExtensions(extension.GFM)).Convert([]byte(source), &rendered); err != nil {
 		return
 	}
@@ -354,6 +355,9 @@ func renderReference(ref docsPage, source string) (title, content, toc string, e
 	})
 	if title == "" {
 		err = fmt.Errorf("missing document title")
+		return
+	}
+	if err = groupPlatformExamples(root); err != nil {
 		return
 	}
 	// Group real H2 sections for shared spacing and active-contents tracking. Subheadings
@@ -443,6 +447,71 @@ func splitCLIReference(root *dom.Node) {
 // the first word as the language, so the mark doesn't change how the file looks there.
 var copyFence = regexp.MustCompile("(?m)^```(?:bash|sh) (copy(?:-install)?)$")
 
+// platformFence marks a shell fence as one system's version of the next or previous fence, as in
+// ```sh macos followed by ```sh linux. The site shows the pair as tabs; GitHub shows both blocks.
+var platformFence = regexp.MustCompile("(?m)^```(bash|sh) (macos|linux)$")
+
+var platformNames = map[string]string{"macos": "macOS", "linux": "Linux"}
+
+// groupPlatformExamples joins adjacent platform fences into one frame whose panels the site
+// script turns into tabs. Without JavaScript every panel stays visible under its system's name.
+func groupPlatformExamples(root *dom.Node) error {
+	var frames []*dom.Node
+	walkDOM(root, func(node *dom.Node) {
+		if domAttr(node, "data-platform") != "" {
+			frames = append(frames, node)
+		}
+	})
+	grouped := map[*dom.Node]bool{}
+	for n, first := range frames {
+		if grouped[first] {
+			continue
+		}
+		run := []*dom.Node{first}
+		for next := first.NextSibling; next != nil; next = next.NextSibling {
+			if next.Type == dom.TextNode && strings.TrimSpace(next.Data) == "" {
+				continue
+			}
+			if domAttr(next, "data-platform") == "" {
+				break
+			}
+			run = append(run, next)
+		}
+		seen := map[string]bool{}
+		for _, frame := range run {
+			platform := domAttr(frame, "data-platform")
+			if seen[platform] {
+				return fmt.Errorf("two %s examples in a row: give each system one fence", platformNames[platform])
+			}
+			seen[platform] = true
+			grouped[frame] = true
+		}
+		if len(run) < 2 {
+			return fmt.Errorf("a %s example needs the other system's fence right after it", platformNames[domAttr(first, "data-platform")])
+		}
+		frame := elementNode("div", "class", "reference-code-frame reference-example")
+		label := elementNode("p", "class", "code-file-name")
+		label.AppendChild(&dom.Node{Type: dom.TextNode, Data: "Shell examples"})
+		outputs := elementNode("div", "data-terminal-outputs", "")
+		frame.AppendChild(label)
+		frame.AppendChild(outputs)
+		first.Parent.InsertBefore(frame, first)
+		for _, example := range run {
+			platform := domAttr(example, "data-platform")
+			panel := elementNode("div", "id", fmt.Sprintf("platform-example-%d-%s", n+1, platform), "data-output-platform", platformNames[platform])
+			name := elementNode("p", "class", "terminal-platform")
+			name.AppendChild(&dom.Node{Type: dom.TextNode, Data: platformNames[platform]})
+			panel.AppendChild(name)
+			pre := example.LastChild
+			example.RemoveChild(pre)
+			panel.AppendChild(pre)
+			outputs.AppendChild(panel)
+			example.Parent.RemoveChild(example)
+		}
+	}
+	return nil
+}
+
 func styleReferenceCode(pre *dom.Node, heading string) {
 	setDOMAttr(pre, "class", "code")
 	setDOMAttr(pre, "role", "region")
@@ -452,7 +521,10 @@ func styleReferenceCode(pre *dom.Node, heading string) {
 	if code == nil {
 		return
 	}
-	language := strings.TrimPrefix(domAttr(code, "class"), "language-")
+	language, platform, _ := strings.Cut(strings.TrimPrefix(domAttr(code, "class"), "language-"), ":")
+	if platform != "" {
+		setDOMAttr(code, "class", "language-"+language)
+	}
 	kind, label := "", ""
 	switch language {
 	case "bash", "sh", "shell", "zsh":
@@ -490,6 +562,9 @@ func styleReferenceCode(pre *dom.Node, heading string) {
 	if kind != "" {
 		setDOMAttr(wrapper, "data-copy-kind", kind)
 		setDOMAttr(pre, "data-copy-source", "")
+	}
+	if platform != "" {
+		setDOMAttr(wrapper, "data-platform", platform)
 	}
 }
 

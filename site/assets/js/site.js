@@ -58,13 +58,23 @@ for (const button of document.querySelectorAll("[data-copy]")) {
   });
 }
 
-// Platform output tabs. Without JavaScript, both labeled examples remain visible.
+// Platform tabs, for example output and for commands that differ by system. They open on the
+// reader's system, and a tab picked anywhere switches every group on the site.
+// Without JavaScript, every labeled example remains visible.
+const platformGroups = [];
+const pickPlatform = (platform) => {
+  try { localStorage.setItem("coop-platform", platform); } catch {}
+  for (const group of platformGroups) group(platform);
+};
+const savedPlatform = (() => { try { return localStorage.getItem("coop-platform"); } catch { return null; } })();
+const systemPlatform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
+const preferredPlatform = savedPlatform || (/linux/i.test(systemPlatform) ? "Linux" : "macOS");
 for (const group of document.querySelectorAll("[data-terminal-outputs]")) {
   const panels = [...group.querySelectorAll("[data-output-platform]")];
   const list = document.createElement("div");
   list.className = "terminal-output-tabs";
   list.setAttribute("role", "tablist");
-  list.setAttribute("aria-label", "Example output by operating system");
+  list.setAttribute("aria-label", "Example by operating system");
   const buttons = panels.map((panel) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -86,7 +96,7 @@ for (const group of document.querySelectorAll("[data-terminal-outputs]")) {
     });
   };
   buttons.forEach((button, index) => {
-    button.addEventListener("click", () => select(index));
+    button.addEventListener("click", () => pickPlatform(panels[index].dataset.outputPlatform));
     button.addEventListener("keydown", (event) => {
       let next;
       if (event.key === "ArrowRight") next = (index + 1) % buttons.length;
@@ -95,16 +105,22 @@ for (const group of document.querySelectorAll("[data-terminal-outputs]")) {
       else if (event.key === "End") next = buttons.length - 1;
       else return;
       event.preventDefault();
-      select(next);
+      pickPlatform(panels[next].dataset.outputPlatform);
       buttons[next].focus();
     });
   });
-  group.closest(".terminal-example").prepend(list);
+  // A guide's output tabs sit above its command; a docs example's tabs replace its label.
+  const label = group.previousElementSibling;
+  if (label?.matches(".code-file-name")) label.replaceWith(list);
+  else group.closest(".terminal-example").prepend(list);
   group.dataset.outputTabsReady = "";
-  const platform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
-  const preferred = /linux/i.test(platform) ? "Linux" : "macOS";
-  const initial = panels.findIndex((panel) => panel.dataset.outputPlatform === preferred);
-  select(initial < 0 ? 0 : initial);
+  const show = (platform) => {
+    const index = panels.findIndex((panel) => panel.dataset.outputPlatform === platform);
+    if (index >= 0) select(index);
+  };
+  platformGroups.push(show);
+  select(0);
+  show(preferredPlatform);
 }
 
 // The agent switcher rewrites the sign-in and start commands (the Orchestrator page starts a loop);
@@ -540,9 +556,7 @@ if (target && document.fonts) document.fonts.ready.then(() => target.scrollIntoV
 
 // A block wider than its column fades at the edge that has more, so it reads as scrollable where
 // scrollbars are hidden. A block that fits shows nothing. The regions stay keyboard scrollable.
-for (const frame of document.querySelectorAll(".reference-table, .reference-code-frame")) {
-  const scroller = frame.querySelector(".table-scroll, pre.code");
-  if (!scroller) continue;
+for (const scroller of document.querySelectorAll(":is(.reference-table, .reference-code-frame) :is(.table-scroll, pre.code)")) {
   const update = () => {
     const end = scroller.scrollWidth - scroller.clientWidth;
     const more = [];
