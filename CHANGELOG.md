@@ -6,6 +6,8 @@
 
 - `coop up` now lists services in `Services ready` in the order your Compose file declares them.
   Before, the order could change from one run to the next.
+- `coop doctor` now names each leftover run folder instead of the folder that holds them. A long
+  list shows the first three and how many more there are.
 
 - An agent with only fast mode, such as `coop codex+fast`, `coop acp codex+fast` or a loop
   ladder's `codex+fast` rung, now runs that agent instead of failing as an unknown command or preset.

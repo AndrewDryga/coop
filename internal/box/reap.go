@@ -259,19 +259,19 @@ func runOwner(path string) (owner supervisorRef, recorded, ok bool) {
 // any setup, and old enough for the daily cleanup to have had its chance.
 const leftoverRunAge = 24 * time.Hour
 
-// LeftoverRunFolders counts the run folders in Coop's runfiles root that are over a day old and whose
-// owner is gone or was never recorded: what killed runs left that the daily cleanup has not removed,
-// because it has not run since or cannot yet prove that no box uses them. It reads only the folders'
-// own records, asks no runtime and creates nothing, so doctor can report it anywhere. root is ""
-// when there is no runfiles root.
-func LeftoverRunFolders(cfg *config.Config, now time.Time) (root string, leftovers int, err error) {
+// LeftoverRunFolders lists, by name, the paths of the run folders in Coop's runfiles root that are
+// over a day old and whose owner is gone or was never recorded: what killed runs left that the daily
+// cleanup has not removed, because it has not run since or cannot yet prove that no box uses them.
+// It reads only the folders' own records, asks no runtime and creates nothing, so doctor can report
+// it anywhere. root is "" when there is no runfiles root.
+func LeftoverRunFolders(cfg *config.Config, now time.Time) (root string, leftovers []string, err error) {
 	root, exists, err := config.ExistingRunfiles(cfg)
 	if err != nil || !exists {
-		return "", 0, err
+		return "", nil, err
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return root, 0, err
+		return root, nil, err
 	}
 	host, _ := thisHost()
 	for _, entry := range entries {
@@ -282,8 +282,9 @@ func LeftoverRunFolders(cfg *config.Config, now time.Time) (root string, leftove
 		if err != nil || now.Sub(info.ModTime()) < leftoverRunAge {
 			continue
 		}
-		if owner, recorded, ok := runOwner(filepath.Join(root, entry.Name())); !recorded || ok && supervisorProvablyDead(owner, host) {
-			leftovers++
+		path := filepath.Join(root, entry.Name())
+		if owner, recorded, ok := runOwner(path); !recorded || ok && supervisorProvablyDead(owner, host) {
+			leftovers = append(leftovers, path)
 		}
 	}
 	return root, leftovers, nil

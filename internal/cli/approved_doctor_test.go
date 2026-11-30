@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,7 +122,12 @@ func (e doctorEvidence) survey(report *doctorReport) {
 		err = errors.New(e.surveyErr)
 	}
 	reportOrphanSurvey(report, "docker", e.boxes, err)
-	reportLeftoverRunFolders(report, "/Users/me/.config/coop/runfiles", e.leftovers, nil)
+	root := "/Users/me/.config/coop/runfiles"
+	var leftovers []string
+	for i := range e.leftovers {
+		leftovers = append(leftovers, fmt.Sprintf("%s/coop-run-%d", root, 1000+i))
+	}
+	reportLeftoverRunFolders(report, root, leftovers, nil)
 }
 
 func TestApprovedDoctorReports(t *testing.T) {
@@ -201,6 +207,11 @@ func TestApprovedDoctorReports(t *testing.T) {
 		{"18p-doctor-leftover-run-folders", func() doctorEvidence {
 			e := allPassed()
 			e.leftovers = 1256
+			return e
+		}},
+		{"18t-doctor-leftover-run-folder", func() doctorEvidence {
+			e := allPassed()
+			e.leftovers = 1
 			return e
 		}},
 		{"18q-doctor-kernel-protection", func() doctorEvidence {

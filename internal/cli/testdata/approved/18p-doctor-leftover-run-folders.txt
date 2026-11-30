@@ -51,7 +51,10 @@ Fork handoff
 
 Leftover run folders
   ⚠ 1256 folders were left behind by runs that stopped before cleaning up
-    /Users/me/.config/coop/runfiles
+    /Users/me/.config/coop/runfiles/coop-run-1000
+    /Users/me/.config/coop/runfiles/coop-run-1001
+    /Users/me/.config/coop/runfiles/coop-run-1002
+    and 1253 more in /Users/me/.config/coop/runfiles
 
   Coop's daily cleanup removes each one once it can prove nothing still uses it.
 

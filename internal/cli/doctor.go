@@ -410,22 +410,34 @@ func reportOrphanSurvey(report *doctorReport, rtName string, survey box.OrphanSu
 // reportLeftoverRunFolders adds the run folders killed runs left in root (box.LeftoverRunFolders).
 // Like abandoned boxes, they are host hygiene outside the tally, and doctor only looks: the daily
 // cleanup removes each one once it can prove nothing still uses it.
-func reportLeftoverRunFolders(report *doctorReport, root string, leftovers int, err error) {
+func reportLeftoverRunFolders(report *doctorReport, root string, leftovers []string, err error) {
 	section := "Leftover run folders"
-	switch {
+	switch n := len(leftovers); {
 	case err != nil:
 		report.section(section).add(doctorRow{outcome: doctorNote,
 			label: "Could not check for leftover run folders", reason: sentence(firstLine(err))})
-	case leftovers == 1:
+	case n == 1:
 		report.section(section).add(doctorRow{outcome: doctorNote,
-			label: "1 folder was left behind by a run that stopped before cleaning up", details: []string{root},
+			label: "1 folder was left behind by a run that stopped before cleaning up", details: leftovers,
 			footer: "Coop's daily cleanup removes it once it can prove nothing still uses it."})
-	case leftovers > 1:
+	case n > 1:
 		report.section(section).add(doctorRow{outcome: doctorNote,
-			label:   fmt.Sprintf("%d folders were left behind by runs that stopped before cleaning up", leftovers),
-			details: []string{root},
+			label:   fmt.Sprintf("%d folders were left behind by runs that stopped before cleaning up", n),
+			details: leftoverRunFolderLines(root, leftovers),
 			footer:  "Coop's daily cleanup removes each one once it can prove nothing still uses it."})
 	}
+}
+
+// leftoverRunFolderShown is how many leftover run folders doctor names before it sums up the rest.
+const leftoverRunFolderShown = 3
+
+// leftoverRunFolderLines names the leftover folders themselves, and only the first few of a pile.
+func leftoverRunFolderLines(root string, leftovers []string) []string {
+	if len(leftovers) <= leftoverRunFolderShown {
+		return leftovers
+	}
+	lines := slices.Clone(leftovers[:leftoverRunFolderShown])
+	return append(lines, fmt.Sprintf("and %d more in %s", len(leftovers)-leftoverRunFolderShown, root))
 }
 
 // doctorCheckUID interprets the box's uid. Only the real box image carries coop's non-root USER

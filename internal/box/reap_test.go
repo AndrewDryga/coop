@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -356,13 +357,14 @@ func TestLeftoverRunFoldersCountsWhatKilledRunsLeft(t *testing.T) {
 	runFolderBy(t, root, "coop-run-young", goneSupervisorLabel(t, workspace), false, "", time.Hour)
 	writeDirEntry(t, root, "coop-docker-client-1", 48*time.Hour)
 	got, leftovers, err := LeftoverRunFolders(cfg, time.Now())
-	if err != nil || got != root || leftovers != 2 {
-		t.Fatalf("leftovers = %q, %d, %v; want %q, 2", got, leftovers, err, root)
+	want := []string{filepath.Join(root, "coop-run-earlier"), filepath.Join(root, "coop-run-gone")}
+	if err != nil || got != root || !slices.Equal(leftovers, want) {
+		t.Fatalf("leftovers = %q, %q, %v; want %q, %q", got, leftovers, err, root, want)
 	}
 
 	none := &config.Config{BoxHome: filepath.Join(t.TempDir(), "box-home")}
-	if got, leftovers, err := LeftoverRunFolders(none, time.Now()); got != "" || leftovers != 0 || err != nil {
-		t.Fatalf("leftovers without a root = %q, %d, %v", got, leftovers, err)
+	if got, leftovers, err := LeftoverRunFolders(none, time.Now()); got != "" || leftovers != nil || err != nil {
+		t.Fatalf("leftovers without a root = %q, %q, %v", got, leftovers, err)
 	}
 	if _, err := os.Stat(none.BoxHome); !os.IsNotExist(err) {
 		t.Fatalf("looking for leftovers created state: %v", err)
