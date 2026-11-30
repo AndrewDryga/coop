@@ -560,8 +560,8 @@ type sess struct {
 	adapterID string          // the id the current box knows this session by (== editor id until re-created)
 	provider  string          // the provider that owns adapterID; native ids never cross this boundary
 	closed    bool            // close releases active resources but preserves identity for an explicit resume
-	turned    bool            // a session/prompt has run (or it was resumed via session/load), so a
-	// transcript exists and it can be session/load-ed back after a restart; false = re-create instead
+	turned    bool            // a prompt streamed turn output or answered (or session/load resumed it), so
+	// a transcript exists and it can be session/load-ed back after a restart; false = re-create instead
 }
 
 // sessionRequest is a session mutation staged behind one editor request. None of these changes are
@@ -1636,6 +1636,10 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 		if !h.isResponse() {
 			p.mu.Lock()
 			active := p.child == child && p.generation == generation
+			// Only output the editor receives counts: a held provider notice is not turn output.
+			if active && !restart && len(out) > 0 && h.Method == "session/update" {
+				p.markTurnStartedLocked(h.Params, generation)
+			}
 			p.mu.Unlock()
 			if !active {
 				if !responseControl {
@@ -1663,6 +1667,42 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 		return nil
 	})
 	p.sendHeldText()
+}
+
+// markTurnStartedLocked marks a session turned once its in-flight prompt streams turn output. The
+// provider has saved the turn by then, so a box that dies before the turn answers must reload the
+// session, not re-create it empty. Settings and metadata updates say nothing about the turn, and a
+// prompt that fails with no output still leaves the session turn-less.
+func (p *proxy) markTurnStartedLocked(params json.RawMessage, generation uint64) {
+	parsed := false
+	var update struct {
+		SessionID string `json:"sessionId"`
+		Update    struct {
+			Kind string `json:"sessionUpdate"`
+		} `json:"update"`
+	}
+	for _, request := range p.sessionReqs {
+		s := p.sessions[request.editorID]
+		if request.method != "session/prompt" || !request.admitted || request.generation != generation ||
+			s == nil || s.turned || s.adapterID != request.adapterID {
+			continue
+		}
+		if !parsed {
+			parsed = true
+			if json.Unmarshal(params, &update) != nil {
+				return
+			}
+			switch update.Update.Kind {
+			case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan":
+			default:
+				return
+			}
+		}
+		if update.SessionID == request.editorID {
+			s.turned = true
+			return
+		}
+	}
 }
 
 // Some adapters report an internal error for an unprompted thread. Recognize only

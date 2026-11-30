@@ -3,7 +3,7 @@ name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
 sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go]
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 The editor knows a thread by one stable session id for its whole life. The box does not: every
@@ -60,10 +60,24 @@ a new store, so a thread saved before it names the reloaded process and reports 
 The load answer can name the native id (real Claude does), so nothing keyed by editor id may read a session id
 from it: a reopened thread's start message once came twice this way ([[acp-carry-echo]]).
 
+A replay after a restart loads a thread only if the thread is `turned`; otherwise it re-creates the
+thread with `session/new` and rebinds it to the fresh native id. `turned` is set on a successful
+prompt answer, on a successful load, and also when an in-flight prompt streams turn output that
+reaches the editor (`markTurnStartedLocked`): an agent message or thought chunk, a tool call or its
+update, or a plan, the same kinds `acpctl` treats as turn output. That last case matters because
+first turns are often the long ones. On 2026-11-30 a box died nine minutes into a thread's first
+turn. The replay re-created the thread, the binding moved to the empty session, and the editor
+reopened a blank thread, although the Codex rollout was intact. Output that `ToEditor` holds back,
+such as a rate-limit notice that `chunkGate` drops, does not count, and neither do settings or
+metadata updates such as a command list. So a first turn that only hit a limit is still re-created
+fresh on the next account before its prompt is resent, and a closed thread whose first prompt failed
+silently still reopens on a fresh session.
+
 Not covered: stitching the earlier transcripts into the reopened thread. Coop only guarantees the
 NEWEST native session comes back; the older fragments stay on disk under their own ids.
 
 ## Changelog
+- 2026-11-30 — a first turn that streamed turn output to the editor makes its thread reloadable, so a box that dies mid-turn no longer rebinds the thread to an empty session; `TestProxyReplayKeepsAFirstTurnThatStarted`.
 - 2026-11-28 — Save takes the remembered supervisor before it rewrites the record, so a thread loaded twice at once cannot lose its report; the receiver keeps one waiter per supervisor.
 - 2026-11-28 — a binding names the supervisor that saved it, and a reopened thread reports the one it moved from, so the session's task claims follow it.
 - 2026-11-26 — traced an unprompted Claude-to-Codex switch across two Zed connections and verified cold and same-process reopen paths.

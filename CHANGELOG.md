@@ -9,6 +9,11 @@
   fast mode. Before, a rung that left them out took the first rung's, so a plain `claude` rung
   after `claude:opus/high+fast` still ran Opus in fast mode.
 
+- **An editor thread keeps its first turn when its box stops mid-turn.** If a box stopped during a
+  thread's first turn, Coop restarted the thread on a new, empty session, and reopening it in the
+  editor showed a blank thread. Once that turn has shown any output, Coop now reloads the thread's
+  own history instead. A first turn that failed before showing anything still starts fresh.
+
 - **Slow model replies on remote workers.** A model request a worker forwards to the controller is
   no longer cut when its first response takes longer than the connector's request timeout (one
   minute by default), so a queued or slow provider call now finishes instead of failing with

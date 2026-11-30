@@ -2294,6 +2294,89 @@ func TestProxyRecreatesTurnlessSession(t *testing.T) {
 	h.shutdown()
 }
 
+// A box that dies during its threads' FIRST turns. A thread whose turn streamed output to the editor
+// has a transcript, so the replacement reloads it and its binding stays on it (2026-11-30: a
+// nine-minute first turn was re-created empty, and the editor reopened a blank thread). Its
+// neighbour, whose prompt showed nothing, is re-created, and so is a thread whose only update was
+// metadata, output Coop held back from the editor, or output for another thread.
+func TestProxyReplayKeepsAFirstTurnThatStarted(t *testing.T) {
+	chunk := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working"}}}}`
+	commands := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S2","update":{"sessionUpdate":"available_commands_update","availableCommands":[]}}}`
+	holdChunks := &Hooks{ToEditor: func(line []byte) ([]byte, bool) {
+		if bytes.Contains(line, []byte("agent_message_chunk")) {
+			return nil, false
+		}
+		return line, false
+	}}
+	for _, tc := range []struct {
+		name   string
+		hooks  *Hooks
+		idle   bool   // S2 sends no prompt, so only S1 has a turn in flight
+		update string // what the box streams for S2 before it dies
+		shown  bool   // whether that update reaches the editor
+		want   string // the native id S2's binding names after the replay
+	}{
+		{"output streamed", nil, false, chunk, true, "S2"},
+		{"no output yet", nil, false, "", false, "N2"},
+		{"metadata only", nil, false, commands, true, "N2"},
+		{"output held back", holdChunks, false, chunk, false, "N2"},
+		{"output for another thread", nil, true, chunk, true, "N2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newMemBindings(nil)
+			h := newProxyHarnessWith(t, 2, tc.hooks, RunOpts{Bindings: store})
+			c1, c2 := h.children[0], h.children[1]
+			h.initialize(0)
+			for i, sid := range []string{"S1", "S2"} {
+				writeLine(t, h.clientIn, fmt.Sprintf(`{"jsonrpc":"2.0","id":"new%d","method":"session/new","params":{"cwd":"/w"}}`, i))
+				readLine(t, h.childIn[0])
+				writeLine(t, c1.outW, fmt.Sprintf(`{"jsonrpc":"2.0","id":"new%d","result":{"sessionId":%q}}`, i, sid))
+				readLine(t, h.clientOut)
+				if sid == "S2" && tc.idle {
+					continue
+				}
+				writeLine(t, h.clientIn, fmt.Sprintf(`{"jsonrpc":"2.0","id":"prompt%d","method":"session/prompt","params":{"sessionId":%q}}`, i, sid))
+				readLine(t, h.childIn[0])
+			}
+			if tc.update != "" {
+				writeLine(t, c1.outW, tc.update)
+				if tc.shown {
+					readLine(t, h.clientOut)
+				}
+			}
+			c1.outW.Close() // the box dies mid-turn
+
+			for restored := 0; restored < 2; {
+				fr := parse(readLine(t, h.childIn[1]))
+				result := `{}`
+				switch fr.Method {
+				case "initialize":
+				case "session/load":
+					restored++
+				case "session/new":
+					restored++
+					result = fmt.Sprintf(`{"sessionId":"N%s"}`, strings.TrimPrefix(string(trimQuotes(fr.ID)), replayPrefix+"new-S"))
+				default:
+					t.Fatalf("unexpected replay frame: %s", fr.Method)
+				}
+				writeLine(t, c2.outW, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, string(fr.ID), result))
+			}
+			// The interrupted prompts fail, then each thread's config update: the swap and its binding
+			// saves are done.
+			for updates := 0; updates < 2; {
+				if strings.Contains(string(readLine(t, h.clientOut)), `"config_option_update"`) {
+					updates++
+				}
+			}
+			for sid, want := range map[string]string{"S1": "N1", "S2": tc.want} {
+				if b, ok := store.Lookup(sid); !ok || b.AdapterID != want {
+					t.Fatalf("%s binding after replay = %+v (found %v), want native id %s", sid, b, ok, want)
+				}
+			}
+		})
+	}
+}
+
 // TestProxyHoldsPromptWhileIntentionalRestartReplays: the controller acknowledges a provider
 // switch before the replacement child has completed its handshake. A prompt sent immediately after
 // that acknowledgement must wait for replay and reach the replacement, not observe the deliberate
