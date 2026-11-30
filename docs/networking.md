@@ -333,81 +333,8 @@ The following servers still run with their secrets inside the box. co:op names e
 
 ## API secrets
 
-An app you're building may need a real API token, such as `GH_TOKEN` for GitHub. A project secret
-lets the box use it without holding it: the box gets a decoy under the same name, and co:op's broker
-puts the real value in its place only on the requests you approved.
-
-Save the secret with the hosts it may be sent to:
-
-```sh
-coop secrets add GH_TOKEN api.github.com github.com
-```
-
-co:op asks for the value without showing it and keeps it beside your accounts in
-`~/.config/coop/secrets.json`, which no box can mount. The project can't add hosts to that list.
-
-Then list the requests the secret may be used for in `.agent/project.yaml`, and run `coop approve`:
-
-```yaml
-box:
-  secrets:
-    GH_TOKEN:
-      - GET  https://api.github.com/repos/acme/app/**
-      - POST https://api.github.com/graphql
-```
-
-Each line is a method and an https URL. `GET` also covers `HEAD`, and `ANY` covers every method. In
-the path, `*` matches one segment and `**` any number of them, and a line matches any query string.
-`*.example.com` covers one label under the name, as in network rules, and the secret must be saved
-for `*.example.com` too. `ANY https://api.github.com/**` allows every GitHub API request.
-
-`coop approve` shows each secret's requests and records them with the project's network approval. A
-changed list needs approval again, and until then a launch stops, whether the run is filtered or
-open. Offline runs don't use secrets. A remote session gets its secrets from its controller instead;
-see [the session API](session-api.md#api-secrets-in-remote-sessions).
-
-### What happens to a request
-
-The broker reads each request the box sends to a host that one of the lines names, in filtered and
-open runs. Every client reaches it: the box's `/etc/hosts` sends each exact host to the broker, and
-clients that use the box's `HTTPS_PROXY` reach it that way too. The run's certificate is added to the
-box's system list, and Python's `requests` is pointed at it.
-
-- If a line approves a request that carries the decoy in a header, the request goes out with the
-  real value. In the `Authorization` header this includes a decoy inside a base64 value, such as
-  Basic auth.
-- If no line approves it, the request is refused with a 403 that names the line to add. Filtered
-  runs record the refusal in `coop net blocked`.
-- A request without the decoy goes out unchanged when a line matches it or the host is otherwise
-  allowed. In a filtered run, a line allows its requests without a network rule.
-- Responses carry the decoy wherever they repeat the real value, or the encoded header the box sent.
-  Range requests go out without their range, so a value never comes back in pieces.
-
-The decoy stays the same for one project on one machine, so a token your app saved in its
-development data keeps working. `coop secrets` shows how often runs on this machine used each
-secret, when they last did, and any refused decoys.
-
-### What it doesn't cover
-
-- The decoy is swapped only in headers. A token sent in a URL or a request body arrives as the
-  decoy.
-- Signed requests, such as AWS SigV4, are computed from the secret, so the decoy can't sign them.
-- A WebSocket or other upgraded connection can't use a secret, and a response compressed in a way
-  co:op can't read is refused, since co:op couldn't check what comes back.
-- Compose services don't get secrets.
-- A wildcard host such as `*.github.com` can't go in `/etc/hosts`, so only clients that use
-  `HTTPS_PROXY` reach it through the broker. Node's built-in `fetch` needs `NODE_USE_ENV_PROXY: "1"`
-  in `box.env` for that.
-- Clients that bring their own certificate list, such as Java or Elixir's CAStore, need to be pointed
-  at `/etc/ssl/certs/ca-certificates.crt`. An image with its own base keeps its system list as it is,
-  so point clients at `$SSL_CERT_FILE` there.
-- An open box that serves port 443 itself keeps that port, so its secret hosts are reached only
-  through `HTTPS_PROXY`.
-- A response that repeats the value in another encoding, such as hex, reaches the box.
-- A run refuses a secret on a host its own agent signs in to, such as `api.openai.com` in a Codex
-  run. Other agents' runs, and hosts an agent only downloads from, are fine.
-- The agent can still do everything the approved requests allow, so give the token only the access
-  your app needs.
+Your app can use a real API token on the requests you approve while the box holds only a decoy.
+See [API secrets](secrets.md#api-secrets), with an example for `gh api`.
 
 ## Project services
 
@@ -740,7 +667,7 @@ launch.
 Plain `coop approve` doesn't allow any file exposure. With mount protection, a launch may refuse
 hidden files that stay readable under another letter case. To review that permission as well, use
 `coop approve --case-exposure`. A run that uses eBPF enforcement protects those files without this
-approval. See [hiding secrets](box.md#hiding-secrets).
+approval. See [hiding secrets](secrets.md).
 
 The review compares the request with the access already approved. Unchanged rules have no marker,
 additions use `+` and removals use `-`. co:op explains any network mode change in plain words, and a

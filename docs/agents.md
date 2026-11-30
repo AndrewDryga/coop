@@ -140,7 +140,7 @@ login for each one. When you run a stored named account, even your default, co:o
 provider's token variables out of the run so they can't override the selected login.
 
 co:op shares non-credential variables, such as `DATABASE_URL`, with every box. To give your app an
-API token without the box holding it, use [API secrets](networking.md#api-secrets).
+API token without the box holding it, use [API secrets](secrets.md#api-secrets).
 
 ### What the box receives
 

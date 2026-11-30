@@ -361,7 +361,7 @@ against the rebased files. If it fails, co:op stops the merge and your branch st
 still review the changes yourself.
 
 co:op checks for oversized files and changes to files the box hides. This includes secret-looking
-filenames and paths matched by a [`.coopignore`](box.md#your-own-paths-coopignore), including one
+filenames and paths matched by a [`.coopignore`](secrets.md#your-own-paths-coopignore), including one
 above the project. It also flags additions, edits, removals and renames of a `.coopignore`, because
 these change what future boxes can see.
 

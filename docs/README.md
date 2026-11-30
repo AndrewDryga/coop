@@ -18,6 +18,7 @@ The website has a menu and search: <https://coop.dryga.com/docs.html>. These Mar
 ## Sandbox
 
 - [Files, images and services](box.md)
+- [Secrets](secrets.md)
 - [Networking](networking.md)
 - [Compare agent sandboxes](coding-agent-sandboxes.md)
 

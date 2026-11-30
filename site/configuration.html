@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=33745501f6">
-  <script src="assets/js/site.js?v=33745501f6" defer></script>
-  <script src="assets/js/analytics.js?v=33745501f6" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=6b329dc595">
+  <script src="assets/js/site.js?v=6b329dc595" defer></script>
+  <script src="assets/js/analytics.js?v=6b329dc595" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -62,6 +62,7 @@
 <p class="docs-nav-group">Sandbox</p>
 <ul role="list">
 <li><a href="box.html">Files, images and services</a></li>
+<li><a href="secrets.html">Secrets</a></li>
 <li><a href="networking.html">Networking</a></li>
 <li><a href="coding-agent-sandboxes.html">Compare agent sandboxes</a></li>
 </ul>
@@ -200,7 +201,7 @@ or <code>0</code>/<code>false</code>/<code>no</code>/<code>off</code> in any let
 <tr>
 <td><code>COOP_<wbr/>ALLOW_<wbr/>CASE_<wbr/>EXPOSED_<wbr/>SECRETS</code></td>
 <td>off</td>
-<td>On a Mac, lets one run start when mount protection can&#39;t hide every letter-case spelling of a long filename. The box or a service could then read a secret through a name such as <code>.ENV.PRODUCTION</code>. To remember this access for file paths you&#39;ve reviewed, use <code>coop approve --case-exposure</code>. Runs protected by eBPF keep these files hidden and need neither. See <a href="box.html#hiding-secrets">hiding secrets</a>.</td>
+<td>On a Mac, lets one run start when mount protection can&#39;t hide every letter-case spelling of a long filename. The box or a service could then read a secret through a name such as <code>.ENV.PRODUCTION</code>. To remember this access for file paths you&#39;ve reviewed, use <code>coop approve --case-exposure</code>. Runs protected by eBPF keep these files hidden and need neither. See <a href="secrets.html">hiding secrets</a>.</td>
 </tr>
 <tr>
 <td><code>COOP_<wbr/>HOMES</code></td>
@@ -489,7 +490,7 @@ Reporting keys belong in host environment variables, not <code>coop.conf</code>,
 </tr>
 <tr>
 <td><code>box:</code></td>
-<td>The box policy: the <a href="box.html#your-own-image-agentdockerfile"><code>dockerfile</code> and <code>compose</code> paths</a>, <a href="box.html#box-only-environment-boxenv"><code>env</code> defaults</a>, egress and <a href="networking.html"><code>egress_<wbr/>rules:</code></a>, <a href="networking.html#api-secrets"><code>secrets:</code></a>, resource caps (<code>memory</code>, <code>cpus</code>, <code>pids</code>; <code>pids</code> can only lower the process limit, so raising or removing it takes your own <code>COOP_<wbr/>PIDS</code>), <code>auto_<wbr/>up</code> and <code>network</code>.</td>
+<td>The box policy: the <a href="box.html#your-own-image-agentdockerfile"><code>dockerfile</code> and <code>compose</code> paths</a>, <a href="box.html#box-only-environment-boxenv"><code>env</code> defaults</a>, egress and <a href="networking.html"><code>egress_<wbr/>rules:</code></a>, <a href="secrets.html#api-secrets"><code>secrets:</code></a>, resource caps (<code>memory</code>, <code>cpus</code>, <code>pids</code>; <code>pids</code> can only lower the process limit, so raising or removing it takes your own <code>COOP_<wbr/>PIDS</code>), <code>auto_<wbr/>up</code> and <code>network</code>.</td>
 </tr>
 <tr>
 <td><code>services:</code></td>

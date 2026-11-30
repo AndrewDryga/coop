@@ -44,6 +44,7 @@ var docsPages = []docsPage{
 	{Group: "Get started", Slug: "grok-cli-sandbox", Label: "Grok CLI", Parent: "sandbox-guide"},
 	{Group: "Get started", Slug: "overnight-guide", Label: "First overnight run"},
 	{Group: "Sandbox", Slug: "box", Label: "Files, images and services", Source: "docs/box.md", Description: "Control visible files, prepare a project image, and run databases and development servers beside your agent."},
+	{Group: "Sandbox", Slug: "secrets", Label: "Secrets", Source: "docs/secrets.md", Description: "Keep .env files, keys and API tokens away from your coding agent. Hide secret files, find secrets left in code, and give the box a decoy for each API token.", Keywords: "dotenv env api key token credentials decoy"},
 	{Group: "Sandbox", Slug: "networking", Label: "Networking", Source: "docs/networking.md", Description: "Choose which sites your coding agent can reach. Check a network rule before starting a session and see which connections co:op blocked.", Keywords: "allowlist whitelist firewall"},
 	{Group: "Sandbox", Slug: "coding-agent-sandboxes", Label: "Compare agent sandboxes", Source: "docs/coding-agent-sandboxes.md", Description: "Compare the native sandboxes in Claude Code, Codex, Gemini CLI and Grok. See how co:op protects your files and controls network access across all four."},
 	{Group: "Agents", Slug: "agents", Label: "Accounts, models, presets", Source: "docs/agents.md", Description: "Choose the provider, account and model for a co:op session. Save your usual settings as a preset or give teammates their own instructions."},

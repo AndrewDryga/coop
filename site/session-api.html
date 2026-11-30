@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=33745501f6">
-  <script src="assets/js/site.js?v=33745501f6" defer></script>
-  <script src="assets/js/analytics.js?v=33745501f6" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=6b329dc595">
+  <script src="assets/js/site.js?v=6b329dc595" defer></script>
+  <script src="assets/js/analytics.js?v=6b329dc595" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -62,6 +62,7 @@
 <p class="docs-nav-group">Sandbox</p>
 <ul role="list">
 <li><a href="box.html">Files, images and services</a></li>
+<li><a href="secrets.html">Secrets</a></li>
 <li><a href="networking.html">Networking</a></li>
 <li><a href="coding-agent-sandboxes.html">Compare agent sandboxes</a></li>
 </ul>
@@ -2275,7 +2276,7 @@ only on directory names.</p>
 <p>Never put chat-service tokens, GitHub credentials, Emisar administrative credentials or other
 credentials that authorize publication into a co:op prompt or box.</p>
 <h3 id="api-secrets-in-remote-sessions">API secrets in remote sessions</h3>
-<p>A remote session uses the same <a href="networking.html#api-secrets">API secrets</a> as a local run, with
+<p>A remote session uses the same <a href="secrets.html#api-secrets">API secrets</a> as a local run, with
 the controller as their authority. The job&#39;s <code>secrets</code> field lists each secret&#39;s request lines,
 written as in <code>box.secrets</code>, and the job digest covers them. The create request&#39;s <code>secrets</code> field
 carries each value:</p>

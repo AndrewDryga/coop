@@ -130,7 +130,7 @@ ChatGPT sign-in and shows how to check what Codex can read.
   aren't in it.
 - The box can't read `.env`, private keys or the files you list in `.coopignore`.
   `coop secrets find` catches secrets left in your code.
-- [`coop secrets add`](https://coop.dryga.com/networking.html#api-secrets) gives the box a decoy for
+- [`coop secrets add`](https://coop.dryga.com/secrets.html#api-secrets) gives the box a decoy for
   each API token your app uses. co:op swaps in the real token only on requests you approve.
 - Networking is filtered by default: the box reaches your AI provider and the domains you approve.
   Everything else is blocked, so your code can't go anywhere you haven't approved.
@@ -241,7 +241,7 @@ To compare agents on your code, [turn a bug you’ve fixed into a repeatable tes
   repository.
 - Filtered networking needs Docker and reaches IPv4 addresses only. A secret file you add while a
   box is running can stay readable until that box restarts.
-  [eBPF protection](https://coop.dryga.com/box.html#hiding-secrets) hides a new file at once when its
+  [eBPF protection](https://coop.dryga.com/secrets.html#how-hiding-works) hides a new file at once when its
   name is on the built-in list, such as `.env` or `*.pem`.
 - co:op relies on your container runtime for isolation, so it can't protect you from a bug in that
   runtime or the kernel.

@@ -23,9 +23,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=33745501f6">
-  <script src="assets/js/site.js?v=33745501f6" defer></script>
-  <script src="assets/js/analytics.js?v=33745501f6" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=6b329dc595">
+  <script src="assets/js/site.js?v=6b329dc595" defer></script>
+  <script src="assets/js/analytics.js?v=6b329dc595" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -61,6 +61,7 @@
 <p class="docs-nav-group">Sandbox</p>
 <ul role="list">
 <li><a href="box.html">Files, images and services</a></li>
+<li><a href="secrets.html">Secrets</a></li>
 <li><a href="networking.html">Networking</a></li>
 <li><a href="coding-agent-sandboxes.html">Compare agent sandboxes</a></li>
 </ul>
@@ -240,8 +241,8 @@ wc: .env.coop-demo: Operation not permitted
 </div>
 
 <p>The agent can read <code>README.md</code>, but co:op blocks access to the secret or shows it as an empty file.</p>
-<p>Files matching <code>.env.*</code> are protected automatically. To hide other files or folders, add them to <a href="box.html#your-own-paths-coopignore">.coopignore</a>.</p>
-<p>co:op also hides <code>.ssh</code> folders in your project and keeps your computer’s SSH keys outside the sandbox. See <a href="box.html#ssh-keys-and-agent-forwarding">SSH keys and agent forwarding</a> before adding private Git or server access.</p>
+<p>Files matching <code>.env.*</code> are protected automatically. To hide other files or folders, add them to <a href="secrets.html#your-own-paths-coopignore">.coopignore</a>.</p>
+<p>co:op also hides <code>.ssh</code> folders in your project and keeps your computer’s SSH keys outside the sandbox. See <a href="secrets.html#ssh-keys-and-agent-forwarding">SSH keys and agent forwarding</a> before adding private Git or server access.</p>
 <p>To scan project files for credentials, open a second terminal in the demo folder and run:</p>
 <div class="terminal-example">
 <ul class="cmds" role="list"><li><code data-copy-source>coop secrets find --include-ignored</code></li></ul>

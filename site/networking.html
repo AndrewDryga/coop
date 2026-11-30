@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=33745501f6">
-  <script src="assets/js/site.js?v=33745501f6" defer></script>
-  <script src="assets/js/analytics.js?v=33745501f6" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=6b329dc595">
+  <script src="assets/js/site.js?v=6b329dc595" defer></script>
+  <script src="assets/js/analytics.js?v=6b329dc595" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -62,6 +62,7 @@
 <p class="docs-nav-group">Sandbox</p>
 <ul role="list">
 <li><a href="box.html">Files, images and services</a></li>
+<li><a href="secrets.html">Secrets</a></li>
 <li><a href="networking.html" aria-current="page">Networking</a></li>
 <li><a href="coding-agent-sandboxes.html">Compare agent sandboxes</a></li>
 </ul>
@@ -119,8 +120,6 @@
 <li class="reference-subsection"><a href="#offline-runs">Offline runs</a></li>
 <li class="reference-subsection"><a href="#open-runs">Open runs</a></li>
 <li><a href="#api-secrets">API secrets</a></li>
-<li class="reference-subsection"><a href="#what-happens-to-a-request">What happens to a request</a></li>
-<li class="reference-subsection"><a href="#what-it-doesnt-cover">What it doesn&#39;t cover</a></li>
 <li><a href="#project-services">Project services</a></li>
 <li><a href="#tls-ports-and-localhost">TLS ports and localhost</a></li>
 <li><a href="#your-projects-image">Your project&#39;s image</a></li>
@@ -509,70 +508,8 @@ text followed by one variable reference</li>
 <code>--network none</code> or <code>--network container:…</code> in your runtime arguments)</li>
 </ul>
 </section><section class="doc-section reference-section" id="api-secrets"><h2>API secrets</h2>
-<p>An app you&#39;re building may need a real API token, such as <code>GH_TOKEN</code> for GitHub. A project secret
-lets the box use it without holding it: the box gets a decoy under the same name, and co:op&#39;s broker
-puts the real value in its place only on the requests you approved.</p>
-<p>Save the secret with the hosts it may be sent to:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="API secrets code example" tabindex="0"><code class="language-sh">coop secrets add GH_TOKEN api.github.com github.com
-</code></pre></div>
-<p>co:op asks for the value without showing it and keeps it beside your accounts in
-<code>~/.config/coop/secrets.json</code>, which no box can mount. The project can&#39;t add hosts to that list.</p>
-<p>Then list the requests the secret may be used for in <code>.agent/project.yaml</code>, and run <code>coop approve</code>:</p>
-<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="API secrets code example" tabindex="0" data-copy-source=""><code class="language-yaml">box:
-  secrets:
-    GH_TOKEN:
-      - GET  https://api.github.com/repos/acme/app/**
-      - POST https://api.github.com/graphql
-</code></pre></div>
-<p>Each line is a method and an https URL. <code>GET</code> also covers <code>HEAD</code>, and <code>ANY</code> covers every method. In
-the path, <code>*</code> matches one segment and <code>**</code> any number of them, and a line matches any query string.
-<code>*.example.com</code> covers one label under the name, as in network rules, and the secret must be saved
-for <code>*.example.com</code> too. <code>ANY https://api.github.com/**</code> allows every GitHub API request.</p>
-<p><code>coop approve</code> shows each secret&#39;s requests and records them with the project&#39;s network approval. A
-changed list needs approval again, and until then a launch stops, whether the run is filtered or
-open. Offline runs don&#39;t use secrets. A remote session gets its secrets from its controller instead;
-see <a href="session-api.html#api-secrets-in-remote-sessions">the session API</a>.</p>
-<h3 id="what-happens-to-a-request">What happens to a request</h3>
-<p>The broker reads each request the box sends to a host that one of the lines names, in filtered and
-open runs. Every client reaches it: the box&#39;s <code>/etc/hosts</code> sends each exact host to the broker, and
-clients that use the box&#39;s <code>HTTPS_PROXY</code> reach it that way too. The run&#39;s certificate is added to the
-box&#39;s system list, and Python&#39;s <code>requests</code> is pointed at it.</p>
-<ul>
-<li>If a line approves a request that carries the decoy in a header, the request goes out with the
-real value. In the <code>Authorization</code> header this includes a decoy inside a base64 value, such as
-Basic auth.</li>
-<li>If no line approves it, the request is refused with a 403 that names the line to add. Filtered
-runs record the refusal in <code>coop net blocked</code>.</li>
-<li>A request without the decoy goes out unchanged when a line matches it or the host is otherwise
-allowed. In a filtered run, a line allows its requests without a network rule.</li>
-<li>Responses carry the decoy wherever they repeat the real value, or the encoded header the box sent.
-Range requests go out without their range, so a value never comes back in pieces.</li>
-</ul>
-<p>The decoy stays the same for one project on one machine, so a token your app saved in its
-development data keeps working. <code>coop secrets</code> shows how often runs on this machine used each
-secret, when they last did, and any refused decoys.</p>
-<h3 id="what-it-doesnt-cover">What it doesn&#39;t cover</h3>
-<ul>
-<li>The decoy is swapped only in headers. A token sent in a URL or a request body arrives as the
-decoy.</li>
-<li>Signed requests, such as AWS SigV4, are computed from the secret, so the decoy can&#39;t sign them.</li>
-<li>A WebSocket or other upgraded connection can&#39;t use a secret, and a response compressed in a way
-co:op can&#39;t read is refused, since co:op couldn&#39;t check what comes back.</li>
-<li>Compose services don&#39;t get secrets.</li>
-<li>A wildcard host such as <code>*.github.com</code> can&#39;t go in <code>/etc/hosts</code>, so only clients that use
-<code>HTTPS_PROXY</code> reach it through the broker. Node&#39;s built-in <code>fetch</code> needs <code>NODE_USE_ENV_PROXY: &#34;1&#34;</code>
-in <code>box.env</code> for that.</li>
-<li>Clients that bring their own certificate list, such as Java or Elixir&#39;s CAStore, need to be pointed
-at <code>/etc/ssl/certs/ca-certificates.crt</code>. An image with its own base keeps its system list as it is,
-so point clients at <code>$SSL_CERT_FILE</code> there.</li>
-<li>An open box that serves port 443 itself keeps that port, so its secret hosts are reached only
-through <code>HTTPS_PROXY</code>.</li>
-<li>A response that repeats the value in another encoding, such as hex, reaches the box.</li>
-<li>A run refuses a secret on a host its own agent signs in to, such as <code>api.openai.com</code> in a Codex
-run. Other agents&#39; runs, and hosts an agent only downloads from, are fine.</li>
-<li>The agent can still do everything the approved requests allow, so give the token only the access
-your app needs.</li>
-</ul>
+<p>Your app can use a real API token on the requests you approve while the box holds only a decoy.
+See <a href="secrets.html#api-secrets">API secrets</a>, with an example for <code>gh api</code>.</p>
 </section><section class="doc-section reference-section" id="project-services"><h2>Project services</h2>
 <p>A <code>service:</code> rule requests access to one project service and needs your approval. Before a filtered
 run starts, co:op recreates that service and its dependencies on an internal network owned by the
@@ -949,7 +886,7 @@ launch.</p>
 <p>Plain <code>coop approve</code> doesn&#39;t allow any file exposure. With mount protection, a launch may refuse
 hidden files that stay readable under another letter case. To review that permission as well, use
 <code>coop approve --case-exposure</code>. A run that uses eBPF enforcement protects those files without this
-approval. See <a href="box.html#hiding-secrets">hiding secrets</a>.</p>
+approval. See <a href="secrets.html">hiding secrets</a>.</p>
 <p>The review compares the request with the access already approved. Unchanged rules have no marker,
 additions use <code>+</code> and removals use <code>-</code>. co:op explains any network mode change in plain words, and a
 request for <code>open</code> gets a red warning because it would allow unrestricted traffic. To confirm,
@@ -1065,7 +1002,7 @@ others: co:op names any records it couldn&#39;t read and exits 1.</p>
 matches a name prefix or runs a general prune. It saves a final receipt marked <code>partial</code>, with the
 workload outcome <code>supervisor_lost</code>.</p>
 </section>
-        <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="box.html"><span>Previous</span>Files, images and services</a><a class="docs-pager-next" href="coding-agent-sandboxes.html"><span>Next</span>Compare agent sandboxes</a></nav>
+        <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="secrets.html"><span>Previous</span>Secrets</a><a class="docs-pager-next" href="coding-agent-sandboxes.html"><span>Next</span>Compare agent sandboxes</a></nav>
         <p class="reference-source"><a href="https://github.com/AndrewDryga/coop/blob/main/docs/networking.md" target="_blank" rel="nofollow noopener">View this page on GitHub</a></p>
       </article>
     </div>

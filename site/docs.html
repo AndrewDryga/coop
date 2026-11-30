@@ -23,9 +23,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=33745501f6">
-  <script src="assets/js/site.js?v=33745501f6" defer></script>
-  <script src="assets/js/analytics.js?v=33745501f6" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=6b329dc595">
+  <script src="assets/js/site.js?v=6b329dc595" defer></script>
+  <script src="assets/js/analytics.js?v=6b329dc595" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -61,6 +61,7 @@
 <p class="docs-nav-group">Sandbox</p>
 <ul role="list">
 <li><a href="box.html">Files, images and services</a></li>
+<li><a href="secrets.html">Secrets</a></li>
 <li><a href="networking.html">Networking</a></li>
 <li><a href="coding-agent-sandboxes.html">Compare agent sandboxes</a></li>
 </ul>
@@ -245,7 +246,7 @@ vault/</pre>
         <p>A token inside an ordinary source file remains readable. <code>coop secrets find</code> scans files you would commit for known provider tokens and long random values assigned to secret-like names. It reports each match as <code>file:line</code> so you can inspect and remove it.</p>
         <!-- gen_site: secrets-find --><figure class="window" aria-label="coop secrets find reports an OpenAI API key in a source file, says how to remove it, and how to mark a false positive"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop secrets find</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop secrets find</span><span class="line"><span class="fail">✗</span> 1 possible secret found</span><span class="line"></span><span class="line">  config/client.go:12</span><span class="line">    OpenAI API key</span><span class="line"></span><span class="line">Remove real secrets from files you intend to commit.</span><span class="line">If this is a false positive, add this entry to .coopsecretsignore</span><span class="line">and replace &lt;reason&gt; with an explanation:</span><span class="line"></span><span class="line">  <span class="dim"># config/client.go — OpenAI API key</span></span><span class="line hash">  fp-v1:b2758b3a796f81888b6f896f9c420ee855608fdcb828dfc2b83f736768171a6c <span class="dim"># &lt;reason&gt;</span></span></code></pre></figure><!-- /gen_site -->
         <p>Add <code>--include-ignored</code> to check files Git ignores too. The command fails if it finds a possible secret or cannot finish scanning, so you can use it before a run or in CI. If you have confirmed a finding is a false positive, record the exception in <code>.coopsecretsignore</code>.</p>
-        <p class="doc-more"><a href="box.html#hiding-secrets">Everything about hiding secrets<span class="go" aria-hidden="true">→</span></a></p>
+        <p class="doc-more"><a href="secrets.html">Everything about secrets<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="networking">
@@ -271,7 +272,7 @@ box:
           <li><code data-copy-source><span class="k">coop</span> net blocked &lt;host&gt;</code><span class="cmd-note"># how to allow a blocked host</span></li>
         </ul>
         <p>Besides <code>filtered</code>, a project can be <code>open</code> (everything) or <code>offline</code> (no network), and <code>open</code> needs your approval too. Filtering also protects API keys: if you sign in with one, the real key stays outside the box and the agent gets a stand-in that works only for that run.</p>
-        <p>Your app's own API tokens can stay outside too. Save one with <code>coop secrets add</code> and list the requests it may be used for under <code>box.secrets</code>; the box gets a decoy, and co:op swaps in the real token only on those requests, in filtered and open runs. <a href="networking.html#api-secrets">How API secrets work</a>.</p>
+        <p>Your app's own API tokens can stay outside too. Save one with <code>coop secrets add</code> and list the requests it may be used for under <code>box.secrets</code>; the box gets a decoy, and co:op swaps in the real token only on those requests, in filtered and open runs. <a href="secrets.html#api-secrets">How API secrets work</a>.</p>
         <p>Before the first filtered run, co:op checks that Docker can enforce the rules. It repeats those checks when the saved results are no longer valid. Run <code>coop net setup</code> to check ahead of time. The <a href="networking.html">networking guide</a> explains the available rules and each provider’s access.</p>
         <p class="doc-more"><a href="networking.html">Networking in full<span class="go" aria-hidden="true">→</span></a></p>
       </section>

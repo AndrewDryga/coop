@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=33745501f6">
-  <script src="assets/js/site.js?v=33745501f6" defer></script>
-  <script src="assets/js/analytics.js?v=33745501f6" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=6b329dc595">
+  <script src="assets/js/site.js?v=6b329dc595" defer></script>
+  <script src="assets/js/analytics.js?v=6b329dc595" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -62,6 +62,7 @@
 <p class="docs-nav-group">Sandbox</p>
 <ul role="list">
 <li><a href="box.html">Files, images and services</a></li>
+<li><a href="secrets.html">Secrets</a></li>
 <li><a href="networking.html">Networking</a></li>
 <li><a href="coding-agent-sandboxes.html" aria-current="page">Compare agent sandboxes</a></li>
 </ul>
@@ -211,7 +212,7 @@
 <h3 id="keep-ssh-keys-and-production-secrets-out-of-the-sandbox">Keep SSH keys and production secrets out of the sandbox</h3>
 <p>A malicious instruction in a bug report could trick an agent into posting a token from your <code>.env</code> file in a public issue. Anyone who finds that token could use it until it expires or you revoke it. <a href="https://genai.owasp.org/llmrisk/llm01-prompt-injection/" target="_blank" rel="nofollow noopener">How prompt injection works</a></p>
 <p>Command output can also put a secret in the conversation sent to your model provider. Depending on your plan and settings, that conversation may be used for training. Researchers have recovered some memorized training text by querying a model. If a token appears in a chat or issue, revoke it and issue a new one. <a href="https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance" target="_blank" rel="nofollow noopener">OpenAI’s data policy</a> · <a href="https://privacy.claude.com/en/articles/10023580-is-my-data-used-for-model-training" target="_blank" rel="nofollow noopener">Anthropic’s data policy</a> · <a href="https://arxiv.org/abs/2012.07805" target="_blank" rel="nofollow noopener">Training data study</a></p>
-<p>Keep SSH agent forwarding off. A forwarded SSH agent can let a coding agent log in as you even when your key stays on your laptop. co:op keeps both the key and the agent socket outside the container by default. <a href="box.html#ssh-keys-and-agent-forwarding">How co:op handles SSH keys</a></p>
+<p>Keep SSH agent forwarding off. A forwarded SSH agent can let a coding agent log in as you even when your key stays on your laptop. co:op keeps both the key and the agent socket outside the container by default. <a href="secrets.html#ssh-keys-and-agent-forwarding">How co:op handles SSH keys</a></p>
 <p>If staging looks unhealthy, <a href="https://emisar.dev/" target="_blank" rel="nofollow noopener">emisar</a> can give the agent access to container logs without your SSH key. You can require approval for a restart and see the host and exact command before you decide. <a href="https://emisar.dev/docs/investigate-a-service" target="_blank" rel="nofollow noopener">Walk through a service investigation</a></p>
 <h3 id="what-else-can-a-saved-approval-cover">What else can a saved approval cover?</h3>
 <ul>
@@ -359,8 +360,8 @@
 <p>Approving a registry gives the agent access to other packages there, too. If only the build needs dependencies, install them in your project image and keep the registry closed during agent sessions. <a href="box.html#your-own-image-agentdockerfile">Build a co:op project image</a></p>
 </section><section class="doc-section reference-section" id="how-the-agent-signs-in-without-getting-your-key"><h2>How the agent signs in without getting your key</h2>
 <p>The CLI gets a placeholder. A separate container checks each provider request and adds the real credential before sending it. Code in the agent container can still make approved requests that count against your account. <a href="networking.html#provider-credentials-stay-outside-the-box">How co:op handles provider credentials</a></p>
-<p>Your app&#39;s own API tokens work the same way. The box gets a decoy, and co:op adds the real token only on the requests you approve. <a href="networking.html#api-secrets">Keep API secrets outside the box</a></p>
-<p>Files the agent can read can still reach its provider. Add private files such as <code>customers.csv</code> to <code>.coopignore</code>. Cloud connectors on your provider account keep their own access. <a href="box.html#hiding-secrets">Choose which files to hide</a></p>
+<p>Your app&#39;s own API tokens work the same way. The box gets a decoy, and co:op adds the real token only on the requests you approve. <a href="secrets.html#api-secrets">Keep API secrets outside the box</a></p>
+<p>Files the agent can read can still reach its provider. Add private files such as <code>customers.csv</code> to <code>.coopignore</code>. Cloud connectors on your provider account keep their own access. <a href="secrets.html">Choose which files to hide</a></p>
 <p><a href="https://coop.dryga.com/sandbox-guide.html">Try the file and network checks in a disposable project</a>.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="networking.html"><span>Previous</span>Networking</a><a class="docs-pager-next" href="agents.html"><span>Next</span>Accounts, models, presets</a></nav>

@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=33745501f6">
-  <script src="assets/js/site.js?v=33745501f6" defer></script>
-  <script src="assets/js/analytics.js?v=33745501f6" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=6b329dc595">
+  <script src="assets/js/site.js?v=6b329dc595" defer></script>
+  <script src="assets/js/analytics.js?v=6b329dc595" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -62,6 +62,7 @@
 <p class="docs-nav-group">Sandbox</p>
 <ul role="list">
 <li><a href="box.html" aria-current="page">Files, images and services</a></li>
+<li><a href="secrets.html">Secrets</a></li>
 <li><a href="networking.html">Networking</a></li>
 <li><a href="coding-agent-sandboxes.html">Compare agent sandboxes</a></li>
 </ul>
@@ -106,11 +107,7 @@
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#hiding-secrets">Hiding secrets</a></li>
-<li class="reference-subsection"><a href="#ssh-keys-and-agent-forwarding">SSH keys and agent forwarding</a></li>
-<li class="reference-subsection"><a href="#how-secret-protection-works">How secret protection works</a></li>
-<li class="reference-subsection"><a href="#filesystem-protection-contract">Filesystem protection contract</a></li>
-<li class="reference-subsection"><a href="#your-own-paths-coopignore">Your own paths: .coopignore</a></li>
-<li class="reference-subsection"><a href="#secrets-inside-files-coop-secrets-find">Secrets inside files: coop secrets find</a></li>
+<li><a href="#your-checkout-and-git">Your checkout and Git</a></li>
 <li><a href="#toolchain-tool-versions">Toolchain: .tool-versions</a></li>
 <li><a href="#your-own-image-agentdockerfile">Your own image: .agent/Dockerfile</a></li>
 <li class="reference-subsection"><a href="#builds-and-network-modes">Builds and network modes</a></li>
@@ -151,163 +148,10 @@ shell <code>while read</code> loop, give each <code>coop run</code> its own inpu
 terminal and doesn&#39;t read piped input. Without a terminal, co:op stops before it starts a box and
 points to <code>coop claude -p &#34;…&#34;</code> for one prompt or <code>coop fork &lt;name&gt; &lt;agent&gt; -d</code> for a fork.</p>
 </section><section class="doc-section reference-section" id="hiding-secrets"><h2>Hiding secrets</h2>
-<p>co:op hides files and directories whose names look like secrets, including <code>.env</code>, <code>*.tfvars</code>,
-<code>*.pem</code>, <code>*.key</code>, <code>id_rsa*</code>, <code>secrets/</code>, <code>.ssh</code>, dotfiles ending in <code>secrets</code> such as <code>.shell-secrets</code>, and config
-files such as <code>secrets.env</code>. Source and docs like <code>secrets.go</code> and <code>secrets.md</code> stay readable, and
-templates (<code>*.example</code>, <code>*.sample</code>, <code>*.template</code>) stay visible, except key names such as
-<code>id_rsa.example</code>.</p>
-<h3 id="ssh-keys-and-agent-forwarding">SSH keys and agent forwarding</h3>
-<p>A coding agent can use an SSH key without reading the key file if you forward your
-computer&#39;s SSH-agent socket into the box. co:op does not forward that socket by
-default. It also hides <code>.ssh</code> folders in your project.</p>
-<p>Mounts, environment variables and MCP servers you add can give the agent more
-access. Keep your SSH-agent socket and credential folders out of the sandbox. If the
-agent needs production access, give it tools limited to the actions it needs.
-See how to <a href="integrations.html#mcp-servers">connect MCP servers</a>.</p>
-<h3 id="how-secret-protection-works">How secret protection works</h3>
-<p>co:op protects these files in one of two ways. Projects get eBPF protection automatically on
-supported Docker runtimes: APFS projects on a Mac, enforced in the Docker VM, and ext4 or xfs
-projects on Linux. Docker must use cgroup v2 with the <code>cgroupfs</code> or <code>systemd</code> cgroup driver. The
-kernel must run the BPF security module and have every file hook the filter attaches to, which
-recent kernels such as Fedora 44&#39;s do. With the <code>systemd</code> driver, co:op asks systemd over the system
-bus for the cgroups that hold its boxes. Other filesystems, rootless Docker, older kernels (such as
-RHEL 10&#39;s 6.12) and incompatible container options use mount protection; <code>coop doctor</code> names the
-reason.</p>
-<p>With eBPF protection, the box can&#39;t read or change a secret, including through another letter
-case, an equivalent Unicode spelling, a symlink or an existing hardlink. It also can&#39;t connect to a
-Unix socket in a hidden folder, such as one another container serves from the project. Public files
-stay writable, ordinary public hardlinks work, and <code>.coopignore</code> stays readable and read-only.</p>
-<p>Each hidden file already in the project, up to 1,000 per launch, also gets an empty read-only file
-over it. A tool that opens one, such as Terraform with <code>terraform.tfvars</code>, reads it as empty and
-keeps working, and the secret stays out of reach. The box can&#39;t delete or rename a folder that
-holds a covered file. In a repository, only a file Git ignores gets a cover, because an agent&#39;s
-<code>git add -A</code> would commit a tracked or new file as empty. Add your secrets to <code>.gitignore</code>.</p>
-<p>eBPF protects everything else: other letter cases, hardlinks, files past the limit and hidden
-directories. Reading or changing one of those returns <code>Operation not permitted</code>. A file created
-after the box starts is protected at once when its name is on the built-in list, such as <code>*.pem</code>,
-<code>*.key</code> or <code>.env</code>: the box can create, overwrite or delete such a file, so installers and key
-generators keep working, but it can&#39;t read one or give it another name. A new file that only
-<code>.coopignore</code> hides, and a new hidden folder, need a restart.</p>
-<p><code>stat</code> still works on a hidden file without a cover, so <code>find</code> and tools that list a folder keep
-working. It shows the file&#39;s real size, times, mode, owner and link count. The box still can&#39;t
-read the contents, and extended attributes read as empty. A hidden symlink shows no target, and
-<code>readlink</code> on it fails. <code>stat</code> fails on a hidden directory and on everything inside it, and <code>ls -l</code>
-shows that directory&#39;s entry with an error.</p>
-<p>For tools that scan the repository, co:op sets <code>COOP_BOX=1</code> inside the box. When it is set,
-skip paths that return a permission error (<code>EPERM</code> or <code>EACCES</code>) during metadata lookup,
-directory traversal or file reads. Skip a denied directory&#39;s subtree. Report skipped paths so
-the result makes clear which files were checked, and keep reporting other errors normally.
-A denied path is unreadable, not an empty file. Don&#39;t rely on a successful <code>stat</code> or a list of
-tracked files to mean that their contents can be read. co:op does not expose a hidden-path list
-inside the box. Handle the filesystem error rather than trying to reproduce its hiding rules.</p>
-<p>co:op builds the eBPF helper inside Docker, so you don&#39;t need any host packages, filesystem changes
-or kernel settings.</p>
-<p>Launches don&#39;t test the protection itself, so run <code>coop doctor</code> after you update Docker or OrbStack.
-It tries to read test secrets in a real box. See
-<a href="#filesystem-protection-contract">filesystem protection</a> for how eBPF protection behaves when you
-edit files on the host.</p>
-<p>With mount protection, co:op covers a secret file or directory with a read-only empty one, so <code>stat</code>
-shows the cover&#39;s size and times, not the real ones. On a case-insensitive disk, it also covers the
-uppercase and lowercase spellings of a hidden filename with up to 11 letters, and every spelling of
-<code>.coopignore</code>.</p>
-<p>Mount protection lays its covers when the agent or service starts. A secret you create on the host
-afterwards at a public path, such as a new <code>late.pem</code> or <code>.env.local</code>, stays readable in that box until
-it restarts. A file created inside a folder that is already hidden stays out of reach, because the box
-sees only the folder&#39;s empty cover. So create secrets before you start an agent, keep them in a hidden
-folder such as <code>secrets/</code>, or restart the agent after you add one. The box can&#39;t rename a hidden
-folder, but it can rename a folder that only holds a covered file; the file stays covered at its new
-path.</p>
-<p>A longer filename, or a project with too many spellings, can exceed the mount limit. The box or
-service could then read the file under another letter case, so co:op refuses to launch the agent
-or service. Either:</p>
-<ul>
-<li>move the file into a hidden folder, or</li>
-<li>run <code>coop approve --case-exposure</code> to review the listed files and accept that they stay readable
-under another letter case with mount protection. co:op remembers your approval. Ordinary
-<code>coop approve</code> reviews network access and does not accept any file exposure.</li>
-</ul>
-<p>That approval covers those exact paths, including their future contents, for new agent and
-service runs. Newly exposed paths need another approval, and running boxes stay unchanged.
-<code>.coopignore</code> cannot be approved this way. <code>COOP_ALLOW_CASE_EXPOSED_SECRETS=1</code> exposes the files
-for a single run. eBPF protects these paths without either kind of approval.</p>
-<h3 id="filesystem-protection-contract">Filesystem protection contract</h3>
-<p>This contract describes eBPF protection. Mount protection hides only what exists at start, as
-described above, and a launch that uses it says so under &#34;Protecting secrets&#34;.</p>
-<p>co:op trusts the host and its editors. Each time it starts an agent or service with eBPF protection,
-it captures the current hiding rules and the protected files and folders, and it keeps checking
-every file name the box opens against the built-in list. In practice:</p>
-<ul>
-<li>Ordinary edits to public files work immediately.</li>
-<li>A path that is already protected stays protected when you edit it or save it atomically on the
-host, even when a parent folder is replaced. Existing hardlinks keep their protection when the
-original file is replaced.</li>
-<li>A new file whose name is on the built-in list, such as <code>late.pem</code> or <code>.env</code>, is unreadable in the
-box as soon as it exists, in any letter case or Unicode spelling. The box can still create,
-overwrite, truncate or delete such a file, but it can&#39;t read one, give it another name, or rename
-another file to such a name. A tool in the box that saves a new secret file by writing a
-temporary file and renaming it must write it inside an already hidden folder.</li>
-<li>Restart the affected agent or service after you change <code>.coopignore</code>, create a hidden folder,
-mark an already-public file or folder as secret, or create an unprotected hardlink to a secret
-from the host. Protection that is already running does not reload its rules or revoke memory
-mappings that were already readable.</li>
-<li>To save a secret atomically, write the temporary file outside the shared tree or inside an
-already hidden folder. A new temporary file at a public path is protected only when its own name
-is on the built-in list.</li>
-<li>Protection follows the file or folder itself, not its path. Removing its hiding rule alone doesn&#39;t
-make a hidden secret public while it still has another hardlink in the project. Remove the other
-hardlinks and restart before you make the original file public.</li>
-<li>When you approve a hidden file for a service, the service can read that file, its other hardlinks
-and your later in-place edits on the host. The approval never allows writes. If the file is
-replaced, start the service through co:op again so that it can read the new file.</li>
-</ul>
-<p>A separate helper runs the kernel enforcement, and the agent gets no BPF privileges. If the helper
-exits, access to the protected share is denied until co:op removes that agent or service. On Linux
-that covers the project&#39;s whole disk, so the box usually can&#39;t run its own programs either.</p>
-<p>With the <code>systemd</code> driver the helper talks to systemd over the system bus, which Docker&#39;s default
-AppArmor profile blocks, so on an AppArmor host such as Ubuntu it runs without AppArmor. Run
-<code>coop setup apparmor</code> once to run it under co:op&#39;s own profile instead: Docker&#39;s default rules,
-which deny mounts and writes to kernel settings, plus the two systemd calls that start and stop
-co:op&#39;s slices. Other system bus calls stay blocked. AppArmor can&#39;t check those two calls&#39;
-arguments, so the profile doesn&#39;t limit what the helper could do through systemd. The command
-installs the profile in <code>/etc/apparmor.d</code> through Docker, without sudo, and it loads on every boot.
-<code>coop doctor</code> suggests it when it would help. Stopped
-service containers keep their protection for a later restart. After a VM reboot, co:op&#39;s guard runs
-before an image&#39;s start command and its healthchecks, and refuses to run image code under the old
-protection. Start the service through co:op to get fresh protection.</p>
-<h3 id="your-own-paths-coopignore">Your own paths: .coopignore</h3>
-<p>Add a <code>.coopignore</code> at the repo root to hide your own paths:</p>
-<div class="reference-code-frame"><pre class="code" role="region" aria-label="Your own paths: .coopignore code example" tabindex="0"><code class="language-gitignore"># a file name, matched at any depth
-prod.yml
-# an exact path; its final name stays hidden if the parent moves
-config/stripe.live.json
-# a directory, hidden whole
-vault/
-</code></pre></div>
-<p>Comments go on their own lines, as in <code>.gitignore</code>. <code>prod.yml  # note</code> is one pattern, comment and
-all, and co:op warns about it at launch.</p>
-<p>An exact-path rule also hides its final file or directory name everywhere that <code>.coopignore</code>
-applies, so renaming the parent directory can&#39;t reveal the secret.</p>
-<p>If a box moves a hidden file or folder somewhere no rule matches, the next box and co:op&#39;s own tools
-still hide it wherever it appears in the project. This includes a file hidden by <code>config/*.yml</code> and
-moved by <code>mv config cfg</code>, or a folder moved outside a nested <code>.coopignore</code>&#39;s scope. At its original
-path, the current rules decide whether it&#39;s visible.</p>
-<p>A <code>.coopignore</code> applies below its folder, including to repositories nested inside it, such as
-submodules or worktrees. co:op also reads the <code>.coopignore</code> files above the project, stopping
-before your home folder, or just below <code>/</code> when the project is outside your home. Creating
-<code>sub/.git</code> therefore doesn&#39;t let an agent reveal <code>sub/secret.yml</code> to a new box started in <code>sub/</code>.</p>
-<p>To share hiding rules across projects, put a <code>.coopignore</code> in a parent folder such as
-<code>~/Projects/.coopignore</code>. Paths in that file start from its own folder: <code>app/config/*.yml</code> hides
-<code>config/*.yml</code> in the <code>app</code> project. These rules affect both box visibility and fork merges:
-<code>coop fork merge</code> refuses changes to a hidden file unless you pass <code>--force</code>, and isolated forks
-have no override.</p>
-<p>co:op doesn&#39;t apply <code>~/.coopignore</code> to projects below your home folder, and it ignores a
-<code>.coopignore</code> in a folder owned by another user, such as <code>/tmp</code>.</p>
-<p>A <code>.coopignore</code> must be a readable regular file no larger than 1 MiB. If an invalid <code>.coopignore</code>
-could hide a file that no other rule hides, co:op refuses to start the box and names the invalid
-file.</p>
-<p>A normal <code>coop run</code>, <code>coop loop</code> or <code>coop shell</code> mounts your whole working tree, and <code>.gitignore</code>
-doesn&#39;t control what the agent can read. A file Git ignores, such as <code>serviceAccount.json</code>, stays
-visible unless a hiding rule covers it, so add it to <code>.coopignore</code>.</p>
+<p>The box can&#39;t read <code>.env</code>, private keys or the files you list in <code>.coopignore</code>. <code>coop secrets find</code>
+looks for secrets left in other files, and <code>coop secrets add</code> keeps your app&#39;s API tokens outside the
+box. See <a href="secrets.html">secrets</a> for all three and how hiding works.</p>
+</section><section class="doc-section reference-section" id="your-checkout-and-git"><h2>Your checkout and Git</h2>
 <p>A normal writable run shares your checkout with the agent. The agent can change Git and editor
 files that later run code when you use tools on the host, including files in a new child
 repository. co:op adds safeguards to its own host Git commands, but cannot protect other commands
@@ -322,27 +166,6 @@ file they use lets Git read another repository&#39;s objects, but only ones whos
 known. These checks run before each co:op Git command, so an agent that is still running can swap
 a pointer in between. For independent Git storage that is checked before committed changes enter your
 checkout, use <a href="forks.html#isolated-write-forks"><code>coop fork &lt;name&gt; &lt;target&gt; --isolated</code></a>.</p>
-<h3 id="secrets-inside-files-coop-secrets-find">Secrets inside files: coop secrets find</h3>
-<p>Use <code>coop secrets find</code> to look for credentials inside files. It reports each finding as
-<code>file:line</code> and exits 1 when it finds one.</p>
-<ul>
-<li>The scan still reports files hidden by built-in rules or <code>.coopignore</code> when Git would commit
-them. Hiding a file from the box does not prevent committing or pushing it.</li>
-<li><code>--include-ignored</code> expands the scan to the whole visible tree.</li>
-<li>If the scan can&#39;t read a file, it fails and names that file, so a permission error can&#39;t produce
-a clean result. If it can&#39;t open a folder, the default scan still passes but names the folder
-in a warning, since files Git does not track there were not checked; <code>--include-ignored</code> fails.</li>
-<li>It also lists changed files that can affect what runs on your machine, such as commit hooks,
-editor or agent settings, Compose files and the Makefile. With <code>--include-ignored</code> it also lists
-such files that Git ignores, like <code>.claude/settings.local.json</code>. Review them before running
-anything. This separate report never changes the exit code.</li>
-</ul>
-<p>To make this check ignore a finding you&#39;ve reviewed, add the printed entry to <code>.coopsecretsignore</code>
-at the project root and explain why. The entry identifies that exact finding without storing the
-credential. Adding a line above the finding doesn&#39;t invalidate the entry, but changing the value or
-moving the file does. The exception applies only to this check. Fork merges, checkpoint uploads and
-session redaction still check every finding.</p>
-<p>Check your sandbox setup with <a href="https://coop.dryga.com/docs.html#doctor"><code>coop doctor</code></a>.</p>
 </section><section class="doc-section reference-section" id="toolchain-tool-versions"><h2>Toolchain: .tool-versions</h2>
 <p>A repo with a <code>.tool-versions</code> file at its root and no <code>.agent/Dockerfile</code> gets its tools built
 into an image of their own: co:op&#39;s box plus the versions the file lists, installed with asdf.
@@ -434,7 +257,7 @@ unchanged image restarts nothing.</p>
 <p>Put non-secret defaults for the box under <code>box.env</code> and commit them with the project. Values are
 literal strings, so quote values that look like numbers. Your <code>~/.config/coop/agents/env</code>
 overrides these defaults. Names beginning with <code>COOP_*</code> are reserved for co:op. For an API token
-your app needs, use <a href="networking.html#api-secrets">API secrets</a>, which keep the real value outside the
+your app needs, use <a href="secrets.html#api-secrets">API secrets</a>, which keep the real value outside the
 box.</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Box-only environment: box.env code example" tabindex="0" data-copy-source=""><code class="language-yaml">box:
   env:
@@ -530,8 +353,8 @@ Dockerfile. A project <code>.env</code> can be readable through that mount even 
 You can <a href="https://code.visualstudio.com/remote/advancedcontainers/change-default-source-mount" target="_blank" rel="nofollow noopener">mount a narrower folder</a>.</p>
 <p>VS Code can also <a href="https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials" target="_blank" rel="nofollow noopener">forward a running SSH agent</a>.
 That lets tools in the container use a loaded key while the key file stays on your computer.
-With co:op, the <a href="#ssh-keys-and-agent-forwarding">SSH agent stays outside by default</a> and
-<a href="#hiding-secrets">common secret files are hidden</a>.</p>
+With co:op, the <a href="secrets.html#ssh-keys-and-agent-forwarding">SSH agent stays outside by default</a> and
+<a href="secrets.html">common secret files are hidden</a>.</p>
 <h3 id="what-claude-code-can-read-on-your-mac">What Claude Code can read on your Mac</h3>
 <p>On our Mac, Claude’s Bash tool could read the README in both sandboxes. It could also read <code>.env.coop-demo</code> in Claude’s native sandbox until we added a rule to block it. co:op hid the secret file by default.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What Claude Code can read on your Mac table"><table class="ref ref-wide">
@@ -601,7 +424,7 @@ stacks&#39; mounts.</p>
 start waits only for another start of the same stack. Docker mounts each project folder a service
 binds through a volume bound to the checkout, and checks the path every time it starts the
 container, so a folder swapped for a link out of the checkout fails to mount. Services need Docker
-Engine 26 or later for this. Where co:op&#39;s <a href="#filesystem-protection-contract">filesystem protection</a>
+Engine 26 or later for this. Where co:op&#39;s <a href="secrets.html#filesystem-protection-contract">filesystem protection</a>
 can&#39;t run, a service start still waits until the other boxes in the checkout have stopped.</p>
 <h3 id="starting-and-stopping">Starting and stopping</h3>
 <p>When services are ready, <code>coop up</code> prints a message such as <code>✓ Services ready: db, redis</code>, using the
@@ -770,7 +593,7 @@ Otherwise the service could change files the agent is not allowed to write. The 
 already exist, because Compose can&#39;t create a host directory for a read-only session.</p>
 <p>The file-approval rules above still apply. An agent can create <code>.agent/compose.yml</code> for you, but its
 configuration must pass these checks before co:op starts it.</p>
-<p>Where co:op&#39;s <a href="#filesystem-protection-contract">filesystem protection</a> can&#39;t run, stop any Compose
+<p>Where co:op&#39;s <a href="secrets.html#filesystem-protection-contract">filesystem protection</a> can&#39;t run, stop any Compose
 service that can write to the checkout before starting another service stack. co:op&#39;s error names
 the writable mount and suggests <code>coop down</code>. co:op also refuses mounts nested inside a writable
 service mount: on restart, Docker could open a path that the service had replaced.</p>
@@ -877,7 +700,7 @@ with <code>COOP_IMAGE</code> or built from an <code>.agent/Dockerfile</code> on 
 covered by the checks for co:op&#39;s own image. Filtered runs require co:op&#39;s fixed client base
 and reject images that replace its clients.</p>
 </section>
-        <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="overnight-guide.html"><span>Previous</span>First overnight run</a><a class="docs-pager-next" href="networking.html"><span>Next</span>Networking</a></nav>
+        <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="overnight-guide.html"><span>Previous</span>First overnight run</a><a class="docs-pager-next" href="secrets.html"><span>Next</span>Secrets</a></nav>
         <p class="reference-source"><a href="https://github.com/AndrewDryga/coop/blob/main/docs/box.md" target="_blank" rel="nofollow noopener">View this page on GitHub</a></p>
       </article>
     </div>

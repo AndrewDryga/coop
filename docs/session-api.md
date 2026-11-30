@@ -2115,7 +2115,7 @@ credentials that authorize publication into a co:op prompt or box.
 
 ### API secrets in remote sessions
 
-A remote session uses the same [API secrets](networking.md#api-secrets) as a local run, with
+A remote session uses the same [API secrets](secrets.md#api-secrets) as a local run, with
 the controller as their authority. The job's `secrets` field lists each secret's request lines,
 written as in `box.secrets`, and the job digest covers them. The create request's `secrets` field
 carries each value:

@@ -59,7 +59,7 @@ A malicious instruction in a bug report could trick an agent into posting a toke
 
 Command output can also put a secret in the conversation sent to your model provider. Depending on your plan and settings, that conversation may be used for training. Researchers have recovered some memorized training text by querying a model. If a token appears in a chat or issue, revoke it and issue a new one. [OpenAI’s data policy](https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance) · [Anthropic’s data policy](https://privacy.claude.com/en/articles/10023580-is-my-data-used-for-model-training) · [Training data study](https://arxiv.org/abs/2012.07805)
 
-Keep SSH agent forwarding off. A forwarded SSH agent can let a coding agent log in as you even when your key stays on your laptop. co:op keeps both the key and the agent socket outside the container by default. [How co:op handles SSH keys](box.md#ssh-keys-and-agent-forwarding)
+Keep SSH agent forwarding off. A forwarded SSH agent can let a coding agent log in as you even when your key stays on your laptop. co:op keeps both the key and the agent socket outside the container by default. [How co:op handles SSH keys](secrets.md#ssh-keys-and-agent-forwarding)
 
 If staging looks unhealthy, [emisar](https://emisar.dev/) can give the agent access to container logs without your SSH key. You can require approval for a restart and see the host and exact command before you decide. [Walk through a service investigation](https://emisar.dev/docs/investigate-a-service)
 
@@ -128,8 +128,8 @@ Approving a registry gives the agent access to other packages there, too. If onl
 
 The CLI gets a placeholder. A separate container checks each provider request and adds the real credential before sending it. Code in the agent container can still make approved requests that count against your account. [How co:op handles provider credentials](networking.md#provider-credentials-stay-outside-the-box)
 
-Your app's own API tokens work the same way. The box gets a decoy, and co:op adds the real token only on the requests you approve. [Keep API secrets outside the box](networking.md#api-secrets)
+Your app's own API tokens work the same way. The box gets a decoy, and co:op adds the real token only on the requests you approve. [Keep API secrets outside the box](secrets.md#api-secrets)
 
-Files the agent can read can still reach its provider. Add private files such as `customers.csv` to `.coopignore`. Cloud connectors on your provider account keep their own access. [Choose which files to hide](box.md#hiding-secrets)
+Files the agent can read can still reach its provider. Add private files such as `customers.csv` to `.coopignore`. Cloud connectors on your provider account keep their own access. [Choose which files to hide](secrets.md)
 
 [Try the file and network checks in a disposable project](https://coop.dryga.com/sandbox-guide.html).
