@@ -59,7 +59,8 @@ Build *to* them, then *check the diff against them*.
    jointly determine readiness; a green test does not replace review or vice versa. Use one
    independent reviewer for substantive work, two for consequential architecture/security
    decisions, and self-review for spelling or fully specified mechanical edits.
-5. **Commit** — one focused commit for this task; keep `log.md` (the *what + why*) current.
+5. **Commit** — one focused commit for this task; keep `log.md` (the *what + why*) current, and tick each
+   subtask `- [x]` in `task.md` as soon as its part is committed and checked, so `coop tasks` shows real progress.
 6. **Final snapshot** — after the commit, refresh `state.md` in `10_in_progress/`: preserve the
    useful summary and traps, set `Status` to `complete`, and set `Next action` to `none`.
 7. **Done** — as the final filesystem action, call `tasks_complete` in a box with the `coop-tasks`
