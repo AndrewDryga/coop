@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,6 +95,91 @@ func TestModelStreamCancellationClosesIdleUpstream(t *testing.T) {
 	case <-ended:
 	case <-time.After(time.Second):
 		t.Fatal("cancelled model stream left the upstream request running")
+	}
+}
+
+func TestModelStreamOutlivesGeneralHeaderTimeout(t *testing.T) {
+	web := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(600 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: reply\n\n")
+	}))
+	web.EnableHTTP2 = true
+	web.StartTLS()
+	defer web.Close()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = web.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	// The connector's general timeout, as identityManager.httpClient sets it.
+	transport.ResponseHeaderTimeout = 100 * time.Millisecond
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, web.URL, nil)
+	response, err := forwardModelStream(request, workerRoundTripper{transport})
+	if err != nil {
+		t.Fatalf("model stream with a slow first response was cut: %v", err)
+	}
+	defer response.Body.Close()
+	if raw, err := io.ReadAll(response.Body); err != nil || string(raw) != "data: reply\n\n" {
+		t.Fatalf("slow model reply = %q %v", raw, err)
+	}
+}
+
+// blackHoleConn stops delivering inbound bytes once the peer goes silent, as a
+// dropped route or a frozen controller would.
+type blackHoleConn struct {
+	net.Conn
+	silent <-chan struct{}
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *blackHoleConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.silent:
+		<-c.closed
+		return 0, net.ErrClosed
+	default:
+		return c.Conn.Read(p)
+	}
+}
+
+func (c *blackHoleConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func TestModelStreamCutsSilentPeerWhileWaitingForHeaders(t *testing.T) {
+	interval, timeout := modelStreamPingInterval, modelStreamPingTimeout
+	modelStreamPingInterval, modelStreamPingTimeout = 20*time.Millisecond, 100*time.Millisecond
+	defer func() { modelStreamPingInterval, modelStreamPingTimeout = interval, timeout }()
+	silent := make(chan struct{})
+	web := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(silent)
+		<-r.Context().Done()
+	}))
+	web.EnableHTTP2 = true
+	web.StartTLS()
+	defer web.Close()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = web.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		connection, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &blackHoleConn{Conn: connection, silent: silent, closed: make(chan struct{})}, nil
+	}
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, web.URL, nil)
+	start := time.Now()
+	response, err := forwardModelStream(request, workerRoundTripper{transport})
+	if err == nil {
+		_ = response.Body.Close()
+		t.Fatal("silent peer produced a model response")
+	}
+	if waited := time.Since(start); waited > 2*time.Second {
+		t.Fatalf("silent peer was cut only after %v", waited)
 	}
 }
 

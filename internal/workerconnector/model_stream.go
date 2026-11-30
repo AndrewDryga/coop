@@ -16,6 +16,12 @@ import (
 	"golang.org/x/net/http2"
 )
 
+// The controller sends no headers until the provider's first byte, which a
+// queued or slow model can delay well past the connector's general timeout, so
+// a model stream has no header deadline: these PINGs cut a dead peer, and the
+// caller's context bounds the request.
+var modelStreamPingInterval, modelStreamPingTimeout = 20 * time.Second, 10 * time.Second
+
 // A model can be silent, or send only tiny events, for minutes. Regular PINGs
 // keep its dedicated connection alive even when incoming DATA would suppress
 // net/http's idle-read PING. Closing the response owns all connection cleanup.
@@ -109,12 +115,7 @@ func forwardModelStream(request *http.Request, original workerRoundTripper) (*ht
 	}
 
 	body := &modelStreamBody{done: make(chan struct{}), client: client, stopRequest: stopRequest}
-	go body.keepAlive(request.Context(), 20*time.Second, 10*time.Second)
-	var headerTimer *time.Timer
-	if transport.ResponseHeaderTimeout > 0 {
-		headerTimer = time.AfterFunc(transport.ResponseHeaderTimeout, func() { _ = client.Close() })
-		defer headerTimer.Stop()
-	}
+	go body.keepAlive(request.Context(), modelStreamPingInterval, modelStreamPingTimeout)
 	handedOff = true
 	response, err := client.RoundTrip(request)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -94,5 +95,49 @@ func TestModelRelayRequiresFrozenAccountAndRuntimeCustody(t *testing.T) {
 	f.runtimeCleanupFailed(bound.ID)
 	if got := post("work", bound.JobDigest); got != 403 {
 		t.Fatalf("uncertain runtime received grant: %d", got)
+	}
+}
+
+type failingModelAccess struct{ scriptedModelAccess }
+
+func (*failingModelAccess) ForwardModel(context.Context, string, string, string, string, *http.Request) (*http.Response, error) {
+	return nil, errors.New("http2: client connection force closed via ClientConn.Close")
+}
+
+func TestModelForwardFailureIsLogged(t *testing.T) {
+	var logs bytes.Buffer
+	f := newSessionFixture(t, Config{StateRoot: filepath.Join(t.TempDir(), "state"), SourceConfig: &config.Config{ConfigDir: t.TempDir()},
+		ModelAccess: &failingModelAccess{}, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+		Runner: RunnerFunc(func(_ context.Context, _ session.Session, turn session.Turn) (session.Turn, error) { return turn, nil })}, "")
+	defer f.Stop()
+	if err := f.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.Job.ModelCredentials = "controller"
+	f.Job.Targets = []string{"claude:sonnet@work"}
+	bound, err := f.CreateRemoteSession(t.Context(), "create", f.request(t, "central-job"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := f.reserveRuntimeResources(bound.ID, f.Job.Resources); !ok {
+		t.Fatal("could not reserve runtime")
+	}
+	web := httptest.NewServer(NewHTTPHandler(f.Service))
+	defer web.Close()
+	grant := strings.Repeat("grant-", 8)
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		web.URL+"/v1/model-access/"+bound.ID+"/forward/claude/api.anthropic.com/v1/messages", strings.NewReader("{}"))
+	request.Header.Set("X-Coop-Model-Grant", grant)
+	resp, err := web.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("failed forward = %d", resp.StatusCode)
+	}
+	if !strings.Contains(logs.String(), `"msg":"controller model forward failed"`) ||
+		!strings.Contains(logs.String(), "force closed via ClientConn.Close") || strings.Contains(logs.String(), grant) {
+		t.Fatalf("forward failure log = %s", logs.String())
 	}
 }

@@ -107,7 +107,10 @@ func (h *sessionHTTPHandler) modelAccess(w http.ResponseWriter, r *http.Request)
 		},
 			ModifyResponse: func(response *http.Response) error { response.Header.Del("Set-Cookie"); return nil },
 			ErrorLog:       log.New(io.Discard, "", 0), FlushInterval: -1,
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+				// The box sees only a generic 502; the service log keeps the cause.
+				s.log.Warn("controller model forward failed", "session_id", bound.ID,
+					"provider", parts[2], "error", err)
 				http.Error(w, "controller model unavailable", http.StatusBadGateway)
 			}}
 		proxy.ServeHTTP(w, in)

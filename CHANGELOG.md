@@ -9,6 +9,12 @@
   fast mode. Before, a rung that left them out took the first rung's, so a plain `claude` rung
   after `claude:opus/high+fast` still ran Opus in fast mode.
 
+- **Slow model replies on remote workers.** A model request a worker forwards to the controller is
+  no longer cut when its first response takes longer than the connector's request timeout (one
+  minute by default), so a queued or slow provider call now finishes instead of failing with
+  `502 controller model unavailable`. HTTP/2 pings still close a connection whose controller stops
+  answering, and the session service now logs why a model request failed.
+
 ## 16.0.0
 
 - **API secrets.** A box can use an API token, such as `GH_TOKEN`, without holding it. Save it with
