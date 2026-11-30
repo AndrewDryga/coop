@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop tasks watch --json` writes an empty `tasks`, `executions` or `forks` list as `[]`. Before,
+  an empty list came out as `null`.
 - When a launch, loop or `coop fork stop` recovers interrupted filtered network runs, its note now
   points at `coop net runs --all-projects`. The recovery covers every project on this computer, so
   the old pointer at `coop net runs` often showed none of the runs it named.

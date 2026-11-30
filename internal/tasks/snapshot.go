@@ -440,6 +440,11 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 	})
 	sort.Strings(snapshot.Problems)
 	snapshot.Problems = slices.Compact(snapshot.Problems)
+	// The always-present lists encode as [] when empty, never null, so a JSON reader handles one shape.
+	snapshot.Queues = nonNil(snapshot.Queues)
+	snapshot.Tasks = nonNil(snapshot.Tasks)
+	snapshot.Executions = nonNil(snapshot.Executions)
+	snapshot.Forks = nonNil(snapshot.Forks)
 	return snapshot
 }
 
@@ -477,4 +482,12 @@ func (snapshot ProjectSnapshot) ActiveExecutions() int {
 		}
 	}
 	return n
+}
+
+// nonNil is list, or an empty one in place of nil.
+func nonNil[T any](list []T) []T {
+	if list == nil {
+		return []T{}
+	}
+	return list
 }

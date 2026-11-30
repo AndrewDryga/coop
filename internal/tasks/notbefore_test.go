@@ -361,6 +361,33 @@ func TestTaskWatchJSONCarriesATasksWaits(t *testing.T) {
 	}
 }
 
+// coop tasks watch --json writes an empty list as [], never null, so a script reads one shape.
+func TestTaskWatchJSONWritesEmptyListsAsArrays(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "shop")
+	root := filepath.Join(repo, TasksRoot)
+	if err := ScaffoldStateDirs(root); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	var err error
+	out := captureStdout(t, func() { code, err = TasksWatch(Host{}, repo, []string{root}, true) })
+	if code != 0 || err != nil {
+		t.Fatalf("watch --json = %d, %v", code, err)
+	}
+	var snapshot map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out), &snapshot); err != nil {
+		t.Fatalf("bad json: %v\n%s", err, out)
+	}
+	for _, field := range []string{"tasks", "executions", "forks"} {
+		if got := string(snapshot[field]); got != "[]" {
+			t.Errorf("%s = %s, want []", field, got)
+		}
+	}
+	if got := string(snapshot["queues"]); !strings.HasPrefix(got, "[") {
+		t.Errorf("queues = %s, want a list", got)
+	}
+}
+
 // lint names a not_before it cannot read and says what Coop does with it: the task does not wait.
 // A value that reads, and an archived task's, are left alone.
 func TestLintNamesANotBeforeItCannotRead(t *testing.T) {
