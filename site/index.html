@@ -73,10 +73,9 @@
         </li>
         <li class="step">
           <h2>Secrets stay protected</h2>
-          <p>Files like .env stay where they are, and the box cannot read their contents.</p>
-          <p><code>coop secrets find</code> scans file contents for possible secrets.</p>
-          <p>Hide more paths with <code>.coopignore</code>.</p>
-          <p>Your app’s API tokens stay outside too: the box gets a decoy.</p>
+          <p>The box can’t read <code>.env</code>, private keys or the files you list in <code>.coopignore</code>.</p>
+          <p><code>coop secrets find</code> catches secrets left in your code.</p>
+          <p><code>coop secrets add</code> gives the box a decoy for an API token. co:op swaps in the real one only on requests you approve.</p>
         </li>
         <li class="step">
           <h2>Networking is restricted</h2>

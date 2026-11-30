@@ -128,14 +128,14 @@ ChatGPT sign-in and shows how to check what Codex can read.
 
 - The box mounts one folder: your project. Your home folder, SSH keys, cloud logins and other repos
   aren't in it.
-- Secret files like `.env` stay on your computer, and the box cannot read their contents.
-  `coop secrets find` looks for secrets inside your other files, and `.coopignore` hides more paths.
+- The box can't read `.env`, private keys or the files you list in `.coopignore`.
+  `coop secrets find` catches secrets left in your code.
+- [`coop secrets add`](https://coop.dryga.com/networking.html#api-secrets) gives the box a decoy for
+  each API token your app uses. co:op swaps in the real token only on requests you approve.
 - Networking is filtered by default: the box reaches your AI provider and the domains you approve.
   Everything else is blocked, so your code can't go anywhere you haven't approved.
 - Each repository has its own agent history and settings, so the box can't see your other projects'
-  conversations. Provider credentials stay outside the box, and so do the
-  [API secrets](https://coop.dryga.com/networking.html#api-secrets) your app uses: the box gets a
-  decoy, swapped for the real value only on requests you approve.
+  conversations. Provider credentials stay outside the box.
 - There are no Git credentials inside. The agent commits in your name, and you decide what leaves
   your computer.
 
