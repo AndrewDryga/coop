@@ -182,7 +182,7 @@ func TestSSHAccessLiveWithARealAgentAndServer(t *testing.T) {
 	}
 	logDir := filepath.Join(t.TempDir(), "ssh-runs")
 	t.Cleanup(func() { _, _ = docker("volume", "rm", "-f", access.volume) })
-	channel, runLog, err := access.startLogged(ctx, rt, gateway, "", "", logDir, "", "/work/app")
+	channel, runLog, err := access.startLogged(ctx, rt, gateway, "", "", logDir, t.TempDir(), "", "/work/app")
 	if err != nil {
 		t.Fatalf("start SSH access: %v", err)
 	}

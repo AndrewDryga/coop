@@ -426,7 +426,7 @@ func TestSSHAccessStartRecordsThroughTheChannel(t *testing.T) {
 	access := &sshAccess{volume: NewSSHChannelVolume(), upstream: upstream, grants: []networkstate.SSHGrant{
 		{Host: "github.com", Port: 22, UseKey: sshKeyA.Fingerprint, HostKeys: []string{sshTestHostKey(t)}}}}
 	logDir := filepath.Join(t.TempDir(), "ssh-runs")
-	channel, log, err := access.startLogged(t.Context(), rt, "img", "", "", logDir, "", "/work/app")
+	channel, log, err := access.startLogged(t.Context(), rt, "img", "", "", logDir, t.TempDir(), "", "/work/app")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -52,6 +52,10 @@ func (a *app) cmdApprove(args []string) (int, error) {
 }
 
 func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {
+	// A run waiting on an SSH question waits for at most a minute, so those come first.
+	if err := answerSSHPrompts(ctx, repo, confirm, os.Stderr); err != nil {
+		return 1, err
+	}
 	review, err := box.ReviewProjectNetworkContext(ctx, a.cfg, repo)
 	if err != nil {
 		return 1, err
@@ -115,6 +119,13 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 	repo, err := netApprovalProject(a.cfg.RepoOverride)
 	if err != nil {
 		return 1, err
+	}
+	// A waiting SSH question is shown, so the person knows to answer it in a terminal, and refuses
+	// like any other question.
+	if waiting, err := showSSHPrompts(repo, os.Stderr); err != nil {
+		return 1, err
+	} else if waiting {
+		return 1, refused
 	}
 	needed, err := box.ProjectNetworkReviewNeeded(a.cfg, repo)
 	if err != nil {

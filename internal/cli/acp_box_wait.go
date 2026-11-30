@@ -667,6 +667,13 @@ func (w *acpBoxWait) follow(child *acpproxy.Child, word io.ReadCloser) {
 				go w.yield()
 				continue
 			}
+			if err == nil && b[0] == acpSSHQuestion {
+				var text []byte
+				if text, err = readACPSSHQuestion(word); err == nil {
+					w.notify(string(text))
+					continue
+				}
+			}
 			waiting := err == nil && b[0] == acpLaunchWaiting
 			w.mu.Lock()
 			if w.launchWaits == nil {
@@ -688,6 +695,21 @@ func (w *acpBoxWait) follow(child *acpproxy.Child, word io.ReadCloser) {
 			}
 		}
 	}()
+}
+
+// readACPSSHQuestion reads the line after an acpSSHQuestion word.
+func readACPSSHQuestion(r io.Reader) ([]byte, error) {
+	var size [2]byte
+	if _, err := io.ReadFull(r, size[:]); err != nil {
+		return nil, err
+	}
+	n := int(size[0])<<8 | int(size[1])
+	if n > acpSSHQuestionMax {
+		return nil, errors.New("an SSH question line is too long")
+	}
+	text := make([]byte, n)
+	_, err := io.ReadFull(r, text)
+	return text, err
 }
 
 // heedLaunchWait acts on the session's child saying it waits for the lock, however it came to: the check
@@ -736,27 +758,21 @@ const (
 	acpLaunchWaiting  = 'w'
 	acpLaunchDone     = 'd'
 	acpLaunchOwnBoxes = 'o' // the session's parked boxes are all that keep it out
+	// acpSSHQuestion is followed by a two-byte length and the line saying an approve: always SSH
+	// question waits for coop approve. One write carries it all, so it never interleaves.
+	acpSSHQuestion = 'q'
+	// acpSSHQuestionMax keeps that write within the pipe's atomic size (PIPE_BUF is 512 on macOS).
+	acpSSHQuestionMax = 512 - 3
 )
 
 // acpLaunchWaitReporter is how an inner child tells its supervisor about the lock, nil if it did not ask:
 // box.RunSpec.OnServiceLaunchWait and box.RunSpec.OnOwnBoxesHoldLaunch.
 func acpLaunchWaitReporter() (func(waiting bool), func()) {
-	fd, err := strconv.Atoi(os.Getenv(acpLaunchWaitEnv))
-	if err != nil || fd < 3 {
+	fd, ok := acpChildWordFD()
+	if !ok {
 		return nil, nil
 	}
-	syscall.CloseOnExec(fd) // docker has no use for it, and would hold it open after this child is gone
-	// Write by number, never through an *os.File: the descriptor is inherited for the process's life,
-	// and a file wrapping it would close it from its finalizer once these funcs are dropped, closing
-	// whatever file has reused that number by then.
-	word := func(b byte) {
-		for {
-			// A supervisor that stopped listening is stopping this child too, so other errors are dropped.
-			if _, err := syscall.Write(fd, []byte{b}); err != syscall.EINTR {
-				return
-			}
-		}
-	}
+	word := func(b byte) { acpChildWrite(fd, []byte{b}) }
 	return func(waiting bool) {
 		if waiting {
 			word(acpLaunchWaiting)
@@ -764,6 +780,46 @@ func acpLaunchWaitReporter() (func(waiting bool), func()) {
 			word(acpLaunchDone)
 		}
 	}, func() { word(acpLaunchOwnBoxes) }
+}
+
+// acpSSHNoticeReporter is how an inner child has its editor told that an approve: always SSH
+// question waits (box.RunSpec.SSHNotice), nil if it has no supervisor to tell.
+func acpSSHNoticeReporter() func(string) {
+	fd, ok := acpChildWordFD()
+	if !ok {
+		return nil
+	}
+	return func(text string) { acpChildWrite(fd, acpSSHQuestionWord(text)) }
+}
+
+// acpSSHQuestionWord frames text for the supervisor, cut to fit one atomic write.
+func acpSSHQuestionWord(text string) []byte {
+	if len(text) > acpSSHQuestionMax {
+		text = strings.ToValidUTF8(text[:acpSSHQuestionMax], "")
+	}
+	return append([]byte{acpSSHQuestion, byte(len(text) >> 8), byte(len(text))}, text...)
+}
+
+// acpChildWordFD is the descriptor an inner child tells its supervisor on, if it was given one.
+func acpChildWordFD() (int, bool) {
+	fd, err := strconv.Atoi(os.Getenv(acpLaunchWaitEnv))
+	if err != nil || fd < 3 {
+		return 0, false
+	}
+	syscall.CloseOnExec(fd) // docker has no use for it, and would hold it open after this child is gone
+	return fd, true
+}
+
+// acpChildWrite writes by number, never through an *os.File: the descriptor is inherited for the
+// process's life, and a file wrapping it would close it from its finalizer once its users are
+// dropped, closing whatever file has reused that number by then.
+func acpChildWrite(fd int, data []byte) {
+	for {
+		// A supervisor that stopped listening is stopping this child too, so other errors are dropped.
+		if _, err := syscall.Write(fd, data); err != syscall.EINTR {
+			return
+		}
+	}
 }
 
 // start runs the poll loop until close. A nil wait starts nothing.

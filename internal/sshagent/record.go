@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 )
@@ -56,18 +55,11 @@ type RunLog struct {
 // OpenRunLog creates <dir>/<run>.jsonl, and dir itself owner-only when missing. run is a run ID of
 // 32 lowercase hex characters; an existing log is never appended to, so two runs never share one.
 func OpenRunLog(dir, run, project, mode string) (*RunLog, error) {
-	if len(run) != 32 || strings.Trim(run, "0123456789abcdef") != "" {
+	if !validRunID(run) {
 		return nil, fmt.Errorf("sshagent: %q is not a run ID", run)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := ownerOnlyDir(dir); err != nil {
 		return nil, err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("sshagent: %s is not an owner-only folder", dir)
 	}
 	file, err := os.OpenFile(filepath.Join(dir, run+".jsonl"), os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o600)
 	if err != nil {

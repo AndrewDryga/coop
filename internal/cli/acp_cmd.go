@@ -414,6 +414,8 @@ func (a *app) cmdACP(args []string) (int, error) {
 	}
 	spec.HandshakeOnly = os.Getenv(acpHandshakeEnv) == "1"
 	spec.OnServiceLaunchWait, spec.OnOwnBoxesHoldLaunch = acpLaunchWaitReporter()
+	// The person in the editor answers approve: always SSH questions with coop approve.
+	spec.SSHQuestions, spec.SSHNotice = true, acpSSHNoticeReporter()
 	controllerJob, err := box.ControllerJobFromEnvironment()
 	if err != nil {
 		return 1, err
