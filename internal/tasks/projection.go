@@ -445,9 +445,22 @@ func MaterializeForkProjection(assignment ForkAssignment) error {
 		return errors.New("cannot materialize an unselected fork assignment")
 	}
 	if existing, err := openAssignedProjection(assignment.AuthorityRepo, assignment.Owner); err == nil {
-		_ = existing.Close()
-		if _, err := ValidateForkProjection(assignment.AuthorityRepo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner); err != nil {
+		defer existing.Close()
+		projected, err := validateForkProjectionOpened(assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner, existing)
+		if err != nil {
 			return err
+		}
+		// Only clear the accepted handoff. A newer projected reason after a crash still needs the host.
+		if assignment.Owner.Phase == ForkAssignmentPaused && assignment.Owner.ProjectionDigest == projected.Digest &&
+			assignment.Task.Item.NeedsHost == "" && projected.Item.NeedsHost != "" {
+			taskRoot, err := openProjectedTask(existing, projected.State, assignment.Task.Item.ID)
+			if err != nil {
+				return err
+			}
+			defer taskRoot.Close()
+			if err := setTaskNeedsHostRoot(taskRoot, ""); err != nil {
+				return fmt.Errorf("clear the resumed host handoff from the paused fork copy: %w", err)
+			}
 		}
 		if err := ensureForkProposalOutbox(assignment.AuthorityRepo, assignment.Owner); err != nil {
 			return err
@@ -720,8 +733,9 @@ func validateForkProjectionOpened(canonicalRoot, id string, owner ForkTaskOwner,
 	if err != nil {
 		return ProjectionResult{}, fmt.Errorf("read projected task.md: %w", err)
 	}
-	_, body := SplitFrontmatter(string(data))
+	fields, body := SplitFrontmatter(string(data))
 	item.Subtasks, item.SubtaskLabels = scanSubtasks(body)
+	item.NeedsHost = sanitizeCell(strings.TrimSpace(fields[needsHostField]))
 	return ProjectionResult{Item: item, State: foundState, Digest: digest}, nil
 }
 

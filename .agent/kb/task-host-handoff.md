@@ -1,0 +1,29 @@
+---
+name: task-host-handoff
+description: host-required tasks keep their lifecycle and evidence while box scheduling leaves them for a host session
+subsystem: tasks
+sources: [internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/channel.go, internal/tasks/assignment.go, internal/tasks/projection.go, internal/tasks/watch.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/banners.go, internal/tasks/needs_host_test.go, internal/taskmcp/needs_host_test.go, internal/loop/needs_host_test.go]
+updated: 2026-11-29
+---
+
+`needs_host: <reason>` in task.md keeps Todo and InProgress tasks out of box assignment.
+It is scheduling metadata, not a state or completion. `tasks_update_state` publishes the marker
+after saving the snapshot and log under the existing lease. Required checks stay open, and
+candidate artifacts and the checklist stay intact. The host can claim the task; box sessions cannot.
+Remove the marker on the host when box work can resume.
+
+The plain picker checks claims and leases before counting an idle host wait. Otherwise a host
+session actively checking a marked task could be mistaken for a drained queue. A host handoff
+also releases the task-limit selection and skips terminal-action correction, but still goes
+through the attempt's history and completion-window audits. Completed work still gets final
+review; host work remains unfinished.
+
+A fork retains its paused assignment and candidate. Record host results in the retained fork's
+projected task, then clear the marker in both canonical and projected task.md. Clearing only the
+canonical marker clears the projected copy only when it matches the last accepted digest; a
+newer unaccepted handoff survives. That write uses the already-open projection/task handles,
+never the path returned by validation.
+
+## Changelog
+- 2026-11-29 — introduced host handoff; regressions reproduce ownership bypass, newer-marker
+  loss, and terminal correction wrongly retrying a host handoff.

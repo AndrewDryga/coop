@@ -81,7 +81,9 @@ func forkAssignmentCandidates(hosts []string) (owned, unowned []QueuedTask, fore
 			}
 			candidate := QueuedTask{Root: root, Item: item}
 			if !ok {
-				unowned = append(unowned, candidate)
+				if item.NeedsHost == "" {
+					unowned = append(unowned, candidate)
+				}
 				continue
 			}
 			if record.Kind == TaskOwnerFork {
@@ -198,6 +200,20 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 				foreign = true
 				continue
 			}
+			if candidate.Item.NeedsHost != "" && (record.Fork.Phase == ForkAssignmentPreparing ||
+				record.Fork.Phase == ForkAssignmentWorking || record.Fork.Phase == ForkAssignmentPaused) {
+				current, exists, currentErr := CurrentTask(candidate.Root, candidate.Item.ID)
+				if currentErr != nil {
+					return ForkAssignment{}, currentErr
+				}
+				if !exists || current.State != candidate.Item.State {
+					continue
+				}
+				if current.NeedsHost != "" {
+					return ForkAssignment{Outcome: ForkAssignmentUnavailable, Task: QueuedTask{Root: candidate.Root, Item: current}}, nil
+				}
+				candidate.Item = current
+			}
 			if frozen && !rework[record.Fork.AssignmentID] {
 				continue
 			}
@@ -244,6 +260,15 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 			if !currentOK || current.State != candidate.Item.State {
 				_ = lock.Close()
 				_ = lease.Release()
+				continue
+			}
+			if current.NeedsHost != "" {
+				if err := errors.Join(lock.Close(), lease.Release()); err != nil {
+					return ForkAssignment{}, err
+				}
+				if ok && record.Kind == TaskOwnerFork && record.Fork.Fork == request.Fork {
+					return ForkAssignment{Outcome: ForkAssignmentUnavailable, Task: QueuedTask{Root: candidate.Root, Item: current}}, nil
+				}
 				continue
 			}
 			if ok {

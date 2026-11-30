@@ -4892,6 +4892,25 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 			} else if claimed {
 				continue
 			}
+			current, ok, currentErr := CurrentTask(candidate.Root, candidate.Item.ID)
+			if currentErr != nil {
+				return TaskAssignment{}, errors.Join(currentErr, lease.Release())
+			}
+			if !ok || current.State != candidate.Item.State {
+				if err := lease.Release(); err != nil {
+					return TaskAssignment{}, err
+				}
+				changed = true
+				break
+			}
+			candidate.Item = current
+			if current.NeedsHost != "" {
+				busy.Host++
+				if err := lease.Release(); err != nil {
+					return TaskAssignment{}, err
+				}
+				continue
+			}
 			return TaskAssignment{
 				Counts: counts, Task: candidate, Lease: lease, Outcome: assignmentReady, Busy: busy,
 			}, nil
@@ -4901,7 +4920,7 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 		}
 
 		for _, candidate := range todo {
-			if index.waiting(candidate.Item) {
+			if candidate.Item.NeedsHost == "" && index.waiting(candidate.Item) {
 				// SettleTaskWaits releases a wait for a task, or hands one it can never meet to a
 				// person. A not_before time passes by itself.
 				busy.addWaiting(index, candidate.Item)
@@ -4933,6 +4952,25 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 			} else if claimed {
 				continue
 			}
+			current, ok, currentErr := CurrentTask(candidate.Root, candidate.Item.ID)
+			if currentErr != nil {
+				return TaskAssignment{}, errors.Join(currentErr, lease.Release())
+			}
+			if !ok || current.State != candidate.Item.State {
+				if err := lease.Release(); err != nil {
+					return TaskAssignment{}, err
+				}
+				changed = true
+				break
+			}
+			candidate.Item = current
+			if current.NeedsHost != "" {
+				busy.Host++
+				if err := lease.Release(); err != nil {
+					return TaskAssignment{}, err
+				}
+				continue
+			}
 			if err := MoveTaskDir(candidate.Root, candidate.Item, StateInProgress); err != nil {
 				_ = lease.Release()
 				if strings.Contains(err.Error(), "changed state under us") {
@@ -4953,8 +4991,8 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 			continue
 		}
 		// A scoped task that waits for another one is not workable now, as a parked one is not.
-		if onlyID != "" && len(inProgress)+len(todo) == busy.Waiting {
-			return TaskAssignment{Counts: counts, Outcome: AssignmentDrained}, nil
+		if onlyID != "" && len(inProgress)+len(todo) == busy.Waiting+busy.Host {
+			return TaskAssignment{Counts: counts, Outcome: AssignmentDrained, Busy: busy}, nil
 		}
 		if counts.Todo+counts.Doing == 0 {
 			return TaskAssignment{Counts: counts, Outcome: AssignmentDrained}, nil
@@ -4964,6 +5002,10 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 		// this run and nothing belongs to another controller. That is a drained queue, so the run
 		// goes on to its final review instead of stopping as it does on foreign-held work. Busy
 		// says when the next task can start.
+		if busy.Host > 0 && busy.Host+busy.Waiting == counts.Todo+counts.Doing &&
+			busy.Busy+busy.Stalled+busy.Owned == 0 {
+			return TaskAssignment{Counts: counts, Outcome: AssignmentDrained, Busy: busy}, nil
+		}
 		if busy.NotYet > 0 && busy.Waiting == counts.Todo+counts.Doing {
 			return TaskAssignment{Counts: counts, Outcome: AssignmentDrained, Busy: busy}, nil
 		}

@@ -58,20 +58,21 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_claim",
-		description: "Claim a task before you work on it: a todo task moves into 10_in_progress/ and this session becomes its owner, so a coop loop or another session leaves it alone until you complete, block or release it, or this session ends. Claiming a task already in progress makes it yours when nobody else holds it. Refused when another live process holds or claims the task; a blocked task waits for a human's answer, a todo task waits for its not_before time when it has one, and a done task stays archived.",
+		description: "Claim a task before you work on it: a todo task moves into 10_in_progress/ and this session becomes its owner, so a coop loop or another session leaves it alone until you complete, block or release it, or this session ends. Claiming a task already in progress makes it yours when nobody else holds it. Refused when another live process holds or claims the task; a blocked task waits for a human's answer, a todo task waits for its not_before time when it has one, a needs_host task must be resumed in a host session, and a done task stays archived.",
 		schema:      object(map[string]any{"id": idProp()}, "id"),
 		run:         (*Server).claim,
 		session:     true,
 	},
 	{
 		name:        "tasks_update_state",
-		description: "Patch state.md: send id and one or more fields to change. Omitted fields keep their saved values. Refresh before each commit and before pausing. A complete status is refused while Done so far or Traps still holds the template's <…> text.",
+		description: "Patch state.md: send id and one or more fields to change. Omitted fields keep their saved values. Refresh before each commit and before pausing. Set needs_host to a short one-line reason when this task needs a host session: Coop records the reason and state, then marks the task for a host session. The host removes needs_host from task.md when it can run in a box again. A complete status cannot be combined with needs_host. A complete status is refused while Done so far or Traps still holds the template's <…> text.",
 		schema: withExample(withMinProperties(object(map[string]any{
 			"id":          idProp(),
 			"status":      textProp("Where the task stands, e.g. in progress — tests next.", false, blockLimit),
 			"done_so_far": textProp("What is finished and verified. Use the literal string \"—\" if nothing is finished.", true, blockLimit),
 			"next_action": textProp("The next concrete step. If changing it to no next action, send the literal string \"none\"; never send null/empty.", false, blockLimit),
 			"traps":       textProp("Gotchas for the next agent. If changing it when there are none, send the literal string \"—\"; never send null/empty.", true, blockLimit),
+			"needs_host":  textProp("Optional one-line reason this task requires a host session. Omit to leave the marker unchanged; never send null or empty. Stop working the task after recording it.", false, lineLimit),
 		}, "id"), 2), map[string]any{
 			"id": "<exact task id>", "next_action": "Run the focused regression",
 		}),
@@ -88,7 +89,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_complete",
-		description: "Move the task into 99_done/ after required verification passed. List every required check that did not run after your final edits in unrun_checks, or send [] when all of them ran; a nonempty list refuses completion, so run those checks, or block on the missing authority with tasks_block. Normal implementation needs its task-bound commit. If the task is already satisfied or an investigation reasonably could not reproduce the issue, send outcome plus concrete reason and evidence to close without a fake commit. A task the review reopened, whose existing commit already meets the finding, re-closes with a normal completion, without outcome. Human decisions use tasks_block. Before calling, promote any promised logs from tmp/ to artifacts/ and verify their durable paths, not links back into tmp/. Keep evidence in artifacts/, not compiled programs or rebuildable bulk: put those in tmp/ and record a binary's commit, sha256 and build command in log.md. Requires a nonempty, fully checked checklist. Refused while state.md's Done so far or Traps still holds the template's <…> text, or while log.md has no entry saying what changed and why: Coop's own notes do not count, and a no-change outcome's reason and evidence become its entry. Refused for a blocked task, which waits for a human's answer, and when another live process holds the task.",
+		description: "Move the task into 99_done/ after required verification passed. List every required check that did not run after your final edits in unrun_checks, or send [] when all of them ran; a nonempty list refuses completion, so run those checks. If a required check needs host-only access, record needs_host with tasks_update_state and resume it in a host session; use tasks_block only for a human decision. Normal implementation needs its task-bound commit. If the task is already satisfied or an investigation reasonably could not reproduce the issue, send outcome plus concrete reason and evidence to close without a fake commit. A task the review reopened, whose existing commit already meets the finding, re-closes with a normal completion, without outcome. Before calling, promote any promised logs from tmp/ to artifacts/ and verify their durable paths, not links back into tmp/. Keep evidence in artifacts/, not compiled programs or rebuildable bulk: put those in tmp/ and record a binary's commit, sha256 and build command in log.md. Requires a nonempty, fully checked checklist. Refused while state.md's Done so far or Traps still holds the template's <…> text, or while log.md has no entry saying what changed and why: Coop's own notes do not count, and a no-change outcome's reason and evidence become its entry. Refused for a blocked task, which waits for a human's answer, and when another live process holds the task.",
 		schema: object(map[string]any{
 			"id":       idProp(),
 			"outcome":  enumProp("Omit for normal implementation completion. No-change choices require reason and evidence.", "already_satisfied", "could_not_reproduce", "wont_fix"),
@@ -96,7 +97,7 @@ var toolTable = []tool{
 			"evidence": textProp("Existing implementation and verification evidence, or exact reproduction attempts and retained logs; required with outcome.", true, blockLimit),
 			"unrun_checks": map[string]any{
 				"type":        "array",
-				"description": "Every required check that did not run after your final edits, one per item. Send [] only when all of them ran. A nonempty list refuses completion: run those checks, or block on the missing authority with tasks_block.",
+				"description": "Every required check that did not run after your final edits, one per item. Send [] only when all of them ran. A nonempty list refuses completion: run those checks, or record needs_host with tasks_update_state if they require host-only access. Use tasks_block only for a human decision.",
 				"maxItems":    maxItems,
 				"items":       textProp("One required check that did not run, such as its exact command.", false, lineLimit),
 			},
@@ -560,6 +561,7 @@ type listedTask struct {
 	Assigned    bool   `json:"assigned,omitempty"`
 	HasDecision bool   `json:"has_decision,omitempty"`
 	WaitsOn     string `json:"waits_on,omitempty"`
+	NeedsHost   string `json:"needs_host,omitempty"`
 	// NotBefore is the time a todo task must not start before, which is why tasks_claim refuses it.
 	NotBefore time.Time `json:"not_before,omitzero"`
 	// Claim, in an interactive session, says who holds a live task: "yours" for the session's own
@@ -569,7 +571,8 @@ type listedTask struct {
 
 func (s *Server) listed(root string, item tasks.Item) listedTask {
 	out := listedTask{ID: item.ID, Title: item.Title, State: tasks.StateLabel(item.State), Queue: root,
-		Assigned: item.ID == s.authority.Assigned, HasDecision: item.HasDecision, WaitsOn: item.WaitsOn, NotBefore: item.NotBefore}
+		Assigned: item.ID == s.authority.Assigned, HasDecision: item.HasDecision, WaitsOn: item.WaitsOn,
+		NeedsHost: item.NeedsHost, NotBefore: item.NotBefore}
 	out.Subtasks.Total = len(item.Subtasks)
 	for _, done := range item.Subtasks {
 		if done {
@@ -687,6 +690,9 @@ func (s *Server) get(_ context.Context, args json.RawMessage) *toolResult {
 		"id": summary.ID, "title": summary.Title, "state": summary.State, "queue": summary.Queue,
 		"dir": loc.item.Dir, "subtasks": summary.Subtasks, "assigned": summary.Assigned, "files": files,
 	}
+	if summary.NeedsHost != "" {
+		result["needs_host"] = summary.NeedsHost
+	}
 	if summary.Claim != "" {
 		result["claim"] = summary.Claim
 	}
@@ -700,18 +706,19 @@ func (s *Server) updateState(_ context.Context, args json.RawMessage) *toolResul
 		DoneSoFar  optionalString `json:"done_so_far"`
 		NextAction optionalString `json:"next_action"`
 		Traps      optionalString `json:"traps"`
+		NeedsHost  optionalString `json:"needs_host"`
 	}
 	if r := decodeArgs(args, &in); r != nil {
 		return r
 	}
-	if !in.Status.present && !in.DoneSoFar.present && !in.NextAction.present && !in.Traps.present {
-		return refusal("no state fields supplied: send at least one of status, done_so_far, next_action, or traps")
+	if !in.Status.present && !in.DoneSoFar.present && !in.NextAction.present && !in.Traps.present && !in.NeedsHost.present {
+		return refusal("no state fields supplied: send at least one of status, done_so_far, next_action, traps, or needs_host")
 	}
 	for _, f := range []struct {
 		name      string
 		value     optionalString
 		multiline bool
-	}{{"status", in.Status, false}, {"done_so_far", in.DoneSoFar, true}, {"next_action", in.NextAction, false}, {"traps", in.Traps, true}} {
+	}{{"status", in.Status, false}, {"done_so_far", in.DoneSoFar, true}, {"next_action", in.NextAction, false}, {"traps", in.Traps, true}, {"needs_host", in.NeedsHost, false}} {
 		if !f.value.present {
 			continue
 		}
@@ -743,9 +750,21 @@ func (s *Server) updateState(_ context.Context, args json.RawMessage) *toolResul
 		if gaps := stateTemplateGaps(fields); len(gaps) > 0 && statusSaysComplete(fields.Status) {
 			return errors.New("a complete status keeps no template text: " + strings.Join(gaps, "; "))
 		}
+		if in.NeedsHost.present {
+			if statusSaysComplete(fields.Status) {
+				return errors.New("needs_host cannot be set with a complete status")
+			}
+			if loc.item.State != tasks.StateTodo && loc.item.State != tasks.StateInProgress {
+				return fmt.Errorf("needs_host can only be set on a todo or in-progress task, not %s", tasks.StateLabel(loc.item.State))
+			}
+			return tasks.MarkTaskNeedsHost(loc.item, fields, strings.TrimSpace(in.NeedsHost.value))
+		}
 		return tasks.WriteTaskState(loc.item.Dir, loc.item.Title, fields)
 	}); r != nil {
 		return r
+	}
+	if in.NeedsHost.present {
+		return textResult(fmt.Sprintf("%s needs a host session: %s — stop working this task now. Resume the task in a host session, then remove needs_host from task.md when it can run in a box again", loc.item.ID, strings.TrimSpace(in.NeedsHost.value)))
 	}
 	return textResult(fmt.Sprintf("state.md of %s updated", loc.item.ID))
 }
@@ -1263,7 +1282,7 @@ func unrunChecksRefusal(id string, unrun []string) *toolResult {
 	if len(unrun) == 0 {
 		return nil
 	}
-	return refusal(fmt.Sprintf("%s has not moved: required checks did not run after the final edits: %s. Run them and call tasks_complete again with unrun_checks [], or, if this run lacks the authority to run them, call tasks_block on that missing authority", id, strings.Join(unrun, "; ")))
+	return refusal(fmt.Sprintf("%s has not moved: required checks did not run after the final edits: %s. Run them and call tasks_complete again with unrun_checks []; if they require host-only access, record needs_host with tasks_update_state and resume in a host session. Use tasks_block only for a human decision", id, strings.Join(unrun, "; ")))
 }
 
 // completionRecordRefusal keeps Coop's scaffold out of a completed task: one night's final review

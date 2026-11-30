@@ -130,6 +130,17 @@ It stays in `00_todo/` and is not blocked, since nobody has to decide anything. 
 passed the line changes nothing and can stay. To start the task sooner, change or delete the line.
 `coop tasks lint` names a value it cannot read, and a task with such a value does not wait.
 
+When only a host session can continue a task, keep it in its current lifecycle folder and add
+`needs_host: "<short reason>"` to `task.md`. The loop and forks skip marked Todo and InProgress
+tasks; `coop tasks ls` and `coop tasks watch` show the reason. An interactive box's `tasks_claim`
+refuses the marker, while a person may still use `coop tasks claim <id>` on the host. A box worker
+records the marker with `tasks_update_state` after preserving the prepared candidate and evidence,
+the exact pending checks in `state.md`, and the next action. It then stops without claiming
+completion or filing a human decision. Resume in a host session; only the host removes the line
+when the task can run in a box again. A run that stops because only host work remains reports the reason and exits `1`.
+For a fork, record host results in its retained projected task folder, then remove `needs_host`
+from both canonical and projected task.md; canonical notes are not copied into an existing fork.
+
 ---
 
 ## state.md — the resume snapshot

@@ -36,6 +36,28 @@ start. Nobody has to act when the time comes: the task becomes ordinary todo wor
 stay. To start it sooner, change or delete the line. When only such tasks are left, the loop says
 when the next one can start and goes on to its final review.
 
+A task that needs a host session stays in its existing `00_todo/` or `10_in_progress/` folder and
+adds one reason to `task.md`:
+
+```yaml
+needs_host: "Approve the editor request in the host Docker session"
+```
+
+The loop and forks skip it, `coop tasks ls` and `coop tasks watch` show the reason, and an
+interactive box's `tasks_claim` refuses it. A box worker uses `tasks_update_state` to record
+`needs_host` after saving its prepared candidate and evidence, the exact checks still pending in
+`state.md`, and a useful next action. Keep a task-owned candidate patch with its base revision and
+changed paths in `artifacts/`; preserve unrelated checkout edits. It then stops without claiming completion or filing a human
+decision. Resume the task in a host session; only the host removes `needs_host` from `task.md` when
+the task can run in a box again. A normal host `coop tasks claim <id>` remains available. A run
+that stops because only host work remains exits `1`, and its final report names the reason and
+host-session handoff.
+
+A fork retains its assignment and candidate. Perform the host check in that fork workspace and
+record its results in the fork's projected task folder, then remove `needs_host` from both the
+canonical and projected `task.md`. Updating only the canonical notes does not update the fork's
+copy. A newer handoff in the fork is preserved when only the canonical marker is cleared.
+
 Choose an agent (`claude`, `codex`, `gemini` or `grok`) or a preset that defines the lead agent.
 To run a custom command for each task, set `work.command` in `.agent/loop.yaml`. It replaces the
 whole iteration command and turns off preflight, the review after each task, the final review and

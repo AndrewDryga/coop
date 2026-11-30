@@ -3,8 +3,10 @@ package tasks
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +27,10 @@ const waitsOnField = "waits_on"
 // line changes nothing, and nothing removes it or notes that it passed. A task may carry both
 // lines, and then waits for both.
 const notBeforeField = "not_before"
+
+// needsHostField keeps a task that depends on host-only access in the ordinary lifecycle while
+// making it unavailable to unattended box scheduling. The host clears it when the task can resume.
+const needsHostField = "needs_host"
 
 // notBeforeExample is a value in the one spelling not_before has, for messages that ask for one.
 const notBeforeExample = "2026-12-01T14:08:00Z"
@@ -109,6 +115,9 @@ func (q queueIndex) waitOnTask(item Item) (waitStatus, string) {
 
 // waiting reports whether the loop must skip item for now.
 func (q queueIndex) waiting(item Item) bool {
+	if item.NeedsHost != "" {
+		return true
+	}
 	status, _ := q.wait(item)
 	return status != waitMet
 }
@@ -117,6 +126,9 @@ func (q queueIndex) waiting(item Item) bool {
 // ahead, and the task its waits_on names, if any, is done. Such a wait ends by itself and nobody
 // has to act for it, so a loop that leaves the task has left no work behind.
 func (q queueIndex) notYetDue(item Item) bool {
+	if item.NeedsHost != "" {
+		return false
+	}
 	status, _ := q.waitOnTask(item)
 	_, early := item.notYet()
 	return item.State == StateTodo && status == waitMet && early
@@ -127,6 +139,9 @@ func (q queueIndex) notYetDue(item Item) bool {
 // in progress or blocked gets no start time, whatever its not_before line says.
 func (q queueIndex) waitNotes(item Item) []string {
 	var notes []string
+	if item.NeedsHost != "" {
+		notes = append(notes, "Waiting for host session: "+item.NeedsHost)
+	}
 	if status, _ := q.waitOnTask(item); status != waitMet {
 		notes = append(notes, "Waits for "+item.WaitsOn)
 	}
@@ -438,6 +453,34 @@ func setTaskWaitsOn(dir, on string) error {
 		return err
 	}
 	updated := withFrontmatterField(string(data), waitsOnField, on)
+	if updated == string(data) {
+		return nil
+	}
+	return AtomicWriteTaskFile(root, "task.md", []byte(updated))
+}
+
+// setTaskNeedsHost writes or removes the one-line host handoff reason, preserving every other
+// frontmatter and body line. Host tooling uses the empty value to resume a task; boxes cannot clear
+// the marker through tasks_update_state.
+func setTaskNeedsHost(dir, reason string) error {
+	root, err := OpenTaskMetadataRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return setTaskNeedsHostRoot(root, reason)
+}
+
+func setTaskNeedsHostRoot(root *os.Root, reason string) error {
+	data, err := ReadTaskMetadataFile(root, "task.md")
+	if err != nil {
+		return err
+	}
+	value := ""
+	if reason != "" {
+		value = strconv.Quote(reason)
+	}
+	updated := withFrontmatterField(string(data), needsHostField, value)
 	if updated == string(data) {
 		return nil
 	}

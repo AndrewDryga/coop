@@ -63,7 +63,8 @@ func TestTaskArgumentSchemasDescribeRuntimeBoundsAndExamples(t *testing.T) {
 				"promote any promised logs", "verify their durable paths", "not links back into tmp/",
 				"Keep evidence in artifacts/, not compiled programs or rebuildable bulk", "put those in tmp/", "record a binary's commit, sha256 and build command in log.md",
 				"List every required check that did not run after your final edits in unrun_checks", "or send [] when all of them ran",
-				"a nonempty list refuses completion", "block on the missing authority with tasks_block",
+				"a nonempty list refuses completion", "record needs_host with tasks_update_state and resume it in a host session",
+				"use tasks_block only for a human decision",
 				// Reopened workers sent outcome already_satisfied first and were refused for the binding.
 				"A task the review reopened, whose existing commit already meets the finding, re-closes with a normal completion, without outcome.",
 				"Refused while state.md's Done so far or Traps still holds the template's <…> text", "or while log.md has no entry saying what changed and why",

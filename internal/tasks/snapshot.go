@@ -57,6 +57,7 @@ type ProjectTaskSnapshot struct {
 	// WaitsOn and NotBefore are the task's waits as its task.md writes them (wait.go), met or not:
 	// the reader compares them with the other tasks and with generated_at.
 	WaitsOn     string    `json:"waits_on,omitempty"`
+	NeedsHost   string    `json:"needs_host,omitempty"`
 	NotBefore   time.Time `json:"not_before,omitzero"`
 	Item        Item      `json:"-"`
 	ownerRecord *TaskOwnerRecord
@@ -230,7 +231,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 			view := ProjectTaskSnapshot{
 				Queue: root, QueueLabel: label, QueueID: queueID,
 				ID: item.ID, Title: item.Title, State: StateLabel(item.State), Path: item.Dir, Item: item,
-				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore,
+				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore, NeedsHost: item.NeedsHost,
 			}
 			key := snapshotTaskKey("", "", root, item.ID)
 			// The item was just read from this tree, so its owner record is checked against it

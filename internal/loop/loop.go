@@ -65,6 +65,7 @@ type loopTaskLimit struct {
 	max          int
 	settled      int
 	currentID    string
+	currentRoot  string
 	currentTitle string
 	lastTitle    string
 	lastState    string
@@ -79,10 +80,14 @@ func (l *loopTaskLimit) scope() string {
 	return l.currentID
 }
 
-func (l *loopTaskLimit) assign(id, title string) {
+func (l *loopTaskLimit) assign(root, id, title string) {
 	if l.enabled() && l.currentID == "" {
-		l.currentID, l.currentTitle = id, title
+		l.currentRoot, l.currentID, l.currentTitle = root, id, title
 	}
+}
+
+func (l *loopTaskLimit) clearSelection() {
+	l.currentRoot, l.currentID, l.currentTitle = "", "", ""
 }
 
 // observe counts the selected task only after its post-iteration audit has left it done or blocked.
@@ -98,7 +103,7 @@ func (l *loopTaskLimit) observe(snapshot map[string]string) (bool, error) {
 	if state == tasks.StateTodo {
 		// Its worker handed it back to wait for another task (tasks_wait). It did not settle, so it
 		// does not count, but the run may take other work meanwhile.
-		l.currentID, l.currentTitle = "", ""
+		l.clearSelection()
 		return false, nil
 	}
 	if state != tasks.StateDone && state != tasks.StateBlocked {
@@ -109,7 +114,7 @@ func (l *loopTaskLimit) observe(snapshot map[string]string) (bool, error) {
 	if l.settled >= l.max {
 		return true, nil
 	}
-	l.currentID, l.currentTitle = "", ""
+	l.clearSelection()
 	return false, nil
 }
 
@@ -361,6 +366,16 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 			}
 			c.closeWith(func() { printNoActionableTasks(cf, early) })
 			return loopExitCode(cf, early), nil
+		}
+		if noReview && !candidatePass && early.unfinished(cf) > 0 {
+			actionable, blocked, reportErr := queueTaskLines(hosts, scopes, early)
+			if reportErr != nil {
+				return 1, reportErr
+			}
+			if hostOnly(actionable) && len(actionable) == early.unfinished(cf) {
+				c.closeWith(func() { printFinalVerdict(cf, actionable, blocked, early, continueCmd, false) })
+				return 1, nil
+			}
 		}
 	}
 	// Every built-in provider streams JSON that coop decodes into the same live lines — on a
@@ -827,6 +842,15 @@ reviewAgain:
 				return 1, snapshotErr
 			}
 			if !resumingPendingReview {
+				if limit.scope() != "" {
+					current, ok, currentErr := tasks.CurrentTask(limit.currentRoot, limit.currentID)
+					if currentErr != nil {
+						return 1, fmt.Errorf("read selected task %s before its next attempt: %w", limit.currentID, currentErr)
+					}
+					if ok && current.NeedsHost != "" && (current.State == tasks.StateTodo || current.State == tasks.StateInProgress) {
+						limit.clearSelection()
+					}
+				}
 				reached, limitErr := limit.observe(snapshot)
 				if limitErr != nil {
 					return 1, limitErr
@@ -881,7 +905,7 @@ reviewAgain:
 			}
 			assigned, lease := assignment.Task, assignment.Lease
 			if !resumingPendingReview {
-				limit.assign(assigned.Item.ID, assigned.Item.Title)
+				limit.assign(assigned.Root, assigned.Item.ID, assigned.Item.Title)
 			}
 			// The active profile is shown on the model line (streamjson) — don't repeat it on the header.
 			active := cleanDiagnosticLine(assigned.Item.Title)
@@ -1006,7 +1030,7 @@ reviewAgain:
 				current, ok, currentErr := tasks.CurrentTask(assigned.Root, assigned.Item.ID)
 				if currentErr != nil {
 					terminalCorrectionErr = currentErr
-				} else if ok && current.State == tasks.StateInProgress {
+				} else if ok && current.State == tasks.StateInProgress && current.NeedsHost == "" {
 					sessionID := ""
 					if res != nil {
 						sessionID = res.SessionID
@@ -1054,7 +1078,7 @@ reviewAgain:
 							terminalCorrectionErr = currentErr
 							break
 						}
-						if !ok || current.State != tasks.StateInProgress {
+						if !ok || current.State != tasks.StateInProgress || current.NeedsHost != "" {
 							break
 						}
 						if correction == maxWorkerTerminalCorrections {
@@ -1385,7 +1409,7 @@ reviewAgain:
 					refRelease()
 					return 1, errors.Join(scanErr, lease.Release(), windows.Abandon())
 				}
-				if ok && current.State == tasks.StateInProgress {
+				if ok && current.State == tasks.StateInProgress && current.NeedsHost == "" {
 					checkErr := checkAssignedCompletion(repo, iterHead, assigned.Item.ID, nil, snapshot)
 					if claim := completionClaim.Load(); claim != nil && claim.NoChange() {
 						checkErr = checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority)
@@ -1741,17 +1765,34 @@ reviewAgain:
 				// continuing an in_progress task it can't complete — advanceStall bails after maxStalls
 				// rather than loop forever (a commit or a block still counts as progress, and so does a
 				// task handed back to wait for another one: the next pick takes other work).
-				if waiting {
-					stalls = 0
+				current, exists, currentErr := tasks.CurrentTask(assigned.Root, assigned.Item.ID)
+				if currentErr != nil {
+					return 1, fmt.Errorf("read task %s after its host handoff: %w", assigned.Item.ID, currentErr)
 				}
-				var stop error
-				prevHead, settledBaseline, stalls, stop = c.advanceStall(repo, hosts, prevHead, settledBaseline, stalls, active)
-				if stop != nil {
-					headline, cause := stallNotice(stop, active)
-					ui.Failure(headline, cause, [2]string{"Task:", "coop tasks path " + assigned.Item.ID},
-						[2]string{"Continue:", continueCmd})
-					// The stalled attempts exited 0, but the run did not finish its work.
-					return 1, ui.Reported(stop)
+				if exists && current.NeedsHost != "" && (current.State == tasks.StateTodo || current.State == tasks.StateInProgress) {
+					printHostHandoff(taskLine{id: current.ID, title: current.Title, needsHost: current.NeedsHost})
+					counts, _, progressErr := tasks.QueueProgress(hosts)
+					if progressErr != nil {
+						return 1, &progressReadError{what: "the task queue", err: progressErr}
+					}
+					head, headErr := forkspace.GitOutErr(repo, "rev-parse", "HEAD")
+					if headErr != nil {
+						return 1, &progressReadError{what: "HEAD of " + repo, err: headErr}
+					}
+					prevHead, settledBaseline, stalls = head, counts.Done+counts.Blocked, 0
+				} else {
+					if waiting {
+						stalls = 0
+					}
+					var stop error
+					prevHead, settledBaseline, stalls, stop = c.advanceStall(repo, hosts, prevHead, settledBaseline, stalls, active)
+					if stop != nil {
+						headline, cause := stallNotice(stop, active)
+						ui.Failure(headline, cause, [2]string{"Task:", "coop tasks path " + assigned.Item.ID},
+							[2]string{"Continue:", continueCmd})
+						// The stalled attempts exited 0, but the run did not finish its work.
+						return 1, ui.Reported(stop)
+					}
 				}
 			case actWait:
 				// A rate/usage limit is expected on long runs. With more than one target in
@@ -1838,7 +1879,17 @@ reviewAgain:
 				if err != nil {
 					return 1, err
 				}
-				c.closeWith(func() { printNoActionableTasks(cf, early) })
+				actionable, blocked, err := queueTaskLines(hosts, scopes, early)
+				if err != nil {
+					return 1, err
+				}
+				c.closeWith(func() {
+					if hostOnly(actionable) {
+						printFinalVerdict(cf, actionable, blocked, early, continueCmd, false)
+					} else {
+						printNoActionableTasks(cf, early)
+					}
+				})
 				return loopExitCode(cf, early), nil
 			}
 			if limit.settled > 0 {

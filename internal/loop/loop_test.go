@@ -100,20 +100,20 @@ func TestAdvanceStallHeadRead(t *testing.T) {
 
 func TestLoopTaskLimitCountsSettledTasks(t *testing.T) {
 	unlimited := loopTaskLimit{}
-	unlimited.assign("first", "First task")
+	unlimited.assign("/queue", "first", "First task")
 	if got := unlimited.scope(); got != "" {
 		t.Fatalf("unlimited loop scope = %q, want empty", got)
 	}
 
 	limit := loopTaskLimit{max: 2}
-	limit.assign("first", "First task")
+	limit.assign("/queue", "first", "First task")
 	if reached, err := limit.observe(map[string]string{"first": stateInProgress}); reached || err != nil || limit.settled != 0 {
 		t.Fatalf("active first task = (reached=%v, err=%v, settled=%d), want not counted", reached, err, limit.settled)
 	}
 	if reached, err := limit.observe(map[string]string{"first": stateDone}); reached || err != nil || limit.settled != 1 || limit.scope() != "" {
 		t.Fatalf("done first task = (reached=%v, err=%v, settled=%d, scope=%q), want 1 and unpinned", reached, err, limit.settled, limit.scope())
 	}
-	limit.assign("second", "Second task")
+	limit.assign("/queue", "second", "Second task")
 	if reached, err := limit.observe(map[string]string{"second": stateInProgress}); reached || err != nil {
 		t.Fatalf("review-reopened second task should remain selected: reached=%v err=%v", reached, err)
 	}
@@ -124,7 +124,7 @@ func TestLoopTaskLimitCountsSettledTasks(t *testing.T) {
 
 func TestLoopTaskLimitRejectsLostSelection(t *testing.T) {
 	limit := loopTaskLimit{max: 1}
-	limit.assign("missing", "Missing task")
+	limit.assign("/queue", "missing", "Missing task")
 	if _, err := limit.observe(map[string]string{}); err == nil || !strings.Contains(err.Error(), "lost task missing") {
 		t.Fatalf("lost selected task error = %v", err)
 	}

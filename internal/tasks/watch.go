@@ -839,14 +839,15 @@ const (
 // taskRow is what the board says about one task: the state that ends its detail line, and for a
 // Stopped row the commands that move it on.
 type taskRow struct {
-	section boardSection
-	state   string
-	failure string // the error a stopped fork loop reported, shown under its detail line
-	tone    rowTone
-	paused  bool     // a Stopped row a person stopped on purpose: a dim marker, nothing failed
-	waits   bool     // a Needs you row waiting on another task's decision: it has no age of its own
-	fixVerb string   // what the commands do: "resume", "fix" or "free"
-	fix     []string // the complete commands, in order
+	section  boardSection
+	state    string
+	hostWait bool
+	failure  string // the error a stopped fork loop reported, shown under its detail line
+	tone     rowTone
+	paused   bool     // a Stopped row a person stopped on purpose: a dim marker, nothing failed
+	waits    bool     // a Needs you row waiting on another task's decision: it has no age of its own
+	fixVerb  string   // what the commands do: "resume", "fix" or "free"
+	fix      []string // the complete commands, in order
 	// others is what the stopped rows sharing this fix have in common, in plain words, for the line
 	// that stands for those that do not fit: "+ 8 more with no worker".
 	others string
@@ -856,6 +857,9 @@ type taskRow struct {
 // reason it gives comes from what coop already records: the lease and its heartbeat, the claim and
 // its process, the fork's phase, its loop and the failure the loop recorded or logged.
 func classifyTask(m mergedTask) taskRow {
+	if m.NeedsHost != "" && (m.State == StateTodo || m.State == StateInProgress) {
+		return taskRow{section: sectionNeedsYou, state: "host session: " + m.NeedsHost, hostWait: true}
+	}
 	switch m.State {
 	case StateTodo:
 		return taskRow{section: sectionUpNext}
@@ -1493,7 +1497,7 @@ func boardSections(p ui.Palette, merged []mergedTask, merges []forkMerge, spin, 
 			}
 			group.rows = append(group.rows, []string{titleLine(marker, m.Title, taskLink(m)), detailLine(m.queue, taskFacts(m), stateSpan(row))})
 		case sectionNeedsYou:
-			decisions = true
+			decisions = decisions || !row.hostWait
 			state := []span{stateSpan(row)}
 			if !row.waits {
 				state = append(state, ageSpans(m.since)...)

@@ -100,7 +100,7 @@ func TestCompletionRefusesUnrunRequiredChecks(t *testing.T) {
 				}
 			}
 			unrun := sess.mustRefuse("tasks_complete", map[string]any{"id": "t1", "unrun_checks": []string{"./run gate tooling on the host", "make e2e"}})
-			for _, want := range []string{"t1 has not moved", "./run gate tooling on the host; make e2e", "call tasks_block on that missing authority"} {
+			for _, want := range []string{"t1 has not moved", "./run gate tooling on the host; make e2e", "record needs_host with tasks_update_state and resume in a host session", "Use tasks_block only for a human decision"} {
 				if !strings.Contains(unrun, want) {
 					t.Fatalf("unrun refusal lacks %q: %s", want, unrun)
 				}

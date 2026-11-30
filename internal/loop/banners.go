@@ -52,6 +52,16 @@ const maxReportedTasks = 5
 func printFinalVerdict(cf tasks.TaskCounts, actionable, blocked []taskLine, early notYetDue, continueCmd string, reviewed bool) {
 	switch left := early.unfinished(cf); {
 	case left > 0:
+		if hostOnly(actionable) {
+			ui.Alert("Waiting for a host session", actionableCause(actionable), [2]string{"Resume:", hostResumeInstruction})
+			printCannotStartYet(early)
+			if len(blocked) > 0 {
+				ui.Note("Other tasks still need a human decision:")
+				printTaskList(blocked)
+				ui.Note("  %s %s", decisionsLabel(len(blocked)), "coop tasks decisions -i")
+			}
+			return
+		}
 		headline := fmt.Sprintf("%s left to finish", ui.Count(left, "task"))
 		if reviewed {
 			headline = fmt.Sprintf("Final review left %s to finish", ui.Count(left, "task"))
@@ -103,6 +113,10 @@ func printCannotStartYet(early notYetDue) {
 func printReviewOnlyVerdict(unfinished, parked []taskLine, waiting int, verificationFailed, reviewed bool, continueCmd string) int {
 	switch {
 	case len(unfinished) > 0:
+		if hostOnly(unfinished) {
+			ui.Alert("Waiting for a host session", actionableCause(unfinished), [2]string{"Resume:", hostResumeInstruction})
+			return 1
+		}
 		ui.Alert(fmt.Sprintf("Final review left %s to finish", ui.Count(len(unfinished), "task")),
 			actionableCause(unfinished), [2]string{"Continue:", continueCmd})
 		return 1
@@ -145,10 +159,21 @@ func actionableCause(actionable []taskLine) string {
 	var lines []string
 	width := ui.TermWidth(os.Stderr) - 6
 	var reopened []taskLine
+	hostCount := 0
 	for _, t := range actionable {
+		if t.needsHost != "" {
+			hostCount++
+			if hostCount <= maxReportedTasks {
+				lines = append(lines, wrapDisplay(fmt.Sprintf("%s needs a host session: %s.", cleanDiagnosticLine(t.title), cleanDiagnosticLine(t.needsHost)), width)...)
+			}
+			continue
+		}
 		if t.reopened {
 			reopened = append(reopened, t)
 		}
+	}
+	if hostCount > maxReportedTasks {
+		lines = append(lines, fmt.Sprintf("… and %d more tasks need a host session: coop tasks ls", hostCount-maxReportedTasks))
 	}
 	for i, t := range reopened {
 		if i == maxReportedTasks {
@@ -161,7 +186,13 @@ func actionableCause(actionable []taskLine) string {
 		}
 		lines = append(lines, wrapDisplay(fmt.Sprintf("%s is back %s.", cleanDiagnosticLine(t.title), cleanDiagnosticLine(where)), width)...)
 	}
-	if rest := len(actionable) - len(reopened); rest > 0 {
+	ordinary := len(actionable)
+	for _, t := range actionable {
+		if t.needsHost != "" {
+			ordinary--
+		}
+	}
+	if rest := ordinary - len(reopened); rest > 0 {
 		noun := ui.Count(rest, "task")
 		if len(reopened) > 0 {
 			noun = ui.Count(rest, "other task")
@@ -174,6 +205,20 @@ func actionableCause(actionable []taskLine) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+func hostOnly(items []taskLine) bool {
+	if len(items) == 0 {
+		return false
+	}
+	for _, item := range items {
+		if item.needsHost == "" {
+			return false
+		}
+	}
+	return true
+}
+
+const hostResumeInstruction = "Continue in a host session; remove needs_host from task.md when the task can resume in a box"
 
 // printTaskList is the closing report's task block: a title a person recognizes, with its full id
 // (and scope) under it, so the task can be found in the queue without guessing.
@@ -290,6 +335,11 @@ func printTaskLimitReached(limit loopTaskLimit, continueCmd string) {
 	ui.Note("  Continue: %s", continueCmd)
 }
 
+func printHostHandoff(task taskLine) {
+	ui.Note("%s needs a host session: %s.", cleanDiagnosticLine(task.title), cleanDiagnosticLine(task.needsHost))
+	ui.Note("  Resume it in a host session; remove needs_host from task.md when it can run in a box again.")
+}
+
 func taskNoun(n int) string {
 	if n == 1 {
 		return "task"
@@ -313,11 +363,14 @@ func printSettledWaits(settled []tasks.SettledWait) {
 // ones. A queue somebody else is draining is not a verified-done queue, so this remains a compact
 // availability statement rather than a result.
 func printBusyQueue(busy tasks.TaskLeaseSummary) {
-	if busy.Waiting > 0 && busy.Owned+busy.Busy+busy.Stalled == 0 {
+	if busy.Waiting+busy.Host > 0 && busy.Owned+busy.Busy+busy.Stalled == 0 {
 		ui.Note("No task is available to this loop. %s", waitingTasksLine(time.Now(), busy))
 		return
 	}
 	ui.Note("No task is available to this loop. The remaining work is reserved by another agent.")
+	if busy.Host > 0 {
+		ui.Note("  %s need a host session; see coop tasks ls for the reason.", ui.Count(busy.Host, "task"))
+	}
 }
 
 // printNotYetDue says why a run stops taking work while todo tasks remain: they cannot start before
@@ -334,6 +387,13 @@ func printNotYetDue(busy tasks.TaskLeaseSummary) {
 // times, which is when the next of them can start.
 func waitingTasksLine(now time.Time, busy tasks.TaskLeaseSummary) string {
 	var waits []string
+	if busy.Host > 0 {
+		verb := "need"
+		if busy.Host == 1 {
+			verb = "needs"
+		}
+		waits = append(waits, fmt.Sprintf("%s %s a host session", ui.Count(busy.Host, "task"), verb))
+	}
 	if onTask := busy.Waiting - busy.NotYet; onTask > 0 {
 		verb := "wait"
 		if onTask == 1 {

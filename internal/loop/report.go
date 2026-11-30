@@ -29,6 +29,7 @@ import (
 // may call "back" in the queue.
 type taskLine struct {
 	id, title, scope, state string
+	needsHost               string
 	doneSubtasks, subtasks  int
 	reopened                bool
 }
@@ -41,7 +42,7 @@ func taskReportLine(item tasks.Item, scope string) taskLine {
 		}
 	}
 	return taskLine{
-		id: item.ID, title: item.Title, scope: scope,
+		id: item.ID, title: item.Title, scope: scope, needsHost: item.NeedsHost,
 		doneSubtasks: done, subtasks: len(item.Subtasks),
 	}
 }
@@ -408,7 +409,7 @@ func queueTaskLines(hosts []string, scopes map[string]string, early notYetDue) (
 			return nil, nil, readErr
 		}
 		for _, item := range items {
-			line := taskLine{id: item.ID, title: item.Title, scope: scopes[host], state: stateWords(item.State)}
+			line := taskLine{id: item.ID, title: item.Title, scope: scopes[host], state: stateWords(item.State), needsHost: item.NeedsHost}
 			switch item.State {
 			case tasks.StateTodo, tasks.StateInProgress:
 				if slices.Contains(early.dirs, item.Dir) {

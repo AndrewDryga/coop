@@ -58,6 +58,7 @@ type Item struct {
 	HasDecision   bool     // a decision.md is present (must hold iff State == blocked)
 	Priority      string   // frontmatter `priority:` as written, "" without one; see priorityRank
 	WaitsOn       string   // frontmatter `waits_on:`, the task id this one must not start before (wait.go)
+	NeedsHost     string   // frontmatter `needs_host:`, why a host session must resume this task
 	// NotBefore is frontmatter `not_before:`, the time this task must not start before (wait.go).
 	// Zero without one, and for a value that is not an RFC 3339 time: a typo must not hide a task
 	// for good, so such a task does not wait, and coop tasks lint names the value.
@@ -383,6 +384,7 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 		HasDecision:   hasDecision,
 		Priority:      fields["priority"],
 		WaitsOn:       sanitizeCell(strings.TrimSpace(fields[waitsOnField])),
+		NeedsHost:     sanitizeCell(strings.TrimSpace(fields[needsHostField])),
 		NotBefore:     notBefore,
 	}, true, nil
 }

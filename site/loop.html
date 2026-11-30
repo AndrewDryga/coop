@@ -146,6 +146,23 @@ with <code>coop tasks add --not-before &lt;time&gt;</code>. Until then the loop 
 start. Nobody has to act when the time comes: the task becomes ordinary todo work and the line can
 stay. To start it sooner, change or delete the line. When only such tasks are left, the loop says
 when the next one can start and goes on to its final review.</p>
+<p>A task that needs a host session stays in its existing <code>00_todo/</code> or <code>10_in_progress/</code> folder and
+adds one reason to <code>task.md</code>:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0" data-copy-source=""><code class="language-yaml">needs_host: &#34;Approve the editor request in the host Docker session&#34;
+</code></pre></div>
+<p>The loop and forks skip it, <code>coop tasks ls</code> and <code>coop tasks watch</code> show the reason, and an
+interactive box&#39;s <code>tasks_claim</code> refuses it. A box worker uses <code>tasks_update_state</code> to record
+<code>needs_host</code> after saving its prepared candidate and evidence, the exact checks still pending in
+<code>state.md</code>, and a useful next action. Keep a task-owned candidate patch with its base revision and
+changed paths in <code>artifacts/</code>; preserve unrelated checkout edits. It then stops without claiming completion or filing a human
+decision. Resume the task in a host session; only the host removes <code>needs_host</code> from <code>task.md</code> when
+the task can run in a box again. A normal host <code>coop tasks claim &lt;id&gt;</code> remains available. A run
+that stops because only host work remains exits <code>1</code>, and its final report names the reason and
+host-session handoff.</p>
+<p>A fork retains its assignment and candidate. Perform the host check in that fork workspace and
+record its results in the fork&#39;s projected task folder, then remove <code>needs_host</code> from both the
+canonical and projected <code>task.md</code>. Updating only the canonical notes does not update the fork&#39;s
+copy. A newer handoff in the fork is preserved when only the canonical marker is cleared.</p>
 <p>Choose an agent (<code>claude</code>, <code>codex</code>, <code>gemini</code> or <code>grok</code>) or a preset that defines the lead agent.
 To run a custom command for each task, set <code>work.command</code> in <code>.agent/loop.yaml</code>. It replaces the
 whole iteration command and turns off preflight, the review after each task, the final review and

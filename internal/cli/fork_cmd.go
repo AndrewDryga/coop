@@ -1722,6 +1722,12 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 		}
 		switch assignment.Outcome {
 		case tasks.ForkAssignmentUnavailable:
+			if assignment.Task.Item.NeedsHost != "" {
+				ui.Note("Fork %s needs a host session before it can resume %s.", name, assignment.Task.Item.ID)
+				ui.Note("  %s", assignment.Task.Item.NeedsHost)
+				ui.Note("  Record host results in the retained fork task copy, then remove needs_host from both canonical and projected task.md when the task can resume.")
+				return 1, nil
+			}
 			ui.Note("No task is available for fork %s.", name)
 			ui.Note("  The remaining tasks are assigned to other agents.")
 			return 0, nil

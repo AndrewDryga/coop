@@ -960,6 +960,7 @@ type TaskLeaseSummary struct {
 	Busy    int
 	Stalled int
 	Waiting int // a todo task whose waits_on task is not done yet, or whose not_before time is ahead (wait.go)
+	Host    int // active tasks marked needs_host; the host must resume them
 	// NotYet counts the Waiting tasks that only their not_before time holds back, and NextStart is
 	// the earliest of those times. Nobody has to act for them, so the loop says when one can start.
 	NotYet    int
@@ -968,6 +969,10 @@ type TaskLeaseSummary struct {
 
 // addWaiting counts a todo task the loop skips for now.
 func (s *TaskLeaseSummary) addWaiting(index queueIndex, item Item) {
+	if item.NeedsHost != "" {
+		s.Host++
+		return
+	}
 	s.Waiting++
 	if !index.notYetDue(item) {
 		return

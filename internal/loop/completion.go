@@ -24,13 +24,13 @@ const maxWorkerTerminalCorrections = 2
 func workerTerminalCorrectionPrompt(id string, correction int, refusal taskmcp.AssignedTerminalRefusal) string {
 	detail := refusal.Detail
 	if detail == "" {
-		detail = fmt.Sprintf("task %s is still in progress: finish it with tasks_complete, or use tasks_block only when a human decision is genuinely required", id)
+		detail = fmt.Sprintf("task %s is still in progress: finish it with tasks_complete, record needs_host through tasks_update_state for host-only access, or use tasks_block only when a human decision is genuinely required", id)
 	}
 	action := refusal.Action
 	if action == "" {
 		action = "terminal task action"
 	}
-	return fmt.Sprintf("TERMINAL TASK CORRECTION ONLY (%d of %d). Do not inspect or re-analyze source, invoke delegates or reviewers, rerun tests, or restart services. Keep the work and context already in this session. Repair only the rejected %s action described below, update the task record only if that repair requires it, then call tasks_complete or tasks_block.\n\nValidation error:\n%s",
+	return fmt.Sprintf("TERMINAL TASK CORRECTION ONLY (%d of %d). Do not inspect or re-analyze source, invoke delegates or reviewers, rerun tests, or restart services. Keep the work and context already in this session. Repair only the rejected %s action described below, update the task record only if that repair requires it, then call tasks_complete, tasks_update_state with needs_host for host-only access, or tasks_block for a human decision.\n\nValidation error:\n%s",
 		correction, maxWorkerTerminalCorrections, action, boundedCorrectionDetail(detail))
 }
 

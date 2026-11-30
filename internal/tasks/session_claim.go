@@ -242,6 +242,9 @@ func ClaimSessionTask(root string, t Item, actor ClaimActor) (replaced string, e
 	if !ok || current.State != t.State || current.Dir != t.Dir {
 		return "", unlock(errTaskChangedBeforeClaim)
 	}
+	if current.NeedsHost != "" {
+		return "", unlock(fmt.Errorf("%s needs a host session: %s — remove needs_host from task.md in the host session when it can resume", current.ID, current.NeedsHost))
+	}
 	// A crash inside `coop tasks unblock` leaves authority no lease may start on (TryTaskLease): a
 	// claim would hold a task nobody could then work, so it waits for the person to finish.
 	if reopen, reopened, err := ReadAuditReopenRecord(root, t.ID); err != nil {

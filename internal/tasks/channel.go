@@ -233,6 +233,38 @@ func WriteTaskState(taskDir, title string, fields TaskStateFields) error {
 	return AtomicWriteTaskFile(root, "state.md", []byte(body))
 }
 
+// MarkTaskNeedsHost saves the current state, records why the box must stop, then publishes the
+// needs_host marker last. The task remains active and all three metadata files roll back together
+// if any write fails.
+func MarkTaskNeedsHost(item Item, fields TaskStateFields, reason string) error {
+	if item.State != StateTodo && item.State != StateInProgress {
+		return fmt.Errorf("needs_host can only be set on a todo or in-progress task, not %s", StateLabel(item.State))
+	}
+	if !ValidTaskText(reason, false, TaskLineLimit) {
+		return errors.New("needs_host must be non-blank, safe one-line text")
+	}
+	if err := checkTaskStateFields(fields); err != nil {
+		return err
+	}
+	metadata, err := snapshotTaskMetadata(item.Dir, "task.md", "log.md", "state.md")
+	if err != nil {
+		return err
+	}
+	rollback := func(cause error) error {
+		return errors.Join(cause, restoreTaskMetadata(item.Dir, metadata))
+	}
+	if err := WriteTaskState(item.Dir, item.Title, fields); err != nil {
+		return rollback(err)
+	}
+	if err := AppendTaskLogStrict(item.Dir, "needs host session: "+reason); err != nil {
+		return rollback(err)
+	}
+	if err := setTaskNeedsHost(item.Dir, reason); err != nil {
+		return rollback(err)
+	}
+	return nil
+}
+
 // checkTaskStateFields refuses a value with a later line that starts with one of state.md's own
 // labels: ReadTaskState would read it as a second field and refuse every later update.
 func checkTaskStateFields(fields TaskStateFields) error {
