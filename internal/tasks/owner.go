@@ -237,8 +237,7 @@ func ReadTaskOwnerRecord(root, id string) (TaskOwnerRecord, bool, error) {
 }
 
 // readTaskOwnerRecordOf is ReadTaskOwnerRecord for item, a task the caller just read from root's
-// tree. It skips CurrentTask's second whole-tree read, which a caller walking every task would
-// otherwise pay once per owned task.
+// tree. It avoids looking up the task again unless its folder moved after the scan.
 func readTaskOwnerRecordOf(root string, item Item) (TaskOwnerRecord, bool, error) {
 	record, ok, err := readTaskOwnerRecordUnvalidated(root, item.ID)
 	if err != nil || !ok {
@@ -249,6 +248,18 @@ func readTaskOwnerRecordOf(root string, item Item) (TaskOwnerRecord, bool, error
 
 func ownerRecordOfInstance(root string, item Item, record TaskOwnerRecord) (TaskOwnerRecord, bool, error) {
 	instance, err := ReadTaskInstance(root, item)
+	if errors.Is(err, os.ErrNotExist) {
+		// Ownership is published before a lifecycle move. A concurrent scan can therefore
+		// find the owner through an obsolete path; validate the new path against that same
+		// record, never treat a missing or replaced owned task as unowned.
+		current, exists, lookupErr := CurrentTask(root, item.ID)
+		if lookupErr != nil {
+			return TaskOwnerRecord{}, false, lookupErr
+		}
+		if exists && current.Dir != item.Dir {
+			instance, err = ReadTaskInstance(root, current)
+		}
+	}
 	if err != nil {
 		return TaskOwnerRecord{}, false, err
 	}

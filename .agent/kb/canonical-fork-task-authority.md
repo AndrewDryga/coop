@@ -3,7 +3,7 @@ name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
 sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go]
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 The canonical queue is the task database. Fork work never creates a second authority: the host
@@ -18,6 +18,13 @@ queue as given, else COOP_TASKS's, else project.yaml's, then work in progress fi
 by priority, queue order breaking ties before folder order. `forkCreate` resolves COOP_TASKS as
 `tasks.TaskQueues` does for coop loop and makes the existing queues the loop's own `--tasks`, so a
 detached worker and every Continue line carry them.
+
+Candidate scans do not hold another fork's lifecycle lock. Its owner can be published and its
+folder moved after a scan saves the todo path. `ownerRecordOfInstance` (internal/tasks/owner.go)
+looks up the canonical task again only after a missing-path error, and retries once only at a
+different path. The original owner must still match the queue ID, task ID and folder inode;
+missing metadata, a missing task, a copy or a duplicate is not treated as unowned. Assignment
+still rechecks the candidate state under its lease and the owner under its owner lock.
 
 Projection state is evidence, not authority. The host opens it with rooted no-follow operations,
 rejects extra tasks/symlinks/hardlinks/oversized trees, snapshots it immutably, then syncs only the
@@ -185,6 +192,9 @@ Coop only ever adds to it (a hand-back appends what the fork added, a rollback t
 notes), which needs a spec. Do not make the append re-read until its note is there.
 
 ## Changelog
+- 2026-11-29 — reproduced concurrent assignments failing on a stale todo folder path; owner
+  validation now re-resolves a moved path against the original identity. Deterministic move and
+  denial regressions accompany the unchanged concurrent assignment test.
 - 2026-11-28 — a hand-back went by the first line of a rewritten state.md's note, the same in every
   such note, and dropped the canonical log's note whenever the projection's log held one. It goes by
   the quoted lines now. A rewrite quotes only lines no earlier note quotes, so repeated rewrites no
