@@ -440,8 +440,10 @@ func TestInspectRefusalsCoalesceAndKeepTheExplainAction(t *testing.T) {
 	inspection.Observed.Counters.DeniedPackets = networkview.Value(3)
 	got := renderNetRun(networkreport.View{ID: netTestRun}, inspection)
 	want := "\n⚠ Traffic to 2 remote addresses was blocked\n" +
-		"  raw.githubusercontent.com · DNS ×2\n" +
-		"  raw.githubusercontent.com · DNS — a protected address\n" +
+		// One address refused for two reasons is listed once, so the count is the addresses shown.
+		"  raw.githubusercontent.com\n" +
+		"    DNS ×2\n" +
+		"    DNS — a protected address\n" +
 		"  203.0.113.5:8443 · direct connection — no rule allows that protocol and port\n" +
 		// The kernel counted the direct connection's own packets, so beside its row the count is a
 		// total, never a second set that recorded no address.
@@ -491,6 +493,27 @@ func TestInspectRefusalsCoalesceAndKeepTheExplainAction(t *testing.T) {
 	}
 	if strings.Contains(got, "raw packet") || strings.Contains(got, "dns_type_unsupported") {
 		t.Errorf("the report kept internal wording:\n%s", got)
+	}
+}
+
+// The run summary that once said "Traffic to 2 remote addresses was blocked" over three rows: a
+// secret request refused for two reasons is one address, listed once with both reasons beneath it.
+func TestInspectListsEachBlockedAddressOnce(t *testing.T) {
+	port := 443
+	inspection := netTestClean()
+	inspection.Observed.Denials = []networkview.Denial{
+		{ID: "d1", Source: "guard", Kind: "admission_failed", Reason: "secret_request_refused", Name: "httpbin.org"},
+		{ID: "d2", Source: "guard", Kind: "admission_failed", Reason: "secret_host_request_refused", Name: "httpbin.org"},
+		{ID: "d3", Source: "guard", Kind: "tls_denied", Reason: "unapproved_name", Name: "example.com", Port: &port},
+	}
+	got := renderNetRun(networkreport.View{ID: netTestRun}, inspection)
+	want := "\n⚠ Traffic to 2 remote addresses was blocked\n" +
+		"  httpbin.org\n" +
+		"    admission — Coop refused to use a project secret on this request because box.secrets does not list it\n" +
+		"    admission — Coop refused this request because neither box.secrets nor the network rules allow it\n" +
+		"  example.com:443 · TLS\n"
+	if !strings.Contains(got, want) {
+		t.Fatalf("blocked addresses:\n%s\nwant to contain:\n%s", got, want)
 	}
 }
 

@@ -588,8 +588,11 @@ func runExceptions(p ui.Palette, view View, inspection networkstate.Inspection) 
 // hostname they recognize.
 type RefusalGroup struct {
 	Name, Label string
-	Count       int
-	Candidate   bool // the evidence carries an exact rule that would have allowed it
+	// Target and Detail split Label at its first " · ": where the attempt went,
+	// and how and why it was refused there.
+	Target, Detail string
+	Count          int
+	Candidate      bool // the evidence carries an exact rule that would have allowed it
 }
 
 // RefusalGroups groups denials by the row they would print as, in first-seen
@@ -600,7 +603,8 @@ func RefusalGroups(denials []networkview.Denial) []RefusalGroup {
 	for _, denial := range denials {
 		label := RefusalLabel(denial)
 		if index[label] == nil {
-			row := &RefusalGroup{Name: denial.Name, Label: label}
+			target, detail := refusalParts(denial)
+			row := &RefusalGroup{Name: denial.Name, Label: label, Target: target, Detail: detail}
 			index[label], order = row, append(order, row)
 		}
 		index[label].Count++
@@ -617,18 +621,25 @@ func RefusalGroups(denials []networkview.Denial) []RefusalGroup {
 // (or address) with the port the attempt carried, the boundary that refused
 // it, and the reason only when it is not the ordinary "no rule allows this".
 func RefusalLabel(denial networkview.Denial) string {
-	destination := Destination(denial.Name, denial.Peer, denial.DestinationID)
+	target, detail := refusalParts(denial)
+	return target + " · " + detail
+}
+
+// refusalParts is RefusalLabel in its two halves: the destination with its port,
+// and the boundary and reason.
+func refusalParts(denial networkview.Denial) (target, detail string) {
+	target = Destination(denial.Name, denial.Peer, denial.DestinationID)
 	if denial.Name != "" && denial.Port != nil {
-		destination = HostPort(destination, strconv.Itoa(*denial.Port))
+		target = HostPort(target, strconv.Itoa(*denial.Port))
 	}
-	label := destination + " · " + refusalKind(denial.Kind)
+	detail = refusalKind(denial.Kind)
 	if denial.Service != "" {
-		label += " · service " + denial.Service
+		detail += " · service " + denial.Service
 	}
 	if denial.Reason != "" && denial.Reason != "unapproved_name" {
-		label += " — " + refusalReasonText(denial.Reason)
+		detail += " — " + refusalReasonText(denial.Reason)
 	}
-	return label
+	return target, detail
 }
 
 func refusalKind(kind string) string {
@@ -713,12 +724,15 @@ func blockedWarning(p ui.Palette, view View, observed networkview.Snapshot) *war
 	if len(groups) == 0 && packets == 0 {
 		return nil
 	}
-	// One remote address refused at two boundaries is still one address; the
-	// rows beneath say how. Raw packets are a kernel tally, never attributed:
-	// the filter drops a refused datagram without recording where it was going.
+	// One remote address refused for two reasons is still one address: it is
+	// listed once, with each reason beneath it, so the count is the addresses
+	// the reader sees. Raw packets are a kernel tally, never attributed: the
+	// filter drops a refused datagram without recording where it was going.
 	var destinations []string
-	for _, denial := range remote {
-		destinations = appendUnique(destinations, Destination(denial.Name, denial.Peer, denial.DestinationID))
+	reasons := map[string][]RefusalGroup{}
+	for _, group := range groups {
+		destinations = appendUnique(destinations, group.Target)
+		reasons[group.Target] = append(reasons[group.Target], group)
 	}
 	// "Traffic" is the subject, so the verb never changes with the count.
 	out := &warning{headline: "Traffic to " + ui.Count(len(destinations), "remote address", "remote addresses") + " was blocked"}
@@ -727,7 +741,15 @@ func blockedWarning(p ui.Palette, view View, observed networkview.Snapshot) *war
 		out.headline = tally
 		out.rows = append(out.rows, advice)
 	}
-	for _, group := range groups {
+	for _, destination := range destinations {
+		if same := reasons[destination]; len(same) > 1 {
+			out.rows = append(out.rows, destination)
+			for _, group := range same {
+				out.rows = append(out.rows, "  "+times(group.Detail, group.Count))
+			}
+			continue
+		}
+		group := reasons[destination][0]
 		out.rows = append(out.rows, times(group.Label, group.Count))
 	}
 	if len(groups) != 0 && tally != "" {

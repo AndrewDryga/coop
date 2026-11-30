@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The blocked traffic list after a filtered run and in `coop net inspect` names each remote address
+  once, with each reason it was refused for beneath it. The count in "Traffic to N remote addresses
+  was blocked" now matches the addresses listed.
+
 - A filtered `coop run` or agent run now warns when it turns off a service URL that `coop up`
   printed. The run moves the service to its private network, which has no host port, so the URL
   stops working until you run `coop up` again. Before, the URL stopped working without a word.
