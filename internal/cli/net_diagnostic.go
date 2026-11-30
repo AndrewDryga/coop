@@ -763,7 +763,14 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 			assumption, netRuleYAML(rule), p.Cyan("coop approve"))
 		return
 	}
-	if lines := netSecretLines(explanation); len(lines) != 0 {
+	lines, hosts := netSecretLines(explanation), netSecretHostRules(explanation)
+	if len(lines) == 0 && len(hosts) == 0 {
+		if reason := netNoDraftReason(first); reason != "" {
+			fmt.Fprintf(w, "\n%s\n", reason)
+		}
+		return
+	}
+	if len(lines) != 0 {
 		fmt.Fprintf(w, "\nTo use the secret on this request, add this line under the secret's name in box.secrets in .agent/project.yaml:\n\n")
 		for _, line := range lines {
 			fmt.Fprintf(w, "  - %s\n", line)
@@ -772,12 +779,29 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 			fmt.Fprintln(w, "\nA * stands for a part of the path Coop did not record, because it may hold a value.")
 			fmt.Fprintln(w, "It matches any one part. Write the exact part instead to allow less.")
 		}
-		fmt.Fprintf(w, "\nThen run:\n  %s\n", p.Cyan("coop approve"))
-		return
 	}
-	if reason := netNoDraftReason(first); reason != "" {
-		fmt.Fprintf(w, "\n%s\n", reason)
+	for _, rule := range hosts {
+		fmt.Fprintf(w, "\nTo allow a request that carries no secret, add this rule under box.egress_rules in .agent/project.yaml:\n\n%s", netRuleYAML(rule))
+		fmt.Fprintf(w, "It allows every request to %s.\n", rule.To.Domain)
 	}
+	fmt.Fprintf(w, "\nThen run:\n  %s\n", p.Cyan("coop approve"))
+}
+
+// netSecretHostRules are the network rules that would have let a request through a secret's host
+// when it carried no secret and no box.secrets line matched it: the broker then allows what the
+// network rules allow on port 443. A box.secrets line could allow less, but only on a plain path,
+// which the record cannot prove, so the rule is the one fix it names.
+func netSecretHostRules(explanation netExplanation) []egress.Rule {
+	var out []egress.Rule
+	for _, cause := range explanation.Causes {
+		event := cause.Explanation.Event
+		if event.Reason != "secret_host_request_refused" || event.Name == "" ||
+			slices.ContainsFunc(out, func(rule egress.Rule) bool { return rule.To.Domain == event.Name }) {
+			continue
+		}
+		out = append(out, egress.Rule{To: egress.Destination{Domain: event.Name}, Protocol: "tls", Ports: []int{443}})
+	}
+	return out
 }
 
 // netSecretLines are the box.secrets lines that would have let a secret be used on the requests it

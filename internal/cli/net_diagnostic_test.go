@@ -392,6 +392,22 @@ func TestExplainNamesTheSecretLineToAdd(t *testing.T) {
 			t.Errorf("%s %s earned a line:\n%s", c.reason, c.request, got)
 		}
 	}
+	// A request that carried no secret passes the secret's host when a network rule allows the
+	// host on 443, so that refusal names the rule. Beside a secret refusal, each gets its own fix.
+	got = render(refusal("secret_request_refused", "POST /anything"), refusal("secret_host_request_refused", "GET /get"))
+	want = "\nTo use the secret on this request, add this line under the secret's name in box.secrets in .agent/project.yaml:\n\n" +
+		"  - POST https://httpbin.org/anything\n" +
+		"\nTo allow a request that carries no secret, add this rule under box.egress_rules in .agent/project.yaml:\n\n" +
+		"  - to: {domain: \"httpbin.org\"}\n    protocol: tls\n    ports: [443]\n" +
+		"It allows every request to httpbin.org.\n" +
+		"\nThen run:\n  coop approve\n"
+	if !strings.HasSuffix(got, want) {
+		t.Errorf("a secret refusal beside a host refusal:\n%s\nwant to end with:\n%s", got, want)
+	}
+	got = render(refusal("secret_host_request_refused", "GET /get"))
+	if !strings.Contains(got, "box.egress_rules") || strings.Contains(got, "box.secrets in .agent/project.yaml") {
+		t.Errorf("a host refusal alone:\n%s", got)
+	}
 }
 
 // netDenial is one retained refusal of host, in the shape the guard records

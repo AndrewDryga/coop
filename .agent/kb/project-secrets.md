@@ -47,7 +47,9 @@ override headers are dropped. Each refusal records its own reason (`secret_reque
 "no line", then `secret_path_refused`, `secret_upgrade_refused`, `secret_method_override_refused`):
 `coop net blocked` turns only the first into a line to add (`netSecretLines`, from the recorded
 request class, whose withheld parts stay `*`). A request without the decoy passes when any line matches it or
-`ordinary(host, 443)` allows it (open runs have no `ordinary`). Responses: `Accept-Encoding`,
+`ordinary(host, 443)` allows it (open runs have no `ordinary`). Otherwise it records
+`secret_host_request_refused`, which `coop net blocked` answers with the host's TLS 443 rule
+(`netSecretHostRules`), never a line: the record cannot prove the path was plain. Responses: `Accept-Encoding`,
 `Range` and `If-Range` are dropped so the transport takes gzip and decodes it; any other
 `Content-Encoding` on a carried request is refused (`secret_broker_encoding_refused`).
 `scrubbingWriter` scrubs every header block (1xx included) and the trailers after `ServeHTTP`;
@@ -93,7 +95,7 @@ CONNECT. Do not refuse provider hosts at `coop approve`: a project may run other
 app's own OpenAI key on `api.openai.com` is fine in a Claude run.
 
 ## Changelog
-- 2026-11-30 — refusal reasons split so `coop net blocked` can name the missing line.
+- 2026-11-30 — refusal reasons split so `coop net blocked` can name the missing line, and the network rule for a refusal that carried no secret.
 - 2026-11-28 — overlap compares sign-in hosts only; download upstreams may be secret hosts.
 - 2026-11-28 — remote sessions take secrets from their controller.
 - 2026-11-28 — exact secret hosts pinned to the broker for clients that ignore HTTPS_PROXY.
