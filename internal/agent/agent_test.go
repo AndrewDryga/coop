@@ -1666,8 +1666,8 @@ func TestACPSessionSettingsAndBoxEnv(t *testing.T) {
 	if got := codex.BoxEnv("/home/node"); len(got) != 1 || got[0] != "CODEX_SQLITE_HOME=/home/node/.codex-state" {
 		t.Errorf("codex BoxEnv = %v, want [CODEX_SQLITE_HOME=/home/node/.codex-state]", got)
 	}
-	// Fast mode comes after the model, the only order Fable 5.2 keeps it in; Codex has no ACP
-	// option for its Fast tier, which rides the box's config.toml instead.
+	// Fast mode comes after the model, the only order Fable 5.2 keeps it in. Codex's Fast tier
+	// rides the box's config.toml and codex-acp's fast-mode option both.
 	fast := Target{Model: "model-x", Effort: "xhigh", Fast: true}
 	if got := claude.ACPSessionSettings(fast); !slices.Equal(got, []ACPSessionSetting{
 		{Method: ACPSetConfigOption, ConfigID: "mode", Value: "bypassPermissions"},
@@ -1677,8 +1677,12 @@ func TestACPSessionSettingsAndBoxEnv(t *testing.T) {
 	}) {
 		t.Errorf("claude fast ACPSessionSettings = %v", got)
 	}
-	if got := codex.ACPSessionSettings(fast); len(got) != 2 {
-		t.Errorf("codex fast ACPSessionSettings = %v, want model and effort only", got)
+	if got := codex.ACPSessionSettings(fast); !slices.Equal(got, []ACPSessionSetting{
+		{Method: ACPSetConfigOption, ConfigID: "model", Value: "model-x"},
+		{Method: ACPSetConfigOption, ConfigID: "reasoning_effort", Value: "xhigh"},
+		{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "on"},
+	}) {
+		t.Errorf("codex fast ACPSessionSettings = %v", got)
 	}
 	gemini, _ := Get("gemini")
 	if got := gemini.ACPSessionSettings(target); !slices.Equal(got, []ACPSessionSetting{{Method: ACPSetModel, Value: "model-x"}}) {

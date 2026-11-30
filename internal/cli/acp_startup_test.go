@@ -100,6 +100,31 @@ func TestACPAutomaticStartupPreservesExplicitTarget(t *testing.T) {
 	}
 }
 
+// `coop acp codex+fast` runs the editor session in fast mode: the supervisor's spawn target carries
+// +fast to each box, and the config the inner box generates Codex's settings from has it on. A
+// provider with no fast mode refuses the target, as a terminal run does.
+func TestACPLaunchTargetKeepsFastMode(t *testing.T) {
+	cfg := openNetwork(&config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()})
+	signInCred(t, cfg, "codex", "work")
+	const want = "codex:chosen-model/high+fast@work"
+	a := &app{cfg: cfg, acpSupervise: func(_ []string, ctrl *acpctl.Control) (int, error) {
+		if target, _, ok := ctrl.SpawnTarget(); !ok || target.String() != want {
+			t.Fatalf("spawn target = %q, want %q", target, want)
+		}
+		return 0, nil
+	}}
+	if code, err := a.cmdACP([]string{want}); code != 0 || err != nil {
+		t.Fatalf("coop acp %s = (%d, %v)", want, code, err)
+	}
+	if !cfg.FastFor("codex") {
+		t.Error("the session's config leaves Codex's fast mode off")
+	}
+	code, err := (&app{cfg: cfg}).cmdACP([]string{"grok+fast"})
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "Grok has no fast mode") {
+		t.Fatalf("coop acp grok+fast = (%d, %v), want the no-fast-mode refusal", code, err)
+	}
+}
+
 // An editor child its supervisor stopped stays quiet: a clean disconnect printed one bare
 // "✗ interrupted" per parked box. The exit status still reports the stop, and a failure on the way
 // out, or one while the child was running, still prints.

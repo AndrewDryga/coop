@@ -65,8 +65,9 @@ func ReadResumeState(path string) (ResumeState, error) {
 // no preset — at the provider's default model and effort, which is what a warm box runs. It says
 // nothing of the account: a warm box serves only the account it started on, and the pool checks that
 // at checkout. The editor's Provider selector always resolves an account, so this, not a bare target,
-// is the common switch; a pinned model or effort, or a preset, still starts cold.
+// is the common switch; a pinned model or effort, fast mode (a warm box starts without it), or a
+// preset still starts cold.
 func WarmSwitch(t agents.Target, psName string, ok bool, defaultModel, defaultEffort string) bool {
-	return ok && psName == "" && t.Provider != "" && len(t.Accounts) <= 1 &&
+	return ok && psName == "" && t.Provider != "" && len(t.Accounts) <= 1 && !t.Fast &&
 		(t.Model == "" || t.Model == defaultModel) && (t.Effort == "" || t.Effort == defaultEffort)
 }

@@ -181,6 +181,13 @@ type nativeOptionCache struct {
 type targetPreference struct {
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	Fast   bool   `json:"fast,omitempty"`
+}
+
+// configPreference is a provider's plain target before the editor picks anything: the launch
+// target's model, effort and +fast, carried in cfg.
+func (c *Control) configPreference(provider string) targetPreference {
+	return targetPreference{Model: c.cfg.ModelFor(provider), Effort: c.cfg.EffortFor(provider), Fast: c.cfg.FastFor(provider)}
 }
 
 // historyEntryBytes caps one entry's text. A user prompt keeps its HEAD (the ask leads); an
@@ -193,12 +200,13 @@ func New(cfg *config.Config, lead, model, effort, repo string, sel Selection, pr
 	if effort == "" {
 		effort = cfg.EffortFor(lead)
 	}
-	target := agents.Target{Provider: lead, Model: model, Effort: effort}
+	fast := cfg.FastFor(lead)
+	target := agents.Target{Provider: lead, Model: model, Effort: effort, Fast: fast}
 	accounts := host.AccountsFor(cfg, lead)
 	return &Control{
 		cfg: cfg, host: host, repo: repo,
 		lead: lead, model: model, target: target, creds: slices.Clone(accounts), presets: presets,
-		plainTargets:   map[string]targetPreference{lead: {Model: model, Effort: effort}},
+		plainTargets:   map[string]targetPreference{lead: {Model: model, Effort: effort, Fast: fast}},
 		accounts:       accounts,
 		sel:            sel,
 		authFailed:     map[string]bool{},
@@ -441,7 +449,7 @@ func (c *Control) spawnTarget(commit bool) (t agents.Target, presetName string, 
 		// same-provider transition, but its ladder target must not leak into the plain selection.
 		pref, ok := c.plainTargets[provider]
 		if !ok {
-			pref = targetPreference{Model: c.cfg.ModelFor(provider), Effort: c.cfg.EffortFor(provider)}
+			pref = c.configPreference(provider)
 			if commit {
 				c.plainTargets[provider] = pref
 			}
@@ -450,7 +458,7 @@ func (c *Control) spawnTarget(commit bool) (t agents.Target, presetName string, 
 			c.model = pref.Model
 		}
 		model, effort := pref.Model, pref.Effort
-		t = agents.Target{Provider: provider, Model: model, Effort: effort}
+		t = agents.Target{Provider: provider, Model: model, Effort: effort, Fast: pref.Fast}
 		account := sel.Account
 		if account == "" {
 			account = c.autoAccount
@@ -499,11 +507,11 @@ func (c *Control) retargetLocked(provider string) {
 	}
 	pref, ok := c.plainTargets[provider]
 	if !ok {
-		pref = targetPreference{Model: c.cfg.ModelFor(provider), Effort: c.cfg.EffortFor(provider)}
+		pref = c.configPreference(provider)
 		c.plainTargets[provider] = pref
 	}
 	c.model = pref.Model
-	c.target = agents.Target{Provider: provider, Model: pref.Model, Effort: pref.Effort}
+	c.target = agents.Target{Provider: provider, Model: pref.Model, Effort: pref.Effort, Fast: pref.Fast}
 	c.leadUsesSetModel = false
 }
 
@@ -828,6 +836,8 @@ func (c *Control) trackNativeOption(id json.RawMessage, configID, value, session
 		field = "model"
 	case "effort", "reasoning_effort":
 		field = "effort"
+	case "fast", "fast-mode": // Claude's and Codex's fast mode, "on" or "off"
+		field = "fast"
 	}
 	if field != "" {
 		c.registerNativeTarget(string(id), field, value, session, false)
@@ -872,6 +882,8 @@ func (c *Control) commitNativeTarget(line []byte) nativeTargetResult {
 				pref.Model = change.value
 			case "effort":
 				pref.Effort = change.value
+			case "fast":
+				pref.Fast = change.value == "on"
 			}
 			c.plainTargets[change.provider] = pref
 		}
@@ -883,6 +895,8 @@ func (c *Control) commitNativeTarget(line []byte) nativeTargetResult {
 				c.target.Model = pref.Model
 			case "effort":
 				c.target.Effort = pref.Effort
+			case "fast":
+				c.target.Fast = pref.Fast
 			}
 		}
 		result.restart = restartRequired
@@ -2386,7 +2400,7 @@ func (c *Control) Restore(s Snapshot) {
 		c.plainTargets = map[string]targetPreference{}
 	}
 	if _, ok := c.plainTargets[s.Lead]; !ok {
-		c.plainTargets[s.Lead] = targetPreference{Model: s.Model, Effort: s.Target.Effort}
+		c.plainTargets[s.Lead] = targetPreference{Model: s.Model, Effort: s.Target.Effort, Fast: s.Target.Fast}
 	}
 	c.cached = cloneRawMessageMap(s.Cached)
 	if c.cached == nil {

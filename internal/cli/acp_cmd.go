@@ -120,7 +120,7 @@ func (a *app) cmdACP(args []string) (int, error) {
 	// role wiring; its lead is the agent). Parsed BEFORE the inner
 	// env-override block so a preset-rotation rung (COOP_ACP_TARGET) still wins over the launch-time
 	// model/account.
-	model, profile, effort := "", "", ""
+	model, profile, effort, fast := "", "", "", false
 	tool, toolSet := "", false
 	presetName := ""
 	consumed := 0
@@ -140,7 +140,7 @@ func (a *app) cmdACP(args []string) (int, error) {
 		if terr := foldTarget(t, "coop acp", &model, &profile); terr != nil {
 			return terr
 		}
-		effort = t.Effort
+		effort, fast = t.Effort, t.Fast
 		return nil
 	}
 	if len(args) > 0 {
@@ -179,7 +179,7 @@ func (a *app) cmdACP(args []string) (int, error) {
 				}
 			}
 			tool, toolSet = t.Provider, true
-			model, effort, profile = t.Model, t.Effort, t.Account()
+			model, effort, fast, profile = t.Model, t.Effort, t.Fast, t.Account()
 		}
 		if os.Getenv(box.SessionNetworkCaptureEnv) != "" {
 			bindings, err := applyACPAccountBindings(a.cfg, os.Getenv(acpAccountBindingsEnv))
@@ -219,6 +219,9 @@ func (a *app) cmdACP(args []string) (int, error) {
 			return refusalExit(err), err
 		}
 	}
+	// The supervisor's control turns the editor's fast mode on from it, and the inner box's
+	// Codex config.toml or Claude command reads it.
+	a.selectRunFast(tool, fast)
 	if innerProcess {
 		a.applyPreset(p, tool)
 	} else {

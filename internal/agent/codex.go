@@ -1459,7 +1459,9 @@ func (codexAgent) ACPRateLimitSignals() []ACPSignal {
 }
 
 // ACPSessionSettings uses codex-acp's native config IDs. Model MUST precede
-// reasoning_effort because a model change resets effort to that model's default.
+// reasoning_effort because a model change resets effort to that model's default. Fast mode is
+// also in the generated config.toml (codexServiceTier); setting the adapter's fast-mode as well
+// shows it in the editor's toolbar and keeps it on after the adapter resets a session.
 func (codexAgent) ACPSessionSettings(target Target) []ACPSessionSetting {
 	var settings []ACPSessionSetting
 	if target.Model != "" {
@@ -1467,6 +1469,9 @@ func (codexAgent) ACPSessionSettings(target Target) []ACPSessionSetting {
 	}
 	if target.Effort != "" {
 		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "reasoning_effort", Value: target.Effort})
+	}
+	if target.Fast {
+		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "on"})
 	}
 	return settings
 }

@@ -1276,6 +1276,9 @@ func (a *app) forkACP(name string, rest []string) (int, error) {
 	if err := a.applyOneOff(agent, model, profile, effort); err != nil {
 		return refusalExit(err), err
 	}
+	// Before acpCommand and the supervisor's control: Codex's generated config.toml and the
+	// editor's fast-mode setting both read it.
+	a.selectRunFast(agent, t.Fast)
 	// isTargetHead accepted only a registered provider, so the adapter lookup cannot miss.
 	cmd := acpCommand(a.cfg, agent)
 	repo, img, err := a.resolveLaunchImage()

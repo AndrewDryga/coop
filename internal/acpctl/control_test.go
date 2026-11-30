@@ -2197,6 +2197,44 @@ func TestACPSpawnTargetPreservesExplicitEffort(t *testing.T) {
 	}
 }
 
+// TestACPLaunchFastModeReachesEveryBox: `coop acp codex+fast` turns fast mode on. Each box's spawn
+// target carries +fast (the inner box writes Codex's service tier from it), the session's answer
+// and settings show and set the adapter's fast-mode, and only the editor turning it off ends it.
+func TestACPLaunchFastModeReachesEveryBox(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{ConfigDir: dir}
+	cfg.SetActiveFast("codex", true)
+	c := New(cfg, "codex", "gpt-6-luna", "high", dir, Selection{Provider: "codex"}, nil, nil, testHost())
+	if target, _, ok := c.SpawnTarget(); !ok || !target.Fast || target.String() != "codex:gpt-6-luna/high+fast" {
+		t.Fatalf("spawn target = %q (ok %v), want codex:gpt-6-luna/high+fast", target, ok)
+	}
+	options := `[{"id":"model","type":"select","currentValue":"gpt-6-luna","options":[{"value":"gpt-6-luna","name":"Luna"}]},` +
+		`{"id":"fast-mode","type":"select","currentValue":"off","options":[{"value":"off","name":"Off"},{"value":"on","name":"On"}]}]`
+	answer := string(toEd(c, []byte(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"S","configOptions":`+options+`}}`+"\n")))
+	if !strings.Contains(answer, `"currentValue":"on","id":"fast-mode"`) {
+		t.Errorf("session/new answer does not show fast mode on:\n%s", answer)
+	}
+	if joined := string(bytes.Join(c.sessionReady("S"), nil)); !strings.Contains(joined, `"configId":"fast-mode","sessionId":"S","value":"on"`) {
+		t.Errorf("session settings do not turn fast mode on:\n%s", joined)
+	}
+	off := []byte(`{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"S","configId":"fast-mode","value":"off"}}` + "\n")
+	if handled, _, _, _ := c.fromEditor(off); handled {
+		t.Fatal("the editor's fast-mode setting must reach the adapter")
+	}
+	toEd(c, []byte(`{"jsonrpc":"2.0","id":3,"result":{"configOptions":[]}}`+"\n"))
+	if target, _, _ := c.SpawnTarget(); target.Fast {
+		t.Errorf("after the editor turned fast mode off, the next box still asks for it: %q", target)
+	}
+	if joined := string(bytes.Join(c.sessionReady("S"), nil)); strings.Contains(joined, "fast-mode") {
+		t.Errorf("a recreated session turns fast mode back on:\n%s", joined)
+	}
+	// A provider the launch target did not name starts at its own speed.
+	plain := New(&config.Config{ConfigDir: dir}, "codex", "", "", dir, Selection{Provider: "codex"}, nil, nil, testHost())
+	if target, _, _ := plain.SpawnTarget(); target.Fast {
+		t.Errorf("a launch without +fast spawns %q", target)
+	}
+}
+
 // A preset selection spawns the ACTIVE rung as the full target — a cross-provider rung swaps
 // the lead. The rotation is pre-built (bypassing disk) exactly like presetControl does.
 func TestACPSpawnTargetCrossProviderRung(t *testing.T) {

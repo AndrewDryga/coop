@@ -190,6 +190,7 @@ func TestWarmSwitch(t *testing.T) {
 		{"another model", agents.Target{Provider: "codex", Model: "gpt-5.6-sol"}, "", true, false},
 		{"another effort", agents.Target{Provider: "codex", Effort: "xhigh"}, "", true, false},
 		{"two accounts", agents.Target{Provider: "codex", Accounts: []string{"work", "personal"}}, "", true, false},
+		{"fast mode", agents.Target{Provider: "codex", Fast: true}, "", true, false},
 		{"preset", agents.Target{Provider: "claude"}, "frontier", true, false},
 		{"no target", agents.Target{}, "", false, false},
 	} {
