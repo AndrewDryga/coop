@@ -81,6 +81,9 @@ func (a *app) cmdNet(args []string) (int, error) {
 	case "recover":
 		return a.cmdNetRecover(rest)
 	default:
+		if strings.HasPrefix(verb, "-") { // bare `coop net` takes no options
+			return 2, unknownOptionErr(verb, "coop net", nil)
+		}
 		return 2, unknownSubcommandErr("net", verb, netCommands)
 	}
 }

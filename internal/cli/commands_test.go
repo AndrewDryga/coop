@@ -1366,6 +1366,22 @@ func TestResolvePeersNamesTheFullPeerAndScansOnce(t *testing.T) {
 	}
 }
 
+// An unknown peer agent is named as the --peer value, and its correction keeps --peer: "for coop
+// claude" with "coop claude claude" reads as a refusal of the lead agent the command names.
+func TestUnknownPeerAgentNamesThePeerOption(t *testing.T) {
+	for _, tc := range []struct{ peer, want string }{
+		{"nope", "Choose claude, codex, gemini, or grok."},
+		{"clade:opus", "coop claude --peer claude:opus"},
+	} {
+		_, err := resolvePeerTargets("coop claude", []string{tc.peer}, agents.Names())
+		got := usageBlock(t, err)
+		head := `Unknown agent "` + tc.peer + `" for "--peer" in "coop claude"`
+		if !strings.Contains(got, head) || !strings.Contains(got, tc.want) {
+			t.Errorf("--peer %s refusal should say %q and %q:\n%s", tc.peer, head, tc.want, got)
+		}
+	}
+}
+
 // TestCmdLoginTarget: the account rides the target (coop login claude@work); a stray --credential
 // is an unexpected arg; a :model has no meaning for login; an account ladder is loop-only. The happy
 // path parses and reaches loginTo (which then needs a TTY) — proof the target flowed through.

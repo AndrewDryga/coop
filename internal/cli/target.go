@@ -171,6 +171,23 @@ func (a *app) resolvePeersForLeads(command string, vals []string, leads []agents
 	return peers, nil
 }
 
+// peerTargetUsage is targetUsage for a --peer value: an unknown agent is named as the peer's, and its
+// correction keeps --peer, so neither reads as the lead agent the command itself names.
+func peerTargetUsage(err error, command string) error {
+	var te *agents.TargetError
+	if !errors.As(err, &te) || te.Kind != agents.TargetUnknownProvider {
+		return targetUsage(err, command, command+" --peer <target>")
+	}
+	e := &ui.UsageError{Headline: fmt.Sprintf("Unknown agent %q for %q in %q", te.Target, "--peer", command)}
+	if guess, ok := nearestCommand(te.Provider, agents.Names()); ok {
+		e.Rows = [][2]string{{"Did you mean:", command + " --peer " + strings.Replace(te.Target, te.Provider, guess, 1)}}
+		return e
+	}
+	e.Cause = te.Cause
+	e.Rows = [][2]string{{"Help:", ui.HelpCommand(command)}}
+	return e
+}
+
 // resolvePeerTargets validates each --peer value against one already-taken list of signed-in
 // providers. Every peer's form is checked before any sign-in, so a peer typed wrong is refused as
 // rejected input wherever it sits in the list, never hidden behind another peer's missing login. A
@@ -181,7 +198,7 @@ func resolvePeerTargets(command string, vals, authed []string) ([]agents.Target,
 	for _, v := range vals {
 		t, err := agents.ParseTarget(v)
 		if err != nil {
-			return nil, targetUsage(err, command, command+" --peer <target>")
+			return nil, peerTargetUsage(err, command)
 		}
 		if len(t.Accounts) > 0 {
 			return nil, &ui.UsageError{

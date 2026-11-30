@@ -11,6 +11,9 @@
   suggestion left out `--controller` and failed when run.
 - `coop help credentials <word>` and `coop help help <word>` now refuse a word they don't know
   with exit status 2, like `coop help tasks <word>`. They used to print the page and exit 0.
+- `coop net --bogus` now reports an unknown option instead of an unknown command. An unknown
+  agent after `--peer` is now named as the peer's, and its suggestion keeps `--peer`, for example
+  `coop claude --peer claude` instead of `coop claude claude`.
 
 - `coop credentials <agent> <account> export` now says to run the matching `import` on the other
   computer, which prints the receive code it asks for.

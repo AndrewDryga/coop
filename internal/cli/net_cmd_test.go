@@ -1817,3 +1817,15 @@ func TestNetRecoverReportsRunRecordsItCouldNotRead(t *testing.T) {
 		t.Fatalf("the unreadable records were not named:\n%s", stderr)
 	}
 }
+
+// An option after bare `coop net` is refused as an option, not as a command named "--bogus".
+func TestNetRefusesAnUnknownOptionAsAnOption(t *testing.T) {
+	code, err := (&app{cfg: freshConfig(t)}).cmdNet([]string{"--bogus"})
+	if got := usageBlock(t, err); code != 2 || !strings.Contains(got, `Unknown option "--bogus" for "coop net"`) {
+		t.Fatalf("coop net --bogus = %d:\n%s", code, got)
+	}
+	code, err = (&app{cfg: freshConfig(t)}).cmdNet([]string{"bogus"})
+	if got := usageBlock(t, err); code != 2 || !strings.Contains(got, `Unknown command "coop net bogus"`) {
+		t.Fatalf("coop net bogus = %d:\n%s", code, got)
+	}
+}
