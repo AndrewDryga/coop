@@ -398,7 +398,7 @@ func TestExplainNamesTheSecretLineToAdd(t *testing.T) {
 	want = "\nTo use the secret on this request, add this line under the secret's name in box.secrets in .agent/project.yaml:\n\n" +
 		"  - POST https://httpbin.org/anything\n" +
 		"\nTo allow a request that carries no secret, add this rule under box.egress_rules in .agent/project.yaml:\n\n" +
-		"  - to: {domain: \"httpbin.org\"}\n    protocol: tls\n    ports: [443]\n" +
+		"  - to: {domain: \"httpbin.org\"}\n    protocol: tls\n    ports: [443]\n\n" +
 		"It allows every request to httpbin.org.\n" +
 		"\nThen run:\n  coop approve\n"
 	if !strings.HasSuffix(got, want) {

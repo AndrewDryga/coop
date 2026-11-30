@@ -782,7 +782,7 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 	}
 	for _, rule := range hosts {
 		fmt.Fprintf(w, "\nTo allow a request that carries no secret, add this rule under box.egress_rules in .agent/project.yaml:\n\n%s", netRuleYAML(rule))
-		fmt.Fprintf(w, "It allows every request to %s.\n", rule.To.Domain)
+		fmt.Fprintf(w, "\nIt allows every request to %s.\n", rule.To.Domain)
 	}
 	fmt.Fprintf(w, "\nThen run:\n  %s\n", p.Cyan("coop approve"))
 }
