@@ -4563,3 +4563,32 @@ func TestFrozenReviewerUsesOnlyTheSelectedPeerAccount(t *testing.T) {
 	}
 
 }
+
+// A setting the target marks optional (Claude's fast mode, which the adapter offers only for some
+// models) may be refused: the turn runs at standard speed. A refused required setting, or a broken
+// child, still fails.
+func TestConfigureSessionTargetSkipsRefusedOptionalSetting(t *testing.T) {
+	refusal := &sessionACPFailure{code: sessionACPProtocolError, detail: "Unknown config option: fast", rejected: true}
+	request := func(fail string, err error) func(string, any, string) (json.RawMessage, error) {
+		return func(_ string, params any, _ string) (json.RawMessage, error) {
+			p := params.(map[string]string)
+			if p["configId"] == fail {
+				return nil, err
+			}
+			return json.RawMessage(`{"configOptions":[{"id":"` + p["configId"] + `","currentValue":"` + p["value"] + `"}]}`), nil
+		}
+	}
+	optional := []agents.ACPSessionSetting{
+		{Method: agents.ACPSetConfigOption, ConfigID: "model", Value: "sonnet"},
+		{Method: agents.ACPSetConfigOption, ConfigID: "fast", Value: "on", Optional: true},
+	}
+	if err := configureSessionTarget(optional, "s", request("fast", refusal)); err != nil {
+		t.Fatalf("refused optional setting failed the session: %v", err)
+	}
+	if err := configureSessionTarget(optional, "s", request("fast", errors.New("child closed"))); err == nil {
+		t.Fatal("a broken child during an optional setting was ignored")
+	}
+	if err := configureSessionTarget(optional, "s", request("model", refusal)); err == nil {
+		t.Fatal("a refused required setting was ignored")
+	}
+}

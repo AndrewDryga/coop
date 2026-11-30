@@ -3718,3 +3718,55 @@ func TestProxyNewThreadWithNoBoxSaysWhereTheReasonIs(t *testing.T) {
 		t.Fatalf("new thread with no box got %s", got)
 	}
 }
+
+// A target can carry a setting the adapter offers only for some models (Claude's fast mode). Its
+// refusal must not fail the session: prompts run, and the editor sees the last options that applied.
+func TestProxyRefusedOptionalSettingKeepsSessionUsable(t *testing.T) {
+	model, fast := InjectPrefix+"opt-model", InjectPrefix+"opt-fast"
+	h := newProxyHarness(t, 1, &Hooks{
+		SessionReady: func(sid string) [][]byte {
+			return [][]byte{
+				[]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"model","value":"m"}}`+"\n", model, sid)),
+				[]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"fast","value":"on"}}`+"\n", fast, sid)),
+			}
+		},
+		OptionalSetting: func(request []byte) bool { return strings.Contains(string(request), `"configId":"fast"`) },
+	})
+	c := h.children[0]
+	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"cwd":"/w","sessionId":"S1"}}`)
+	readLine(t, h.childIn[0])
+	wrote := writeLineAsync(c.outW, `{"jsonrpc":"2.0","id":7,"result":{"configOptions":[]}}`)
+	if setting := readLine(t, h.childIn[0]); string(trimQuotes(parse(setting).ID)) != model {
+		t.Fatalf("first target setting = %s", setting)
+	}
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	if response := readLine(t, h.clientOut); idStr(t, response) != "7" {
+		t.Fatalf("session/load response = %s", response)
+	}
+	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":8,"method":"session/prompt","params":{"sessionId":"S1","prompt":[]}}`)
+	wrote = writeLineAsync(c.outW, fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"configOptions":[{"id":"model","currentValue":"m"}]}}`, model))
+	if setting := readLine(t, h.childIn[0]); string(trimQuotes(parse(setting).ID)) != fast {
+		t.Fatalf("second target setting = %s", setting)
+	}
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	wrote = writeLineAsync(c.outW, fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"error":{"code":-32602,"message":"Unknown config option: fast"}}`, fast))
+	update := readLine(t, h.clientOut)
+	if !strings.Contains(string(update), "config_option_update") || !strings.Contains(string(update), `"currentValue":"m"`) {
+		t.Fatalf("editor did not get the options that applied: %s", update)
+	}
+	if prompt := readLine(t, h.childIn[0]); method(t, prompt) != "session/prompt" {
+		t.Fatalf("held prompt was not released after a refused optional setting: %s", prompt)
+	}
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	writeLine(t, c.outW, `{"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn"}}`)
+	if response := readLine(t, h.clientOut); idStr(t, response) != "8" || strings.Contains(string(response), "error") {
+		t.Fatalf("prompt response = %s", response)
+	}
+	_ = h.shutdown()
+}

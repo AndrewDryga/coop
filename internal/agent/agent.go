@@ -222,6 +222,7 @@ type ACPSessionSetting struct {
 	ConfigID      string
 	Value         string
 	ResolvesAlias bool // A successful set returns the account catalog’s canonical value.
+	Optional      bool // An adapter that refuses it keeps its default; the session still starts.
 }
 
 // NativeSubagent is the provider-neutral role material an adapter may render into its own native

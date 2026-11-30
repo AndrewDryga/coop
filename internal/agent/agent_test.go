@@ -1673,7 +1673,7 @@ func TestACPSessionSettingsAndBoxEnv(t *testing.T) {
 		{Method: ACPSetConfigOption, ConfigID: "mode", Value: "bypassPermissions"},
 		{Method: ACPSetConfigOption, ConfigID: "model", Value: "model-x", ResolvesAlias: true},
 		{Method: ACPSetConfigOption, ConfigID: "effort", Value: "xhigh"},
-		{Method: ACPSetConfigOption, ConfigID: "fast", Value: "on"},
+		{Method: ACPSetConfigOption, ConfigID: "fast", Value: "on", Optional: true},
 	}) {
 		t.Errorf("claude fast ACPSessionSettings = %v", got)
 	}

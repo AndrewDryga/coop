@@ -824,6 +824,35 @@ func TestACPControlInjectedSettingFailureIsVisible(t *testing.T) {
 	}
 }
 
+// Claude offers fast mode only for a model that has it. Its refusal on another model is optional:
+// no "could not apply" notice, while a refused model still gets one.
+func TestACPControlRefusedClaudeFastModeIsOptional(t *testing.T) {
+	c := New(&config.Config{ConfigDir: t.TempDir()}, "claude", "", "", t.TempDir(), Selection{}, nil, nil, testHost())
+	c.target = agents.Target{Provider: "claude", Model: "sonnet", Fast: true}
+	var fast, model []byte
+	for _, msg := range c.sessionReady("s1") {
+		switch {
+		case strings.Contains(string(msg), `"configId":"fast"`):
+			fast = msg
+		case strings.Contains(string(msg), `"configId":"model"`):
+			model = msg
+		}
+	}
+	if fast == nil || model == nil {
+		t.Fatal("claude+fast target did not send model and fast settings")
+	}
+	refused := []byte(`{"jsonrpc":"2.0","id":"x","error":{"code":-32602,"message":"Unknown config option: fast"}}`)
+	if !c.optionalSetting(fast) || c.optionalSetting(model) {
+		t.Fatalf("optional: fast=%v model=%v", c.optionalSetting(fast), c.optionalSetting(model))
+	}
+	if notice := c.injectedResponse(fast, refused); notice != nil {
+		t.Errorf("refused optional fast mode produced a notice: %s", notice)
+	}
+	if notice := c.injectedResponse(model, refused); notice == nil {
+		t.Error("refused model produced no notice")
+	}
+}
+
 func TestACPControlNativeTargetSelectionSurvivesRecreate(t *testing.T) {
 	c := newTestControl(t)
 	model := []byte(`{"jsonrpc":"2.0","id":1,"method":"session/set_config_option","params":{"sessionId":"s1","configId":"model","value":"sonnet"}}` + "\n")

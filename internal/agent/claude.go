@@ -1229,8 +1229,9 @@ func (claudeAgent) fastMode() {}
 // ACPSessionSettings keeps Claude's live session aligned with Coop's target. Model
 // precedes effort because each model owns its available effort levels, and fast mode comes last:
 // Fable 5.2 keeps only a fast mode turned on while it is the selected model (claude-agent-acp
-// 0.110.1). The adapter offers "fast" only for a model that has it; for any other, its refusal of
-// the setting is swallowed with the rest of Coop's forced replies and the run keeps standard speed.
+// 0.110.1). The adapter offers "fast" only for a model that has it, so the setting is optional: for
+// any other model the adapter refuses it ("Unknown config option: fast") and the run keeps standard
+// speed instead of failing every prompt.
 func (claudeAgent) ACPSessionSettings(target Target) []ACPSessionSetting {
 	settings := []ACPSessionSetting{{Method: ACPSetConfigOption, ConfigID: "mode", Value: "bypassPermissions"}}
 	if target.Model != "" {
@@ -1240,7 +1241,7 @@ func (claudeAgent) ACPSessionSettings(target Target) []ACPSessionSetting {
 		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "effort", Value: target.Effort})
 	}
 	if target.Fast {
-		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "fast", Value: "on"})
+		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "fast", Value: "on", Optional: true})
 	}
 	return settings
 }

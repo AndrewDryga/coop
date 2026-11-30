@@ -244,6 +244,7 @@ func (c *Control) Hooks() *acpproxy.Hooks {
 		ReplayFailure:         c.maybeRecoverAuthentication,
 		SessionReady:          c.sessionReady,
 		InjectedResponse:      c.injectedResponse,
+		OptionalSetting:       c.optionalSetting,
 		ChildReset:            c.childReset,
 		Initialized:           c.initialized,
 		FromEditor:            c.fromEditor,
@@ -2760,6 +2761,28 @@ func (c *Control) setModel(sid, model string) []byte {
 
 // injectedResponse surfaces a rejected provider setting in the affected editor session. Successful
 // force-sets stay invisible; a failure cannot silently leave the adapter on the wrong target.
+// optionalSetting reports whether a forced set_config_option is one the target marks optional, such
+// as Claude's fast mode on a model the adapter offers no fast mode for.
+func (c *Control) optionalSetting(request []byte) bool {
+	var req struct {
+		Method string `json:"method"`
+		Params struct {
+			ConfigID string `json:"configId"`
+			Value    string `json:"value"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(request, &req) != nil || req.Method != "session/set_config_option" {
+		return false
+	}
+	c.mu.Lock()
+	target := c.target
+	c.mu.Unlock()
+	a, ok := agents.Get(target.Provider)
+	return ok && slices.ContainsFunc(a.ACPSessionSettings(target), func(s agents.ACPSessionSetting) bool {
+		return s.Optional && s.Method == agents.ACPSetConfigOption && s.ConfigID == req.Params.ConfigID && s.Value == req.Params.Value
+	})
+}
+
 func (c *Control) injectedResponse(request, response []byte) []byte {
 	var req struct {
 		Params struct {
@@ -2775,7 +2798,7 @@ func (c *Control) injectedResponse(request, response []byte) []byte {
 	if json.Unmarshal(request, &req) != nil || json.Unmarshal(response, &reply) != nil {
 		return nil
 	}
-	if req.Params.SessionID == "" || len(reply.Error) == 0 || string(reply.Error) == "null" {
+	if req.Params.SessionID == "" || len(reply.Error) == 0 || string(reply.Error) == "null" || c.optionalSetting(request) {
 		return nil
 	}
 	var rpcError struct {

@@ -924,6 +924,8 @@ type sessionACPFailure struct {
 	// resetAt is set only on sessionACPRateLimited, when the provider said when it frees up.
 	// Zero means "limited, but it did not say" — the ladder falls back to bounded backoff.
 	resetAt time.Time
+	// rejected marks the adapter's own error reply, as opposed to a broken or closed child.
+	rejected bool
 }
 
 func (e *sessionACPFailure) Error() string { return string(e.code) + ": " + e.detail }
@@ -2481,6 +2483,10 @@ func configureSessionTarget(settings []agents.ACPSessionSetting, sessionID strin
 		reply, err := request("session/set_config_option", map[string]string{
 			"sessionId": sessionID, "configId": setting.ConfigID, "value": setting.Value,
 		}, sessionID)
+		var failure *sessionACPFailure
+		if setting.Optional && errors.As(err, &failure) && failure.rejected {
+			continue // the adapter does not offer it for this model: keep its default
+		}
 		if err != nil {
 			return err
 		}
@@ -3129,9 +3135,9 @@ func (r *sessionTurnRunner) runACP(
 								resetAt: hint.ResetAt,
 							}
 						}
-						return nil, acpFailure(
-							sessionACPProtocolError, sessionACPRejectionDetail(envelope.Error),
-						)
+						return nil, &sessionACPFailure{
+							code: sessionACPProtocolError, detail: sessionACPRejectionDetail(envelope.Error), rejected: true,
+						}
 					}
 					return json.RawMessage(result), nil
 				}

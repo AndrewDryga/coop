@@ -106,6 +106,9 @@ type Hooks struct {
 	// the proxy swallows the response. It may return an editor-facing notification, used to surface a
 	// rejected target setting instead of silently running the wrong model or effort.
 	InjectedResponse func(request, response []byte) []byte
+	// OptionalSetting reports whether an injected setting may be refused without failing the
+	// session: its chain goes on, and prompts run with the adapter's default for that setting.
+	OptionalSetting func(request []byte) bool
 	// ChildReset tells the control layer that the current child generation ended, so request-scoped
 	// state that cannot survive a restart can be discarded.
 	ChildReset func()
@@ -614,6 +617,9 @@ type forceChain struct {
 	activeID string
 	held     []clientLine
 	timer    *time.Timer
+	// settled is the last successful result, so a refused optional setting at the end of the chain
+	// still shows the editor what the session runs.
+	settled json.RawMessage
 }
 
 type clientOrigin uint8
@@ -1961,6 +1967,10 @@ func (p *proxy) writeForce(c *Child, msg []byte) {
 	}
 }
 
+func (p *proxy) optionalSetting(request []byte) bool {
+	return len(request) > 0 && p.hooks != nil && p.hooks.OptionalSetting != nil && p.hooks.OptionalSetting(request)
+}
+
 func (p *proxy) failForceRequest(id, detail string) {
 	p.handleInjectedResponse(forceFailureResponse(id, detail))
 }
@@ -2030,7 +2040,13 @@ func (p *proxy) handleInjectedResponseControlled(line []byte, child *Child, gene
 			chain.timer = nil
 		}
 		chain.activeID = ""
-		if len(h.Error) > 0 && string(h.Error) != "null" {
+		refused := len(h.Error) > 0 && string(h.Error) != "null"
+		if !refused {
+			chain.settled = h.Result
+		}
+		// Only the adapter's own refusal is tolerable: a timeout or failed write means it never
+		// answered, and the next setting would wait on the same broken child.
+		if refused && (child == nil || !p.optionalSetting(request)) {
 			failure = errorMessage(h.Error)
 			p.forceFailed[chain.session] = failure
 			delete(p.forceBySess, chain.session)
@@ -2040,7 +2056,7 @@ func (p *proxy) handleInjectedResponseControlled(line []byte, child *Child, gene
 		} else {
 			delete(p.forceBySess, chain.session)
 			held = append(held, chain.held...)
-			settled = settledConfigLine(chain.session, h.Result)
+			settled = settledConfigLine(chain.session, chain.settled)
 		}
 	}
 	p.mu.Unlock()
