@@ -105,6 +105,17 @@ func checkpointPendingReviewRecords(plan PendingReviewPlan, held *TaskLease, cha
 	if err := validatePendingReviewPlan(plan); err != nil {
 		return err
 	}
+	// The plan names each queue by its canonical root, and a lease keeps the root it was given. Where
+	// that path runs through a symlink (macOS's /var is /private/var), comparing them raw missed the
+	// held lease, and locking it again failed with EAGAIN.
+	heldRoot := ""
+	if held != nil {
+		canonical, err := canonicalTaskRoot(held.root)
+		if err != nil {
+			return err
+		}
+		heldRoot = canonical
+	}
 	for _, queue := range plan.Queues {
 		records, err := pendingReviewSubjects(plan.Workspace, queue.Root)
 		if err != nil {
@@ -127,7 +138,7 @@ func checkpointPendingReviewRecords(plan PendingReviewPlan, held *TaskLease, cha
 				record.UpdatedAt = time.Now().UTC()
 				return writePendingReviewRecord(queue.Root, record)
 			}
-			if held != nil && held.root == queue.Root && held.id == id {
+			if held != nil && heldRoot == queue.Root && held.id == id {
 				if err := update(); err != nil {
 					return err
 				}
