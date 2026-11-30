@@ -3,6 +3,7 @@ package box
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -313,5 +314,76 @@ func TestRunSecretsMayShareADownloadHostButNotASignInHost(t *testing.T) {
 	}
 	if err := checkRunSecrets(cfg, RunSpec{native: run}, line("GET https://chatgpt.com/backend-api/x")); err == nil {
 		t.Fatal("a line on Codex's sign-in host was accepted")
+	}
+}
+
+// Git over HTTPS to github.com takes the decoy of the one secret whose lines there are git's smart
+// HTTP paths; any other line, host or a second owner leaves git without a credential.
+func TestGitHubCredentialPicksTheOneSecretThatOwnsGit(t *testing.T) {
+	secret := func(name string, texts ...string) nativeRunSecret {
+		var lines []egress.RequestLine
+		for _, text := range texts {
+			parsed, err := egress.ParseRequestLine(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, parsed)
+		}
+		return nativeRunSecret{name: name, decoy: "coop_decoy_" + name, lines: lines}
+	}
+	push := secret("GH_TOKEN", "GET https://github.com/acme/app.git/info/refs", "POST https://github.com/acme/app.git/git-receive-pack")
+	plugins := map[string]string{"https://github.com/openai/plugins.git": "http://127.0.0.1:15581/openai/plugins.git"}
+	for name, c := range map[string]struct {
+		secrets  []nativeRunSecret
+		rewrites map[string]string
+		owner    string
+		notes    []string
+	}{
+		"one owner":               {[]nativeRunSecret{push, secret("OTHER", "GET https://api.github.com/repos/o/r")}, plugins, "GH_TOKEN", nil},
+		"fetch only":              {[]nativeRunSecret{secret("GH_TOKEN", "POST https://github.com/acme/app.git/git-upload-pack")}, nil, "GH_TOKEN", nil},
+		"no git lines":            {[]nativeRunSecret{secret("GH_TOKEN", "GET https://api.github.com/repos/o/r/**", "ANY https://github.com/**")}, nil, "", nil},
+		"another host":            {[]nativeRunSecret{secret("GL_TOKEN", "GET https://gitlab.com/acme/app.git/info/refs")}, nil, "", nil},
+		"a subdomain":             {[]nativeRunSecret{secret("GH_TOKEN", "GET https://gist.github.com/acme/app.git/info/refs")}, nil, "", nil},
+		"no secrets":              {nil, plugins, "", nil},
+		"two owners":              {[]nativeRunSecret{secret("GH_BOT", "GET https://github.com/acme/bot.git/info/refs"), push}, nil, "", []string{"Git over HTTPS to github.com could use GH_BOT or GH_TOKEN, so Coop set no credential for it. Keep git lines for github.com under one secret."}},
+		"rewritten repo":          {[]nativeRunSecret{secret("GH_TOKEN", "GET https://github.com/openai/plugins.git/info/refs")}, plugins, "GH_TOKEN", []string{"github.com/openai/plugins.git is fetched through Coop's download route, so GH_TOKEN is not used for it."}},
+		"wildcard over a rewrite": {[]nativeRunSecret{secret("GH_TOKEN", "POST https://github.com/*/*/git-upload-pack")}, plugins, "GH_TOKEN", []string{"github.com/openai/plugins.git is fetched through Coop's download route, so GH_TOKEN is not used for it."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			owner, notes := (&nativeRun{secrets: c.secrets}).gitHubCredential(c.rewrites)
+			if owner != c.owner || !slices.Equal(notes, c.notes) {
+				t.Fatalf("owner %q notes %q; want %q %q", owner, notes, c.owner, c.notes)
+			}
+		})
+	}
+	if owner, notes := (*nativeRun)(nil).gitHubCredential(plugins); owner != "" || notes != nil {
+		t.Fatalf("a run without a broker = %q %q", owner, notes)
+	}
+}
+
+// The box's git config names only the variable that holds the decoy; the helper, run as git runs it
+// with the box's environment, prints the decoy and never the saved value.
+func TestGitHubCredentialHelperHandsGitTheDecoyNeverTheValue(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	l := newSecretsLaunch(t, "GET https://github.com/acme/app.git/info/refs", "POST https://github.com/acme/app.git/git-receive-pack")
+	l.approve(t, l.project.Box.Secrets)
+	run, err := l.attach(RunSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, notes := run.gitHubCredential(nil)
+	if owner != "GH_TOKEN" || len(notes) != 0 {
+		t.Fatalf("owner %q notes %q", owner, notes)
+	}
+	gitConfig := gitConfigForBox("", "", "", "", nil, owner)
+	if strings.Contains(gitConfig, fixtureSecret) || strings.Contains(gitConfig, run.secrets[0].decoy) {
+		t.Fatalf("the git config carries a value instead of naming the variable:\n%s", gitConfig)
+	}
+	boxEnv := []string{"GH_TOKEN=" + run.secrets[0].decoy}
+	out := gitCredentialFill(t, gitConfig, boxEnv, "protocol=https\nhost=github.com\npath=acme/app.git\n")
+	if strings.Contains(out, fixtureSecret) || !strings.Contains(out, "password="+run.secrets[0].decoy+"\n") {
+		t.Fatalf("git credential fill = %q; want the decoy and never the value", out)
 	}
 }

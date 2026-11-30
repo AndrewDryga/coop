@@ -114,8 +114,9 @@ func buildGitConfig(name, email string) string {
 }
 
 // gitConfigForBox is buildGitConfig with the host user's global identity, plus the optional coop
-// co-author hook, global ignore file, and trailer used inside the box.
-func gitConfigForBox(coAuthor, hooksPath, excludesPath, assignedTask string, gitRewrites map[string]string) string {
+// co-author hook, global ignore file, and trailer used inside the box. credentialSecret names the
+// API secret whose decoy git sends to github.com (gitHubCredential), or is empty.
+func gitConfigForBox(coAuthor, hooksPath, excludesPath, assignedTask string, gitRewrites map[string]string, credentialSecret string) string {
 	var b strings.Builder
 	b.WriteString(buildGitConfig(hostGitGlobal("user.name"), hostGitGlobal("user.email")))
 	if hooksPath != "" || excludesPath != "" {
@@ -133,6 +134,9 @@ func gitConfigForBox(coAuthor, hooksPath, excludesPath, assignedTask string, git
 	for _, repository := range slices.Sorted(maps.Keys(gitRewrites)) {
 		b.WriteString("[url \"" + gitRewrites[repository] + "\"]\n\tinsteadOf = " + repository + "\n")
 	}
+	if credentialSecret != "" {
+		b.WriteString(gitHubCredentialSection(credentialSecret))
+	}
 	if coAuthor != "" || assignedTask != "" {
 		b.WriteString("[coop]\n")
 		if coAuthor != "" {
@@ -143,6 +147,16 @@ func gitConfigForBox(coAuthor, hooksPath, excludesPath, assignedTask string, git
 		}
 	}
 	return b.String()
+}
+
+// gitHubCredentialSection answers git's credential request for github.com with the box's decoy of
+// secret, which the broker swaps inside Basic auth on an approved line: the real token never enters
+// the box, and no file is needed. The empty helper first drops any helper an image configured.
+// git applies insteadOf before it asks, so a rewritten repository never matches this section.
+// secret is a POSIX environment name (project.CheckSecretName), so it is safe in the script.
+func gitHubCredentialSection(secret string) string {
+	return "[credential \"https://github.com\"]\n\thelper =\n" +
+		"\thelper = \"!f() { test \\\"$1\\\" = get || exit 0; echo username=x-access-token; echo \\\"password=$" + secret + "\\\"; }; f\"\n"
 }
 
 // boxCommitTrailer is the coop co-author line for a box's commits — attributing coop and the exact

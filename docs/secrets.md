@@ -182,6 +182,33 @@ that names the line to add.
 [`.agent/Dockerfile`](box.md#your-own-image-agentdockerfile) (`apt-get install gh` on the Debian
 base) and run `coop build`.
 
+### Push over HTTPS
+
+git in the box can push to github.com with a saved token. Save it for `github.com`, list the two
+requests a push makes, and run `coop approve`:
+
+```sh
+coop secrets add GH_TOKEN github.com
+```
+
+```yaml
+box:
+  secrets:
+    GH_TOKEN:
+      - GET https://github.com/acme/app.git/info/refs
+      - POST https://github.com/acme/app.git/git-receive-pack
+```
+
+co:op gives the box's git a credential helper for `https://github.com` that answers with the user
+`x-access-token` and the decoy, and the broker swaps in the token on these two requests. Add
+`POST https://github.com/acme/app.git/git-upload-pack` to fetch with it too. The paths follow the
+remote URL, so use an `https://github.com/acme/app.git` remote. A push to any other repository is
+refused with a 403 that names the line to add. A fine-grained token limited to the repository, with
+Contents write, keeps the rest of your account out of reach.
+
+The helper covers github.com only. Keep its git lines under one secret: when two secrets have them,
+git gets no credential and the launch says so.
+
 ### Which requests a line allows
 
 Each line is a method and an https URL. `GET` also covers `HEAD`, and `ANY` covers every method. In

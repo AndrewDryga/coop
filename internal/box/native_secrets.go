@@ -321,3 +321,51 @@ func (r *nativeRun) accountOrigins() []string {
 	slices.Sort(hosts)
 	return hosts
 }
+
+// gitSmartPaths are the request paths git's smart HTTP protocol adds to a repository's URL.
+var gitSmartPaths = []string{"/info/refs", "/git-upload-pack", "/git-receive-pack"}
+
+// gitHubCredential is the secret whose decoy the box's git sends to github.com, and the notes the
+// launch shows. A secret owns git there when one of its lines on exactly github.com ends in a smart
+// HTTP path; with two owners git gets no credential rather than a guess. A repository that rewrites
+// sends to Coop's download route never sees the decoy, so a line for one says why.
+func (r *nativeRun) gitHubCredential(rewrites map[string]string) (string, []string) {
+	if r == nil {
+		return "", nil
+	}
+	var owners, notes []string
+	for _, secret := range r.secrets {
+		for _, line := range secret.lines {
+			if line.Host != "github.com" || !slices.ContainsFunc(gitSmartPaths, func(p string) bool { return strings.HasSuffix(line.Path, p) }) {
+				continue
+			}
+			owners = appendNew(owners, secret.name)
+			for _, repository := range slices.Sorted(maps.Keys(rewrites)) {
+				repoPath, ok := strings.CutPrefix(repository, "https://github.com/")
+				if !ok || !coversRepository(line, "/"+repoPath) {
+					continue
+				}
+				notes = appendNew(notes, fmt.Sprintf("github.com/%s is fetched through Coop's download route, so %s is not used for it.", repoPath, secret.name))
+			}
+		}
+	}
+	slices.Sort(owners)
+	switch len(owners) {
+	case 0:
+		return "", notes
+	case 1:
+		return owners[0], notes
+	}
+	names := strings.Join(owners[:len(owners)-1], ", ") + " or " + owners[len(owners)-1]
+	return "", append(notes, fmt.Sprintf("Git over HTTPS to github.com could use %s, so Coop set no credential for it. Keep git lines for github.com under one secret.", names))
+}
+
+// coversRepository reports whether line covers a smart HTTP request to the repository at repoPath
+// on github.com.
+func coversRepository(line egress.RequestLine, repoPath string) bool {
+	method := line.Method
+	if method == "ANY" {
+		method = "GET"
+	}
+	return slices.ContainsFunc(gitSmartPaths, func(p string) bool { return line.Matches(method, "github.com", repoPath+p) })
+}

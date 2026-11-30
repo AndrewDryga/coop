@@ -1574,8 +1574,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		for source, target := range spec.native.gitRewrites() {
 			rewrites[source] = target
 		}
-		gitConfig := gitConfigForBox(coAuthor, hooksPath, excludesPath, spec.AssignedTask, rewrites)
+		credentialSecret, credentialNotes := spec.native.gitHubCredential(rewrites)
+		gitConfig := gitConfigForBox(coAuthor, hooksPath, excludesPath, spec.AssignedTask, rewrites, credentialSecret)
 		sections.gitIdentity(strings.Contains(gitConfig, "[user]\n")) // buildGitConfig writes [user] only for an identity
+		sections.gitCredential(credentialNotes)
 		p, err := artifacts.writeFile(artifacts.parent, gitConfig)
 		if err != nil {
 			return -1, fmt.Errorf("prepare box Git config: %w", err)

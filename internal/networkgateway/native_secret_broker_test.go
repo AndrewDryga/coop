@@ -51,6 +51,8 @@ type secretFixture struct {
 	mu       sync.Mutex
 	received []*http.Request
 	fallback int
+	proxy    string // the broker's address, as a box's HTTPS_PROXY names it
+	runPEM   []byte // the run CA the box trusts
 }
 
 func (f *secretFixture) last(t *testing.T) *http.Request {
@@ -73,12 +75,18 @@ func (f *secretFixture) count() int {
 // upstream for api.github.test that the broker reaches with its own verified client.
 func newSecretFixture(t *testing.T, ordinary func(string, int) egress.Decision, upstream http.HandlerFunc) *secretFixture {
 	t.Helper()
+	return newSecretFixtureOn(t, "api.github.test", mustLines(t, "GET https://api.github.test/repos/o/r/**", "POST https://api.github.test/graphql"), ordinary, upstream)
+}
+
+// newSecretFixtureOn is newSecretFixture with GH_TOKEN's lines on host.
+func newSecretFixtureOn(t *testing.T, host string, lines []egress.RequestLine, ordinary func(string, int) egress.Decision, upstream http.HandlerFunc) *secretFixture {
+	t.Helper()
 	f := &secretFixture{}
 	runCA, runKey, runPEM := newMarketplaceTestCA(t)
-	_, leafPEM, leafKey := newMarketplaceLeafCert(t, runCA, runKey, "api.github.test")
+	_, leafPEM, leafKey := newMarketplaceLeafCert(t, runCA, runKey, host)
 	_, wildPEM, wildKey := newMarketplaceLeafCert(t, runCA, runKey, "*.uploads.test")
 	upstreamCA, upstreamKey, _ := newMarketplaceTestCA(t)
-	upstreamCert, _, _ := newMarketplaceLeafCert(t, upstreamCA, upstreamKey, "api.github.test")
+	upstreamCert, _, _ := newMarketplaceLeafCert(t, upstreamCA, upstreamKey, host)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.received = append(f.received, r.Clone(context.Background()))
@@ -91,9 +99,8 @@ func newSecretFixture(t *testing.T, ordinary func(string, int) egress.Decision, 
 	t.Cleanup(server.Close)
 
 	config := NativeRunConfig{RunID: strings.Repeat("a", 32),
-		Secrets: []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy,
-			Lines: mustLines(t, "GET https://api.github.test/repos/o/r/**", "POST https://api.github.test/graphql")}},
-		SecretOrigins: []NativeSecretOrigin{{Host: "api.github.test", Certificate: leafPEM, Key: leafKey}, {Host: "*.uploads.test", Certificate: wildPEM, Key: wildKey}}}
+		Secrets:       []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: lines}},
+		SecretOrigins: []NativeSecretOrigin{{Host: host, Certificate: leafPEM, Key: leafKey}, {Host: "*.uploads.test", Certificate: wildPEM, Key: wildKey}}}
 	dial := func(pattern, host string) func(context.Context, string, string) (net.Conn, error) {
 		return func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
@@ -118,7 +125,7 @@ func newSecretFixture(t *testing.T, ordinary func(string, int) egress.Decision, 
 	proxy, _ := url.Parse(front.URL)
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(runPEM)
-	f.broker = broker
+	f.broker, f.proxy, f.runPEM = broker, front.URL, runPEM
 	f.client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: true}}
 	t.Cleanup(f.client.CloseIdleConnections)
 	return f

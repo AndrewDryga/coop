@@ -2,7 +2,7 @@
 name: project-secrets
 description: box.secrets — the owner's store locks a secret to hosts, the network approval records its request lines, the box holds a decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines
 subsystem: networking
-sources: [internal/egress/secret_lines.go, internal/box/controller_secrets.go, internal/sessionsvc/session_secrets.go, internal/workerproto/job.go, internal/workerconnector/capabilities.go, internal/fleet/jobs.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go, internal/cli/net_diagnostic.go]
+sources: [internal/egress/secret_lines.go, internal/box/gitenv.go, internal/box/controller_secrets.go, internal/sessionsvc/session_secrets.go, internal/workerproto/job.go, internal/workerconnector/capabilities.go, internal/fleet/jobs.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go, internal/cli/net_diagnostic.go]
 updated: 2026-11-30
 ---
 
@@ -94,7 +94,18 @@ download, which a box reaches through a rewritten `http://127.0.0.1:15445` URL a
 CONNECT. Do not refuse provider hosts at `coop approve`: a project may run other agents, and an
 app's own OpenAI key on `api.openai.com` is fine in a Claude run.
 
+git over HTTPS: `nativeRun.gitHubCredential` picks the ONE secret with a line on exactly
+`github.com` whose path ends in `/info/refs`, `/git-upload-pack` or `/git-receive-pack`; two owners
+get no helper and a launch caution. `gitConfigForBox` then writes `[credential
+"https://github.com"]` with an empty `helper =` (drops an image's helper) and a shell helper that
+echoes `x-access-token` and `$NAME`, the box's decoy, so no value or file is involved. git applies
+`insteadOf` before asking, so a download rewrite (Codex's `openai/plugins.git`) never gets the decoy;
+a secret line covering a rewritten repo gets a launch note instead. The broker swaps the decoy inside
+Basic auth; `TestSecretBrokerCarriesAGitPushToGitHubWithTheRealToken` drives a real `git push`
+through it to `git http-backend`, and its helper text is a copy of the box's (no import across).
+
 ## Changelog
+- 2026-11-30 — github.com credential helper for git over HTTPS (spec slice 8 of the box.ssh task).
 - 2026-11-30 — refusal reasons split so `coop net blocked` can name the missing line, and the network rule for a refusal that carried no secret.
 - 2026-11-28 — overlap compares sign-in hosts only; download upstreams may be secret hosts.
 - 2026-11-28 — remote sessions take secrets from their controller.

@@ -171,13 +171,14 @@ func TestGitConfigForBoxUsesDirectHomeMounts(t *testing.T) {
 		"/home/node/"+boxGitIgnoreName,
 		"2026-01-01-some-task",
 		nil,
+		"",
 	)
 	if strings.Count(gc, "[coop]\n") != 1 {
 		t.Fatalf("git config must have one coop block:\n%s", gc)
 	}
 	// Nothing assigned (interactive, raw, ACP) must stamp no task, or every commit outside a loop
 	// iteration would claim a task it does not own.
-	if bare := gitConfigForBox("coop (claude) <noreply@coop.dev>", "", "", "", nil); strings.Contains(bare, "task =") {
+	if bare := gitConfigForBox("coop (claude) <noreply@coop.dev>", "", "", "", nil, ""); strings.Contains(bare, "task =") {
 		t.Errorf("unassigned run wrote a task key:\n%s", bare)
 	}
 	if strings.Count(gc, "[core]\n") != 1 {
@@ -187,7 +188,7 @@ func TestGitConfigForBoxUsesDirectHomeMounts(t *testing.T) {
 	// repository (including another on the same host) is fetched exactly as before.
 	brokered := gitConfigForBox("", "", "", "", map[string]string{
 		"https://github.com/openai/plugins.git": "http://127.0.0.1:15581/openai/plugins.git",
-	})
+	}, "")
 	if want := "[url \"http://127.0.0.1:15581/openai/plugins.git\"]\n\tinsteadOf = https://github.com/openai/plugins.git\n"; !strings.Contains(brokered, want) {
 		t.Fatalf("git config does not rewrite the brokered repository:\n%s", brokered)
 	}
@@ -217,7 +218,7 @@ func TestGitConfigForBoxPreservesGlobalIgnoreBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	global := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(global, []byte(gitConfigForBox("", "", ignore, "", nil)), 0o644); err != nil {
+	if err := os.WriteFile(global, []byte(gitConfigForBox("", "", ignore, "", nil, "")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", global)
@@ -271,6 +272,69 @@ func TestHostGlobalGitignoreFallsBackToGitsDefaultFile(t *testing.T) {
 	}
 	if got := hostGlobalGitignore(); got != "*.swp\n" {
 		t.Fatalf("~/.config/git/ignore = %q, want its patterns", got)
+	}
+}
+
+// gitCredentialFill runs `git credential fill` the way the box's git asks for a credential: the
+// generated config as the global one, under an image config that sets a helper of its own, with
+// only env as the environment. It returns what git printed; prompts are off, so a request no helper
+// answers fails instead of waiting.
+func gitCredentialFill(t *testing.T, gitConfig string, env []string, request string) string {
+	t.Helper()
+	dir := t.TempDir()
+	global, system := filepath.Join(dir, "gitconfig"), filepath.Join(dir, "system")
+	if err := os.WriteFile(global, []byte(gitConfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(system, []byte("[credential]\n\thelper = \"!f() { echo username=image; echo password=from-the-image; }; f\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "credential", "fill")
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_SYSTEM=" + system,
+		"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS="}, env...)
+	cmd.Stdin = strings.NewReader(request)
+	out, _ := cmd.Output()
+	return string(out)
+}
+
+// The credential section hands git the decoy for github.com only: an image's helper is dropped,
+// another host gets nothing, and a repository rewritten to Coop's download route (git asks for the
+// rewritten URL) never sees the decoy.
+func TestGitConfigForBoxCredentialHelper(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "global"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "system"))
+	rewrites := map[string]string{"https://github.com/openai/plugins.git": "http://127.0.0.1:15581/openai/plugins.git"}
+	if gc := gitConfigForBox("", "", "", "", rewrites, ""); strings.Contains(gc, "[credential") {
+		t.Fatalf("a run with no git secret wrote a credential section:\n%s", gc)
+	}
+	gc := gitConfigForBox("", "", "", "", rewrites, "GH_TOKEN")
+	want := "[credential \"https://github.com\"]\n\thelper =\n" +
+		"\thelper = \"!f() { test \\\"$1\\\" = get || exit 0; echo username=x-access-token; echo \\\"password=$GH_TOKEN\\\"; }; f\"\n"
+	if !strings.Contains(gc, want) || !strings.Contains(gc, "insteadOf = https://github.com/openai/plugins.git\n") {
+		t.Fatalf("git config =\n%s\nwant the credential section\n%s", gc, want)
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	const decoy = "coop_decoy_GH_TOKEN_0123456789abcdef"
+	env := []string{"GH_TOKEN=" + decoy}
+	if out := gitCredentialFill(t, gc, env, "protocol=https\nhost=github.com\npath=acme/app.git\n"); !strings.HasSuffix(out, "\nusername=x-access-token\npassword="+decoy+"\n") ||
+		strings.Contains(out, "from-the-image") {
+		t.Fatalf("github.com got %q; want x-access-token and the decoy", out)
+	}
+	for _, request := range []string{
+		"url=http://127.0.0.1:15581/openai/plugins.git\n",
+		"protocol=https\nhost=gitlab.com\n",
+		"protocol=https\nhost=api.github.com\n",
+		"protocol=http\nhost=github.com\n",
+	} {
+		if out := gitCredentialFill(t, gc, env, request); strings.Contains(out, decoy) {
+			t.Errorf("%q got the decoy: %q", request, out)
+		}
+	}
+	// Without the section the image's helper would answer; with it, git asks only Coop's.
+	if out := gitCredentialFill(t, gitConfigForBox("", "", "", "", nil, ""), env, "protocol=https\nhost=github.com\n"); !strings.Contains(out, "password=from-the-image") {
+		t.Fatalf("the image helper stand-in did not answer without Coop's section: %q", out)
 	}
 }
 

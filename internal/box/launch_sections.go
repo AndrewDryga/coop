@@ -172,6 +172,16 @@ func (s *launchSections) gitIdentity(found bool) {
 	}
 }
 
+// gitCredential says why git over HTTPS to github.com goes without a secret's decoy: a repository
+// Coop's download route serves, or git lines split between secrets.
+func (s *launchSections) gitCredential(notes []string) {
+	if s.on {
+		for _, note := range notes {
+			ui.Caution("%s", note)
+		}
+	}
+}
+
 func (s *launchSections) prepareSecrets() {
 	if s.on && !s.secretsOpened {
 		s.section("Protecting secrets")

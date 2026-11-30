@@ -4,6 +4,13 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **git push over HTTPS with an API secret.** When a secret's `box.secrets` lines name git
+  requests on github.com, such as `GET https://github.com/acme/app.git/info/refs` and
+  `POST https://github.com/acme/app.git/git-receive-pack`, the box's git gets a credential helper
+  that hands it the decoy. Coop's broker swaps in the real token on those requests, so `git push`
+  works and the token never enters the box. github.com only for now. See
+  [Push over HTTPS](docs/secrets.md#push-over-https).
+
 - **Each preset rung in an editor session runs as written.** When `coop acp` or a fork's editor
   session moves to a later rung of a preset, that rung now runs with its own model, effort and
   fast mode. Before, a rung that left them out took the first rung's, so a plain `claude` rung
