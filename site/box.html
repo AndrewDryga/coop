@@ -147,6 +147,9 @@ services</a>.</p>
 or <code>ssh</code>, that input is read as soon as the box starts, even if the command never reads it. In a
 shell <code>while read</code> loop, give each <code>coop run</code> its own input, as in
 <code>coop run -- make test &lt; /dev/null</code>, or it takes the lines meant for the loop.</p>
+<p>An agent&#39;s own session, such as <code>coop claude</code>, a preset or <code>coop fork &lt;name&gt; &lt;agent&gt;</code>, needs a
+terminal and doesn&#39;t read piped input. Without a terminal, co:op stops before it starts a box and
+points to <code>coop claude -p &#34;…&#34;</code> for one prompt or <code>coop fork &lt;name&gt; &lt;agent&gt; -d</code> for a fork.</p>
 </section><section class="doc-section reference-section" id="hiding-secrets"><h2>Hiding secrets</h2>
 <p>co:op hides files and directories whose names look like secrets, including <code>.env</code>, <code>*.tfvars</code>,
 <code>*.pem</code>, <code>*.key</code>, <code>id_rsa*</code>, <code>secrets/</code>, <code>.ssh</code>, dotfiles ending in <code>secrets</code> such as <code>.shell-secrets</code>, and config

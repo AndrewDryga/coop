@@ -14,6 +14,10 @@ or `ssh`, that input is read as soon as the box starts, even if the command neve
 shell `while read` loop, give each `coop run` its own input, as in
 `coop run -- make test < /dev/null`, or it takes the lines meant for the loop.
 
+An agent's own session, such as `coop claude`, a preset or `coop fork <name> <agent>`, needs a
+terminal and doesn't read piped input. Without a terminal, co:op stops before it starts a box and
+points to `coop claude -p "…"` for one prompt or `coop fork <name> <agent> -d` for a fork.
+
 ## Hiding secrets
 
 co:op hides files and directories whose names look like secrets, including `.env`, `*.tfvars`,
