@@ -91,7 +91,7 @@ func TestTaggedRepairSurvivesCompletionAndAnotherReview(t *testing.T) {
 			prepared := priorCompletion
 			prepared.Prepared = true
 			prepared.Previous = &PendingReviewPrevious{
-				Task: priorCompletion.Task, Fingerprint: priorCompletion.Fingerprint, Phase: priorCompletion.Phase,
+				Task: priorCompletion.Task, Fingerprint: priorCompletion.Fingerprint, EndHead: priorCompletion.EndHead, Phase: priorCompletion.Phase,
 				Round: priorCompletion.Round, Finding: priorCompletion.Finding, TaggedRepair: priorCompletion.TaggedRepair,
 			}
 			if err := writePendingReviewRecord(root, prepared); err != nil {

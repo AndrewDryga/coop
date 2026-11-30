@@ -1009,6 +1009,11 @@ reviewAgain:
 			c.reuseServices = serviceFingerprint != "" && serviceFingerprint == preparedServices
 			recovery := iterationRecovery{reviewBase: noChangeBase.reviewBase, reuseServices: reuseWorkServices[assigned.Item.ID], reviewRework: lease.Reopen != nil}
 			delete(reuseWorkServices, assigned.Item.ID)
+			if len(custom) == 0 {
+				if err := tasks.CheckpointPendingReviewEnd(reviewPlan, "", lease); err != nil {
+					return 1, errors.Join(err, lease.Release())
+				}
+			}
 			code, _, res, classification, windows, runErr := c.runIterationWithMode(iterCtx, repo, img, agent, forkName, cmd, streaming, agentCommand, hosts, completionWindowWork, []string{assigned.Item.ID}, nil, false, sink, peers, active, assigned.Item.ID, taskTools, recovery)
 			c.reuseServices = false
 			if runErr == nil && serviceFingerprint != "" {
@@ -1123,6 +1128,11 @@ reviewAgain:
 			// .agent/kb/loop-range-rejects-outside-commits.md. Each id maps to why it counts, the clause
 			// a refusal names it with.
 			headAfter := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			if len(custom) == 0 {
+				if err := tasks.CheckpointPendingReviewEnd(reviewPlan, headAfter, lease); err != nil {
+					return 1, errors.Join(err, lease.Release(), windows.Abandon())
+				}
+			}
 			concurrent := windows.ConcurrentHostCompletions(repo, headAfter, completedTasks)
 			touched := touchedTasks(assigned.Item.ID, lease.Reopen, completedTasks, windows.BaselineDoneIDs(), concurrent)
 			concurrent = slices.DeleteFunc(concurrent, func(id string) bool { return touched[id] != "" })
@@ -1632,6 +1642,11 @@ reviewAgain:
 					}
 				}
 				headAfter = forkspace.GitOut(repo, "rev-parse", "HEAD")
+				if len(custom) == 0 {
+					if err := tasks.CheckpointPendingReviewEnd(reviewPlan, headAfter, nil); err != nil {
+						return 1, err
+					}
+				}
 			}
 			c.recordStage(repo, runid, "work", classification.outcome, rot.Active(), iterStart, code, retries, 0, iterHead, hosts, finished, gateHits, res)
 			// Review a just-completed task now when a successful iteration has ordinary between
@@ -1702,6 +1717,7 @@ reviewAgain:
 						rerr := promptErr
 						if promptErr == nil {
 							btRun, rerr = c.runReviewVerdict(iterCtx, repo, img, activeRotations.between, forkName, prompt, reviewActivity(stage, finishedIDs), reviewCmd, hosts, finishedIDs, "", &reviewPlan, lc.Between.Writes, sink, peers, hardStop, observe)
+							checkpointReviewRecords(betweenRecords, btRun)
 						}
 						reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, nil, nil, btRun.concurrent)
 						reopenedIDs := btRun.reopened
@@ -1984,6 +2000,7 @@ reviewAgain:
 			c.recordStage(repo, runid, "signoff", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, nil, run.usage)
 		}
 		soRun, serr := c.runReviewVerdict(iterCtx, repo, img, activeRotations.signoff, forkName, signoff, reviewActivity("signoff", subjectIDs), reviewCmd, hosts, subjectIDs, roundHead, &reviewPlan, lc.Signoff.Writes, sink, peers, wake, observe)
+		checkpointReviewRecords(roundRecords, soRun)
 		// Preserve the exact tasks the host reopened before any early return.
 		reopenedIDs := soRun.reopened
 		if len(soRun.concurrent) > 0 {
@@ -2117,7 +2134,7 @@ reviewAgain:
 		if selectErr != nil {
 			return 1, selectErr
 		}
-		cs, changeErr := finalVerificationChanges(repo, loopStartHead, gateSources)
+		cs, changeErr := finalVerificationChanges(repo, loopStartHead, gateSources, verifyRecords...)
 		if changeErr == nil {
 			cs, changeErr = withReviewCommits(repo, "HEAD", cs, verifyRecords)
 		}
@@ -2162,6 +2179,7 @@ reviewAgain:
 				c.recordStage(repo, runid, "verify", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, nil, run.usage)
 			}
 			vRun, verr := c.runReviewVerdict(iterCtx, repo, img, activeRotations.verify, forkName, vPrompt, verifyActivity, reviewCmd, hosts, verifyIDs, "", &reviewPlan, lc.Verify.Writes, sink, peers, wake, observe)
+			checkpointReviewRecords(verifyRecords, vRun)
 			reopenedIDs := vRun.reopened
 			if len(vRun.concurrent) > 0 {
 				if err := tasks.EnrollExistingPendingReviews(repo, hosts, vRun.concurrent, reviewPlan); err != nil {

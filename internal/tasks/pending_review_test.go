@@ -1225,21 +1225,29 @@ func TestPendingReviewRecordRejectsMalformedRollbackState(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name   string
-		mutate func(*PendingReviewPrevious)
+		name         string
+		mutateRecord func(*PendingReviewRecord)
+		mutatePrior  func(*PendingReviewPrevious)
 	}{
-		{name: "generation", mutate: func(previous *PendingReviewPrevious) { previous.Task.Generation.Inode++ }},
-		{name: "receipt", mutate: func(previous *PendingReviewPrevious) { previous.Fingerprint.Receipt = "not-a-nonce" }},
-		{name: "phase", mutate: func(previous *PendingReviewPrevious) { previous.Phase = "accepted" }},
+		{name: "generation", mutatePrior: func(previous *PendingReviewPrevious) { previous.Task.Generation.Inode++ }},
+		{name: "receipt", mutatePrior: func(previous *PendingReviewPrevious) { previous.Fingerprint.Receipt = "not-a-nonce" }},
+		{name: "phase", mutatePrior: func(previous *PendingReviewPrevious) { previous.Phase = "accepted" }},
+		{name: "current end head", mutateRecord: func(candidate *PendingReviewRecord) { candidate.EndHead = "not-a-commit" }},
+		{name: "previous end head", mutatePrior: func(previous *PendingReviewPrevious) { previous.EndHead = "not-a-commit" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			candidate := record
 			candidate.Prepared = true
 			candidate.Previous = &PendingReviewPrevious{
-				Task: record.Task, Fingerprint: record.Fingerprint,
+				Task: record.Task, Fingerprint: record.Fingerprint, EndHead: record.EndHead,
 				Phase: record.Phase, Round: record.Round, RoundStarted: record.RoundStarted,
 			}
-			tc.mutate(candidate.Previous)
+			if tc.mutateRecord != nil {
+				tc.mutateRecord(&candidate)
+			}
+			if tc.mutatePrior != nil {
+				tc.mutatePrior(candidate.Previous)
+			}
 			if err := validatePendingReviewRecord(candidate); err == nil {
 				t.Fatal("malformed rollback state was accepted")
 			}
@@ -1264,7 +1272,7 @@ func TestPreparedRecompletionRollbackRestoresPriorDebt(t *testing.T) {
 	prepared.Phase = PendingReviewSignoff
 	prepared.Prepared = true
 	prepared.Previous = &PendingReviewPrevious{
-		Task: prior.Task, Fingerprint: prior.Fingerprint,
+		Task: prior.Task, Fingerprint: prior.Fingerprint, EndHead: prior.EndHead,
 		Phase: prior.Phase, Round: prior.Round, RoundStarted: prior.RoundStarted,
 		Finding: prior.Finding, ReclosedWithoutCommit: prior.ReclosedWithoutCommit,
 	}
@@ -1275,7 +1283,7 @@ func TestPreparedRecompletionRollbackRestoresPriorDebt(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored, ok, err := readPendingReviewRecord(root, done.ID)
-	if err != nil || !ok || !pendingReviewRecordMatchesExpected(restored, prior) {
+	if err != nil || !ok || restored.EndHead != prior.EndHead || !pendingReviewRecordMatchesExpected(restored, prior) {
 		t.Fatalf("restored prior debt = %+v, %v, %v", restored, ok, err)
 	}
 }
@@ -1351,7 +1359,7 @@ func TestPendingReviewActivationFailureRestoresPriorReopen(t *testing.T) {
 	prepared.Prepared = true
 	prepared.Phase = PendingReviewSignoff
 	prepared.Previous = &PendingReviewPrevious{
-		Task: prior.Task, Fingerprint: prior.Fingerprint,
+		Task: prior.Task, Fingerprint: prior.Fingerprint, EndHead: prior.EndHead,
 		Phase: prior.Phase, Round: prior.Round, RoundStarted: prior.RoundStarted,
 	}
 	if err := writePendingReviewRecord(root, prepared); err != nil {
@@ -1363,7 +1371,8 @@ func TestPendingReviewActivationFailureRestoresPriorReopen(t *testing.T) {
 		t.Fatalf("activation failure = %v", err)
 	}
 	restored, ok, err := readPendingReviewRecord(root, done.ID)
-	if err != nil || !ok || restored.Prepared || restored.Previous != nil || restored.Phase != PendingReviewReopened || restored.Round != 2 || !prior.Fingerprint.Matches(restored.Fingerprint) {
+	if err != nil || !ok || restored.Prepared || restored.Previous != nil || restored.EndHead != prior.EndHead ||
+		restored.Phase != PendingReviewReopened || restored.Round != 2 || !prior.Fingerprint.Matches(restored.Fingerprint) {
 		t.Fatalf("restored prior review = %+v, %v, %v", restored, ok, err)
 	}
 }

@@ -45,19 +45,9 @@ func normalizedReviewFinding(finding string) string {
 	return strings.TrimRight(strings.ToLower(strings.Join(strings.Fields(finding), " ")), ". ")
 }
 
-// HandOverUnreadableReviews hands each of ids, the subjects of a final-review round, whose review
-// window holds a merge commit to a person, and returns them. Coop reviews only a straight line of
-// commits, so that review can never run, and every later loop would stop at it (2026-11-21: a review
-// left on 2026-11-05 met merge 0c6400a3 among 867 later commits). Coop keeps no record of where a
-// run's own attempts ended, so it cannot tell a person's merge made after the run from one a box made
-// inside its attempt to keep work from review, and a narrower window, such as the task's commit
-// alone, could leave that box's other commits unreviewed. So no such subject keeps its done state: it
-// is reopened into 50_blocked/ the way a disputed review is, its decision.md says why, and its record
-// is retired with a note in log.md. A box cannot complete, claim or unblock a blocked task, and an
-// agent's shell is refused --force: a person closes it with coop tasks done --force after checking
-// it, or unblocks it to have it worked again. A box that adds a merge on purpose only hands every
-// subject of that window to a person. Any other window error is returned, as
-// BeginPendingReviewRound would.
+// HandOverUnreadableReviews blocks subjects whose recorded run window contains a merge. A merge
+// after the run's end does not enter that window. Legacy and rewritten endpoints retain the
+// conservative live range. Other history errors keep the debt and stop the round.
 func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []string, err error) {
 	head, err := pendingReviewHead(repo)
 	if err != nil {
@@ -68,6 +58,8 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 		record PendingReviewRecord
 		merge  string
 	}
+	var candidates []unreadable
+	var subjects []PendingReviewRecord
 	var found []unreadable
 	merges := map[string]string{} // by window base, which subjects of one run share
 	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
@@ -82,10 +74,19 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 		if err != nil {
 			return nil, err
 		}
+		candidates = append(candidates, unreadable{task: task, record: record})
+		subjects = append(subjects, record)
+	}
+	end, err := PendingReviewEnd(repo, head, subjects)
+	if err != nil {
+		return nil, err
+	}
+	for _, candidate := range candidates {
+		task, record := candidate.task, candidate.record
 		base := pendingReviewSubjectBase(record)
 		merge, read := merges[base]
 		if !read {
-			_, err := readPendingReviewHistory(repo, base, head)
+			_, err := readPendingReviewHistory(repo, base, end)
 			var mergeErr *auditMergeCommitError
 			switch {
 			case errors.As(err, &mergeErr):
@@ -118,11 +119,14 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 			audit.Finding, audit.DisputedReceipt = cause, prior.Fingerprint.Receipt
 			reopen, pending = &audit, prior
 		}
+		boundary := "This review has no surviving recorded run end, so Coop cannot tell whether the merge was inside the run."
+		if slices.ContainsFunc(subjects, func(record PendingReviewRecord) bool { return record.EndHead == end }) {
+			boundary = "The merge is inside the recorded run range, ending at " + shortCommit(end) + "."
+		}
 		decision := Decision{
 			Question: "Close this task as it stands, or have it worked again?",
 			Why: "Its final review could not run. Merge commit " + shortCommit(subject.merge) + " is in the history the review covers, " +
-				"and Coop reviews only a straight line of commits. Coop does not record where a run's own work ended, so it cannot tell " +
-				"a merge someone made after the run from one made during it to keep work out of review. Coop dropped that review instead " +
+				"and Coop reviews only a straight line of commits. " + boundary + " Coop dropped that review instead " +
 				"of stopping every later loop at it, and leaves the call to you.",
 			Options: []string{
 				"If you have checked the work, close it: coop tasks done " + id + " --force",

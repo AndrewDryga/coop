@@ -53,6 +53,18 @@ func requireHandedOver(t *testing.T, repo, root, id, merge string) {
 	}
 }
 
+func clearPendingReviewEnd(t *testing.T, root, id string) {
+	t.Helper()
+	record, ok, err := readPendingReviewRecord(root, id)
+	if err != nil || !ok {
+		t.Fatalf("read pending review %s: ok %v, err %v", id, ok, err)
+	}
+	record.EndHead = ""
+	if err := writePendingReviewRecord(root, record); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A person merged upstream work after the loop stopped (2026-11-21: merge 0c6400a3, two days after a
 // review was left waiting). The review cannot read its window, so the round that would stop every
 // loop hands the task to a person and drops the review with a note instead.
@@ -64,6 +76,8 @@ func TestFinalReviewPastAPersonsMergeGoesToAPerson(t *testing.T) {
 	if err := assignment.Lease.Release(); err != nil {
 		t.Fatal(err)
 	}
+	// Legacy records had no run end, so the later merge remains inside their open review window.
+	clearPendingReviewEnd(t, root, done.ID)
 	merge := mergeSideWork(t, repo, base)
 	var mergeErr *auditMergeCommitError
 	if _, err := BeginPendingReviewRound([]string{root}, []string{done.ID}, 1); !errors.As(err, &mergeErr) {
@@ -72,6 +86,12 @@ func TestFinalReviewPastAPersonsMergeGoesToAPerson(t *testing.T) {
 	handed, err := HandOverUnreadableReviews(repo, []string{root}, []string{done.ID})
 	if err != nil || len(handed) != 1 || handed[0] != done.ID {
 		t.Fatalf("hand-over = %v, %v; want %s", handed, err, done.ID)
+	}
+	blocked, _ := mustCurrentTask(t, root, done.ID)
+	decision := readFileString(filepath.Join(blocked.Dir, "decision.md"))
+	if !strings.Contains(decision, "Merge commit "+shortCommit(merge)) ||
+		!strings.Contains(decision, "cannot tell whether the merge was inside the run") {
+		t.Fatalf("legacy decision must name the merge and say its run boundary is unknown:\n%s", decision)
 	}
 	requireHandedOver(t, repo, root, done.ID, merge)
 }
@@ -96,6 +116,12 @@ func TestFinalReviewPastAMergeInsideTheAttemptGoesToAPerson(t *testing.T) {
 	if err != nil || len(handed) != 1 {
 		t.Fatalf("hand-over = %v, %v; want the task", handed, err)
 	}
+	blocked, _ := mustCurrentTask(t, root, done.ID)
+	decision := readFileString(filepath.Join(blocked.Dir, "decision.md"))
+	if !strings.Contains(decision, "Merge commit "+shortCommit(merge)) ||
+		!strings.Contains(decision, "inside the recorded run range") {
+		t.Fatalf("inside-attempt decision must name the merge and identify the recorded run range:\n%s", decision)
+	}
 	requireHandedOver(t, repo, root, done.ID, merge)
 }
 
@@ -116,8 +142,8 @@ func TestFinalReviewOnAStraightLineIsNotHandedOver(t *testing.T) {
 	}
 }
 
-// A subject waiting for verification whose window later gained a merge goes back to signoff when a
-// loop starts, where the round hands it to a person, instead of failing every loop start.
+// Legacy: a subject waiting for verification whose open window later gained a merge goes back to
+// signoff when a loop starts, where the round hands it to a person, instead of failing every start.
 func TestVerifyPendingReviewPastAMergeGoesBackToSignoff(t *testing.T) {
 	repo, root, base, assignment, done, plan := pendingReviewTestCompletion(t)
 	if err := assignment.Lease.MarkCompletedForReview(repo, done, plan, false); err != nil {
@@ -126,6 +152,8 @@ func TestVerifyPendingReviewPastAMergeGoesBackToSignoff(t *testing.T) {
 	if err := assignment.Lease.Release(); err != nil {
 		t.Fatal(err)
 	}
+	// Legacy records have no recorded end, so a later merge changes their open review window.
+	clearPendingReviewEnd(t, root, done.ID)
 	if _, err := BeginPendingReviewRound([]string{root}, []string{done.ID}, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +171,8 @@ func TestVerifyPendingReviewPastAMergeGoesBackToSignoff(t *testing.T) {
 	}
 }
 
-// The decision's other way out works too: unblocking sends the task back to be worked, under review
-// authority that leaves the commits after it alone.
+// Legacy hand-over's other way out works too: unblocking sends the task back to be worked, under
+// review authority that leaves the commits after it alone.
 func TestHandedOverReviewTaskUnblocksToWork(t *testing.T) {
 	repo, root, base, assignment, done, plan := pendingReviewTestCompletion(t)
 	if err := assignment.Lease.MarkCompletedForReview(repo, done, plan, false); err != nil {
@@ -153,6 +181,8 @@ func TestHandedOverReviewTaskUnblocksToWork(t *testing.T) {
 	if err := assignment.Lease.Release(); err != nil {
 		t.Fatal(err)
 	}
+	// Keep this hand-over assertion on the legacy open-window path.
+	clearPendingReviewEnd(t, root, done.ID)
 	mergeSideWork(t, repo, base)
 	if _, err := HandOverUnreadableReviews(repo, []string{root}, []string{done.ID}); err != nil {
 		t.Fatal(err)

@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Pending final reviews now remember where their run ended, so a merge added afterward does not
+  block the review. Merges inside the run still require a person; older records keep their existing
+  review range.
+
 - A box with no memory limit now gets 4 GB for gate temp files in `/tmp/coop-gate`, up from 2 GB.
   A box already running keeps 2 GB until it restarts.
 - When multiple runs leave final reviews pending, `coop loop` and `coop loop --review-only` now

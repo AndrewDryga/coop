@@ -89,6 +89,7 @@ func reviewOnlyCommand(resume string) string {
 // ID: the review finds the subject's commit by its Coop-Task trailer after Plan.BaseHead, or after
 // Base for a task another session completed with a commit from before the run.
 //
+// EndHead bounds the run work. An absent end keeps the legacy open window.
 // Reviewed is what its latest signoff round started on. A verdict covers only that content, so a
 // subject whose commits changed since goes back to signoff instead of being cleared.
 type PendingReviewRecord struct {
@@ -97,6 +98,7 @@ type PendingReviewRecord struct {
 	Task                  TaskInstance           `json:"task"`
 	Fingerprint           CompletionFingerprint  `json:"fingerprint"`
 	Base                  string                 `json:"base,omitempty"`
+	EndHead               string                 `json:"end_head,omitempty"`
 	Reviewed              *PendingReviewContent  `json:"reviewed,omitempty"`
 	Phase                 PendingReviewPhase     `json:"phase"`
 	Round                 int                    `json:"round"`
@@ -113,6 +115,7 @@ type PendingReviewRecord struct {
 // dies before the matching completion receipt, recovery restores this exact state rather than
 // losing the reopen obligation or treating the unaccepted generation as reviewed.
 type PendingReviewPrevious struct {
+	EndHead               string                `json:"end_head,omitempty"`
 	Task                  TaskInstance          `json:"task"`
 	Fingerprint           CompletionFingerprint `json:"fingerprint"`
 	Phase                 PendingReviewPhase    `json:"phase"`
@@ -423,12 +426,8 @@ func PendingReviewCommits(repo, head string, subjects []PendingReviewRecord) (ma
 // needs no Base. One from before the run, such as a task another session committed before the loop
 // started and completes during it, is anchored the way --review-task anchors an import: after its
 // parent. A recompletion keeps the Base it has.
-func pendingReviewNewBase(repo string, subject PendingReviewRecord) (string, error) {
-	head, err := pendingReviewHead(repo)
-	if err != nil {
-		return subject.Base, err
-	}
-	_, err = pendingReviewSubjectCommits(repo, head, []PendingReviewRecord{subject})
+func pendingReviewNewBase(repo, head string, subject PendingReviewRecord) (string, error) {
+	_, err := pendingReviewSubjectCommits(repo, head, []PendingReviewRecord{subject})
 	if subject.TaggedRepair != nil {
 		return subject.Base, err
 	}
@@ -540,13 +539,17 @@ func readPendingReviewHistory(repo, base, head string) (pendingReviewHistory, er
 
 // readPendingReviewWindows reads, up to head, the window of each distinct base among subjects.
 func readPendingReviewWindows(repo, head string, subjects []PendingReviewRecord) (map[string]pendingReviewHistory, error) {
+	end, err := PendingReviewEnd(repo, head, subjects)
+	if err != nil {
+		return nil, err
+	}
 	windows := map[string]pendingReviewHistory{}
 	for _, subject := range subjects {
 		base := pendingReviewSubjectBase(subject)
 		if _, ok := windows[base]; ok {
 			continue
 		}
-		window, err := readPendingReviewHistory(repo, base, head)
+		window, err := readPendingReviewHistory(repo, base, end)
 		if err != nil {
 			return nil, err
 		}
@@ -651,6 +654,7 @@ func validatePendingReviewRecord(record PendingReviewRecord) error {
 		return err
 	}
 	if (record.Base != "" && !validAuditReopenHead(record.Base)) ||
+		(record.EndHead != "" && !validAuditReopenHead(record.EndHead)) ||
 		(record.Reviewed != nil && (record.Reviewed.Commits < 1 || !validAuditReopenHead(record.Reviewed.Digest))) {
 		return errors.New("invalid pending-review commit context")
 	}
@@ -676,7 +680,8 @@ func validatePendingReviewRecord(record PendingReviewRecord) error {
 		if err := validateReclosedFinding(previous.Finding, previous.ReclosedWithoutCommit); err != nil {
 			return err
 		}
-		if !record.Prepared || previous.Task.Ref != record.Task.Ref || previous.Round < 0 {
+		if !record.Prepared || previous.Task.Ref != record.Task.Ref || previous.Round < 0 ||
+			(previous.EndHead != "" && !validAuditReopenHead(previous.EndHead)) {
 			return errors.New("invalid previous pending-review state")
 		}
 		if err := validatePendingReviewSubject(previous.Task, previous.Fingerprint); err != nil {
@@ -886,7 +891,7 @@ func retireDepartedPendingReview(root string, expected PendingReviewRecord) (tas
 func pendingReviewRecordMatchesExpected(current, expected PendingReviewRecord) bool {
 	return current.Version == expected.Version && pendingReviewPlanEqual(current.Plan, expected.Plan) &&
 		sameTaskInstance(current.Task, expected.Task) && current.Fingerprint.Matches(expected.Fingerprint) &&
-		current.Base == expected.Base && (current.Reviewed == nil) == (expected.Reviewed == nil) &&
+		current.Base == expected.Base && current.EndHead == expected.EndHead && (current.Reviewed == nil) == (expected.Reviewed == nil) &&
 		(current.Reviewed == nil || *current.Reviewed == *expected.Reviewed) &&
 		current.Phase == expected.Phase && current.Round == expected.Round &&
 		current.Finding == expected.Finding && current.ReclosedWithoutCommit == expected.ReclosedWithoutCommit &&
@@ -930,7 +935,11 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 		}
 		subject.TaggedRepair = l.Reopen.TaggedRepair
 	}
-	base, err := pendingReviewNewBase(repo, subject)
+	head, err := pendingReviewHead(repo)
+	if err != nil {
+		return err
+	}
+	base, err := pendingReviewNewBase(repo, head, subject)
 	if err != nil {
 		return err
 	}
@@ -943,7 +952,7 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 		return err
 	}
 	record := PendingReviewRecord{
-		Version: pendingReviewVersion, Plan: subject.Plan, Task: instance, Fingerprint: fingerprint, Base: base,
+		Version: pendingReviewVersion, Plan: subject.Plan, Task: instance, Fingerprint: fingerprint, Base: base, EndHead: head,
 		Phase: PendingReviewSignoff, Prepared: true, UpdatedAt: time.Now().UTC(),
 		TaggedRepair: subject.TaggedRepair,
 	}
@@ -967,7 +976,7 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 	if hadPrior {
 		record.Round = prior.Round
 		record.Previous = &PendingReviewPrevious{
-			Task: prior.Task, Fingerprint: prior.Fingerprint,
+			Task: prior.Task, Fingerprint: prior.Fingerprint, EndHead: prior.EndHead,
 			Phase: prior.Phase, Round: prior.Round, RoundStarted: prior.RoundStarted,
 			Finding: prior.Finding, ReclosedWithoutCommit: prior.ReclosedWithoutCommit,
 			TaggedRepair: prior.TaggedRepair,
@@ -1008,7 +1017,7 @@ func rollbackPreparedPendingReview(root string, record PendingReviewRecord) erro
 func previousPendingReview(record PendingReviewRecord) PendingReviewRecord {
 	previous := record.Previous
 	return PendingReviewRecord{
-		Version: record.Version, Plan: record.Plan, Task: previous.Task, Fingerprint: previous.Fingerprint, Base: record.Base,
+		Version: record.Version, Plan: record.Plan, Task: previous.Task, Fingerprint: previous.Fingerprint, Base: record.Base, EndHead: previous.EndHead,
 		Phase: previous.Phase, Round: previous.Round, RoundStarted: previous.RoundStarted, UpdatedAt: time.Now().UTC(),
 		Finding: previous.Finding, ReclosedWithoutCommit: previous.ReclosedWithoutCommit,
 		TaggedRepair: previous.TaggedRepair,
@@ -1392,6 +1401,10 @@ func (c PendingReviewCohort) IDs() []string {
 // repair after it, or someone rewrote them while the loop was stopped. Verification then cannot
 // clear content no reviewer saw.
 func returnChangedToSignoff(repo, head string, roots map[string]string, subjects []PendingReviewRecord) error {
+	end, err := PendingReviewEnd(repo, head, subjects)
+	if err != nil {
+		return err
+	}
 	windows := map[string]pendingReviewHistory{}
 	unreadable := map[string]bool{} // a merge in the window: no signoff covered it (HandOverUnreadableReviews)
 	for _, subject := range subjects {
@@ -1399,7 +1412,7 @@ func returnChangedToSignoff(repo, head string, roots map[string]string, subjects
 		if _, read := windows[base]; subject.Phase != PendingReviewVerify || read || unreadable[base] {
 			continue
 		}
-		window, err := readPendingReviewHistory(repo, base, head)
+		window, err := readPendingReviewHistory(repo, base, end)
 		var merge *auditMergeCommitError
 		switch {
 		case errors.As(err, &merge):
@@ -1815,11 +1828,15 @@ func enrollExistingPendingReviewLocked(repo string, task QueuedTask, authority *
 		Version: pendingReviewVersion, Plan: clonePendingReviewPlan(plan), Task: instance, Fingerprint: fingerprint,
 		Phase: PendingReviewSignoff, UpdatedAt: time.Now().UTC(),
 	}
-	base, err := pendingReviewNewBase(repo, record)
+	head, err := pendingReviewHead(repo)
 	if err != nil {
 		return err
 	}
-	record.Base = base
+	base, err := pendingReviewNewBase(repo, head, record)
+	if err != nil {
+		return err
+	}
+	record.Base, record.EndHead = base, head
 	return writePendingReviewRecord(task.Root, record)
 }
 
@@ -1958,7 +1975,15 @@ func BeginPendingReviewRound(hosts, ids []string, round int) (string, error) {
 	if err := pendingReviewSubjectsInWindows(subjects, commits, windows); err != nil {
 		return "", err
 	}
+	window := windows[pendingReviewSubjectBase(subjects[0])]
+	end := window.commits[len(window.commits)-1].sha // subject membership above proves it is nonempty
+	recordedEnd := slices.ContainsFunc(subjects, func(record PendingReviewRecord) bool { return record.EndHead == end })
 	return head, updatePendingReviewRecords(hosts, ids, func(record *PendingReviewRecord) {
+		// Concurrent enrollment can leave different endpoints. Each bounded subject keeps the
+		// whole round it saw, even if a later subject is reopened or cleared separately.
+		if record.EndHead != "" && recordedEnd {
+			record.EndHead = end
+		}
 		record.Phase = PendingReviewSignoff
 		if round > record.Round {
 			record.Round = round

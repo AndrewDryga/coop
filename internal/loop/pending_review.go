@@ -262,3 +262,13 @@ func notePendingFinalReview(ids []string) {
 		ui.Note("Final review remains pending for %s; the next loop will resume it.", ui.Count(len(ids), "accepted task"))
 	}
 }
+
+// checkpointReviewRecords carries only the host's endpoint update into the expected verdict
+// records. Generation, receipt, phase and content still have to match the original snapshots.
+func checkpointReviewRecords(records []tasks.PendingReviewRecord, run reviewRunResult) {
+	if run.reviewEnd != "" {
+		for i := range records {
+			records[i].EndHead = run.reviewEnd
+		}
+	}
+}

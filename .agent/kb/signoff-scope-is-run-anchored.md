@@ -2,7 +2,7 @@
 name: signoff-scope-is-run-anchored
 description: the signoff reviews a run-anchored folder-diff subject list — re-anchor the baseline ONLY on a receipt-consistent round, or reworked reopens silently escape the next review
 subsystem: loop
-sources: [internal/loop/loop.go, internal/cli/loop_cmd.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
+sources: [internal/loop/loop.go, internal/cli/loop_cmd.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/pending_review_end.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
 updated: 2026-11-29
 ---
 
@@ -51,8 +51,9 @@ Accepted tasks now remain review debt across a graceful pause, hard process deat
 interrupted signoff/verification. The host writes a versioned pending record under task authority
 before publishing the completion receipt. The record names its subject by queue, task id and archive
 generation with its receipt, and keeps the workspace, branch, host-recorded run base, review
-ladder/prompts/write policy, round and verification phase. It holds no commit ID. Startup validates
-this bounded cohort before unrelated work, resumes only those subjects, then continues the current
+ladder/prompts/write policy, round and verification phase. Subject commits are found by trailer; `EndHead` records the run's upper
+boundary when a completion is enrolled. Startup validates this bounded cohort before unrelated
+work, resumes only those subjects, then continues the current
 queue under a fresh cohort after the older debt settles. It never scans historical `99_done/`
 entries to guess what needs review.
 
@@ -104,7 +105,7 @@ verdict accepts and a run that changed nothing else still verifies it instead of
 
 A signoff verdict covers the content it reviewed, not just the trailer. Each round start stores as
 `Reviewed` a count and SHA-256 digest of the identities (change tree, author, message; signing keeps
-all three) of every commit in the subject's review range up to HEAD, the window a reviewer of the
+all three) of every commit in the subject's review range up to its resolved endpoint, the window a reviewer of the
 run saw: audit rework adds its repair as a commit with no trailer, and an attempt that exits before
 any range check can rewrite an untrailered commit on either side of the subject's own. Loading
 sends a subject awaiting verification back to signoff when any of those commits changed,
@@ -126,16 +127,26 @@ each round, `tasks.HandOverUnreadableReviews` reopens such subjects into 50_bloc
 disputed review does (review audit record, `DisputedReceipt`, decision.md, log note) and retires
 their records; the loop names them and reviews the rest. A task commit that is itself a merge
 (no audit record can be captured) is blocked without authority and its record retired as a departed
-one, so a capture failure cannot wedge the loop again. Coop records no HEAD where a run's attempts
-ended, so it cannot tell a person's later merge from one a box made inside its attempt; a narrower
-window (the task's commit alone) could skip that box's other commits, so every such subject goes to
-a person, who closes it with `coop tasks done --force` (a box can neither complete nor unblock a
-blocked task, and an agent's shell is refused --force). Unblocking sends it back to work, but its
-next review covers the same window, so it returns while the merge is there. A verify-phase subject whose
-window gained a merge goes back to signoff at load (`returnChangedToSignoff`) instead of failing it.
-A round reads its subjects, its window and the reviewer's change set from one commit, which
-`BeginPendingReviewRound` returns; it refuses a subject whose commit is outside the window, and the
-review refuses to start anywhere else. Another session's box that moved HEAD between those reads
+one, so a capture failure cannot wedge the loop again.
+
+New records bound their content window at `EndHead`, so a later merge does not enter the review.
+The loop opens the active cohort's range before each worker, captures the observed end even after a
+failed attempt, and pins it again after signing. All same-cohort subjects advance together, including
+ones awaiting verification; clearing a later subject therefore cannot shrink the earlier ones' scope.
+A writable reviewer opens the range too. If it changes HEAD, its fixes enter later verification;
+if it changes nothing, the prior endpoints are restored, including an inherited open range.
+A controller killed during work leaves the range open, never falsely frozen before unfinished work.
+
+Legacy records without an end, or an endpoint no longer reachable after an external history rewrite,
+keep the conservative current-HEAD window. They never review detached old content. Such a rewrite may
+therefore make a later merge require a person again. Decision text identifies a merge inside a
+recorded run, or says the boundary is unknown. Unblocking reworks the task; it does not grant an
+exception for a merge inside the window. Signoff and verification change context use the same upper
+boundary as the content digest. Live task bindings still reject dropped or duplicate commits.
+
+A round captures one live HEAD for subject validation and endpoint resolution.
+`BeginPendingReviewRound` returns that live HEAD; it refuses a subject outside the bounded window,
+and the review refuses to start from a different checkout HEAD. Another session's box that moved HEAD between those reads
 could otherwise get a verdict whose digest covers commits nobody reviewed
 (`TestPendingReviewRoundReadsOneHead`, `TestReviewVerdictRefusesAHeadOtherThanTheRounds`). Loading
 and clearing read their two histories from one commit too.
@@ -267,6 +278,9 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-29 — record the run end, checkpoint worker and writable-review attempts, and bound signoff
+  and verification context; later merges no longer block a saved straight run. Legacy and rewritten
+  endpoints retain the conservative open window.
 - 2026-11-29 — broad-gate rework: preserved the ordinary queue verdict beside older parked review
   debt; the scripted parked-at-cap restart regression catches fresh-plan misclassification.
 - 2026-11-29 — host audit rework: other-plan parked debt participates in cohort stopping and reporting,

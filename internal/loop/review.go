@@ -142,6 +142,8 @@ type reviewRunResult struct {
 	concurrent []string
 	// commits are the ones a repository-writable review added, oldest first.
 	commits []string
+	// reviewEnd is set only after the host checkpoints a writable review that moved HEAD.
+	reviewEnd string
 }
 
 func interruptedReviewResult(last reviewRunResult, retries int) reviewRunResult {
@@ -597,7 +599,7 @@ func (c *Control) runReviewCorrection(ctx context.Context, repo, img string, rev
 // verdict transaction. A successful process with malformed structured output gets one format-only
 // continuation in that exact native session; every other failure remains fail closed. A set head is
 // the commit a final-review round recorded; the review refuses to start anywhere else.
-func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *ladder.Rotation, forkName, prompt, activity string, reviewCmd reviewCmdBuilder, hosts, subjects []string, head string, pendingReview *tasks.PendingReviewPlan, writes loopcfg.ReviewWrites, sink io.Writer, peers []agents.Target, wake <-chan struct{}, observe reviewAttemptObserver) (reviewRunResult, error) {
+func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *ladder.Rotation, forkName, prompt, activity string, reviewCmd reviewCmdBuilder, hosts, subjects []string, head string, pendingReview *tasks.PendingReviewPlan, writes loopcfg.ReviewWrites, sink io.Writer, peers []agents.Target, wake <-chan struct{}, observe reviewAttemptObserver) (result reviewRunResult, resultErr error) {
 	hosts = slices.Clone(hosts)
 	subjects = slices.Clone(subjects)
 	subjectSnapshots, err := snapshotReviewSubjects(hosts, subjects)
@@ -610,6 +612,26 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 	}
 	if head != "" && sourceSnapshot.head != head {
 		return reviewRunResult{target: rev.Active()}, fmt.Errorf("%w: HEAD moved from %s to %s after the final-review round recorded what it covers", tasks.ErrCompletionWindowSetup, head, sourceSnapshot.head)
+	}
+	if pendingReview != nil && !reviewRepoReadOnly(writes) {
+		prior, err := tasks.OpenPendingReviewRange(*pendingReview)
+		if err != nil {
+			return reviewRunResult{target: rev.Active()}, err
+		}
+		defer func() {
+			end, err := forkspace.GitOutErr(repo, "rev-parse", "--verify", "HEAD^{commit}")
+			if err == nil {
+				if end == sourceSnapshot.head {
+					err = tasks.RestorePendingReviewEnds(*pendingReview, prior)
+				} else {
+					err = tasks.CheckpointPendingReviewEnd(*pendingReview, end, nil)
+					if err == nil {
+						result.reviewEnd = end
+					}
+				}
+			}
+			resultErr = errors.Join(resultErr, err)
+		}()
 	}
 	runBase := ""
 	if pendingReview != nil {

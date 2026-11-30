@@ -516,12 +516,16 @@ func hasReviewCommit(commits []commitInfo, sha string) bool {
 // finalVerificationChanges distinguishes a genuinely empty run range from commit context Coop
 // could not read or bind uniquely. An enabled verification cannot be silently skipped in the
 // latter case: without trustworthy subjects, an accepting provider verdict would prove nothing.
-func finalVerificationChanges(repo, base string, gateSources []string) (loopChangeSet, error) {
+func finalVerificationChanges(repo, base string, gateSources []string, subjects ...tasks.PendingReviewRecord) (loopChangeSet, error) {
 	head, err := forkspace.GitOutErr(repo, "rev-parse", "HEAD")
 	if err != nil {
 		return loopChangeSet{}, fmt.Errorf("read final verification HEAD: %w", err)
 	}
-	cs, err := loopChanges(repo, base, head, gateSources)
+	end, err := tasks.PendingReviewEnd(repo, head, subjects)
+	if err != nil {
+		return loopChangeSet{}, err
+	}
+	cs, err := loopChanges(repo, base, end, gateSources)
 	if err != nil {
 		return loopChangeSet{}, err
 	}
@@ -535,7 +539,11 @@ func finalVerificationChanges(repo, base string, gateSources []string) (loopChan
 // subject commit, including commits from before the run. An error stops the round, because a
 // reviewer that is not shown the files cannot be told which tasks changed the project checks.
 func signoffChanges(repo, base, head string, gateSources []string, subjects []tasks.PendingReviewRecord) (loopChangeSet, error) {
-	cs, err := loopChanges(repo, base, head, gateSources)
+	end, err := tasks.PendingReviewEnd(repo, head, subjects)
+	if err != nil {
+		return loopChangeSet{}, err
+	}
+	cs, err := loopChanges(repo, base, end, gateSources)
 	if err != nil {
 		return loopChangeSet{}, err
 	}
