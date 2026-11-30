@@ -26,10 +26,12 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/preset"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
+	"github.com/AndrewDryga/coop/internal/sshagent"
 	"github.com/AndrewDryga/coop/internal/taskchannel"
 	"github.com/AndrewDryga/coop/internal/ui"
 	"golang.org/x/sys/unix"
@@ -290,6 +292,11 @@ type RunSpec struct {
 	// could not close its own channel. It must be a name NewTaskChannelVolume makes.
 	TaskChannelVolume string
 	taskVolume        string // the channel's run-private volume name, chosen by Run
+	// OneRunSSH is the SSH hosts the person allowed for this run alone (coop run, shell and agent
+	// --ssh), host keys read and confirmed on the host terminal before launch. Host-side only: never
+	// serialized, never from a request.
+	OneRunSSH []networkstate.SSHGrant `json:"-"`
+	ssh       *sshAccess              // the run's SSH access, decided by attachProjectSSH
 	// cachePrivate maps each cache subdirectory a scoped agent keeps per-project data in to this
 	// run's empty stand-in for it (cachePrivateDirs); Run creates them.
 	cachePrivate map[string]string
@@ -836,6 +843,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.native, err = attachProjectSecrets(cfg, spec, p, policyRepo); err != nil {
 		return -1, err
 	}
+	if spec.ssh, err = attachProjectSSH(cfg, rt, spec, p, policyRepo); err != nil {
+		return -1, err
+	}
 	if err := checkRunHistorySettled(cfg, spec); err != nil {
 		return -1, err
 	}
@@ -973,6 +983,20 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				// The launch itself is unaffected: only live task updates are missing from it.
 				ui.Warning("Task updates are unavailable in this box", err.Error(), "")
 			}
+		}
+	}()
+	// The SSH channel the same way: its helper and volume go once the box is gone, then its log
+	// closes, after the last decision the proxy could record.
+	var sshChannel *helperChannel
+	var sshLog *sshagent.RunLog
+	defer func() {
+		if sshChannel != nil {
+			if err := sshChannel.close(); err != nil {
+				ui.Warning("Coop could not remove the box's SSH agent socket", err.Error(), "")
+			}
+		}
+		if sshLog != nil {
+			_ = sshLog.Close()
 		}
 	}()
 
@@ -1265,6 +1289,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	sections.offlineMCP(offlineOmitted)
 	sections.openMCP(open.servers(), openKept)
+	sections.gitCredential(spec.ssh.launchNotes()) // the same cautions: what a box asked for and will not get
 	sections.legacyMCP(append(brokerPlan.legacySSEServers(), open.legacySSEServers()...))
 	// Whatever a box may reach is fully known before it starts, so the launch
 	// instructions say it. An agent that learns its own boundary by being
@@ -1585,6 +1610,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		tmpFiles = append(tmpFiles, p)
 		gitMounts = append(gitMounts, extraMount{p, cfg.HomeInBox + "/.gitconfig"})
 	}
+	sshFiles, err := spec.ssh.writeFiles(artifacts)
+	tmpFiles = append(tmpFiles, sshFiles...)
+	if err != nil {
+		return -1, err
+	}
 
 	// All required host artifacts now exist. Workload-side setup and first-run
 	// defaults follow; the trusted protection helpers are already prepared.
@@ -1626,6 +1656,26 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
 		channel, err = startTaskChannel(channelCtx, rt, spec.Image, spec.taskVolume, spec.RunID, owner, spec.TaskTools, script)
+		if err != nil {
+			return -1, err
+		}
+	}
+	// The SSH channel likewise. Its helper runs coop's own relay from the gateway image: a filtered
+	// run's qualified one, or the one an open run's brokers use. Its log is named for the filtered
+	// run's record, so the two are read and removed together.
+	if spec.ssh.active() {
+		channelCtx := spec.Ctx
+		if channelCtx == nil {
+			channelCtx = context.Background()
+		}
+		image, logID := "", ""
+		if filtered != nil {
+			image, logID = filtered.record.GatewayImage, filtered.record.ID
+		} else if image, err = ensureOpenBrokerImage(channelCtx, cfg, rt, sections.brokerImage); err != nil {
+			return -1, err
+		}
+		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
+		sshChannel, sshLog, err = spec.ssh.start(channelCtx, rt, image, spec.RunID, owner, logID, policyRepo)
 		if err != nil {
 			return -1, err
 		}
@@ -2068,7 +2118,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	authorityAllow := authorityMountAllowlist{
 		sources: allowedSources, envFiles: allowedEnvFiles, sourceTrees: tmpDirs,
-		privateRoots: []string{artifacts.parent},
+		privateRoots: []string{artifacts.parent}, volumes: spec.ssh.ownVolumes(),
 	}
 	authorityAllow, err = protectRunPrivateState(authorityConfig, spec, authorityAllow)
 	if err != nil {
@@ -3836,6 +3886,9 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 	if spec.taskVolume != "" {
 		args = append(args, "-v", taskChannelMount(spec.taskVolume))
 	}
+	// The SSH agent socket the same way, with the run's pinned host keys and SSH settings. After
+	// every extra argument, so SSH_AUTH_SOCK is Coop's.
+	args = append(args, spec.ssh.boxArgs()...)
 	return append(args, "-w", workdir)
 }
 

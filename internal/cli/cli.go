@@ -62,6 +62,7 @@ type app struct {
 	tempReapPending     bool                                         // Main's process may start the daily temp sweep once, from a box launch (see startTempReap)
 	preset              *preset.Preset                               // the run's loaded preset (from the who-runs slot), carried into each RunSpec (see applyPreset)
 	network             networkFlags                                 // this launch's --egress/--allow-domain/--egress-rules, resolved by box.AdmitNetwork
+	ssh                 []project.SSHHost                            // this launch's --ssh hosts (run, shell and agent only), asked about before the box starts
 	acpCapture          *box.CapturedEgress                          // an ACP supervisor's startup policy; children get a reference to it or a refresh's (currentACPCapture)
 	acpAdmission        acpAdmit                                     // a filtered `coop acp` supervisor's startup admission, run again by its refresh
 	acpHoldAdmission    acpAdmit                                     // the rules a child that holds prompts runs under, admitted each time one starts

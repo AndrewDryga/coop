@@ -275,7 +275,8 @@ func (f *filteredExecution) validateMountsContext(ctx context.Context, options, 
 				// The task-channel volume coop created this run is owned and run-private (it holds
 				// only coop's socket, mounted read-only); its backing mountpoint is inside the
 				// daemon VM, so it is exempt from host-path exposure like this run's generated files.
-				if f.taskVolume != "" && source == f.taskVolume {
+				// This run's SSH channel volume likewise.
+				if f.taskVolume != "" && source == f.taskVolume || f.sshVolume != "" && source == f.sshVolume {
 					continue
 				}
 				volumes = append(volumes, source)
@@ -367,6 +368,9 @@ func (f *filteredExecution) validateMountsContext(ctx context.Context, options, 
 	allowedVolumes := map[string]bool{}
 	if f.taskVolume != "" {
 		allowedVolumes[f.taskVolume] = true
+	}
+	if f.sshVolume != "" {
+		allowedVolumes[f.sshVolume] = true
 	}
 	allow, err := protectRunPrivateState(f.authorityConfig, authoritySpec,
 		authorityMountAllowlist{sources: allowedSources, envFiles: allowedEnvFiles, sourceTrees: directories, volumes: allowedVolumes, privateRoots: []string{f.runfiles}})

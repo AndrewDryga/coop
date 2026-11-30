@@ -138,15 +138,29 @@ func planSSH(requested []project.SSHHost, prior *networkstate.Approval, keys []s
 // oneKeyProblem is why the one-key rule chose no key: the agent holds none or several, or Coop could
 // not reach it. subject names the request, such as "box.ssh github.com".
 func oneKeyProblem(subject string, keys []sshagent.AgentKey, agentErr error) string {
+	return keyProblem(subject, "add key: to "+project.File, "Choose one with key: in "+project.File, keys, agentErr)
+}
+
+// OneRunSSHKey applies the one-key rule to a --ssh host: the agent's one key, or why there is none.
+// A one-run host names no key, so choosing one means listing it under box.ssh.
+func OneRunSSHKey(host string, keys []sshagent.AgentKey, agentErr error) (sshagent.AgentKey, string) {
+	if agentErr == nil && len(keys) == 1 {
+		return keys[0], ""
+	}
+	remedy := "list the host under box.ssh with key:, then run coop approve"
+	return sshagent.AgentKey{}, keyProblem("--ssh "+host, remedy, "To choose one, "+remedy, keys, agentErr)
+}
+
+func keyProblem(subject, remedy, choose string, keys []sshagent.AgentKey, agentErr error) string {
 	if agentErr != nil {
-		return fmt.Sprintf("%s names no key, and Coop could not reach your SSH agent (%s) to choose one. Start your agent and add a key with ssh-add, or add key: to %s.",
-			subject, agentErr, project.File)
+		return fmt.Sprintf("%s names no key, and Coop could not reach your SSH agent (%s) to choose one. Start your agent and add a key with ssh-add, or %s.",
+			subject, agentErr, remedy)
 	}
 	if len(keys) == 0 {
-		return fmt.Sprintf("%s names no key, and your SSH agent holds no keys. Add one with ssh-add, or add key: to %s.", subject, project.File)
+		return fmt.Sprintf("%s names no key, and your SSH agent holds no keys. Add one with ssh-add, or %s.", subject, remedy)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s names no key, and your SSH agent holds %d keys. Choose one with key: in %s:", subject, len(keys), project.File)
+	fmt.Fprintf(&b, "%s names no key, and your SSH agent holds %d keys. %s:", subject, len(keys), choose)
 	for _, key := range keys {
 		fmt.Fprintf(&b, "\n  %s  %s (%s)", key.Fingerprint, key.Comment, key.Type)
 	}

@@ -489,17 +489,26 @@ type networkDecl struct {
 // checkReservedVolumes refuses Coop's workspace volume in a project's file (serviceWorkspaceVolume). A
 // service that named it would get the whole workspace with no secret file shadowed, and a declaration
 // of it, under its key or its Docker name, would take the place of Coop's.
+//
+// A run's SSH agent volume (coop-ssh-…) is refused under any of those spellings too: a service that
+// mounted another run's would sign in with that run's approved keys.
 func checkReservedVolumes(doc composeDoc) error {
 	reserved := func(name string) bool {
 		return name == serviceWorkspaceVolume || strings.HasSuffix(name, "_"+serviceWorkspaceVolume)
 	}
 	for key, volume := range doc.Volumes {
+		if strings.HasPrefix(key, sshChannelVolumePrefix) || strings.HasPrefix(volume.Name, sshChannelVolumePrefix) {
+			return fmt.Errorf("volume %q: names starting with %s are Coop's SSH agent sockets — rename the volume", key, sshChannelVolumePrefix)
+		}
 		if reserved(key) || reserved(volume.Name) {
 			return fmt.Errorf("volume %q: the name %s is Coop's own — rename the volume", key, serviceWorkspaceVolume)
 		}
 	}
 	for name, service := range doc.Services {
 		for _, entry := range service.Volumes {
+			if source := namedVolumeSource(entry); strings.HasPrefix(source, sshChannelVolumePrefix) {
+				return fmt.Errorf("service %q: volume %q is a Coop SSH agent socket — no service may mount one", name, source)
+			}
 			if source := namedVolumeSource(entry); reserved(source) {
 				return fmt.Errorf("service %q: volume %q is Coop's own — use a bind of the folder instead", name, source)
 			}

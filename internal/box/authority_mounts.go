@@ -372,6 +372,9 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 	if plan.volumesFrom {
 		return errors.New("a box cannot use --volumes-from because its host sources cannot be proven clear of Coop's private state")
 	}
+	if err := checkSSHChannelVolumes(plan, allow.volumes); err != nil {
+		return err
+	}
 	if plan.customVolumeDriver {
 		return errors.New("a box cannot create a runtime volume with custom driver options; use an existing inspected volume or an explicit bind")
 	}

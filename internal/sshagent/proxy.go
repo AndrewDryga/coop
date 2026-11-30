@@ -63,10 +63,11 @@ const (
 
 // Event kinds.
 const (
-	KindBind    = "bind"
-	KindSign    = "sign"
-	KindRequest = "request" // a refused or unreadable request, or a refused connection
-	KindList    = "list"    // once per connection, and each list a spent connection asks for
+	KindBind       = "bind"
+	KindSign       = "sign"
+	KindRequest    = "request"    // a refused or unreadable request
+	KindList       = "list"       // once per connection, and each list a spent connection asks for
+	KindConnection = "connection" // a connection refused over the run's limit
 )
 
 const (
@@ -156,7 +157,7 @@ type Recorder interface {
 // Event is one recorded agent decision.
 type Event struct {
 	Conn      int    // connection number within the run, from 1
-	Kind      string // bind, sign, request (a refused message type) or list
+	Kind      string // bind, sign, request (a refused message type), list or connection
 	Allowed   bool
 	Reason    string // the refusing rule's code; "" when allowed
 	Cause     string // for ssh_connection_spent: the reason the connection's bind was refused
@@ -318,7 +319,7 @@ func (p *Proxy) openConn() (*connection, error) {
 	}
 	p.mu.Unlock()
 	if full {
-		c.record(Event{Kind: KindRequest, Request: "connect", Reason: ReasonConnectionLimit})
+		c.record(Event{Kind: KindConnection, Reason: ReasonConnectionLimit})
 		return nil, errors.New("sshagent: too many open agent connections")
 	}
 	return c, nil

@@ -114,7 +114,9 @@ COPY --from=helpers /asdf /usr/local/bin/asdf
 
 # Agent CLIs + ACP adapters, plus asdf and the build deps it needs to install or
 # compile toolchains a repo pins in .tool-versions, in the image built on this one. A Postgres client,
-# procps, and inotify-tools come along so the runtime path matches a baked image.
+# procps, and inotify-tools come along so the runtime path matches a baked image. openssh-client is
+# for box.ssh: Debian 12 ships OpenSSH 9.2, which binds each agent request to its server with
+# session-bind@openssh.com (8.9+), the binding Coop's agent proxy signs against.
 # ripgrep/fd/jq/tree are the search + inspect tools agents reach for constantly
 # (Debian ships fd as "fdfind", so it's symlinked to "fd"). ShellCheck rides along because a
 # repo's gate runs IN the box, and a non-root agent can't apt-get a missing linter at gate time
@@ -136,7 +138,7 @@ COPY --from=helpers /asdf /usr/local/bin/asdf
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential autoconf m4 libncurses-dev libssl-dev unzip locales curl git git-lfs ca-certificates \
-      postgresql-client procps inotify-tools util-linux socat \
+      postgresql-client procps inotify-tools util-linux socat openssh-client \
       libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 \
       python3 python-is-python3 python3-pip \
       ripgrep fd-find jq tree shellcheck \
@@ -214,6 +216,20 @@ export COOP_BOX_PATH
 exec /usr/local/libexec/coop-supervise "$forward_sessions" "$@"
 ENTRY
 RUN chmod +x /usr/local/bin/coop-entry
+
+# A filtered run's ssh reaches a box.ssh host through the gateway (ssh_config.d/coop.conf names this
+# as its ProxyCommand). socat runs as a child, not exec'd, so the script is still there to say why a
+# connection failed.
+COPY <<'SSHPROXY' /usr/local/libexec/coop-ssh-proxy
+#!/bin/sh
+socat - "PROXY:127.0.0.1:$1:$2,proxyport=15422"
+status=$?
+if [ "$status" -ne 0 ]; then
+  echo "coop: the gateway refused or could not reach $1:$2. See coop net blocked $1 on the host." >&2
+fi
+exit "$status"
+SSHPROXY
+RUN chmod +x /usr/local/libexec/coop-ssh-proxy
 
 ENV ASDF_DATA_DIR=/home/node/.asdf \
     PATH="%s" \

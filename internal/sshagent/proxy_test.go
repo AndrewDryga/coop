@@ -909,7 +909,7 @@ func TestConnectionLimit(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the 17th connection was served")
 	}
-	if ev := f.rec.last(t); ev.Allowed || ev.Reason != ReasonConnectionLimit || ev.Kind != KindRequest {
+	if ev := f.rec.last(t); ev.Allowed || ev.Reason != ReasonConnectionLimit || ev.Kind != KindConnection {
 		t.Fatalf("recorded %+v", ev)
 	}
 	open[0].conn.Close()

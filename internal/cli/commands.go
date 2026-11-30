@@ -237,12 +237,22 @@ func (a *app) runInBoxMode(cmd []string, agent string, peers []agents.Target, se
 	// launch's posture and, for filtered mode, freezes the policy the gateway
 	// will enforce. An open or offline run gets a nil capture and proceeds
 	// exactly as it does today.
+	if err := a.refuseSSHRuntime(); err != nil {
+		return 2, err
+	}
 	capture, err := a.admitInteractiveNetwork(spec, session)
 	if err != nil {
 		return admissionStatus(err), err
 	}
 	defer capture.Close()
 	if err := refuseOfflineOnePrompt(a.cfg, spec); err != nil {
+		return 1, err
+	}
+	if spec.OneRunSSH, err = a.approveOneRunSSH(spec); err != nil {
+		var usage *ui.UsageError
+		if errors.As(err, &usage) {
+			return refusalExit(err), err
+		}
 		return 1, err
 	}
 	if err := box.SignInNeedsHomes(a.cfg, spec); err != nil {
@@ -308,7 +318,7 @@ func sessionCompanionRepositoriesFromEnvironment() ([]box.CompanionRepository, e
 
 // runOptions are the options `coop run` and `coop shell` take. They are what a mistyped option is
 // measured against, and where coop run's own options end (see runCommandStart).
-var runOptions = []string{"--egress", "--allow-domain", "--egress-rules"}
+var runOptions = []string{"--egress", "--allow-domain", "--egress-rules", "--ssh"}
 
 // runCommandStart is where the command begins in coop run's arguments: at `--`, or at the first word
 // that is neither an option nor an option's value. Coop reads options only before it, as docker run
@@ -375,6 +385,9 @@ func (a *app) cmdRun(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	if options, err = a.takeSSHFlags(options); err != nil {
+		return 2, err
+	}
 	if err := refuseRemovedExposureFlags("coop run", options, launchOffers{}); err != nil {
 		return 2, err
 	}
@@ -407,6 +420,9 @@ func (a *app) cmdShell(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	if args, err = a.takeSSHFlags(args); err != nil {
+		return 2, err
+	}
 	if err := refuseRemovedExposureFlags("coop shell", args, launchOffers{}); err != nil {
 		return 2, err
 	}
@@ -431,6 +447,9 @@ func (a *app) launchAgent(target string, args []string) (int, error) {
 	tool := t.Provider
 	args, err = a.takeNetworkFlags(args)
 	if err != nil {
+		return 2, err
+	}
+	if args, err = a.takeSSHFlags(args); err != nil {
 		return 2, err
 	}
 	if err := refuseRemovedExposureFlags("coop "+target, args, launchOffers{peers: true, fork: true, agentArgs: true}); err != nil {

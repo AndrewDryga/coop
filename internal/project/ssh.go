@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -140,4 +141,23 @@ func ValidSSHFingerprint(value string) bool {
 		}
 	}
 	return true
+}
+
+// ParseSSHTarget reads a one-run --ssh value, host or host:port, with box.ssh's rules for the host
+// and the port. The reason it returns names no flag, so the caller can.
+func ParseSSHTarget(value string) (SSHHost, error) {
+	host, port := value, DefaultSSHPort
+	if i := strings.LastIndexByte(value, ':'); i >= 0 && !strings.HasSuffix(value, "]") && strings.Count(value, ":") == 1 {
+		host = value[:i]
+		n, err := strconv.Atoi(value[i+1:])
+		if err != nil || n < 1 || n > 65535 || value[i+1:] != strconv.Itoa(n) {
+			return SSHHost{}, fmt.Errorf("port %q is not a TCP port; use 1 to 65535, or leave it out for 22", value[i+1:])
+		}
+		port = n
+	}
+	name, err := sshHostName(host)
+	if err != nil {
+		return SSHHost{}, err
+	}
+	return SSHHost{Host: name, Port: port}, nil
 }

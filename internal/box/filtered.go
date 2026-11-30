@@ -32,7 +32,10 @@ type CapturedEgress struct {
 	Project, Fingerprint, QualificationID string
 	// Secrets is networkstate.SecretsDigest of the box.secrets this capture was admitted with. The
 	// policy fingerprint does not cover them, so a supervisor compares both.
-	Secrets              string
+	Secrets string
+	// SSH is networkstate.SSHDigest of the approved box.ssh grants this capture was admitted with,
+	// for the same reason: a box.ssh change, or a new client key or pin, leaves the fingerprint alone.
+	SSH                  string
 	SessionID, AttemptID string
 	JobDigest            string
 	// ApprovalGeneration is the host's approval generation read just before this capture's
@@ -126,6 +129,9 @@ type filteredExecution struct {
 	// the workload volume-exposure check the same way this run's generated files are — its backing
 	// mountpoint lives inside the daemon VM and is not a host path an agent could redirect.
 	taskVolume string
+	// sshVolume is this run's SSH agent channel volume (ssh_channel.go), exempt the same way and for the same
+	// reasons. It is the only coop-ssh- volume this box may mount.
+	sshVolume string
 	// builtTags are the per-definition tags of the images Coop built for this filtered host. The
 	// box runs them by ID, so these are the only names a later build can weigh (reclaim.go).
 	builtTags       []string
@@ -316,7 +322,7 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 			ui.Detail("waiting for Docker to start this box (%s so far)", elapsed.Round(time.Second))
 		}
 	}
-	f := &filteredExecution{store: capture.Store, docker: docker, policy: policy, agentIdentity: boxAgentIdentity(), ids: map[string]string{}, taskVolume: spec.taskVolume, authMarkers: authMarkers, authoritySpec: spec, authorityConfig: cfg, sections: sections}
+	f := &filteredExecution{store: capture.Store, docker: docker, policy: policy, agentIdentity: boxAgentIdentity(), ids: map[string]string{}, taskVolume: spec.taskVolume, sshVolume: spec.ssh.volumeName(), authMarkers: authMarkers, authoritySpec: spec, authorityConfig: cfg, sections: sections}
 	f.native = spec.native
 	if brokerPlan != nil {
 		f.broker = &credentialBrokerRun{plan: brokerPlan}

@@ -650,6 +650,18 @@ func admitFilteredNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, 
 	if policy.Mode != egress.Filtered {
 		return nil, errors.New("this project's egress changed while the box was starting — run it again")
 	}
+	// Admit compared box.ssh with the approval already, so the approval's grants are the ones asked
+	// for; their digest covers what approve resolved too (client key, pins).
+	sshDigest := ""
+	if len(input.SSH) != 0 {
+		approval, err := store.Approval(canonicalProject)
+		if err != nil {
+			return nil, err
+		}
+		if approval != nil {
+			sshDigest = networkstate.SSHDigest(approval.SSH)
+		}
+	}
 	ctx := networkAdmissionContext(spec)
 	// A Docker that is not running is the real reason a filtered box cannot
 	// start, and the one thing no setup can fix; it is reported as itself.
@@ -670,7 +682,7 @@ func admitFilteredNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, 
 		return nil, err
 	}
 	return &CapturedEgress{Store: store, Project: canonicalProject, Fingerprint: policy.Fingerprint, QualificationID: qualification.ID, ApprovalGeneration: generation,
-		Secrets: networkstate.SecretsDigest(input.Secrets)}, nil
+		Secrets: networkstate.SecretsDigest(input.Secrets), SSH: sshDigest}, nil
 }
 
 // ErrNetworkSetupRequired refuses a launch that may not set the host up (ExistingQualification) when

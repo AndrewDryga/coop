@@ -178,6 +178,14 @@ func recoverNetworkRunsAt(ctx context.Context, evidence *networkstate.Evidence, 
 		if runs.policies != nil {
 			_, _ = evidence.RemoveUnusedSnapshots(ctx, runs.policies, now)
 		}
+		// SSH logs sit beside the network state (SSHRunLogDir). A filtered run's goes with its
+		// record; an open run's, which has none, once it is as old as a record would be.
+		if runID == "" {
+			pruneSSHRunLogs(filepath.Join(filepath.Dir(evidence.Path()), "ssh-runs"), now, func(id string) bool {
+				_, err := evidence.Execution(id)
+				return !errors.Is(err, networkstate.ErrEvidenceUnavailable)
+			})
+		}
 	}()
 	var unreadable *UnreadableNetworkRuns
 	if err != nil && !errors.As(err, &unreadable) {
