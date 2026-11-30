@@ -219,13 +219,26 @@ RUN chmod +x /usr/local/bin/coop-entry
 
 # A filtered run's ssh reaches a box.ssh host through the gateway (ssh_config.d/coop.conf names this
 # as its ProxyCommand). socat runs as a child, not exec'd, so the script is still there to say why a
-# connection failed.
+# connection failed. The host and port go into socat's address, so anything but a host name and a
+# port number is refused before it could add an option there. coop net blocked takes only a name,
+# so an address the gateway refused gets the by-name line rather than a hint that would fail.
 COPY <<'SSHPROXY' /usr/local/libexec/coop-ssh-proxy
 #!/bin/sh
+by_name="coop: SSH hosts are reached by name, as listed under box.ssh."
+bad=
+case "$1" in ''|*[!A-Za-z0-9.-]*) echo "$by_name" >&2; exit 2 ;; esac
+case "$2" in ''|*[!0-9]*) bad=1 ;; esac
+if [ "$#" -ne 2 ] || [ -n "$bad" ]; then
+  echo "coop: coop-ssh-proxy takes a host name and a port number." >&2
+  exit 2
+fi
 socat - "PROXY:127.0.0.1:$1:$2,proxyport=15422"
 status=$?
 if [ "$status" -ne 0 ]; then
-  echo "coop: the gateway refused or could not reach $1:$2. See coop net blocked $1 on the host." >&2
+  case "$1" in
+    *[!0-9.]*) echo "coop: the gateway refused or could not reach $1:$2. See coop net blocked $1 on the host." >&2 ;;
+    *) echo "$by_name" >&2 ;;
+  esac
 fi
 exit "$status"
 SSHPROXY

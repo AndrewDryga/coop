@@ -477,21 +477,54 @@ func TestBaseImageCarriesTheSSHClientAndProxyCommand(t *testing.T) {
 	if err := os.WriteFile(proxy, []byte(script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for status, want := range map[string]string{"0": "", "1": "coop: the gateway refused or could not reach github.com:22. See coop net blocked github.com on the host.\n"} {
-		socat := "#!/bin/sh\necho \"$*\" > " + filepath.Join(dir, "args") + "\nexit " + status + "\n"
+	// coop net blocked takes only a name, so a refused address literal is told SSH goes by name
+	// instead of a hint that would fail.
+	byName := "coop: SSH hosts are reached by name, as listed under box.ssh.\n"
+	for _, c := range []struct{ host, status, want string }{
+		{"github.com", "0", ""},
+		{"github.com", "1", "coop: the gateway refused or could not reach github.com:22. See coop net blocked github.com on the host.\n"},
+		{"37.187.159.59", "0", ""},
+		{"37.187.159.59", "1", byName},
+	} {
+		socat := "#!/bin/sh\necho \"$*\" > " + filepath.Join(dir, "args") + "\nexit " + c.status + "\n"
 		if err := os.WriteFile(filepath.Join(dir, "socat"), []byte(socat), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(proxy, "github.com", "22")
-		cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
+		cmd := exec.Command(proxy, c.host, "22")
+		cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "bad=1"} // the script's own flag, not the caller's
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		err := cmd.Run()
-		if code := cmd.ProcessState.ExitCode(); fmt.Sprint(code) != status || stderr.String() != want {
-			t.Fatalf("socat exit %s: proxy exit %d (%v), stderr %q", status, code, err, stderr.String())
+		if code := cmd.ProcessState.ExitCode(); fmt.Sprint(code) != c.status || stderr.String() != c.want {
+			t.Fatalf("%s, socat exit %s: proxy exit %d (%v), stderr %q", c.host, c.status, code, err, stderr.String())
 		}
-		if args, _ := os.ReadFile(filepath.Join(dir, "args")); string(args) != "- PROXY:127.0.0.1:github.com:22,proxyport=15422\n" {
+		if args, _ := os.ReadFile(filepath.Join(dir, "args")); string(args) != "- PROXY:127.0.0.1:"+c.host+":22,proxyport=15422\n" {
 			t.Fatalf("socat got %q", args)
+		}
+	}
+	// The host and port go into socat's address, so anything else is refused before socat runs.
+	usage := "coop: coop-ssh-proxy takes a host name and a port number.\n"
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"github.com,fork", "22"}, byName}, {[]string{"evil:1.2.3.4", "22"}, byName},
+		{[]string{"::1", "22"}, byName}, {[]string{"", "22"}, byName},
+		{[]string{"github.com", "22,bind=0"}, usage}, {[]string{"github.com", ""}, usage},
+		{[]string{"github.com", "-1"}, usage}, {[]string{"github.com"}, usage}, {[]string{"github.com", "22", "x"}, usage},
+	} {
+		args := c.args
+		_ = os.Remove(filepath.Join(dir, "args"))
+		cmd := exec.Command(proxy, args...)
+		cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		_ = cmd.Run()
+		if code := cmd.ProcessState.ExitCode(); code != 2 || stderr.String() != c.want {
+			t.Fatalf("%q: exit %d, stderr %q", args, code, stderr.String())
+		}
+		if _, err := os.Stat(filepath.Join(dir, "args")); !os.IsNotExist(err) {
+			t.Fatalf("%q reached socat", args)
 		}
 	}
 }

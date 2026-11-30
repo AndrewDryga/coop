@@ -8,6 +8,11 @@ import (
 
 const MaxGuardEvents = 1024
 
+// guardFlowReserve is the part of the queue only flow events may fill. A refusal costs the box
+// nothing, so a burst of them must not crowd out the registration of a flow that was admitted: the
+// views would then miss a real connection, where a lost refusal still counts in its total.
+const guardFlowReserve = MaxGuardEvents / 4
+
 // GuardEvent contains admission facts, never payload bytes or raw parser errors.
 // It is owner-private until the explicit networkview projection is applied.
 type GuardEvent struct {
@@ -89,6 +94,10 @@ func (g *GuardEvents) emit(event GuardEvent) {
 		increment(&g.totals.DeniedSSH)
 	case "admission_failed":
 		increment(&g.totals.AdmissionFailures)
+	}
+	if event.Kind != "flow_registered" && event.Kind != "private_flow_closed" && len(g.queue) >= MaxGuardEvents-guardFlowReserve {
+		increment(&g.totals.Lost)
+		return
 	}
 	select {
 	case g.queue <- event:

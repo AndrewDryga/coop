@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
@@ -51,6 +52,7 @@ type sshAccess struct {
 	// shows where to answer in the editor (RunSpec.SSHNotice).
 	ask    bool
 	notice func(string)
+	origin string // what the run is, for coop approve to tell two runs of a project apart
 	// knownHosts and config are the generated files the box mounts read-only.
 	knownHosts, config string
 }
@@ -149,7 +151,7 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 		return nil, fmt.Errorf("SSH access: %w", err)
 	}
 	access := &sshAccess{grants: grants, volume: NewSSHChannelVolume(), filtered: cfg.Egress == "filtered",
-		upstream: os.Getenv("SSH_AUTH_SOCK"), ask: spec.SSHQuestions, notice: spec.SSHNotice}
+		upstream: os.Getenv("SSH_AUTH_SOCK"), ask: spec.SSHQuestions, notice: spec.SSHNotice, origin: sshPromptOrigin(spec)}
 	if note := sshUnattendedNote(grants, access.ask); note != "" {
 		access.notes = append(access.notes, note)
 	}
@@ -402,7 +404,19 @@ func (a *sshAccess) prompter(dir, run, projectPath string) sshagent.Prompter {
 	if !a.ask {
 		return nil // never a typed nil, which would read as someone to ask
 	}
-	return &sshagent.FilePrompter{Dir: dir, Run: run, Project: projectPath, Comment: a.keyComment, Announce: a.announce}
+	return &sshagent.FilePrompter{Dir: dir, Run: run, Project: projectPath, Origin: a.origin, Comment: a.keyComment, Announce: a.announce}
+}
+
+// sshPromptOrigin names what a run is, such as "claude, editor session" or "terminal".
+func sshPromptOrigin(spec RunSpec) string {
+	where := "terminal"
+	if spec.ActivityKind == forkspace.ExecutionACP || spec.ActivityKind == forkspace.ExecutionForkACP {
+		where = "editor session"
+	}
+	if spec.Agent == "" {
+		return where
+	}
+	return spec.Agent + ", " + where
 }
 
 // announce tells the person once per question where to answer it: a line on the run's stderr (on a

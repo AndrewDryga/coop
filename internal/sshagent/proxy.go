@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -266,22 +267,18 @@ func (p *Proxy) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 		}
 	})
 
-	// Only time spent waiting for the box counts as idle, not time spent answering it.
-	idle, _ := conn.(interface{ SetReadDeadline(time.Time) error })
-	setIdle := func(d time.Duration) {
-		if idle != nil {
-			deadline := time.Time{}
-			if d > 0 {
-				deadline = time.Now().Add(d)
-			}
-			_ = idle.SetReadDeadline(deadline)
-		}
-	}
-	setIdle(p.idle)
+	// Only time spent waiting for the box counts as idle, not time spent answering it. Serve keeps
+	// its own timer rather than a read deadline: the relay's connections have none, and an idle box
+	// connection would otherwise hold its slot, its upstream agent connection and its bound
+	// sessions for as long as the run lasts.
+	idle := time.NewTimer(p.idle)
+	defer idle.Stop()
 	for {
 		var body []byte
 		select {
 		case body = <-frames:
+		case <-idle.C:
+			return os.ErrDeadlineExceeded
 		case err := <-readErr:
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -291,7 +288,7 @@ func (p *Proxy) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 			}
 			return err
 		}
-		setIdle(0)
+		idle.Stop()
 		reply, ok := c.handle(connCtx, body)
 		if !ok {
 			c.record(Event{Kind: KindRequest, Reason: ReasonFrameInvalid})
@@ -304,7 +301,7 @@ func (p *Proxy) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 			}
 			return err
 		}
-		setIdle(p.idle)
+		idle.Reset(p.idle)
 	}
 }
 

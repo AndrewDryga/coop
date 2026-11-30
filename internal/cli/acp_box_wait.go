@@ -670,7 +670,7 @@ func (w *acpBoxWait) follow(child *acpproxy.Child, word io.ReadCloser) {
 			if err == nil && b[0] == acpSSHQuestion {
 				var text []byte
 				if text, err = readACPSSHQuestion(word); err == nil {
-					w.notify(string(text))
+					w.notify(w.sshQuestionNotice(child, string(text)))
 					continue
 				}
 			}
@@ -695,6 +695,21 @@ func (w *acpBoxWait) follow(child *acpproxy.Child, word io.ReadCloser) {
 			}
 		}
 	}()
+}
+
+// acpParkedSSHQuestion labels a question from a box the session is not on, so the person does not
+// take it for the session's own.
+const acpParkedSSHQuestion = "From a spare box of this session, not the one it runs on: "
+
+// sshQuestionNotice is what the editor is told when child says an SSH question waits.
+func (w *acpBoxWait) sshQuestionNotice(child *acpproxy.Child, text string) string {
+	w.mu.Lock()
+	parked := child != w.live
+	w.mu.Unlock()
+	if parked {
+		return acpParkedSSHQuestion + text
+	}
+	return text
 }
 
 // readACPSSHQuestion reads the line after an acpSSHQuestion word.

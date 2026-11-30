@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/sshagent"
@@ -41,7 +42,8 @@ func TestSSHQuestionsOnlyWhereSomeoneCanAnswer(t *testing.T) {
 	}
 
 	told := []string{}
-	interactive, err := l.attach(RunSpec{SSHQuestions: true, SSHNotice: func(text string) { told = append(told, text) }})
+	interactive, err := l.attach(RunSpec{SSHQuestions: true, SSHNotice: func(text string) { told = append(told, text) },
+		Agent: "claude", ActivityKind: forkspace.ExecutionACP})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +52,8 @@ func TestSSHQuestionsOnlyWhereSomeoneCanAnswer(t *testing.T) {
 	}
 	dir := t.TempDir()
 	p, ok := interactive.prompter(dir, strings.Repeat("a", 32), l.repo).(*sshagent.FilePrompter)
-	if !ok || p.Dir != dir || p.Run != strings.Repeat("a", 32) || p.Project != l.repo || p.Announce == nil || p.Comment == nil {
+	if !ok || p.Dir != dir || p.Run != strings.Repeat("a", 32) || p.Project != l.repo || p.Announce == nil || p.Comment == nil ||
+		p.Origin != "claude, editor session" {
 		t.Fatalf("interactive prompter = %#v", p)
 	}
 	if got := p.Comment(sshKeyA.Fingerprint); got != "" { // no agent in this run
@@ -69,15 +72,29 @@ func TestSSHAnnounceTellsTheRunAndTheEditor(t *testing.T) {
 	t.Cleanup(func() { sshPromptOut = previous })
 	var told []string
 	access := &sshAccess{notice: func(text string) { told = append(told, text) }}
-	line := sshagent.PromptNotice(sshagent.Question{Host: "deploy.example.com", Port: 22, User: "deploy", Key: sshKeyA.Fingerprint})
+	line := sshagent.PromptNotice(strings.Repeat("ab", 16), sshagent.Question{Host: "deploy.example.com", Port: 22, User: "deploy", Key: sshKeyA.Fingerprint})
 	access.announce(line)
-	want := "coop: deploy.example.com asks to sign in as deploy with your key " + sshKeyA.Fingerprint + ". Answer on the host with: coop approve"
+	want := `coop: run abababab: deploy.example.com asks to sign in as "deploy" with your key ` + sshKeyA.Fingerprint + ". Answer on the host with: coop approve"
 	if out.String() != want+"\n" || len(told) != 1 || told[0] != want {
 		t.Fatalf("stderr %q, editor %q", out.String(), told)
 	}
 	(&sshAccess{}).announce(line) // no editor: the line alone
 	if strings.Count(out.String(), "\n") != 2 {
 		t.Fatalf("stderr %q", out.String())
+	}
+}
+
+// A question says what run asked it, so coop approve can tell two runs of one project apart.
+func TestSSHPromptOriginNamesTheRun(t *testing.T) {
+	for want, spec := range map[string]RunSpec{
+		"claude, editor session": {Agent: "claude", ActivityKind: forkspace.ExecutionACP},
+		"codex, editor session":  {Agent: "codex", ActivityKind: forkspace.ExecutionForkACP},
+		"claude, terminal":       {Agent: "claude", ActivityKind: forkspace.ExecutionInteractive},
+		"terminal":               {ActivityKind: forkspace.ExecutionForkInteractive},
+	} {
+		if got := sshPromptOrigin(spec); got != want {
+			t.Errorf("origin of %+v = %q, want %q", spec.ActivityKind, got, want)
+		}
 	}
 }
 
@@ -161,7 +178,7 @@ func TestSSHAccessAsksAndSignsOnYes(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var told []string
-	access := &sshAccess{volume: NewSSHChannelVolume(), upstream: upstream, ask: true,
+	access := &sshAccess{volume: NewSSHChannelVolume(), upstream: upstream, ask: true, origin: "claude, terminal",
 		notice: func(text string) { mu.Lock(); told = append(told, text); mu.Unlock() },
 		grants: []networkstate.SSHGrant{{Host: "github.com", Port: 22, UseKey: ssh.FingerprintSHA256(client.PublicKey()),
 			HostKeys: []string{networkstate.HostKeyLine(host.PublicKey())}, Always: true}}}
@@ -211,7 +228,8 @@ func TestSSHAccessAsksAndSignsOnYes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(waiting) != 1 || waiting[0].Host != "github.com" || waiting[0].User != "git" || waiting[0].KeyComment != "andrew@mac" {
+	if len(waiting) != 1 || waiting[0].Host != "github.com" || waiting[0].User != "git" || waiting[0].KeyComment != "andrew@mac" ||
+		waiting[0].Origin != "claude, terminal" {
 		t.Fatalf("waiting questions = %+v", waiting)
 	}
 	if err := sshagent.AnswerPrompt(prompts, waiting[0], true, time.Now()); err != nil {
@@ -225,7 +243,7 @@ func TestSSHAccessAsksAndSignsOnYes(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the sign-in did not finish")
 	}
-	want := "coop: github.com asks to sign in as git with your key " + ssh.FingerprintSHA256(client.PublicKey()) + ". Answer on the host with: coop approve"
+	want := "coop: run " + waiting[0].Run[:8] + `: github.com asks to sign in as "git" with your key ` + ssh.FingerprintSHA256(client.PublicKey()) + ". Answer on the host with: coop approve"
 	mu.Lock()
 	defer mu.Unlock()
 	if out.String() != want+"\n" || len(told) != 1 || told[0] != want {

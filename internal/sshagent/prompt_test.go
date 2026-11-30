@@ -28,6 +28,7 @@ func newPrompter(t *testing.T, timeout time.Duration) (*FilePrompter, func() []s
 	var mu sync.Mutex
 	var said []string
 	p := &FilePrompter{Dir: filepath.Join(t.TempDir(), "ssh-prompts"), Run: testRun, Project: testProject, Timeout: timeout,
+		Origin:  "claude, editor session",
 		Comment: func(string) string { return "andrew@mac" },
 		Announce: func(text string) {
 			mu.Lock()
@@ -105,7 +106,7 @@ func TestFilePrompterYesAllowsOnce(t *testing.T) {
 	answered := asking(p, testQuestion)
 	q := waitingPrompt(t, p.Dir)
 	if q.Run != testRun || q.Project != testProject || q.Host != "deploy.example.com" || q.Port != 2222 ||
-		q.User != "deploy" || q.Key != testQuestion.Key || q.KeyComment != "andrew@mac" ||
+		q.User != "deploy" || q.Key != testQuestion.Key || q.KeyComment != "andrew@mac" || q.Origin != "claude, editor session" ||
 		q.Expires.Sub(q.Created) != time.Minute || !validRunID(q.ID) || q.ID == testRun {
 		t.Fatalf("question = %+v", q.PromptRecord)
 	}
@@ -122,7 +123,8 @@ func TestFilePrompterYesAllowsOnce(t *testing.T) {
 	if got := answerOf(t, answered); got != Allowed {
 		t.Fatalf("answer = %v", got)
 	}
-	want := "coop: deploy.example.com asks to sign in as deploy with your key " + testQuestion.Key + ". Answer on the host with: coop approve"
+	// The line names the run as coop approve does, and quotes the user the box chose.
+	want := `coop: run 1a2b3c4d: deploy.example.com asks to sign in as "deploy" with your key ` + testQuestion.Key + ". Answer on the host with: coop approve"
 	if said := told(); len(said) != 1 || said[0] != want {
 		t.Fatalf("announced %q", said)
 	}
@@ -291,6 +293,7 @@ func TestMalformedQuestionsAreNotShown(t *testing.T) {
 		"hidden user":           {edit: func(r *PromptRecord) { r.User = "git\x1b[2K" }},
 		"bidi host":             {edit: func(r *PromptRecord) { r.Host = "github.com‮" }},
 		"hidden key comment":    {edit: func(r *PromptRecord) { r.KeyComment = "me\rroot" }},
+		"hidden origin":         {edit: func(r *PromptRecord) { r.Origin = "claude\x1b[2K" }},
 		"another file's ID":     {edit: func(r *PromptRecord) { r.ID = strings.Repeat("cd", 16) }},
 		"not a run ID":          {edit: func(r *PromptRecord) { r.Run = "run" }},
 		"no key":                {edit: func(r *PromptRecord) { r.Key = "" }},
@@ -403,6 +406,43 @@ func TestExpiredQuestionsAreSwept(t *testing.T) {
 		t.Fatalf("answer = %v", got)
 	}
 	folderEmpty(t, p.Dir)
+}
+
+// An answer whose question is gone, written as its run stopped waiting, is cleared once it is as
+// old as a question can wait; a newer one, and one whose question still waits, are left alone.
+func TestLoneAnswersAreSwept(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	old := now.Add(-2 * PromptTimeout)
+	write := func(name string, at time.Time) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	lone := write(strings.Repeat("aa", 16)+".answer", old)
+	fresh := write(strings.Repeat("bb", 16)+".answer", now)
+	created := now.UTC()
+	waiting := strings.Repeat("cc", 16)
+	data, _ := json.Marshal(PromptRecord{V: 1, ID: waiting, Run: testRun, Project: testProject, Host: "github.com", Port: 22,
+		User: "git", Key: testQuestion.Key, Created: created, Expires: created.Add(PromptTimeout)})
+	if err := os.WriteFile(filepath.Join(dir, waiting+".json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answered := write(waiting+".answer", old)
+	sweepExpired(dir, now)
+	if _, err := os.Lstat(lone); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a lone old answer stayed: %v", err)
+	}
+	for _, kept := range []string{fresh, answered} {
+		if _, err := os.Lstat(kept); err != nil {
+			t.Fatalf("%s was swept: %v", filepath.Base(kept), err)
+		}
+	}
 }
 
 // Through the real proxy: a sign-in to an approve: always host waits for the question's answer,

@@ -13,7 +13,8 @@ import (
 )
 
 // An editor session's box says an SSH question waits on the pipe its supervisor gave it, and the
-// editor is told the same line once. The words about the launch lock keep working around it.
+// editor is told the same line once. The words about the launch lock keep working around it. A
+// spare box the session is not on says so too, labelled as not the session's own.
 func TestEditorHearsAWaitingSSHQuestion(t *testing.T) {
 	read, write, err := os.Pipe()
 	if err != nil {
@@ -28,8 +29,9 @@ func TestEditorHearsAWaitingSSHQuestion(t *testing.T) {
 	}
 	h := newBoxWaitHarness(t)
 	child := &acpproxy.Child{}
+	h.w.started(child)
 	h.w.follow(child, read)
-	line := "coop: deploy.example.com asks to sign in as deploy with your key SHA256:abc. Answer on the host with: coop approve"
+	line := `coop: run 1a2b3c4d: deploy.example.com asks to sign in as "deploy" with your key SHA256:abc. Answer on the host with: coop approve`
 	report(true)
 	notice(line)
 	report(false)
@@ -45,6 +47,27 @@ func TestEditorHearsAWaitingSSHQuestion(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+
+	parkedRead, parkedWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parkedWrite.Close()
+	h.w.follow(&acpproxy.Child{}, parkedRead)
+	if _, err := parkedWrite.Write(acpSSHQuestionWord(line)); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		var notices []string
+		h.read(func() { notices = slices.Clone(h.notices) })
+		if len(notices) == 2 && notices[1] == acpParkedSSHQuestion+line {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("editor told %q", notices)
+		}
+	}
+
 	t.Setenv(acpLaunchWaitEnv, "")
 	if acpSSHNoticeReporter() != nil {
 		t.Fatal("a child with no supervisor got a reporter")

@@ -596,7 +596,9 @@ func TestGuardEventQueueBoundsSequencesAndReportsLoss(t *testing.T) {
 	}
 	workers.Wait()
 	events, totals := queue.Drain(MaxGuardEvents * 8)
-	if len(events) != MaxGuardEvents || totals.Sequence != 8*MaxGuardEvents || totals.Lost != 7*MaxGuardEvents || totals.DeniedTLS != 8*MaxGuardEvents {
+	// Refusals stop short of the flow events' reserve.
+	kept := MaxGuardEvents - guardFlowReserve
+	if len(events) != kept || totals.Sequence != 8*MaxGuardEvents || totals.Lost != 8*MaxGuardEvents-uint64(kept) || totals.DeniedTLS != 8*MaxGuardEvents {
 		t.Fatalf("unbounded/lost accounting: %d %#v", len(events), totals)
 	}
 	for i, event := range events {

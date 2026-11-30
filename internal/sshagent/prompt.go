@@ -56,6 +56,7 @@ type PromptRecord struct {
 	User       string    `json:"user"`
 	Key        string    `json:"key"`
 	KeyComment string    `json:"key_comment,omitempty"`
+	Origin     string    `json:"origin,omitempty"` // what runs there, such as "claude, editor session"
 	Created    time.Time `json:"created"`
 	Expires    time.Time `json:"expires"`
 }
@@ -74,19 +75,26 @@ type promptAnswer struct {
 
 // FilePrompter is the Prompter of a run a person can answer: an interactive run or an editor
 // session. Dir is owner-only host state; Run is the run's 32-hex SSH log ID; Project is the
-// canonical project folder `coop approve` matches. Comment, when set, names the person's key;
-// Announce, when set, tells the person once per question where to answer it.
+// canonical project folder `coop approve` matches. Origin says what runs there, so two runs of one
+// project can be told apart. Comment, when set, names the person's key; Announce, when set, tells
+// the person once per question where to answer it.
 type FilePrompter struct {
-	Dir, Run, Project string
-	Comment           func(fingerprint string) string
-	Announce          func(text string)
-	Timeout           time.Duration // 0 means PromptTimeout
+	Dir, Run, Project, Origin string
+	Comment                   func(fingerprint string) string
+	Announce                  func(text string)
+	Timeout                   time.Duration // 0 means PromptTimeout
 }
 
-// PromptNotice is the one line a run shows when it waits for an answer.
-func PromptNotice(q Question) string {
-	return fmt.Sprintf("coop: %s asks to sign in as %s with your key %s. Answer on the host with: coop approve", q.Host, q.User, q.Key)
+// PromptNotice is the one line a run shows when it waits for an answer. It names the run as coop
+// approve does, so the person answers this run's question and not another's that reads the same;
+// the user is quoted because the box chose it.
+func PromptNotice(run string, q Question) string {
+	return fmt.Sprintf("coop: run %s: %s asks to sign in as %q with your key %s. Answer on the host with: coop approve",
+		ShortRun(run), q.Host, q.User, q.Key)
 }
+
+// ShortRun is the part of a run's ID a person reads: its first 8 hex digits.
+func ShortRun(run string) string { return run[:min(8, len(run))] }
 
 // Ask leaves the question for `coop approve` and waits for its answer. Anything but a matching
 // yes refuses: no answer in time, a no, a changed question, or any failure to ask.
@@ -107,7 +115,7 @@ func (p *FilePrompter) Ask(ctx context.Context, q Question) Answer {
 		return Declined
 	}
 	now := time.Now().UTC()
-	rec := PromptRecord{V: 1, ID: hex.EncodeToString(raw[:]), Run: p.Run, Project: p.Project,
+	rec := PromptRecord{V: 1, ID: hex.EncodeToString(raw[:]), Run: p.Run, Project: p.Project, Origin: clean(p.Origin),
 		Host: q.Host, Port: q.Port, User: q.User, Key: q.Key, Created: now, Expires: now.Add(timeout)}
 	if p.Comment != nil {
 		rec.KeyComment = clean(p.Comment(q.Key))
@@ -122,7 +130,7 @@ func (p *FilePrompter) Ask(ctx context.Context, q Question) Answer {
 		return Declined
 	}
 	if p.Announce != nil {
-		p.Announce(PromptNotice(q))
+		p.Announce(PromptNotice(p.Run, q))
 	}
 	digest := sha256.Sum256(data)
 	tick := time.NewTicker(promptPoll)
@@ -211,7 +219,7 @@ func readPrompt(dir, id string) (Prompt, error) {
 	if err := strictJSON(data, &rec); err != nil {
 		return Prompt{}, err
 	}
-	shown := []string{rec.Host, rec.User, rec.Key, rec.KeyComment, rec.Project}
+	shown := []string{rec.Host, rec.User, rec.Key, rec.KeyComment, rec.Project, rec.Origin}
 	switch {
 	case rec.V != 1, rec.ID != id, !validRunID(rec.Run), rec.Port < 0, rec.Port > 65535,
 		rec.Host == "", !strings.HasPrefix(rec.Key, "SHA256:"),
@@ -235,13 +243,25 @@ func hasHidden(s string) bool {
 }
 
 // sweepExpired removes questions left behind by a run that ended without removing its own, and
-// their answers. A question still waiting is left alone, whichever run asked it.
+// their answers. A question still waiting is left alone, whichever run asked it. An answer with no
+// question goes once it is as old as a question can wait: one written just as its run removed the
+// question would otherwise stay forever.
 func sweepExpired(dir string, now time.Time) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
+	old := func(entry os.DirEntry) bool {
+		info, err := entry.Info()
+		return err == nil && now.Sub(info.ModTime()) > PromptTimeout
+	}
 	for _, entry := range entries {
+		if id, ok := strings.CutSuffix(entry.Name(), ".answer"); ok && validRunID(id) {
+			if _, err := os.Lstat(filepath.Join(dir, id+".json")); errors.Is(err, os.ErrNotExist) && old(entry) {
+				_ = os.Remove(filepath.Join(dir, entry.Name()))
+			}
+			continue
+		}
 		id, ok := strings.CutSuffix(entry.Name(), ".json")
 		if !ok || !validRunID(id) {
 			continue
@@ -249,7 +269,7 @@ func sweepExpired(dir string, now time.Time) {
 		if p, err := readPrompt(dir, id); err == nil && now.Before(p.Expires) {
 			continue
 		}
-		if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) > PromptTimeout {
+		if old(entry) {
 			_ = os.Remove(filepath.Join(dir, entry.Name()))
 			_ = os.Remove(filepath.Join(dir, id+".answer"))
 		}

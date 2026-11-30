@@ -501,3 +501,20 @@ func TestCollectorRecordsSSHRouteFlowsAndRefusals(t *testing.T) {
 		t.Fatalf("SSH refusal = %+v", c.denials)
 	}
 }
+
+// A box that sends invalid CONNECTs as fast as it can fills the event queue with refusals, yet a
+// flow admitted after them is still registered, and each refusal still counts.
+func TestRefusalsLeaveRoomForFlowEvents(t *testing.T) {
+	events := NewGuardEvents(nil)
+	for range MaxGuardEvents {
+		events.emit(GuardEvent{Kind: "ssh_denied", Name: "nowhere.example", Port: 22, Reason: "ssh_destination_not_allowed"})
+	}
+	events.emit(GuardEvent{Kind: "flow_registered", FlowID: "flow-1", Name: "github.com", RuleID: "ssh:github.com:22", Port: 22})
+	drained, totals := events.Drain(MaxGuardEvents)
+	if len(drained) == 0 || drained[len(drained)-1].Kind != "flow_registered" {
+		t.Fatalf("the admitted flow's registration was dropped behind %d refusals", len(drained))
+	}
+	if totals.DeniedSSH != MaxGuardEvents || totals.Lost != guardFlowReserve {
+		t.Fatalf("totals = %+v", totals)
+	}
+}

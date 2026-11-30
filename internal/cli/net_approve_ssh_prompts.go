@@ -18,13 +18,35 @@ var sshPromptTakenWait = 2 * time.Second
 
 // sshPromptQuestion is an approve: always question as `coop approve` asks it. Everything in it
 // comes from the run's own record of what it will sign; the user is quoted because the box chose it.
+// The run is named as its own line names it, with what it is when it said.
 func sshPromptQuestion(p sshagent.Prompt) string {
 	key := p.Key
 	if p.KeyComment != "" {
 		key += " (" + p.KeyComment + ")"
 	}
+	run := sshagent.ShortRun(p.Run)
+	if p.Origin != "" {
+		run += " (" + p.Origin + ")"
+	}
 	return fmt.Sprintf("Allow %s to sign in as %s with %s, run %s?",
-		sshagent.PromptWhere(p.PromptRecord), strconv.Quote(p.User), key, p.Run[:8])
+		sshagent.PromptWhere(p.PromptRecord), strconv.Quote(p.User), key, run)
+}
+
+// sshPromptsHeading warns, when more than one question waits, that they may come from different
+// runs asking the same thing, so the person matches each to the run that printed it. "" for one.
+func sshPromptsHeading(prompts []sshagent.Prompt) string {
+	if len(prompts) < 2 {
+		return ""
+	}
+	runs := map[string]bool{}
+	for _, p := range prompts {
+		runs[p.Run] = true
+	}
+	asking := "1 run"
+	if len(runs) > 1 {
+		asking = strconv.Itoa(len(runs)) + " runs"
+	}
+	return fmt.Sprintf("%d SSH sign-ins wait for an answer, from %s. Match each run to the line it printed.\n", len(prompts), asking)
 }
 
 // answerSSHPrompts asks each approve: always question waiting in repo's runs, oldest first, and
@@ -34,6 +56,7 @@ func answerSSHPrompts(ctx context.Context, repo string, confirm func(string) boo
 	if err != nil || len(prompts) == 0 {
 		return err
 	}
+	fmt.Fprint(out, sshPromptsHeading(prompts))
 	for _, p := range prompts {
 		allow := confirm(sshPromptQuestion(p))
 		if err := ctx.Err(); err != nil {
@@ -68,6 +91,7 @@ func showSSHPrompts(repo string, out io.Writer) (bool, error) {
 	if err != nil || len(prompts) == 0 {
 		return false, err
 	}
+	fmt.Fprint(out, sshPromptsHeading(prompts))
 	for _, p := range prompts {
 		fmt.Fprintf(out, "Waiting for an answer: %s\n", sshPromptQuestion(p))
 	}
