@@ -47,11 +47,11 @@ The loop and forks skip it, `coop tasks ls` and `coop tasks watch` show the reas
 interactive box's `tasks_claim` refuses it. A box worker uses `tasks_update_state` to record
 `needs_host` after saving its prepared candidate and evidence, the exact checks still pending in
 `state.md`, and a useful next action. Keep a task-owned candidate patch with its base revision and
-changed paths in `artifacts/`; preserve unrelated checkout edits. It then stops without claiming completion or filing a human
-decision. Resume the task in a host session; only the host removes `needs_host` from `task.md` when
-the task can run in a box again. A normal host `coop tasks claim <id>` remains available. A run
-that stops because only host work remains exits `1`, and its final report names the reason and
-host-session handoff.
+changed paths in `artifacts/`. Preserve unrelated checkout edits. The worker then stops without
+claiming completion or filing a human decision. Resume the task in a host session. Only the host
+removes `needs_host` from `task.md` when the task can run in a box again. A normal host
+`coop tasks claim <id>` remains available. A run that stops because only host work remains exits
+`1`, and its final report names the reason and host-session handoff.
 
 A fork retains its assignment and candidate. Perform the host check in that fork workspace and
 record its results in the fork's projected task folder, then remove `needs_host` from both the
