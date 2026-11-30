@@ -476,6 +476,27 @@ func TestForkACPChildRunsThePresetRungItIsGiven(t *testing.T) {
 	}
 }
 
+// A fork's editor child on a later preset rung runs that rung alone: the first rung's model, effort
+// and +fast do not fill the slots the rung leaves empty.
+func TestForkACPChildDoesNotInheritTheFirstRung(t *testing.T) {
+	repo := initRepo(t)
+	a, _ := savedTargetApp(t, repo)
+	presetFork(t, a, repo, "perf")
+	writePresetFile(t, repo, "frontier", "lead:\n  agent: [claude:haiku/high+fast@personal, claude@default]\n")
+	t.Setenv("COOP_CLAUDE_MODEL", "")
+	t.Setenv("COOP_ACP_INNER", "1")
+	t.Setenv("COOP_ACP_PRESET", "frontier")
+	t.Setenv("COOP_ACP_TARGET", "claude@default")
+	b := reopened(a)
+	captureStderr(t, func() { _, _ = b.forkACP("perf", []string{"--egress", "open"}) })
+	if b.preset == nil || b.preset.Name != "frontier" {
+		t.Fatalf("the child ran preset %+v, want frontier", b.preset)
+	}
+	if model, effort, fast := b.cfg.ModelFor("claude"), b.cfg.EffortFor("claude"), b.cfg.FastFor("claude"); model != "" || effort != "" || fast {
+		t.Errorf("the plain rung runs model %q, effort %q, fast %v; want the defaults at normal speed", model, effort, fast)
+	}
+}
+
 // A saved preset that no longer loads is refused by name, as coop fork <name> refuses it.
 func TestForkACPRefusesASavedPresetThatNoLongerLoads(t *testing.T) {
 	repo := initRepo(t)

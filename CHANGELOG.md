@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Each preset rung in an editor session runs as written.** When `coop acp` or a fork's editor
+  session moves to a later rung of a preset, that rung now runs with its own model, effort and
+  fast mode. Before, a rung that left them out took the first rung's, so a plain `claude` rung
+  after `claude:opus/high+fast` still ran Opus in fast mode.
+
 ## 16.0.0
 
 - **API secrets.** A box can use an API token, such as `GH_TOKEN`, without holding it. Save it with

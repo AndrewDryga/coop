@@ -222,12 +222,13 @@ func (a *app) cmdACP(args []string) (int, error) {
 	// The supervisor's control turns the editor's fast mode on from it, and the inner box's
 	// Codex config.toml or Claude command reads it.
 	a.selectRunFast(tool, fast)
-	if innerProcess {
+	if innerProcess && !toolSet {
 		a.applyPreset(p, tool)
 	} else {
 		// The supervisor owns a rotation, not the preset's declared first rung. Keep the config's
 		// credential truth intact while validating and expanding reachable targets; each inner
-		// child receives and applies the exact concrete target through COOP_ACP_TARGET.
+		// child receives and applies the exact concrete target through COOP_ACP_TARGET. Seeding
+		// the first rung there would fill a later rung's empty model, effort and +fast with its own.
 		a.preset = p
 	}
 	// The outer process owns the editor stream via the proxy; it builds coop's control layer (the

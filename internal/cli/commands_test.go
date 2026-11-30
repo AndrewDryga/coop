@@ -916,6 +916,45 @@ roles:
 	}
 }
 
+// A preset's later rung runs as itself: the first rung's model, effort and +fast do not fill the
+// slots the rung leaves empty, so a plain claude rung after claude:first-model/high+fast runs at
+// the provider's defaults and normal speed.
+func TestACPInnerPresetRungDoesNotInheritTheFirstRung(t *testing.T) {
+	t.Setenv("COOP_ACP_INNER", "1")
+	t.Setenv("COOP_ACP_PRESET", "ladder")
+	t.Setenv("COOP_ACP_TARGET", "claude")
+	t.Setenv("COOP_CLAUDE_MODEL", "")
+
+	repo := t.TempDir()
+	presetDir := filepath.Join(repo, ".agent", "presets", "ladder")
+	if err := os.MkdirAll(presetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(presetDir, "preset.yaml"), []byte("lead:\n  agent: [claude:first-model/high+fast, claude]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		ConfigDir: t.TempDir(), RepoOverride: repo, HomeInBox: "/home/node", BoxHome: t.TempDir(),
+		BaseImage: "test-base", ImageOverride: "test-image", Homes: true, Egress: "none",
+	}
+	signInCred(t, cfg, "claude", "default")
+	recorder := filepath.Join(t.TempDir(), "runtime-args")
+	a := &app{cfg: cfg, rt: recordingRuntime(t, recorder), rtSet: true}
+	if code, err := a.cmdACP(nil); err != nil || code != 0 {
+		t.Fatalf("inner ACP on the plain rung = (%d, %v), want success", code, err)
+	}
+	if model, effort, fast := cfg.ModelFor("claude"), cfg.EffortFor("claude"), cfg.FastFor("claude"); model != "" || effort != "" || fast {
+		t.Errorf("the plain rung runs model %q, effort %q, fast %v; want the defaults at normal speed", model, effort, fast)
+	}
+	args, err := os.ReadFile(recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(args), "first-model") {
+		t.Errorf("the plain rung's box carries the first rung's model:\n%s", args)
+	}
+}
+
 func TestACPPlainInnerTargetDoesNotLoadPreset(t *testing.T) {
 	t.Setenv("COOP_ACP_INNER", "1")
 	t.Setenv("COOP_ACP_TARGET", "claude")

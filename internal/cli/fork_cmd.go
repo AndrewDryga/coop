@@ -1238,8 +1238,9 @@ func (a *app) forkACP(name string, rest []string) (int, error) {
 			}
 		}
 	}
+	fromEnv := t.Provider != "" // the supervisor named this child's rung
 	switch {
-	case t.Provider != "":
+	case fromEnv:
 	case len(rest) == 0:
 		if t, presetName, err = a.forkACPTarget(name); err != nil {
 			return 1, err
@@ -1266,12 +1267,13 @@ func (a *app) forkACP(name string, rest []string) (int, error) {
 		if t.Provider == "" {
 			t.Provider = p.Lead().Provider
 		}
-		if supervised {
+		if supervised || fromEnv {
 			// The supervisor owns the ladder, as in coop acp: the lead's first rung is not pinned here.
+			// Its child runs exactly the rung it was given, so the first rung's model, effort and
+			// +fast must not fill the slots that rung leaves empty.
 			a.preset = p
 		} else {
-			// A box runs here: a supervised child on the rung its supervisor chose, whose explicit
-			// target below overrides the lead's first rung that applyPreset seeds, or a session's.
+			// A box runs here on the fork's own saved preset: a session's, or a read-only one.
 			a.applyPreset(p, t.Provider)
 		}
 	}
