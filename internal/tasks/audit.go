@@ -4971,6 +4971,15 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 				}
 				continue
 			}
+			// The scan above skips the wait check for a task that needs the host. If the host cleared
+			// needs_host since, its waits_on or not_before still holds it back.
+			if index.waiting(current) {
+				busy.addWaiting(index, current)
+				if err := lease.Release(); err != nil {
+					return TaskAssignment{}, err
+				}
+				continue
+			}
 			if err := MoveTaskDir(candidate.Root, candidate.Item, StateInProgress); err != nil {
 				_ = lease.Release()
 				if strings.Contains(err.Error(), "changed state under us") {

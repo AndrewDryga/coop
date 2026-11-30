@@ -101,6 +101,27 @@ func TestHostWaitAddedBeforeLeaseIsNotAssigned(t *testing.T) {
 	}
 }
 
+// A task that needs the host skips the wait check when the queue is scanned. If the host clears
+// needs_host before the lease, the task's own wait still holds: it is not claimed early.
+func TestHostWaitClearedBeforeLeaseStillHonorsItsWait(t *testing.T) {
+	root := t.TempDir()
+	item := taskForLease(t, root, StateTodo, "host")
+	writeTaskFile(t, filepath.Join(item.Dir, "task.md"), "---\nneeds_host: check the live editor\nnot_before: 2099-01-01T00:00:00Z\n---\n# Task\n")
+	beforeCandidateLease = func(c QueuedTask) {
+		if err := setTaskNeedsHost(c.Item.Dir, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { beforeCandidateLease = nil }()
+	got, err := AssignLoopTaskOnly([]string{root}, testLeaseOwner(), "")
+	if err != nil || got.Lease != nil || got.Outcome == assignmentReady || got.Busy.Waiting != 1 || got.Busy.Host != 0 {
+		t.Fatalf("assignment: %+v %v", got, err)
+	}
+	if current := mustTask(t, root, "host"); current.State != StateTodo || current.NeedsHost != "" {
+		t.Fatalf("task after assignment: %+v", current)
+	}
+}
+
 func TestHostWaitForkRetainsCandidateAndResumes(t *testing.T) {
 	for _, newer := range []bool{false, true} {
 		t.Run(map[bool]string{false: "accepted", true: "newer handoff"}[newer], func(t *testing.T) {
