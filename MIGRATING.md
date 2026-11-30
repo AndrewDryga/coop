@@ -3,7 +3,7 @@
 Upgrade notes for v7 and earlier are in the v12.1.0 copy of this file:
 `git show v12.1.0:MIGRATING.md`.
 
-## Unreleased: `coop check-secrets` is `coop secrets find`
+## v16.0.0: `coop check-secrets` is `coop secrets find`
 
 - **`coop check-secrets` is now `coop secrets find`.** Its option and exit codes are the same.
   The old name is an unknown command: change scripts, CI jobs and hooks that call it.

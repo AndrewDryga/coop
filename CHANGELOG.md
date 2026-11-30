@@ -1,237 +1,334 @@
 # Changelog
 
-## Unreleased
+## 16.0.0
 
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
-
-- `coop claude`, a preset, or `coop fork <name> <agent>` started without a terminal, for example
-  from a script or with input piped in, now stops at once with exit 2 and names what works instead:
-  `coop claude -p "…"` for one prompt, or `coop fork <name> <agent> -d` for a fork. Before, Coop
-  started the whole box, the agent failed with its own error, and a fork then printed review and
-  merge steps for work that never happened. Agent commands that end on their own, such as `-p`,
-  `--version` or a subcommand, still run without a terminal.
-
-- The start line of `coop fork <name> claude:haiku --loop -d` now shows `Agent: claude:haiku`, the
-  target the fork saved, as `coop fork ls` does. Before, it dropped the model and showed
-  `Agent: claude`.
-- `coop fork rm` on a fork that still holds task work now names what it holds, such as
-  `Fork "f2" still has 1 assigned task: fix-login`, and offers only the ways out that apply. Before,
-  it listed every kind of task work a fork can hold and said to merge a fork that had nothing to
-  merge.
-- `coop context --task <id>` says when the task lists no paths. Before, its answer looked the same
-  as plain `coop context`, as if the task were ignored.
-- `coop tasks watch --json` writes an empty `tasks`, `executions` or `forks` list as `[]`. Before,
-  an empty list came out as `null`.
-- When a launch, loop or `coop fork stop` recovers interrupted filtered network runs, its note now
-  points at `coop net runs --all-projects`. The recovery covers every project on this computer, so
-  the old pointer at `coop net runs` often showed none of the runs it named.
-- An editor session started with `+fast`, such as `coop acp codex+fast` or
-  `coop fork <name> acp claude+fast`, now runs in fast mode, and the editor's toolbar shows it on.
-  Before, the session accepted `+fast` and ran at normal speed. Turning fast mode off in the toolbar
-  keeps it off when Coop restarts the agent.
-- `coop secrets rm --yes` and `coop credentials rm --yes` no longer print the delete question
-  before the result. `--yes` already answered it.
-
-- `coop net blocked` shows the `box.secrets` line to add when a secret was refused because no line
-  lists the request, as the refusal inside the box already does. A secret refused for another
-  reason, such as an unplain path or a WebSocket, now says that reason instead of "box.secrets
-  does not list it". A request to a secret's host that carried no secret, and that neither
-  `box.secrets` nor the network rules allow, now shows the network rule to add for that host.
-
-- `coop net` lists the requests each secret asks for when a `box.secrets` change waits for
-  approval, marked approved, requested or removed like the network rules.
-
-- The blocked traffic list after a filtered run and in `coop net inspect` names each remote address
-  once, with each reason it was refused for beneath it. The count in "Traffic to N remote addresses
-  was blocked" now matches the addresses listed.
-
-- A filtered `coop run` or agent run now warns when it turns off a service URL that `coop up`
-  printed. The run moves the service to its private network, which has no host port, so the URL
-  stops working until you run `coop up` again. Before, the URL stopped working without a word.
-- `coop up` now lists services in `Services ready` in the order your Compose file declares them.
-  Before, the order could change from one run to the next.
-- `coop doctor` now names each leftover run folder instead of the folder that holds them. A long
-  list shows the first three and how many more there are.
-
-- An agent with only fast mode, such as `coop codex+fast`, `coop acp codex+fast` or a loop
-  ladder's `codex+fast` rung, now runs that agent instead of failing as an unknown command or preset.
-- When no session service is running, `coop sessions doctor` now suggests
-  `coop sessions connect --controller <url>`, adding `--state` for a named socket. The old
-  suggestion left out `--controller` and failed when run.
-- `coop help credentials <word>` and `coop help help <word>` now refuse a word they don't know
-  with exit status 2, like `coop help tasks <word>`. They used to print the page and exit 0.
-- `coop net --bogus` now reports an unknown option instead of an unknown command. An unknown
-  agent after `--peer` is now named as the peer's, and its suggestion keeps `--peer`, for example
-  `coop claude --peer claude` instead of `coop claude claude`.
-- `coop net forget` without a terminal now says when no network approval is saved. It asks for a
-  terminal only when there is an approval to remove.
-- `coop secrets rm` now asks before deleting a secret, because Coop cannot restore its value. Pass
-  `--yes` to skip the question in a script. A name with no saved secret is reported in Coop's
-  usual error block.
-
-- `coop credentials <agent> <account> export` now says to run the matching `import` on the other
-  computer, which prints the receive code it asks for.
-- `coop credentials <agent> <account>` lists every command that works on that account, on
-  aligned rows: use it, make it the default, sign in again, copy or move it with `export`, remove
-  it, and manage all accounts.
-- **Breaking: `coop check-secrets` is now `coop secrets find`.** It takes the same
-  `--include-ignored` option and exits the same way. The old name is an unknown command, so
-  update scripts and CI jobs that run it.
-- When an editor session's wait clears, for example after `coop approve`, its real box now starts
-  right away instead of after the waiting box has stopped. The held message goes out sooner.
-- `coop loop` finishes final review of work it completed when the remaining tasks are reserved by
-  another agent, reports those tasks, and exits with that review's status.
-- Tasks can set `needs_host` with a short reason. The loop and forks skip them until host work
-  makes them ready to run in a box again, and `coop tasks ls` and `coop tasks watch` show the
-  reason. A fresh fork also reports host work left in the queue and exits with status 1.
-- Pending final reviews now remember where their run ended, so a merge added afterward does not
-  block the review. Merges inside the run still require a person; older records keep their existing
-  review range.
-
-- A box with no memory limit now gets 4 GB for gate temp files in `/tmp/coop-gate`, up from 2 GB.
-  A box already running keeps 2 GB until it restarts.
-- When multiple runs leave final reviews pending, `coop loop` and `coop loop --review-only` now
-  finish the oldest review with tasks ready to review, instead of refusing because the review plans
-  differ. Later reviews remain for separate runs.
-- When a closed task's folder changes during a review, the loop now names the archive change
-  instead of blaming an unleased move. It still stops and explains how to close the task again
-  with `coop tasks done` before rerunning `coop loop`.
-- Remote sessions reliably report missing box images with `coop build` guidance instead of
-  an intermittent closed-pipe error.
-- `coop net forget` now names the project folder in its confirmation prompt and success message,
-  making clear which project's network approval it removes.
-- `coop sessions quiescence` no longer holds an idle worker busy for an uncertain acceptance of a
-  cancelled candidate in a discarded session when the saved evidence matches. The receipt stays intact.
-- On btrfs, pending final reviews no longer disappear from a scan while their records are updated,
-  so a loop finds the review work and signing can keep its reopen authority current.
-- `coop-delegate` no longer refuses a delegate for changing Git history when another worktree of the
-  same repository commits while it works. A delegate's commits, resets and ref changes in its own
-  worktree still fail; a change to a branch another worktree has checked out is no longer caught.
-- A task that waited for another can close as already satisfied after the prerequisite's accepted
-  commit supplies its work. It needs no empty commit; its own edits and unaccepted commits still refuse.
-- Opening a new editor thread no longer restarts a box when its saved Account choice matches the
-  account Auto already picked. The choice still pins that account for later spawns and recovery.
-- ACP traces replace MCP environment and HTTP header values with `[REDACTED]`, keeping their names
-  and the rest of each session request intact.
-- A loop keeps working, including when a task asks to wait, if another host session commits and
-  closes its own task with `coop tasks done` during the attempt.
-- API secrets: a box can use an API token, such as `GH_TOKEN`, without holding it. Save it with
+- **API secrets.** A box can use an API token, such as `GH_TOKEN`, without holding it. Save it with
   `coop secrets add GH_TOKEN api.github.com` and list the requests it may be used for under
-  `box.secrets` in `.agent/project.yaml`; `coop approve` reviews them. The box gets a decoy, and
+  `box.secrets` in `.agent/project.yaml`. `coop approve` reviews them. The box gets a decoy, and
   Coop's broker swaps in the real value only on approved requests, in filtered and open runs. A
   decoy on any other request is refused with the line that would allow it. See
   [API secrets](docs/networking.md#api-secrets). Every client reaches the broker: each exact
   secret host is pinned to it in the box's `/etc/hosts`, and the run's certificate joins the box's
   system list. `coop secrets` shows each secret's uses, refusals and when they last happened. The box
   image changed, so the next run rebuilds it.
-- Remote sessions can use API secrets. The job's `secrets` field lists each secret's request
-  lines and the create request carries the values. Workers advertise `project-secrets:1`
+
+- **API secrets in remote sessions.** The job's `secrets` field lists each secret's request lines
+  and the create request carries the values. Workers advertise `project-secrets:1`
   (`project_secrets_versions: [1]`), so a controller sends secrets only to a worker that accepts
   them. See
   [API secrets in remote sessions](docs/session-api.md#api-secrets-in-remote-sessions).
-- On btrfs (the default on Fedora and openSUSE, and in OrbStack's Linux VM), a list of a project's
-  running boxes could miss a box whose record was being updated, or call the list unreadable while
-  a box ended. Listing and updating the list no longer overlap, and a record that is being removed
-  no longer makes fork and session commands fail with "kept changing while Coop was reading it".
-- A new editor thread opened during a provider switch waits for the replacement box, so it works
-  without opening another thread or retrying the request.
-- When an editor session stops waiting for its project's box, for example after `coop approve`, a
-  thread with a message waiting now says the box is starting, instead of showing the old reason
-  until the box answers.
-- The Codex broker accepts 0.171.0's two plugin discovery reads with their exact queries,
-  instead of repeatedly refusing them during startup.
-- `coop tasks` marks a done task whose loop was killed before Coop accepted it, with the command
-  that finishes it, and that loop's box no longer stays listed in `coop tasks watch --json`.
-- `coop tasks claim`, a box's `tasks_claim` and `coop tasks unblock` say when a task was reopened,
-  by a final review or by your answer to a task that had already committed. Its fix goes in as one
-  commit without a `Coop-Task` trailer. If a final review's fix already carries the trailer, your
-  `coop tasks unblock` can accept that one commit as the repair, and the next final review checks
-  it beside the task's original commit. After your answer to a committed task, a commit with the
-  trailer still holds the task until that commit is rewritten.
-- A task can say when it may start: `not_before: <RFC 3339 time>` in its `task.md` frontmatter, or
-  `coop tasks add --not-before <time>`. Until then the loop, forks and the sweep Stop hook skip it,
-  a claim is refused, and `coop tasks` shows when it can start. `coop tasks watch --json` carries
-  `not_before` and `waits_on` for each task. An older Coop ignores the line.
-- `coop tasks` now says when a stopped loop left its final review unfinished: how many tasks wait,
+
+- **Tasks that need the host.** A task can set `needs_host` with a short reason. The loop and forks
+  skip it until host work makes it ready to run in a box again, and `coop tasks ls` and
+  `coop tasks watch` show the reason. A fresh fork also reports host work left in the queue and
+  exits with status 1.
+
+- **Tasks that start later.** A task can say when it may start: `not_before: <RFC 3339 time>` in
+  its `task.md` frontmatter, or `coop tasks add --not-before <time>`. Until then the loop, forks and
+  the sweep Stop hook skip it, a claim is refused, and `coop tasks` shows when it can start.
+  `coop tasks watch --json` carries `not_before` and `waits_on` for each task. An older Coop
+  ignores the line.
+
+- **Breaking: `coop check-secrets` is now `coop secrets find`.** It takes the same
+  `--include-ignored` option and exits the same way. The old name is an unknown command, so
+  update scripts and CI jobs that run it.
+
+- **Editor sessions run in fast mode when asked.** A session started with `+fast`, such as
+  `coop acp codex+fast` or `coop fork <name> acp claude+fast`, now runs in fast mode, and the
+  editor's toolbar shows it on. Before, the session accepted `+fast` and ran at normal speed.
+  Turning fast mode off in the toolbar keeps it off when Coop restarts the agent.
+
+- **A target with only fast mode runs.** `coop codex+fast`, `coop acp codex+fast` or a loop
+  ladder's `codex+fast` rung now runs that agent instead of failing as an unknown command or
+  preset.
+
+- **An interactive agent session needs a terminal.** `coop claude`, a preset, or
+  `coop fork <name> <agent>` started without a terminal, for example from a script or with input
+  piped in, now stops at once with exit 2 and names what works instead: `coop claude -p "…"` for
+  one prompt, or `coop fork <name> <agent> -d` for a fork. Before, Coop started the whole box, the
+  agent failed with its own error, and a fork then printed review and merge steps for work that
+  never happened. Agent commands that end on their own, such as `-p`, `--version` or a subcommand,
+  still run without a terminal.
+
+- **Services need Docker Engine 26 or later.** Boxes in one project no longer wait for each other
+  to close before they start services, and neither does `coop up`. A start waits only for another
+  start of the same services.
+
+- **Filtered projects may ask for `coop net setup` once.** The network helper image changed.
+
+- **`coop net blocked` shows how to allow a refused secret.** When a secret was refused because no
+  line lists the request, it shows the `box.secrets` line to add, as the refusal inside the box
+  already does. A secret refused for another reason, such as an unplain path or a WebSocket, now
+  says that reason instead of "box.secrets does not list it". A request to a secret's host that
+  carried no secret, and that neither `box.secrets` nor the network rules allow, now shows the
+  network rule to add for that host.
+
+- **`coop net` shows pending secret requests.** When a `box.secrets` change waits for approval, it
+  lists the requests each secret asks for, marked approved, requested or removed like the network
+  rules.
+
+- **`coop secrets rm` asks first.** Coop cannot restore a deleted secret's value, so it now asks
+  before deleting one. Pass `--yes` to skip the question in a script. A name with no saved secret
+  is reported in Coop's usual error block.
+
+- **`--yes` skips the delete question entirely.** `coop secrets rm --yes` and
+  `coop credentials rm --yes` no longer print the question before the result.
+
+- **`coop tasks` shows final reviews a stopped loop left unfinished.** It says how many tasks wait,
   when that loop started and the command that finishes the review. `coop tasks watch --json` lists
   them under `pending_reviews`, with `loop_running` on those a running loop will review itself.
-- `coop loop --review-only` finishes a final review an earlier run left pending and stops without
-  starting other tasks. With no review pending it says so at once, without Docker or the box image.
-  `coop tasks done` names it when a pending review holds back a close.
-- `coop tasks unblock` moves on a task a final review reopened when a later task the review saw
-  gained another commit with its `Coop-Task` trailer. It refused before, and so did
-  `coop tasks done`, so only rewriting Git history freed the task. The task's rework is still a
-  re-close without a commit or one repair on top.
-- `coop tasks done` no longer refuses a task with several commits carrying its `Coop-Task` trailer
-  because a final review waits on an earlier task. It closes the task, names the earlier one and
-  says where its review stands, and a box's `tasks_complete` says the same. A loop no longer lists
-  such a closed task when it starts.
-- A startup warning for an unfinished task with several commits carrying its `Coop-Task` trailer
-  now says to finish its work and close it from the host with `coop tasks done <id>` outside a
-  running loop. It no longer suggests rewriting Git history.
-- Remote session workers confirm the selected model and effort before starting work, including
-  when they resume an existing thread.
-- Reopening an empty Codex or Gemini thread in Zed now starts a fresh session under the same thread ID.
-- An editor session takes a serve port only while a server in its box listens on it, so a server on
-  your host can use the same port while the box serves nothing.
-- The network helper image changed, so filtered projects may ask for `coop net setup` once.
-- A task moved to done by hand while a loop's review runs goes back to in progress with its notes
-  kept, and the review keeps its result instead of failing and blaming its own agent. A review
-  stage set to `writes: repo` keeps the old strict check, since its services can reach the queue.
-- A loop keeps its assigned task's verified completion when it restores another task moved to
-  done without a lease. The assigned task proceeds to review without another commit or a person's
-  intervention, even when accepted commits have landed after its own.
-- A box that starts, ends or begins a turn while another Coop command lists the project's boxes no
-  longer makes that command fail with `sandbox activity registry is unreadable`.
-- A second SIGHUP sent while an editor session reloads no longer ends the session and its threads.
-- Boxes in one project no longer wait for each other to close before they start services, and
-  neither does `coop up`: a start waits only for another start of the same services. Services now
-  need Docker Engine 26 or later.
-- Creating a remote session while another one reserves its workspace no longer fails with that
-  reservation reported as a hard link.
-- `coop fork ls` and `coop tasks watch` no longer report a fork that is being created as a
-  problem (`has another name (a hard link)`).
-- An editor session no longer stalls for ten seconds at each readiness check while Docker does not
-  answer. It asks Docker again every ten seconds instead.
-- A host command such as `coop fork ls` that inspects an isolated fork at the moment its box
-  commits is far less likely to refuse with `isolated Git metadata is not independently owned`,
-  and a second box that starts there with `contains a shared file inode`.
-- Stopping a box by signalling `coop` itself, with `kill` or by closing its terminal, now removes
-  the box as a normal exit does. Its filesystem helper container used to keep running until the
-  next launch in that project.
-- A final review resumed after a lot of other work no longer fails to start with `argument list
-  too long`. Its prompt always lists the tasks under review and bounds the rest of the range,
-  saying what it left out and the `git` command that shows it.
-- When your editor restarts and reopens a thread, the tasks its agent claimed are its own again
-  with no new claim. They used to read `Owner process has stopped` until the agent claimed each one
-  again. The new editor session takes every in-progress claim of the old one, including those of
-  threads you did not reopen, and holds them for as long as it runs. Each task's `log.md` notes the
-  move. While the editor is closed, another agent's `coop tasks claim` or `coop loop --preflight`
-  can still take them.
-- `coop tasks`, `coop tasks watch`, `coop fork ls` and a running loop no longer fail on a task file
-  or a fork's record that another Coop command rewrites or removes at the same moment. They used to
-  report it as `not a single-link regular file`, or as an empty record (`EOF`).
-- `coop fork rm`, `coop fork merge` and a fork's own run no longer stop with `not a single-link
-  regular file` when a task proposal or a task file is saved at the same moment, and `coop fork rm`
-  no longer fails with `no such file or directory` on a proposal that was imported meanwhile. A
-  note for a task's `log.md` is also no longer refused when another command replaces that file
-  just then.
-- A note Coop writes to the `log.md` of a task that a fork is working on, such as an answer
-  changed in `coop tasks decisions -i`, is no longer dropped when the fork hands the task back.
-- `coop tasks decisions -i` no longer ends with "No answers saved" after it saved a new answer for
-  a task that was already back in todo. It says how many answers were changed.
-- A service bind mount must be written as a path inside the project. `coop up` refuses one that
+
+- **`coop loop --review-only` finishes a pending final review.** It finishes a review an earlier
+  run left pending and stops without starting other tasks. With no review pending it says so at
+  once, without Docker or the box image. `coop tasks done` names it when a pending review holds
+  back a close.
+
+- **An editor keeps its task claims across a restart.** When your editor restarts and reopens a
+  thread, the tasks its agent claimed are its own again with no new claim. They used to read
+  `Owner process has stopped` until the agent claimed each one again. The new editor session takes
+  every in-progress claim of the old one, including those of threads you did not reopen, and holds
+  them for as long as it runs. Each task's `log.md` notes the move. While the editor is closed,
+  another agent's `coop tasks claim` or `coop loop --preflight` can still take them.
+
+- **The loop reviews its own work when the rest is reserved.** `coop loop` finishes final review of
+  work it completed when the remaining tasks are reserved by another agent, reports those tasks,
+  and exits with that review's status.
+
+- **Several pending final reviews no longer stop the loop.** When multiple runs leave final reviews
+  pending, `coop loop` and `coop loop --review-only` now finish the oldest review with tasks ready
+  to review, instead of refusing because the review plans differ. Later reviews remain for
+  separate runs.
+
+- **A merge added after a run no longer blocks its review.** Pending final reviews now remember
+  where their run ended. Merges inside the run still require a person. Older records keep their
+  existing review range.
+
+- **Reopened tasks say so.** `coop tasks claim`, a box's `tasks_claim` and `coop tasks unblock` say
+  when a task was reopened, by a final review or by your answer to a task that had already
+  committed. Its fix goes in as one commit without a `Coop-Task` trailer. If a final review's fix
+  already carries the trailer, your `coop tasks unblock` can accept that one commit as the repair,
+  and the next final review checks it beside the task's original commit. After your answer to a
+  committed task, a commit with the trailer still holds the task until that commit is rewritten.
+
+- **A reopened task no longer gets stuck behind a later task's commit.** `coop tasks unblock` moves
+  on a task a final review reopened when a later task the review saw gained another commit with its
+  `Coop-Task` trailer. It refused before, and so did `coop tasks done`, so only rewriting Git
+  history freed the task. The task's rework is still a re-close without a commit or one repair on
+  top.
+
+- **`coop tasks done` closes a task with follow-up commits while an earlier review waits.** It no
+  longer refuses a task with several commits carrying its `Coop-Task` trailer because a final
+  review waits on an earlier task. It closes the task, names the earlier one and says where its
+  review stands, and a box's `tasks_complete` says the same. A loop no longer lists such a closed
+  task when it starts.
+
+- **The startup warning for a task with several commits no longer suggests rewriting history.** For
+  an unfinished task with several commits carrying its `Coop-Task` trailer, it now says to finish
+  its work and close it from the host with `coop tasks done <id>` outside a running loop.
+
+- **A task can close as already satisfied by its prerequisite.** A task that waited for another can
+  close this way after the prerequisite's accepted commit supplies its work. It needs no empty
+  commit. Its own edits and unaccepted commits still refuse.
+
+- **A done task from a killed loop is marked.** `coop tasks` marks a done task whose loop was killed
+  before Coop accepted it, with the command that finishes it, and that loop's box no longer stays
+  listed in `coop tasks watch --json`.
+
+- **A task moved to done by hand during a review goes back to in progress.** Its notes are kept,
+  and the review keeps its result instead of failing and blaming its own agent. A review stage set
+  to `writes: repo` keeps the old strict check, since its services can reach the queue.
+
+- **The loop keeps its own task's completion when it restores another.** When it restores another
+  task moved to done without a lease, its assigned task proceeds to review without another commit
+  or a person's intervention, even when accepted commits have landed after its own.
+
+- **A loop keeps working when another host session closes its own task.** This holds even when a
+  task asks to wait, if the other session commits and runs `coop tasks done` during the attempt.
+
+- **A changed archive is named during a review.** When a closed task's folder changes during a
+  review, the loop now names the archive change instead of blaming an unleased move. It still stops
+  and explains how to close the task again with `coop tasks done` before rerunning `coop loop`.
+
+- **A long-delayed final review starts.** A final review resumed after a lot of other work no
+  longer fails to start with `argument list too long`. Its prompt always lists the tasks under
+  review and bounds the rest of the range, saying what it left out and the `git` command that shows
+  it.
+
+- **Pending final reviews stay visible on btrfs.** They no longer disappear from a scan while their
+  records are updated, so a loop finds the review work and signing can keep its reopen authority
+  current.
+
+- **A rewritten `state.md` keeps the agent's notes.** When Coop has to rewrite a task's `state.md`
+  because it lacks one of its four fields, repeats one or has them out of order, Done so far and
+  Traps keep all their lines, and the rest of the old text is quoted in the task's `log.md`.
+
+- **`coop tasks decisions -i` counts the answers it saved.** It no longer ends with "No answers
+  saved" after it saved a new answer for a task that was already back in todo. It says how many
+  answers were changed.
+
+- **Notes for a fork's task are kept.** A note Coop writes to the `log.md` of a task that a fork is
+  working on, such as an answer changed in `coop tasks decisions -i`, is no longer dropped when the
+  fork hands the task back.
+
+- **An editor's real box starts as soon as its wait clears.** For example after `coop approve`, the
+  box now starts right away instead of after the waiting box has stopped. The held message goes
+  out sooner.
+
+- **A waiting thread says the box is starting.** When an editor session stops waiting for its
+  project's box, for example after `coop approve`, a thread with a message waiting now says so
+  instead of showing the old reason until the box answers.
+
+- **A new editor thread works during a provider switch.** It waits for the replacement box, so it
+  works without opening another thread or retrying the request.
+
+- **A new editor thread no longer restarts a box for the same account.** When its saved Account
+  choice matches the account Auto already picked, the box keeps running. The choice still pins that
+  account for later spawns and recovery.
+
+- **Reopening an empty Codex or Gemini thread in Zed starts a fresh session** under the same thread
+  ID.
+
+- **Editor sessions share serve ports with your host.** An editor session takes a serve port only
+  while a server in its box listens on it, so a server on your host can use the same port while the
+  box serves nothing.
+
+- **A second SIGHUP no longer ends an editor session.** Sent while the session reloads, it used to
+  end the session and its threads.
+
+- **Editor sessions no longer stall while Docker does not answer.** They used to stall for ten
+  seconds at each readiness check. They now ask Docker again every ten seconds instead.
+
+- **The Codex broker accepts Codex 0.171.0's plugin discovery.** It accepts the two plugin discovery
+  reads with their exact queries, instead of repeatedly refusing them during startup.
+
+- **ACP traces hide MCP secrets.** They replace MCP environment and HTTP header values with
+  `[REDACTED]`, keeping their names and the rest of each session request intact.
+
+- **A filtered run warns when it turns off a service URL.** A filtered `coop run` or agent run moves
+  a service that `coop up` started to its private network, which has no host port, so the URL it
+  printed stops working until you run `coop up` again. Before, the URL stopped working without a
+  word.
+
+- **`coop up` lists services in Compose order.** `Services ready` now follows the order your
+  Compose file declares them. Before, the order could change from one run to the next.
+
+- **A service bind mount must be written as a path inside the project.** `coop up` refuses one that
   reaches the project through a link to it before it asks anything, and names the spelling to use,
   such as `../data`. `coop down` still stops services from such a file.
-- `coop fork rm` no longer keeps a fork whose Compose file fails Coop's checks. It stops the fork's
+
+- **`coop fork rm` removes a fork whose Compose file fails Coop's checks.** It stops the fork's
   services by their Compose project label, as `coop down` does, and runs nothing from the file.
   `coop fork merge` stops them the same way before it deletes a merged fork.
-- A Compose file that binds a path through a link whose target does not exist is refused with the
-  service and the path named. The refusal used to say only `mount source cannot be resolved
-  unambiguously`.
-- A task's `state.md` that Coop has to rewrite, because it lacks one of its four fields, repeats
-  one or has them out of order, no longer loses what the agent wrote. Done so far and Traps keep
-  all their lines, and the rest of the old text is quoted in the task's `log.md`.
+
+- **A bind mount through a broken link names the service and path.** A Compose file that binds a
+  path through a link whose target does not exist is refused with both named. The refusal used to
+  say only `mount source cannot be resolved unambiguously`.
+
+- **Killing `coop` removes its box.** Stopping a box by signalling `coop` itself, with `kill` or by
+  closing its terminal, now removes the box as a normal exit does. Its filesystem helper container
+  used to keep running until the next launch in that project.
+
+- **More room for gate temp files.** A box with no memory limit now gets 4 GB for gate temp files in
+  `/tmp/coop-gate`, up from 2 GB. A box already running keeps 2 GB until it restarts.
+
+- **`coop doctor` names each leftover run folder** instead of the folder that holds them. A long
+  list shows the first three and how many more there are.
+
+- **The blocked traffic list names each address once.** After a filtered run and in
+  `coop net inspect`, each remote address appears once, with each reason it was refused for beneath
+  it. The count in "Traffic to N remote addresses was blocked" now matches the addresses listed.
+
+- **The recovery note points at every project's runs.** When a launch, loop or `coop fork stop`
+  recovers interrupted filtered network runs, its note now points at
+  `coop net runs --all-projects`. The recovery covers every project on this computer, so the old
+  pointer at `coop net runs` often showed none of the runs it named.
+
+- **`coop net forget` names the project.** Its confirmation prompt and success message name the
+  project folder, making clear which project's network approval it removes.
+
+- **`coop net forget` without a terminal says when nothing is saved.** It asks for a terminal only
+  when there is an approval to remove.
+
+- **Clearer `coop net` and `--peer` errors.** `coop net --bogus` now reports an unknown option
+  instead of an unknown command. An unknown agent after `--peer` is now named as the peer's, and its
+  suggestion keeps `--peer`, for example `coop claude --peer claude` instead of
+  `coop claude claude`.
+
+- **A fork's start line shows its whole target.** The start line of
+  `coop fork <name> claude:haiku --loop -d` now shows `Agent: claude:haiku`, the target the fork
+  saved, as `coop fork ls` does. Before, it dropped the model and showed `Agent: claude`.
+
+- **`coop fork rm` names what a fork still holds.** On a fork that still holds task work it says,
+  for example, `Fork "f2" still has 1 assigned task: fix-login`, and offers only the ways out that
+  apply. Before, it listed every kind of task work a fork can hold and said to merge a fork that had
+  nothing to merge.
+
+- **A fork being created is not a problem.** `coop fork ls` and `coop tasks watch` no longer report
+  it as `has another name (a hard link)`.
+
+- **Isolated forks are steadier while their box commits.** A host command such as `coop fork ls`
+  that inspects an isolated fork at that moment is far less likely to refuse with
+  `isolated Git metadata is not independently owned`, and a second box that starts there with
+  `contains a shared file inode`.
+
+- **Fork commands survive files saved at the same moment.** `coop fork rm`, `coop fork merge` and a
+  fork's own run no longer stop with `not a single-link regular file` when a task proposal or a task
+  file is saved at the same moment, and `coop fork rm` no longer fails with
+  `no such file or directory` on a proposal that was imported meanwhile. A note for a task's
+  `log.md` is also no longer refused when another command replaces that file just then.
+
+- **Task and fork lists survive concurrent rewrites.** `coop tasks`, `coop tasks watch`,
+  `coop fork ls` and a running loop no longer fail on a task file or a fork's record that another
+  Coop command rewrites or removes at the same moment. They used to report it as
+  `not a single-link regular file`, or as an empty record (`EOF`).
+
+- **Listing boxes no longer fails while a box changes.** A box that starts, ends or begins a turn
+  while another Coop command lists the project's boxes no longer makes that command fail with
+  `sandbox activity registry is unreadable`.
+
+- **Box lists are reliable on btrfs.** On btrfs (the default on Fedora and openSUSE, and in
+  OrbStack's Linux VM), a list of a project's running boxes could miss a box whose record was being
+  updated, or call the list unreadable while a box ended. Listing and updating the list no longer
+  overlap, and a record that is being removed no longer makes fork and session commands fail with
+  "kept changing while Coop was reading it".
+
+- **Remote session workers confirm the model and effort.** They confirm the selected model and
+  effort before starting work, including when they resume an existing thread.
+
+- **Remote sessions report a missing box image.** They reliably give `coop build` guidance instead
+  of an intermittent closed-pipe error.
+
+- **Creating a remote session no longer fails on a reserved workspace.** While another session
+  reserves its workspace, the create used to fail with that reservation reported as a hard link.
+
+- **`coop sessions quiescence` frees idle workers.** It no longer holds an idle worker busy for an
+  uncertain acceptance of a cancelled candidate in a discarded session when the saved evidence
+  matches. The receipt stays intact.
+
+- **`coop sessions doctor` suggests a command that works.** When no session service is running, it
+  now suggests `coop sessions connect --controller <url>`, adding `--state` for a named socket. The
+  old suggestion left out `--controller` and failed when run.
+
+- **`coop credentials <agent> <account>` lists what you can do.** It lists every command that works
+  on that account, on aligned rows: use it, make it the default, sign in again, copy or move it with
+  `export`, remove it, and manage all accounts.
+
+- **`coop credentials <agent> <account> export` says what comes next.** It now says to run the
+  matching `import` on the other computer, which prints the receive code it asks for.
+
+- **`coop context --task <id>` says when the task lists no paths.** Before, its answer looked the
+  same as plain `coop context`, as if the task were ignored.
+
+- **`coop tasks watch --json` writes empty lists as `[]`.** An empty `tasks`, `executions` or
+  `forks` list used to come out as `null`.
+
+- **`coop help credentials <word>` and `coop help help <word>` refuse an unknown word** with exit
+  status 2, like `coop help tasks <word>`. They used to print the page and exit 0.
+
+- **`coop-delegate` allows commits from other worktrees.** It no longer refuses a delegate for
+  changing Git history when another worktree of the same repository commits while it works. A
+  delegate's commits, resets and ref changes in its own worktree still fail. A change to a branch
+  another worktree has checked out is no longer caught.
 
 ## 15.5.0
 
