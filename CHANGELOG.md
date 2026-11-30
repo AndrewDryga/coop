@@ -4,6 +4,15 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Session cleanup on a worker run as a container's PID 1.** When `coop sessions` ran as the
+  first process of a container started without `--init`, a process a session left behind stayed
+  a zombie, because nothing reaped it. Coop counted it as still running, so the turn logged
+  `ACP process group survived cleanup` and every later cleanup and close of that session failed.
+  Coop now ignores zombies when it checks that a session's processes are gone. A close that still
+  has cleanup pending now answers `503 session_cleanup_error`, which the controller can retry,
+  instead of `500 internal_error`. Starting the worker container with `--init` still keeps zombies
+  from piling up.
+
 - **git push over HTTPS with an API secret.** When a secret's `box.secrets` lines name git
   requests on github.com, such as `GET https://github.com/acme/app.git/info/refs` and
   `POST https://github.com/acme/app.git/git-receive-pack`, the box's git gets a credential helper

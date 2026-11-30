@@ -2883,9 +2883,13 @@ func signalSessionACPGroup(pid int, signal syscall.Signal) {
 	}
 }
 
+// sessionACPGroupAlive reports whether any process of the child's group still runs. Zombies do not
+// count (sessionACPGroupRuns): one nothing reaps would fail every cleanup of its session forever.
 func sessionACPGroupAlive(pid int) bool {
-	err := syscall.Kill(-pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	if err := syscall.Kill(-pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		return false
+	}
+	return sessionACPGroupRuns(pid)
 }
 
 func waitSessionACPGroupGone(pid int, timeout time.Duration) bool {

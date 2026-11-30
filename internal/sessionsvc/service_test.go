@@ -4337,6 +4337,49 @@ func TestSessionServiceCloseUsesKnownRuntimeCleanupWithoutStartupScan(t *testing
 	}
 }
 
+type failingClosedCleaningRunner struct {
+	closedCleaningRunner
+	err atomic.Pointer[error]
+}
+
+func (r *failingClosedCleaningRunner) CleanupClosedSession(ctx context.Context, bound session.Session) error {
+	if err := r.err.Load(); err != nil {
+		return *err
+	}
+	return r.closedCleaningRunner.CleanupClosedSession(ctx, bound)
+}
+
+// A close whose runtime the janitor still has to clean up is refused as retryable, not as an
+// internal server error, and the same close succeeds once the cleanup does.
+func TestSessionServiceCloseAfterFailedRuntimeCleanupIsRetryable(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	runner := &failingClosedCleaningRunner{}
+	cause := error(acpFailure(sessionACPCleanupError, "ACP process cleanup remains unproven"))
+	runner.err.Store(&cause)
+	service, err := openSessionFixture(t, Config{StateRoot: filepath.Join(t.TempDir(), "state"), Runner: runner}, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Stop()
+	ctx := context.Background()
+	sess, err := service.CreateRemoteSession(ctx, "create-close-unproven", service.request(t, "close-unproven"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := session.CloseSessionRequest{SessionID: sess.ID, ExpectedRevision: sess.Revision}
+	_, err = service.Close(ctx, "close-unproven", req)
+	if code, status, detail := sessionHTTPError(err); code != string(sessionACPCleanupError) ||
+		status != http.StatusServiceUnavailable || detail != "session runtime cleanup is temporarily unavailable" {
+		t.Fatalf("close with unproven cleanup = %q %d %q (%v); want 503 session_cleanup_error", code, status, detail, err)
+	}
+	runner.err.Store(nil)
+	closed, err := service.Close(ctx, "close-unproven", req)
+	if err != nil || closed.State != session.SessionClosed {
+		t.Fatalf("close retry = %+v, %v", closed, err)
+	}
+}
+
 // A close the store will refuse for a queued turn must not first tear down the runtime that turn
 // is about to use. The refusal keeps the receipt a same-key retry replays.
 func TestSessionServiceCloseWithAQueuedTurnKeepsTheRuntime(t *testing.T) {

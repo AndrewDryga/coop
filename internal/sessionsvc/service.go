@@ -2727,19 +2727,30 @@ func (s *Service) Close(ctx context.Context, key string, req session.CloseSessio
 	}
 	if cleaner, ok := s.runner.(sessionRunnerClosedCleaner); ok {
 		if err := cleaner.CleanupClosedSession(ctx, current); err != nil {
-			s.runtimeCleanupFailed(current.ID)
-			return session.Session{}, err
+			return session.Session{}, s.closeCleanupFailed(current.ID, err)
 		}
 		s.markHistoricalRuntimeClean(current.ID)
 	} else if cleaner, ok := s.runner.(sessionRunnerRuntimeCleaner); ok {
 		if err := cleaner.CleanupSession(ctx, current); err != nil {
-			s.runtimeCleanupFailed(current.ID)
-			return session.Session{}, err
+			return session.Session{}, s.closeCleanupFailed(current.ID, err)
 		}
 		s.markHistoricalRuntimeClean(current.ID)
 	}
 	closed, closeErr := s.store.CloseSession(ctx, key, req)
 	return closed, s.correlateOperationError(ctx, key, closeErr)
+}
+
+// closeCleanupFailed answers a close whose session runtime could not be proven gone. The close is
+// refused as retryable (503 session_cleanup_error): the janitor keeps trying, and the same close
+// succeeds once it has. The runner's own failure carries no session code, so returned as is it
+// reached the controller as a bare 500 internal_error; its cause belongs in the service log.
+func (s *Service) closeCleanupFailed(id string, err error) error {
+	s.runtimeCleanupFailed(id)
+	if session.CodeOf(err) != "" {
+		return err
+	}
+	s.log.Error("session close cleanup failed", "session_id", id, "error_detail", s.operationalErrorDetail(err))
+	return &session.Error{Code: sessionACPCleanupError, Detail: sessionACPBoundedDetail("runtime cleanup failed", err.Error())}
 }
 
 func (s *Service) refuseCloseWithTurns(ctx context.Context, key string, req session.CloseSessionRequest) (session.Session, error) {
@@ -2770,8 +2781,7 @@ func (s *Service) closeQuarantinedSession(ctx context.Context, key string, req s
 		return session.Session{}, &session.Error{Code: session.CodeInvalidSessionState, Detail: "quarantined session requires exact private runtime cleanup proof"}
 	}
 	if err := cleaner.CleanupUnprovenSessionRuntime(ctx, current); err != nil {
-		s.runtimeCleanupFailed(current.ID)
-		return session.Session{}, err
+		return session.Session{}, s.closeCleanupFailed(current.ID, err)
 	}
 	s.markHistoricalRuntimeClean(current.ID)
 	// Admission does not take the runtime lock: the store must recheck the
