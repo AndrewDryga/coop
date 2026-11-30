@@ -77,6 +77,8 @@ func (r *Restarter) Holding() bool {
 // MoveOffHolding replaces a child that only holds prompts, now that the box it stood in for can start,
 // and reports whether it did. Held prompts go to the replacement. It waits only for what the holding
 // child still owes the editor; a prompt reserved for a resend owes nothing here, since none runs.
+// With DetachOutput, replacement startup precedes asynchronous holding cleanup. A previous holding
+// cleanup must finish before another move; Run joins it before returning.
 func (r *Restarter) MoveOffHolding() bool {
 	p := r.bound()
 	if p == nil {
@@ -84,14 +86,7 @@ func (r *Restarter) MoveOffHolding() bool {
 	}
 	p.controlMu.Lock()
 	defer p.controlMu.Unlock()
-	p.mu.Lock()
-	movable := p.movableOffHoldingLocked()
-	p.mu.Unlock()
-	if movable {
-		Trace("moving off the child that holds prompts")
-		p.triggerRestart()
-	}
-	return movable
+	return p.restartChild(true, false)
 }
 
 // ForceOffHolding replaces a child that only holds prompts even though it still owes the editor an
@@ -104,14 +99,7 @@ func (r *Restarter) ForceOffHolding() bool {
 	}
 	p.controlMu.Lock()
 	defer p.controlMu.Unlock()
-	p.mu.Lock()
-	holding := p.child != nil && p.child.HoldPrompts && p.candidate == nil && !p.restarting && !p.reloading.Load() && !p.shuttingDown
-	p.mu.Unlock()
-	if holding {
-		Trace("moving off the child that holds prompts, past what it still owes")
-		p.triggerRestart()
-	}
-	return holding
+	return p.restartChild(true, true)
 }
 
 // ReplaceUnstarted replaces a real child that has answered nothing, because it is still waiting to

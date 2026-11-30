@@ -2029,3 +2029,61 @@ func TestAThreadHearsWhoItWaitsForNow(t *testing.T) {
 		}
 	})
 }
+
+func TestHoldingChildDetachesOutputWithoutStoppingProcess(t *testing.T) {
+	h := newBoxWaitHarness(t)
+	h.set(func() { h.answer = errNeedsAPerson })
+	if err := h.w.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	self := filepath.Join(t.TempDir(), "coop")
+	if err := os.WriteFile(self, []byte("#!/bin/sh\nprintf x\nread finish\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir()}, rt: runtime.Runtime{Name: "must-not-execute"}, rtSet: true, acpBoxWait: h.w}
+	child, err := a.spawnBox(t.Context(), self, []string{"acp"}, "detach-test", nil, agents.Target{Provider: "claude"}, "", false, io.Discard, forkspace.ExecutionRoleProbe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(child.Stop)
+	if !child.HoldPrompts || child.DetachOutput == nil {
+		t.Fatal("holding process has no output detach capability")
+	}
+	read := make(chan error, 1)
+	go func() {
+		_, err := io.ReadFull(child.Out, make([]byte, 1))
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(wait.Deadline):
+		t.Fatal("holding process did not announce itself")
+	}
+	go func() {
+		_, err := io.ReadAll(child.Out)
+		read <- err
+	}()
+	child.DetachOutput()
+	select {
+	case err := <-read:
+		if err == nil {
+			t.Fatal("output ended naturally instead of being detached")
+		}
+	case <-time.After(wait.Deadline):
+		t.Fatal("detach did not release the output reader")
+	}
+	select {
+	case <-child.WaitDone:
+		t.Fatal("detaching output stopped the holding process")
+	default:
+	}
+	child.Stop()
+	select {
+	case <-child.WaitDone:
+	case <-time.After(wait.Deadline):
+		t.Fatal("holding process survived its final Stop")
+	}
+}

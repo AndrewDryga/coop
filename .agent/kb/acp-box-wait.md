@@ -2,8 +2,8 @@
 name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
-sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/services.go, internal/cli/services_cmd.go]
-updated: 2026-11-28
+sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/services.go, internal/cli/services_cmd.go]
+updated: 2026-11-29
 ---
 
 A filtered `coop acp` no longer exits when its project box cannot start. Admission runs with
@@ -73,9 +73,15 @@ release. A resend stays reserved: `ResumePrompt` is not fed to a holding child, 
 not stop the move (`movableOffHoldingLocked`). A replacement that dies during replay leaves held and
 reserved prompts for the next child; `failAllPending` answers them if the proxy gives up.
 
-Trap: the move can take minutes. The holding box has to stop, and the new one may start the project's
-services: 2026-11-28 in emisar, `coop approve` landed at 13:14:47 and the held prompt went out at 13:16:44,
-1m32s of it `compose up --wait` on keycloak. `started` queues `acpBoxReadyNotice` through `Notify`, which
+Trap: the move can take minutes. The real box may start the project's services: 2026-11-28 in emisar,
+`coop approve` landed at 13:14:47 and the held prompt went out at 13:16:44, 1m32s of it
+`compose up --wait` on keycloak. The old stop-first path also added holding shutdown before startup.
+`MoveOffHolding` and `ForceOffHolding` now detach the holding child's output, keeping prompts in the
+proxy queue, and use the normal factory before starting holding cleanup asynchronously. The synchronous
+pump finishes before replay, so late holding output cannot run controller hooks beside the new generation.
+One unfinished `holdingRetirement` is allowed; further holding moves wait for it, and every `RunWith`
+exit starts and joins it, including a failed or cancelled factory. A child without `DetachOutput`
+keeps synchronous retirement. Ordinary switches and natural exits keep their existing stop order. `started` queues `acpBoxReadyNotice` through `Notify`, which
 rides the next session update, so it shows only once the box answers. So the `settle` that clears a wait
 says `acpBoxStartingText`, later settles keep it while `moving`, and `confirmMove` clears it on the first
 poll after the box answers (up to 2 s late, as `confirmStart` is for a failed start's text). A plain
@@ -264,6 +270,9 @@ to keep this rather than start the adapter with hooks off. It reaches a project 
 a file that no longer loads too, since nothing can read that request.
 
 ## Changelog
+- 2026-11-29 — holding moves detach stdout and start the normal replacement before asynchronous,
+  joined cleanup; blocked-stop regressions cover replay, held prompts and interrupted factories.
+  Host baseline measured 2.8 s holding shutdown before real spawn; candidate live timing remains a host check.
 - 2026-11-28 — a thread with a held message hears `acpBoxStartingText` from the moment the wait
   clears until the box answers; before, the last wait reason stayed up for the whole move.
 - 2026-11-27 — a start waits only for another start of its Compose project where kernel filesystem

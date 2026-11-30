@@ -40,11 +40,15 @@ import (
 // and reads ACP from Out; Stop force-terminates it.
 type Child struct {
 	// WaitDone closes after a process-backed child exits and its stderr has been collected.
-	WaitDone  <-chan struct{}
-	In        io.WriteCloser
-	Out       io.Reader
-	Stop      func()
-	SetActive func(bool) // optional host activity transition for parked warm boxes
+	WaitDone <-chan struct{}
+	In       io.WriteCloser
+	Out      io.Reader
+	Stop     func()
+	// DetachOutput closes the read side of Out without stopping the process. A holding child
+	// can then leave the wire before its replacement starts, with cleanup off the replay path.
+	// Nil keeps the ordinary stop-before-replacement lifecycle.
+	DetachOutput func()
+	SetActive    func(bool) // optional host activity transition for parked warm boxes
 	// ServeBinds maps a serve port to the private host port this box publishes it on.
 	ServeBinds map[int]int
 	// ServeContainer names the container this box's servers run in, once it has one.
@@ -310,6 +314,7 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 		p.out = newImageGuard(clientOut)
 	}
 	p.out = newThreadTail(p.out)
+	defer p.finishHoldingRetirement()
 	if opts.Restarter != nil {
 		opts.Restarter.bind(p)
 		defer opts.Restarter.bind(nil)
@@ -319,6 +324,12 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 		if err := p.restore(*opts.Resume); err != nil {
 			Trace("resume snapshot invalid (%v) — starting fresh", err)
 			opts.Resume = nil
+		} else {
+			// Restored replay has the same publication tail as a replacement. A holding move
+			// must not interrupt it after candidate publication but before held work is released.
+			p.mu.Lock()
+			p.restarting = true
+			p.mu.Unlock()
 		}
 	}
 
@@ -366,6 +377,7 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 			child.Stop()
 			p.mu.Lock()
 			p.initialize = nil
+			p.restarting = false
 			p.authentication = map[authenticationScope]authenticationState{}
 			p.setupReqs = map[string]setupRequest{}
 			p.authPending = map[authenticationScope]string{}
@@ -420,21 +432,20 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 		p.traceExit(child, lived, clientGone)
 		answered := p.answeredInitialize(child)
 		p.retireChild(child)
-		child.Stop() // retire pipes, process resources and factory context before a replacement wait
+		if !p.isRetiringHolding(child) {
+			child.Stop() // natural exits and ordinary switches retire before a replacement wait
+		}
 		p.resetForceState()
 		// A reload was requested: hand the snapshot back to the caller (which re-execs the binary),
 		// NOT counting it as a failure and NOT failing pending — the editor's transport survives.
 		if p.reloading.Load() {
 			snap := p.snapshot()
-			child.Stop()
 			return &reloadError{Snap: snap}
 		}
 		select {
 		case <-clientGone:
-			child.Stop()
 			return nil
 		case <-ctx.Done():
-			child.Stop()
 			return ctx.Err()
 		default:
 		}
@@ -457,7 +468,6 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 		case lived < minHealthy || opts.ChildFailed != nil && !answered:
 			rapid++
 			if rapid >= maxRapidFails {
-				child.Stop()
 				if opts.ChildFailed != nil {
 					p.tellOpenThreads(sessionEndedNoBoxText)
 					p.failAllPending()
@@ -476,6 +486,7 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 		for {
 			epoch := p.currentRestartEpoch()
 			next, err = p.startChild(ctx, factory, epoch)
+			p.startHoldingRetirement() // startup and replay never wait for the holding process to exit
 			if err != nil {
 				// A SIGHUP racing a failed respawn: re-exec (carry the sessions forward) rather than exit
 				// on the editor — the reload is the intent, the respawn failure is incidental.
@@ -637,6 +648,7 @@ type proxy struct {
 	reloadAnswers  sync.WaitGroup // beginReload's answers to what it failed, which the snapshot must not overtake
 	mu             sync.Mutex
 	child          *Child
+	holdingRetired *holdingRetirement // at most one detached holding process, joined before Run returns
 	candidate      *Child             // replacement being replayed before it becomes authoritative
 	factoryCancel  context.CancelFunc // interrupts an obsolete replacement's quota wait
 	generation     uint64
@@ -2103,9 +2115,27 @@ func (p *proxy) resetForceState() {
 // triggerRestart tears the current child down so pumpChild returns and Run's loop respawns it — a
 // coop-driven switch (e.g. a new credential/preset), flagged intentional so it's not a rapid-fail.
 func (p *proxy) triggerRestart() {
+	p.restartChild(false, false)
+}
+
+// restartChild commits a holding move under the same lock as EOF and shutdown. controlMu is held
+// by the caller; holding moves additionally reserve one asynchronous retirement before detaching.
+func (p *proxy) restartChild(holding, force bool) bool {
+	p.mu.Lock()
+	if holding {
+		movable := p.movableOffHoldingLocked()
+		if force {
+			movable = p.child != nil && p.child.HoldPrompts && p.candidate == nil &&
+				!p.restarting && !p.reloading.Load() && !p.shuttingDown
+		}
+		if !movable || !p.holdingRetired.finished() {
+			p.mu.Unlock()
+			return false
+		}
+		Trace("moving off the child that holds prompts (forced=%t)", force)
+	}
 	Trace("restart requested (coop switch / rotate)")
 	p.intentional.Store(true)
-	p.mu.Lock()
 	p.restartEpoch++
 	p.restarting = true
 	c, candidate := p.child, p.candidate
@@ -2115,16 +2145,23 @@ func (p *proxy) triggerRestart() {
 		p.generation++
 	}
 	p.candidate = nil
+	detach := holding && c.DetachOutput != nil
+	if detach {
+		p.holdingRetired = &holdingRetirement{child: c, done: make(chan struct{})}
+	}
 	p.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	if c != nil {
+	if detach {
+		c.DetachOutput()
+	} else if c != nil {
 		c.Stop()
 	}
 	if candidate != nil && candidate != c {
 		candidate.Stop()
 	}
+	return true
 }
 
 // traceExit records why a box's stdout closed. Without it a box dying every few seconds left a trace
@@ -2156,6 +2193,10 @@ func (p *proxy) traceExit(child *Child, lived time.Duration, clientGone <-chan s
 	target := child.Provider
 	if child.Account != "" {
 		target += "@" + child.Account
+	}
+	if p.isRetiringHolding(child) {
+		Trace("holding box %s detached after %s; process cleanup follows replacement spawn", target, lived.Round(100*time.Millisecond))
+		return
 	}
 	Trace("box %s exited after %s: %s", target, lived.Round(100*time.Millisecond), reason)
 }

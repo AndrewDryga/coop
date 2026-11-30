@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- When an editor session's wait clears, for example after `coop approve`, its real box now starts
+  right away instead of after the waiting box has stopped. The held message goes out sooner.
 - `coop loop` finishes final review of work it completed when the remaining tasks are reserved by
   another agent, reports those tasks, and exits with that review's status.
 - Tasks can set `needs_host` with a short reason. The loop and forks skip them until host work
