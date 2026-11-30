@@ -63,10 +63,10 @@ installed, it also verifies the release signature, which proves `checksums.txt` 
 workflow for that tag.
 
 To verify by hand before you run anything, download the release files. Set `VER` to a tag from the
-[releases page](https://github.com/AndrewDryga/coop/releases), and change `darwin_arm64` for
-another platform:
+[releases page](https://github.com/AndrewDryga/coop/releases). The Mac example is for Apple silicon
+and the Linux one for Intel or AMD; switch `arm64` and `amd64` to match your machine:
 
-```bash
+```sh macos
 VER=vX.Y.Z
 ASSET="coop_${VER#v}_darwin_arm64.tar.gz"
 base="https://github.com/AndrewDryga/coop/releases/download/$VER"
@@ -80,8 +80,26 @@ cosign verify-blob checksums.txt \
   --certificate-identity "https://github.com/AndrewDryga/coop/.github/workflows/release.yml@refs/tags/$VER" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# 2. the archive matches the now-trusted checksum (Linux: sha256sum -c -):
+# 2. the archive matches the now-trusted checksum:
 awk -v f="$ASSET" '$2==f{print $1"  "f}' checksums.txt | shasum -a 256 -c -
+```
+
+```sh linux
+VER=vX.Y.Z
+ASSET="coop_${VER#v}_linux_amd64.tar.gz"
+base="https://github.com/AndrewDryga/coop/releases/download/$VER"
+curl -fsSLO "$base/$ASSET"
+curl -fsSLO "$base/checksums.txt"
+curl -fsSLO "$base/checksums.txt.bundle"
+
+# 1. checksums.txt is signed by the release workflow (keyless Sigstore):
+cosign verify-blob checksums.txt \
+  --bundle checksums.txt.bundle \
+  --certificate-identity "https://github.com/AndrewDryga/coop/.github/workflows/release.yml@refs/tags/$VER" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# 2. the archive matches the now-trusted checksum:
+awk -v f="$ASSET" '$2==f{print $1"  "f}' checksums.txt | sha256sum -c -
 ```
 
 ## Uninstall

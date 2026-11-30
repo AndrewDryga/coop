@@ -174,9 +174,9 @@ stops if the file or the tool is missing. If <a href="https://github.com/sigstor
 installed, it also verifies the release signature, which proves <code>checksums.txt</code> came from the release
 workflow for that tag.</p>
 <p>To verify by hand before you run anything, download the release files. Set <code>VER</code> to a tag from the
-<a href="https://github.com/AndrewDryga/coop/releases" target="_blank" rel="nofollow noopener">releases page</a>, and change <code>darwin_arm64</code> for
-another platform:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Verifying a download code example" tabindex="0"><code class="language-bash">VER=vX.Y.Z
+<a href="https://github.com/AndrewDryga/coop/releases" target="_blank" rel="nofollow noopener">releases page</a>. The Mac example is for Apple silicon
+and the Linux one for Intel or AMD; switch <code>arm64</code> and <code>amd64</code> to match your machine:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><div data-terminal-outputs=""><div id="platform-example-1-macos" data-output-platform="macOS"><p class="terminal-platform">macOS</p><pre class="code" role="region" aria-label="Verifying a download code example" tabindex="0"><code class="language-sh">VER=vX.Y.Z
 ASSET=&#34;coop_${VER#v}_darwin_arm64.tar.gz&#34;
 base=&#34;https://github.com/AndrewDryga/coop/releases/download/$VER&#34;
 curl -fsSLO &#34;$base/$ASSET&#34;
@@ -189,9 +189,25 @@ cosign verify-blob checksums.txt \
   --certificate-identity &#34;https://github.com/AndrewDryga/coop/.github/workflows/release.yml@refs/tags/$VER&#34; \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# 2. the archive matches the now-trusted checksum (Linux: sha256sum -c -):
+# 2. the archive matches the now-trusted checksum:
 awk -v f=&#34;$ASSET&#34; &#39;$2==f{print $1&#34;  &#34;f}&#39; checksums.txt | shasum -a 256 -c -
-</code></pre></div>
+</code></pre></div><div id="platform-example-1-linux" data-output-platform="Linux"><p class="terminal-platform">Linux</p><pre class="code" role="region" aria-label="Verifying a download code example" tabindex="0"><code class="language-sh">VER=vX.Y.Z
+ASSET=&#34;coop_${VER#v}_linux_amd64.tar.gz&#34;
+base=&#34;https://github.com/AndrewDryga/coop/releases/download/$VER&#34;
+curl -fsSLO &#34;$base/$ASSET&#34;
+curl -fsSLO &#34;$base/checksums.txt&#34;
+curl -fsSLO &#34;$base/checksums.txt.bundle&#34;
+
+# 1. checksums.txt is signed by the release workflow (keyless Sigstore):
+cosign verify-blob checksums.txt \
+  --bundle checksums.txt.bundle \
+  --certificate-identity &#34;https://github.com/AndrewDryga/coop/.github/workflows/release.yml@refs/tags/$VER&#34; \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# 2. the archive matches the now-trusted checksum:
+awk -v f=&#34;$ASSET&#34; &#39;$2==f{print $1&#34;  &#34;f}&#39; checksums.txt | sha256sum -c -
+</code></pre></div></div></div>
+
 </section><section class="doc-section reference-section" id="uninstall"><h2>Uninstall</h2>
 <p>Quit editor sessions, loops and other <code>coop</code> commands first. Then, in each project:</p>
 <ul>
