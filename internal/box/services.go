@@ -2,6 +2,7 @@ package box
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/ui"
+	"go.yaml.in/yaml/v3"
 )
 
 // ServiceStart is what one start produced: the resolved service names in Compose order and the
@@ -131,7 +133,7 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		defer cleanup()
 		args = append(args, "-f", override)
 	}
-	services, err := resolvedComposeServices(rt, args, stderr)
+	services, err := resolvedComposeServices(rt, args, data, stderr)
 	if err != nil {
 		return started, err
 	}
@@ -488,7 +490,9 @@ func privateTempDirUnder(base, workspace, pattern string, exposedRoots ...string
 	return os.MkdirTemp(parent, pattern)
 }
 
-func resolvedComposeServices(rt runtime.Runtime, args []string, stderr io.Writer) ([]string, error) {
+// resolvedComposeServices lists the services Compose resolves, in the order data, the Compose
+// file, declares them: `config --services` prints them in an order that changes between runs.
+func resolvedComposeServices(rt runtime.Runtime, args []string, data []byte, stderr io.Writer) ([]string, error) {
 	var stdout bytes.Buffer
 	configArgs := append(append([]string(nil), args...), "config", "--services")
 	if err := runCompose(rt, &stdout, stderr, "config --services", configArgs); err != nil {
@@ -503,7 +507,45 @@ func resolvedComposeServices(rt runtime.Runtime, args []string, stderr io.Writer
 	if len(services) == 0 {
 		return nil, ErrNoComposeServices
 	}
+	inFileOrder(services, data)
 	return services, nil
+}
+
+// inFileOrder sorts services by where data's top-level services mapping declares them. A name the
+// file does not spell out goes last, by name.
+func inFileOrder(services []string, data []byte) {
+	position := map[string]int{}
+	var root yaml.Node
+	if yaml.Unmarshal(data, &root) == nil && len(root.Content) == 1 {
+		doc := root.Content[0]
+		for i := 0; doc.Kind == yaml.MappingNode && i+1 < len(doc.Content); i += 2 {
+			if doc.Content[i].Value != "services" {
+				continue
+			}
+			list := doc.Content[i+1]
+			if list.Kind == yaml.AliasNode {
+				list = list.Alias
+			}
+			for j := 0; list.Kind == yaml.MappingNode && j+1 < len(list.Content); j += 2 {
+				if _, seen := position[list.Content[j].Value]; !seen {
+					position[list.Content[j].Value] = j
+				}
+			}
+		}
+	}
+	slices.SortStableFunc(services, func(a, b string) int {
+		pa, okA := position[a]
+		pb, okB := position[b]
+		switch {
+		case okA && okB:
+			return cmp.Compare(pa, pb)
+		case okA:
+			return -1
+		case okB:
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
 }
 
 // DownServices stops the current workspace's hashed Compose project. Volumes are optional.

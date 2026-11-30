@@ -518,6 +518,29 @@ func testComposeRepoWithServices(t *testing.T, services ...string) string {
 	return repo
 }
 
+// Compose prints `config --services` in an order that changes between runs, so the ready line
+// follows the file instead.
+func TestServiceStartNamesServicesInFileOrder(t *testing.T) {
+	repo := testComposeRepoWithServices(t, "web", "db", "api")
+	rt := composeRuntimeWithServices(t, filepath.Join(t.TempDir(), "rec"), []string{"api", "db", "web"}, 0)
+
+	got, err := startDefaultTestServices(rt, repo, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"web", "db", "api"}; !slices.Equal(got.names, want) {
+		t.Fatalf("services = %v, want file order %v", got.names, want)
+	}
+}
+
+func TestInFileOrderPutsUndeclaredNamesLast(t *testing.T) {
+	services := []string{"zeta", "extra", "db", "web"}
+	inFileOrder(services, []byte("x-base: &all\n  web: {image: a}\n  db: {image: b}\nservices: *all\n"))
+	if want := []string{"web", "db", "extra", "zeta"}; !slices.Equal(services, want) {
+		t.Fatalf("services = %v, want %v", services, want)
+	}
+}
+
 func TestAutomaticServiceStartReturnsResolvedServiceNames(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

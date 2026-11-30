@@ -168,7 +168,7 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 		return startedServices{}, false
 	}
 	defer cleanup()
-	services, err := resolvedComposeServices(bound, args, io.Discard)
+	services, err := resolvedComposeServices(bound, args, data, io.Discard)
 	if err != nil {
 		return startedServices{}, false
 	}
