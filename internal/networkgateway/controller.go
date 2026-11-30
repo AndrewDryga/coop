@@ -71,6 +71,9 @@ type Controller struct {
 	closed              atomic.Bool
 	initialized         bool
 	kernel              kernelEvents
+	// sshDestinations are the run's approved SSH hosts: only the SSH route's leases name them, and
+	// their ports are where established replies may come from. Set before Initialize.
+	sshDestinations []SSHDestination
 }
 
 func NewController(identity Identity, agentUID uint32, policy egress.Snapshot, protected []netip.Prefix, services []ServiceBinding, serviceProxyClients []ServiceProxyClient,
@@ -263,6 +266,18 @@ func (c *Controller) AdmitBroker(ctx context.Context, lease Lease) (BootInstant,
 	return c.installLease(ctx, lease)
 }
 
+// AdmitSSH is the SSH route's own authority path: a lease only for a host and port this run's
+// approved SSH access lists, and only to a public address. The guard checks both first; the
+// controller holds the privilege, so it checks them again rather than trust the guard's label.
+func (c *Controller) AdmitSSH(ctx context.Context, lease Lease) (BootInstant, error) {
+	name, err := egress.NormalizeDomain(lease.Name, false)
+	if err != nil || name != lease.Name || !slices.Contains(c.sshDestinations, SSHDestination{Name: name, Port: lease.Port}) ||
+		!lease.Peer.Is4() || !egress.PublicAnswer(lease.Peer, c.protected) {
+		return 0, Failure("gateway_lease_refused")
+	}
+	return c.installLease(ctx, lease)
+}
+
 func (c *Controller) installLease(ctx context.Context, lease Lease) (BootInstant, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -397,7 +412,11 @@ func (c *Controller) initialRules(maintenance ...netip.Addr) string {
 	if len(captured) != 0 {
 		capture = fmt.Sprintf("  meta nfproto ipv4 meta skuid %d tcp dport %s ip daddr != @protected4 redirect to :15443\n", c.agentUID, portSet(captured))
 	}
+	// An admitted SSH flow's server answers from its own port, which no TLS grant names.
 	replies := append(slices.Clone(captured), 443)
+	for _, destination := range c.sshDestinations {
+		replies = append(replies, destination.Port)
+	}
 	slices.Sort(replies)
 	replies = slices.Compact(replies)
 	var counters, egressRules, ingressRules, serviceEgress, serviceIngress strings.Builder

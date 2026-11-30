@@ -175,7 +175,7 @@ func startGuardPolicyFixture(t *testing.T, policy egress.Snapshot, clock *BootCl
 	done, ready := make(chan error, 1), make(chan struct{})
 	fixture.done = done
 	go func() {
-		done <- g.serve(ctx, fixture.tls, fixture.dns, fixture.udp, nil, fixture.private.Addr().String(), func() { close(ready) })
+		done <- g.serve(ctx, fixture.tls, fixture.dns, fixture.udp, nil, nil, fixture.private.Addr().String(), func() { close(ready) })
 		close(done)
 	}()
 	t.Cleanup(func() {

@@ -1366,7 +1366,7 @@ func netWatchDelta(previous, current networkstate.Inspection, id string) []strin
 	var lines []string
 	fresh := networkview.Snapshot{}
 	for _, c := range current.Observed.Connections {
-		if !seen[c.ID] && c.NameSource == networkreport.WorkloadName {
+		if !seen[c.ID] && networkreport.WorkloadNamed(c) {
 			fresh.Connections = append(fresh.Connections, c)
 		}
 	}

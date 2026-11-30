@@ -41,6 +41,7 @@ type GuardTotals struct {
 	Lost              uint64
 	DeniedTLS         uint64
 	DeniedDNS         uint64
+	DeniedSSH         uint64
 	AdmissionFailures uint64
 	Saturated         bool
 }
@@ -84,6 +85,8 @@ func (g *GuardEvents) emit(event GuardEvent) {
 		increment(&g.totals.DeniedTLS)
 	case "dns_denied":
 		increment(&g.totals.DeniedDNS)
+	case "ssh_denied":
+		increment(&g.totals.DeniedSSH)
 	case "admission_failed":
 		increment(&g.totals.AdmissionFailures)
 	}

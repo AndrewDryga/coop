@@ -835,3 +835,40 @@ func TestNetOptionRefusalsNameWhatWasTyped(t *testing.T) {
 		t.Errorf("net forget --project --x = %v, want a missing value", err)
 	}
 }
+
+// An SSH host box.ssh did not list is fixed by a box.ssh entry, never a network rule; a host that
+// resolved to a private address gets no entry, because adding one would change nothing.
+func TestExplainOffersABoxSSHEntryForAnUnlistedSSHHost(t *testing.T) {
+	render := func(reason string, port int) string {
+		var b bytes.Buffer
+		writeNetExplanation(&b, ui.Palette{}, time.Date(2026, 9, 10, 18, 0, 0, 0, time.UTC), netExplanation{RunID: netTestRunTwo, Host: "deploy.example.com",
+			Causes: []netExplainCause{{Count: 1, Explanation: networkstate.EventExplanation{RunID: netTestRunTwo, CandidateState: "none",
+				Message: networkstate.DiagnosticReason(reason),
+				Event: networkview.Denial{ID: netTestEventID, Source: "guard", Basis: "observed", Kind: "ssh_denied", Reason: reason,
+					Name: "deploy.example.com", Port: &port, At: time.Date(2026, 9, 10, 16, 3, 0, 0, time.UTC)}}}}})
+		return b.String()
+	}
+	want := "deploy.example.com:2222 was blocked\n" +
+		"  Run cb375d22 · today at 16:03\n" +
+		"\n" +
+		"Coop refused SSH to this host because box.ssh does not list it.\n" +
+		"\n" +
+		"Add this host under box.ssh in .agent/project.yaml:\n" +
+		"\n" +
+		"  - host: deploy.example.com\n" +
+		"    port: 2222\n" +
+		"\n" +
+		"Then run:\n" +
+		"  coop approve\n"
+	if got := render("ssh_host_unapproved", 2222); got != want {
+		t.Errorf("explain:\n%s\nwant:\n%s", got, want)
+	}
+	if got := render("ssh_host_unapproved", 22); !strings.Contains(got, "  - host: deploy.example.com\n\nThen run:") {
+		t.Errorf("port 22 is box.ssh's default and needs no port line:\n%s", got)
+	}
+	got := render("ssh_address_not_public", 22)
+	if !strings.Contains(got, "resolves to a private or protected address") || strings.Contains(got, "box.ssh in .agent/project.yaml") ||
+		strings.Contains(got, "egress_rules") || strings.Contains(got, "no connection type or port") {
+		t.Errorf("a private-address refusal offered a fix:\n%s", got)
+	}
+}

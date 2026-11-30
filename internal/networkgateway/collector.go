@@ -253,15 +253,21 @@ func (c *Collector) ingest(guards []GuardEvent, gt GuardTotals, proxies []EnvoyE
 			}
 			at := event.At
 			peer := netip.AddrPortFrom(event.Peer, uint16(event.Port))
+			// An SSH route flow is named by the approved destination its CONNECT matched, not by a
+			// ClientHello; its rule ID says which route admitted it.
+			transport, source := "tls", "sni"
+			if strings.HasPrefix(event.RuleID, "ssh:") {
+				transport, source = "ssh", "connect"
+			}
 			c.flows[event.FlowID] = &collectedFlow{peer: peer, lastBoot: event.BootAt,
 				row: networkview.Connection{ID: c.opaque("flow", event.FlowID), DestinationID: c.opaque("destination", event.Name),
-					State: "connecting", Transport: "tls", Name: event.Name, NameSource: "sni", Service: event.Service, Peer: peer.String(),
+					State: "connecting", Transport: transport, Name: event.Name, NameSource: source, Service: event.Service, Peer: peer.String(),
 					RuleID: event.RuleID, StartedAt: &at, ObservedAt: event.At}}
 		case "private_flow_closed":
 			if f := c.flows[event.FlowID]; f != nil {
 				f.privateClosed = event.BootAt
 			}
-		case "tls_denied", "dns_denied", "admission_failed":
+		case "tls_denied", "dns_denied", "ssh_denied", "admission_failed":
 			row := networkview.Denial{ID: c.opaque("guard", fmt.Sprint(event.Sequence)), Source: "guard", Sequence: networkview.Count(event.Sequence),
 				At: event.At, Kind: event.Kind, Reason: event.Reason, Name: event.Name, Service: event.Service, Request: event.Request, Basis: "observed"}
 			if event.Name != "" {
@@ -273,7 +279,7 @@ func (c *Collector) ingest(guards []GuardEvent, gt GuardTotals, proxies []EnvoyE
 				source := event.SourcePort
 				row.SourcePort = &source
 			}
-			if event.Kind == "tls_denied" && event.Port != 0 {
+			if (event.Kind == "tls_denied" || event.Kind == "ssh_denied") && event.Port != 0 {
 				// The port a refused attempt was made on is the kernel's redirect
 				// record, so it is evidence like the name — including when it is
 				// this guard's own listener, which is what a direct dial reports.
@@ -1207,7 +1213,7 @@ func (c *Collector) publish(kernel KernelSample, kernelErr error, rows []SocketR
 		var aggregate networkview.Rate
 		complete, measured := true, false
 		for _, row := range s.Connections {
-			if row.Transport != "tls" || row.State == "closed" {
+			if row.Transport != "tls" && row.Transport != "ssh" || row.State == "closed" {
 				continue
 			}
 			if row.Rate == nil {

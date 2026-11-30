@@ -754,6 +754,11 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 		fmt.Fprintf(w, "\n%s %s\n", p.Yellow("⚠"), p.Yellow(netIncompleteRecording))
 		return
 	}
+	if entry := netSSHEntry(explanation); entry != "" {
+		// SSH is asked for in one place, box.ssh, never as a network rule.
+		fmt.Fprintf(w, "\nAdd this host under box.ssh in .agent/project.yaml:\n\n%s\nThen run:\n  %s\n", entry, p.Cyan("coop approve"))
+		return
+	}
 	if candidate != nil {
 		fmt.Fprintf(w, "\nAdd this rule under box.egress_rules in .agent/project.yaml:\n\n%s\nThen run:\n  %s\n", netRuleYAML(candidate.Rule), p.Cyan("coop approve"))
 		return
@@ -785,6 +790,29 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 		fmt.Fprintf(w, "\nIt allows every request to %s.\n", rule.To.Domain)
 	}
 	fmt.Fprintf(w, "\nThen run:\n  %s\n", p.Cyan("coop approve"))
+}
+
+// netSSHEntry is the box.ssh entry that would have let the gateway's SSH route take these
+// refusals, when every one of them is an SSH host box.ssh did not list: its host, and its port
+// when that is not 22. Anything else (a private address, a bad request) is no entry to add.
+func netSSHEntry(explanation netExplanation) string {
+	name, port := "", 0
+	for _, cause := range explanation.Causes {
+		event := cause.Explanation.Event
+		if event.Kind != "ssh_denied" || event.Reason != "ssh_host_unapproved" || event.Name == "" || event.Port == nil ||
+			name != "" && (event.Name != name || *event.Port != port) {
+			return ""
+		}
+		name, port = event.Name, *event.Port
+	}
+	if name == "" {
+		return ""
+	}
+	entry := fmt.Sprintf("  - host: %s\n", name)
+	if port != 22 {
+		entry += fmt.Sprintf("    port: %d\n", port)
+	}
+	return entry
 }
 
 // netSecretHostRules are the network rules that would have let a request through a secret's host
@@ -978,6 +1006,8 @@ func netCauseKind(kind string) string {
 		return "dns"
 	case "tls_denied":
 		return "tls"
+	case "ssh_denied":
+		return "ssh"
 	case "direct_tcp_attempt":
 		return "direct connection"
 	case "admission_failed":

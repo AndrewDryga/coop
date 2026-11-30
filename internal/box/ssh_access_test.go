@@ -16,6 +16,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/networkgateway"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -528,5 +529,55 @@ func TestAssembleArgsPutsTheSSHAgentLast(t *testing.T) {
 	spec.ssh = nil
 	if plain := assembleArgs(cfg, true, spec, mounts, "/d", "/dd", "/workspace", ttyNone, false, nil, nil, nil, nil, nil, "", ""); slices.Contains(plain, "SSH_AUTH_SOCK=/coop/ssh/agent.sock") {
 		t.Fatalf("a run without SSH got the socket: %q", plain)
+	}
+}
+
+// A filtered run routes its SSH access through the gateway: every grant's host and port is a
+// destination of the run's SSH route, and nothing says SSH cannot reach a server. An open run's
+// box connects directly, so its gateway (if any) gets none.
+func TestFilteredSSHAccessNamesTheGatewayDestinations(t *testing.T) {
+	l := newSSHLaunch(t, "filtered", project.SSHHost{Host: "github.com", Port: 22, User: "git"})
+	l.approve(t, l.grant(t, l.project.Box.SSH[0]))
+	oneRun := l.grant(t, project.SSHHost{Host: "deploy.example.com", Port: 2222})
+	access, err := l.attach(RunSpec{OneRunSSH: []networkstate.SSHGrant{oneRun}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []networkgateway.SSHDestination{{Name: "deploy.example.com", Port: 2222}, {Name: "github.com", Port: 22}}
+	if !access.filtered || !slices.Equal(access.destinations(), want) || len(access.launchNotes()) != 0 {
+		t.Fatalf("filtered access = %+v, destinations %+v, notes %q", access, access.destinations(), access.launchNotes())
+	}
+	policy, err := egress.Compile("test", egress.Filtered, []egress.Input{{Origin: egress.Origin{Kind: "operator"},
+		Rules: []egress.Rule{{To: egress.Destination{Domain: "api.example.com"}, Protocol: "tls", Ports: []int{443}}}}}, nil, false, []byte(strings.Repeat("k", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := networkgateway.LaunchConfig{Version: 1, RunID: strings.Repeat("a", 32), Epoch: strings.Repeat("b", 32), AgentUID: 1000,
+		Policy: policy, SSHDestinations: access.destinations()}
+	if err := launch.Validate(); err != nil {
+		t.Fatalf("the gateway refuses the run's SSH destinations: %v", err)
+	}
+	l.cfg.Egress = "open"
+	if open, err := l.attach(RunSpec{}); err != nil || open.destinations() != nil {
+		t.Fatalf("open run destinations = %+v, %v", open.destinations(), err)
+	}
+	var none *sshAccess
+	if none.destinations() != nil {
+		t.Fatal("a run without SSH access named destinations")
+	}
+}
+
+// The network preflight never takes a project's box.ssh; only a host given for that run alone
+// (which only a live test of the SSH route passes) rides along.
+func TestNetworkSmokeTakesOnlyOneRunSSH(t *testing.T) {
+	l := newSSHLaunch(t, "filtered", project.SSHHost{Host: "github.com", Port: 22})
+	smoke := &networkSmokeLaunch{}
+	if access, err := l.attach(RunSpec{networkSmoke: smoke}); err != nil || access != nil {
+		t.Fatalf("the preflight took box.ssh: %+v, %v", access, err)
+	}
+	oneRun := l.grant(t, project.SSHHost{Host: "deploy.example.com", Port: 2222})
+	access, err := l.attach(RunSpec{networkSmoke: smoke, OneRunSSH: []networkstate.SSHGrant{oneRun}})
+	if err != nil || len(access.grants) != 1 || access.grants[0].Host != "deploy.example.com" {
+		t.Fatalf("preflight with a one-run host = %+v, %v", access, err)
 	}
 }

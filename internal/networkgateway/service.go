@@ -133,6 +133,9 @@ type LaunchConfig struct {
 	// SecretOrigins are the host patterns approved box.secrets lines name. Only the guard's secret
 	// broker may lease them; the agent's own policy is unchanged.
 	SecretOrigins []string `json:"secret_origins,omitempty"`
+	// SSHDestinations are the hosts the run's approved SSH access may reach. Only the guard's SSH
+	// route may lease them; the agent's own policy and DNS are unchanged.
+	SSHDestinations []SSHDestination `json:"ssh_destinations,omitempty"`
 }
 
 // CredentialBrokerRoute is one exact endpoint a brokered credential reaches — a provider's API, or
@@ -330,6 +333,9 @@ func (c LaunchConfig) Validate() error {
 			return Failure("gateway_configuration_invalid")
 		}
 	}
+	if !validSSHDestinations(c.SSHDestinations) || len(c.SSHDestinations) > 0 && slices.Contains(c.Serve, SSHProxyPort) {
+		return Failure("gateway_configuration_invalid")
+	}
 	if c.Version != 1 || !validAgentUID(c.AgentUID) || !lowerHex(c.RunID, 32) || !lowerHex(c.Epoch, 32) || !lowerHex(c.Policy.Fingerprint, 64) || c.Policy.Version != egress.Version ||
 		len(c.Policy.Grants) > egress.MaxGrants || len(c.Protected) > MaxProtectedRanges || c.Policy.RequireSupported() != nil {
 		return Failure("gateway_configuration_invalid")
@@ -402,6 +408,7 @@ func RunController(ctx context.Context, config LaunchConfig) error {
 	if err != nil {
 		return err
 	}
+	c.sshDestinations = slices.Clone(config.SSHDestinations) // its reply ports are in the initial rules
 	if err := c.Initialize(ctx, maintenanceResolvers()...); err != nil {
 		return err
 	}
@@ -525,6 +532,11 @@ func NewGuardRuntime(config LaunchConfig) (*GuardRuntime, error) {
 		return nil, err
 	}
 	guard.serviceProxyClients = slices.Clone(config.ServiceProxyClients)
+	guard.sshDestinations, guard.sshSocket = slices.Clone(config.SSHDestinations), EnvoySSHSocket
+	if guard.sshResolvers, err = sshResolvers(config.SSHDestinations, config.Protected, clock, doh.Exchange); err != nil {
+		doh.Close()
+		return nil, err
+	}
 	envoyEvents := NewEnvoyEvents(clock)
 	var brokers []*credentialBroker
 	var brokerResolvers []*Resolver
@@ -558,6 +570,11 @@ func NewGuardRuntime(config LaunchConfig) (*GuardRuntime, error) {
 		return nil, err
 	}
 	brokerResolvers = append(brokerResolvers, nativeResolvers...)
+	for _, destination := range config.SSHDestinations {
+		if resolver := guard.sshResolvers[destination.Name]; !slices.Contains(brokerResolvers, resolver) {
+			brokerResolvers = append(brokerResolvers, resolver)
+		}
+	}
 	collector, err := NewCollector(guard, envoyEvents, doh, brokerResolvers...)
 	if err != nil {
 		doh.Close()
@@ -572,7 +589,7 @@ func (g *GuardRuntime) Run(ctx context.Context) (result error) {
 		return Failure("gateway_generation_used")
 	}
 	defer g.doh.Close()
-	for _, path := range []string{EnvoyDataSocket, EnvoyAdminSocket, RuntimeSocket, RuntimeObserveSocket} {
+	for _, path := range []string{EnvoyDataSocket, EnvoySSHSocket, EnvoyAdminSocket, RuntimeSocket, RuntimeObserveSocket} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			return Failure("gateway_socket_occupied")
 		}

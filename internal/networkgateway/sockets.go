@@ -197,7 +197,7 @@ func (b boundary) captured(uid uint32, local, peer netip.AddrPort) bool {
 	// The accepted guard-side leg is local even with a namespace peer IP. The
 	// service proxy listens on the internal bridge instead of loopback, so its
 	// accepted legs are matched to the exact prepared service addresses.
-	return uid == 65532 && (local.Addr() == netip.AddrFrom4([4]byte{127, 0, 0, 1}) && (local.Port() == 15443 || local.Port() == 15353) ||
+	return uid == 65532 && (local.Addr() == netip.AddrFrom4([4]byte{127, 0, 0, 1}) && (local.Port() == 15443 || local.Port() == 15353 || local.Port() == SSHProxyPort) ||
 		local.Port() == ServiceProxyPort && slices.ContainsFunc(b.serviceProxyClients, func(client ServiceProxyClient) bool { return client.Address == peer.Addr() }))
 }
 

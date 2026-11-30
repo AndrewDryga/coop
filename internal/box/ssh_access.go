@@ -34,10 +34,9 @@ const (
 
 // Launch notes for a run that gets no agent, or one that cannot work fully.
 const (
-	sshOfflineNote  = "SSH: offline runs reach no SSH host, so the box gets no agent."
-	sshRemoteNote   = "box.ssh does not apply to remote sessions: the worker has no SSH agent of yours. Push over HTTPS with API secrets instead."
-	sshFilteredNote = "SSH: this Coop does not route SSH through a filtered run's gateway yet, so ssh in the box cannot reach a server. Use --egress open for SSH."
-	sshNoAgentNote  = "Your SSH agent is not running (SSH_AUTH_SOCK is not set), so ssh in the box has no key. Start ssh-agent and add your key with ssh-add."
+	sshOfflineNote = "SSH: offline runs reach no SSH host, so the box gets no agent."
+	sshRemoteNote  = "box.ssh does not apply to remote sessions: the worker has no SSH agent of yours. Push over HTTPS with API secrets instead."
+	sshNoAgentNote = "Your SSH agent is not running (SSH_AUTH_SOCK is not set), so ssh in the box has no key. Start ssh-agent and add your key with ssh-add."
 )
 
 // sshAccess is one run's SSH access: the grants its proxy enforces and how the box reaches it. A
@@ -74,6 +73,19 @@ func (a *sshAccess) volumeName() string {
 	return a.volume
 }
 
+// destinations are the hosts a filtered run's gateway may reach for this run's SSH access: every
+// grant's host and port, and nothing for a run without an agent or an open run.
+func (a *sshAccess) destinations() []networkgateway.SSHDestination {
+	if !a.active() || !a.filtered {
+		return nil
+	}
+	out := make([]networkgateway.SSHDestination, 0, len(a.grants))
+	for _, grant := range a.grants {
+		out = append(out, networkgateway.SSHDestination{Name: grant.Host, Port: grant.Port})
+	}
+	return out
+}
+
 func (a *sshAccess) launchNotes() []string {
 	if a == nil {
 		return nil
@@ -86,8 +98,15 @@ func (a *sshAccess) launchNotes() []string {
 // do, so an edit made since admission does not ride along. It contacts no server and starts
 // nothing; the channel starts with the box (startSSHAccess).
 func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *project.Project, policyRepo string) (*sshAccess, error) {
-	if spec.Login || spec.FormatCorrection || spec.HandshakeOnly || spec.networkSmoke != nil {
+	if spec.Login || spec.FormatCorrection || spec.HandshakeOnly {
 		return nil, nil
+	}
+	requested := p.Box.SSH
+	if spec.networkSmoke != nil {
+		// The network preflight proves the gateway, not a project, so it never takes box.ssh. Only
+		// a host given for that run alone rides along, which nothing but a live test of the SSH
+		// route sets: the setup check passes none.
+		requested = nil
 	}
 	if spec.ControllerJob {
 		// The repository's box.ssh decides nothing for a remote session, as its box.secrets do not; it
@@ -100,7 +119,7 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 		}
 		return nil, nil
 	}
-	asked := len(p.Box.SSH) != 0 || len(spec.OneRunSSH) != 0
+	asked := len(requested) != 0 || len(spec.OneRunSSH) != 0
 	if !asked || spec.CapturedEgress.HoldsOnly() {
 		return nil, nil
 	}
@@ -116,7 +135,7 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 		}
 		return &sshAccess{notes: []string{fmt.Sprintf("SSH: box.ssh needs Docker, so this %s run has no SSH agent. Set COOP_RUNTIME=docker to use it.", filepath.Base(rt.Name))}}, nil
 	}
-	grants, err := approvedRunSSH(cfg, spec, p.Box.SSH, policyRepo)
+	grants, err := approvedRunSSH(cfg, spec, requested, policyRepo)
 	if err != nil {
 		return nil, err
 	}
@@ -131,9 +150,6 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 	}
 	access := &sshAccess{grants: grants, volume: NewSSHChannelVolume(), filtered: cfg.Egress == "filtered",
 		upstream: os.Getenv("SSH_AUTH_SOCK"), ask: spec.SSHQuestions, notice: spec.SSHNotice}
-	if access.filtered {
-		access.notes = append(access.notes, sshFilteredNote)
-	}
 	if note := sshUnattendedNote(grants, access.ask); note != "" {
 		access.notes = append(access.notes, note)
 	}

@@ -178,6 +178,8 @@ func denialBasis(kind string) string {
 		return "tls"
 	case "dns_denied":
 		return "dns"
+	case "ssh_denied":
+		return "ssh"
 	case "direct_tcp_attempt":
 		return "socket"
 	case "admission_failed":

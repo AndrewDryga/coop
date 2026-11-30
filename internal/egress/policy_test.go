@@ -75,6 +75,16 @@ func TestRuleGrammarRefusalsSayWhatToWrite(t *testing.T) {
 			t.Errorf("ICMP type %s = %v", kind, err)
 		}
 	}
+	// SSH has one place to ask, box.ssh, whatever else the rule says.
+	for _, rule := range []Rule{{To: Destination{Domain: "github.com"}, Protocol: "ssh", Ports: []int{22}}, {To: Destination{IP: "1.1.1.1"}, Protocol: "ssh"}} {
+		_, err := NormalizeRules([]Rule{rule})
+		if err == nil || err.Error() != "egress rule 1: SSH hosts go under box.ssh in .agent/project.yaml, not in network rules" {
+			t.Errorf("ssh rule %+v = %v", rule, err)
+		}
+	}
+	if _, err := DecodeRules([]byte("egress_rules:\n  - to: {domain: github.com}\n    protocol: ssh\n    ports: [22]\n")); err == nil || !strings.Contains(err.Error(), "under box.ssh") {
+		t.Errorf("rules file with protocol ssh = %v", err)
+	}
 }
 
 // SupportedTogether is RequireSupported's whole-set half, so approval can ask it before anything is

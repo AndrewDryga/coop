@@ -323,3 +323,47 @@ func TestPolicyQueryRejectsAmbiguousRawAddress(t *testing.T) {
 		}
 	}
 }
+
+// The gateway's SSH route records each refusal with the host and port its CONNECT named, and each
+// cause explains itself; an SSH refusal never carries a network-rule draft.
+func TestSSHRouteRefusalsAreExplainable(t *testing.T) {
+	s, evidence, record := diagnosticFixture(t)
+	snapshot := record.Snapshot
+	snapshot.Sequence, snapshot.AsOf = 1, time.Now().UTC()
+	port := 22
+	for i, reason := range []string{"ssh_host_unapproved", "ssh_address_not_public", "ssh_address_literal", "ssh_request_invalid"} {
+		denial := networkview.Denial{ID: strings.Repeat(string(rune('a'+i)), 32), Source: "guard", Sequence: networkview.Count(i + 1), Basis: "observed",
+			Kind: "ssh_denied", Reason: reason, Port: &port, At: snapshot.AsOf}
+		if reason == "ssh_host_unapproved" || reason == "ssh_address_not_public" {
+			denial.Name = "deploy.example.com"
+		}
+		snapshot.Denials = append(snapshot.Denials, denial)
+	}
+	if _, err := s.AcceptSnapshot(context.Background(), record.ID, record.Revision, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	for _, denial := range snapshot.Denials {
+		got, err := evidence.Explain(record.ID, denial.ID, true)
+		if err != nil || got.Event.Reason != denial.Reason || got.Message != DiagnosticReason(denial.Reason) || !KnownReason(denial.Reason) ||
+			got.Event.Port == nil || *got.Event.Port != 22 || got.CandidateState != "none" {
+			t.Fatalf("%s: %+v %v", denial.Reason, got, err)
+		}
+	}
+	if got := DiagnosticReason("ssh_host_unapproved"); got != "Coop refused SSH to this host because box.ssh does not list it." {
+		t.Fatalf("unapproved host sentence = %q", got)
+	}
+	for name, change := range map[string]func(*networkview.Denial){
+		"a port out of range": func(d *networkview.Denial) { bad := 0; d.Port = &bad },
+		"a draft rule": func(d *networkview.Denial) {
+			d.Candidate = &networkview.Candidate{ID: strings.Repeat("c", 32), EvidenceID: d.ID, PolicyFingerprint: snapshot.PolicyFingerprint,
+				Rule: egress.Rule{To: egress.Destination{Domain: "deploy.example.com"}, Protocol: "tls", Ports: []int{22}}, AppliesTo: "next_run"}
+		},
+		"another basis": func(d *networkview.Denial) { d.Basis = "observed-socket-and-captured-policy" },
+	} {
+		denial := snapshot.Denials[0]
+		change(&denial)
+		if validateDiagnosticDenial(denial, snapshot.PolicyFingerprint) == nil {
+			t.Errorf("accepted an SSH refusal with %s", name)
+		}
+	}
+}

@@ -2,8 +2,8 @@
 name: network-gateway
 description: the two helper containers that enforce a filtered run — controller (nftables) and guard (SNI/DNS) — how the helper image is built, what observation actually measures, and how cleanup seals a receipt
 subsystem: networking
-sources: [internal/runtime/docker.go, internal/runtime/docker_objects.go, internal/networkstate/execution_transitions.go, internal/runtime/docker_volume.go, internal/runtime/volume_exposure.go, internal/networkgateway/native_broker.go, internal/networkgateway/open_broker.go, internal/networkgateway/controller.go, internal/networkgateway/guard.go, internal/networkgateway/hello.go, internal/networkgateway/destination_linux.go, internal/networkgateway/resolver.go, internal/networkgateway/envoy.go, internal/networkgateway/proxy.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/networkgateway/collector.go, internal/networkgateway/kernel_events.go, internal/networkgateway/clock.go, internal/networkgateway/clock_linux.go, internal/networkgateway/control.go, internal/networkgateway/identity.go, internal/networkgateway/observe.go, internal/networkgateway/alerts.go, internal/gatewayimage/image.go, internal/gatewayimage/image_test.go, internal/gatewayimage/Dockerfile, tools/gennetimage/main.go, cmd/coop-net/main.go, internal/box/filtered_launch.go, internal/box/filtered_cleanup.go, internal/box/launch_sections.go, internal/runtime/docker_lifecycle.go, internal/box/network_setup.go, internal/box/network_recover.go, internal/cli/boxsweep.go, internal/cli/net_cmd.go, internal/forkctl/host.go, internal/box/native_account.go, internal/cli/project_build.go]
-updated: 2026-11-24
+sources: [internal/runtime/docker.go, internal/runtime/docker_objects.go, internal/networkstate/execution_transitions.go, internal/runtime/docker_volume.go, internal/runtime/volume_exposure.go, internal/networkgateway/native_broker.go, internal/networkgateway/open_broker.go, internal/networkgateway/controller.go, internal/networkgateway/guard.go, internal/networkgateway/hello.go, internal/networkgateway/destination_linux.go, internal/networkgateway/resolver.go, internal/networkgateway/envoy.go, internal/networkgateway/proxy.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/networkgateway/ssh_route.go, internal/networkgateway/collector.go, internal/networkgateway/kernel_events.go, internal/networkgateway/clock.go, internal/networkgateway/clock_linux.go, internal/networkgateway/control.go, internal/networkgateway/identity.go, internal/networkgateway/observe.go, internal/networkgateway/alerts.go, internal/gatewayimage/image.go, internal/gatewayimage/image_test.go, internal/gatewayimage/Dockerfile, tools/gennetimage/main.go, cmd/coop-net/main.go, internal/box/filtered_launch.go, internal/box/filtered_cleanup.go, internal/box/launch_sections.go, internal/runtime/docker_lifecycle.go, internal/box/network_setup.go, internal/box/network_recover.go, internal/cli/boxsweep.go, internal/cli/net_cmd.go, internal/forkctl/host.go, internal/box/native_account.go, internal/cli/project_build.go]
+updated: 2026-11-30
 ---
 
 A filtered run adds two helper containers from one pinned image, both running `coop-net`
@@ -121,6 +121,23 @@ equal to or under the route's; a query only where the adapter declared one) and 
 own listener in `Host`, so a capability presented to another route's listener is refused before
 any upstream dial; the key is injected on the route's fixed upstream through the ordinary
 lease/Envoy path.
+
+A run with approved SSH access (`LaunchConfig.SSHDestinations`, from box.ssh and `--ssh`) gets a
+third guard listener, the SSH route on `127.0.0.1:15422` (`ssh_route.go`), which the box's
+`ProxyCommand` reaches with one `CONNECT host:port`. It is no egress rule and no DNS grant: the name
+must be one canonical destination (an address literal is `ssh_address_literal`), each name has its
+own private resolver, the guard drops non-public answers, and the controller leases only through
+`AdmitSSH` (listed host and port, `PublicAnswer` again) — three layers, so a live mutation must open
+all of them before an unapproved host is reached. Admission happens BEFORE the `200`, so socat
+prints the refusal's status line (`403 coop: gitlab.com:22 is not in box.ssh`). Admitted flows go to
+Envoy's `guarded_ssh` (`/private/ssh.sock`): the same PROXY header and cluster as `guarded_tls`, no
+`tls_inspector`, and the same access-log line through a YAML anchor (the log-format test counts
+one `inline_string`). The controller's input chain lets in established replies from each SSH
+destination's port, which no TLS grant names. The resolver refuses a mixed public/private answer
+whole, as it does for TLS. Refusals are `ssh_denied` with the CONNECT's port; flows are
+`Transport: ssh`, `NameSource: connect` (`networkreport.WorkloadNamed`). A GitHub sign-in with an
+unknown key never asks the agent to sign (the server refuses the key at its query), so the live
+proof of reaching the pinned server is the proxy's allowed bind (`make ssh-route-e2e`).
 
 Facts the code cannot say twice, all still true:
 
@@ -438,6 +455,8 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-11-30 — box.ssh slice 5: the guard's SSH route, `AdmitSSH`, `guarded_ssh`, SSH reply ports and
+  `ssh_denied`; proved live against github.com:22 (`TestRestrictedNetworkSSHRoute`).
 - 2026-11-24 — bumped Envoy to 1.40.2 with the same 16 KiB ClientHello bound.
 - 2026-11-23 — tolerate brief Envoy admin timeouts during a run and retain the guard's proxy stop reason.
 - 2026-11-17 — the image pins thirteen packages (apt, libapt-pkg6.0, openssl and libssl3 added), seven

@@ -274,13 +274,14 @@ func validateDiagnosticDenial(d networkview.Denial, fingerprint string) error {
 	}
 	switch d.Source {
 	case "guard":
-		if d.Basis != "observed" || !slices.Contains([]string{"tls_denied", "dns_denied", "admission_failed"}, d.Kind) {
+		if d.Basis != "observed" || !slices.Contains([]string{"tls_denied", "dns_denied", "ssh_denied", "admission_failed"}, d.Kind) {
 			return bad
 		}
-		if d.Kind == "tls_denied" {
+		if d.Kind == "tls_denied" || d.Kind == "ssh_denied" {
 			// The port is the kernel's redirect record, so a refused attempt the
 			// capture chain delivered has one — and an attempt whose record could
-			// not be read has none at all rather than an invented 443.
+			// not be read has none at all rather than an invented 443. An SSH
+			// refusal's port is the one its CONNECT named, when it named one.
 			if d.Port != nil && (*d.Port < 1 || *d.Port > 65535) {
 				return bad
 			}
@@ -407,6 +408,12 @@ var diagnosticReasons = map[string]string{
 	"secret_broker_origin_refused":            "Coop refused this request because it named another host than the connection it was sent on.",
 	"secret_broker_upstream_unavailable":      "Coop's secret broker could not reach the destination.",
 	"secret_broker_encoding_refused":          "Coop refused a compressed response it could not check for a project secret.",
+	"ssh_host_unapproved":                     "Coop refused SSH to this host because box.ssh does not list it.",
+	"ssh_address_not_public":                  "Coop refused SSH to this host because its name resolves to a private or protected address, which a filtered run never reaches. Use an open run for a server on your own network.",
+	"ssh_address_literal":                     "Coop refused SSH to an address. Filtered runs reach SSH servers only by a host name box.ssh lists.",
+	"ssh_request_invalid":                     "The request to Coop's SSH route was invalid.",
+	"ssh_agent_socket_unavailable":            "Coop's SSH agent helper could not open the box's agent socket.",
+	"ssh_agent_relay_closed":                  "The link between Coop and the box's SSH agent helper broke.",
 	"clock_namespace_mismatch":                "The gateway ran under a different clock than this run expected.",
 	"clock_unsupported":                       "This system has no clock the gateway can use.",
 	"collector_configuration_invalid":         "The network observer's settings were invalid.",

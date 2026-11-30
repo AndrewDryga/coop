@@ -302,7 +302,14 @@ func normalizeRules(rules []Rule, normalize func(Rule) (Rule, error)) ([]Rule, e
 	return result, nil
 }
 
+// errSSHRule keeps one place to ask for SSH: a box reaches an SSH host through Coop's agent proxy
+// and the gateway's SSH route, which only box.ssh and coop approve grant.
+var errSSHRule = errors.New("SSH hosts go under box.ssh in .agent/project.yaml, not in network rules")
+
 func normalizeRule(rule Rule) (Rule, error) {
+	if rule.Protocol == "ssh" {
+		return Rule{}, errSSHRule
+	}
 	rule, err := canonicalRule(rule)
 	if err == nil && rule.To.Domain != "" {
 		_, err = NormalizeDomain(rule.To.Domain, true)

@@ -446,7 +446,7 @@ box-runtime-e2e: ## Init/reaping, signal, and entrypoint descendant-supervision 
 
 # Test binaries move HOME into a folder of their own, and the docker CLI finds its plugins (Buildx,
 # Compose) under its config folder. These suites drive a real Docker, so they keep the person's.
-filesystem-runtime-e2e network-runtime-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e ssh-access-e2e: export DOCKER_CONFIG ?= $(HOME)/.docker
+filesystem-runtime-e2e network-runtime-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e: export DOCKER_CONFIG ?= $(HOME)/.docker
 
 filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a supported APFS Docker runtime (needs a local client image)
 	@test -n "$$COOP_FILESYSTEM_CLIENT_IMAGE" || { echo 'COOP_FILESYSTEM_CLIENT_IMAGE must name a locally built client image'; exit 2; }
@@ -460,6 +460,9 @@ ssh-channel-e2e: ## The SSH agent channel: a container lists only the approved k
 
 ssh-access-e2e: ## box.ssh end to end: a real OpenSSH client signs in through the proxy with a throwaway agent and sshd, and every refusal is logged (needs Docker and ssh-agent)
 	@go test -tags boxruntimee2e -run '^TestSSHAccessLiveWithARealAgentAndServer$$' -count=1 -timeout 25m -v ./internal/box/
+
+ssh-route-e2e: ## box.ssh in a filtered run: the box's ssh reaches github.com only through the gateway's SSH route; unapproved and private-address hosts are refused and shown by coop net blocked (needs Docker, ssh-agent and the internet; builds the image pair)
+	@go test -tags networkruntimee2e -run '^TestRestrictedNetworkSSHRoute$$' -count=1 -timeout 60m -v ./internal/box/
 
 # The suite the published network support matrix rests on. It stays out of `check` because it needs
 # Docker. Its fixture container has a fixed name, so two runs on one daemon break each other.
@@ -480,7 +483,7 @@ help: ## List targets
 	@grep -hE '^[a-z][a-z0-9-]*:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## / — /' | sort
 
 .PHONY: thread-messages-check
-.PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e ssh-access-e2e network-runtime-e2e clean help
+.PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e network-runtime-e2e clean help
 .PHONY: provider-delegate-live-e2e-all provider-accounts-live-e2e-all
 .PHONY: check-local bench-tools-test services-bench lifecycle-bench require-services-workspace
 .PHONY: full-gate trim-gate-cache check-static check-unit check-process check-race

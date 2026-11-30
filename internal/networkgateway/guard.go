@@ -1,13 +1,11 @@
 package networkgateway
 
 import (
-	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
 	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"strconv"
 	"sync"
@@ -49,6 +47,11 @@ type Guard struct {
 	peerCursor          atomic.Uint64
 	original            atomic.Pointer[destinationReader]
 	serviceProxyClients []ServiceProxyClient
+	// sshDestinations are the run's approved SSH hosts, each name with its own resolver; the SSH
+	// route listens only when there is one. sshSocket is Envoy's guarded_ssh listener.
+	sshDestinations []SSHDestination
+	sshResolvers    map[string]*Resolver
+	sshSocket       string
 }
 
 func (g *Guard) setDestinationReader(read destinationReader) { g.original.Store(&read) }
@@ -100,10 +103,18 @@ func (g *Guard) Serve(ctx context.Context, ready func()) error {
 		}
 		defer serviceProxy.Close()
 	}
-	return g.serve(ctx, tlsListener, dnsListener, dnsPacket, serviceProxy, EnvoyDataSocket, ready)
+	var sshListener net.Listener
+	if len(g.sshDestinations) != 0 {
+		sshListener, err = net.Listen("tcp4", GuardSSHAddress)
+		if err != nil {
+			return Failure("gateway_listener_unavailable")
+		}
+		defer sshListener.Close()
+	}
+	return g.serve(ctx, tlsListener, dnsListener, dnsPacket, serviceProxy, sshListener, EnvoyDataSocket, ready)
 }
 
-func (g *Guard) serve(ctx context.Context, tlsListener, dnsListener net.Listener, dnsPacket net.PacketConn, serviceProxy net.Listener, dataSocket string, ready func()) error {
+func (g *Guard) serve(ctx context.Context, tlsListener, dnsListener net.Listener, dnsPacket net.PacketConn, serviceProxy, sshListener net.Listener, dataSocket string, ready func()) error {
 	if err := g.controller.Ready(ctx); err != nil {
 		return err
 	}
@@ -111,6 +122,9 @@ func (g *Guard) serve(ctx context.Context, tlsListener, dnsListener net.Listener
 	closeServiceProxy := func() {
 		if serviceProxy != nil {
 			_ = serviceProxy.Close()
+		}
+		if sshListener != nil {
+			_ = sshListener.Close()
 		}
 	}
 	stop := context.AfterFunc(ctx, func() { _ = tlsListener.Close(); _ = dnsListener.Close(); _ = dnsPacket.Close(); closeServiceProxy() })
@@ -124,7 +138,7 @@ func (g *Guard) serve(ctx context.Context, tlsListener, dnsListener net.Listener
 		workers.Wait()
 		stop()
 	}()
-	failed := make(chan error, 5)
+	failed := make(chan error, 6)
 	workers.Go(func() { failed <- g.controller.Heartbeat(ctx) })
 	workers.Go(func() {
 		failed <- g.accept(ctx, tlsListener, MaxGuardFlows, func(ctx context.Context, conn net.Conn) { g.forward(ctx, conn, dataSocket) })
@@ -135,6 +149,9 @@ func (g *Guard) serve(ctx context.Context, tlsListener, dnsListener net.Listener
 		workers.Go(func() {
 			failed <- g.accept(ctx, serviceProxy, MaxGuardFlows, func(ctx context.Context, conn net.Conn) { g.serviceProxy(ctx, conn, dataSocket) })
 		})
+	}
+	if sshListener != nil {
+		workers.Go(func() { failed <- g.accept(ctx, sshListener, MaxSSHFlows, g.sshProxy) })
 	}
 	if ready != nil {
 		ready()
@@ -240,15 +257,12 @@ func (g *Guard) serviceProxy(ctx context.Context, client net.Conn, dataSocket st
 	defer cancel()
 	deadline, _ := admission.Deadline()
 	_ = client.SetReadDeadline(deadline)
-	limited := &io.LimitedReader{R: client, N: MaxServiceProxyHeader + 1}
-	reader := bufio.NewReaderSize(limited, 4096)
-	request, err := http.ReadRequest(reader)
-	if err != nil || request.Method != http.MethodConnect || request.ContentLength > 0 || len(request.TransferEncoding) != 0 {
+	request, reader, ok := readConnect(client)
+	if !ok {
 		g.events.emit(GuardEvent{Kind: "tls_denied", Service: service, Reason: "tls_proxy_request_invalid"})
 		proxyStatus(client, "400 Bad Request")
 		return
 	}
-	_ = request.Body.Close()
 	host, portText, err := net.SplitHostPort(request.Host)
 	port64, portErr := strconv.ParseUint(portText, 10, 16)
 	name, nameErr := egress.NormalizeDomain(host, false)

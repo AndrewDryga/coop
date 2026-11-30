@@ -164,6 +164,16 @@ func RawTraffic(observed networkview.Snapshot) bool {
 // opened it. Only the first belongs under `Allowed`.
 const WorkloadName = "sni"
 
+// RouteName is the name of a flow the gateway's SSH route admitted: the approved box.ssh host its
+// CONNECT named, which the guard resolved itself. It is as proven as a TLS name.
+const RouteName = "connect"
+
+// WorkloadNamed reports whether a connection's name is one the workload proved: a TLS server name,
+// or an SSH route's approved host.
+func WorkloadNamed(c networkview.Connection) bool {
+	return c.NameSource == WorkloadName || c.NameSource == RouteName
+}
+
 // DestinationGroup is one destination the workload reached: the name, port
 // and transport a person recognizes, with every distinct peer beneath it.
 type DestinationGroup struct {
@@ -384,7 +394,7 @@ func WorkloadDestinations(observed networkview.Snapshot) []DestinationGroup {
 	index := map[string]*DestinationGroup{}
 	var groups []*DestinationGroup
 	for _, c := range observed.Connections {
-		if c.NameSource != WorkloadName {
+		if !WorkloadNamed(c) {
 			continue
 		}
 		key := destinationKey(c)
@@ -478,7 +488,7 @@ func TransportLabel(transport string) string {
 	switch transport {
 	case "":
 		return "UNKNOWN"
-	case "tls", "tcp", "udp", "dns", "icmp":
+	case "tls", "tcp", "udp", "dns", "icmp", "ssh":
 		return strings.ToUpper(transport)
 	case "icmpv6":
 		return "ICMPv6"
@@ -648,6 +658,8 @@ func refusalKind(kind string) string {
 		return "DNS"
 	case "tls_denied":
 		return "TLS"
+	case "ssh_denied":
+		return "SSH"
 	case "direct_tcp_attempt":
 		return "direct connection"
 	case "admission_failed":
@@ -674,6 +686,10 @@ func refusalReasonText(reason string) string {
 		return "a message the gateway could not read as a query"
 	case "tls_direct_dial_refused":
 		return "dialed straight at the gateway"
+	case "ssh_host_unapproved":
+		return "box.ssh does not list it"
+	case "ssh_address_not_public":
+		return "its name resolves to a private or protected address"
 	case "upstream_unreachable", "upstream_connection_failed":
 		return "the destination did not answer"
 	case "upstream_establishment_exhausted":
@@ -697,8 +713,8 @@ func reasonSentence(reason string) string {
 // LocalRefusal reports whether a denial is the gateway refusing something
 // addressed to IT. A connection dialed straight at the guard declared no
 // destination (nothing redirected it), and a frame the DNS listener could not
-// read as a query carried no name either — so neither can be attributed to
-// anywhere, and counting them as "traffic to a remote address" would teach a
+// read as a query carried no name either, nor did a request the SSH route could
+// not read as a CONNECT — so none can be attributed to anywhere, and counting them as "traffic to a remote address" would teach a
 // reader to skim the rows that ARE about the internet. It is not a claim about
 // intent: a client whose DNS is merely malformed WAS trying to resolve a name.
 func LocalRefusal(denial networkview.Denial) bool {
@@ -706,7 +722,8 @@ func LocalRefusal(denial networkview.Denial) bool {
 		return false
 	}
 	return denial.Kind == "tls_denied" && denial.Reason == "tls_direct_dial_refused" ||
-		denial.Kind == "dns_denied" && denial.Reason == "dns_query_invalid"
+		denial.Kind == "dns_denied" && denial.Reason == "dns_query_invalid" ||
+		denial.Kind == "ssh_denied" && denial.Reason == "ssh_request_invalid"
 }
 
 func blockedWarning(p ui.Palette, view View, observed networkview.Snapshot) *warning {

@@ -132,6 +132,9 @@ type filteredExecution struct {
 	// sshVolume is this run's SSH agent channel volume (ssh_channel.go), exempt the same way and for the same
 	// reasons. It is the only coop-ssh- volume this box may mount.
 	sshVolume string
+	// sshDestinations are the hosts this run's SSH access names; the gateway's SSH route reaches
+	// only these (networkgateway.LaunchConfig.SSHDestinations).
+	sshDestinations []networkgateway.SSHDestination
 	// builtTags are the per-definition tags of the images Coop built for this filtered host. The
 	// box runs them by ID, so these are the only names a later build can weigh (reclaim.go).
 	builtTags       []string
@@ -322,7 +325,7 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 			ui.Detail("waiting for Docker to start this box (%s so far)", elapsed.Round(time.Second))
 		}
 	}
-	f := &filteredExecution{store: capture.Store, docker: docker, policy: policy, agentIdentity: boxAgentIdentity(), ids: map[string]string{}, taskVolume: spec.taskVolume, sshVolume: spec.ssh.volumeName(), authMarkers: authMarkers, authoritySpec: spec, authorityConfig: cfg, sections: sections}
+	f := &filteredExecution{store: capture.Store, docker: docker, policy: policy, agentIdentity: boxAgentIdentity(), ids: map[string]string{}, taskVolume: spec.taskVolume, sshVolume: spec.ssh.volumeName(), sshDestinations: spec.ssh.destinations(), authMarkers: authMarkers, authoritySpec: spec, authorityConfig: cfg, sections: sections}
 	f.native = spec.native
 	if brokerPlan != nil {
 		f.broker = &credentialBrokerRun{plan: brokerPlan}
@@ -418,7 +421,7 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	}
 	launch := networkgateway.LaunchConfig{Version: 1, RunID: f.record.ID, Epoch: f.record.Epoch, AgentUID: uint32(f.agentIdentity.uid), Policy: policy, Protected: protected,
 		Services: f.services, ServiceProxyClients: f.serviceProxyClients, Serve: servePorts, Ingress: ingress, Brokers: f.broker.gatewayRoutes(), NativeOrigins: f.native.origins(),
-		SecretOrigins: f.native.secretOrigins()}
+		SecretOrigins: f.native.secretOrigins(), SSHDestinations: f.sshDestinations}
 	if err := launch.Validate(); err != nil {
 		return f, err
 	}
