@@ -285,16 +285,18 @@ func TestApprovedAccountRemoval(t *testing.T) {
 
 	t.Run("08-remove-confirmed", func(t *testing.T) {
 		cfg, a := removable(t)
+		defer ui.AnswerConfirmationsFrom(strings.NewReader("y\n"))()
 		out := captureStderr(t, func() {
-			if code, err := a.removeProfile("codex", "old-work", true); code != 0 || err != nil {
+			if code, err := a.removeProfile("codex", "old-work", false); code != 0 || err != nil {
 				t.Fatalf("removeProfile = (%d, %v)", code, err)
 			}
 		})
-		preview, result, ok := strings.Cut(out, "\n\n")
-		if !ok {
-			t.Fatalf("the preview and the result should be separate paragraphs: %q", out)
+		// The answer reader echoes nothing, so the person's typed "y" and Enter go back in.
+		const question = "Continue? [y/N] "
+		if !strings.Contains(out, question) {
+			t.Fatalf("the gate did not ask: %q", out)
 		}
-		assertApprovedOutput(t, "08-remove-confirmed", preview+"\n\nContinue? [y/N] y\n\n"+result)
+		assertApprovedOutput(t, "08-remove-confirmed", strings.Replace(out, question, question+"y\n", 1))
 		if !box.NativeAccountRemoved(cfg, "codex", "old-work") {
 			t.Error("the account survived a confirmed removal")
 		}
@@ -317,6 +319,21 @@ func TestApprovedAccountRemoval(t *testing.T) {
 		assertApprovedOutput(t, "08-remove-declined", preview+"\n\nContinue? [y/N] n\n"+declined)
 		if box.NativeAccountRemoved(cfg, "codex", "old-work") {
 			t.Error("a declined removal still deleted the account")
+		}
+	})
+
+	t.Run("--yes asks nothing", func(t *testing.T) {
+		cfg, a := removable(t)
+		out := captureStderr(t, func() {
+			if code, err := a.removeProfile("codex", "old-work", true); code != 0 || err != nil {
+				t.Fatalf("removeProfile = (%d, %v)", code, err)
+			}
+		})
+		if strings.Contains(out, "?") || !strings.Contains(out, `Deleted Codex account "old-work"`) {
+			t.Errorf("--yes printed a question or no result:\n%s", out)
+		}
+		if !box.NativeAccountRemoved(cfg, "codex", "old-work") {
+			t.Error("the account survived --yes")
 		}
 	})
 }

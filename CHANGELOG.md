@@ -8,6 +8,8 @@
   `coop fork <name> acp claude+fast`, now runs in fast mode, and the editor's toolbar shows it on.
   Before, the session accepted `+fast` and ran at normal speed. Turning fast mode off in the toolbar
   keeps it off when Coop restarts the agent.
+- `coop secrets rm --yes` and `coop credentials rm --yes` no longer print the delete question
+  before the result. `--yes` already answered it.
 
 - `coop net blocked` shows the `box.secrets` line to add when a secret was refused because no line
   lists the request, as the refusal inside the box already does. A secret refused for another

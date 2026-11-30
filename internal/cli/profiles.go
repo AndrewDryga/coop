@@ -396,8 +396,11 @@ func (a *app) removeProfile(agent, name string, yes bool) (int, error) {
 		}
 	}
 	dir := a.cfg.AgentProfileDir(agent, name)
-	// Account-independent editor homes survive removal and account switches.
-	ui.Note("Permanently delete %s account %q along with its saved login\nand ordinary repository history? Editor conversations will be kept.\n", title, name)
+	// Account-independent editor homes survive removal and account switches. --yes has already
+	// answered, so it prints no question.
+	if !yes {
+		ui.Note("Permanently delete %s account %q along with its saved login\nand ordinary repository history? Editor conversations will be kept.\n", title, name)
+	}
 	if err := ui.DestroyGate("Continue", yes); err != nil {
 		if errors.Is(err, ui.ErrNeedsConfirmation) {
 			return 2, ui.ConfirmationRequired("coop credentials rm")

@@ -159,8 +159,11 @@ func (a *app) removeSecret(args []string) (int, error) {
 	if !slices.ContainsFunc(secrets, func(s box.SecretSummary) bool { return s.Name == name }) {
 		return 1, noSecretErr(name)
 	}
-	// Coop never shows a saved value, so getting it back means finding the value again.
-	ui.Note("Permanently delete the saved secret %s? Coop cannot show or restore its value.\n", ui.SafeInline(name))
+	// Coop never shows a saved value, so getting it back means finding the value again. --yes has
+	// already answered, so it prints no question.
+	if !yes {
+		ui.Note("Permanently delete the saved secret %s? Coop cannot show or restore its value.\n", ui.SafeInline(name))
+	}
 	if err := ui.DestroyGate("Continue", yes); err != nil {
 		if errors.Is(err, ui.ErrNeedsConfirmation) {
 			return 2, ui.ConfirmationRequired(command)

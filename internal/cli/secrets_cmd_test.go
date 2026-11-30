@@ -122,6 +122,16 @@ func TestSecretsRemoveAsksBeforeDeleting(t *testing.T) {
 	if code != 0 || err != nil || saved() || !strings.Contains(out, "Removed GH_TOKEN") {
 		t.Fatalf("confirmed rm = %d, %v (saved %v):\n%s", code, err, saved(), out)
 	}
+	// --yes has answered already: no question prints, only the result.
+	captureStderr(t, func() {
+		if code, err := a.cmdSecrets([]string{"add", "GH_TOKEN", "api.github.com"}); code != 0 || err != nil {
+			t.Fatalf("add = %d, %v", code, err)
+		}
+	})
+	out = captureStderr(t, func() { code, err = a.cmdSecrets([]string{"rm", "--yes", "GH_TOKEN"}) })
+	if code != 0 || err != nil || saved() || strings.Contains(out, "?") || !strings.Contains(out, "Removed GH_TOKEN") {
+		t.Fatalf("rm --yes = %d, %v (saved %v):\n%s", code, err, saved(), out)
+	}
 }
 
 func TestSecretsRefusesUnknownVerbsAndArguments(t *testing.T) {
