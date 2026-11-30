@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **A tidier `coop doctor` report.** A check's reason or fix no longer runs into the next check,
+  the filesystem protection line gives its cause on the line under it, and the note about Coop's
+  settings syncing through Dropbox or another service now has its own section after the checks
+  instead of sitting above them. Without a built image, Alpine is named once, in the warning.
+
 - **Session cleanup on a worker run as a container's PID 1.** When `coop sessions` ran as the
   first process of a container started without `--init`, a process a session left behind stayed
   a zombie, because nothing reaped it. Coop counted it as still running, so the turn logged

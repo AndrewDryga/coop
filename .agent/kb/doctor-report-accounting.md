@@ -2,8 +2,8 @@
 name: doctor-report-accounting
 description: how `coop doctor` counts — the 37 or 40 checks, the outcomes a row can have, and why a failed probe adds one failure plus the checks it was carrying
 subsystem: doctor
-sources: [internal/cli/doctor.go, internal/cli/doctor_report.go, internal/cli/doctor_checks.go, internal/cli/doctor_test.go, Makefile]
-updated: 2026-11-17
+sources: [internal/cli/doctor.go, internal/cli/doctor_report.go, internal/cli/doctor_checks.go, internal/cli/doctor_test.go, internal/cli/approved_doctor_test.go, Makefile]
+updated: 2026-11-30
 ---
 
 `coop doctor` is the one command whose point IS the ledger: the person asked coop to perform
@@ -27,8 +27,16 @@ Row outcomes (doctor_report.go), because the easy version lies:
 - `doctorUnrun` — checks a failure elsewhere prevented; neither performed nor skipped.
 - `doctorNote` — the abandoned-box survey and the leftover run folder count
   (`box.LeftoverRunFolders`), outside the tally entirely.
-- `doctorInfo` — neutral backend selection/fallback context, also uncounted; selection is not
-  a successful isolation check and does not earn a warning icon.
+- `doctorInfo` — neutral context, also uncounted: the filesystem backend (`filesystemRow`, with a
+  mount fallback's cause on the line under it) and the `Settings folder` section that says when
+  Coop's settings sync through Dropbox or another service. Selection is not a successful isolation
+  check and does not earn a warning icon.
+
+Layout ([[report-blocks-stand-apart]]): `doctorRow.print` reports whether a row ended in a block
+(a reason, remedy or closing sentence), and `doctorReport.print` puts a blank line before the next
+row in that section. Context prints right under its line with no blank lines. Host notes (settings
+folder, box survey, leftover run folders) are sections added after the checks; only the
+stand-in's warning sits between the header and the first section. `assertDoctorLayout` checks every approved report.
 
 `doctorSections` opens the six sections in print order, and both `cmdDoctor` and the approved-report
 fixtures go through it — a check cannot land in one section for a real run and another for the
@@ -59,6 +67,10 @@ traverse a foreign-owned private bind. A real image keeps its configured USER so
 detects incompatible image ownership. Docker Desktop has a different host UID mapping.
 
 ## Changelog
+- 2026-11-30 — the owner called a real run messy. Rows after a block now start after a blank line,
+  the filesystem line's cause sits under it, the settings-sync note moved from above the checks to
+  its own `Settings folder` section (approved 18v, 18w), and the stand-in is no longer also named
+  by an `Image:` line.
 - 2026-11-17 — named the fifth table (`doctorKernelChecks`) and the 40-check total under kernel
   protection; the card said 37 always (audit find C1-13).
 - 2026-11-03 — added the leftover run folder note (approved 18p), host hygiene outside the tally.

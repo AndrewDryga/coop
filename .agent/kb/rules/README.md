@@ -109,6 +109,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [entity-blocks-with-labeled-fields](entity-blocks-with-labeled-fields.md) — useful facts first; compact comparison tables, labeled permission and role details
 - [tag-exceptions-not-every-row](tag-exceptions-not-every-row.md) — tag only the exceptional row; explain the scheme once in a dim caption
 - [inspection-reports-exceptions-only](inspection-reports-exceptions-only.md) — an inspection leads with what happened and prints exceptions only; a qualification prints the checks it proved
+- [report-blocks-stand-apart](report-blocks-stand-apart.md) — in a sectioned report a reason or remedy block is its own paragraph, context sits right under its line, and side notes get their own section after the results
 - [list-output-echoes-source](list-output-echoes-source.md) — list output echoes the canonical shape and separates grouped sections with whitespace
 - [spinner-frames-animate-one-object](spinner-frames-animate-one-object.md) — spinner frames are successive states of one recognizable object
 - [nonzero-progress-segments-stay-visible](nonzero-progress-segments-stay-visible.md) — a positive live or blocked count always gets at least one bar cell

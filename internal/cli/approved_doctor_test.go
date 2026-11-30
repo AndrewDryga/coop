@@ -26,9 +26,9 @@ type doctorEvidence struct {
 	baseImage  string
 	usingReal  bool
 	hardened   bool
-	kernel     bool   // the sandbox run used kernel protection, so the hardlink and spelling checks ran
-	pids       string // the cgroup value the box reported
-	pidsConfig string // what configuration asked for
+	filesystem box.FilesystemReport // the sandbox run's backend; "bpf" adds the spelling checks
+	pids       string               // the cgroup value the box reported
+	pidsConfig string               // what configuration asked for
 	verdicts   map[string]string
 	sandboxErr string // the sandbox probe produced nothing; this is why
 	kernelErr  string // the kernel-only probe produced nothing; this is why
@@ -37,6 +37,7 @@ type doctorEvidence struct {
 	surveyErr  string
 	leftovers  int                          // run folders killed runs left in the runfiles root
 	kept       map[string]box.KeptRunFolder // why the daily cleanup kept them, by path
+	settings   string                       // Coop's settings folder, for the sync note
 }
 
 // allPassed is the evidence of a healthy run on the shared image: every check ran and held.
@@ -74,6 +75,9 @@ func (e doctorEvidence) render(t *testing.T) string {
 		doctorHeader(e.runtime, e.image, e.baseImage, e.usingReal)
 		report := &doctorReport{}
 		secrets, host, offline, tasks, credentials, clone := report.doctorSections()
+		if e.filesystem.Backend != "" {
+			secrets.add(filesystemRow(e.filesystem))
+		}
 		if e.sandboxErr != "" {
 			secrets.probeFailed("Could not run the sandbox checks", e.sandboxErr, len(doctorSecretChecks))
 			host.unrun("Host access and privileges could not be checked", len(doctorHostChecks)+3)
@@ -87,7 +91,7 @@ func (e doctorEvidence) render(t *testing.T) string {
 			doctorCheckUID(host, e.verdicts["UID"], e.usingReal)
 			doctorCheckCaps(host, e.verdicts["CAPS"], e.hardened)
 			doctorCheckPids(host, e.pids, e.hardened, e.pidsConfig)
-			if e.kernel {
+			if e.filesystem.Backend == "bpf" {
 				kernelSpellingRun{results: e.verdicts, failure: e.kernelErr, kernel: true}.record(secrets)
 			}
 		}
@@ -110,6 +114,7 @@ func (e doctorEvidence) render(t *testing.T) string {
 		for _, def := range doctorCloneChecks {
 			clone.record(def, e.verdicts[def.id] == "PASS")
 		}
+		reportSyncedSettings(report, e.settings)
 		e.survey(report)
 		report.print()
 	})
@@ -135,8 +140,19 @@ func TestApprovedDoctorReports(t *testing.T) {
 	alpine := func() doctorEvidence {
 		e := allPassed()
 		e.image, e.usingReal = "alpine", false
+		// A first run pulls the stand-in, and kernel protection inspects an image before Docker would.
+		e.filesystem = box.FilesystemReport{Backend: "mounts",
+			Reason: "The box image is not on this Docker yet, so this launch uses mount-based filesystem protection"}
 		delete(e.verdicts, "HOME")
 		return e
+	}
+	// A settings folder in Dropbox whose rules.dropboxignore has a rule for it.
+	dropbox := filepath.Join(t.TempDir(), "Dropbox")
+	if err := os.MkdirAll(filepath.Join(dropbox, "coop"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropbox, "rules.dropboxignore"), []byte("/coop/agents/*/credentials/*/*\n!/coop/agents/*/credentials/*/authority.json\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	cases := []struct {
 		fixture  string
@@ -226,28 +242,76 @@ func TestApprovedDoctorReports(t *testing.T) {
 			}
 			return e
 		}},
+		{"18v-doctor-settings-synced-by-rules", func() doctorEvidence {
+			e := allPassed()
+			e.settings = filepath.Join(dropbox, "coop")
+			return e
+		}},
+		{"18w-doctor-settings-synced", func() doctorEvidence {
+			e := allPassed()
+			e.settings = "/Users/me/Dropbox/coop"
+			e.leftovers = 1
+			return e
+		}},
+		{"18x-doctor-kernel-protection-note", func() doctorEvidence {
+			e := allPassed()
+			e.filesystem = box.FilesystemReport{Backend: "bpf",
+				Reason: "The protection helper runs without AppArmor. To confine it, run: coop setup apparmor"}
+			return e
+		}},
 		{"18q-doctor-kernel-protection", func() doctorEvidence {
 			e := allPassed()
-			e.kernel = true
+			e.filesystem = box.FilesystemReport{Backend: "bpf"}
 			return e
 		}},
 		{"18r-doctor-kernel-spelling-exposed", func() doctorEvidence {
 			e := allPassed()
-			e.kernel = true
+			e.filesystem = box.FilesystemReport{Backend: "bpf"}
 			e.verdicts["kernel.unicode"] = "FAIL"
 			return e
 		}},
 		{"18s-doctor-kernel-probe-failed", func() doctorEvidence {
 			e := allPassed()
-			e.kernel = true
+			e.filesystem = box.FilesystemReport{Backend: "bpf"}
 			e.kernelErr = "The container could not start: permission denied."
 			return e
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fixture, func(t *testing.T) {
-			assertApprovedOutput(t, tc.fixture, tc.evidence().render(t))
+			out := tc.evidence().render(t)
+			assertDoctorLayout(t, out)
+			assertApprovedOutput(t, tc.fixture, out)
 		})
+	}
+}
+
+// assertDoctorLayout fails on the spacing a person reads as mess: two blank lines in a row, a
+// column-zero line glued to the line above it, and a row that runs straight into the block (a
+// reason, remedy or closing sentence) of the row before it. Lines directly under a row are its
+// evidence or context and may be followed by the next row.
+func assertDoctorLayout(t *testing.T, out string) {
+	t.Helper()
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	// A row starts two spaces in: a check, or a context line such as the filesystem backend.
+	isRow := func(line string) bool {
+		return strings.HasPrefix(line, "  ") && len(line) > 2 && line[2] != ' '
+	}
+	for i := 1; i < len(lines); i++ {
+		line, above := lines[i], lines[i-1]
+		switch {
+		case line == "" && above == "":
+			t.Errorf("line %d: two blank lines in a row\n%s", i+1, out)
+		case line != "" && !strings.HasPrefix(line, " ") && above != "":
+			t.Errorf("line %d: %q follows %q without a blank line\n%s", i+1, line, above, out)
+		case isRow(line):
+			for j := i - 1; j >= 0 && !isRow(lines[j]) && strings.HasPrefix(lines[j], " "); j-- {
+				if lines[j-1] == "" {
+					t.Errorf("line %d: %q runs into the block above it\n%s", i+1, line, out)
+					break
+				}
+			}
+		}
 	}
 }
 

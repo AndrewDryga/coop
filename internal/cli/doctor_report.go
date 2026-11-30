@@ -128,6 +128,46 @@ func (r *doctorReport) tally() doctorTally {
 	return t
 }
 
+// print renders one row and reports whether it ended in a block set off by blank lines: a reason,
+// a remedy or a closing sentence. Context explains itself on the lines under it, with no blank
+// lines, because it is not a finding.
+func (row doctorRow) print() (block bool) {
+	switch row.outcome {
+	case doctorPass:
+		ui.Pass("%s", row.label)
+		return false
+	case doctorFail, doctorProbeFail:
+		ui.Fail(row.label, row.reason, row.action)
+		return row.reason != "" || row.action != ""
+	case doctorInfo:
+		ui.Note("  %s", row.label)
+		for _, line := range row.details {
+			ui.Note("    %s", line)
+		}
+		if row.reason != "" {
+			for _, line := range strings.Split(row.reason, "\n") {
+				ui.Note("    %s", line)
+			}
+		}
+		return false
+	}
+	ui.Caution("%s", row.label)
+	for _, line := range row.details {
+		ui.Note("    %s", line)
+	}
+	if row.reason != "" {
+		ui.Note("")
+		for _, line := range strings.Split(row.reason, "\n") {
+			ui.Note("        %s", line)
+		}
+	}
+	if row.footer != "" {
+		ui.Note("")
+		ui.Note("  %s", row.footer)
+	}
+	return row.reason != "" || row.footer != ""
+}
+
 // print renders every section, then the verdict, and returns the exit code. A run whose checks
 // all passed is 0; a fallback run that could not perform some of them is also 0 (it proved what
 // it could, as today) but never claims full isolation; anything that actually failed is 1.
@@ -137,35 +177,11 @@ func (r *doctorReport) print() int {
 			continue
 		}
 		ui.Section(s.title)
-		for _, row := range s.rows {
-			switch row.outcome {
-			case doctorPass:
-				ui.Pass("%s", row.label)
-			case doctorFail:
-				ui.Fail(row.label, row.reason, row.action)
-			default:
-				if row.outcome == doctorProbeFail {
-					ui.Fail(row.label, row.reason, row.action)
-					continue
-				}
-				if row.outcome == doctorInfo {
-					ui.Note("  %s", row.label)
-				} else {
-					ui.Caution("%s", row.label)
-				}
-				for _, line := range row.details {
-					ui.Note("    %s", line)
-				}
-				if row.reason != "" {
-					ui.Note("")
-					for _, line := range strings.Split(row.reason, "\n") {
-						ui.Note("        %s", line)
-					}
-				}
-				if row.footer != "" {
-					ui.Note("")
-					ui.Note("  %s", row.footer)
-				}
+		for i, row := range s.rows {
+			// A row that ends in a block is its own paragraph: the next row starts after a blank line
+			// instead of running straight into the block's last line.
+			if row.print() && i < len(s.rows)-1 {
+				ui.Note("")
 			}
 		}
 	}

@@ -164,7 +164,6 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	// One predicate, asked of the runtime itself, so doctor cannot drift from what Run applies.
 	hardened := a.rt.SupportsRunLimits()
 
-	noteSyncedSettings(a.cfg.BoxHome)
 	report := &doctorReport{}
 	secrets, host, offline, taskSection, credentials, cloneSection := report.doctorSections()
 
@@ -179,12 +178,8 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 			Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut,
 			ExtraArgs: []string{"-v", probe + ":/probe.sh:ro"},
 			OnFilesystemReport: func(value box.FilesystemReport) {
-				label := "Filesystem protection: kernel BPF"
-				if value.Backend == "mounts" {
-					label = "Filesystem protection: mounts"
-				}
 				kernel = value.Backend == "bpf"
-				secrets.add(doctorRow{outcome: doctorInfo, label: label, reason: value.Reason})
+				secrets.add(filesystemRow(value))
 			},
 		})
 		results := parseProbeResults(out.String())
@@ -250,6 +245,7 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 		return stopped, nil
 	}
 
+	reportSyncedSettings(report, a.cfg.BoxHome)
 	a.doctorReportOrphanBoxes(report, repo, withoutProject)
 	root, leftovers, err := box.LeftoverRunFolders(a.cfg, time.Now())
 	reportLeftoverRunFolders(report, a.rt.Name, root, leftovers, readKeptRunFolders(a.cfg), err)
@@ -257,13 +253,13 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 }
 
 // doctorHeader says what is being checked, and on what. Naming the default shared image every
-// run is noise; a project image, an explicit override, or the
-// stand-in changes WHICH checks the report covers, so those are named. A stand-in also earns the
-// notice above the report, because a partial bill of health must not read as a full one.
+// run is noise; a project image or an explicit override changes WHICH checks the report covers,
+// so those are named. The stand-in is named by its notice above the report instead, because a
+// partial bill of health must not read as a full one.
 func doctorHeader(runtimeName, image, baseImage string, usingReal bool) {
 	ui.Note("Checking the Coop box on the %s runtime", runtimeTitle(runtimeName))
-	if image != baseImage {
-		ui.Note("  Image:   %s", image)
+	if usingReal && image != baseImage {
+		ui.Note("  Image: %s", image)
 	}
 	if !usingReal {
 		ui.Note("")
@@ -271,6 +267,16 @@ func doctorHeader(runtimeName, image, baseImage string, usingReal bool) {
 			"Alpine is being used for the checks below.\nThe non-root user, task channel, and settings permissions cannot be checked.",
 			"Run coop build --egress open, then coop doctor.")
 	}
+}
+
+// filesystemRow is the context line naming which filesystem protection the sandbox checks ran
+// under. A fallback to mounts carries its cause, read as a sentence; kernel protection carries a
+// setup note, if any, as written, because it ends in a command a period would break.
+func filesystemRow(value box.FilesystemReport) doctorRow {
+	if value.Backend == "mounts" {
+		return doctorRow{outcome: doctorInfo, label: "Filesystem protection: mounts", reason: sentence(value.Reason)}
+	}
+	return doctorRow{outcome: doctorInfo, label: "Filesystem protection: kernel BPF", reason: value.Reason}
 }
 
 // probeMeasurements are the RESULT kinds that carry a MEASURED value rather than a verdict:
@@ -1163,21 +1169,26 @@ func treeContains(root, needle string) bool {
 	return found
 }
 
-// noteSyncedSettings says when the settings folder sits in a file-sync service. Syncing sign-ins
+// reportSyncedSettings says when the settings folder sits in a file-sync service. Syncing sign-ins
 // across machines can be exactly what someone wants, so this informs and does not ask for a move. The
 // one risk worth naming: two machines refreshing a single-use sign-in at once can sign one of them out.
-func noteSyncedSettings(home string) {
+// It is about this computer, not the box, so like the box survey it follows the checks.
+func reportSyncedSettings(report *doctorReport, home string) {
 	service := config.SyncService(home)
 	if home == "" || service == "" {
 		return
 	}
+	section := report.section("Settings folder")
 	if service == "Dropbox" && config.DropboxRules(home) {
-		ui.Note("Coop's settings sync through Dropbox, by the rules in its rules.dropboxignore.\n")
+		section.add(doctorRow{outcome: doctorInfo, label: "Coop's settings sync through Dropbox, by the rules in its rules.dropboxignore"})
 		return
 	}
-	ui.Note("Coop's settings and sign-ins sync through %s: %s", service, ui.SafeInline(home))
-	ui.Note("  Of an account, only agents/<agent>/credentials/<account>/authority.json should sync;")
-	ui.Note("  its other files are journals and locks for one machine.")
-	ui.Note("  If one machine gets signed out after another refreshes, run coop login there.")
-	ui.Note("  To keep them on this machine only, set COOP_HOME to a folder outside %s.\n", service)
+	section.add(doctorRow{outcome: doctorInfo,
+		label: fmt.Sprintf("Coop's settings and sign-ins sync through %s: %s", service, ui.SafeInline(home)),
+		details: []string{
+			"Of an account, only agents/<agent>/credentials/<account>/authority.json should sync;",
+			"its other files are journals and locks for one machine.",
+			"If one machine gets signed out after another refreshes, run coop login there.",
+			"To keep them on this machine only, set COOP_HOME to a folder outside " + service + ".",
+		}})
 }

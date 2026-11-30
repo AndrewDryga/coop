@@ -1,5 +1,4 @@
 Checking the Coop box on the Docker runtime
-  Image:   alpine
 
 ⚠ No built Coop image was found
 
@@ -9,6 +8,8 @@ Checking the Coop box on the Docker runtime
   Run coop build --egress open, then coop doctor.
 
 Protecting secrets
+  Filesystem protection: mounts
+    The box image is not on this Docker yet, so this launch uses mount-based filesystem protection.
   ✓ .env is hidden
   ✓ .envrc is hidden
   ✓ Terraform variable files are hidden
