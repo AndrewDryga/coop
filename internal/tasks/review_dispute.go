@@ -77,7 +77,7 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 		candidates = append(candidates, unreadable{task: task, record: record})
 		subjects = append(subjects, record)
 	}
-	end, err := PendingReviewEnd(repo, head, subjects)
+	end, recordedEnd, err := resolvePendingReviewEnd(repo, head, subjects)
 	if err != nil {
 		return nil, err
 	}
@@ -119,8 +119,8 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 			audit.Finding, audit.DisputedReceipt = cause, prior.Fingerprint.Receipt
 			reopen, pending = &audit, prior
 		}
-		boundary := "This review has no surviving recorded run end, so Coop cannot tell whether the merge was inside the run."
-		if slices.ContainsFunc(subjects, func(record PendingReviewRecord) bool { return record.EndHead == end }) {
+		boundary := "This review has no proven common recorded run end, so Coop cannot tell whether the merge was inside the run."
+		if recordedEnd {
 			boundary = "The merge is inside the recorded run range, ending at " + shortCommit(end) + "."
 		}
 		decision := Decision{

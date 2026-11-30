@@ -11,19 +11,26 @@ import (
 // that removed an end also keeps the conservative live window: detached old content is not proof
 // of what is on the branch now.
 func PendingReviewEnd(repo, head string, subjects []PendingReviewRecord) (string, error) {
+	end, _, err := resolvePendingReviewEnd(repo, head, subjects)
+	return end, err
+}
+
+// The boolean distinguishes a proven recorded boundary from a fallback that happens to share
+// an endpoint's hash. A surviving endpoint alone does not bound a mixed legacy or rewritten run.
+func resolvePendingReviewEnd(repo, head string, subjects []PendingReviewRecord) (string, bool, error) {
 	if len(subjects) == 0 {
-		return head, nil
+		return head, false, nil
 	}
 	ends := map[string]bool{}
 	for _, subject := range subjects {
 		if subject.EndHead == "" {
-			return head, nil
+			return head, false, nil
 		}
 		ends[subject.EndHead] = true
 	}
 	commits, err := rawReachableAuditCommits(repo, head)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	parents := make(map[string][]string, len(commits))
 	for _, commit := range commits {
@@ -31,7 +38,7 @@ func PendingReviewEnd(repo, head string, subjects []PendingReviewRecord) (string
 	}
 	for end := range ends {
 		if _, reachable := parents[end]; !reachable {
-			return head, nil
+			return head, false, nil
 		}
 	}
 	// Endpoints from the same run normally agree. Concurrent enrollments can leave an older one;
@@ -52,10 +59,10 @@ func PendingReviewEnd(repo, head string, subjects []PendingReviewRecord) (string
 			covers = covers && seen[other]
 		}
 		if covers {
-			return end, nil
+			return end, true, nil
 		}
 	}
-	return head, nil
+	return head, false, nil
 }
 
 // CheckpointPendingReviewEnd opens a cohort's range before work (head is empty), or pins it after

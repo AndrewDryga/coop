@@ -309,32 +309,69 @@ func TestPendingReviewEndFallsBackForLegacyOrUnreachableHistory(t *testing.T) {
 }
 
 func TestPendingReviewMixedLegacyMergeDoesNotClaimRecordedBoundary(t *testing.T) {
-	repo, root, base, assignment, done, plan := pendingReviewTestCompletion(t)
-	if err := assignment.Lease.MarkCompletedForReview(repo, done, plan, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := assignment.Lease.Release(); err != nil {
-		t.Fatal(err)
-	}
-	legacy := taskWithCompletedChecklist(t, root, StateDone, "legacy")
-	git(t, repo, "commit", "-qm", "older record\n\nCoop-Task: legacy", "--allow-empty")
-	if err := CompleteTrustedTask("", root, legacy); err != nil {
-		t.Fatal(err)
-	}
-	if err := EnrollExistingPendingReviews(repo, []string{root}, []string{legacy.ID}, plan); err != nil {
-		t.Fatal(err)
-	}
-	clearPendingReviewEnd(t, root, legacy.ID)
-	merge := mergeSideWork(t, repo, base)
-	if handed, err := HandOverUnreadableReviews(repo, []string{root}, []string{done.ID, legacy.ID}); err != nil || len(handed) != 2 {
-		t.Fatalf("mixed legacy handover = %v, %v", handed, err)
-	}
-	for _, id := range []string{done.ID, legacy.ID} {
-		item, _ := mustCurrentTask(t, root, id)
-		decision := readFileString(filepath.Join(item.Dir, "decision.md"))
-		if !strings.Contains(decision, shortCommit(merge)) || !strings.Contains(decision, "cannot tell whether") || strings.Contains(decision, "inside the recorded run range") {
-			t.Fatalf("%s decision misstates the mixed boundary: %s", id, decision)
-		}
+	for _, tc := range []struct {
+		name              string
+		unreachableLegacy bool
+		doneEndAtLiveHead bool
+	}{
+		{name: "legacy"},
+		{name: "legacy with other record at live HEAD", doneEndAtLiveHead: true},
+		{name: "unreachable with other record at live HEAD", unreachableLegacy: true, doneEndAtLiveHead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, root, base, assignment, done, plan := pendingReviewTestCompletion(t)
+			if err := assignment.Lease.MarkCompletedForReview(repo, done, plan, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := assignment.Lease.Release(); err != nil {
+				t.Fatal(err)
+			}
+			legacy := taskWithCompletedChecklist(t, root, StateDone, "legacy")
+			git(t, repo, "commit", "-qm", "older record\n\nCoop-Task: legacy", "--allow-empty")
+			if err := CompleteTrustedTask("", root, legacy); err != nil {
+				t.Fatal(err)
+			}
+			if err := EnrollExistingPendingReviews(repo, []string{root}, []string{legacy.ID}, plan); err != nil {
+				t.Fatal(err)
+			}
+			clearPendingReviewEnd(t, root, legacy.ID)
+			merge := mergeSideWork(t, repo, base)
+			if tc.doneEndAtLiveHead {
+				doneRecord, ok, err := readPendingReviewRecord(root, done.ID)
+				if err != nil || !ok {
+					t.Fatalf("read done record: ok %v, err %v", ok, err)
+				}
+				doneRecord.EndHead = merge
+				if err := writePendingReviewRecord(root, doneRecord); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.unreachableLegacy {
+				legacyRecord, ok, err := readPendingReviewRecord(root, legacy.ID)
+				if err != nil || !ok {
+					t.Fatalf("read legacy record: ok %v, err %v", ok, err)
+				}
+				legacyRecord.EndHead = forkspace.GitOut(repo, "commit-tree", "HEAD^{tree}", "-m", "rewritten-away endpoint")
+				if err := writePendingReviewRecord(root, legacyRecord); err != nil {
+					t.Fatal(err)
+				}
+			}
+			handed, err := HandOverUnreadableReviews(repo, []string{root}, []string{done.ID, legacy.ID})
+			handedIDs := map[string]bool{}
+			for _, id := range handed {
+				handedIDs[id] = true
+			}
+			if err != nil || len(handedIDs) != 2 || !handedIDs[done.ID] || !handedIDs[legacy.ID] {
+				t.Fatalf("mixed legacy handover = %v, %v", handed, err)
+			}
+			for _, id := range []string{done.ID, legacy.ID} {
+				item, _ := mustCurrentTask(t, root, id)
+				decision := readFileString(filepath.Join(item.Dir, "decision.md"))
+				if !strings.Contains(decision, shortCommit(merge)) || !strings.Contains(decision, "cannot tell whether") || strings.Contains(decision, "inside the recorded run range") {
+					t.Fatalf("%s decision misstates the mixed boundary: %s", id, decision)
+				}
+			}
+		})
 	}
 }
 

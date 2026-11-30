@@ -140,7 +140,8 @@ A controller killed during work leaves the range open, never falsely frozen befo
 Legacy records without an end, or an endpoint no longer reachable after an external history rewrite,
 keep the conservative current-HEAD window. They never review detached old content. Such a rewrite may
 therefore make a later merge require a person again. Decision text identifies a merge inside a
-recorded run, or says the boundary is unknown. Unblocking reworks the task; it does not grant an
+recorded run only when endpoint resolution proves a common reachable recorded end; a fallback to
+HEAD is unknown even if another subject recorded that same hash. Unblocking reworks the task; it does not grant an
 exception for a merge inside the window. Signoff and verification change context use the same upper
 boundary as the content digest. Live task bindings still reject dropped or duplicate commits.
 
@@ -278,6 +279,8 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-11-29 — audit rework preserves endpoint provenance in merge decisions; mixed legacy and
+  unreachable endpoints cannot borrow a sibling's current-HEAD hash as proof of a recorded run.
 - 2026-11-29 — record the run end, checkpoint worker and writable-review attempts, and bound signoff
   and verification context; later merges no longer block a saved straight run. Legacy and rewritten
   endpoints retain the conservative open window.
