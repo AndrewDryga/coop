@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
 
 func noticeLaunchWaitAfter(t *testing.T, d time.Duration) {
@@ -452,10 +453,24 @@ func TestAWaitAsksAgainWhoHoldsTheLock(t *testing.T) {
 	parked := recordHolder(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionACP, SourceID: "A", Role: forkspace.ExecutionRoleWarm})
 	release := holdLaunchLock(t, repo)
 
-	events := make(chan string, 16)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	events := make(chan string)
+	ack := make(chan struct{})
+	report := func(event string) {
+		select {
+		case events <- event:
+		case <-ctx.Done():
+			return
+		}
+		select {
+		case <-ack:
+		case <-ctx.Done():
+		}
+	}
 	spec := RunSpec{ActivitySource: "A", ActivityRole: forkspace.ExecutionRoleActive, Quiet: true, ForceNoTTY: true,
-		OnOwnBoxesHoldLaunch: func() { events <- "parked boxes stop" },
-		OnServiceLaunchWait:  func(waiting bool) { events <- fmt.Sprint("waiting ", waiting) }}
+		OnOwnBoxesHoldLaunch: func() { report("parked boxes stop") },
+		OnServiceLaunchWait:  func(waiting bool) { report(fmt.Sprint("waiting ", waiting)) }}
 	expect := func(want string) {
 		t.Helper()
 		select {
@@ -463,42 +478,72 @@ func TestAWaitAsksAgainWhoHoldsTheLock(t *testing.T) {
 			if got != want {
 				t.Fatalf("heard %q, want %q", got, want)
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(wait.Deadline):
 			t.Fatalf("heard nothing, want %q", want)
 		}
 	}
-	entered := make(chan func(), 1)
+	acknowledge := func() {
+		t.Helper()
+		select {
+		case ack <- struct{}{}:
+		case <-ctx.Done():
+			t.Fatal("the wait stopped before its callback was acknowledged")
+		case <-time.After(wait.Deadline):
+			t.Fatal("the wait callback did not receive its acknowledgement")
+		}
+	}
+	entered := make(chan func())
+	waitDone := make(chan struct{})
 	got := captureStderr(t, func() {
+		defer func() {
+			cancel()
+			select {
+			case <-waitDone:
+			case <-time.After(wait.Deadline):
+				t.Error("the launch-lock waiter did not stop during cleanup")
+			}
+		}()
 		go func() {
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
+			defer close(waitDone)
 			unlock, err := lockServiceLaunch(ctx, repo, true, spec, newLaunchSections(spec))
 			if err != nil {
-				t.Error(err)
-				events <- "gave up"
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("lockServiceLaunch: %v", err)
+				}
+				select {
+				case events <- "gave up":
+				case <-ctx.Done():
+				}
 				return
 			}
-			entered <- unlock
+			select {
+			case entered <- unlock:
+			case <-ctx.Done():
+				unlock()
+			}
 		}()
 		expect("parked boxes stop")
-		// The parked box goes, and in the same moment B's box holds the lock.
+		// Keep each next scan behind the paired record update; snapshots and holder markers are read separately.
 		other := recordHolder(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionLocalLoop, SourceID: "B"})
 		if err := forkspace.EndExecution(repo, parked); err != nil {
 			t.Fatal(err)
 		}
+		acknowledge()
 		expect("waiting true")
-		// B's box goes, and a new parked box of A's is what is left.
 		recordHolder(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionACP, SourceID: "A", Role: forkspace.ExecutionRoleWarm})
 		if err := forkspace.EndExecution(repo, other); err != nil {
 			t.Fatal(err)
 		}
+		acknowledge()
 		expect("waiting false")
+		acknowledge()
 		expect("parked boxes stop")
 		release()
+		acknowledge()
 		select {
 		case unlock := <-entered:
 			unlock()
-		case <-time.After(10 * time.Second):
+		case <-time.After(wait.Deadline):
 			t.Fatal("the lock came free and the wait did not end")
 		}
 	})
