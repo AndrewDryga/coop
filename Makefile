@@ -15,7 +15,7 @@ STATICCHECK_MODFILE := tools/staticcheck.mod
 VET_TAGS := filesystemruntimee2e,acpe2e,boxruntimee2e,networkruntimee2e,providere2e,providerlivee2e,reviewwritee2e
 # ./... skips testdata folders, so lint names the fixture programs the suites build and run.
 # TestLintCoversEveryTestdataProgram keeps this list complete.
-TESTDATA_PACKAGES := ./internal/acpproxy/testdata/acpfixture ./internal/box/testdata/initprobe ./internal/box/testdata/mcpprobe ./internal/cli/testdata/providerfixture
+TESTDATA_PACKAGES := ./internal/acpproxy/testdata/acpfixture ./internal/box/testdata/initprobe ./internal/box/testdata/mcpprobe ./internal/box/testdata/sshagentclient ./internal/cli/testdata/providerfixture
 STATICCHECK_VERSION := $(shell awk '$$1 == "honnef.co/go/tools" {print $$2}' $(STATICCHECK_MODFILE))
 STATICCHECK_XTOOLS_VERSION := $(shell awk '$$1 == "golang.org/x/tools" {print $$2}' $(STATICCHECK_MODFILE))
 GOVULNCHECK_VERSION := v1.10.0
@@ -446,7 +446,7 @@ box-runtime-e2e: ## Init/reaping, signal, and entrypoint descendant-supervision 
 
 # Test binaries move HOME into a folder of their own, and the docker CLI finds its plugins (Buildx,
 # Compose) under its config folder. These suites drive a real Docker, so they keep the person's.
-filesystem-runtime-e2e network-runtime-e2e box-runtime-e2e task-channel-e2e: export DOCKER_CONFIG ?= $(HOME)/.docker
+filesystem-runtime-e2e network-runtime-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e: export DOCKER_CONFIG ?= $(HOME)/.docker
 
 filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a supported APFS Docker runtime (needs a local client image)
 	@test -n "$$COOP_FILESYSTEM_CLIENT_IMAGE" || { echo 'COOP_FILESYSTEM_CLIENT_IMAGE must name a locally built client image'; exit 2; }
@@ -454,6 +454,9 @@ filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a suppor
 
 task-channel-e2e: ## The in-box task channel: a real box completes its own task and is refused a held one (needs the coop-box image)
 	@go test -tags boxruntimee2e -run '^TestTaskChannelLiveInARealBox$$' -count=1 -v ./internal/box/
+
+ssh-channel-e2e: ## The SSH agent channel: a container lists only the approved key through a run's socket, and nothing else reaches it (needs Docker; builds the gateway image)
+	@go test -tags boxruntimee2e -run '^TestSSHChannelLiveInARealContainer$$' -count=1 -timeout 20m -v ./internal/box/
 
 # The suite the published network support matrix rests on. It stays out of `check` because it needs
 # Docker. Its fixture container has a fixed name, so two runs on one daemon break each other.
@@ -474,7 +477,7 @@ help: ## List targets
 	@grep -hE '^[a-z][a-z0-9-]*:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## / — /' | sort
 
 .PHONY: thread-messages-check
-.PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e network-runtime-e2e clean help
+.PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e network-runtime-e2e clean help
 .PHONY: provider-delegate-live-e2e-all provider-accounts-live-e2e-all
 .PHONY: check-local bench-tools-test services-bench lifecycle-bench require-services-workspace
 .PHONY: full-gate trim-gate-cache check-static check-unit check-process check-race

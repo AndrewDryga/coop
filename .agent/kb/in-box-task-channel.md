@@ -2,8 +2,8 @@
 name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
-sources: [.github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-11-28
+sources: [internal/box/ssh_channel.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
+updated: 2026-11-30
 ---
 
 A loop work box is told to change task state through the `coop-tasks` MCP server (nine tools:
@@ -71,8 +71,8 @@ names each child's volume (`COOP_ACP_TASK_CHANNEL`, checked by `box.ValidTaskCha
 path and retrying while the helper still mounts it (`removeACPTaskChannel`) — on any runtime,
 Apple's included. The supervisor waits for those removals before its final reap and before a
 reload's exec, either of which would otherwise end one mid-retry. For the rest — a closed terminal, a SIGKILLed loop — the volume is labeled
-`coop.host` with the run's supervisor label, the box's own, and `box.ReapOrphanTaskChannels`
-removes this workspace's volumes whose supervisor is provably dead: in the orphan sweep (loop,
+`coop.host` with the run's supervisor label, the box's own, and `box.ReapOrphanChannels`
+removes this workspace's volumes (task and SSH channels alike) whose supervisor is provably dead: in the orphan sweep (loop,
 fork, build) and in the ACP supervisor's start and exit reaps. A volume still mounted is refused
 and left for a later sweep, and an unlabeled one is never touched; Apple's runtime has no label
 inspection, so there the sweep does nothing. A channel that cannot start fails the launch, in an
@@ -248,6 +248,11 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+- 2026-11-30 — the SSH agent channel (internal/box/ssh_channel.go) reuses this helper-on-a-volume
+  shape: `helperChannel`/`startHelperChannel` now carry both, and `ReapOrphanTaskChannels`
+  became `ReapOrphanChannels`, sweeping `coop=ssh-channel` volumes too. Its helper runs coop-net's
+  binary-safe `ssh-agent-relay` from the gateway image, not node (task
+  2026-11-30-build-safe-approved-ssh-access-for-boxes-box-ssh).
 - 2026-11-28 — `tasks_claim` refuses a todo task before its `not_before` time, as `coop tasks claim`
   does, and `tasks_list` shows the time. `tasks_propose` does not take one: a fork proposal's file
   would need the field too (task 2026-11-28-let-a-task-say-not-before-so-nothing-starts-it-e).

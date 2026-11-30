@@ -26,6 +26,13 @@ func run() error {
 	if len(os.Args) == 3 && os.Args[1] == "service-relay" {
 		return networkgateway.RunServiceRelay(context.Background(), os.Args[2], os.Stdin, os.Stdout)
 	}
+	if len(os.Args) == 3 && os.Args[1] == "ssh-agent-relay" {
+		// The socket path is the release's, never a caller's choice.
+		if os.Args[2] != networkgateway.SSHAgentSocketPath {
+			return networkgateway.Failure("ssh_agent_socket_invalid")
+		}
+		return networkgateway.RunSSHAgentRelay(context.Background(), os.Args[2], os.Stdin, os.Stdout)
+	}
 	if len(os.Args) != 2 {
 		return networkgateway.Failure("gateway_role_invalid")
 	}

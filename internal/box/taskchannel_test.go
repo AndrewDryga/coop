@@ -227,7 +227,7 @@ func TestTaskChannelFailsClosedWhenTheHelperDies(t *testing.T) {
 
 func TestTaskChannelClosePreservesServingError(t *testing.T) {
 	sentinel := errors.New("unexpected transport read failure")
-	channel := &taskChannel{
+	channel := &helperChannel{
 		rt: runtime.Runtime{Name: "true"}, volume: "synthetic-volume", serving: make(chan error, 1),
 	}
 	channel.serving <- sentinel

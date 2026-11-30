@@ -929,7 +929,7 @@ func (a *app) reapACPBoxes(superID string) error {
 		return err
 	}
 	// Best effort, like the per-child sweep: a volume still mounted waits for the next one.
-	_, _ = box.ReapOrphanTaskChannels(ctx, a.rt, repo)
+	_, _ = box.ReapOrphanChannels(ctx, a.rt, repo)
 	return forkspace.RemoveDeadExecutionsBySource(authorityRepo, superID)
 }
 

@@ -966,7 +966,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// Registered before a filtered run's exact-owned cleanup so it runs AFTER it: the channel's
 	// volume can only go once the box that mounted it is gone, and a filtered workload is removed
 	// by that cleanup, not by --rm.
-	var channel *taskChannel
+	var channel *helperChannel
 	defer func() {
 		if channel != nil {
 			if err := channel.close(); err != nil {

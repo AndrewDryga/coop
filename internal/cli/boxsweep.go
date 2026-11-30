@@ -86,7 +86,7 @@ func (a *app) collectOrphanBoxes(repo string) loop.Preparation {
 	a.startTempReap()
 	result = a.reapRepoOrphans(repo)
 	// A dead run's task channel is an empty volume: housekeeping nobody needs to hear about.
-	sweepStep(func(ctx context.Context) (int, error) { return box.ReapOrphanTaskChannels(ctx, a.rt, repo) })
+	sweepStep(func(ctx context.Context) (int, error) { return box.ReapOrphanChannels(ctx, a.rt, repo) })
 	sweepStep(func(ctx context.Context) (int, error) { return box.RecoverFilesystemAdmissions(ctx, a.rt, repo) })
 	// Networks are not scoped to a repo — a coop project's leftover network from ANY workspace
 	// eats one of Docker's ~31 subnets — so one pass per process covers them all.
