@@ -4,6 +4,12 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Credential brokers start on a loaded host.** A run with native credentials or brokered MCP
+  secrets gave its broker 30 seconds to report ready, counted from before Docker started the
+  broker's container. On a busy host Docker's start alone could take that long, so the turn failed
+  with `native broker readiness timed out`. Docker's start now has its own 60 seconds, the same as
+  creating any other container, and the broker's 30 seconds start once its container runs.
+
 - **A tidier `coop doctor` report.** A check's reason or fix no longer runs into the next check,
   the filesystem protection line gives its cause on the line under it, and the note about Coop's
   settings syncing through Dropbox or another service now has its own section after the checks

@@ -34,6 +34,12 @@ const (
 	labelBrokerID = "coop.broker"
 	// openBrokerReadyTimeout bounds the wait for a started helper to report every listener bound.
 	openBrokerReadyTimeout = 30 * time.Second
+	// brokerStartTimeout bounds Docker's own start of a broker, before its ready wait begins: a loaded
+	// host takes as long to start one as to create any other container.
+	brokerStartTimeout = runtime.DockerCreateTimeout
+	// brokerStartPoll is how often a `docker run` helper's start is looked for; that client says
+	// nothing when the container starts.
+	brokerStartPoll = 250 * time.Millisecond
 )
 
 // openBroker keeps an open run's MCP secrets outside its box. An open box reaches the internet
@@ -309,7 +315,7 @@ func (b *openBroker) start(ctx context.Context, cfg *config.Config, rt runtime.R
 	if b.helper, err = rt.StartHelper(b.stderr, args...); err != nil {
 		return fmt.Errorf("start the MCP credential broker: %w", err)
 	}
-	return b.waitReady()
+	return b.waitReady(ctx, rt)
 }
 
 // writeFiles leaves both files readable by the helper's own user, inside a directory only this
@@ -322,11 +328,31 @@ func (b *openBroker) writeFiles(configData, secretData []byte) (string, string, 
 
 // waitReady takes the one line the helper prints once every listener accepts: the address the box
 // must be pointed at. A helper that exits instead fails at once, with what it printed.
-func (b *openBroker) waitReady() error {
-	return b.waitReadyWithin(openBrokerReadyTimeout)
+func (b *openBroker) waitReady(ctx context.Context, rt runtime.Runtime) error {
+	probe, stop := context.WithCancel(ctx)
+	defer stop()
+	started := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(brokerStartPoll)
+		defer tick.Stop()
+		for {
+			if ids, err := rt.RunningContainerIDsByLabel(probe, labelBrokerID, b.runID); err == nil && len(ids) > 0 {
+				close(started)
+				return
+			}
+			select {
+			case <-probe.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return b.waitReadyWithin(started, brokerStartTimeout, openBrokerReadyTimeout)
 }
 
-func (b *openBroker) waitReadyWithin(timeout time.Duration) error {
+// waitReadyWithin gives Docker's start startTimeout and the started helper readyTimeout, so a slow
+// daemon on a loaded host does not use up the helper's own ready limit.
+func (b *openBroker) waitReadyWithin(started <-chan struct{}, startTimeout, readyTimeout time.Duration) error {
 	ready := make(chan string, 1)
 	readDone := make(chan struct{})
 	go func() {
@@ -341,30 +367,39 @@ func (b *openBroker) waitReadyWithin(timeout time.Duration) error {
 		_ = b.helper.Stdout.Close() // owns only the readiness line, never an ongoing stream
 		<-readDone
 	}()
+	timeout := startTimeout
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	select {
-	case line, ok := <-ready:
-		if !ok {
-			// The output ended without a line: the helper is exiting, and only its exit says that its
-			// stderr is all copied.
-			select {
-			case <-b.helper.Exited():
-				return fmt.Errorf("the MCP credential broker stopped before it was ready%s", b.stderr.detail())
-			case <-timer.C:
-				return fmt.Errorf("the MCP credential broker closed its output and did not exit within %s; no agent started%s", timeout, b.stderr.detail())
+	for {
+		select {
+		case <-started:
+			started, timeout = nil, readyTimeout
+			timer.Reset(timeout)
+		case line, ok := <-ready:
+			if !ok {
+				// The output ended without a line: the helper is exiting, and only its exit says that its
+				// stderr is all copied.
+				select {
+				case <-b.helper.Exited():
+					return fmt.Errorf("the MCP credential broker stopped before it was ready%s", b.stderr.detail())
+				case <-timer.C:
+					return fmt.Errorf("the MCP credential broker closed its output and did not exit within %s; no agent started%s", timeout, b.stderr.detail())
+				}
 			}
+			address, err := netip.ParseAddr(line)
+			if err != nil || !address.Is4() {
+				return fmt.Errorf("the MCP credential broker named no usable address%s", b.stderr.detail())
+			}
+			b.address = address
+			return nil
+		case <-b.helper.Exited():
+			return fmt.Errorf("the MCP credential broker stopped before it was ready%s", b.stderr.detail())
+		case <-timer.C:
+			if started != nil {
+				return fmt.Errorf("the MCP credential broker's container did not start within %s; no agent started%s", timeout, b.stderr.detail())
+			}
+			return fmt.Errorf("the MCP credential broker did not become ready within %s; no agent started%s", timeout, b.stderr.detail())
 		}
-		address, err := netip.ParseAddr(line)
-		if err != nil || !address.Is4() {
-			return fmt.Errorf("the MCP credential broker named no usable address%s", b.stderr.detail())
-		}
-		b.address = address
-		return nil
-	case <-b.helper.Exited():
-		return fmt.Errorf("the MCP credential broker stopped before it was ready%s", b.stderr.detail())
-	case <-timer.C:
-		return fmt.Errorf("the MCP credential broker did not become ready within %s; no agent started%s", timeout, b.stderr.detail())
 	}
 }
 

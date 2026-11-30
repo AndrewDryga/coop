@@ -69,7 +69,7 @@ func TestNativeOpenReadinessFailureCarriesDockersWords(t *testing.T) {
 			_, _ = stderr.Write([]byte(said + "\n"))
 			ready := make(chan bool, 1)
 			tc.ready(ready)
-			err := awaitNativeOpenReady(ready, 10*time.Millisecond, stderr, func() bool { return tc.running })
+			err := awaitNativeOpenReady(startedChannel(), ready, time.Minute, 10*time.Millisecond, stderr, func() bool { return tc.running })
 			if err == nil || !strings.HasSuffix(err.Error(), tc.want) {
 				t.Fatalf("readiness error = %v, want it to end %q", err, tc.want)
 			}
@@ -77,7 +77,39 @@ func TestNativeOpenReadinessFailureCarriesDockersWords(t *testing.T) {
 	}
 	ready := make(chan bool, 1)
 	ready <- true
-	if err := awaitNativeOpenReady(ready, time.Second, &tailBuffer{max: 64}, func() bool { return true }); err != nil {
+	if err := awaitNativeOpenReady(startedChannel(), ready, time.Minute, time.Second, &tailBuffer{max: 64}, func() bool { return true }); err != nil {
 		t.Fatalf("a ready, running owner failed: %v", err)
+	}
+}
+
+func startedChannel() chan struct{} {
+	started := make(chan struct{})
+	close(started)
+	return started
+}
+
+// A loaded worker's Docker can take longer to start the owner than the owner's own ready limit; that
+// start is Docker's budget, so the ready limit counts only once Docker reports the owner started.
+func TestNativeOpenReadinessCountsFromDockersStart(t *testing.T) {
+	const readyLimit = 20 * time.Millisecond
+	running := func() bool { return true }
+	started, ready := make(chan struct{}), make(chan bool, 1)
+	go func() {
+		time.Sleep(5 * readyLimit)
+		close(started)
+		ready <- true
+	}()
+	if err := awaitNativeOpenReady(started, ready, time.Minute, readyLimit, &tailBuffer{max: 64}, running); err != nil {
+		t.Fatalf("a slow Docker start followed by a prompt ready line failed: %v", err)
+	}
+	// Started but silent is still the broker's failure, in its own words.
+	err := awaitNativeOpenReady(startedChannel(), make(chan bool), time.Minute, readyLimit, &tailBuffer{max: 64}, running)
+	if err == nil || err.Error() != "native broker readiness timed out" {
+		t.Fatalf("silent started owner = %v, want the readiness timeout", err)
+	}
+	// A start Docker never reports ends on Docker's budget, named as a start.
+	err = awaitNativeOpenReady(make(chan struct{}), make(chan bool), readyLimit, time.Minute, &tailBuffer{max: 64}, running)
+	if err == nil || !strings.HasPrefix(err.Error(), "native broker did not start within") {
+		t.Fatalf("unstarted owner = %v, want the start timeout", err)
 	}
 }

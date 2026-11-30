@@ -79,9 +79,10 @@ func startNativeOpen(ctx context.Context, cfg *config.Config, rt runtime.Runtime
 	lifetime, cancel := context.WithCancel(ctx)
 	result.cancel = cancel
 	stderr := &tailBuffer{max: 8 << 10}
+	started := make(chan struct{})
 	go func() {
 		defer input.Close()
-		_, err := docker.StartAttached(lifetime, result.ref, input, stdout, stderr, nil)
+		_, err := docker.StartAttached(lifetime, result.ref, input, stdout, stderr, func() error { close(started); return nil })
 		_ = stdout.Close()
 		result.done <- err
 	}()
@@ -91,28 +92,38 @@ func startNativeOpen(ctx context.Context, cfg *config.Config, rt runtime.Runtime
 		ready <- err == nil && line == "ready\n"
 		_ = output.Close()
 	}()
-	return result, awaitNativeOpenReady(ready, openBrokerReadyTimeout, stderr, func() bool {
+	return result, awaitNativeOpenReady(started, ready, brokerStartTimeout, openBrokerReadyTimeout, stderr, func() bool {
 		current, present, err := docker.InspectContainer(ctx, result.ref)
 		return err == nil && present && current.State.Running && current.NetworkMode == network
 	})
 }
 
 // awaitNativeOpenReady waits for the owner's ready line. Its own start fails here too, for example
-// on a published port another box holds, so every failure carries what Docker printed.
-func awaitNativeOpenReady(ready <-chan bool, timeout time.Duration, stderr *tailBuffer, running func() bool) error {
-	timer := time.NewTimer(timeout)
+// on a published port another box holds, so every failure carries what Docker printed. Docker's start
+// has its own loaded-host budget: readyTimeout counts only once Docker reports the owner started, so
+// a slow daemon is not mistaken for a broker that never came up.
+func awaitNativeOpenReady(started <-chan struct{}, ready <-chan bool, startTimeout, readyTimeout time.Duration, stderr *tailBuffer, running func() bool) error {
+	timer := time.NewTimer(startTimeout)
 	defer timer.Stop()
-	select {
-	case ok := <-ready:
-		if !ok {
-			return fmt.Errorf("native broker did not report readiness%s", stderr.detail())
+	for {
+		select {
+		case <-started:
+			started = nil
+			timer.Reset(readyTimeout)
+		case ok := <-ready:
+			if !ok {
+				return fmt.Errorf("native broker did not report readiness%s", stderr.detail())
+			}
+			if !running() {
+				return fmt.Errorf("native broker namespace is not running%s", stderr.detail())
+			}
+			return nil
+		case <-timer.C:
+			if started != nil {
+				return fmt.Errorf("native broker did not start within %s%s", startTimeout, stderr.detail())
+			}
+			return fmt.Errorf("native broker readiness timed out%s", stderr.detail())
 		}
-		if !running() {
-			return fmt.Errorf("native broker namespace is not running%s", stderr.detail())
-		}
-		return nil
-	case <-timer.C:
-		return fmt.Errorf("native broker readiness timed out%s", stderr.detail())
 	}
 }
 
