@@ -81,6 +81,7 @@ var allowedEdges = map[string][]string{
 	"secretname":            nil,
 	"secretscan":            {},
 	"shadowpath":            {"safefile", "secretname"},
+	"sshagent":              {"safetext"},
 	"systemdbus":            nil,
 	"taskchannel":           nil,
 	"taskmcp":               {"mcp", "tasks"},

@@ -4,7 +4,7 @@ description: "a new internal import edge is an architecture decision — the all
 scope: architecture
 sources: [internal, internal/importdag_test.go]
 check: "go test ./internal -run TestInternalImportDAG"
-updated: 2026-11-26
+updated: 2026-11-30
 ---
 
 # A new internal import edge is an architecture decision, not a convenience
@@ -46,6 +46,7 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+- 2026-11-30 — +1 package and +1 edge: `sshagent`, the host-side SSH agent proxy behind box.ssh, imports only `safetext`, so a box-chosen extension or user name is recorded under the same hidden-character rule the terminal uses. Its grants are its own plain type, so it needs no `networkstate` edge.
 - 2026-11-26 — CLI wires the standalone fleet controller. It uses workerproto for worker requests and agent for canonical account selection.
 - 2026-11-09 — added stdlib-only `box/supervisor`, the container descendant supervisor compiled from embedded source. No new internal import edge.
 - 2026-11-07 — +1 leaf package and +1 edge: `systemdbus` (no internal imports) is the few D-Bus calls that start and stop Coop's systemd slices, used by the release-owned `cmd/coop-fs` helper; `box -> systemdbus` reads only its socket path to mount it and check it exists, for kernel filesystem protection under Docker's systemd cgroup driver.
