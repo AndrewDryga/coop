@@ -36,6 +36,15 @@ type Target struct {
 	Accounts []string // nil/empty = every signed-in account (the widest ladder); else the explicit subset, in order
 }
 
+// LooksLikeTarget reports whether s is written as a target rather than a preset name: a registered
+// provider, or anything carrying target syntax (a model, effort, fast-mode or account segment). A
+// preset name can hold none of ":/+@", so a typo'd provider in `nope:model` reaches ParseTarget and
+// fails as an unknown agent instead of being looked up as a preset.
+func LooksLikeTarget(s string) bool {
+	head := strings.TrimSpace(s)
+	return strings.ContainsAny(head, ":/+@") || Valid(head)
+}
+
 // LoginCommand renders a copy-pasteable shell command for one provider@account target. Profile
 // directories can predate today's CLI validation or be created by hand, so quote an unsafe target
 // instead of letting its name become shell syntax in an actionable error.

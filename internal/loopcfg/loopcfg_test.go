@@ -283,7 +283,7 @@ func TestSnapshotDriftFromAbsent(t *testing.T) {
 }
 
 func TestRungsClassify(t *testing.T) {
-	rungs, err := Rungs([]string{"frontier", "claude", "claude:opus", "codex:gpt-5.6-sol/xhigh@work"})
+	rungs, err := Rungs([]string{"frontier", "claude", "claude:opus", "codex:gpt-5.6-sol/xhigh@work", "codex+fast"})
 	if err != nil {
 		t.Fatalf("valid rungs: %v", err)
 	}
@@ -298,6 +298,10 @@ func TestRungsClassify(t *testing.T) {
 	}
 	if rungs[3].Target == nil || rungs[3].Target.Effort != "xhigh" || len(rungs[3].Target.Accounts) != 1 {
 		t.Errorf("rung 3 should carry effort + account, got %+v", rungs[3])
+	}
+	// A bare provider with only fast mode is still a target, never a preset lookup.
+	if rungs[4].Target == nil || !rungs[4].Target.Fast || rungs[4].Preset != "" {
+		t.Errorf("rung 4 should be a codex fast-mode target, got %+v", rungs[4])
 	}
 	if r, err := Rungs(nil); err != nil || r != nil {
 		t.Errorf("nil rungs → nil, nil; got %v, %v", r, err)

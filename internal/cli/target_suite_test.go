@@ -13,7 +13,7 @@ import (
 )
 
 func TestEffortOnlyTargetHeadsReachTheSharedParser(t *testing.T) {
-	for _, raw := range []string{"claude/high", "codex/xhigh@work", "gemini/high", "grok/low"} {
+	for _, raw := range []string{"claude/high", "codex/xhigh@work", "gemini/high", "grok/low", "codex+fast", "claude+fast@work"} {
 		if !isTargetHead(raw) {
 			t.Errorf("isTargetHead(%q) = false, want a direct target", raw)
 		}

@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- An agent with only fast mode, such as `coop codex+fast`, `coop acp codex+fast` or a loop
+  ladder's `codex+fast` rung, now runs that agent instead of failing as an unknown command or preset.
+
 - `coop credentials <agent> <account> export` now says to run the matching `import` on the other
   computer, which prints the receive code it asks for.
 - `coop credentials <agent> <account>` lists every command that works on that account, on

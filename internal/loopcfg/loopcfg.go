@@ -320,7 +320,7 @@ func (s *Snapshot) Drift() (string, bool) {
 
 // Rungs classifies each `agent:` entry as a TARGET or a PRESET NAME: a bare identifier that is
 // NOT a registered provider is a preset name (its existence is resolved by the caller, which has
-// the presets dir); anything with a `:`/`/`/`@` or a known-provider name is parsed as a target.
+// the presets dir); anything in target syntax (agents.LooksLikeTarget) is parsed as a target.
 // Nil entries → nil, nil.
 func Rungs(entries []string) ([]Rung, error) {
 	var out []Rung
@@ -330,8 +330,8 @@ func Rungs(entries []string) ([]Rung, error) {
 			return nil, fmt.Errorf("empty ladder entry")
 		}
 		// A bare word that isn't a provider is a preset name (frontier). A known provider (claude)
-		// or anything carrying :/@/ is a target.
-		if !strings.ContainsAny(s, ":/@") && !agents.Valid(s) {
+		// or anything in target syntax (codex+fast) is a target.
+		if !agents.LooksLikeTarget(s) {
 			if !presetNameRe.MatchString(s) {
 				return nil, fmt.Errorf("%q is neither a provider[:model][/effort][@account] target nor a valid preset name", s)
 			}
