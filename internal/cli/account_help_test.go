@@ -24,3 +24,21 @@ func TestAccountHelpResolvesOnTheSpellingPeopleType(t *testing.T) {
 		}
 	}
 }
+
+// A word in the agent slot that names no agent is refused with exit 2, as `coop credentials <word>`
+// refuses it, never answered with the family page; a near miss is corrected as a help command.
+func TestAccountHelpRefusesAnUnknownAgent(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{"credentials bogus", "Choose claude, codex, gemini, or grok."},
+		{"credentials bogus work rm", "Choose claude, codex, gemini, or grok."},
+		{"credentials clade", "coop help credentials claude"},
+	} {
+		code, err := helpForPath(strings.Fields(tc.path), freshConfig(t), true)
+		if code != 2 || err == nil {
+			t.Fatalf("coop help %s = (%d, %v), want exit 2 with a refusal", tc.path, code, err)
+		}
+		if got := usageBlock(t, err); !strings.Contains(got, "Unknown agent") || !strings.Contains(got, tc.want) {
+			t.Errorf("coop help %s refusal should name the agent and %q:\n%s", tc.path, tc.want, got)
+		}
+	}
+}

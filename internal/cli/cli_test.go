@@ -486,6 +486,9 @@ func TestHelpRejectsUnknownOptions(t *testing.T) {
 		{[]string{"help", "--", "tasks"}, 0},
 		{[]string{"help", "tasks", "--", "--bogus"}, 0},
 		{[]string{"help", "--all", "--", "x"}, 0},
+		{[]string{"help", "help"}, 0},
+		{[]string{"help", "help", "--help"}, 0},
+		{[]string{"help", "help", "bogus"}, 2}, // the menu has no subtopics
 	} {
 		var code int
 		var stdout string
@@ -499,7 +502,7 @@ func TestHelpRejectsUnknownOptions(t *testing.T) {
 		if tc.want == 0 && len(tc.argv) > 2 && tc.argv[2] == "ls" && !strings.Contains(stdout, "Usage: coop tasks ls") {
 			t.Errorf("Main(%v) should print the tasks ls page; got:\n%.300s", tc.argv, stdout)
 		}
-		if tc.want == 2 && !strings.Contains(stderr, `for "coop help"`) {
+		if tc.want == 2 && !strings.Contains(stderr, `for "coop help`) {
 			t.Errorf("Main(%v) should name coop help in its refusal; stderr:\n%s", tc.argv, stderr)
 		}
 	}

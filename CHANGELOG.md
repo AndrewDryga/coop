@@ -9,6 +9,8 @@
 - When no session service is running, `coop sessions doctor` now suggests
   `coop sessions connect --controller <url>`, adding `--state` for a named socket. The old
   suggestion left out `--controller` and failed when run.
+- `coop help credentials <word>` and `coop help help <word>` now refuse a word they don't know
+  with exit status 2, like `coop help tasks <word>`. They used to print the page and exit 0.
 
 - `coop credentials <agent> <account> export` now says to run the matching `import` on the other
   computer, which prints the receive code it asks for.

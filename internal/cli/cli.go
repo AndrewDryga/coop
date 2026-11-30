@@ -161,6 +161,14 @@ func Main(argv []string) int {
 				fmt.Print(RenderManual() + presetManualPages(cfg))
 				return 0
 			}
+			// `coop help help` is the top-level menu, which has no subtopics: a word after it is
+			// refused like any command's extra argument, not answered with the menu.
+			if argv[1] == "help" && len(argv) > 2 && argv[2] != "-h" && argv[2] != "--help" {
+				return reportExit(2, &ui.UsageError{
+					Headline: fmt.Sprintf("Unexpected argument %q for %q", argv[2], "coop help help"),
+					Rows:     [][2]string{{"Usage:", "coop help <command>"}, {"See available commands:", "coop help"}},
+				})
+			}
 			return reportExit(helpForPath(helpPath(argv[1:]), cfg, true))
 		}
 		printHelp(cfg)
@@ -627,7 +635,19 @@ func helpForPath(path []string, cfg *config.Config, asHelp bool) (int, error) {
 	}
 	// `coop help credentials codex personal rm` names an agent and an account BETWEEN the family and
 	// its command — the spelling a person actually types. The pages are about the SHAPE of that
-	// command, so all three resolve to the same page whichever account is named.
+	// command, so all three resolve to the same page whichever account is named. The agent slot is
+	// still checked, as `coop credentials <word>` checks it: a typo is refused, never answered with a page.
+	if cmd == "credentials" && len(path) > 1 && !agents.Valid(path[1]) {
+		suggestion := ""
+		if guess, ok := nearestCommand(path[1], agents.Names()); ok {
+			suggestion = "coop credentials " + guess
+			if asHelp {
+				suggestion = "coop help credentials " + guess
+			}
+		}
+		return 2, ui.UnknownValue("agent", agents.DisplayTarget(path[1]), "coop credentials",
+			"Choose "+ui.List(agents.Names(), "or")+".", suggestion)
+	}
 	if cmd == "credentials" && len(path) > 2 {
 		leaf := "credentials account"
 		switch path[len(path)-1] {
