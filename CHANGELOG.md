@@ -70,8 +70,11 @@
 - `coop tasks` marks a done task whose loop was killed before Coop accepted it, with the command
   that finishes it, and that loop's box no longer stays listed in `coop tasks watch --json`.
 - `coop tasks claim`, a box's `tasks_claim` and `coop tasks unblock` say when a task was reopened,
-  by a final review or by your answer to a task that had already committed: its fix goes in as one
-  commit without a `Coop-Task` trailer, since a commit with the trailer leaves the task stuck.
+  by a final review or by your answer to a task that had already committed. Its fix goes in as one
+  commit without a `Coop-Task` trailer. If a final review's fix already carries the trailer, your
+  `coop tasks unblock` can accept that one commit as the repair, and the next final review checks
+  it beside the task's original commit. After your answer to a committed task, a commit with the
+  trailer still holds the task until that commit is rewritten.
 - A task can say when it may start: `not_before: <RFC 3339 time>` in its `task.md` frontmatter, or
   `coop tasks add --not-before <time>`. Until then the loop, forks and the sweep Stop hook skip it,
   a claim is refused, and `coop tasks` shows when it can start. `coop tasks watch --json` carries
