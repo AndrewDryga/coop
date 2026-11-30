@@ -281,9 +281,13 @@ func (r *acpServeRouter) allocate() (map[int]int, string, error) {
 	defer r.mu.Unlock()
 	ports := slices.Clone(r.ports)
 	binds := make(map[int]int, len(ports))
+	stable := make(map[int]bool, len(ports))
+	for _, port := range ports {
+		stable[port.Host] = true
+	}
 	// Held together until all are picked, so no two ports of this box get the same one.
 	for i, port := range ports {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		listener, err := pickPrivatePort(stable)
 		if err != nil {
 			return nil, "", fmt.Errorf("pick a private host port: %w", err)
 		}
@@ -297,6 +301,32 @@ func (r *acpServeRouter) allocate() (map[int]int, string, error) {
 		}
 	}
 	return binds, encodeServeBinds(binds, ports), nil
+}
+
+// listenPrivatePort asks the kernel for any free loopback port; tests replace it to force a pick.
+var listenPrivatePort = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+
+// pickPrivatePort returns a listener on a free port that is none of the session's stable ports. The
+// router takes a stable port only while a box serves it, so until then the port is free and the kernel
+// may hand it out. A box published on it would keep the router from ever taking it. A rejected pick
+// stays open until a good one comes back, so the kernel cannot offer it again.
+func pickPrivatePort(stable map[int]bool) (net.Listener, error) {
+	var rejected []net.Listener
+	defer func() {
+		for _, l := range rejected {
+			_ = l.Close()
+		}
+	}()
+	for {
+		listener, err := listenPrivatePort()
+		if err != nil {
+			return nil, err
+		}
+		if !stable[listener.Addr().(*net.TCPAddr).Port] {
+			return listener, nil
+		}
+		rejected = append(rejected, listener)
+	}
 }
 
 // Close stops forwarding and gives the stable ports back.

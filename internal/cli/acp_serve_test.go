@@ -363,6 +363,30 @@ func TestServeBindsRoundTripAndRefuseNonsense(t *testing.T) {
 	}
 }
 
+// The kernel may offer a session's stable port as a private one, since the router takes a stable port
+// only while a box serves it. The box then gets another port, and the stable port still reads free.
+func TestPrivatePortPickSkipsTheStablePorts(t *testing.T) {
+	stable := freeLoopbackPort(t)
+	router := startACPServeRouter([]acpctl.ServePort{{Box: 4000, Host: stable}})
+	defer router.Close()
+	picks := 0
+	listenPrivatePort = func() (net.Listener, error) {
+		picks++
+		if picks == 1 { // the collision: the kernel hands out the free stable port
+			return net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(stable)))
+		}
+		return net.Listen("tcp", "127.0.0.1:0")
+	}
+	defer func() { listenPrivatePort = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") } }()
+	binds, encoded, err := router.allocate()
+	if err != nil || picks != 2 || binds[4000] == 0 || binds[4000] == stable {
+		t.Fatalf("allocate = %v, %v after %d picks; want a private port other than the stable %d", binds, err, picks, stable)
+	}
+	if _, taken, err := decodeServeBinds(encoded); err != nil || len(taken) != 0 {
+		t.Fatalf("taken = %v, %v; the rejected pick must not make the stable port look taken", taken, err)
+	}
+}
+
 // Each box the session spawns gets its own private ports, carried to its inner process, and they are
 // never the stable port the session forwards.
 func TestSpawnedBoxesPublishOnPrivatePorts(t *testing.T) {
