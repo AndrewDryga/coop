@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -133,23 +134,56 @@ func (a *app) addSecret(args []string) (int, error) {
 }
 
 func (a *app) removeSecret(args []string) (int, error) {
-	const usage = "coop secrets rm <NAME>"
-	if len(args) == 0 {
-		return 2, ui.MissingArgument("secret name", "coop secrets rm", usage)
+	const command, usage = "coop secrets rm", "coop secrets rm <NAME> [--yes]"
+	name, yes := "", false
+	for _, arg := range args {
+		switch {
+		case arg == "-y" || arg == "--yes":
+			yes = true
+		case strings.HasPrefix(arg, "-"):
+			return 2, unknownOptionErr(arg, command, []string{"--yes"})
+		case name != "":
+			return 2, extraArgErr(arg, command, usage, nil)
+		default:
+			name = arg
+		}
 	}
-	if strings.HasPrefix(args[0], "-") {
-		return 2, unknownOptionErr(args[0], "coop secrets rm", nil)
+	if name == "" {
+		return 2, ui.MissingArgument("secret name", command, usage)
 	}
-	if len(args) > 1 {
-		return 2, extraArgErr(args[1], "coop secrets rm", usage, nil)
-	}
-	removed, err := box.RemoveSecret(a.cfg, args[0])
+	// Name the secret before asking: a typo is refused, never confirmed and then reported missing.
+	secrets, err := box.ListSecrets(a.cfg)
 	if err != nil {
 		return -1, err
 	}
-	if !removed {
-		return 1, fmt.Errorf("no secret named %s is saved; list them: coop secrets", args[0])
+	if !slices.ContainsFunc(secrets, func(s box.SecretSummary) bool { return s.Name == name }) {
+		return 1, noSecretErr(name)
 	}
-	ui.OK("Removed %s", args[0])
+	// Coop never shows a saved value, so getting it back means finding the value again.
+	ui.Note("Permanently delete the saved secret %s? Coop cannot show or restore its value.\n", ui.SafeInline(name))
+	if err := ui.DestroyGate("Continue", yes); err != nil {
+		if errors.Is(err, ui.ErrNeedsConfirmation) {
+			return 2, ui.ConfirmationRequired(command)
+		}
+		removalCancelled()
+		return ui.DeclineExit(err), ui.ErrReported
+	}
+	if !yes {
+		ui.Note("") // the Enter that answered the prompt ended its line; keep the result a paragraph
+	}
+	removed, err := box.RemoveSecret(a.cfg, name)
+	if err != nil {
+		return -1, err
+	}
+	if !removed { // removed by another coop since the listing
+		return 1, noSecretErr(name)
+	}
+	ui.OK("Removed %s", name)
 	return 0, nil
+}
+
+// noSecretErr refuses a secret name nothing is saved under, pointing at the list of saved ones.
+func noSecretErr(name string) error {
+	return ui.CommandFailed(fmt.Sprintf("No secret named %q is saved", name), "",
+		[2]string{"Saved secrets:", "coop secrets"})
 }

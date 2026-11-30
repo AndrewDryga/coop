@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,14 +48,14 @@ func TestSecretsAddListRemove(t *testing.T) {
 		t.Fatalf("listing:\n%s", listing)
 	}
 	removed := captureStderr(t, func() {
-		if code, err := a.cmdSecrets([]string{"rm", "GH_TOKEN"}); code != 0 || err != nil {
+		if code, err := a.cmdSecrets([]string{"rm", "GH_TOKEN", "--yes"}); code != 0 || err != nil {
 			t.Fatalf("rm = %d, %v", code, err)
 		}
 	})
 	if !strings.Contains(removed, "Removed GH_TOKEN") {
 		t.Fatalf("rm output:\n%s", removed)
 	}
-	if code, err := a.cmdSecrets([]string{"rm", "GH_TOKEN"}); code != 1 || err == nil || !strings.Contains(err.Error(), "no secret named GH_TOKEN") {
+	if code, err := a.cmdSecrets([]string{"rm", "GH_TOKEN"}); code != 1 || !strings.Contains(usageBlock(t, err), `No secret named "GH_TOKEN" is saved`) {
 		t.Fatalf("second rm = %d, %v", code, err)
 	}
 	empty := captureStderr(t, func() { _, _ = a.cmdSecrets([]string{"ls"}) })
@@ -96,9 +97,36 @@ func TestSecretsAddNeedsATerminalAndCanBeCancelled(t *testing.T) {
 	}
 }
 
+// coop secrets rm asks first, as every unrecoverable delete does: piped with no --yes it refuses
+// (exit 2), a no keeps the secret (exit 1), and only a yes deletes it.
+func TestSecretsRemoveAsksBeforeDeleting(t *testing.T) {
+	a, _ := secretsApp(t, "ghp_fixture_value_1", true)
+	captureStderr(t, func() {
+		if code, err := a.cmdSecrets([]string{"add", "GH_TOKEN", "api.github.com"}); code != 0 || err != nil {
+			t.Fatalf("add = %d, %v", code, err)
+		}
+	})
+	saved := func() bool { return slices.Contains(box.SecretNames(a.cfg), "GH_TOKEN") }
+	var code int
+	var err error
+	captureStderr(t, func() { code, err = a.cmdSecrets([]string{"rm", "GH_TOKEN"}) })
+	if got := usageBlock(t, err); code != 2 || !strings.Contains(got, "Confirmation required") || !saved() {
+		t.Fatalf("piped rm = %d (saved %v):\n%s", code, saved(), got)
+	}
+	defer ui.AnswerConfirmationsFrom(strings.NewReader("n\ny\n"))()
+	out := captureStderr(t, func() { code, err = a.cmdSecrets([]string{"rm", "GH_TOKEN"}) })
+	if code != 1 || !errors.Is(err, ui.ErrReported) || !saved() || !strings.Contains(out, "Permanently delete the saved secret GH_TOKEN?") {
+		t.Fatalf("declined rm = %d, %v (saved %v):\n%s", code, err, saved(), out)
+	}
+	out = captureStderr(t, func() { code, err = a.cmdSecrets([]string{"rm", "GH_TOKEN"}) })
+	if code != 0 || err != nil || saved() || !strings.Contains(out, "Removed GH_TOKEN") {
+		t.Fatalf("confirmed rm = %d, %v (saved %v):\n%s", code, err, saved(), out)
+	}
+}
+
 func TestSecretsRefusesUnknownVerbsAndArguments(t *testing.T) {
 	a, _ := secretsApp(t, "x", true)
-	for _, args := range [][]string{{"remove"}, {"--all"}, {"ls", "extra"}, {"rm"}, {"rm", "A", "B"}, {"rm", "--force"}, {"find", "extra"}, {"find", "--bogus"}} {
+	for _, args := range [][]string{{"remove"}, {"--all"}, {"ls", "extra"}, {"rm"}, {"rm", "A", "B"}, {"rm", "--force"}, {"rm", "A", "--force"}, {"find", "extra"}, {"find", "--bogus"}} {
 		if code, err := a.cmdSecrets(args); code != 2 || err == nil {
 			t.Errorf("secrets %q = %d, %v; want a usage error", args, code, err)
 		}

@@ -1649,8 +1649,12 @@ EXAMPLES
 
 	"secrets rm": `coop secrets rm: delete a saved secret
 
-Usage: coop secrets rm <NAME>
+Usage: coop secrets rm <NAME> [--yes]
 
+OPTIONS
+  -y, --yes  skip confirmation
+
+  Asks before deleting, because Coop cannot show or restore the value.
   Running boxes keep the value until they stop. A project that still lists
   the secret under box.secrets cannot start until you save it again, or
   remove it from box.secrets and run coop approve.

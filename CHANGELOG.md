@@ -16,6 +16,9 @@
   `coop claude --peer claude` instead of `coop claude claude`.
 - `coop net forget` without a terminal now says when no network approval is saved. It asks for a
   terminal only when there is an approval to remove.
+- `coop secrets rm` now asks before deleting a secret, because Coop cannot restore its value. Pass
+  `--yes` to skip the question in a script. A name with no saved secret is reported in Coop's
+  usual error block.
 
 - `coop credentials <agent> <account> export` now says to run the matching `import` on the other
   computer, which prints the receive code it asks for.
