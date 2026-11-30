@@ -341,6 +341,103 @@ func TestTempReapRemovesOnlyTheListedDaemonsRunFolders(t *testing.T) {
 	}
 }
 
+// Doctor names the run folders killed runs left, so the daily pass records why it kept each one and
+// doctor shows it: the box that still mounts it, with the command that removes that box, or the error
+// that stopped its removal. Once a later pass removes the folder, its reason goes with it.
+func TestTempReapRecordsWhyItKeptALeftoverRunFolder(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv(forkspace.GitViewRootEnv, t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_HOST", dockersock.Serve(t, func() (dockersock.Info, error) {
+		return dockersock.Info{ID: "daemon-a", OSType: "linux", Architecture: "amd64", ServerVersion: "29", KernelVersion: "fixture", SecurityOptions: []string{}}, nil
+	}))
+	cfg := &config.Config{BoxHome: t.TempDir()}
+	if err := os.Mkdir(filepath.Join(cfg.BoxHome, "runfiles"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(filepath.Join(cfg.BoxHome, "runfiles"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Folders of runs that recorded their box's daemon, two days old: what doctor reports.
+	leftover := func(name string, setup func(dir string)) string {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "daemon"), []byte("daemon-a\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		setup(dir)
+		old := time.Now().Add(-48 * time.Hour)
+		if err := os.Chtimes(dir, old, old); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	mounted := leftover("coop-run-mounted", func(string) {})
+	// A folder whose entries cannot be unlinked, so its removal fails before it changes anything.
+	stuck := leftover("coop-run-stuck", func(dir string) {
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o700) })
+	// One box, which mounts a file in the first folder while COOP_TEST_BOX is set.
+	docker := filepath.Join(t.TempDir(), "docker")
+	script := "#!/bin/sh\n[ -n \"$COOP_TEST_BOX\" ] || exit 0\ncase \"$*\" in\n" +
+		"*'ps -q'*) echo box1 ;;\n" +
+		"*inspect*) printf '%s\\n' '{\"Name\":\"/coop-box-1\",\"WorkingDir\":\"/work/old-project\",\"Mounts\":[{\"Source\":\"" + mounted + "/env\"}]}' ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(docker, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rt := containerruntime.Runtime{Name: docker}
+	stamp := tempReapPath(cfg)
+	doctor := func() string {
+		return captureStderr(t, func() {
+			report := &doctorReport{}
+			root, leftovers, err := box.LeftoverRunFolders(cfg, time.Now())
+			reportLeftoverRunFolders(report, "docker", root, leftovers, readKeptRunFolders(cfg), err)
+			report.print()
+		})
+	}
+
+	t.Setenv("COOP_TEST_BOX", "1")
+	reapTemp(rt, cfg, stamp)
+	if !pathExists(mounted) || !pathExists(stuck) {
+		t.Fatalf("the pass removed a mounted (%v) or unremovable (%v) folder", !pathExists(mounted), !pathExists(stuck))
+	}
+	out := doctor()
+	for _, want := range []string{
+		"Box coop-box-1 in /work/old-project still uses 1 leftover run folder\n    " + mounted + "\n",
+		"docker rm -f coop-box-1",
+		"Coop's daily cleanup could not remove 1 leftover run folder\n    " + stuck + "\n",
+		"permission denied",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "was left behind") {
+		t.Errorf("doctor reported a folder the pass explained as one it has yet to judge:\n%s", out)
+	}
+
+	// The box is gone and the folder can be removed: the next pass removes both, and their reasons.
+	t.Setenv("COOP_TEST_BOX", "")
+	if err := os.Chmod(stuck, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reapTemp(rt, cfg, stamp)
+	if pathExists(mounted) || pathExists(stuck) {
+		t.Fatalf("a later pass left the folders (mounted: %v, stuck: %v)", pathExists(mounted), pathExists(stuck))
+	}
+	if kept := readKeptRunFolders(cfg); len(kept) != 0 {
+		t.Errorf("the pass that removed the folders still records reasons for them: %v", kept)
+	}
+}
+
 // A host that never staged a run has no runfiles root, and housekeeping must not make one: pinning a
 // daemon keeps a Docker client folder in that root while it lists, so the pass pins only when the
 // root already exists.

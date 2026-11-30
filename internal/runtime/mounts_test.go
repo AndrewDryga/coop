@@ -53,8 +53,8 @@ func TestMountSourcesSkipsABoxThatVanishedBeforeItsInspect(t *testing.T) {
 case "$*" in
 "ps -q -a --filter label=coop=box")
 	if [ -e "$COOP_TEST_LISTED" ]; then eval "$COOP_TEST_RELIST"; else : > "$COOP_TEST_LISTED"; printf 'live\ngone\n'; fi ;;
-"inspect --format {{json .Mounts}} live") printf '%s\n' '[{"Source":"/live"}]' ;;
-"inspect --format {{json .Mounts}} gone") printf '\nerror: no such object: gone\n' >&2; exit 1 ;;
+'inspect --format ` + mountHolderFormat + ` live') printf '%s\n' '{"Name":"/box-live","WorkingDir":"/repo","Mounts":[{"Source":"/live"}]}' ;;
+'inspect --format ` + mountHolderFormat + ` gone') printf '\nerror: no such object: gone\n' >&2; exit 1 ;;
 *) exit 99 ;;
 esac
 `
@@ -66,7 +66,7 @@ esac
 
 			sources, err := (Runtime{Name: cli}).MountSourcesByLabel(context.Background(), "coop", "box")
 			if tc.skipped {
-				if err != nil || !reflect.DeepEqual(sources, map[string]bool{"/live": true}) {
+				if err != nil || !reflect.DeepEqual(sources, map[string]MountHolder{"/live": {Container: "box-live", WorkingDir: "/repo"}}) {
 					t.Fatalf("mount sources = %v, %v; want the live box's mount and the vanished box skipped", sources, err)
 				}
 				return
@@ -122,7 +122,7 @@ func TestFrozenMountSourcesListOneDaemon(t *testing.T) {
 	cli := filepath.Join(t.TempDir(), "docker")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + strconv.Quote(recorder) + "\ncase \"$*\" in\n" +
 		"*'ps -q -a --filter label=coop=box') echo live ;;\n" +
-		"*'inspect --format {{json .Mounts}} live') echo '[{\"Source\":\"/live\"}]'\n" +
+		"*'inspect --format " + mountHolderFormat + " live') echo '{\"Mounts\":[{\"Source\":\"/live\"}]}'\n" +
 		"\t[ -z \"$COOP_TEST_REPLACE\" ] || : > " + strconv.Quote(replaced) + " ;;\nesac\n"
 	if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestFrozenMountSourcesListOneDaemon(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix:///other.sock")
 
 	sources, err := rt.MountSourcesByLabel(t.Context(), "coop", "box")
-	if err != nil || !reflect.DeepEqual(sources, map[string]bool{"/live": true}) {
+	if err != nil || !reflect.DeepEqual(sources, map[string]MountHolder{"/live": {}}) {
 		t.Fatalf("frozen mount sources = %v, %v; want the frozen daemon's box", sources, err)
 	}
 	commands, err := os.ReadFile(recorder)

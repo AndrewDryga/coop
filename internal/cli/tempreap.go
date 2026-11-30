@@ -2,9 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -89,7 +94,8 @@ func (a *app) startTempReap() {
 // could not ask removed nothing, so either way the next launch tries again. A pass that failed any
 // other way, such as a removal the filesystem refused, would fail again, so it waits a day. Coops
 // launched while one sweeps may sweep too, which only repeats work: every pass asks what is mounted
-// before it removes anything.
+// before it removes anything. The stamp also holds why the pass kept each run folder doctor reports
+// as left behind (keptRunFoldersRecord), since nobody watches the pass itself.
 func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	ctx, cancel := context.WithTimeout(context.Background(), tempReapTimeout)
 	defer cancel()
@@ -101,7 +107,10 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	if _, err := box.ReapOrphanTempEntries(ctx, rt, os.TempDir(), time.Now()); errors.Is(err, box.ErrMountsUnknown) {
 		return
 	}
-	if _, err := box.ReapOrphanRunfiles(ctx, rt, cfg, time.Now()); errors.Is(err, box.ErrMountsUnknown) {
+	// The run folders it keeps are what doctor reports as left behind, so it records why for doctor:
+	// a box still mounts one, removing it failed, or its run may still be going.
+	_, kept, err := box.ReapOrphanRunfiles(ctx, rt, cfg, time.Now())
+	if errors.Is(err, box.ErrMountsUnknown) {
 		return
 	}
 	// Earlier versions kept run files beside the settings. A box they started may still use its own, so
@@ -109,7 +118,7 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	if cfg.LocalDir != "" && cfg.BoxHome != "" && cfg.LocalDir != cfg.BoxHome {
 		earlier := cfg.Clone()
 		earlier.LocalDir = ""
-		if _, err := box.ReapOrphanRunfiles(ctx, rt, earlier, time.Now()); errors.Is(err, box.ErrMountsUnknown) {
+		if _, _, err := box.ReapOrphanRunfiles(ctx, rt, earlier, time.Now()); errors.Is(err, box.ErrMountsUnknown) {
 			return
 		}
 		_ = os.Remove(filepath.Join(cfg.BoxHome, "runfiles"))
@@ -123,6 +132,63 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	// a timed-out host setup check leaves one on its deleted scratch folder.
 	_, _ = recoverFilesystemAdmissions(ctx, rt, "")
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err == nil {
-		_ = os.WriteFile(stamp, nil, 0o644)
+		_ = os.WriteFile(stamp, keptRunFoldersRecord(kept), 0o644)
 	}
+}
+
+// keptRunFoldersVersion versions the stamp's record of the run folders a pass kept
+// (.agent/kb/rules/one-upgrade-for-old-state.md); a stamp with none, or another version, records
+// nothing. keptRunFoldersLimit bounds the record: doctor names a few folders and sums up the rest.
+const (
+	keptRunFoldersVersion = 1
+	keptRunFoldersLimit   = 100
+	keptRunFoldersBytes   = 64 << 10
+)
+
+type keptRunFolders struct {
+	Version int                 `json:"version"`
+	Kept    []box.KeptRunFolder `json:"kept"`
+}
+
+// keptRunFoldersRecord is the stamp's content: why the pass kept each leftover run folder, the
+// error of a failed removal cut to its first line. A pass that kept none writes an empty stamp, so a
+// folder removed since loses its old reason.
+func keptRunFoldersRecord(kept []box.KeptRunFolder) []byte {
+	if len(kept) == 0 {
+		return nil
+	}
+	kept = slices.Clone(kept[:min(len(kept), keptRunFoldersLimit)])
+	for i := range kept {
+		kept[i].Error, _, _ = strings.Cut(kept[i].Error, "\n")
+	}
+	data, err := json.Marshal(keptRunFolders{Version: keptRunFoldersVersion, Kept: kept})
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// readKeptRunFolders is the last pass's reasons by folder path, or none when it recorded none or
+// the stamp cannot be read.
+func readKeptRunFolders(cfg *config.Config) map[string]box.KeptRunFolder {
+	// Never wait on a FIFO put in the stamp's place, nor read more than a record can hold.
+	file, err := os.OpenFile(tempReapPath(cfg), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(file, keptRunFoldersBytes+1))
+	var record keptRunFolders
+	if err != nil || len(data) == 0 || len(data) > keptRunFoldersBytes ||
+		json.Unmarshal(data, &record) != nil || record.Version != keptRunFoldersVersion {
+		return nil
+	}
+	reasons := make(map[string]box.KeptRunFolder, len(record.Kept))
+	for _, why := range record.Kept {
+		reasons[why.Path] = why
+	}
+	return reasons
 }

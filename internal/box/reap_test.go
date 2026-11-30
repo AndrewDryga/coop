@@ -19,7 +19,7 @@ import (
 // and lists it alone, as runtime.FreezeCompose makes the sweep's runtime.
 type fakeMounts struct {
 	daemon  string
-	sources map[string]bool
+	sources map[string]runtime.MountHolder
 	err     error
 }
 
@@ -27,7 +27,7 @@ func (f fakeMounts) ComposeBinding() (string, string) { return "", f.daemon }
 
 func (f fakeMounts) MountSourcesByLabel(
 	context.Context, string, string,
-) (map[string]bool, error) {
+) (map[string]runtime.MountHolder, error) {
 	return f.sources, f.err
 }
 
@@ -109,8 +109,8 @@ func TestReapNeedsBothUnmountedAndOld(t *testing.T) {
 	justWritten := runFolder(t, root, "coop-run-starting", "daemon-a", time.Minute)
 	notOurs := writeDirEntry(t, root, "someone-elses-dir", 3*time.Hour)
 
-	removed, err := ReapOrphanRunfiles(context.Background(),
-		fakeMounts{daemon: "daemon-a", sources: map[string]bool{inUse: true}}, cfg, time.Now())
+	removed, _, err := ReapOrphanRunfiles(context.Background(),
+		fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{inUse: {}}}, cfg, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,13 +135,69 @@ func TestReapPreservesRunDirectoryWhileAChildArtifactIsMounted(t *testing.T) {
 	cfg, root := newRunfiles(t)
 	run := runFolder(t, root, "coop-run-live", "daemon-a", 3*time.Hour)
 	artifact := filepath.Join(run, "env")
-	removed, err := ReapOrphanRunfiles(context.Background(),
-		fakeMounts{daemon: "daemon-a", sources: map[string]bool{artifact: true}}, cfg, time.Now())
+	removed, _, err := ReapOrphanRunfiles(context.Background(),
+		fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{artifact: {}}}, cfg, time.Now())
 	if err != nil || removed != 0 {
 		t.Fatalf("mounted run directory reap = %d, %v", removed, err)
 	}
 	if _, err := os.Stat(artifact); err != nil {
 		t.Fatalf("mounted artifact was reaped with its parent: %v", err)
+	}
+}
+
+// Doctor reports a run folder over a day old whose owner is gone, so for each one the sweep keeps it
+// says why: the box that still mounts it, the removal that failed, or neither when its records do not
+// prove the run stopped. A folder it removed, or one too young for doctor, needs no reason.
+func TestReapRunfilesSaysWhyItKeptALeftoverRunFolder(t *testing.T) {
+	cfg, root := newRunfiles(t)
+	workspace := t.TempDir()
+	gone := goneSupervisorLabel(t, workspace)
+	day := 2 * leftoverRunAge
+	mounted := runFolderBy(t, root, "coop-run-mounted", gone, true, "daemon-a", day)
+	young := runFolderBy(t, root, "coop-run-young", gone, true, "daemon-a", 3*time.Hour)
+	elsewhere := runFolderBy(t, root, "coop-run-elsewhere", gone, true, "daemon-b", day)
+	stuck := runFolderBy(t, root, "coop-run-stuck", gone, true, "daemon-a", day)
+	removable := runFolderBy(t, root, "coop-run-removable", gone, true, "daemon-a", day)
+	// A folder whose entries cannot be unlinked, as one a box left read-only would be.
+	locked := filepath.Join(stuck, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	when := time.Now().Add(-day)
+	if err := os.Chtimes(stuck, when, when); err != nil {
+		t.Fatal(err)
+	}
+	holder := runtime.MountHolder{Container: "coop-box-1", WorkingDir: "/work/project"}
+
+	removed, kept, err := reapOrphanRunfiles(context.Background(), fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{
+		filepath.Join(mounted, "env"): holder,
+		filepath.Join(young, "env"):   holder,
+	}}, cfg, time.Now(), localHost(), time.Time{})
+	if removed != 1 || exists(removable) || err == nil {
+		t.Fatalf("reap = %d, %v (removable folder left: %v); want the removable one gone and the failed removal returned", removed, err, exists(removable))
+	}
+	reasons := map[string]KeptRunFolder{}
+	for _, why := range kept {
+		reasons[filepath.Base(why.Path)] = why
+	}
+	if why := reasons["coop-run-mounted"]; why.Box != holder.Container || why.Workspace != holder.WorkingDir || why.Path != mounted {
+		t.Errorf("the mounted folder's reason = %+v, want the box that mounts it", why)
+	}
+	if why, ok := reasons["coop-run-elsewhere"]; !ok || why != (KeptRunFolder{Path: elsewhere}) {
+		t.Errorf("the unproven folder's reason = %+v (recorded: %v), want one naming no box or error", why, ok)
+	}
+	if why := reasons["coop-run-stuck"]; why.Error == "" || !exists(stuck) {
+		t.Errorf("the folder that could not be removed has reason %+v, want its removal error", why)
+	}
+	if len(kept) != 3 {
+		t.Errorf("kept = %+v, want reasons for exactly the mounted, unproven and stuck folders", kept)
 	}
 }
 
@@ -156,8 +212,8 @@ func TestReapRunfilesJudgesARunFolderOnlyByItsOwnDaemon(t *testing.T) {
 	elsewhere := runFolder(t, root, "coop-run-elsewhere", "daemon-b", 3*time.Hour)
 	unknown := runFolder(t, root, "coop-run-unknown", "", 3*time.Hour)
 
-	removed, err := ReapOrphanRunfiles(context.Background(),
-		fakeMounts{daemon: "daemon-a", sources: map[string]bool{}}, cfg, time.Now())
+	removed, _, err := ReapOrphanRunfiles(context.Background(),
+		fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{}}, cfg, time.Now())
 	if err != nil || removed != 1 {
 		t.Fatalf("reap = %d, %v; want this daemon's one orphaned run folder", removed, err)
 	}
@@ -173,7 +229,7 @@ func TestReapRunfilesJudgesARunFolderOnlyByItsOwnDaemon(t *testing.T) {
 	// An unfrozen runtime names no daemon: Apple's container, or one the sweep could not pin. Its
 	// listing proves no run folder unused, though what needs no daemon's word still goes.
 	client := writeDirEntry(t, root, "coop-docker-client-1", 3*time.Hour)
-	removed, err = ReapOrphanRunfiles(context.Background(), fakeMounts{sources: map[string]bool{}}, cfg, time.Now())
+	removed, _, err = ReapOrphanRunfiles(context.Background(), fakeMounts{sources: map[string]runtime.MountHolder{}}, cfg, time.Now())
 	if err != nil || removed != 1 || exists(client) || !exists(elsewhere) || !exists(unknown) {
 		t.Fatalf("reap by an unfrozen runtime = %d, %v; want only the client folder removed", removed, err)
 	}
@@ -223,8 +279,8 @@ func TestReapRunfilesJudgesARunFolderByItsOwnerAndDaemon(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, root := newRunfiles(t)
 			run := runFolderBy(t, root, "coop-run-1", tc.owner, tc.started, tc.daemon, tc.age)
-			removed, err := reapOrphanRunfiles(context.Background(),
-				fakeMounts{daemon: "daemon-a", sources: map[string]bool{}}, cfg, now, localHost(), tc.boot)
+			removed, _, err := reapOrphanRunfiles(context.Background(),
+				fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{}}, cfg, now, localHost(), tc.boot)
 			want := 0
 			if tc.removed {
 				want = 1
@@ -260,8 +316,8 @@ func TestReapRunfilesJudgesAnEditorHandoffFolderByItsOwner(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, root := newRunfiles(t)
 			folder := runFolderBy(t, root, mcpHandoffDirPrefix+"1", tc.owner, false, "", tc.age)
-			removed, err := reapOrphanRunfiles(context.Background(),
-				fakeMounts{daemon: "daemon-a", sources: map[string]bool{}}, cfg, now, localHost(), bootedRecently)
+			removed, _, err := reapOrphanRunfiles(context.Background(),
+				fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{}}, cfg, now, localHost(), bootedRecently)
 			if err != nil || exists(folder) == tc.removed {
 				t.Fatalf("reap = %d, %v (folder left: %v); want removed %v", removed, err, exists(folder), tc.removed)
 			}
@@ -307,7 +363,7 @@ func TestReapRunfilesKeepsAFolderWhoseOwnerRecordIsIncomplete(t *testing.T) {
 	if err := os.Chtimes(run, when, when); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := reapOrphanRunfiles(context.Background(), fakeMounts{daemon: "daemon-a", sources: map[string]bool{}},
+	removed, _, err := reapOrphanRunfiles(context.Background(), fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{}},
 		cfg, time.Now(), localHost(), time.Now().Add(-time.Hour))
 	if err != nil || removed != 0 || !exists(run) {
 		t.Fatalf("reap = %d, %v; want the folder kept", removed, err)
@@ -380,7 +436,7 @@ func TestReapRunfilesRefusesAListingFromAnUnprovenDaemon(t *testing.T) {
 	client := writeDirEntry(t, root, "coop-docker-client-1", 3*time.Hour)
 
 	lister := fakeMounts{daemon: "daemon-a", err: errors.New("Docker daemon identity changed; custody remains pending")}
-	removed, err := ReapOrphanRunfiles(context.Background(), lister, cfg, time.Now())
+	removed, _, err := ReapOrphanRunfiles(context.Background(), lister, cfg, time.Now())
 	if !errors.Is(err, ErrMountsUnknown) || removed != 0 {
 		t.Fatalf("reap = %d, %v; want ErrMountsUnknown and nothing removed", removed, err)
 	}
@@ -443,7 +499,7 @@ func TestReapRunfilesCoversCoopClientConfigs(t *testing.T) {
 	starting := writeDirEntry(t, root, "coop-docker-client-012", time.Minute)
 	notOurs := writeDirEntry(t, root, "someone-elses-dir", 3*time.Hour)
 
-	removed, err := ReapOrphanRunfiles(context.Background(), fakeMounts{daemon: "daemon-a", sources: map[string]bool{}}, cfg, time.Now())
+	removed, _, err := ReapOrphanRunfiles(context.Background(), fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{}}, cfg, time.Now())
 	if err != nil || removed != 3 {
 		t.Fatalf("reap = %d, %v; want 3", removed, err)
 	}
@@ -473,7 +529,7 @@ func TestReapTempLeavesDockerClientConfigs(t *testing.T) {
 			docker := writeDirEntry(t, dir, "coop-docker-client-123", 3*time.Hour)
 			compose := writeDirEntry(t, dir, "coop-compose-client-456", 3*time.Hour)
 
-			removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{sources: map[string]bool{}}, dir, time.Now())
+			removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{sources: map[string]runtime.MountHolder{}}, dir, time.Now())
 			if err != nil || removed != 1 {
 				t.Fatalf("reap = %d, %v; want 1", removed, err)
 			}
@@ -496,7 +552,7 @@ func TestReapTempRemovesKilledCommandInputs(t *testing.T) {
 		old = append(old, writeDirEntry(t, dir, name, 3*time.Hour))
 	}
 	fresh := writeDirEntry(t, dir, "coop-compose-4", time.Minute)
-	removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{sources: map[string]bool{}}, dir, time.Now())
+	removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{sources: map[string]runtime.MountHolder{}}, dir, time.Now())
 	if err != nil || removed != len(old) {
 		t.Fatalf("reap = %d, %v; want %d", removed, err, len(old))
 	}
@@ -518,7 +574,7 @@ func TestReapTempKeepsRunFolders(t *testing.T) {
 	run := writeDirEntry(t, dir, "coop-run-1", 72*time.Hour)
 	audit := writeDirEntry(t, dir, "coop-audit-trees-1", 72*time.Hour)
 
-	removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{daemon: "daemon-a", sources: map[string]bool{}}, dir, time.Now())
+	removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{}}, dir, time.Now())
 	if err != nil || removed != 1 || exists(audit) {
 		t.Fatalf("reap = %d, %v (audit snapshot left: %v); want only the audit snapshot removed", removed, err, exists(audit))
 	}
@@ -559,7 +615,7 @@ func TestReapRunfilesRefusesALinkedOrForeignRoot(t *testing.T) {
 			writeDirEntry(t, target, "coop-docker-client-123", 3*time.Hour)
 			setup(t, runfiles, target)
 
-			removed, err := ReapOrphanRunfiles(context.Background(), fakeMounts{sources: map[string]bool{}}, cfg, time.Now())
+			removed, _, err := ReapOrphanRunfiles(context.Background(), fakeMounts{sources: map[string]runtime.MountHolder{}}, cfg, time.Now())
 			if err == nil || removed != 0 {
 				t.Fatalf("reap of a %s runfiles = %d, %v; want a refusal", name, removed, err)
 			}
@@ -574,7 +630,7 @@ func TestReapRunfilesRefusesALinkedOrForeignRoot(t *testing.T) {
 // the runtime nothing, so an unavailable runtime is no error there.
 func TestReapRunfilesWithoutARootDoesNothing(t *testing.T) {
 	cfg := &config.Config{BoxHome: filepath.Join(t.TempDir(), "box-home")}
-	removed, err := ReapOrphanRunfiles(context.Background(), fakeMounts{err: errors.New("cannot connect to the docker daemon")}, cfg, time.Now())
+	removed, _, err := ReapOrphanRunfiles(context.Background(), fakeMounts{err: errors.New("cannot connect to the docker daemon")}, cfg, time.Now())
 	if err != nil || removed != 0 {
 		t.Fatalf("reap without a root = %d, %v; want 0, nil", removed, err)
 	}
@@ -592,7 +648,7 @@ func TestReapTouchesOnlyCoopEntries(t *testing.T) {
 		writeEntry(t, dir, name, 72*time.Hour)
 	}
 	removed, err := ReapOrphanTempEntries(
-		context.Background(), fakeMounts{sources: map[string]bool{}}, dir, time.Now(),
+		context.Background(), fakeMounts{sources: map[string]runtime.MountHolder{}}, dir, time.Now(),
 	)
 	if err != nil {
 		t.Fatal(err)

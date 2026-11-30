@@ -252,7 +252,7 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 
 	a.doctorReportOrphanBoxes(report, repo, withoutProject)
 	root, leftovers, err := box.LeftoverRunFolders(a.cfg, time.Now())
-	reportLeftoverRunFolders(report, root, leftovers, err)
+	reportLeftoverRunFolders(report, a.rt.Name, root, leftovers, readKeptRunFolders(a.cfg), err)
 	return report.print(), nil
 }
 
@@ -409,22 +409,74 @@ func reportOrphanSurvey(report *doctorReport, rtName string, survey box.OrphanSu
 
 // reportLeftoverRunFolders adds the run folders killed runs left in root (box.LeftoverRunFolders).
 // Like abandoned boxes, they are host hygiene outside the tally, and doctor only looks: the daily
-// cleanup removes each one once it can prove nothing still uses it.
-func reportLeftoverRunFolders(report *doctorReport, root string, leftovers []string, err error) {
-	section := "Leftover run folders"
-	switch n := len(leftovers); {
-	case err != nil:
-		report.section(section).add(doctorRow{outcome: doctorNote,
+// cleanup removes each one once it can prove nothing still uses it. kept is why the last cleanup
+// kept a folder, by path; a folder it said nothing about is one it has yet to judge. rtName is the
+// command that removes a box by hand.
+func reportLeftoverRunFolders(report *doctorReport, rtName, root string, leftovers []string, kept map[string]box.KeptRunFolder, err error) {
+	if err != nil {
+		report.section("Leftover run folders").add(doctorRow{outcome: doctorNote,
 			label: "Could not check for leftover run folders", reason: sentence(firstLine(err))})
+		return
+	}
+	var unexplained, failed, unproven []string
+	var failure string
+	type holder struct{ box, workspace string }
+	var holders []holder
+	mounted := map[holder][]string{}
+	for _, path := range leftovers {
+		why, ok := kept[path]
+		switch {
+		case !ok:
+			unexplained = append(unexplained, path)
+		case why.Box != "":
+			h := holder{why.Box, why.Workspace}
+			if mounted[h] == nil {
+				holders = append(holders, h)
+			}
+			mounted[h] = append(mounted[h], path)
+		case why.Error != "":
+			if failure == "" {
+				failure = why.Error
+			}
+			failed = append(failed, path)
+		default:
+			unproven = append(unproven, path)
+		}
+	}
+	switch n := len(unexplained); {
 	case n == 1:
-		report.section(section).add(doctorRow{outcome: doctorNote,
-			label: "1 folder was left behind by a run that stopped before cleaning up", details: leftovers,
+		report.section("Leftover run folders").add(doctorRow{outcome: doctorNote,
+			label: "1 folder was left behind by a run that stopped before cleaning up", details: unexplained,
 			footer: "Coop's daily cleanup removes it once it can prove nothing still uses it."})
 	case n > 1:
-		report.section(section).add(doctorRow{outcome: doctorNote,
+		report.section("Leftover run folders").add(doctorRow{outcome: doctorNote,
 			label:   fmt.Sprintf("%d folders were left behind by runs that stopped before cleaning up", n),
-			details: leftoverRunFolderLines(root, leftovers),
+			details: leftoverRunFolderLines(root, unexplained),
 			footer:  "Coop's daily cleanup removes each one once it can prove nothing still uses it."})
+	}
+	for _, h := range holders {
+		label := "Box " + h.box
+		if h.workspace != "" {
+			label += " in " + h.workspace
+		}
+		report.section("Run folders a box still uses").add(doctorRow{outcome: doctorNote,
+			label:   fmt.Sprintf("%s still uses %s", label, ui.Count(len(mounted[h]), "leftover run folder")),
+			details: leftoverRunFolderLines(root, mounted[h]),
+			reason:  rtName + " rm -f " + h.box,
+			footer:  "Coop's daily cleanup keeps a folder while a box uses it. If that box's run has stopped, remove the box with the command above, and the next cleanup removes the folder."})
+	}
+	if n := len(failed); n > 0 {
+		report.section("Run folders Coop could not remove").add(doctorRow{outcome: doctorNote,
+			label:   "Coop's daily cleanup could not remove " + ui.Count(n, "leftover run folder"),
+			details: leftoverRunFolderLines(root, failed),
+			reason:  failure,
+			footer:  "It tries again each day. Fix what stops it, or remove the folder yourself."})
+	}
+	if n := len(unproven); n > 0 {
+		report.section("Run folders whose run may still be going").add(doctorRow{outcome: doctorNote,
+			label:   fmt.Sprintf("Coop's daily cleanup kept %s whose run may still be going", ui.Count(n, "leftover run folder")),
+			details: leftoverRunFolderLines(root, unproven),
+			footer:  "It removes each one once it can prove the run has stopped."})
 	}
 }
 

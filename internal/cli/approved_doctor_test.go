@@ -35,7 +35,8 @@ type doctorEvidence struct {
 	taskErr    string // the task-channel probe produced nothing; this is why
 	boxes      box.OrphanSurvey
 	surveyErr  string
-	leftovers  int // run folders killed runs left in the runfiles root
+	leftovers  int                          // run folders killed runs left in the runfiles root
+	kept       map[string]box.KeptRunFolder // why the daily cleanup kept them, by path
 }
 
 // allPassed is the evidence of a healthy run on the shared image: every check ran and held.
@@ -127,7 +128,7 @@ func (e doctorEvidence) survey(report *doctorReport) {
 	for i := range e.leftovers {
 		leftovers = append(leftovers, fmt.Sprintf("%s/coop-run-%d", root, 1000+i))
 	}
-	reportLeftoverRunFolders(report, root, leftovers, nil)
+	reportLeftoverRunFolders(report, "docker", root, leftovers, e.kept, nil)
 }
 
 func TestApprovedDoctorReports(t *testing.T) {
@@ -212,6 +213,17 @@ func TestApprovedDoctorReports(t *testing.T) {
 		{"18t-doctor-leftover-run-folder", func() doctorEvidence {
 			e := allPassed()
 			e.leftovers = 1
+			return e
+		}},
+		{"18u-doctor-kept-run-folders", func() doctorEvidence {
+			e := allPassed()
+			e.leftovers = 4
+			root := "/Users/me/.config/coop/runfiles/"
+			e.kept = map[string]box.KeptRunFolder{
+				root + "coop-run-1000": {Path: root + "coop-run-1000", Box: "coop-box-1a2b", Workspace: "/Users/me/old-project"},
+				root + "coop-run-1001": {Path: root + "coop-run-1001", Error: "unlinkat " + root + "coop-run-1001/locked/file: permission denied"},
+				root + "coop-run-1002": {Path: root + "coop-run-1002"},
+			}
 			return e
 		}},
 		{"18q-doctor-kernel-protection", func() doctorEvidence {

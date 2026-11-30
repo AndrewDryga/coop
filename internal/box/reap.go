@@ -92,7 +92,17 @@ type mountLister interface {
 	// ComposeBinding names the daemon a runtime frozen by FreezeCompose lists, and only that one;
 	// an unfrozen runtime names none.
 	ComposeBinding() (endpoint, daemonID string)
-	MountSourcesByLabel(ctx context.Context, key, value string) (map[string]bool, error)
+	MountSourcesByLabel(ctx context.Context, key, value string) (map[string]runtime.MountHolder, error)
+}
+
+// KeptRunFolder is a run folder over a day old that a sweep kept, and why: a box still mounts it,
+// removing it failed, or, with neither set, its records do not prove its run has stopped. It is
+// what lets doctor say why a leftover it reports is still there.
+type KeptRunFolder struct {
+	Path      string `json:"path"`
+	Box       string `json:"box,omitempty"`       // the box that mounts something in it
+	Workspace string `json:"workspace,omitempty"` // the folder that box works in
+	Error     string `json:"error,omitempty"`     // why removing it failed
 }
 
 // ErrMountsUnknown marks a reap that removed nothing because the runtime could not say what boxes
@@ -120,7 +130,8 @@ func ReapOrphanTempEntries(
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrMountsUnknown, err)
 	}
-	return reapOrphanEntries(dir, tempPrefixes, runJudge{}, mounted, now)
+	removed, _, err := reapOrphanEntries(dir, tempPrefixes, runJudge{}, mounted, now)
+	return removed, err
 }
 
 // ReapOrphanRunfiles sweeps Coop's private runfiles root by the same rules, Docker client folders
@@ -131,7 +142,9 @@ func ReapOrphanTempEntries(
 // A run folder is judged only by a frozen runtime, whose whole listing comes from the one daemon
 // it names (runtime.FreezeCompose): the CLI otherwise follows whichever Docker context is current,
 // so a `docker context use` mid-listing could pass one daemon's word off as another's.
-func ReapOrphanRunfiles(ctx context.Context, lister mountLister, cfg *config.Config, now time.Time) (int, error) {
+//
+// kept is each run folder over a day old it left, and why.
+func ReapOrphanRunfiles(ctx context.Context, lister mountLister, cfg *config.Config, now time.Time) (removed int, kept []KeptRunFolder, err error) {
 	host, _ := thisHost()
 	boot, _ := processidentity.BootTime()
 	return reapOrphanRunfiles(ctx, lister, cfg, now, host, boot)
@@ -139,14 +152,14 @@ func ReapOrphanRunfiles(ctx context.Context, lister mountLister, cfg *config.Con
 
 // reapOrphanRunfiles is ReapOrphanRunfiles for a coop on host, on a host that booted at boot (zero
 // when unknown), so tests can judge owners and reboots this process cannot be.
-func reapOrphanRunfiles(ctx context.Context, lister mountLister, cfg *config.Config, now time.Time, host string, boot time.Time) (int, error) {
+func reapOrphanRunfiles(ctx context.Context, lister mountLister, cfg *config.Config, now time.Time, host string, boot time.Time) (int, []KeptRunFolder, error) {
 	root, exists, err := config.ExistingRunfiles(cfg)
 	if err != nil || !exists {
-		return 0, err
+		return 0, nil, err
 	}
 	mounted, err := lister.MountSourcesByLabel(ctx, LabelKey, LabelBox)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrMountsUnknown, err)
+		return 0, nil, fmt.Errorf("%w: %w", ErrMountsUnknown, err)
 	}
 	_, daemon := lister.ComposeBinding()
 	return reapOrphanEntries(root, runfilesPrefixes, runJudge{daemon: daemon, host: host, boot: boot}, mounted, now)
@@ -291,13 +304,15 @@ func LeftoverRunFolders(cfg *config.Config, now time.Time) (root string, leftove
 }
 
 // reapOrphanEntries removes dir's old, unmounted entries with one of prefixes. mounted is what the
-// boxes of judge's daemon mount, and a run folder goes only when judge proves it unused.
-func reapOrphanEntries(dir string, prefixes []string, judge runJudge, mounted map[string]bool, now time.Time) (int, error) {
+// boxes of judge's daemon mount, and a run folder goes only when judge proves it unused. kept is each
+// run folder old enough for doctor to report (leftoverRunAge) that stayed, and why.
+func reapOrphanEntries(dir string, prefixes []string, judge runJudge, mounted map[string]runtime.MountHolder, now time.Time) (int, []KeptRunFolder, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	var removed int
+	var kept []KeptRunFolder
 	var failures []error
 	for _, entry := range entries {
 		name := entry.Name()
@@ -305,34 +320,47 @@ func reapOrphanEntries(dir string, prefixes []string, judge runJudge, mounted ma
 			continue
 		}
 		path := filepath.Join(dir, name)
-		if tempEntryMounted(path, mounted) {
+		info, err := entry.Info()
+		if err != nil {
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil || now.Sub(info.ModTime()) < reapMinimumAge {
+		keep := func(why KeptRunFolder) {
+			if strings.HasPrefix(name, runDirPrefix) && now.Sub(info.ModTime()) >= leftoverRunAge {
+				why.Path = path
+				kept = append(kept, why)
+			}
+		}
+		if holder, ok := tempEntryMounted(path, mounted); ok {
+			keep(KeptRunFolder{Box: holder.Container, Workspace: holder.WorkingDir})
+			continue
+		}
+		if now.Sub(info.ModTime()) < reapMinimumAge {
 			continue
 		}
 		if slices.ContainsFunc(ownedFolderPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) &&
 			!judge.runFolderUnused(path, info.ModTime()) {
+			keep(KeptRunFolder{})
 			continue
 		}
 		if err := os.RemoveAll(path); err != nil {
 			failures = append(failures, err)
+			keep(KeptRunFolder{Error: err.Error()})
 			continue
 		}
 		removed++
 	}
-	return removed, errors.Join(failures...)
+	return removed, kept, errors.Join(failures...)
 }
 
-func tempEntryMounted(path string, mounted map[string]bool) bool {
+// tempEntryMounted reports a box that mounts path or something in it.
+func tempEntryMounted(path string, mounted map[string]runtime.MountHolder) (runtime.MountHolder, bool) {
 	path = filepath.Clean(path)
-	for source := range mounted {
+	for source, holder := range mounted {
 		source = filepath.Clean(source)
 		rel, err := filepath.Rel(path, source)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true
+			return holder, true
 		}
 	}
-	return false
+	return runtime.MountHolder{}, false
 }

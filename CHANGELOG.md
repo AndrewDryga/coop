@@ -20,6 +20,11 @@
   `502 controller model unavailable`. HTTP/2 pings still close a connection whose controller stops
   answering, and the session service now logs why a model request failed.
 
+- **Doctor says why a leftover run folder stays.** The daily cleanup now records why it kept a run
+  folder over a day old, and `coop doctor` shows it under the folder: the box that still uses it,
+  with the command that removes that box, or the error that stopped the removal, or that its run may
+  still be going. A folder the cleanup has not judged yet keeps the old note.
+
 ## 16.0.0
 
 - **API secrets.** A box can use an API token, such as `GH_TOKEN`, without holding it. Save it with

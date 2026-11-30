@@ -15,8 +15,18 @@ import (
 	"time"
 )
 
+// MountHolder is a container that mounts a host path: its name, and the folder it works in, which
+// for a box is the project it was started in.
+type MountHolder struct {
+	Container  string
+	WorkingDir string
+}
+
+// mountHolderFormat is what MountSourcesByLabel inspects of each container.
+const mountHolderFormat = `{"Name":{{json .Name}},"WorkingDir":{{json .Config.WorkingDir}},"Mounts":{{json .Mounts}}}`
+
 // MountSourcesByLabel returns the host paths mounted into every container
-// matching key=value, running or stopped.
+// matching key=value, running or stopped, each with one container that mounts it.
 //
 // It exists so cleanup can ask "is this path in use?" instead of "is this path
 // old?". Age is a guess about a box's lifetime; a mount is a fact about it.
@@ -33,7 +43,7 @@ import (
 func (r Runtime) MountSourcesByLabel(
 	ctx context.Context,
 	key, value string,
-) (map[string]bool, error) {
+) (map[string]MountHolder, error) {
 	if r.kind() == runtimeAppleContainer {
 		return nil, fmt.Errorf("mount inspection is unsupported by %s", r.Name)
 	}
@@ -57,9 +67,9 @@ func (r Runtime) MountSourcesByLabel(
 	if err != nil {
 		return nil, fmt.Errorf("list matching containers: %w", err)
 	}
-	sources := make(map[string]bool)
+	sources := make(map[string]MountHolder)
 	for _, id := range ids {
-		args := []string{"inspect", "--format", "{{json .Mounts}}", id}
+		args := []string{"inspect", "--format", mountHolderFormat, id}
 		out, err := inspect(args...)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -79,15 +89,20 @@ func (r Runtime) MountSourcesByLabel(
 				"run: %s %s: %w", r.Name, strings.Join(args, " "), commandOutputError(err, out),
 			)
 		}
-		var mounts []struct {
-			Source string `json:"Source"`
+		var record struct {
+			Name       string `json:"Name"`
+			WorkingDir string `json:"WorkingDir"`
+			Mounts     []struct {
+				Source string `json:"Source"`
+			} `json:"Mounts"`
 		}
-		if err := json.Unmarshal(bytes.TrimSpace(out), &mounts); err != nil {
+		if err := json.Unmarshal(bytes.TrimSpace(out), &record); err != nil {
 			return nil, fmt.Errorf("decode mounts for container %s: %w", id, err)
 		}
-		for _, mount := range mounts {
+		holder := MountHolder{Container: strings.TrimPrefix(record.Name, "/"), WorkingDir: record.WorkingDir}
+		for _, mount := range record.Mounts {
 			if mount.Source != "" {
-				sources[mount.Source] = true
+				sources[mount.Source] = holder
 			}
 		}
 	}

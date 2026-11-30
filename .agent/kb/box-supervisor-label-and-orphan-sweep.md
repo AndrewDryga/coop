@@ -3,7 +3,7 @@ name: box-supervisor-label-and-orphan-sweep
 description: Every box records the host process supervising it, and only a provably dead one authorizes a reap — scoped to the workspace that launched it
 subsystem: box
 sources: [internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 A box outlives the coop that started it whenever that coop dies by SIGKILL: `--rm` is the docker
 CLIENT's promise, no Go `defer` runs, and no PID 1 inside the box can help (that limit, and why a
@@ -209,7 +209,16 @@ Remaining leak, until the host's next reboot plus a day: a killed run whose box 
 an unnamed daemon (Docker over TCP or SSH, a context switch, a daemon reset that changed its ID),
 and an owner-less folder from since the last boot. `coop doctor` counts run folders over a day old
 whose owner is gone or unrecorded (`box.LeftoverRunFolders`, read-only, no runtime call) under
-"Leftover run folders", outside the tally. Trap: a shared or network home would let one host's
+"Leftover run folders", outside the tally. The daily pass writes why it kept each such folder into
+its `temp-reap` stamp (versioned JSON, rewritten every pass, empty when it kept none): the box
+that mounts something in it (name and working folder, from `MountSourcesByLabel`), the removal
+error, or neither (its records do not prove the run stopped). Doctor shows those under their own
+sections, with `<runtime> rm -f <box>` for a mounting box; a folder with no recorded reason keeps
+the old note. A killed run's box whose lifeline did not remove it (none started, or it died too) is
+removed only by a sweep in its own workspace, so one in a workspace nobody returns to holds its run
+folder until removed by hand. Trap: a removal that
+fails part-way has already unlinked entries, which refreshes the folder's mtime, so doctor stops
+listing it for a day. Trap: a shared or network home would let one host's
 reboot rule judge another host's owner-less folders; owner records name their host and are never
 judged that way.
 
@@ -304,6 +313,9 @@ Traps:
   point at a fresh temp root.
 
 ## Changelog
+- 2026-11-30 — the daily pass records why it kept a leftover run folder in its stamp and doctor
+  shows it (task 2026-11-30-let-the-daily-cleanup-remove-leftover-run-folder); checked reap.go,
+  tempreap.go, doctor.go, mounts.go.
 - 2026-11-28 — the lifeline also ends its launch's activity record once both box passes succeed
   (task 2026-11-28-clear-a-killed-loop-s-execution-record-and-its-d): a killed loop's record stayed
   listed as stale for good, since no parent process retires it. Checked lifeline.go, run.go,
