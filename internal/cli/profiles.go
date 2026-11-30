@@ -260,8 +260,8 @@ func (a *app) requireProfile(agent, profile string) error {
 	return noAccountErr(agent, profile)
 }
 
-// showProfile answers the one question this depth is asked: which account a run will use, and the
-// commands that act on it. No storage path, token age or "default: yes" ledger — those say
+// showProfile answers the one question this depth is asked: which account a run will use, and every
+// command that would work on it now. No storage path, token age or "default: yes" ledger — those say
 // nothing a person can act on (see .agent/kb/rules/entity-blocks-with-labeled-fields.md).
 func (a *app) showProfile(agent, profile string) (int, error) {
 	if err := a.requireProfile(agent, profile); err != nil {
@@ -288,21 +288,31 @@ func (a *app) showProfile(agent, profile string) (int, error) {
 		fmt.Printf("%s uses %s by default.\n\n", name, profile)
 	}
 
-	fmt.Println(pal.Bold("Use this account:"))
-	fmt.Printf("  %s\n", pal.Cyan("coop "+agent+"@"+profile))
+	account := fmt.Sprintf("coop credentials %s %s ", agent, profile)
+	rows := [][2]string{{"Use this account:", "coop " + agent + "@" + profile}}
 	if !isDefault {
-		fmt.Printf("\n%s\n", pal.Bold("Use it by default:"))
-		fmt.Printf("  %s\n", pal.Cyan(fmt.Sprintf("coop credentials %s %s default", agent, profile)))
+		rows = append(rows, [2]string{"Use it by default:", account + "default"})
 	}
-	// An env-backed account is refreshed by editing the env file, so offering `coop login` for it
-	// would name the wrong mechanism; a broken one already printed its login above.
+	// An env-backed account lives in the env file: editing that file is how it is renewed, copied or
+	// removed, so login, export and rm would name the wrong mechanism. A broken account already
+	// printed its login above, and has nothing to export.
 	if need == agents.SignedIn && !env {
-		fmt.Printf("\n%s\n", pal.Bold("Sign in again:"))
-		fmt.Printf("  %s\n", pal.Cyan(login))
+		rows = append(rows, [2]string{"Sign in again:", login}, [2]string{"Copy or move it:", account + "export"})
 	}
-	if isDefault {
-		fmt.Printf("\n%s\n", pal.Bold("Manage accounts:"))
-		fmt.Printf("  %s\n", pal.Cyan("coop credentials "+agent))
+	// rm refuses the default while another account could take over, so it is offered only when it works.
+	profiles, listErr := box.EffectiveProfiles(a.cfg, agent)
+	others := listErr != nil || slices.ContainsFunc(profiles, func(p string) bool { return p != profile })
+	if !env && !(isDefault && others) {
+		rows = append(rows, [2]string{"Remove it:", account + "rm"})
+	}
+	rows = append(rows, [2]string{"Manage accounts:", "coop credentials " + agent})
+
+	width := 0
+	for _, row := range rows {
+		width = max(width, utf8.RuneCountInString(row[0]))
+	}
+	for _, row := range rows {
+		fmt.Printf("%s %s\n", pal.Bold(padRight(row[0], width)), pal.Cyan(row[1]))
 	}
 	return 0, nil
 }

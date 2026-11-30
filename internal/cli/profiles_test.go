@@ -623,3 +623,16 @@ func TestRemoveTheLastAccount(t *testing.T) {
 		t.Errorf("default = %q after removing it", got)
 	}
 }
+
+// The account view offers only commands that would work: rm refuses the default while another
+// account could take over, so the default's view leaves it out and still offers export.
+func TestAccountViewLeavesOutARemovalThatWouldBeRefused(t *testing.T) {
+	cfg := freshConfig(t)
+	writeAccount(t, cfg, "claude", "personal", claudeReadyCredential)
+	writeAccount(t, cfg, "claude", "personal_backup", claudeReadyCredential)
+	setDefault(t, cfg, "claude", "personal")
+	out := showProfileOutput(t, cfg, "claude", "personal")
+	if strings.Contains(out, "personal rm") || !strings.Contains(out, "Copy or move it:  coop credentials claude personal export") {
+		t.Errorf("default account view with another account present:\n%s", out)
+	}
+}

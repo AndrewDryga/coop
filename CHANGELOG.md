@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop credentials <agent> <account>` lists every command that works on that account, on
+  aligned rows: use it, make it the default, sign in again, copy or move it with `export`, remove
+  it, and manage all accounts.
 - **Breaking: `coop check-secrets` is now `coop secrets find`.** It takes the same
   `--include-ignored` option and exits the same way. The old name is an unknown command, so
   update scripts and CI jobs that run it.
