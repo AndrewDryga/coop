@@ -263,3 +263,35 @@ func TestContextTaskThatCannotBeReadIsACommandFailure(t *testing.T) {
 		t.Errorf("coop context on an unreadable task = (%d, %v), want exit 1 in the shared block", code, err)
 	}
 }
+
+// A task that lists no paths says so, so the answer does not read as if --task were ignored. A task
+// that lists paths says nothing extra, and the note never reaches the JSON on stdout.
+func TestContextTaskWithoutPathsSaysSo(t *testing.T) {
+	repo, a := contextTaskFixture(t, "login-retries", "")
+	ctxWrite(t, filepath.Join(repo, "a", tasksRoot, stateTodo, "bare", "task.md"), "# Bare\n")
+	const note = "Task bare lists no paths, so it adds no files to the selection.\n"
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--task", "bare"}, note},
+		{[]string{"--task", "bare", "--json"}, note},
+		{[]string{"--task", "login-retries"}, ""},
+	} {
+		var code int
+		var err error
+		var stdout string
+		stderr := captureStderr(t, func() {
+			stdout = captureStdout(t, func() { code, err = a.cmdContext(tc.args) })
+		})
+		if code != 0 || err != nil {
+			t.Fatalf("coop context %v = (%d, %v)", tc.args, code, err)
+		}
+		if stderr != tc.want {
+			t.Errorf("coop context %v stderr = %q, want %q", tc.args, stderr, tc.want)
+		}
+		if strings.Contains(stdout, "lists no paths") {
+			t.Errorf("coop context %v put the note in its answer:\n%s", tc.args, stdout)
+		}
+	}
+}

@@ -248,7 +248,7 @@ func parseGitStatusPaths(out []byte) ([]string, error) {
 
 // taskScopePaths reads a task's declared scope: a `paths:` frontmatter list in its task.md — a YAML
 // flow list, a block list, or a bare space/comma-separated scalar. A task without one contributes
-// nothing.
+// nothing, and says so.
 func (a *app) taskScopePaths(repo, id string, queueFlags []string) ([]string, error) {
 	rels, err := tasks.TaskQueues(a.cfg, repo, queueFlags)
 	if err != nil {
@@ -270,7 +270,13 @@ func (a *app) taskScopePaths(repo, id string, queueFlags []string) ([]string, er
 	if err != nil {
 		return nil, ui.CommandFailed(fmt.Sprintf("Cannot read task %q", t.ID), safeErrorText(err))
 	}
-	return tasks.FrontmatterList(string(data), "paths"), nil
+	declared := tasks.FrontmatterList(string(data), "paths")
+	if len(declared) == 0 {
+		// Otherwise the answer reads exactly like a run without --task, as if the task were ignored.
+		// On stderr, so --json and --rendered output stays only the answer.
+		ui.Note("Task %s lists no paths, so it adds no files to the selection.", ui.SafeInline(t.ID))
+	}
+	return declared, nil
 }
 
 // contextReport answers "which instructions apply to this work" — the selected work at the top,

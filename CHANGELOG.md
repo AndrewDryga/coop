@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop context --task <id>` says when the task lists no paths. Before, its answer looked the same
+  as plain `coop context`, as if the task were ignored.
 - `coop tasks watch --json` writes an empty `tasks`, `executions` or `forks` list as `[]`. Before,
   an empty list came out as `null`.
 - When a launch, loop or `coop fork stop` recovers interrupted filtered network runs, its note now
