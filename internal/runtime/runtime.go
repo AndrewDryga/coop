@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/processidentity"
 )
 
 // killGrace is how long a canceled RunInterruptible waits after SIGTERM for the box to exit
@@ -506,7 +508,7 @@ func killGroup(pid int, done <-chan error) error {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if leaderDone && !processGroupAlive(pid) {
+		if leaderDone && !processidentity.GroupAlive(pid) {
 			return nil
 		}
 		select {
@@ -547,17 +549,12 @@ func signalGroup(pid int, sig syscall.Signal) {
 	}
 }
 
-func processGroupAlive(pid int) bool {
-	err := syscall.Kill(-pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
-
 func waitProcessGroupGone(pid int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
-	for processGroupAlive(pid) && time.Now().Before(deadline) {
+	for processidentity.GroupAlive(pid) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	return !processGroupAlive(pid)
+	return !processidentity.GroupAlive(pid)
 }
 
 // exitCode maps a cmd.Run/Wait error to coop's convention: a clean exit is (0, nil), a non-zero

@@ -32,6 +32,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/ladder"
 	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/session"
 	"github.com/AndrewDryga/coop/internal/workerproto"
@@ -1927,7 +1928,7 @@ func (r *sessionTurnRunner) failedSessionProcessGone(id string) error {
 	if child == nil {
 		return nil
 	}
-	if child.cmd == nil || child.cmd.Process == nil || !child.exited.Load() || sessionACPGroupAlive(child.cmd.Process.Pid) {
+	if child.cmd == nil || child.cmd.Process == nil || !child.exited.Load() || processidentity.GroupAlive(child.cmd.Process.Pid) {
 		return acpFailure(sessionACPCleanupError, "ACP process cleanup remains unproven")
 	}
 	delete(r.failedProcesses, id)
@@ -2838,7 +2839,7 @@ func (p *sessionACPProcess) stopProcess() error {
 			}
 		}
 	}
-	if p.cmd.Process != nil && sessionACPGroupAlive(p.cmd.Process.Pid) {
+	if p.cmd.Process != nil && processidentity.GroupAlive(p.cmd.Process.Pid) {
 		signalSessionACPGroup(p.cmd.Process.Pid, syscall.SIGKILL)
 		if !waitSessionACPGroupGone(p.cmd.Process.Pid, sessionACPKillGrace) {
 			return acpFailure(sessionACPCleanupError, "ACP process group survived cleanup")
@@ -2883,21 +2884,12 @@ func signalSessionACPGroup(pid int, signal syscall.Signal) {
 	}
 }
 
-// sessionACPGroupAlive reports whether any process of the child's group still runs. Zombies do not
-// count (sessionACPGroupRuns): one nothing reaps would fail every cleanup of its session forever.
-func sessionACPGroupAlive(pid int) bool {
-	if err := syscall.Kill(-pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
-		return false
-	}
-	return sessionACPGroupRuns(pid)
-}
-
 func waitSessionACPGroupGone(pid int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
-	for sessionACPGroupAlive(pid) && time.Now().Before(deadline) {
+	for processidentity.GroupAlive(pid) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	return !sessionACPGroupAlive(pid)
+	return !processidentity.GroupAlive(pid)
 }
 
 type sessionACPFrame struct {

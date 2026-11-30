@@ -28,6 +28,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/preset"
+	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -986,8 +987,7 @@ func (g *acpChildGroups) remove(pgid int, child *acpChildGroup) {
 	}
 }
 
-// running reports whether a process group superID started still exists. Only the kernel's "no such
-// group" proves one gone; any other answer counts as running.
+// running reports whether a process group superID started still runs (processidentity.GroupAlive).
 func (g *acpChildGroups) running(superID string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -995,7 +995,7 @@ func (g *acpChildGroups) running(superID string) bool {
 		if child.superID != superID {
 			continue
 		}
-		if !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
+		if processidentity.GroupAlive(pgid) {
 			return true
 		}
 		delete(g.groups, pgid)
@@ -1634,11 +1634,8 @@ func stopACPChild(pgid int, grace time.Duration) {
 
 func waitACPProcessGroupGone(pgid int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if err := syscall.Kill(-pgid, 0); errors.Is(err, syscall.ESRCH) {
-			return true
-		}
+	for processidentity.GroupAlive(pgid) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+	return !processidentity.GroupAlive(pgid)
 }

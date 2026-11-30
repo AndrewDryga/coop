@@ -1,6 +1,6 @@
 //go:build linux
 
-package sessionsvc
+package processidentity
 
 import (
 	"bytes"
@@ -9,13 +9,10 @@ import (
 	"strconv"
 )
 
-// sessionACPGroupRuns reports whether a process of group pgid still runs, once kill(-pgid, 0) has
-// found the group. Linux keeps a zombie in its group until its parent reaps it, and an orphan's
-// parent is PID 1: when that is Coop itself (a worker container started without an init), nothing
-// ever reaps it, so the group check would count a dead member forever. A zombie holds no files and
-// no descriptors, so it is not left to clean up. A group /proc does not show at all (hidepid) still
-// counts as running.
-func sessionACPGroupRuns(pgid int) bool {
+// platformGroupRuns reports whether a process of group pgid other than a zombie still runs, once
+// kill(-pgid, 0) has found the group. Whatever /proc cannot answer counts as running: an unreadable
+// /proc, a stat line that does not parse, or a group it does not show at all (hidepid).
+func platformGroupRuns(pgid int) bool {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return true

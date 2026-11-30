@@ -33,6 +33,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/session"
 	"github.com/AndrewDryga/coop/internal/testutil/nativeauth"
@@ -4481,7 +4482,7 @@ func TestSessionACPStopKillsResidualGroupAfterLeaderExits(t *testing.T) {
 	case <-time.After(wait.Deadline):
 		t.Fatal("residual process not reaped")
 	}
-	if sessionACPGroupAlive(cmd.Process.Pid) {
+	if processidentity.GroupAlive(cmd.Process.Pid) {
 		t.Fatal("residual group survived")
 	}
 	if err := process.stop(); err != nil {

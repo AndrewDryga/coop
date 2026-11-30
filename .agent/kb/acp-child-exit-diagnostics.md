@@ -2,7 +2,7 @@
 name: acp-child-exit-diagnostics
 description: stdout EOF can precede stderr collection, and a fast-failing child can exit before its first frame is written; both wait briefly for the exit before rendering safe setup guidance
 subsystem: acp
-sources: [internal/sessionsvc/acp.go, internal/sessionsvc/acp_group_linux.go, internal/sessionsvc/acp_test.go]
+sources: [internal/sessionsvc/acp.go, internal/processidentity/group_linux.go, internal/sessionsvc/acp_test.go]
 updated: 2026-11-30
 ---
 
@@ -35,12 +35,15 @@ always means the child's side is gone.
 After the child exits, `stopProcess` proves its process group gone. A worker container started
 without an init runs Coop as PID 1, which inherits every orphan and reaps only what it started,
 so a member the child left behind stays a zombie for good, and `kill(-pgid, 0)` still finds it.
-`sessionACPGroupAlive` therefore ignores zombies on Linux (`acp_group_linux.go`, via `/proc`);
+`processidentity.GroupAlive` therefore ignores zombies on Linux (`group_linux.go`, via `/proc`);
 counting one failed the turn cleanup, every janitor retry and every close of that session.
+The editor proxy's inner-child checks (`cli`) and runtime's `killGroup` use the same check.
 The reshaped stdout pipe above did not cause this: the zombie regression fails the same way
 with the old `StdoutPipe`.
 
 ## Changelog
+- 2026-11-30 — moved the zombie-aware check to `processidentity.GroupAlive` and used it in the
+  proxy and runtime too; `testutil/zombiegroup` builds the subreaper fixture for each caller.
 - 2026-11-30 — a fleet soak logged `ACP process group survived cleanup`, then a 500 on close;
   `TestSessionACPStopIgnoresAnUnreapedZombieOfItsGroup` reproduces it under a subreaper.
 - 2026-11-29 — made stdout reader-owned; a regression waits for child exit before

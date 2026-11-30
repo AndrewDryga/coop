@@ -8,7 +8,8 @@
   first process of a container started without `--init`, a process a session left behind stayed
   a zombie, because nothing reaped it. Coop counted it as still running, so the turn logged
   `ACP process group survived cleanup` and every later cleanup and close of that session failed.
-  Coop now ignores zombies when it checks that a session's processes are gone. A close that still
+  Coop now ignores zombies when it checks that a session's processes are gone, and so do the
+  editor proxy's and a cancelled run's own checks. A close that still
   has cleanup pending now answers `503 session_cleanup_error`, which the controller can retry,
   instead of `500 internal_error`. Starting the worker container with `--init` still keeps zombies
   from piling up.
