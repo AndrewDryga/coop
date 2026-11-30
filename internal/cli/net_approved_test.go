@@ -120,11 +120,11 @@ func TestNetPendingListsRequestedSecretLines(t *testing.T) {
 	want := "⚠ " + netPendingHeadline + "\n\n" +
 		"      .agent/project.yaml requests changes to how its secrets may be used.\n\n" +
 		"  Secrets:\n" +
-		"  FAKE_TOKEN may be used for:\n" +
-		"      GET https://httpbin.org/headers        approved\n" +
-		"    + GET https://httpbin.org/basic-auth/**  requested\n" +
-		"  OLD will no longer be used for:\n" +
-		"    - GET https://old.example/x  removed\n\n" +
+		"    FAKE_TOKEN may be used for:\n" +
+		"        GET https://httpbin.org/headers        approved\n" +
+		"      + GET https://httpbin.org/basic-auth/**  requested\n" +
+		"    OLD will no longer be used for:\n" +
+		"      - GET https://old.example/x  removed\n\n" +
 		"  " + netPendingReview + "\n"
 	if b.String() != want {
 		t.Errorf("pending secrets:\n%s\nwant:\n%s", b.String(), want)

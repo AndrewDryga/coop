@@ -460,7 +460,7 @@ func writeNetPending(w io.Writer, p ui.Palette, access box.NetworkAccess) {
 	// box.secrets is part of the same request, so its lines are shown the way the rules are.
 	if names, sections := secretChangeRows(access.ApprovedSecrets, access.Secrets, netAccessLabels); len(names) != 0 {
 		fmt.Fprintf(w, "\n  %s\n", "Secrets:")
-		writeSecretSections(w, p, names, sections, access.Secrets, 2)
+		writeSecretSections(w, p, names, sections, access.Secrets, 4) // each secret sits under the heading
 	}
 	fmt.Fprintf(w, "\n  %s\n", p.Cyan(remedy))
 }
