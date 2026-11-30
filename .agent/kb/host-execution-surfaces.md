@@ -3,7 +3,7 @@ name: host-execution-surfaces
 description: local execution classifications, fork protections and controller-authorized CI publication
 subsystem: hostsurface
 sources: [internal/hostsurface/hostsurface.go, internal/forkctl/merge.go, internal/forkctl/review.go, internal/forkctl/isolated_candidate.go, internal/cli/checksecrets.go, internal/sessionsvc/review_scan.go, internal/scaffold/stock.go]
-updated: 2026-11-19
+updated: 2026-11-29
 ---
 
 Shared-write boxes can plant metadata that native host tools execute even before a merge,
@@ -26,7 +26,7 @@ Two tiers, decided by the `automatic` result of `Classify`:
   Makefile constantly.
 
 Each finding's `Reason` is ONE sentence naming when the file runs — "Runs during Git operations.",
-"Runs when you use make." — because it is printed under the path in `coop check-secrets` and in the
+"Runs when you use make." — because it is printed under the path in `coop secrets find` and in the
 fork review brief, where a clause like "runs on your machine on `git commit`" read as a fragment of
 somebody else's sentence. Change the wording here and every consumer follows; the TIER
 (`automatic`), not the wording, is what decides whether a merge blocks.
@@ -47,7 +47,7 @@ keep using `Classify` unchanged.
 
 The consumers:
 - `coop fork review` prints all findings; `coop fork merge` blocks on the automatic ones.
-- `coop check-secrets` reports the working tree's changed surfaces (staged, unstaged, untracked),
+- `coop secrets find` reports the working tree's changed surfaces (staged, unstaged, untracked),
   including the Dockerfile and compose files HEAD's project.yaml names (`forkctl.ProjectInputs`,
   the reader fork review and merge use; never the working tree's copy, which is listed itself),
   under `Review files that run commands`, AFTER its verdict; it never changes the exit code, which
@@ -62,6 +62,8 @@ The consumers:
   candidate for controller-authorized publication.
 
 ## Changelog
+- 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task
+  2026-11-29-rename-coop-check-secrets-to-coop-secrets-find).
 - 2026-11-19: check-secrets --include-ignored also classifies the Git-ignored files the box
   can see; the default list is still `git status` only.
 - 2026-11-17: check-secrets lists the box.dockerfile, box.compose and review.compose files that

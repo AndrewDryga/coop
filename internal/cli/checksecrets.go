@@ -23,21 +23,21 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// maxScanBytes caps the file size check-secrets reads; anything larger is data, not a
+// maxScanBytes caps the file size `coop secrets find` reads; anything larger is data, not a
 // secret in source. Matches the fork-merge policy's blob limit.
 const maxScanBytes = 5 << 20
 
-// cmdCheckSecrets scans for secret-looking content so a committed token is caught before
+// findSecrets scans for secret-looking content so a committed token is caught before
 // the repo is handed to an agent. By default it scans the commit-candidate files (tracked +
 // untracked, gitignored excluded) — but a `coop run`/`shell`/`loop` bind-mounts the WHOLE
 // working tree, so a gitignored-but-not-shadowed file is still visible to the agent;
 // `--include-ignored` scans that full visible tree too. Exits non-zero on any hit, and on a
 // scan that could not finish (usable in CI / as a pre-flight check).
-func (a *app) cmdCheckSecrets(args []string) (int, error) {
+func (a *app) findSecrets(args []string) (int, error) {
 	includeIgnored := false
 	for _, x := range args {
 		if x != "--include-ignored" {
-			return 2, extraArgErr(x, "coop check-secrets", "coop check-secrets [--include-ignored]", []string{"--include-ignored"})
+			return 2, extraArgErr(x, "coop secrets find", "coop secrets find [--include-ignored]", []string{"--include-ignored"})
 		}
 		includeIgnored = true
 	}
@@ -47,7 +47,7 @@ func (a *app) cmdCheckSecrets(args []string) (int, error) {
 	}
 	// The exact invocation the user typed, so the retry advice is a command they can press up
 	// and re-run rather than a narrower scan than the one that failed.
-	retry := "coop check-secrets"
+	retry := "coop secrets find"
 	if includeIgnored {
 		retry += " --include-ignored"
 	}
@@ -79,7 +79,7 @@ func (a *app) cmdCheckSecrets(args []string) (int, error) {
 			blankBefore(said)
 			warnBlock(fmt.Sprintf("%s %s not checked", ui.Count(n, "Git-ignored file"), verb),
 				fmt.Sprintf("The box can read %s:\n%s", object, fileList(unscanned)),
-				fmt.Sprintf("Check %s with coop check-secrets --include-ignored.", object))
+				fmt.Sprintf("Check %s with coop secrets find --include-ignored.", object))
 		}
 		// A folder coop could not open was skipped, not checked: every one is named, since a
 		// shortened list would again claim more than the scan saw.
@@ -430,9 +430,9 @@ func scanVisibleTree(l *projectListing, includeIgnored bool) (treeScan, error) {
 	return scan, nil
 }
 
-// projectListing is what one check-secrets run asks Git about the project, asked once: the scan
-// and the blind-spot warning read the same lists rather than running the same Git commands again,
-// and share one shadow decider.
+// projectListing is what one `coop secrets find` run asks Git about the project, asked once: the
+// scan and the blind-spot warning read the same lists rather than running the same Git commands
+// again, and share one shadow decider.
 type projectListing struct {
 	repo     string
 	commit   []string // what Git would commit: tracked plus untracked, gitignored excluded
@@ -506,9 +506,9 @@ func (l *projectListing) visibleTree(withCommit bool) (rels []string, unlisted [
 }
 
 // ignoredAgentFiles lists the gitignored files under .agent/ — coop's own working state (the task
-// queue, logs, notes) that `coop init` ignores but a box still reads. check-secrets scans them by
-// default, so a secret pasted into agent prose isn't a silent, box-readable leak. Empty when git is
-// unavailable or .agent/ has no ignored files (e.g. a repo that doesn't gitignore it — then they're
+// queue, logs, notes) that `coop init` ignores but a box still reads. `coop secrets find` scans them
+// by default, so a secret pasted into agent prose isn't a silent, box-readable leak. Empty when git
+// is unavailable or .agent/ has no ignored files (e.g. a repo that doesn't gitignore it — then they're
 // already untracked/tracked and in the default set). .agent/kb/rules + .agent/skills are tracked, so
 // they arrive via --cached, not here.
 func ignoredAgentFiles(repo string) []string {

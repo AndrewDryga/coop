@@ -175,11 +175,11 @@
 <li><a href="#coop-net-forget-withdraw-this-projects-network-approval">coop net forget</a></li>
 <li><a href="#coop-net-setup-prepare-this-host-for-filtered-networking">coop net setup</a></li>
 <li><a href="#coop-net-recover-clean-up-interrupted-network-runs">coop net recover</a></li>
-<li><a href="#coop-secrets-let-boxes-use-api-secrets-they-never-see">coop secrets</a></li>
+<li><a href="#coop-secrets-keep-api-secrets-out-of-boxes-and-find-exposed-ones">coop secrets</a></li>
+<li><a href="#coop-secrets-find-check-project-files-for-exposed-secrets">coop secrets find</a></li>
 <li><a href="#coop-secrets-ls-list-saved-secrets">coop secrets ls</a></li>
 <li><a href="#coop-secrets-add-save-a-secret-for-the-hosts-it-may-be-sent-to">coop secrets add</a></li>
 <li><a href="#coop-secrets-rm-delete-a-saved-secret">coop secrets rm</a></li>
-<li><a href="#coop-check-secrets-check-project-files-for-exposed-secrets">coop check-secrets</a></li>
 <li><a href="#coop-sign-sign-this-branchs-unpushed-commits-with-your-host-key">coop sign</a></li>
 <li><a href="#coop-init-set-up-coop-in-this-project">coop init</a></li>
 <li><a href="#coop-build-build-the-coop-box-image">coop build</a></li>
@@ -263,7 +263,7 @@ SECURITY &amp; ISOLATION: control access, check isolation, and protect secrets
   coop approve                      review and approve requested project access
   coop net                          manage this project&#39;s network access
   coop secrets                      let boxes use API secrets they never see
-  coop check-secrets                check project files for exposed secrets
+  coop secrets find                 check project files for exposed secrets
   coop sign                         sign unpushed commits with your host key
 
 SETUP &amp; MAINTENANCE: set up projects and manage Coop on this machine
@@ -1655,22 +1655,41 @@ Restore approval:
   Coop normally retries this cleanup automatically.
 
 EXAMPLES
-  coop net recover e644f07a</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-let-boxes-use-api-secrets-they-never-see"><h2>coop secrets: let boxes use API secrets they never see</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets: let boxes use API secrets they never see code example" tabindex="0"><code>Usage: coop secrets [&lt;command&gt;]
+  coop net recover e644f07a</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-keep-api-secrets-out-of-boxes-and-find-exposed-ones"><h2>coop secrets: keep API secrets out of boxes and find exposed ones</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets: keep API secrets out of boxes and find exposed ones code example" tabindex="0"><code>Usage: coop secrets [&lt;command&gt;]
 
 COMMANDS
+  find                  check project files for exposed secrets
   ls                    list saved secrets (also the default)
   add &lt;NAME&gt; &lt;host&gt;...  save a secret for the hosts it may be sent to
   rm &lt;NAME&gt;             delete a saved secret
 
-  A box gets a decoy under the secret&#39;s name. Coop puts the real value in
+  A box gets a decoy under a saved secret&#39;s name. Coop puts the real value in
   place of the decoy only on requests that box.secrets lists in
   .agent/project.yaml and that you approved with coop approve.
 
 EXAMPLES
+  coop secrets find
   coop secrets add GH_TOKEN api.github.com github.com
   coop secrets rm GH_TOKEN
 
-Command options: coop help secrets &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-ls-list-saved-secrets"><h2>coop secrets ls: list saved secrets</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets ls: list saved secrets code example" tabindex="0"><code>Usage: coop secrets ls
+Command options: coop help secrets &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-find-check-project-files-for-exposed-secrets"><h2>coop secrets find: check project files for exposed secrets</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets find: check project files for exposed secrets code example" tabindex="0"><code>Usage: coop secrets find [--include-ignored]
+
+  Checks tracked and untracked files, plus Coop&#39;s task files and notes.
+  Possible secrets are reported by file and line; their values stay hidden.
+  Returns a nonzero status if possible secrets remain or the scan cannot finish.
+
+OPTIONS
+  --include-ignored  also check other Git-ignored files the box can read
+
+FALSE POSITIVES
+  Add the entries printed by a scan to .coopsecretsignore in your project root.
+  Each entry needs a reason. You can edit many entries together in that file.
+
+  IDs stay the same when line numbers change. A changed value or file path,
+  or a removed entry, is checked again.
+
+  .coopsecretsignore skips exact findings in this check.
+  .coopignore hides files from the box.</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-ls-list-saved-secrets"><h2>coop secrets ls: list saved secrets</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets ls: list saved secrets code example" tabindex="0"><code>Usage: coop secrets ls
 
   Shows each secret&#39;s name, the hosts it may be sent to and how runs on this
   machine used it: how many requests carried it, when the last one did, and
@@ -1698,24 +1717,7 @@ EXAMPLES
   remove it from box.secrets and run coop approve.
 
 EXAMPLES
-  coop secrets rm GH_TOKEN</code></pre></div></section><section class="doc-section reference-section" id="coop-check-secrets-check-project-files-for-exposed-secrets"><h2>coop check-secrets: check project files for exposed secrets</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop check-secrets: check project files for exposed secrets code example" tabindex="0"><code>Usage: coop check-secrets [--include-ignored]
-
-  Checks tracked and untracked files, plus Coop&#39;s task files and notes.
-  Possible secrets are reported by file and line; their values stay hidden.
-  Returns a nonzero status if possible secrets remain or the scan cannot finish.
-
-OPTIONS
-  --include-ignored  also check other Git-ignored files the box can read
-
-FALSE POSITIVES
-  Add the entries printed by a scan to .coopsecretsignore in your project root.
-  Each entry needs a reason. You can edit many entries together in that file.
-
-  IDs stay the same when line numbers change. A changed value or file path,
-  or a removed entry, is checked again.
-
-  .coopsecretsignore skips exact findings in this check.
-  .coopignore hides files from the box.</code></pre></div></section><section class="doc-section reference-section" id="coop-sign-sign-this-branchs-unpushed-commits-with-your-host-key"><h2>coop sign: sign this branch&#39;s unpushed commits with your host key</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sign: sign this branch&#39;s unpushed commits with your host key code example" tabindex="0"><code>Usage:
+  coop secrets rm GH_TOKEN</code></pre></div></section><section class="doc-section reference-section" id="coop-sign-sign-this-branchs-unpushed-commits-with-your-host-key"><h2>coop sign: sign this branch&#39;s unpushed commits with your host key</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sign: sign this branch&#39;s unpushed commits with your host key code example" tabindex="0"><code>Usage:
   coop sign [--from &lt;ref&gt;]
 
 OPTIONS

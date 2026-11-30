@@ -15,7 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
-// The approved `coop check-secrets` transcripts. Every one of these drives the REAL command over
+// The approved `coop secrets find` transcripts. Every one of these drives the REAL command over
 // a real temporary project, so the fixture proves the scan's scope sentence, its counting, its
 // copyable exception block and — the point of the whole exercise — that a scan which could not
 // read a file never reports a clean result.
@@ -74,7 +74,7 @@ func runCheckSecrets(t *testing.T, repo string, args []string) (string, int) {
 	t.Helper()
 	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
 	var code int
-	out := captureStderr(t, func() { code, _ = a.cmdCheckSecrets(args) })
+	out := captureStderr(t, func() { code, _ = a.findSecrets(args) })
 	return out, code
 }
 
@@ -282,7 +282,7 @@ func TestApprovedSecretExceptionRoundTrip(t *testing.T) {
 	}
 	wantBlock := "✗ Could not read .coopsecretsignore\n\n" +
 		"      Line 5 needs a finding ID followed by # and your reason.\n\n" +
-		"  Fix the entry, then run coop check-secrets again.\n"
+		"  Fix the entry, then run coop secrets find again.\n"
 	if out != wantBlock {
 		t.Errorf("malformed exception file = %q, want %q", out, wantBlock)
 	}
@@ -314,7 +314,7 @@ func TestSecretExceptionsDoNotReachSharedScanners(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, code := runCheckSecrets(t, repo, nil); code != 0 {
-		t.Fatalf("the reviewed finding still failed check-secrets (%d)", code)
+		t.Fatalf("the reviewed finding still failed secrets find (%d)", code)
 	}
 	content, err := os.ReadFile(filepath.Join(repo, "config", "client.go"))
 	if err != nil {
@@ -350,7 +350,7 @@ func TestIncompleteScanFailsEvenWhenEverythingReadableWasIgnored(t *testing.T) {
 	}
 	want := "✗ Could not finish checking for secrets\n\n" +
 		"      config/credentials.txt could not be read: permission denied.\n\n" +
-		"  Fix the file permissions, then run coop check-secrets again.\n" +
+		"  Fix the file permissions, then run coop secrets find again.\n" +
 		"  No possible secrets were found in the files that could be checked.\n\n" +
 		"1 finding ignored by .coopsecretsignore.\n"
 	if out != want {

@@ -16,16 +16,16 @@ func TestNearestCommand(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{"check-secret", "check-secrets", true}, // dropped a trailing char
-		{"task", "tasks", true},                 // a missing char
-		{"dctor", "doctor", true},               // a missing char
-		{"claud", "claude", true},               // agent name
-		{"lop", "loop", true},                   // 3 runes at distance 1 — the floor allows it
-		{"npm", "", false},                      // 3 runes, but no command within 1 edit
-		{"ls", "", false},                       // 1-2 runes: suggestion-free (routes to the run-in-box hint)
-		{"cp", "", false},                       // ditto
-		{"make", "", false},                     // a real command, far from any subcommand
-		{"python", "", false},                   // ditto
+		{"secret", "secrets", true}, // dropped a trailing char
+		{"task", "tasks", true},     // a missing char
+		{"dctor", "doctor", true},   // a missing char
+		{"claud", "claude", true},   // agent name
+		{"lop", "loop", true},       // 3 runes at distance 1 — the floor allows it
+		{"npm", "", false},          // 3 runes, but no command within 1 edit
+		{"ls", "", false},           // 1-2 runes: suggestion-free (routes to the run-in-box hint)
+		{"cp", "", false},           // ditto
+		{"make", "", false},         // a real command, far from any subcommand
+		{"python", "", false},       // ditto
 	}
 	for _, c := range cases {
 		got, ok := nearestCommand(c.in, cmds)
@@ -63,8 +63,8 @@ func TestUnknownCommandErr(t *testing.T) {
 	// A typo names the FULL rejected command (including coop, so it doesn't read as a rejected
 	// shell command) and corrects it to a whole command, not a bare token. There is no
 	// run-in-the-box fallback: a mistyped coop command is not a request to run a program.
-	s := unknownCommandErr([]string{"check-secret"}, false).Error()
-	for _, want := range []string{`Unknown command "coop check-secret"`, "Did you mean: coop check-secrets"} {
+	s := unknownCommandErr([]string{"secret"}, false).Error()
+	for _, want := range []string{`Unknown command "coop secret"`, "Did you mean: coop secrets"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("unknownCommandErr missing %q in:\n%s", want, s)
 		}

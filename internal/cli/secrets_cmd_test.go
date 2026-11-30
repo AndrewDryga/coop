@@ -98,7 +98,7 @@ func TestSecretsAddNeedsATerminalAndCanBeCancelled(t *testing.T) {
 
 func TestSecretsRefusesUnknownVerbsAndArguments(t *testing.T) {
 	a, _ := secretsApp(t, "x", true)
-	for _, args := range [][]string{{"remove"}, {"--all"}, {"ls", "extra"}, {"rm"}, {"rm", "A", "B"}, {"rm", "--force"}} {
+	for _, args := range [][]string{{"remove"}, {"--all"}, {"ls", "extra"}, {"rm"}, {"rm", "A", "B"}, {"rm", "--force"}, {"find", "extra"}, {"find", "--bogus"}} {
 		if code, err := a.cmdSecrets(args); code != 2 || err == nil {
 			t.Errorf("secrets %q = %d, %v; want a usage error", args, code, err)
 		}

@@ -61,7 +61,7 @@ SECURITY & ISOLATION: control access, check isolation, and protect secrets
   coop approve                      review and approve requested project access
   coop net                          manage this project's network access
   coop secrets                      let boxes use API secrets they never see
-  coop check-secrets                check project files for exposed secrets
+  coop secrets find                 check project files for exposed secrets
   coop sign                         sign unpushed commits with your host key
 
 SETUP & MAINTENANCE: set up projects and manage Coop on this machine

@@ -378,8 +378,8 @@ func shape(text string, parts ...string) lineShape {
 }
 
 var terminalSources = map[string]terminalSource{
-	"doctor":        {transcript: "internal/cli/testdata/approved/18a-doctor-all-passed.txt"},
-	"check-secrets": {transcript: "internal/cli/testdata/approved/19e-finding-and-ignored-blind-spot.txt"},
+	"doctor":       {transcript: "internal/cli/testdata/approved/18a-doctor-all-passed.txt"},
+	"secrets-find": {transcript: "internal/cli/testdata/approved/19e-finding-and-ignored-blind-spot.txt"},
 	"claude": {goFiles: []string{"internal/box/launch_sections.go"}, examples: []string{"Claude Code"}, shapes: []lineShape{
 		shape("Protecting secrets"), shape("{} hidden from the box", "hidden from the box", `"secret path"`),
 		shape("Connecting account"), shape("{} · Signed in", `"Signed in"`), shape("Configuring network access"),

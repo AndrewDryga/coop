@@ -15,7 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
-// A .coopignore coop cannot read stops check-secrets as it stops a launch: the scan cannot tell
+// A .coopignore coop cannot read stops `coop secrets find` as it stops a launch: the scan cannot tell
 // which files the box hides, so a clean result would be false. The refusal names that .coopignore,
 // says why and how to fix it, for one in the project, one in a folder above it, and one in a
 // Git-ignored folder, which only the count of files the default scan skips reaches.
@@ -79,7 +79,7 @@ func TestCheckSecretsRefusesAnUnreadableCoopignore(t *testing.T) {
 		for _, want := range []string{
 			"Could not read " + file,
 			"Coop cannot tell what " + file + " hides, because it " + reason + ".",
-			"Remove " + file + " if you did not create it; otherwise make it a readable regular file of at most 1 MiB. Then run coop check-secrets again.",
+			"Remove " + file + " if you did not create it; otherwise make it a readable regular file of at most 1 MiB. Then run coop secrets find again.",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("missing %q:\n%s", want, out)
@@ -231,7 +231,7 @@ func TestCheckSecretsCoopignoreExactExceptions(t *testing.T) {
 }
 
 // A launch, a build or any other command that meets a .coopignore it cannot read shows the same block
-// as check-secrets, whatever the error was wrapped in on the way up, and exits 1. A box chooses the
+// as `coop secrets find`, whatever the error was wrapped in on the way up, and exits 1. A box chooses the
 // folder names in it, so anything a terminal would act on is shown escaped.
 func TestEveryCommandDrawsAnUnreadableCoopignoreTheSameWay(t *testing.T) {
 	policy := box.UnreadableCoopignore{File: "evil\x1b]0;PWNED\x07\nfake/.coopignore", Reason: "is not a regular file"}

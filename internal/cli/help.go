@@ -188,7 +188,7 @@ func renderMenu(p ui.Palette, cfg *config.Config, ref bool) string {
 	row("coop approve", "review and approve requested project access")
 	row("coop net", "manage this project's network access")
 	row("coop secrets", "let boxes use API secrets they never see")
-	row("coop check-secrets", "check project files for exposed secrets")
+	row("coop secrets find", "check project files for exposed secrets")
 	row("coop sign", "sign unpushed commits with your host key")
 
 	group("SETUP & MAINTENANCE", "set up projects and manage Coop on this machine")
@@ -266,7 +266,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"up", "down",
 	"doctor", "approve", "net", "net runs", "net inspect", "net check", "net blocked",
 	"net watch", "net export", "net forget", "net setup", "net recover",
-	"secrets", "secrets ls", "secrets add", "secrets rm", "check-secrets", "sign",
+	"secrets", "secrets find", "secrets ls", "secrets add", "secrets rm", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
 	"acp", "sessions", "sessions doctor", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
 	"prompt", "completion")
@@ -1597,20 +1597,22 @@ CONFIGURE ROUTES: .agent/project.yaml
 
   This includes .agent/kb/web.md when the selected work is under web/.`,
 
-	"secrets": `coop secrets: let boxes use API secrets they never see
+	"secrets": `coop secrets: keep API secrets out of boxes and find exposed ones
 
 Usage: coop secrets [<command>]
 
 COMMANDS
+  find                  check project files for exposed secrets
   ls                    list saved secrets (also the default)
   add <NAME> <host>...  save a secret for the hosts it may be sent to
   rm <NAME>             delete a saved secret
 
-  A box gets a decoy under the secret's name. Coop puts the real value in
+  A box gets a decoy under a saved secret's name. Coop puts the real value in
   place of the decoy only on requests that box.secrets lists in
   .agent/project.yaml and that you approved with coop approve.
 
 EXAMPLES
+  coop secrets find
   coop secrets add GH_TOKEN api.github.com github.com
   coop secrets rm GH_TOKEN
 
@@ -1656,9 +1658,9 @@ Usage: coop secrets rm <NAME>
 EXAMPLES
   coop secrets rm GH_TOKEN`,
 
-	"check-secrets": `coop check-secrets: check project files for exposed secrets
+	"secrets find": `coop secrets find: check project files for exposed secrets
 
-Usage: coop check-secrets [--include-ignored]
+Usage: coop secrets find [--include-ignored]
 
   Checks tracked and untracked files, plus Coop's task files and notes.
   Possible secrets are reported by file and line; their values stay hidden.

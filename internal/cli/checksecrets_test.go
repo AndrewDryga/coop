@@ -78,14 +78,14 @@ func TestCheckSecretsIgnoredWarningAgreement(t *testing.T) {
 			a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
 			var code int
 			var runErr error
-			out := captureStderr(t, func() { code, runErr = a.cmdCheckSecrets(nil) })
+			out := captureStderr(t, func() { code, runErr = a.findSecrets(nil) })
 			if code != 0 || runErr != nil {
 				t.Fatalf("scan = (%d, %v): %s", code, runErr, out)
 			}
 			want := []string{fmt.Sprintf("%d Git-ignored files were not checked", n), "The box can read them:\n",
-				"Check them with coop check-secrets --include-ignored."}
+				"Check them with coop secrets find --include-ignored."}
 			if n == 1 {
-				want = []string{"1 Git-ignored file was not checked", "The box can read it:\n", "Check it with coop check-secrets --include-ignored."}
+				want = []string{"1 Git-ignored file was not checked", "The box can read it:\n", "Check it with coop secrets find --include-ignored."}
 			}
 			for i := range min(n, maxListedFiles) {
 				want = append(want, fmt.Sprintf("\n        ignored-%d\n", i))
@@ -338,7 +338,7 @@ func TestReadScannable(t *testing.T) {
 	}
 }
 
-// A poisoned core.fsmonitor must not fire when `coop check-secrets` enumerates files —
+// A poisoned core.fsmonitor must not fire when `coop secrets find` enumerates files —
 // listProject runs `git ls-files`, which refreshes the index and so executes fsmonitor. The
 // repo's .git is agent-writable, so this is a host-RCE vector if the call isn't hardened. The
 // positive control fires with genuinely raw git, so a green test means the hardening works rather
@@ -424,7 +424,7 @@ func TestCheckSecretsReportsNameShadowedCommitCandidates(t *testing.T) {
 	}
 }
 
-// check-secrets also lists the changed files that alter what runs on your machine — a hook, the
+// `coop secrets find` also lists the changed files that alter what runs on your machine — a hook, the
 // Makefile — with the reason, independent of the secret scan's verdict.
 func TestCheckSecretsReportsHostSurfaceChanges(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -459,12 +459,12 @@ func TestCheckSecretsReportsHostSurfaceChanges(t *testing.T) {
 	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
 	var code int
 	var runErr error
-	out := captureStderr(t, func() { code, runErr = a.cmdCheckSecrets(nil) })
+	out := captureStderr(t, func() { code, runErr = a.findSecrets(nil) })
 	if code != 0 || runErr != nil {
-		t.Fatalf("check-secrets = (%d, %v); the host-surface report must not change the exit code\n%s", code, runErr, out)
+		t.Fatalf("secrets find = (%d, %v); the host-surface report must not change the exit code\n%s", code, runErr, out)
 	}
 	if !strings.Contains(out, "Review files that run commands") || !strings.Contains(out, ".githooks/pre-commit") {
-		t.Fatalf("check-secrets did not report the host surfaces:\n%s", out)
+		t.Fatalf("secrets find did not report the host surfaces:\n%s", out)
 	}
 }
 
@@ -647,9 +647,9 @@ func TestCheckSecretsNamesIgnoredFilesWhenNothingIsCommittable(t *testing.T) {
 	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
 	var code int
 	var runErr error
-	out := captureStderr(t, func() { code, runErr = a.cmdCheckSecrets(nil) })
+	out := captureStderr(t, func() { code, runErr = a.findSecrets(nil) })
 	if code != 0 || runErr != nil {
-		t.Fatalf("check-secrets = (%d, %v)\n%s", code, runErr, out)
+		t.Fatalf("secrets find = (%d, %v)\n%s", code, runErr, out)
 	}
 	if !strings.Contains(out, "No files to check.") || !strings.Contains(out, "Git-ignored file was not checked") || !strings.Contains(out, "notes.txt") {
 		t.Fatalf("the ignored file the box can read was not named:\n%s", out)
@@ -720,7 +720,7 @@ func TestCheckSecretsNamesAFolderItCouldNotOpen(t *testing.T) {
 		t.Fatalf("exit = %d, want 0:\n%s", code, out)
 	}
 	for _, want := range []string{"1 folder could not be opened", "Files Git does not track in it were not checked:\n        locked\n",
-		"Fix the folder permissions, then run coop check-secrets again."} {
+		"Fix the folder permissions, then run coop secrets find again."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}

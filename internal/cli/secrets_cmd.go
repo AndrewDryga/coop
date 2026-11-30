@@ -10,21 +10,23 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-var secretsCommands = []string{"ls", "add", "rm"}
+var secretsCommands = []string{"find", "ls", "add", "rm"}
 
 var (
 	readSecretValue       = ui.ReadSecret
 	secretInputIsTerminal = loginInputIsTerminal
 )
 
-// cmdSecrets manages the secrets a project's box.secrets can ask to use: a bare `coop secrets` lists
-// them, since there is nothing else to show first.
+// cmdSecrets manages the secrets a project's box.secrets can ask to use, and finds secrets left in
+// project files: a bare `coop secrets` lists the saved ones, since there is nothing else to show first.
 func (a *app) cmdSecrets(args []string) (int, error) {
 	if len(args) == 0 {
 		return a.listSecrets()
 	}
 	verb, rest := args[0], args[1:]
 	switch verb {
+	case "find":
+		return a.findSecrets(rest)
 	case "ls":
 		if err := rejectArgs("secrets ls", rest); err != nil {
 			return 2, err

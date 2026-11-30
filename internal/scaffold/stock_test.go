@@ -9,7 +9,7 @@ import (
 
 // Every file and link coop init writes is stock, whatever a person answered — agents or none,
 // languages in the detected or a typed order, services, a .tool-versions, monorepo members — and
-// the moment one byte or one link target changes it is not. check-secrets relies on both halves:
+// the moment one byte or one link target changes it is not. `coop secrets find` relies on both halves:
 // the first keeps Coop's own files out of the review list, the second keeps every edit in it.
 func TestStockMatchesEveryFileInitWrites(t *testing.T) {
 	for _, tc := range []struct {

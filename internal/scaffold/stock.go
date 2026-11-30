@@ -15,7 +15,7 @@ import (
 // Coop's init writes there: a template's bytes, a hook or commit gate for some choice of
 // languages, the project settings for this repository's members and some choice of services, the
 // Compose file for a choice of services, the Dockerfile for its .tool-versions, or the link init
-// makes. coop check-secrets leaves these out of the files it asks a person to review: they are
+// makes. coop secrets find leaves these out of the files it asks a person to review: they are
 // Coop's own, and sixteen of them buried a fresh project's secret result. A file that differs by
 // one byte, or a link to anywhere else, is not stock.
 func Stock(repo, rel string) bool {

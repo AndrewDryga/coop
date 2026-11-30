@@ -14,7 +14,7 @@ func TestFamilyHelpDocumentsSupportedSpellings(t *testing.T) {
 	}{
 		{"down", []string{"--delete-volumes", "-y", "--yes"}, []string{"-v", "--volumes"}},
 		{"update", []string{"--self-only", "--box-only", "--check"}, nil},
-		{"check-secrets", []string{"--include-ignored"}, nil},
+		{"secrets find", []string{"--include-ignored"}, nil},
 	}
 	for _, tc := range cases {
 		page := commandHelp[tc.command]

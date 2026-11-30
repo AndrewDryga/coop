@@ -108,7 +108,7 @@
 <p>co:op hides common secret files, including environment files and private keys, from the container. Check for other private data in your project, including files ignored by Git. If you already use VS Code Dev Containers, see <a href="box.html#reusing-a-devcontainer">how workspace mounts and SSH access differ</a>.</p>
 <p class="guide-location">Host terminal · project root</p>
 <ul class="cmds" role="list">
-              <li><code data-copy-source>coop check-secrets --include-ignored</code></li>
+              <li><code data-copy-source>coop secrets find --include-ignored</code></li>
             </ul>
 <p>Inspect every reported file and line. Remove real credentials from files you intend to commit, fix unreadable files, and rerun the scan. The command returns a nonzero status if it finds a problem or cannot finish the scan.</p>
 <p>The scanner cannot recognize every secret. Check for sensitive business data yourself and decide what the agent needs to read.</p>

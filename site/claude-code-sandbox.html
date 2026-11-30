@@ -247,7 +247,7 @@ wc: .env.coop-demo: Operation not permitted
 <p>co:op also hides <code>.ssh</code> folders in your project and keeps your computer’s SSH keys outside the sandbox. See <a href="box.html#ssh-keys-and-agent-forwarding">SSH keys and agent forwarding</a> before adding private Git or server access.</p>
 <p>To scan project files for credentials, open a second terminal in the demo folder and run:</p>
 <div class="terminal-example">
-<ul class="cmds" role="list"><li><code data-copy-source>coop check-secrets --include-ignored</code></li></ul>
+<ul class="cmds" role="list"><li><code data-copy-source>coop secrets find --include-ignored</code></li></ul>
 <pre class="code"><samp>✓ No possible secrets found
   Checked project files, including Git-ignored files the box can read.</samp></pre>
 </div>

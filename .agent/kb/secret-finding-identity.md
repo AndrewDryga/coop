@@ -1,9 +1,9 @@
 ---
 name: secret-finding-identity
-description: how a secret finding is named across runs (fp-v1 fingerprints), what .coopsecretsignore may and may not excuse, and why exceptions stop at check-secrets
+description: how a secret finding is named across runs (fp-v1 fingerprints), what .coopsecretsignore may and may not excuse, and why exceptions stop at `coop secrets find`
 subsystem: secretscan
 sources: [internal/secretscan/secretscan.go, internal/secretscan/exceptions.go, internal/cli/checksecrets.go, internal/box/secretscan.go, internal/forkctl/merge.go, internal/forkctl/isolated_candidate.go, internal/gitdiff/gitdiff.go, internal/secretscan/stream.go]
-updated: 2026-11-17
+updated: 2026-11-29
 ---
 
 A reviewed false positive is excused by NAMING the exact finding, so the detectors never learn to
@@ -33,8 +33,8 @@ the credential it was computed from safe to publish.
 `ScanSecrets(content)` stays the pure detector every other consumer shares (fork merge's PolicyScan
 and isolated candidates, session review scans, error, evidence and activity redaction) and returns
 findings with an EMPTY fingerprint — identity needs a path those callers do not supply. Checkpoint
-upload does not use it: its export barrier is `ContainsCredential` (`internal/secretscan/stream.go`). `ScanFile(path, content)` is the check-secrets form.
-Exceptions are applied in `cmdCheckSecrets` after pure detection and NOWHERE else: an in-repository
+upload does not use it: its export barrier is `ContainsCredential` (`internal/secretscan/stream.go`). `ScanFile(path, content)` is the `coop secrets find` form.
+Exceptions are applied in `findSecrets` after pure detection and NOWHERE else: an in-repository
 note is not permission to move a credential out of the repository.
 
 A fork is judged only on what it adds. Fork merge (`PolicyScan`) and isolated publication
@@ -42,7 +42,7 @@ A fork is judged only on what it adds. Fork merge (`PolicyScan`) and isolated pu
 BEGIN-to-END block are unchanged, but report a finding only on a line the fork adds: every line of a
 file it adds, else the new side of a `-U0` diff against the merge base, or for isolated publication
 against each commit's first parent (`gitdiff.AddedLines`). A credential the project's copy already
-held never holds up a fork that edits or renames its file. check-secrets still judges whole files.
+held never holds up a fork that edits or renames its file. `coop secrets find` still judges whole files.
 
 The assignment heuristic reads a line as a string literal writes it: `\n`, `\r` and `\t` are
 whitespace (`literalWhitespace`), so `"URL=%s\nAPI_KEY=%s\n"` assigns `%s` to `API_KEY` and does not
@@ -71,6 +71,8 @@ Traps:
 - The exception file is scanned like any other project file; its comments are not a hiding place.
 
 ## Changelog
+- 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task
+  2026-11-29-rename-coop-check-secrets-to-coop-secrets-find).
 - 2026-11-17 — corrected the ScanSecrets consumer list; checkpoint upload uses ContainsCredential (audit K5-2; checked every ScanSecrets caller and internal/sessionsvc/checkpoint_repository.go).
 - 2026-11-06: fork merge and isolated publication report only findings on lines the fork adds; the
   assignment heuristic reads a literal's `\n`, `\r` and `\t` as whitespace (task

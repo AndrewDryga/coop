@@ -3,7 +3,7 @@ name: secret-shadow-walk
 description: every launch walks the whole checkout from a real-folder root (a linked root and a link to home are refused, though a box that writes the root's parent can still swap it), gitignored task folders included, to hide secrets; its cost grows with local clutter, so the decider remembers directory verdicts, lstats for .coopignore and pre-filters its globs; the .coopignore files above the repository, short of home, apply too
 subsystem: box
 sources: [internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, tools/lifecyclebench]
-updated: 2026-11-17
+updated: 2026-11-29
 ---
 
 The mount backend uses `box.ComputeMounts`; qualified eBPF launches capture the same semantic
@@ -152,7 +152,7 @@ else the top-most inside it. For that,
 error, and the directory memo keeps only "hidden by what coop can read": a folder left undecided
 does not decide what it holds. `TestReadableRulesStillHideBelowAnUnreadableCoopignore` and the
 `linked/` subtree of `TestDeciderMatchesShadowed` pin it. Launches, service binds, the build
-context and check-secrets refuse at the first path whose answer carries the error, and none of
+context and `coop secrets find` refuse at the first path whose answer carries the error, and none of
 what that file could hide stays visible without one, since its rules reach only its own folder's
 subtree (`TestAnUnreadableCoopignoreStopsTheBoxPastWhatTheRulesHide`: the mounts bind a regular
 oversized one without asking about it). Every command draws it the same way (`asUsage`,
@@ -186,6 +186,8 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+- 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task
+  2026-11-29-rename-coop-check-secrets-to-coop-secrets-find).
 - 2026-11-17 — remembered entries carry a proof (inode generation, else size and mtime) so a reused inode number no longer hides an ordinary file (audit B1-2/B2-2, owner decision A with B fallback).
 - 2026-11-17 — the working-directory fallback refuses the home folder or above (ErrHomeProject); the parent-writable gap stays for other folders (audit K5-3; checked ResolveRepo in internal/box/repo.go).
 - 2026-11-17 — the mount fallback walks once (task 2026-11-17-the-mount-fallback-path-walks-the-repository-onc);

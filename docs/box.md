@@ -222,9 +222,9 @@ known. These checks run before each co:op Git command, so an agent that is still
 a pointer in between. For independent Git storage that is checked before committed changes enter your
 checkout, use [`coop fork <name> <target> --isolated`](forks.md#isolated-write-forks).
 
-### Secrets inside files: coop check-secrets
+### Secrets inside files: coop secrets find
 
-Use `coop check-secrets` to look for credentials inside files. It reports each finding as
+Use `coop secrets find` to look for credentials inside files. It reports each finding as
 `file:line` and exits 1 when it finds one.
 
 - The scan still reports files hidden by built-in rules or `.coopignore` when Git would commit

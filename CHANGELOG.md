@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Breaking: `coop check-secrets` is now `coop secrets find`.** It takes the same
+  `--include-ignored` option and exits the same way. The old name is an unknown command, so
+  update scripts and CI jobs that run it.
 - When an editor session's wait clears, for example after `coop approve`, its real box now starts
   right away instead of after the waiting box has stopped. The held message goes out sooner.
 - `coop loop` finishes final review of work it completed when the remaining tasks are reserved by

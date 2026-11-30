@@ -51,7 +51,7 @@ func configuredSurfaces(repo string) hostsurface.Configured {
 
 // ProjectInputs is the hostsurface.Configured one project.yaml names: box.dockerfile, box.compose
 // and review.compose. p is nil when the file did not load; its review stack, read on its own as a
-// review reads it, still counts. `coop check-secrets` shares it.
+// review reads it, still counts. `coop secrets find` shares it.
 func ProjectInputs(p *project.Project, review project.Review) hostsurface.Configured {
 	var c hostsurface.Configured
 	if p != nil {

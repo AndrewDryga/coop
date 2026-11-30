@@ -91,7 +91,7 @@ func TestHelpTextAligned(t *testing.T) {
 	// Commands are listed individually, not collapsed into a "<verb>" placeholder.
 	for _, want := range []string{
 		"coop fork review <name>", "coop fork merge <name>", "coop fork stop <name>",
-		"coop doctor", "coop check-secrets", "coop tasks ls", "coop tasks decisions",
+		"coop doctor", "coop secrets find", "coop tasks ls", "coop tasks decisions",
 		"coop help sessions", "coop help acp", "coop help prompt", "coop help completion",
 	} {
 		if !strings.Contains(out, want) {
@@ -494,7 +494,7 @@ var wantManualOrder = []string{
 	"up", "down",
 	"doctor", "approve", "net", "net runs", "net inspect", "net check", "net blocked",
 	"net watch", "net export", "net forget", "net setup", "net recover",
-	"secrets", "secrets ls", "secrets add", "secrets rm", "check-secrets", "sign",
+	"secrets", "secrets find", "secrets ls", "secrets add", "secrets rm", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
 	"acp", "sessions", "sessions doctor", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
 	"prompt", "completion",

@@ -110,7 +110,7 @@
 <li class="reference-subsection"><a href="#how-secret-protection-works">How secret protection works</a></li>
 <li class="reference-subsection"><a href="#filesystem-protection-contract">Filesystem protection contract</a></li>
 <li class="reference-subsection"><a href="#your-own-paths-coopignore">Your own paths: .coopignore</a></li>
-<li class="reference-subsection"><a href="#secrets-inside-files-coop-check-secrets">Secrets inside files: coop check-secrets</a></li>
+<li class="reference-subsection"><a href="#secrets-inside-files-coop-secrets-find">Secrets inside files: coop secrets find</a></li>
 <li><a href="#toolchain-tool-versions">Toolchain: .tool-versions</a></li>
 <li><a href="#your-own-image-agentdockerfile">Your own image: .agent/Dockerfile</a></li>
 <li class="reference-subsection"><a href="#builds-and-network-modes">Builds and network modes</a></li>
@@ -319,8 +319,8 @@ file they use lets Git read another repository&#39;s objects, but only ones whos
 known. These checks run before each co:op Git command, so an agent that is still running can swap
 a pointer in between. For independent Git storage that is checked before committed changes enter your
 checkout, use <a href="forks.html#isolated-write-forks"><code>coop fork &lt;name&gt; &lt;target&gt; --isolated</code></a>.</p>
-<h3 id="secrets-inside-files-coop-check-secrets">Secrets inside files: coop check-secrets</h3>
-<p>Use <code>coop check-secrets</code> to look for credentials inside files. It reports each finding as
+<h3 id="secrets-inside-files-coop-secrets-find">Secrets inside files: coop secrets find</h3>
+<p>Use <code>coop secrets find</code> to look for credentials inside files. It reports each finding as
 <code>file:line</code> and exits 1 when it finds one.</p>
 <ul>
 <li>The scan still reports files hidden by built-in rules or <code>.coopignore</code> when Git would commit

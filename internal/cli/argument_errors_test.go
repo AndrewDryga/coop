@@ -48,7 +48,7 @@ func TestArgumentRefusalsShareOneRule(t *testing.T) {
 		{"completion", []string{"bash"}, func(_ *app, args []string) (int, error) { return cmdCompletion(args) }},
 		{"shell", nil, (*app).cmdShell},
 		{"up", nil, (*app).cmdUp},
-		{"check-secrets", []string{"--include-ignored"}, (*app).cmdCheckSecrets},
+		{"secrets find", []string{"--include-ignored"}, (*app).findSecrets},
 		{"build", []string{"--egress", "open"}, (*app).cmdBuild},
 		{"down", []string{"--yes"}, (*app).cmdDown},
 		{"approve", []string{"--case-exposure"}, (*app).cmdApprove},

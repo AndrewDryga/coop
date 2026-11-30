@@ -3,7 +3,7 @@ name: website
 description: site/ is static and partly generated; tools/gendocs owns index.html, orchestrator.html, the docs menu and search index, and the docs' terminal regions, which copy real CLI output; the night board, code-block, cache-bust and social-card traps
 subsystem: website
 sources: [.github/workflows/pages.yml, tools/gendocs/references.go, tools/gendocs/references_test.go, tools/gendocs/search.go, tools/gendocs/docsmap_test.go, docs/README.md, site/search-index.json, tools/site/reference.tpl.html, docs/networking.md, site/networking.html, tools/site/sandbox-guide.tpl.html, tools/site/overnight-guide.tpl.html, site/sandbox-guide.html, site/overnight-guide.html, tools/gendocs/site.go, tools/gendocs/scenes.go, tools/gendocs/site_test.go, tools/lifecyclebench/main.go, tools/servicesbench/main.go, tools/site/index.tpl.html, tools/site/orchestrator.tpl.html, site/index.html, site/orchestrator.html, site/docs.html, site/README.md, site/assets/css/site.css, site/assets/css/orchestrator.css, site/assets/js/site.js, site/assets/js/orchestrator.js, tools/aligncomments/main.go, internal/cli/eval_cmd_test.go]
-updated: 2026-11-17
+updated: 2026-11-29
 ---
 
 The homepage and docs are static files in `site/`, published by `.github/workflows/pages.yml` once
@@ -53,7 +53,7 @@ page or terminal, then the site's content tests in `tools/gendocs/site_test.go`:
   intact. Explicit configuration fences copy as a block; shell examples and unlabelled
   transcripts stay selectable because one fence can mix alternatives and destructive steps.
 - **The docs' terminal windows** fill `site/docs.html` between `<!-- gen_site: NAME -->` and
-  `<!-- /gen_site -->` (`docsScenes`: check-secrets, doctor, claude, loop, fork). The markers keep
+  `<!-- /gen_site -->` (`docsScenes`: secrets-find, doctor, claude, loop, fork). The markers keep
   the Python generator's name because they are bytes of the page. Outside these and the generated
   menu and pager, docs.html is hand-written; `-check` catches an edited or stale region, not prose edits.
 
@@ -240,6 +240,8 @@ Orchestrator board at morning (`og-orchestrator.png`). They and the icons, drawn
 nothing. A site test checks each landing page names its committed card.
 
 ## Changelog
+- 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task
+  2026-11-29-rename-coop-check-secrets-to-coop-secrets-find).
 - 2026-11-17 — the site and install.sh deploy only after CI passes on main (task
   2026-11-17-decide-whether-the-site-and-install-sh-deploy-sh).
 - 2026-11-04 — the hero's scroll cue (task 2026-11-04-add-a-quiet-how-it-works-cue-to-the-bottom-of-th).

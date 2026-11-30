@@ -64,7 +64,7 @@ SECURITY & ISOLATION: control access, check isolation, and protect secrets
   coop approve                      review and approve requested project access
   coop net                          manage this project's network access
   coop secrets                      let boxes use API secrets they never see
-  coop check-secrets                check project files for exposed secrets
+  coop secrets find                 check project files for exposed secrets
   coop sign                         sign unpushed commits with your host key
 
 SETUP & MAINTENANCE: set up projects and manage Coop on this machine
@@ -1880,24 +1880,49 @@ EXAMPLES
 
 ==============================================================================
 
-coop secrets: let boxes use API secrets they never see
+coop secrets: keep API secrets out of boxes and find exposed ones
 
 Usage: coop secrets [<command>]
 
 COMMANDS
+  find                  check project files for exposed secrets
   ls                    list saved secrets (also the default)
   add <NAME> <host>...  save a secret for the hosts it may be sent to
   rm <NAME>             delete a saved secret
 
-  A box gets a decoy under the secret's name. Coop puts the real value in
+  A box gets a decoy under a saved secret's name. Coop puts the real value in
   place of the decoy only on requests that box.secrets lists in
   .agent/project.yaml and that you approved with coop approve.
 
 EXAMPLES
+  coop secrets find
   coop secrets add GH_TOKEN api.github.com github.com
   coop secrets rm GH_TOKEN
 
 Command options: coop help secrets <command>
+
+==============================================================================
+
+coop secrets find: check project files for exposed secrets
+
+Usage: coop secrets find [--include-ignored]
+
+  Checks tracked and untracked files, plus Coop's task files and notes.
+  Possible secrets are reported by file and line; their values stay hidden.
+  Returns a nonzero status if possible secrets remain or the scan cannot finish.
+
+OPTIONS
+  --include-ignored  also check other Git-ignored files the box can read
+
+FALSE POSITIVES
+  Add the entries printed by a scan to .coopsecretsignore in your project root.
+  Each entry needs a reason. You can edit many entries together in that file.
+
+  IDs stay the same when line numbers change. A changed value or file path,
+  or a removed entry, is checked again.
+
+  .coopsecretsignore skips exact findings in this check.
+  .coopignore hides files from the box.
 
 ==============================================================================
 
@@ -1944,29 +1969,6 @@ Usage: coop secrets rm <NAME>
 
 EXAMPLES
   coop secrets rm GH_TOKEN
-
-==============================================================================
-
-coop check-secrets: check project files for exposed secrets
-
-Usage: coop check-secrets [--include-ignored]
-
-  Checks tracked and untracked files, plus Coop's task files and notes.
-  Possible secrets are reported by file and line; their values stay hidden.
-  Returns a nonzero status if possible secrets remain or the scan cannot finish.
-
-OPTIONS
-  --include-ignored  also check other Git-ignored files the box can read
-
-FALSE POSITIVES
-  Add the entries printed by a scan to .coopsecretsignore in your project root.
-  Each entry needs a reason. You can edit many entries together in that file.
-
-  IDs stay the same when line numbers change. A changed value or file path,
-  or a removed entry, is checked again.
-
-  .coopsecretsignore skips exact findings in this check.
-  .coopignore hides files from the box.
 
 ==============================================================================
 

@@ -17,4 +17,4 @@ and replace <reason> with an explanation:
         local-data/three.txt
         local-data/two.txt
 
-  Check them with coop check-secrets --include-ignored.
+  Check them with coop secrets find --include-ignored.

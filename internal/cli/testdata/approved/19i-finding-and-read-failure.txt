@@ -14,4 +14,4 @@ and replace <reason> with an explanation:
 
       config/credentials.txt could not be read: permission denied.
 
-  Fix the file permissions, then run coop check-secrets again.
+  Fix the file permissions, then run coop secrets find again.

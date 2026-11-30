@@ -424,10 +424,10 @@ var doctorScene = func() string {
 		windowBar("coop doctor") + "<pre><code>" + replay(beats) + "</code></pre></figure>"
 }()
 
-// `coop check-secrets` with one finding (approved/19e-finding-and-ignored-blind-spot.txt, its first block).
-var checkSecretsScene = `<figure class="window" aria-label="coop check-secrets finds an OpenAI API key in a source file, says how to ` +
-	`remove it, and how to mark a false positive">` + windowBar("coop check-secrets") +
-	term(atShop("coop check-secrets"), termLine{"", failMark + " 1 possible secret found"}, blank,
+// `coop secrets find` with one finding (approved/19e-finding-and-ignored-blind-spot.txt, its first block).
+var secretsFindScene = `<figure class="window" aria-label="coop secrets find reports an OpenAI API key in a source file, says how to ` +
+	`remove it, and how to mark a false positive">` + windowBar("coop secrets find") +
+	term(atShop("coop secrets find"), termLine{"", failMark + " 1 possible secret found"}, blank,
 		termLine{"", "  config/client.go:12"}, termLine{"", "    OpenAI API key"}, blank,
 		termLine{"", "Remove real secrets from files you intend to commit."},
 		termLine{"", "If this is a false positive, add this entry to .coopsecretsignore"},
@@ -446,7 +446,7 @@ var claudeRunScene = `<figure class="window" aria-label="coop claude hides two s
 	"</figure>"
 
 // docsScenes are the terminals site/docs.html marks by name.
-var docsScenes = map[string]string{"doctor": doctorScene, "check-secrets": checkSecretsScene, "claude": claudeRunScene,
+var docsScenes = map[string]string{"doctor": doctorScene, "secrets-find": secretsFindScene, "claude": claudeRunScene,
 	"loop": loopScene, "fork": forkScene}
 
 // meter is a target's usage as `coop usage` draws it: 10 cells, cyan, yellow from 80%, red at 100%.

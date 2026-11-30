@@ -4,13 +4,13 @@ description: .coopignore hides files from agents; only exact reviewed .coopsecre
 scope: security
 sources: [internal/cli/checksecrets.go, internal/cli/checksecrets_test.go, internal/box/secrets.go, internal/secretscan/exceptions.go, internal/secretscan/exceptions_test.go]
 check: "go test ./internal/cli -run TestCheckSecretsReportsNameShadowedCommitCandidates"
-updated: 2026-11-17
+updated: 2026-11-29
 ---
 
 # Separate box hiding from scanner exceptions
 
 `.coopignore` controls what agents can read, not which secret findings the user has dismissed.
-`coop check-secrets` must scan Git-tracked and non-Git-ignored files selected for scanning even
+`coop secrets find` must scan Git-tracked and non-Git-ignored files selected for scanning even
 when box hiding covers them. Hiding a credential from an agent does not prevent committing it.
 
 Use the existing `.coopsecretsignore` for reviewed exact findings. A dismissed fixture finding
@@ -28,6 +28,8 @@ through fork merges, checkpoints, or session output.
 
 ## Changelog
 
+- 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task
+  2026-11-29-rename-coop-check-secrets-to-coop-secrets-find).
 - 2026-11-17 — a8b281ef (2026-09-13) fixed the S9 violation: check-secrets scans commit
   candidates `.coopignore` hides, and TestCheckSecretsReportsNameShadowedCommitCandidates now fails
   unless a hidden `silenced.pem` is reported. That test is the rule's check (audit R2-3).

@@ -84,7 +84,7 @@ type app struct {
 }
 
 // ensureRuntime lazily detects and caches the container runtime the first time a box-running command
-// needs it. Pure-local families (tasks, credentials, models, init, check-secrets, fork ls/path,
+// needs it. Pure-local families (tasks, credentials, models, init, secrets, fork ls/path,
 // group help) never call it, so they work with no runtime installed. A command that does gets the
 // actionable "runtime not found".
 func (a *app) ensureRuntime() error {
@@ -519,14 +519,12 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return a.cmdApprove(rest)
 	case "net": // host-wide: restricted networking setup (no project needed)
 		return a.cmdNet(rest)
-	case "secrets": // host-wide: values project boxes reach only as decoys (no project needed)
+	case "secrets": // host-wide saved secrets (no project needed); find scans this project
 		return a.cmdSecrets(rest)
 	case "setup": // host-wide: optional machine setup (no project needed)
 		return a.cmdSetup(rest)
 	case "eval": // compare a preset/loop/build change before and after (no project needed)
 		return a.cmdEval(rest)
-	case "check-secrets":
-		return a.cmdCheckSecrets(rest)
 	case "build":
 		return a.cmdBuild(rest)
 	case "update":
@@ -587,7 +585,7 @@ func (a *app) cmdBacklog(args []string) (int, error) {
 // completion menu, and the manual's coverage list. Keep in sync with the dispatch switch above.
 var topLevelCommands = []string{
 	"run", "shell", "login", "credentials", "presets", "models", "usage", "acp", "fork", "tasks", "context", "backlog",
-	"loop", "up", "down", "init", "doctor", "approve", "net", "secrets", "eval", "check-secrets", "sign", "build", "update", "setup", "completion", "prompt", "sessions", "help", "version",
+	"loop", "up", "down", "init", "doctor", "approve", "net", "secrets", "eval", "sign", "build", "update", "setup", "completion", "prompt", "sessions", "help", "version",
 }
 
 // helpForPath prints the page for one command PATH, so `coop help tasks add` and

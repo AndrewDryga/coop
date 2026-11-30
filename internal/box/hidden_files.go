@@ -193,7 +193,7 @@ func (r rememberedHidden) movedHere(repo, relSlash string) bool {
 // the home folder matches it (AllowGlobs does NOT override an explicit .coopignore — it's the
 // user's final say), or it, or a folder above it, is a file a launch hid that a box has since
 // moved (see the top of this file). Each directory's .coopignore is loaded once into the
-// closure's cache. ComputeMounts and check-secrets share this visibility decision; the scanner
+// closure's cache. ComputeMounts and `coop secrets find` share this visibility decision; the scanner
 // still checks hidden commit candidates because hiding a file from the box does not prevent
 // committing it. A hidden directory hides every descendant, including names an allow rule would
 // otherwise rescue. A path under a .coopignore coop cannot read comes back hidden with an
