@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 16.0.0
 
 - **API secrets.** A box can use an API token, such as `GH_TOKEN`, without holding it. Save it with
