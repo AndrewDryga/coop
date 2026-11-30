@@ -222,7 +222,7 @@ func (c *Control) DetachForkLoop(repo, name, agent string, tasks []string, crede
 	// so the lines below are the two commands that watch and end it, not a result.
 	ui.OK("Started fork %s in the background", name)
 	ui.Note("")
-	ui.Note("  Agent: %s", agent)
+	ui.Note("  Agent: %s", who) // the target the worker runs, model included, as coop fork ls shows it
 	ui.Note("  Logs:  coop fork logs %s --follow", name)
 	ui.Note("  Stop:  coop fork stop %s", name)
 	return 0, nil

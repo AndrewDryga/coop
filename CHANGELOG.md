@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The start line of `coop fork <name> claude:haiku --loop -d` now shows `Agent: claude:haiku`, the
+  target the fork saved, as `coop fork ls` does. Before, it dropped the model and showed
+  `Agent: claude`.
 - `coop fork rm` on a fork that still holds task work now names what it holds, such as
   `Fork "f2" still has 1 assigned task: fix-login`, and offers only the ways out that apply. Before,
   it listed every kind of task work a fork can hold and said to merge a fork that had nothing to

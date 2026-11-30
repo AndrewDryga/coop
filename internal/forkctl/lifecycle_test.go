@@ -1568,11 +1568,15 @@ func TestForkStopRepeatsHowItsLoopWasStarted(t *testing.T) {
 	network := []string{"--egress", "filtered", "--allow-domain", "proxy.golang.org"}
 	resume := "coop fork a claude --loop --tasks /repo/web/.agent/tasks --tasks /repo/.agent/tasks --egress filtered --allow-domain proxy.golang.org"
 	var code int
-	captureStderr(t, func() {
-		code, err = c.DetachForkLoop(repo, "a", "claude", queues, "", "", "", "", nil, network, resume, identity)
+	started := captureStderr(t, func() {
+		code, err = c.DetachForkLoop(repo, "a", "claude", queues, "", "haiku", "", "", nil, network, resume, identity)
 	})
 	if code != 0 || err != nil {
 		t.Fatalf("detached start = (%d, %v)", code, err)
+	}
+	// The banner names the whole target the fork saved, as coop fork ls does, not the bare provider.
+	if !strings.Contains(started, "  Agent: claude:haiku\n") {
+		t.Errorf("start banner lost the model:\n%s", started)
 	}
 	t.Cleanup(func() {
 		if pathExists(forkspace.PidPath(repo, "a")) {
@@ -1586,7 +1590,7 @@ func TestForkStopRepeatsHowItsLoopWasStarted(t *testing.T) {
 		_, _ = syscall.Wait4(forkspace.RunningPid(repo, "a"), &status, 0, nil)
 	}()
 	wait.For(t, "the worker's command line", func() bool { return pathExists(args) })
-	want := strings.Join(append([]string{"fork", "a", "claude", "--loop", "--_detached", "--tasks", queues[0], "--tasks", queues[1]}, network...), "\n") + "\n"
+	want := strings.Join(append([]string{"fork", "a", "claude:haiku", "--loop", "--_detached", "--tasks", queues[0], "--tasks", queues[1]}, network...), "\n") + "\n"
 	if got, err := os.ReadFile(args); err != nil || string(got) != want {
 		t.Errorf("worker command line = %q (%v), want %q", got, err, want)
 	}
