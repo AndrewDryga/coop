@@ -6,6 +6,9 @@
 
 - An agent with only fast mode, such as `coop codex+fast`, `coop acp codex+fast` or a loop
   ladder's `codex+fast` rung, now runs that agent instead of failing as an unknown command or preset.
+- When no session service is running, `coop sessions doctor` now suggests
+  `coop sessions connect --controller <url>`, adding `--state` for a named socket. The old
+  suggestion left out `--controller` and failed when run.
 
 - `coop credentials <agent> <account> export` now says to run the matching `import` on the other
   computer, which prints the receive code it asks for.

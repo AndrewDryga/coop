@@ -34,7 +34,7 @@ func TestApprovedSessionDoctorFailures(t *testing.T) {
 	}
 	// A named control.sock is one coop sessions connect can start: name the command that does.
 	named := sessionDoctorFailure(sessionDoctorResult{Socket: "/srv/coop/control.sock"}, true, syscall.ECONNREFUSED)
-	if got := usageBlock(t, named); !strings.Contains(got, "Run coop sessions connect --state /srv/coop to start the service that listens there.") {
+	if got := usageBlock(t, named); !strings.Contains(got, "Run coop sessions connect --controller <url> --state /srv/coop to start the service that listens there.") {
 		t.Errorf("a named control socket does not name the command that starts it:\n%s", got)
 	}
 }

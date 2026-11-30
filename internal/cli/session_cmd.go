@@ -713,14 +713,15 @@ func runSessionDoctor(socket string, jsonOutput bool) (int, error) {
 // unreadable socket or a malformed response each keeps its own cause. A service that answered but
 // is not ready is a different failure from one that is not there. When the user named the socket,
 // the remedy stays with THAT service: `coop sessions connect` alone would listen somewhere else.
+// connect always needs --controller, so the remedy names it: a hint without it only fails again.
 func sessionDoctorFailure(result sessionDoctorResult, socketGiven bool, healthErr error) error {
-	start := [2]string{"", "Run coop sessions connect to start it."}
+	start := [2]string{"", "Run coop sessions connect --controller <url> to start it."}
 	if socketGiven {
 		// coop sessions connect listens at <state>/control.sock, so it can start only a socket of
 		// that name; any other path belongs to a service started some other way.
 		state := filepath.Dir(result.Socket)
 		if filepath.Base(result.Socket) == "control.sock" {
-			start = [2]string{"", "Run coop sessions connect --state " + state + " to start the service that listens there."}
+			start = [2]string{"", "Run coop sessions connect --controller <url> --state " + state + " to start the service that listens there."}
 		} else {
 			start = [2]string{"", "Start the service that listens at " + result.Socket +
 				". coop sessions connect listens only at <state>/control.sock."}
