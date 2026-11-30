@@ -1173,3 +1173,54 @@ func TestFilteredServicesRefuseANetworkThatReachesTheHost(t *testing.T) {
 		t.Fatalf("a service started on a network that reaches the host:\n%s", calls)
 	}
 }
+
+// A direct filtered run recreates the development stack on its private network, which takes away
+// the host port `coop up` published. The run says which URL stops working, and says nothing when
+// no URL is live: a service the run leaves alone, or one an earlier filtered run already moved.
+func TestFilteredRunNamesTheServiceURLItTurnsOff(t *testing.T) {
+	repo := t.TempDir()
+	file := filepath.Join(repo, ".agent", "compose.yml")
+	config := []byte(`{"services":{"web":{"expose":["8000"]},"db":{"image":"postgres"}}}`)
+	ports := parseServicePorts(config, servicePortScope(repo, ""))
+	if len(ports) != 1 {
+		t.Fatalf("ports = %+v", ports)
+	}
+	id := strings.Repeat("a", 64)
+	inspect := func(hostPort int) string {
+		return `{"ID":"` + id + `","Labels":{"com.docker.compose.project":"` + ComposeProjectFor(repo, "") +
+			`","com.docker.compose.project.working_dir":"` + filepath.Dir(file) + `","com.docker.compose.service":"web","com.docker.compose.oneoff":"False"},` +
+			`"Status":"running","Running":true,"Paused":false,"Healthcheck":false,"Health":"","Ports":{"8000/tcp":[{"HostIp":"127.0.0.1","HostPort":"` +
+			strconv.Itoa(hostPort) + `"}]},"Networks":{}}`
+	}
+	shim := filepath.Join(t.TempDir(), "rt")
+	if err := os.WriteFile(shim, []byte(`#!/bin/sh
+case "$*" in
+  *"config --format json"*) printf '%s\n' "$COOP_TEST_CONFIG" ;;
+  ps\ *) printf '%s\n' "$COOP_TEST_ID" ;;
+  inspect\ *) printf '%s\n' "$COOP_TEST_INSPECT" ;;
+esac
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COOP_TEST_CONFIG", string(config))
+	t.Setenv("COOP_TEST_ID", id)
+	rt := runtime.Runtime{Name: shim}
+	services := map[string]serviceSpec{"web": {Expose: []any{"8000"}}, "db": {}}
+	warn := func(closure []string) string {
+		return captureStderr(t, func() { warnPublishedServicesMove(context.Background(), rt, repo, file, services, closure, nil) })
+	}
+
+	t.Setenv("COOP_TEST_INSPECT", inspect(ports[0].HostPort))
+	url := "http://localhost:" + strconv.Itoa(ports[0].HostPort)
+	if out := warn([]string{"web"}); !strings.Contains(out, "This filtered run turns off "+url+" until you run coop up again") ||
+		!strings.Contains(out, "reaches web on a private network") {
+		t.Fatalf("warning = %q", out)
+	}
+	if out := warn([]string{"db"}); out != "" {
+		t.Fatalf("a run that leaves web alone warned: %q", out)
+	}
+	t.Setenv("COOP_TEST_INSPECT", inspect(ports[0].HostPort+1))
+	if out := warn([]string{"web"}); out != "" {
+		t.Fatalf("a service without its coop up port warned: %q", out)
+	}
+}

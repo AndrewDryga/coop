@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- A filtered `coop run` or agent run now warns when it turns off a service URL that `coop up`
+  printed. The run moves the service to its private network, which has no host port, so the URL
+  stops working until you run `coop up` again. Before, the URL stopped working without a word.
 - `coop up` now lists services in `Services ready` in the order your Compose file declares them.
   Before, the order could change from one run to the next.
 - `coop doctor` now names each leftover run folder instead of the folder that holds them. A long

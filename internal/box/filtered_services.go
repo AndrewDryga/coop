@@ -541,6 +541,9 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 			cleanupSnapshot()
 		}
 	}()
+	if owner == "" && noticeHidden {
+		warnPublishedServicesMove(ctx, rt, spec.Repo, composeFile, doc.Services, closure, args)
+	}
 	network := ComposeProjectFor(spec.Repo, owner) + "_filtered"
 	serviceNetwork := func() (runtime.DockerNetwork, error) {
 		networks, err := docker.Networks(ctx)
@@ -636,6 +639,42 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 		readOnly:       spec.RepoReadOnly, override: finalPath, roots: slices.Clone(exposedRoots), selected: selected, names: selected, sections: sections, addresses: addresses,
 		cleanup: func() { cleanupFinal(); cleanupSnapshot() }}
 	return network, bindings, clients, prepared, nil
+}
+
+// warnPublishedServicesMove says which `coop up` URLs a direct filtered run is about to take away. That
+// run recreates the development stack's services on the project's private network, which gives the
+// host no address, so a service `coop up` published loses its host port until `coop up` runs again.
+// Reading the ports costs a Compose call, so it is made only when a service the run recreates
+// declares an `expose` port. Failing to read them only skips the warning.
+func warnPublishedServicesMove(ctx context.Context, rt runtime.Runtime, repo, composeFile string, services map[string]serviceSpec, closure, args []string) {
+	if !slices.ContainsFunc(closure, func(name string) bool { return services[name].Expose != nil }) {
+		return
+	}
+	candidates, err := servicePortsWithArgsContext(ctx, rt, servicePortScope(repo, ""), args)
+	if err != nil {
+		return
+	}
+	candidates = slices.DeleteFunc(candidates, func(port ServicePort) bool { return !slices.Contains(closure, port.Service) })
+	published, err := observedServicePorts(ctx, rt, repo, composeFile, "", "", candidates)
+	if err != nil || len(published) == 0 {
+		return
+	}
+	var names, urls []string
+	for _, port := range published {
+		if !slices.Contains(names, port.Service) {
+			names = append(names, port.Service)
+		}
+		urls = append(urls, fmt.Sprintf("%s://localhost:%d", port.Scheme, port.HostPort))
+	}
+	it := "it"
+	if len(urls) > 1 {
+		it = "them"
+	}
+	ui.Note("")
+	ui.Warning(fmt.Sprintf("This filtered run turns off %s until you run coop up again", strings.Join(urls, ", ")),
+		fmt.Sprintf("A filtered box reaches %s on a private network that gives your computer no address.", safeServicePaths(names)),
+		fmt.Sprintf("Run coop up after the run to publish %s again, or run with --egress open to keep %s.", it, it))
+	ui.Note("")
 }
 
 // serviceDefinitionLabel marks a session's service container with what it was started from.
