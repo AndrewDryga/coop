@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 16.0.0
 
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Security updates in the box images.** Boxes and the filesystem helper install zlib's fixed
+  build (CVE-2026-85091), and the bundled agent clients use cross-spawn 7.1.2
+  (GHSA-ghv9-86vm-4v8m). The first run after upgrading rebuilds the box image.
 
 - **SSH from the box, with your key kept in your agent.** List the servers a project may sign in
   to under `box.ssh` in `.agent/project.yaml` and run `coop approve`, or pass `--ssh <host>` to
@@ -68,8 +70,6 @@
   folder over a day old, and `coop doctor` shows it under the folder: the box that still uses it,
   with the command that removes that box, or the error that stopped the removal, or that its run may
   still be going. A folder the cleanup has not judged yet keeps the old note.
-
-## 16.0.0
 
 - **API secrets.** A box can use an API token, such as `GH_TOKEN`, without holding it. Save it with
   `coop secrets add GH_TOKEN api.github.com` and list the requests it may be used for under
