@@ -1,14 +1,15 @@
 # Install
 
-co:op runs on macOS and Linux, on amd64 or arm64, with Git and Docker:
+co:op runs on macOS and Linux, on amd64 or arm64 machines. You need Git and Docker. The installer
+downloads one static binary:
 
 ```bash copy-install
 curl -fsSL https://coop.dryga.com/install.sh | sh
 ```
 
-The script puts `coop` in `~/.local/bin`. It needs `curl`, `tar`, and `sha256sum` or `shasum`. If
-Docker is available, it also builds the box image and runs `coop doctor`. If not, install Docker and
-run those yourself:
+The script puts `coop` in `~/.local/bin`. It needs `curl`, `tar`, and `sha256sum` or `shasum`. If it
+finds Docker, it also builds the box image and runs `coop doctor` to test the box. If you install
+Docker later, run those two steps yourself:
 
 ```bash copy
 coop build --egress open && coop doctor
@@ -25,10 +26,11 @@ To change what the script does, set these before `sh`, as in
 
 ## Container runtimes
 
-Online providers need Docker, which supports the helper that keeps provider credentials outside the
-box. Apple [container](https://github.com/apple/container) on macOS 26+ can run commands with open
-networking and no credentials. If both are installed, co:op uses Docker while it is running and Apple
-container otherwise; set `COOP_RUNTIME=docker` to always use Docker.
+Running an agent needs Docker. The broker that keeps provider credentials outside the box works
+only there. Apple [container](https://github.com/apple/container) on macOS 26+ can run commands
+with open networking and no credentials, so it cannot run an agent.
+If both are installed, co:op uses Docker while Docker is running and Apple container otherwise. Set
+`COOP_RUNTIME=docker` to always use Docker.
 
 On a Linux host with SELinux, such as Fedora or RHEL, co:op starts its containers with SELinux
 labels turned off (`label=disable`), so a box can read your project without relabeling your files.
@@ -44,13 +46,14 @@ git clone https://github.com/AndrewDryga/coop && cd coop && make install
 
 ## Update
 
-`coop update` updates the binary, then prepares the image for this project's network mode.
+`coop update` installs the newest release, then rebuilds the box image for this project's network
+mode.
 [Upgrading](../MIGRATING.md) lists what to change when a new version needs it.
 
 `coop update` and `install.sh` check a release the same way. Both always check the archive against
 the release's `checksums.txt`. When [cosign](https://github.com/sigstore/cosign) is installed, both
 also verify the release signature and stop if it is missing or does not match. Without cosign, the
-signature is not checked; see [Verifying a download](#verifying-a-download) to check it by hand.
+signature is not checked. To check it by hand, see [Verifying a download](#verifying-a-download).
 
 ## Verifying a download
 
@@ -64,7 +67,7 @@ workflow for that tag.
 
 To verify by hand before you run anything, download the release files. Set `VER` to a tag from the
 [releases page](https://github.com/AndrewDryga/coop/releases). The Mac example is for Apple silicon
-and the Linux one for Intel or AMD; switch `arm64` and `amd64` to match your machine:
+and the Linux one for Intel or AMD. Switch `arm64` and `amd64` to match your machine:
 
 ```sh macos
 VER=vX.Y.Z
@@ -106,8 +109,8 @@ awk -v f="$ASSET" '$2==f{print $1"  "f}' checksums.txt | sha256sum -c -
 
 Quit editor sessions, loops and other `coop` commands first. Then, in each project:
 
-- Merge or save any fork you still need. `coop fork ls` lists them, and their folders sit next to the
-  project in `<project>-forks/`.
+- Merge or save any fork you still need. `coop fork ls` lists them. Their folders are in
+  `<project>-forks/`, in the same parent folder as the project.
 - If the project has services, run `coop down`. Add `--delete-volumes` to also delete their data,
   such as a database.
 
