@@ -1,17 +1,16 @@
 # Changelog
 
-## Unreleased
+## 16.1.0
 
-- Workers reuse verified, unchanged files when staging another revision of a repository.
-  On filesystems that support copy-on-write, writable job workspaces can also start
-  from a private clone of staged files.
+- **Evaluation results in tables.** `coop eval run`, `coop eval inspect` and `coop eval compare`
+  print aligned tables in place of sentence lines. `compare` puts the two runs side by side and
+  gives each case a row with its change. Failures are red, trials without a verdict are yellow, and
+  durations read `35m`, not `35m0s`. The figures are the same as before. The sentences that
+  explained them are gone, so update any script that matched the old lines.
 
-- `coop eval run`, `coop eval inspect` and `coop eval compare` are easier to read. The plan and the
-  results are aligned tables, failures are red and trials without a verdict are yellow, and
-  `compare` puts the two runs side by side with a row for each case. Durations read `35m`, not
-  `35m0s`. The figures are the same as before. The sentences that explained them are gone.
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Faster repeat checkouts on workers.** Workers reuse verified, unchanged files when staging
+  another revision of a repository. On filesystems that support copy-on-write, writable job
+  workspaces can also start from a private clone of staged files.
 
 ## 16.0.0
 
