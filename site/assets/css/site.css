@@ -304,9 +304,9 @@ main:focus { outline: none; }
 
 /* replays (coop loop, coop fork): a terminal 15 rows tall showing the newest rows; the loop's live
    bar runs under the last one while it plays. It scrolls, so a reader can go back over lines that
-   went by too fast. A short one sits at the bottom (an auto margin, not flex-end, which would put
+   went by too fast (down only: a long line is clipped at the side, as before). A short one sits at the bottom (an auto margin, not flex-end, which would put
    the overflow out of scroll reach); staged to play, it fills from the top like a terminal. */
-.scene-replay code { display: flex; flex-direction: column; height: calc(15 * 1.7em); overflow-y: auto; scrollbar-width: thin; }
+.scene-replay code { display: flex; flex-direction: column; height: calc(15 * 1.7em); overflow: hidden auto; scrollbar-width: thin; }
 .scene-replay .line:first-child { margin-top: auto; }
 .scene-replay[data-staged] .line:first-child { margin-top: 0; }
 .scene-replay .line { flex: none; }

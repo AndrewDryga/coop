@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -71,17 +72,26 @@ func TestEvalResultsJourney(t *testing.T) {
 	}
 	for _, args := range [][]string{{"inspect"}, {"inspect", "20260921-errors"}} {
 		out := run(args...)
-		for _, want := range []string{"coop-core", "claude [config abcdef123456, build v-test]", "0/3 passed", "0/3 graded", "no trial reached grading", "fix-the-cause", "sign-in required", "trial budget exhausted", "does not count as a model-quality failure", dir} {
+		for _, want := range []string{"coop-core", "claude [config abcdef123456, build v-test]", "fix-the-cause", "sign-in required", "trial budget exhausted", "coop credentials <agent>", "check both the case timeout", dir} {
 			if !strings.Contains(out, want) {
 				t.Errorf("inspection missing %q:\n%s", want, out)
 			}
 		}
-		if strings.Contains(out, "cloc unavailable") || strings.Contains(out, "verdict unaffected") {
+		// The counts are rows of a table, each over the three requested trials.
+		for _, row := range []string{`Passed\s+0/3\n`, `Graded\s+0/3\n`, `Errors\s+1\n`, `Timed out\s+1\n`, `Pending\s+1\n`} {
+			if !regexp.MustCompile(row).MatchString(out) {
+				t.Errorf("inspection lacks the row %q:\n%s", row, out)
+			}
+		}
+		if strings.Contains(out, "Failed") {
+			t.Errorf("inspection has a row for a status no trial has:\n%s", out)
+		}
+		if strings.Contains(out, "cloc") {
 			t.Errorf("ungraded run blamed optional measurement tooling:\n%s", out)
 		}
 	}
 	comparison := run("compare", "20260921-errors", "20260921-errors")
-	for _, want := range []string{"claude [config abcdef123456, build v-test]", "no definitive winner", "coop eval inspect 20260921-errors", "1 timed out", "1 pending"} {
+	for _, want := range []string{"claude [config abcdef123456, build v-test]", "⚠ Grading is incomplete.", "coop eval inspect 20260921-errors", "1 timed out", "1 pending"} {
 		if !strings.Contains(comparison, want) {
 			t.Errorf("comparison missing %q:\n%s", want, comparison)
 		}
@@ -101,9 +111,15 @@ func TestEvalInspectionUnsealedAndUnsafeDetail(t *testing.T) {
 			t.Fatalf("inspect = %d, %v", code, err)
 		}
 	})
-	for _, want := range []string{"the run is still running or was interrupted", "0/3 graded", "2 pending", "truncated", "Records:"} {
+	for _, want := range []string{"the run is still running or was interrupted", "truncated", "Records:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("inspection missing %q:\n%s", want, out)
+		}
+	}
+	// One trial is recorded as running; the two that never started stay pending in the denominator.
+	for _, row := range []string{`Graded\s+0/3\n`, `Pending\s+2\n`, `Running\s+1\n`} {
+		if !regexp.MustCompile(row).MatchString(out) {
+			t.Errorf("inspection lacks the row %q:\n%s", row, out)
 		}
 	}
 	if strings.ContainsAny(out, "\x1b\a\r\u202e") || len(out) > 6000 {
@@ -158,8 +174,8 @@ func TestEvalMeasurementCoverageIsVisibleForPassingRuns(t *testing.T) {
 			t.Fatalf("inspect = %d, %v", code, err)
 		}
 	})
-	for _, want := range []string{"Change size:", "not measured", "0/3 graded trials", "verdict unaffected"} {
-		if !strings.Contains(inspect, want) {
+	for _, want := range []string{`Net code\s+not measured\n`, `Size measured\s+0/3 graded trials\n`, "needs the optional cloc tool"} {
+		if !regexp.MustCompile(want).MatchString(inspect) {
 			t.Errorf("unmeasured passing run hides %q:\n%s", want, inspect)
 		}
 	}
@@ -168,9 +184,16 @@ func TestEvalMeasurementCoverageIsVisibleForPassingRuns(t *testing.T) {
 			t.Fatalf("compare = %d, %v", code, err)
 		}
 	})
-	for _, want := range []string{"measured 1/3 graded trials", "0/3 graded trials", "95% bound: -100.0 to +100.0", "at least three repeats", "no definitive winner"} {
+	for _, want := range []string{"-100.0 to +100.0 percentage points\n", "at least three repeats", "needs the optional cloc tool"} {
 		if !strings.Contains(comparison, want) {
 			t.Errorf("comparison hides measurement coverage %q:\n%s", want, comparison)
+		}
+	}
+	// One run measured one of its three graded trials and the other none: each figure sits in its own
+	// run's column, and an unmeasured run says so instead of showing a size.
+	for _, row := range []string{`Net code\s+\+4 \(10→14 lines\)\s+not measured`, `Size measured\s+1/3 graded trials\s+0/3 graded trials`} {
+		if !regexp.MustCompile(row).MatchString(comparison) {
+			t.Errorf("comparison lacks the row %q:\n%s", row, comparison)
 		}
 	}
 }
@@ -220,11 +243,11 @@ func TestEvalComparisonReportsOnlyFullyMatchedEffects(t *testing.T) {
 		want, absent      []string
 	}{
 		{"complete", false, false,
-			[]string{"3 cases × 3 repeats; 9/9 pairs graded", "3/9 passed", "6/9 passed", "Pass-rate change: +33.3 percentage points", "95% bound: -30.7 to +97.4", "fixed suite", "independent trial executions", "Repeats are not new tasks", "no preregistered decision rule", "Matched: 3/3 pairs; change +100.0"}, nil},
+			[]string{`Pairs graded\s+9/9 \(3 cases × 3 repeats\)\n`, `Passed\s+3/9\s+6/9\n`, `Graded\s+9/9\s+9/9\n`, `Change\s+\+33\.3 percentage points\n`, `95% range\s+-30\.7 to \+97\.4 percentage points\n`, `b\s+0/3 passed\s+3/3 passed\s+\+100\.0 points\n`}, []string{"at least three repeats"}},
 		{"partial", true, false,
-			[]string{"8/9 pairs graded", "5/9 passed", "1 pending", "aggregate change and bound unavailable", "Matched: 2/3 pairs; change unavailable"}, []string{"Pass-rate change:", "95% bound:"}},
+			[]string{`Pairs graded\s+8/9 \(3 cases × 3 repeats\)\n`, `Passed\s+3/9\s+5/9\n`, `Pending\s+0\s+1\n`, `Change\s+unavailable until every pair is graded\n`, `b\s+0/3 passed\s+2/3 passed, 1 pending\s+unavailable \(2/3 pairs graded\)\n`}, []string{"95% range", "percentage points"}},
 		{"multiple", false, true,
-			[]string{"one configuration per run", "6/18 passed", "9/18 graded", "9 pending"}, []string{"Paired:", "Pass-rate change:", "95% bound:", "Matched:"}},
+			[]string{"one configuration per run", `Passed\s+3/9\s+6/18\n`, `Graded\s+9/9\s+9/18\n`, `Pending\s+0\s+9\n`, `Case\s+Before\s+After\n`}, []string{"Pass rate, after", "95% range", "Pairs graded", "points"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeRun(tc.name, true, tc.partial, tc.multiple)
@@ -233,8 +256,9 @@ func TestEvalComparisonReportsOnlyFullyMatchedEffects(t *testing.T) {
 					t.Fatalf("compare = %d, %v", code, err)
 				}
 			})
+			// Each want is a pattern: a table row is matched cell by cell, in its columns' order.
 			for _, want := range tc.want {
-				if !strings.Contains(out, want) {
+				if !regexp.MustCompile(want).MatchString(out) {
 					t.Errorf("comparison missing %q:\n%s", want, out)
 				}
 			}

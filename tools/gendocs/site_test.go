@@ -123,13 +123,15 @@ func (p parsedPage) count(match func(element) bool) int {
 	return n
 }
 
-var copySource = regexp.MustCompile(`(?s)<code data-copy-source>(.*?)</code>`)
+// A Copy button copies a command in a list, or the one command a terminal window shows (site.js
+// gives that window a button in its title bar).
+var copySource = regexp.MustCompile(`(?s)<code data-copy-source>(.*?)</code>|<span data-copy-source>(.*?)</span>`)
 
 // copiedCommands is the text of every command a Copy button copies in the markup.
 func copiedCommands(markup string) []string {
 	var commands []string
 	for _, m := range copySource.FindAllStringSubmatch(markup, -1) {
-		commands = append(commands, html.UnescapeString(htmlTag.ReplaceAllString(m[1], "")))
+		commands = append(commands, html.UnescapeString(htmlTag.ReplaceAllString(m[1]+m[2], "")))
 	}
 	return commands
 }
@@ -179,7 +181,10 @@ func TestDocsCommandsCopyAsRunnableShell(t *testing.T) {
 	if len(commands) <= 30 {
 		t.Errorf("the docs copy %d commands, want more than 30", len(commands))
 	}
-	// a note sits beside its command in one line down to a 1024px window: 57 characters for both
+	// a note sits beside its command in one line down to a 1024px window: 57 characters for both.
+	// The command column is as wide as the widest command THAT HAS A NOTE: a command without one
+	// also uses the notes column (site.css, .cmds li:not(:has(.cmd-note)) code), and a command
+	// written over several lines is as wide as its longest line.
 	for _, list := range commandList.FindAllStringSubmatch(source, -1) {
 		rows := commandRow.FindAllStringSubmatch(list[1], -1)
 		if rows == nil {
@@ -187,7 +192,12 @@ func TestDocsCommandsCopyAsRunnableShell(t *testing.T) {
 		}
 		widest := 0
 		for _, row := range rows {
-			widest = max(widest, utf8.RuneCountInString(html.UnescapeString(htmlTag.ReplaceAllString(row[1], ""))))
+			if row[2] == "" {
+				continue
+			}
+			for _, line := range strings.Split(html.UnescapeString(htmlTag.ReplaceAllString(row[1], "")), "\n") {
+				widest = max(widest, utf8.RuneCountInString(line))
+			}
 		}
 		for _, row := range rows {
 			if note := row[2]; note != "" && widest+utf8.RuneCountInString(html.UnescapeString(note)) > 57 {

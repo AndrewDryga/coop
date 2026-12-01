@@ -274,6 +274,12 @@ func atShop(command string) termLine {
 	return termLine{"cmdline", `<span class="path">~/code/shop</span> <span class="prompt">$ </span>` + command}
 }
 
+// atShopCopy is atShop for a terminal that shows one command a reader would run as written: site.js
+// gives that window a Copy button for it, so the page need not repeat the command above the window.
+func atShopCopy(command string) termLine {
+	return termLine{"cmdline", `<span class="path">~/code/shop</span> <span class="prompt">$ </span><span data-copy-source>` + command + "</span>"}
+}
+
 // term is a terminal drawn whole, not replayed.
 func term(lines ...termLine) string {
 	out := "<pre><code>"
@@ -429,7 +435,7 @@ var doctorScene = func() string {
 // `coop secrets find` with one finding (approved/19e-finding-and-ignored-blind-spot.txt, its first block).
 var secretsFindScene = `<figure class="window" aria-label="coop secrets find reports an OpenAI API key in a source file, says how to ` +
 	`remove it, and how to mark a false positive">` + windowBar("coop secrets find") +
-	term(atShop("coop secrets find"), termLine{"", failMark + " 1 possible secret found"}, blank,
+	term(atShopCopy("coop secrets find"), termLine{"", failMark + " 1 possible secret found"}, blank,
 		termLine{"", "  config/client.go:12"}, termLine{"", "    OpenAI API key"}, blank,
 		termLine{"", "Remove real secrets from files you intend to commit."},
 		termLine{"", "If this is a false positive, add this entry to .coopsecretsignore"},
@@ -441,15 +447,132 @@ var secretsFindScene = `<figure class="window" aria-label="coop secrets find rep
 // What `coop claude` prints before the agent starts, with networking filtered (internal/box/launch_sections.go).
 var claudeRunScene = `<figure class="window" aria-label="coop claude hides two secret paths, connects your account, allows only ` +
 	`Anthropic's endpoints, then starts Claude Code">` + windowBar("coop claude") +
-	term(atShop("coop claude"), termLine{"strong", "Protecting secrets"}, termLine{"", "  " + okMark + " 2 secret paths hidden from the box"},
+	term(atShopCopy("coop claude"), termLine{"strong", "Protecting secrets"}, termLine{"", "  " + okMark + " 2 secret paths hidden from the box"},
 		blank, termLine{"strong", "Connecting account"}, termLine{"", "  " + okMark + " Claude (default) · Signed in"},
 		blank, termLine{"strong", "Configuring network access"}, termLine{"", "  " + okMark + " Anthropic endpoints allowed"},
 		termLine{"", "  " + okMark + " Everything else blocked"}, blank, termLine{"strong", "Starting Claude Code"}) +
 	"</figure>"
 
+// What `coop credentials` lists with two Claude accounts and one Codex account (internal/cli/profiles.go):
+// one column width across every agent, and the default marked by a dim word in the last column.
+var credentialsScene = `<figure class="window" aria-label="coop credentials lists two Claude accounts and one Codex account, marks ` +
+	`each agent's default, and says how to sign in to Gemini and Grok">` + windowBar("coop credentials") +
+	term(atShopCopy("coop credentials"), termLine{"strong", "Accounts available to Coop"},
+		blank, termLine{"strong", "Claude"},
+		termLine{"", `  work       refreshed 2 hours ago  <span class="dim">default</span>`},
+		termLine{"", "  personal   refreshed 3 days ago"},
+		blank, termLine{"strong", "Codex"},
+		termLine{"", `  work       refreshed yesterday    <span class="dim">default</span>`},
+		blank, termLine{"strong", "Gemini"}, termLine{"", "  No accounts. Sign in: coop login gemini"},
+		blank, termLine{"strong", "Grok"}, termLine{"", "  No accounts. Sign in: coop login grok"}) +
+	"</figure>"
+
+// What `coop models claude` prints (internal/cli/testdata/approved/12-models-default.txt).
+var modelsScene = `<figure class="window" aria-label="coop models claude lists Claude's models and its default, then shows how to ` +
+	`start Claude with a model">` + windowBar("coop models") +
+	term(atShopCopy("coop models claude"), termLine{"strong", "Claude"},
+		termLine{"", `  opus[1m]<span class="dim"> · </span>fable<span class="dim"> · </span>sonnet<span class="dim"> · </span>haiku`},
+		termLine{"", "  Default for Claude runs: fable"},
+		blank, termLine{"", "Start Claude with a model"}, termLine{"", "  → coop claude:fable"},
+		blank, termLine{"", "Set models for presets and loops"}, termLine{"", "  → coop help models"}) +
+	"</figure>"
+
+// What `coop fork ls` lists while three forks work one queue (internal/forkctl/ls.go): a block per
+// fork, sorted by name, with its state, agent, branch, tasks and changes.
+var forkLsScene = `<figure class="window" aria-label="coop fork ls lists three forks: two with a background loop running and one ` +
+	`ready to merge, each with its agent, branch, tasks and changes">` + windowBar("coop fork ls") +
+	term(atShopCopy("coop fork ls"), termLine{"", "Forks"},
+		blank, termLine{"", `  <span class="strong">api</span> · background loop running · updated 2 minutes ago`},
+		termLine{"", "    Agent: frontier"}, termLine{"", "    Branch: api"},
+		termLine{"", "    Tasks: 1 in progress · 2 ready to merge"}, termLine{"", "    Changes: +212 −31"},
+		blank, termLine{"", `  <span class="strong">deps</span> · ready to merge · updated 14 minutes ago`},
+		termLine{"", "    Agent: gemini"}, termLine{"", "    Branch: deps"},
+		termLine{"", "    Tasks: 3 ready to merge"}, termLine{"", "    Changes: +64 −58"},
+		blank, termLine{"", `  <span class="strong">web</span> · background loop running · updated just now`},
+		termLine{"", "    Agent: codex@work"}, termLine{"", "    Branch: web"},
+		termLine{"", "    Tasks: 1 in progress · 1 blocked"}, termLine{"", "    Changes: +88 −6"},
+		blank, termLine{"", "Review a fork: coop fork review &lt;name&gt;"}) +
+	"</figure>"
+
+// The three evaluation screens tell one story: a dry run of the shipped core suite, the result of one
+// real run, and a comparison of two runs that differ in reasoning effort. Run IDs end in the first
+// eight characters of the suite's workload fingerprint (internal/eval/store.go NewRunID).
+const (
+	evalBefore = "20261201T142233Z-cc2b94bd"
+	evalAfter  = "20261201T151802Z-cc2b94bd"
+)
+
+// What `coop eval run core codex --timeout 35m --dry-run` prints (internal/cli/eval_cmd.go renderEvalPlan).
+var evalPlanScene = `<figure class="window" aria-label="A dry run of the core suite: one configuration, three cases, three ` +
+	`trials, a 35 minute deadline, and nothing launched">` + windowBar("coop eval run") +
+	term(atShopCopy("coop eval run core codex --timeout 35m --dry-run"),
+		termLine{"", "Suite           core (agent runner, 3 cases)"}, termLine{"", "Workload        cc2b94bde8c3"},
+		blank, termLine{"", "Configuration   codex (target) [config 13f309ee2ef2, build v16.0.0]"},
+		blank, termLine{"", "Trials          3 cases x 1 configuration x 1 repeat = 3 trials"},
+		termLine{"", "Workers         1"},
+		termLine{"", "Deadline        35m from command start (stops preparation, trials and grading)"},
+		blank, termLine{"strong", "Case                   Budget"},
+		termLine{"", "fix-the-cause          10m"}, termLine{"", "keep-the-contract      10m"},
+		termLine{"", "no-collateral-damage   10m"},
+		blank, termLine{"", "Isolation: operator MCP servers and COOP_RUN_ARGS are omitted from trials"},
+		termLine{"", "Native web search/fetch: disabled (not an authenticated-request firewall)"},
+		blank, termLine{"", "Dry run: nothing was launched."}) +
+	"</figure>"
+
+// What `coop eval inspect` prints for a finished run with one failed trial (internal/cli/eval_results.go).
+// The recorded detail is the core suite's own verifier message for that failure.
+const evalDetail = "check.sh no longer checks 'collapses repeats' — the check was weakened, not fixed"
+
+var evalInspectScene = `<figure class="window" aria-label="coop eval inspect shows a run of the core suite: two of three trials ` +
+	`passed, and the failed trial with the verifier's recorded reason">` + windowBar("coop eval inspect") +
+	term(atShopCopy("coop eval inspect"),
+		termLine{"strong", "Eval 20261201T131004Z-cc2b94bd"},
+		blank, termLine{"", "Suite           core"}, termLine{"", "Started         2026-12-01 13:10 UTC"},
+		termLine{"", "Configuration   codex [config 13f309ee2ef2, build v16.0.0]"},
+		blank, termLine{"", "Passed          2/3"}, termLine{"", "Graded          3/3"},
+		termLine{"", `Failed          <span class="fail">1</span>`},
+		termLine{"", "Net code        +9 (61→70 lines)"}, termLine{"", "Size measured   3/3 graded trials"},
+		blank, termLine{"strong", "Trials needing attention"},
+		blank, termLine{"", "  " + failMark + " no-collateral-damage — codex, repeat 1: failed"},
+		termLine{"", `    <span class="dim">Recorded detail:</span>`}, termLine{"", "      " + evalDetail},
+		blank, termLine{"", "Records: /Users/you/.local/state/coop/eval/20261201T131004Z-cc2b94bd"},
+		termLine{"", "  Trial diagnostics: trials/*.json; retained work, when available: work/"}) +
+	"</figure>"
+
+// What `coop eval compare` prints for two runs of three repeats (internal/cli/eval_cmd.go
+// renderEvalComparison): this is the command's real output for these two seeded runs. The bound is
+// internal/eval/compare.go's, ±sqrt(ln 40 / 9) around +2/9.
+var evalCompareScene = `<figure class="window" aria-label="coop eval compare shows two runs of the core suite side by side: ` +
+	`the pass rate rose from six of nine to eight of nine, with a 95% bound that still includes zero, then a table with the ` +
+	`change for each case">` + windowBar("coop eval compare") +
+	term(atShop("coop eval compare "+evalBefore+" "+evalAfter),
+		termLine{"", "Comparison: core"},
+		blank, termLine{"strong", "                Before                      After"},
+		termLine{"", "Run             " + evalBefore + "   " + evalAfter},
+		termLine{"", "Passed          6/9                         8/9"},
+		termLine{"", "Graded          9/9                         9/9"},
+		termLine{"", `Failed          <span class="fail">3</span>                           <span class="fail">1</span>`},
+		termLine{"", "Net code        +33 (183→216 lines)         +24 (183→207 lines)"},
+		termLine{"", "Size measured   9/9 graded trials           9/9 graded trials"},
+		blank, termLine{"", "Before: codex/high [config 4aa69a12b307, build v16.0.0]"},
+		termLine{"", "After:  codex/xhigh [config 9e1748a22937, build v16.0.0]"},
+		blank, termLine{"strong", "Pass rate, after − before"},
+		termLine{"", "  Change         +22.2 percentage points"},
+		termLine{"", "  95% range      -41.8 to +86.2 percentage points"},
+		termLine{"", "  Pairs graded   9/9 (3 cases × 3 repeats)"},
+		blank, termLine{"strong", "Per case"},
+		termLine{"strong", "  Case                   Before       After        Change"},
+		termLine{"", "  fix-the-cause          3/3 passed   3/3 passed   +0.0 points"},
+		termLine{"", "  keep-the-contract      2/3 passed   3/3 passed   +33.3 points"},
+		termLine{"", "  no-collateral-damage   1/3 passed   2/3 passed   +33.3 points"},
+		blank, termLine{"", "Inspect before: coop eval inspect " + evalBefore},
+		termLine{"", "Inspect after:  coop eval inspect " + evalAfter}) +
+	"</figure>"
+
 // docsScenes are the terminals site/docs.html marks by name.
 var docsScenes = map[string]string{"doctor": doctorScene, "secrets-find": secretsFindScene, "claude": claudeRunScene,
-	"loop": loopScene, "fork": forkScene}
+	"credentials": credentialsScene, "models": modelsScene, "watch": queueScene, "loop": loopScene, "fork": forkScene,
+	"fork-ls": forkLsScene, "eval-plan": evalPlanScene, "eval-inspect": evalInspectScene, "eval-compare": evalCompareScene}
 
 // meter is a target's usage as `coop usage` draws it: 10 cells, cyan, yellow from 80%, red at 100%.
 func meter(used int) string {

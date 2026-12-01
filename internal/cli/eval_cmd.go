@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
@@ -493,66 +494,215 @@ func (a *app) evalCompare(args []string) (int, error) {
 	return 0, nil
 }
 
-// renderEvalComparison prints a comparison: each run's coverage and counts, then per-case pairing.
+// renderEvalComparison prints a comparison: a table with a column per run, each run's configurations,
+// the matched pass-rate change when there is one, then a table with a row per case.
 func renderEvalComparison(c *eval.Comparison) {
 	fmt.Printf("Comparison: %s\n", evalDisplayText(c.Suite))
 	if c.Mismatch != "" {
 		printEvalText("⚠ ", c.Mismatch)
 	}
-	line := func(label, id string, o eval.ConfigOutcome) {
-		// Lead with passed / REQUESTED (never / covered): a pending or errored trial stays in the
-		// denominator, so a run can't look better by not finishing. Coverage is a separate figure.
-		printEvalText(label+": ", strings.Join(o.Configs, ", "))
-		fmt.Printf("  Run: %s\n", evalDisplayText(id))
-		renderEvalRuntimes("  ", o.Runtimes)
-		printEvalText("  ", evalCaseResult(o.CaseCounts))
-		// Beside the counts, never inside them: this is a review signal, not a score. Its explicit
-		// denominator keeps a missing optional cloc from reading like a zero-sized solution.
-		printEvalText("  Change size: ", evalChangeSizeLine(o.Size, o.Covered()))
-		fmt.Println()
+	fmt.Println()
+	// Passed and graded keep the REQUESTED denominator (never / covered): a pending or errored trial
+	// stays in it, so a run can't look better by not finishing. A status neither run has gets no row.
+	pal := ui.For(os.Stdout)
+	rows := newEvalRows(pal)
+	rows.add("", nil, "Before", "After")
+	rows.add("Run", nil, evalDisplayText(c.BaseID), evalDisplayText(c.NewID))
+	rows.add("Passed", nil, evalFraction(c.Base.Passed, c.Base.Requested), evalFraction(c.New.Passed, c.New.Requested))
+	rows.add("Graded", nil, evalFraction(c.Base.Covered(), c.Base.Requested), evalFraction(c.New.Covered(), c.New.Requested))
+	rows.addCounts("Failed", pal.Red, c.Base.Failed, c.New.Failed)
+	rows.addCounts("Errors", pal.Yellow, c.Base.Errored, c.New.Errored)
+	rows.addCounts("Timed out", pal.Yellow, c.Base.TimedOut, c.New.TimedOut)
+	rows.addCounts("Pending", pal.Yellow, c.Base.Pending, c.New.Pending)
+	// Below the counts, never inside them: change size is a review signal, not a score. Its own
+	// coverage row keeps a missing optional cloc from reading like a zero-sized solution.
+	baseSize, baseMeasured := evalSizeCells(c.Base.Size, c.Base.Covered())
+	newSize, newMeasured := evalSizeCells(c.New.Size, c.New.Covered())
+	rows.add("Net code", nil, baseSize, newSize)
+	rows.add("Size measured", nil, baseMeasured, newMeasured)
+	rows.print("", true)
+	for _, note := range []string{evalSizeNote(c.Base.Size.Measured, c.Base.Covered()), evalSizeNote(c.New.Size.Measured, c.New.Covered())} {
+		if note != "" {
+			fmt.Println("  " + note)
+			break // one line says it for both runs
+		}
 	}
 	fmt.Println()
-	line("Before", c.BaseID, c.Base)
-	line("After", c.NewID, c.New)
-	if c.Base.Covered() < c.Base.Requested || c.New.Covered() < c.New.Requested {
-		fmt.Println("⚠ Grading is incomplete; no definitive winner.")
-		fmt.Println("  Errors and timeouts are not model-quality failures.")
+	printEvalText("Before: ", strings.Join(c.Base.Configs, ", "))
+	renderEvalRuntimes("  ", c.Base.Runtimes)
+	printEvalText("After:  ", strings.Join(c.New.Configs, ", "))
+	renderEvalRuntimes("  ", c.New.Runtimes)
+	// Each block below starts with its own blank line, so the blocks that print are one line apart
+	// whichever of them are missing.
+	incomplete := c.Base.Covered() < c.Base.Requested || c.New.Covered() < c.New.Requested
+	if incomplete || c.Unpaired != "" {
+		fmt.Println()
+	}
+	if incomplete {
+		fmt.Println(pal.Yellow("⚠ Grading is incomplete."))
 	}
 	if c.Unpaired != "" {
 		printEvalText("Paired effects unavailable: ", c.Unpaired)
 	}
 	if p := c.Paired; p != nil {
-		fmt.Printf("Paired: %d cases × %d repeats; %d/%d pairs graded.\n", p.Cases, p.Repeat, p.Graded, p.Requested)
+		fmt.Println()
+		// The matched change, as rows: the figure, its range, and how many pairs it rests on. A range
+		// is only shown when every pair was graded. The output states figures and leaves reading them
+		// to the person: what the range covers is in docs/evals.md, not repeated on every comparison.
+		fmt.Println(pal.Bold("Pass rate, after − before"))
+		var rows [][]string
 		if e := p.Effect; e != nil {
-			fmt.Printf("Pass-rate change: %+.1f percentage points (after − before).\n", 100*e.Delta)
-			fmt.Printf("95%% bound: %+.1f to %+.1f percentage points.\n", 100*e.Low, 100*e.High)
-			fmt.Println("  Repeat uncertainty on this fixed suite; assumes independent trial executions.")
-			fmt.Println("  Repeats are not new tasks; this does not generalize to unseen tasks.")
+			rows = append(rows, []string{"Change", fmt.Sprintf("%+.1f percentage points", 100*e.Delta)},
+				[]string{"95% range", fmt.Sprintf("%+.1f to %+.1f percentage points", 100*e.Low, 100*e.High)})
 		} else {
-			fmt.Println("Inconclusive: matched grading is incomplete; aggregate change and bound unavailable.")
+			rows = append(rows, []string{"Change", "unavailable until every pair is graded"})
 		}
+		rows = append(rows, []string{"Pairs graded", fmt.Sprintf("%d/%d (%d cases × %d repeats)", p.Graded, p.Requested, p.Cases, p.Repeat)})
+		evalTable("  ", rows, false, nil)
 		if p.Repeat < 3 {
-			fmt.Println("Inconclusive: a decision campaign requires at least three repeats per case.")
+			fmt.Println("\n  A decision needs at least three repeats per case.")
 		}
-		fmt.Println("Inconclusive: no preregistered decision rule is recorded; no definitive winner.")
+	}
+	if c.Mismatch == "" && len(c.Cases) > 0 {
+		// A row per case. The change column exists only for a matched comparison, and a case has a
+		// figure in it only when every repeat was graded in both runs.
+		header := []string{"Case", "Before", "After"}
+		if c.Paired != nil {
+			header = append(header, "Change")
+		}
+		cases := [][]string{header}
+		for _, cc := range c.Cases {
+			row := []string{evalDisplayText(cc.Case), evalCaseCell(cc.Base), evalCaseCell(cc.New)}
+			if c.Paired != nil {
+				change := fmt.Sprintf("unavailable (%d/%d pairs graded)", cc.Matched, c.Paired.Repeat)
+				if cc.Delta != nil {
+					change = fmt.Sprintf("%+.1f points", 100**cc.Delta)
+				}
+				row = append(row, change)
+			}
+			cases = append(cases, row)
+		}
+		fmt.Println("\n" + pal.Bold("Per case"))
+		evalTable("  ", cases, true, nil)
 	}
 	fmt.Printf("\nInspect before: coop eval inspect %s\n", c.BaseID)
 	fmt.Printf("Inspect after:  coop eval inspect %s\n", c.NewID)
-	if c.Mismatch != "" || len(c.Cases) == 0 {
-		return
+}
+
+// evalFraction is a count over the trials that were requested.
+func evalFraction(n, requested int) string { return fmt.Sprintf("%d/%d", n, requested) }
+
+// evalSizeCells is a run's change size as two table cells: the net change in code lines, and how
+// many of its graded trials carried a measurement.
+func evalSizeCells(size eval.SizeSummary, graded int) (net, measured string) {
+	if size.Measured == 0 {
+		return "not measured", fmt.Sprintf("0/%d graded trials", graded)
 	}
-	fmt.Println("\nPer case (before → after; counts include all configurations and repeats):")
-	for _, cc := range c.Cases {
-		fmt.Printf("  %s\n", evalDisplayText(cc.Case))
-		printEvalText("    ", evalCaseResult(cc.Base)+" → "+evalCaseResult(cc.New))
-		if c.Paired != nil {
-			fmt.Printf("    Matched: %d/%d pairs", cc.Matched, c.Paired.Repeat)
-			if cc.Delta != nil {
-				fmt.Printf("; change %+.1f percentage points\n", 100**cc.Delta)
-			} else {
-				fmt.Println("; change unavailable (incomplete grading)")
-			}
+	return fmt.Sprintf("%+d (%d→%d lines)", size.NetGrowth, size.CodeBefore, size.CodeAfter),
+		fmt.Sprintf("%d/%d graded trials", size.Measured, graded)
+}
+
+// evalCaseCell is one case's result in one run: passed over requested, then every trial that has no
+// verdict, so an ungraded trial is never read as a failure.
+func evalCaseCell(c eval.CaseCounts) string {
+	cell := fmt.Sprintf("%d/%d passed", c.Passed, c.Requested)
+	for _, st := range []struct {
+		n       int
+		one, n2 string
+	}{{c.Errored, "error", "errors"}, {c.TimedOut, "timed out", "timed out"}, {c.Pending, "pending", "pending"}} {
+		if st.n == 1 {
+			cell += fmt.Sprintf(", 1 %s", st.one)
+		} else if st.n > 1 {
+			cell += fmt.Sprintf(", %d %s", st.n, st.n2)
 		}
+	}
+	return cell
+}
+
+// evalSizeNote names what a missing change size needs: only when trials were graded and none was
+// measured. A partly measured run has cloc and another cause (output it could not parse, a language
+// it does not know), and the coverage row says how much is missing.
+func evalSizeNote(measured, graded int) string {
+	if graded > 0 && measured == 0 {
+		return "Change size needs the optional cloc tool."
+	}
+	return ""
+}
+
+// evalRows collects the rows of a results table, with a color for the value cells of some rows: red
+// for failures, yellow for trials without a verdict. A zero is never colored.
+type evalRows struct {
+	pal   ui.Palette
+	rows  [][]string
+	tones map[int]func(string) string
+}
+
+func newEvalRows(pal ui.Palette) *evalRows {
+	return &evalRows{pal: pal, tones: map[int]func(string) string{}}
+}
+
+func (r *evalRows) add(label string, tone func(string) string, cells ...string) {
+	if tone != nil {
+		r.tones[len(r.rows)] = tone
+	}
+	r.rows = append(r.rows, append([]string{label}, cells...))
+}
+
+// addCounts adds a status row, unless no run has a trial in that status.
+func (r *evalRows) addCounts(label string, tone func(string) string, counts ...int) {
+	total, cells := 0, make([]string, len(counts))
+	for i, n := range counts {
+		total += n
+		cells[i] = strconv.Itoa(n)
+	}
+	if total > 0 {
+		r.add(label, tone, cells...)
+	}
+}
+
+func (r *evalRows) print(indent string, header bool) {
+	evalTable(indent, r.rows, header, func(row, col int, cell string) string {
+		if tone := r.tones[row]; tone != nil && col > 0 && strings.TrimSpace(cell) != "0" {
+			return tone(cell)
+		}
+		return cell
+	})
+}
+
+// evalTable prints rows as left-aligned columns three spaces apart. With header set, the first row is
+// bold. paint, when not nil, styles one cell by its row and column AFTER it is padded as plain text,
+// so a color never shifts a column. A row's last cell is not padded. An empty row prints a blank line.
+func evalTable(indent string, rows [][]string, header bool, paint func(row, col int, cell string) string) {
+	var widths []int
+	for _, row := range rows {
+		for i, cell := range row {
+			if i == len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+		}
+	}
+	pal := ui.For(os.Stdout)
+	for n, row := range rows {
+		if len(row) == 0 {
+			fmt.Println() // a blank line between groups that share the label column
+			continue
+		}
+		cells := make([]string, len(row))
+		for i, cell := range row {
+			if i < len(row)-1 {
+				cell = padRight(cell, widths[i])
+			}
+			if paint != nil {
+				cell = paint(n, i, cell)
+			}
+			cells[i] = cell
+		}
+		line := indent + strings.Join(cells, "   ")
+		if header && n == 0 {
+			line = pal.Bold(line)
+		}
+		fmt.Println(line)
 	}
 }
 
@@ -686,37 +836,63 @@ func renderEvalPlan(p *eval.Plan, frozen []eval.FrozenConfig) {
 	if p.Suite.IsLoop() {
 		kind = "loop"
 	}
-	fmt.Printf("Suite: %s (%s runner, %s) [workload %s]\n", evalDisplayText(p.Suite.Name), kind,
-		ui.Count(len(p.Suite.Cases), "case"), eval.WorkloadFingerprint(p.Suite).Short())
+	// One table of labeled facts in three groups: what runs, with what, and how much of it.
+	facts := [][]string{
+		{"Suite", fmt.Sprintf("%s (%s runner, %s)", evalDisplayText(p.Suite.Name), kind, ui.Count(len(p.Suite.Cases), "case"))},
+		{"Workload", eval.WorkloadFingerprint(p.Suite).Short()},
+	}
 	if p.Suite.IsLoop() {
-		fmt.Printf("Loop config: %s\n", p.LoopConfig)
+		facts = append(facts, []string{"Loop config", p.LoopConfig})
 	}
-	fmt.Println()
-	fmt.Println("Configurations:")
+	facts = append(facts, nil)
 	for i, c := range p.Configs {
-		fmt.Printf("  - %-28s (%s) [config %s, build %s]\n", c.Label, c.Kind,
-			frozen[i].Fingerprint().Short(), frozen[i].Build)
+		label := "Configuration"
+		if i > 0 {
+			label = ""
+		}
+		facts = append(facts, []string{label, fmt.Sprintf("%s (%s) [config %s, build %s]", c.Label, c.Kind,
+			frozen[i].Fingerprint().Short(), frozen[i].Build)})
 	}
-	fmt.Println()
-	fmt.Printf("Matrix: %s x %s x %s = %s\n", ui.Count(len(p.Suite.Cases), "case"),
-		ui.Count(len(p.Configs), "configuration"), ui.Count(p.Repeat, "repeat"), ui.Count(p.Trials(), "trial"))
-	fmt.Printf("Workers: %d\n", p.Jobs)
+	deadline := "not set. A real run needs --timeout, which limits preparation, trials and grading."
 	if p.Timeout > 0 {
-		fmt.Printf("Deadline: %s from command start (stops preparation, trials and grading)\n", p.Timeout)
-	} else {
-		fmt.Println("Deadline: not set. A real run needs --timeout, which limits preparation, trials and grading.")
+		deadline = evalDuration(p.Timeout) + " from command start (stops preparation, trials and grading)"
+	}
+	facts = append(facts, nil,
+		[]string{"Trials", fmt.Sprintf("%s x %s x %s = %s", ui.Count(len(p.Suite.Cases), "case"),
+			ui.Count(len(p.Configs), "configuration"), ui.Count(p.Repeat, "repeat"), ui.Count(p.Trials(), "trial"))},
+		[]string{"Workers", strconv.Itoa(p.Jobs)},
+		[]string{"Deadline", deadline})
+	evalTable("", facts, false, nil)
+	fmt.Println()
+	cases := [][]string{{"Case", "Budget"}}
+	for _, c := range p.Suite.Cases {
+		cases = append(cases, []string{evalDisplayText(c.ID), evalDuration(time.Duration(c.Timeout))})
+	}
+	evalTable("", cases, true, nil)
+	for _, c := range p.Suite.Cases {
+		if r := c.Runtime; r != nil {
+			fmt.Println()
+			printEvalText("", fmt.Sprintf("%s runs in a runtime profile:", c.ID))
+			printEvalText("  ", fmt.Sprintf("%s: %s, candidate %s, verifier %s; 1 CPU / 2 GiB / 128 PIDs", eval.ProfileProtocol, r.Workdir,
+				evalDuration(time.Duration(r.AgentTimeout)), evalDuration(time.Duration(r.VerifierTimeout))))
+			fmt.Println("  Storage: declared 10 GiB; quota unenforced and usage unmeasured.")
+			fmt.Println("  Image/platform unresolved until execution; preview workload fingerprint is provisional.")
+		}
 	}
 	fmt.Println()
 	fmt.Println("Isolation: operator MCP servers and COOP_RUN_ARGS are omitted from trials")
 	fmt.Println("Native web search/fetch: disabled (not an authenticated-request firewall)")
-	fmt.Println()
-	fmt.Println("Cases:")
-	for _, c := range p.Suite.Cases {
-		fmt.Printf("  - %-24s budget %s\n", c.ID, c.Timeout)
-		if r := c.Runtime; r != nil {
-			printEvalText("    ", fmt.Sprintf("%s: %s, candidate %s, verifier %s; 1 CPU / 2 GiB / 128 PIDs", eval.ProfileProtocol, r.Workdir, r.AgentTimeout, r.VerifierTimeout))
-			fmt.Println("    Storage: declared 10 GiB; quota unenforced and usage unmeasured.")
-			fmt.Println("    Image/platform unresolved until execution; preview workload fingerprint is provisional.")
-		}
+}
+
+// evalDuration is a duration without the zero units Go prints after the last one that counts:
+// "35m", not "35m0s", and "2h", not "2h0m0s".
+func evalDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
 	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }

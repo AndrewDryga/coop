@@ -6,6 +6,11 @@
   On filesystems that support copy-on-write, writable job workspaces can also start
   from a private clone of staged files.
 
+- `coop eval run`, `coop eval inspect` and `coop eval compare` are easier to read. The plan and the
+  results are aligned tables, failures are red and trials without a verdict are yellow, and
+  `compare` puts the two runs side by side with a row for each case. Durations read `35m`, not
+  `35m0s`. The figures are the same as before. The sentences that explained them are gone.
+
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 ## 16.0.0

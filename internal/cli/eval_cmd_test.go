@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -129,6 +130,19 @@ func TestEvalCompareNamesTheMissingOrExtraRunID(t *testing.T) {
 	}
 }
 
+// A duration drops the zero units Go prints after the last one that counts, and keeps every unit
+// that carries a value.
+func TestEvalDurationDropsTrailingZeroUnits(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		35 * time.Minute: "35m", 2 * time.Hour: "2h", 90 * time.Minute: "1h30m",
+		10*time.Minute + 30*time.Second: "10m30s", 45 * time.Second: "45s", time.Hour + 5*time.Second: "1h0m5s",
+	} {
+		if got := evalDuration(d); got != want {
+			t.Errorf("evalDuration(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
+
 func TestRenderEvalPlanSeparatesSections(t *testing.T) {
 	p := &eval.Plan{
 		Suite: &eval.Suite{Version: 1, Name: "demo", Runner: eval.RunnerAgent,
@@ -139,11 +153,14 @@ func TestRenderEvalPlanSeparatesSections(t *testing.T) {
 	frozen := []eval.FrozenConfig{{Kind: eval.ConfigTarget, Label: "codex",
 		Build: eval.BuildIdentity{Version: "test-build"}}}
 	out := captureStdout(t, func() { renderEvalPlan(p, frozen) })
+	// A blank line separates the suite, its configurations, the size of the run, the cases and the
+	// isolation notes. A deadline reads "35m", never Go's "35m0s".
 	for _, boundary := range []string{
-		"[workload " + eval.WorkloadFingerprint(p.Suite).Short() + "]\n\nConfigurations:\n",
-		"build test-build]\n\nMatrix:",
-		"from command start (stops preparation, trials and grading)\n\nIsolation:",
-		"omitted from trials\nNative web search/fetch: disabled (not an authenticated-request firewall)\n\nCases:\n",
+		eval.WorkloadFingerprint(p.Suite).Short() + "\n\nConfiguration ",
+		"build test-build]\n\nTrials ",
+		"35m from command start (stops preparation, trials and grading)\n\nCase ",
+		"10m\n\nIsolation:",
+		"omitted from trials\nNative web search/fetch: disabled (not an authenticated-request firewall)\n",
 	} {
 		if !strings.Contains(out, boundary) {
 			t.Errorf("plan lacks section boundary %q:\n%s", boundary, out)
@@ -266,12 +283,12 @@ func TestEvalDryRunNeedsNoTimeout(t *testing.T) {
 		}
 	})
 	for _, want := range []string{
-		"Suite: trial-suite (agent runner, 1 case)",
-		"Matrix: 1 case x 2 configurations x 2 repeats = 4 trials\n",
-		"Deadline: not set. A real run needs --timeout, which limits preparation, trials and grading.\n",
-		"Dry run: nothing was launched.",
+		`Suite\s+trial-suite \(agent runner, 1 case\)\n`,
+		`Trials\s+1 case x 2 configurations x 2 repeats = 4 trials\n`,
+		`Deadline\s+not set\. A real run needs --timeout, which limits preparation, trials and grading\.\n`,
+		`Dry run: nothing was launched\.`,
 	} {
-		if !strings.Contains(out, want) {
+		if !regexp.MustCompile(want).MatchString(out) {
 			t.Errorf("preview lacks %q:\n%s", want, out)
 		}
 	}
@@ -381,7 +398,7 @@ func TestEvalDryRunShowsContentFrozenWorkloadWithoutLeavingARun(t *testing.T) {
 			t.Fatalf("dry run: %d, %v", code, err)
 		}
 	})
-	if !strings.Contains(out, "[workload "+want+"]") {
+	if !regexp.MustCompile(`Workload\s+` + want + `\n`).MatchString(out) {
 		t.Fatalf("dry run did not show the staged content hash %s:\n%s", want, out)
 	}
 	root, err := evalStateRoot()

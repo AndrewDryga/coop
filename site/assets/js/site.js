@@ -390,6 +390,7 @@ const SCENES = {
       const code = card.querySelector("code");
       const frames = [...card.querySelectorAll("template")].map((frame) => frame.innerHTML);
       addEventListener("resize", () => this.fit(card));
+      document.fonts?.ready.then(() => this.fit(card)); // the web font can change where the counts wrap
       let visible = true, spin = 0;
       new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(card);
       setInterval(() => {

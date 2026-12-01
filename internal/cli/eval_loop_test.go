@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -70,7 +71,7 @@ func TestEvalLoopDryRunShowsSelectedRecipe(t *testing.T) {
 			t.Fatalf("dry run: %d, %v", code, err)
 		}
 	})
-	if !strings.Contains(out, "Loop config: "+override+"\n") {
+	if !regexp.MustCompile(`Loop config\s+` + regexp.QuoteMeta(override) + `\n`).MatchString(out) {
 		t.Fatalf("dry run did not show the selected recipe %s:\n%s", override, out)
 	}
 }

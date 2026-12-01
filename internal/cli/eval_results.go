@@ -63,24 +63,46 @@ func (a *app) evalInspect(args []string) (int, error) {
 			sum.Counts[eval.TrialPending] += missing
 		}
 	}
-	fmt.Printf("Eval %s\n", evalDisplayText(id))
-	printEvalText("Suite: ", run.Suite)
-	fmt.Println("Configurations:")
-	for _, c := range run.Configs {
-		printEvalText("  - ", c.Description())
+	pal := ui.For(os.Stdout)
+	fmt.Println(pal.Bold("Eval " + evalDisplayText(id)))
+	fmt.Println()
+	facts := [][]string{{"Suite", evalDisplayText(run.Suite)}, {"Started", run.CreatedAt.Local().Format("2006-01-02 15:04 MST")}}
+	for i, c := range run.Configs {
+		label := "Configuration"
+		if i > 0 {
+			label = ""
+		}
+		facts = append(facts, []string{label, evalDisplayText(c.Description())})
 	}
+	evalTable("", facts, false, nil)
 	renderEvalRuntimes("", run.Runtimes)
-	fmt.Printf("Started: %s\n", run.CreatedAt.Local().Format("2006-01-02 15:04 MST"))
-	printEvalText("Result: ", evalResultLine(*sum))
-	printEvalText("Change size: ", evalChangeSizeLine(evalSizeSummary(trials), sum.Counts[eval.TrialPassed]+sum.Counts[eval.TrialFailed]))
+	fmt.Println()
+	// The counts keep the REQUESTED denominator, so a trial without a verdict stays in it. A status the
+	// run does not have gets no row. Change size sits below the counts with its own coverage: it is a
+	// review signal, not a score.
+	passed, failed := sum.Counts[eval.TrialPassed], sum.Counts[eval.TrialFailed]
+	results := newEvalRows(pal)
+	var allPassed func(string) string
+	if passed == sum.Requested && passed > 0 {
+		allPassed = pal.Green
+	}
+	results.add("Passed", allPassed, evalFraction(passed, sum.Requested))
+	results.add("Graded", nil, evalFraction(passed+failed, sum.Requested))
+	results.addCounts("Failed", pal.Red, failed)
+	results.addCounts("Errors", pal.Yellow, sum.Counts[eval.TrialError])
+	results.addCounts("Timed out", pal.Yellow, sum.Counts[eval.TrialTimedOut])
+	results.addCounts("Pending", pal.Yellow, sum.Counts[eval.TrialPending])
+	results.addCounts("Running", pal.Yellow, sum.Counts[eval.TrialRunning])
+	size := evalSizeSummary(trials)
+	net, measured := evalSizeCells(size, passed+failed)
+	results.add("Net code", nil, net)
+	results.add("Size measured", nil, measured)
+	results.print("", false)
+	if note := evalSizeNote(size.Measured, passed+failed); note != "" {
+		fmt.Println("  " + note)
+	}
 	if !sealed {
-		fmt.Println("\n⚠ No final summary: the run is still running or was interrupted. It cannot be compared yet.")
-	}
-	if sum.Counts[eval.TrialError] > 0 {
-		fmt.Println("\nAn error means no graded verdict was obtained; it does not count as a model-quality failure.")
-	}
-	if sum.Counts[eval.TrialTimedOut]+sum.Counts[eval.TrialPending]+sum.Counts[eval.TrialRunning] > 0 {
-		fmt.Println("Timeouts and pending trials also leave grading incomplete.")
+		fmt.Println("\n" + pal.Yellow("⚠ No final summary: the run is still running or was interrupted. It cannot be compared yet."))
 	}
 	printed := false
 	for _, tr := range trials {
@@ -88,10 +110,24 @@ func (a *app) evalInspect(args []string) (int, error) {
 			continue
 		}
 		if !printed {
-			fmt.Println("\nTrials needing attention:")
+			fmt.Println("\n" + pal.Bold("Trials needing attention"))
 			printed = true
 		}
-		printEvalText("  ", fmt.Sprintf("%s — %s, repeat %d: %s", tr.Case, tr.ConfigLabel, tr.Repetition+1, tr.Status))
+		// A failed trial has a verdict; every other status here is a trial without one. The line is
+		// wrapped with the plain mark and colored afterwards, so the color codes never count toward
+		// the width it wraps at or the indent of its continuation lines.
+		mark, tone := "⚠", pal.Yellow
+		if tr.Status == eval.TrialFailed {
+			mark, tone = "✗", pal.Red
+		}
+		fmt.Println()
+		title := evalDisplayText(fmt.Sprintf("%s — %s, repeat %d: %s", tr.Case, tr.ConfigLabel, tr.Repetition+1, tr.Status))
+		for i, line := range ui.PrefixedLines("  "+mark+" ", title, ui.TermWidth(os.Stdout)) {
+			if i == 0 {
+				line = strings.Replace(line, mark, tone(mark), 1)
+			}
+			fmt.Println(line)
+		}
 		detail := tr.Detail
 		if detail == "" {
 			detail = "No diagnostic was recorded."
@@ -102,7 +138,7 @@ func (a *app) evalInspect(args []string) (int, error) {
 			}
 		}
 		// Provider/verifier output is evidence, never terminal control or a next action.
-		fmt.Println("    Recorded detail:")
+		fmt.Println("    " + pal.Dim("Recorded detail:"))
 		const maxDetail = 2400
 		if len(detail) > maxDetail {
 			detail = detail[:maxDetail] + "… (truncated; see the trial record)"
@@ -111,14 +147,16 @@ func (a *app) evalInspect(args []string) (int, error) {
 			printEvalText("      ", line)
 		}
 	}
-	if printed || !sealed {
-		fmt.Println("\nCheck the recorded cause before starting another paid run.")
-	}
+	// Next steps only where there is a specific one: the command or the setting to check.
+	var next []string
 	if sum.Counts[eval.TrialError] > 0 {
-		fmt.Println("For sign-in or quota errors: coop credentials <agent>")
+		next = append(next, "For sign-in or quota errors: coop credentials <agent>")
 	}
 	if sum.Counts[eval.TrialTimedOut]+sum.Counts[eval.TrialPending] > 0 {
-		fmt.Println("For timeouts: check both the case timeout and the run's --timeout.")
+		next = append(next, "For timeouts: check both the case timeout and the run's --timeout.")
+	}
+	if len(next) > 0 {
+		fmt.Println("\n" + strings.Join(next, "\n"))
 	}
 	fmt.Printf("\nRecords: %s\n", evalDisplayText(filepath.Join(root, id)))
 	fmt.Println("  Trial diagnostics: trials/*.json; retained work, when available: work/")
@@ -146,17 +184,6 @@ func evalSizeSummary(trials []eval.TrialRecord) eval.SizeSummary {
 	return size
 }
 
-func evalChangeSizeLine(size eval.SizeSummary, graded int) string {
-	if size.Measured == 0 {
-		if graded == 0 {
-			return "not measured (0/0 graded trials; no trial reached grading)"
-		}
-		return fmt.Sprintf("not measured (0/%d graded trials; optional cloc unavailable or failed; verdict unaffected)", graded)
-	}
-	return fmt.Sprintf("net code %+d (%d→%d lines); measured %d/%d graded trials",
-		size.NetGrowth, size.CodeBefore, size.CodeAfter, size.Measured, graded)
-}
-
 func evalConfigLabels(run *eval.RunRecord) []string {
 	labels := make([]string, 0, len(run.Configs))
 	for _, c := range run.Configs {
@@ -181,15 +208,6 @@ func evalResultLine(s eval.RunSummary) string {
 		}
 	}
 	return strings.Join(parts, "; ")
-}
-
-// evalCaseResult is a case's counts in the run line's words, so one screen of eval compare reads the
-// same way for a run and for a case.
-func evalCaseResult(c eval.CaseCounts) string {
-	return evalResultLine(eval.RunSummary{Requested: c.Requested, Counts: map[eval.TrialStatus]int{
-		eval.TrialPassed: c.Passed, eval.TrialFailed: c.Failed, eval.TrialError: c.Errored,
-		eval.TrialTimedOut: c.TimedOut, eval.TrialPending: c.Pending,
-	}})
 }
 
 // Quote only nonprinting runes: persisted model output must not send cursor, clipboard,

@@ -170,6 +170,11 @@ func TestEvalComparisonDisclosesProfileAdaptationOnMismatch(t *testing.T) {
 	if strings.Count(normalized, "storage limit unenforced and usage unmeasured") != 2 || !strings.Contains(out, eval.ProfileProtocol) {
 		t.Fatalf("adaptation hidden: %s", out)
 	}
+	// With no warning, no matched change and no cases to print, the blocks that are left stay one
+	// blank line apart: nothing leaves two in a row.
+	if strings.Contains(out, "\n\n\n") {
+		t.Errorf("comparison has two blank lines in a row:\n%s", out)
+	}
 }
 
 func TestEvalProfilePolicyRequiresDedicatedExplicitBuildInputs(t *testing.T) {

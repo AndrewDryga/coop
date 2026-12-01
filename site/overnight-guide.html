@@ -23,9 +23,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=699d4031be">
-  <script src="assets/js/site.js?v=699d4031be" defer></script>
-  <script src="assets/js/analytics.js?v=699d4031be" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
+  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
+  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -134,7 +134,7 @@ gate: make check</pre></div>
             </ul>
 <p>Open the generated <code>task.md</code> at the path printed by the command. Keep its metadata and fill in the brief before running the loop.</p>
 <div class="guide-example"><p class="guide-label">Example task brief · adapt before running</p><dl class="guide-task"><dt>Observed</dt><dd><code>tests/login.test.ts</code> fails when another test leaves a signed-in user in shared test state.</dd><dt>Expected</dt><dd>Each test starts with its own session state. Login succeeds with valid credentials and fails with invalid ones.</dd><dt>Verify</dt><dd>Reproduce the failure, run the focused login tests repeatedly, then run the project gate. In this example project: <code>make test-login</code> and <code>make check</code>.</dd><dt>Reject</dt><dd>Deleting or skipping the assertion, weakening the behavior check, or adding a sleep to conceal the race.</dd><dt>Leave evidence</dt><dd>Record the cause, changed files, commands and actual results in the task log. Stop and ask if the fix requires changing authentication behavior.</dd></dl></div>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>The task names a real failure, a verifiable result and an unacceptable shortcut. The check commands exist in your project and work in the box.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check that the task names a real failure, a result you can verify and a shortcut you won’t accept. Check that its check commands exist in your project and work in the box.</p></div>
           </section><section class="doc-section guide-section" id="isolate">
             <h2><span class="guide-step" aria-hidden="true">02</span>Choose exactly what may run</h2>
 <p>A fork starts from committed source. Review and commit the code, project configuration and instructions the run needs before creating it. Keep co:op’s local task queue uncommitted; the host manages its assignments separately.</p>
@@ -148,7 +148,7 @@ gate: make check</pre></div>
 <p>If you need a separate queue for this run, follow the <a href="loop.html">queue configuration and selection options</a> and use that path in every task, launch and resume command below. Choosing a queue does not limit the number of tasks, runtime or spending.</p>
 <p>Choose an unused fork name. This guide uses <code>overnight</code> with <code>--isolated</code>, which gives the fork its own Git metadata and object storage. co:op checks the committed changes before bringing them into your original checkout.</p>
 <details class="guide-detail"><summary>If the fork already exists, or you use shared services</summary><div><p>Choose a new name if <code>overnight</code> is already in use, and substitute it in every command below. An existing ordinary fork cannot be upgraded to isolated mode in place.</p><p>Shared caches, services and host tools still need your trust. Review the committed changes with <code>coop fork review</code> before opening the fork’s raw directory in an editor. Files the agent changed, including Git and editor settings, can run code on your computer. The <a href="forks.html#isolated-write-forks">isolated-fork reference</a> explains these limits.</p></div></details>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>The source the fork needs is committed, you have checked which tasks may run, and your fork name is unused. You are still in the parent project.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Commit the source the fork needs, check which tasks may run and pick a fork name that isn’t in use. Stay in the parent project.</p></div>
           </section><section class="doc-section guide-section" id="launch">
             <h2><span class="guide-step" aria-hidden="true">03</span>Launch the fork in the background</h2>
 <p>Start Claude Code in the new isolated fork. If you signed in to Codex, substitute <code>codex</code> for <code>claude</code> in this command and the resume command below.</p>
@@ -162,7 +162,7 @@ gate: make check</pre></div>
               <li><code data-copy-source>coop fork logs overnight</code></li>
             </ul>
 <p>Check that the intended fork started and its logs show the expected task. If it stops with a question, answer it and resume the same fork as shown below. Final review can send work back for another pass if it falls short of the task’s requirements.</p>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>The fork name, agent and task in the status and logs match your intended run. Leave it unattended only after this first check.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check that the fork name, agent and task in the status and logs are the ones you meant. Leave the run unattended only after that.</p></div>
           </section><section class="doc-section guide-section" id="watch">
             <h2><span class="guide-step" aria-hidden="true">04</span>Stay in control of the run</h2>
 <p>Run these commands from the parent project. The live views occupy their terminal; open another terminal if you want both at once.</p>
@@ -184,7 +184,7 @@ gate: make check</pre></div>
               <li><code data-copy-source>coop fork overnight claude --isolated --loop --tasks .agent/tasks -d</code></li>
             </ul>
 <details class="guide-detail"><summary>A command exited successfully. Is the work finished?</summary><div><p>Read the fork’s status and final-review result. A successful command exit can mean that the fork is waiting for your answer, or that it reached a task limit before final review. Check the result before treating the work as finished.</p><p>The commands in this walkthrough keep working in the named fork. A direct <code>coop loop</code> instead edits and commits in the current checkout; use the <a href="docs.html#loop">loop reference</a> if that is the workflow you intend.</p></div></details>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check that the fork is ready and its final review is complete. The task in the parent queue may still be in progress, even when the fork is ready. It becomes complete when you merge the reviewed changes.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check that the fork is ready and its final review is complete. The task in the parent queue stays in progress until you merge the reviewed changes.</p></div>
           </section><section class="doc-section guide-section" id="review">
             <h2><span class="guide-step" aria-hidden="true">05</span>Review the result before landing it</h2>
 <p>When the fork is ready, inspect its committed changes. You will then run the project check on a temporary copy that includes the latest changes from your current branch.</p>
@@ -206,7 +206,7 @@ gate: make check</pre></div>
             </ul>
 <p>Confirm when co:op asks to bring the changes into your branch. It prepares the committed work for that branch, runs the configured check, and merges only if the check passes. It asks separately before removing the fork.</p>
 <p>If review or merge stops with an error, fix the reported problem and review again. Pushing and deploying are separate actions.</p>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>The reviewed changes are on the branch you intended, you have saved the check result, and the matching tasks in the parent queue are complete. Try a larger run after you have checked this result.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check that the reviewed changes are on the branch you meant and that the matching tasks in the parent queue are complete. Save the check result. Then try a larger run.</p></div>
           </section>
         <p class="doc-more"><a href="orchestrator.html">How the orchestrator works<span class="go" aria-hidden="true">→</span></a></p>
       <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="sandbox-guide.html"><span>Previous</span>First sandbox run</a><a class="docs-pager-next" href="box.html"><span>Next</span>Files, images and services</a></nav>

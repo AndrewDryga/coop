@@ -23,9 +23,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=699d4031be">
-  <script src="assets/js/site.js?v=699d4031be" defer></script>
-  <script src="assets/js/analytics.js?v=699d4031be" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
+  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
+  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -136,7 +136,7 @@
 <details class="guide-detail"><summary>Using Codex instead?</summary><div><p>Sign in with this command, then use <code>coop codex</code> in step 5. The project, file and network checks are the same.</p><ul class="cmds" role="list">
               <li><code data-copy-source>coop login codex</code></li>
             </ul></div></details>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p><code>coop version</code> prints the installed version, Docker is running, and sign-in has completed for your chosen provider.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check that <code>coop version</code> prints a version, Docker is running and you are signed in to your provider.</p></div>
           </section><section class="doc-section guide-section" id="project">
             <h2><span class="guide-step" aria-hidden="true">02</span>Initialize the checkout you will use</h2>
 <p>In your terminal, change into the root of your Git project. Check for existing work, then initialize co:op there.</p>
@@ -147,7 +147,7 @@
             </ul>
 <p>Review or commit any changes you already have so you can tell them apart from the agent’s work. To work in a separate copy, follow the <a href="overnight-guide.html#isolate">fork workflow</a> before starting the agent.</p>
 <p><code>coop init</code> may ask which languages and services this project uses. Press Enter to skip a question. A new project uses filtered networking. co:op keeps any existing project settings, so read <code>.agent/project.yaml</code> and the generated instructions to check how your project is configured.</p>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>You know which checkout will change, and you have reviewed its co:op configuration. A disposable container does not undo edits to the mounted project.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Check which checkout the agent will change, and review its co:op configuration. The container is disposable, but the agent’s edits to your project are not undone with it, unless you use a <a href="docs.html#forks">fork</a>.</p></div>
           </section><section class="doc-section guide-section" id="files">
             <h2><span class="guide-step" aria-hidden="true">03</span>Decide what the agent can read</h2>
 <p>co:op hides common secret files, including environment files and private keys, from the container. Check for other private data in your project, including files ignored by Git. If you already use VS Code Dev Containers, see <a href="box.html#reusing-a-devcontainer">how workspace mounts and SSH access differ</a>.</p>
@@ -182,7 +182,7 @@ customer-export.csv</pre></div>
 <ul class="cmds" role="list"><li><code data-copy-source>coop doctor</code></li></ul>
 <p>Read the full report, including checks it could not run. Fix failed checks and follow any setup instructions before continuing. A successful exit alone does not mean every check ran. These checks also do not verify your project’s secrets, dependencies or tests.</p>
 <details class="guide-detail"><summary>A dependency or documentation site is blocked</summary><div><p>On the host, run <code>coop net blocked &lt;host&gt;</code> with the exact hostname that was blocked. Read the proposed rule and add the access you need to <code>.agent/project.yaml</code>. Review it with <code>coop approve</code>, then exit and restart the terminal agent session to use the new access.</p><p>The <a href="docs.html#networking">networking reference</a> explains rule syntax and approval.</p></div></details>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>You have reviewed the network access and the isolation report, and resolved any failures or setup problems.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Review the network access and the isolation report, and fix any failure or setup problem they show.</p></div>
           </section><section class="doc-section guide-section" id="run">
             <h2><span class="guide-step" aria-hidden="true">05</span>Start with a task you can inspect</h2>
 <p>Launch the provider you signed in to. On the first filtered run, co:op prepares its own images and checks that Docker can enforce the network rules. It starts the agent only if those checks pass.</p>
@@ -204,7 +204,7 @@ customer-export.csv</pre></div>
               <li><code data-copy-source>git diff "$coop_review_base"</code></li>
             </ul>
 <p>The diff shows all tracked changes since the starting commit, including work the agent staged or committed. Open any untracked files separately; their contents are not in this diff. Run the relevant project checks yourself and try the behavior you asked the agent to change.</p>
-<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>You have reviewed every changed file and can explain the result. The relevant project checks pass when you run them yourself.</p></div>
+<div class="guide-checkpoint"><p class="guide-label">Before you continue</p><p>Review every changed file until you can explain the result, and run the project’s checks yourself.</p></div>
           </section><section class="doc-section guide-section" id="next">
             <h2><span class="guide-step" aria-hidden="true">06</span>Build on a verified first run</h2>
 <p>Want instructions for your agent? Choose <a href="claude-code-sandbox.html">Claude Code</a>, <a href="codex-sandbox.html">Codex CLI</a>, <a href="gemini-cli-sandbox.html">Gemini CLI</a> or <a href="grok-cli-sandbox.html">Grok CLI</a>.</p>
