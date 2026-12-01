@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -118,7 +119,7 @@ func (a *app) approveOneRunSSH(spec box.RunSpec) ([]networkstate.SSHGrant, error
 	defer stop()
 	terminal := ui.IsTerminal(os.Stdin) && ui.IsTerminal(os.Stderr)
 	return oneRunSSH{
-		keys: sshagent.AgentKeys, scan: sshagent.ScanHostKeys, known: userKnownHosts,
+		keys: sshagent.AgentKeys, scan: sshagent.ScanHostKeys, known: userKnownHosts, lookup: net.DefaultResolver.LookupHost,
 		ask: func(prompt string) bool { return confirmTerminalPrompt(ctx, prompt) },
 	}.approve(ctx, os.Stderr, ui.For(os.Stderr), launchSubjectName(spec.Agent), terminal, ask)
 }
@@ -133,10 +134,11 @@ func launchSubjectName(agent string) string {
 
 // oneRunSSH is the --ssh question with its host-side reads, replaceable in tests.
 type oneRunSSH struct {
-	keys  func() ([]sshagent.AgentKey, error)
-	scan  func(ctx context.Context, host string, port int) ([]ssh.PublicKey, error)
-	known func() (*sshagent.KnownHosts, error)
-	ask   func(string) bool
+	keys   func() ([]sshagent.AgentKey, error)
+	scan   func(ctx context.Context, host string, port int) ([]ssh.PublicKey, error)
+	known  func() (*sshagent.KnownHosts, error)
+	lookup func(ctx context.Context, host string) ([]string, error) // nil: known_hosts by name only
+	ask    func(string) bool
 }
 
 // oneRunScanTimeout bounds reading every --ssh host's keys; ScanHostKeys bounds each host itself.
@@ -176,18 +178,30 @@ func (o oneRunSSH) approve(ctx context.Context, out io.Writer, p ui.Palette, sub
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "\n%s\n  %s\n", p.Bold(p.Cyan("SSH HOST KEYS")), host.Address())
-		var pins []string
+		var addresses []string
+		if o.lookup != nil {
+			addresses, _ = o.lookup(scanCtx, host.Host) // unresolvable: known_hosts is checked by name only
+		}
+		offered := make([]scannedKey, 0, len(scanned))
 		for _, key := range scanned {
-			k := scannedKey{key: key, known: known.Check(host.Host, host.Port, key)}
-			fmt.Fprintln(&b, scannedKeyLine(p, k))
+			offered = append(offered, scannedKey{key: key, known: checkKnown(known, host.Host, addresses, host.Port, key)})
+		}
+		common := commonKnown(offered)
+		if note := knownNote(common); note != "" {
+			fmt.Fprintf(&b, "    %s\n", note)
+		}
+		var pins []string
+		for _, k := range offered {
+			key := k.key
+			fmt.Fprintln(&b, scannedKeyLine(p, k, common))
 			// For one run only the keys your known_hosts agrees with, or does not know, are pinned. A
 			// key that differs from it needs coop approve's own question.
 			if k.known.State == sshagent.KnownMatch || k.known.State == sshagent.KnownFirstUse {
 				pins = append(pins, networkstate.HostKeyLine(key))
 			}
 		}
-		fmt.Fprintf(&b, "  key %s %s (%s), as any user\n", chosen[i].Fingerprint, ui.SafeInline(chosen[i].Comment), chosen[i].Type)
-		fmt.Fprintf(&b, "  %s\n", sshSessionReach)
+		fmt.Fprintf(&b, "  key  %s, as any user\n", sshKeyText(chosen[i], true))
+		fmt.Fprintf(&b, "\n  %s\n", p.Dim(sshSessionReach))
 		if _, err := io.WriteString(out, b.String()); err != nil {
 			return nil, err
 		}

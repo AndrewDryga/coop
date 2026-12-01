@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,8 @@ type sshApproval struct {
 	ask    func(string) bool
 	scan   func(ctx context.Context, host string, port int) ([]ssh.PublicKey, error)
 	known  func() (*sshagent.KnownHosts, error)
+	// lookup resolves a host name, so known_hosts entries made by IP address count too; nil skips it.
+	lookup func(ctx context.Context, host string) ([]string, error)
 	// unsettled is each host left out of the approval and why, for the closing line.
 	unsettled []sshUnsettled
 }
@@ -35,7 +38,7 @@ type sshUnsettled struct{ address, why string }
 const (
 	sshNeedsHostKey = "still needs a trusted host key"
 	sshNeedsKey     = "needs key: in " + ".agent/project.yaml"
-	sshSessionReach = "A sign-in opens a whole session: on a server, a shell and that server's network reach\n  (ssh -D, -L, -W, ProxyJump). Every server with the same host key is covered."
+	sshSessionReach = "A sign-in opens a whole session: a shell on the server and its network reach\n  (ssh -D, -L, -W, ProxyJump). Every server with the same host key is covered too."
 	sshTrustPrompt  = "Trust these host keys?"
 	knownHostsShown = "~/.ssh/known_hosts"
 )
@@ -44,7 +47,7 @@ const (
 // and their own known_hosts.
 func projectSSHApproval(review *box.ProjectNetworkApproval, ask func(string) bool) *sshApproval {
 	return &sshApproval{plan: review.SSHPlan(), grants: review.SSHGrants(), use: review.UseSSH, ask: ask,
-		scan: sshagent.ScanHostKeys, known: userKnownHosts}
+		scan: sshagent.ScanHostKeys, known: userKnownHosts, lookup: net.DefaultResolver.LookupHost}
 }
 
 func userKnownHosts() (*sshagent.KnownHosts, error) {
@@ -79,7 +82,7 @@ func writeSSHChange(w io.Writer, p ui.Palette, plan box.SSHPlan) {
 			fmt.Fprintln(w, p.Red(indentLines(entry.KeyProblem, "      ")))
 			continue
 		}
-		fmt.Fprintf(w, "      key %s\n", sshKeyText(entry.Key, entry.Held))
+		fmt.Fprintf(w, "      key  %s\n", sshKeyText(entry.Key, entry.Held))
 		if entry.KeyNote != "" {
 			fmt.Fprintln(w, indentLines(entry.KeyNote, "      "))
 		}
@@ -87,14 +90,14 @@ func writeSSHChange(w io.Writer, p ui.Palette, plan box.SSHPlan) {
 			fmt.Fprintln(w, "      asks before every sign-in")
 		}
 		if entry.NeedsHostKeys() {
-			fmt.Fprintln(w, "      host key: read from the server when you approve")
+			fmt.Fprintln(w, "      host keys are read from the server after you approve")
 		}
 	}
 	for _, grant := range plan.Removed {
 		fmt.Fprintln(w, p.Dim("  - "+sshHostLine(grant)))
 	}
 	if len(plan.Entries) != 0 {
-		fmt.Fprintf(w, "  %s\n", sshSessionReach)
+		fmt.Fprintf(w, "\n  %s\n", p.Dim(sshSessionReach))
 	}
 }
 
@@ -117,7 +120,21 @@ func sshKeyText(key sshagent.AgentKey, held bool) string {
 	if !held {
 		return key.Fingerprint + " (not in your SSH agent now)"
 	}
-	return fmt.Sprintf("%s %s (%s)", key.Fingerprint, ui.SafeInline(key.Comment), key.Type)
+	text := key.Type + " " + key.Fingerprint
+	if comment := homeRelative(ui.SafeInline(key.Comment)); comment != "" {
+		text += "  " + comment
+	}
+	return text
+}
+
+// homeRelative shortens a key comment that is a path in the person's home folder to ~/….
+func homeRelative(comment string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if rest, ok := strings.CutPrefix(comment, home+string(filepath.Separator)); ok {
+			return "~/" + rest
+		}
+	}
+	return comment
 }
 
 func indentLines(text, pad string) string {
@@ -219,12 +236,16 @@ func (s *sshApproval) trustHostKeys(ctx context.Context, out io.Writer, p ui.Pal
 			fmt.Fprintf(&b, "%s\n", p.Red("    "+ui.SafeInline(err.Error())))
 			continue
 		}
+		var addresses []string
+		if s.lookup != nil {
+			addresses, _ = s.lookup(ctx, entry.Request.Host) // unresolvable: known_hosts is checked by name only
+		}
 		var offered []scannedKey
 		for _, key := range keys {
 			if entry.Request.HostKey != "" && ssh.FingerprintSHA256(key) != entry.Request.HostKey {
 				continue
 			}
-			offered = append(offered, scannedKey{key: key, known: known.Check(entry.Request.Host, entry.Request.Port, key)})
+			offered = append(offered, scannedKey{key: key, known: checkKnown(known, entry.Request.Host, addresses, entry.Request.Port, key)})
 		}
 		if len(offered) == 0 {
 			fmt.Fprintf(&b, "%s\n", p.Red(fmt.Sprintf("    %s did not offer a host key with fingerprint %s — check host_key in %s with the server's owner",
@@ -232,8 +253,12 @@ func (s *sshApproval) trustHostKeys(ctx context.Context, out io.Writer, p ui.Pal
 			continue
 		}
 		differs := false
+		common := commonKnown(offered)
+		if note := knownNote(common); note != "" {
+			fmt.Fprintf(&b, "    %s\n", note)
+		}
 		for _, k := range offered {
-			fmt.Fprintln(&b, scannedKeyLine(p, k))
+			fmt.Fprintln(&b, scannedKeyLine(p, k, common))
 			switch k.known.State {
 			case sshagent.KnownMatch, sshagent.KnownFirstUse:
 				general = true
@@ -280,15 +305,76 @@ func (s *sshApproval) trustHostKeys(ctx context.Context, out io.Writer, p ui.Pal
 	return pinned, nil
 }
 
-func scannedKeyLine(p ui.Palette, k scannedKey) string {
-	head := fmt.Sprintf("    %-9s%s  ", sshagent.KeyTypeName(k.key.Type()), ssh.FingerprintSHA256(k.key))
+// checkKnown looks a scanned key up in known_hosts by the host name, then by each address the name
+// resolves to: a server first reached by IP is known under that IP. A name entry decides first.
+func checkKnown(known *sshagent.KnownHosts, host string, addresses []string, port int, key ssh.PublicKey) sshagent.KnownHostKey {
+	result := known.Check(host, port, key)
+	if result.State != sshagent.KnownFirstUse {
+		return result
+	}
+	for _, address := range addresses {
+		if byAddress := known.Check(address, port, key); byAddress.State != sshagent.KnownFirstUse {
+			byAddress.Via = address
+			return byAddress
+		}
+	}
+	return result
+}
+
+// commonKnown is the state every offered key shares, so the host line says it once; ok is false when
+// the keys differ.
+type knownSummary struct {
+	state sshagent.KnownState
+	via   string
+	ok    bool
+}
+
+func commonKnown(keys []scannedKey) knownSummary {
+	if len(keys) == 0 {
+		return knownSummary{}
+	}
+	first := keys[0].known
+	for _, k := range keys[1:] {
+		if k.known.State != first.State || k.known.Via != first.Via {
+			return knownSummary{}
+		}
+	}
+	return knownSummary{state: first.State, via: first.Via, ok: true}
+}
+
+func knownNote(common knownSummary) string {
+	if !common.ok {
+		return ""
+	}
+	switch common.state {
+	case sshagent.KnownMatch:
+		if common.via != "" {
+			return "✓ match your " + knownHostsShown + " (as " + common.via + ")"
+		}
+		return "✓ match your " + knownHostsShown
+	case sshagent.KnownFirstUse:
+		return "New to your " + knownHostsShown + ": compare them with the fingerprints the server's owner publishes."
+	}
+	return ""
+}
+
+func scannedKeyLine(p ui.Palette, k scannedKey, common knownSummary) string {
+	head := fmt.Sprintf("    %-9s%s", sshagent.KeyTypeName(k.key.Type()), ssh.FingerprintSHA256(k.key))
+	if common.ok && (common.state == sshagent.KnownMatch || common.state == sshagent.KnownFirstUse) {
+		return head
+	}
+	head += "  "
+	via := ""
+	if k.known.Via != "" {
+		via = " (as " + k.known.Via + ")"
+	}
 	switch k.known.State {
 	case sshagent.KnownMatch:
-		return head + "matches your " + knownHostsShown
+		return head + "matches your " + knownHostsShown + via
 	case sshagent.KnownFirstUse:
-		return head + "first use: compare it with the fingerprint the server's owner publishes"
+		return head + "new to your " + knownHostsShown
 	case sshagent.KnownDifferent:
-		return p.Red(fmt.Sprintf("%sDIFFERENT from the key in your %s (%s, line %d)", head, knownHostsShown, k.known.Want, k.known.Line))
+		return p.Red(fmt.Sprintf("%sDIFFERENT from the key in your %s%s (%s, line %d)", head, knownHostsShown, via, k.known.Want, k.known.Line))
 	case sshagent.KnownOtherType:
 		return p.Dim(head + "not pinned: your " + knownHostsShown + " knows this server by other keys")
 	default:

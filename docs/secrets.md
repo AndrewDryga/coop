@@ -98,10 +98,10 @@ coop approve
 ```
 
 `coop approve` shows each host with its user and key. After your yes, it reads each server's host
-keys, compares them with your `~/.ssh/known_hosts` and asks you to trust them before it pins them. A
-key that differs from your known_hosts is shown in red and needs its own yes. Until a changed
-`box.ssh` is approved, launches stop. Every field is in the
-[`box.ssh` reference](configuration.md#ssh-hosts-boxssh).
+keys, compares them with your `~/.ssh/known_hosts`, under the host's name or the addresses it
+resolves to, and asks you to trust them before it pins them. A key that differs from your
+known_hosts is shown in red and needs its own yes. Until a changed `box.ssh` is approved, launches
+stop. Every field is in the [`box.ssh` reference](configuration.md#ssh-hosts-boxssh).
 
 The key must be in your agent: `ssh-add -l` lists it, and `ssh-add` adds it. Without `key:`, co:op
 uses the agent's only key and records which one it is, so adding keys later changes nothing.

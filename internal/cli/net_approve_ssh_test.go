@@ -124,14 +124,15 @@ func TestApproveSSHShowsTheKeyAndContactsNoServerBeforeTheYes(t *testing.T) {
 	want := `
 SSH (+ new, - removed)
   + deploy.example.com:2222 as deploy
-      key ` + testSSHKeyA.Fingerprint + ` andrew@mac (ED25519)
+      key  ED25519 ` + testSSHKeyA.Fingerprint + `  andrew@mac
       asks before every sign-in
-      host key: read from the server when you approve
+      host keys are read from the server after you approve
     github.com:22 as any user
-      key ` + testSSHKeyA.Fingerprint + ` andrew@mac (ED25519)
+      key  ED25519 ` + testSSHKeyA.Fingerprint + `  andrew@mac
   - old.example.com:22 as any user
-  A sign-in opens a whole session: on a server, a shell and that server's network reach
-  (ssh -D, -L, -W, ProxyJump). Every server with the same host key is covered.
+
+  A sign-in opens a whole session: a shell on the server and its network reach
+  (ssh -D, -L, -W, ProxyJump). Every server with the same host key is covered too.
 `
 	if b.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", b.String(), want)
@@ -143,7 +144,7 @@ SSH (+ new, - removed)
 	if err == nil || f.scans != 0 || f.review.committed != 0 || len(f.asked) != 0 {
 		t.Fatalf("a no scanned %d servers, asked %q, committed %d, err %v", f.scans, f.asked, f.review.committed, err)
 	}
-	if !strings.Contains(out, "host key: read from the server when you approve") {
+	if !strings.Contains(out, "host keys are read from the server after you approve") {
 		t.Fatalf("review:\n%s", out)
 	}
 }
@@ -161,8 +162,8 @@ func TestApproveSSHPinsTrustedHostKeys(t *testing.T) {
 		t.Fatalf("err %v, committed %d, scans %d", err, f.review.committed, f.scans)
 	}
 	for _, line := range []string{
-		"SSH HOST KEYS\n  github.com:22\n    ED25519  " + ssh.FingerprintSHA256(known) + "  matches your ~/.ssh/known_hosts\n",
-		"  deploy.example.com:2222\n    ED25519  " + ssh.FingerprintSHA256(fresh) + "  first use: compare it with the fingerprint the server's owner publishes\n",
+		"SSH HOST KEYS\n  github.com:22\n    ✓ match your ~/.ssh/known_hosts\n    ED25519  " + ssh.FingerprintSHA256(known) + "\n",
+		"  deploy.example.com:2222\n    New to your ~/.ssh/known_hosts: compare them with the fingerprints the server's owner publishes.\n    ED25519  " + ssh.FingerprintSHA256(fresh) + "\n",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("output lacks %q:\n%s", line, out)
@@ -339,5 +340,43 @@ func TestApproveSSHChangedApprovalApprovesNothing(t *testing.T) {
 	f.step.use = func([]networkstate.SSHGrant) error { return networkstate.ErrApprovalChanged }
 	if _, err := f.run(true); !errors.Is(err, networkstate.ErrApprovalChanged) || f.review.committed != 0 {
 		t.Fatalf("err %v, committed %d", err, f.review.committed)
+	}
+}
+
+// A server first reached by IP is in known_hosts under that IP: the keys a box.ssh name resolves to
+// are checked there too, so a match says so and a different key there still needs its own yes.
+func TestApproveSSHChecksKnownHostsByTheNamesAddress(t *testing.T) {
+	served, other := newHostKey(t), newHostKey(t)
+	for name, c := range map[string]struct {
+		recorded ssh.PublicKey
+		shown    string
+		conflict bool
+	}{
+		"same key":  {served, "    ✓ match your ~/.ssh/known_hosts (as 203.0.113.7)\n    ED25519  " + ssh.FingerprintSHA256(served) + "\n", false},
+		"other key": {other, "DIFFERENT from the key in your ~/.ssh/known_hosts (as 203.0.113.7) (" + ssh.FingerprintSHA256(other), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSSHFlow(t, box.SSHPlan{Entries: []box.SSHPlanEntry{newEntry("blitz2.example.com", 22, testSSHKeyA)}},
+				[]string{knownhosts.Line([]string{"203.0.113.7"}, c.recorded)})
+			f.step.lookup = func(_ context.Context, host string) ([]string, error) {
+				if host != "blitz2.example.com" {
+					t.Fatalf("looked up %q", host)
+				}
+				return []string{"203.0.113.7"}, nil
+			}
+			f.servers["blitz2.example.com"] = []ssh.PublicKey{served}
+			f.answers[sshTrustPrompt] = true
+			out, err := f.run(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, c.shown) {
+				t.Fatalf("output lacks %q:\n%s", c.shown, out)
+			}
+			conflictAsked := slices.ContainsFunc(f.asked, func(q string) bool { return strings.HasPrefix(q, "Pin the key that differs") })
+			if conflictAsked != c.conflict {
+				t.Fatalf("asked %q", f.asked)
+			}
+		})
 	}
 }

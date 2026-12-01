@@ -191,6 +191,8 @@ type KnownHostKey struct {
 	// Want is the differing key's fingerprint and Line its line, for KnownDifferent.
 	Want string
 	Line int
+	// Via is the address known_hosts knows the server by, when it is not the host name.
+	Via string
 }
 
 // KnownHosts checks scanned keys against one known_hosts file. A missing file knows no host.

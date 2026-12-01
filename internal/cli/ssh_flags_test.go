@@ -119,8 +119,8 @@ func TestOneRunSSHAsksAfterShowingTheKeys(t *testing.T) {
 		known  string
 		shown  string
 	}{
-		"in known_hosts": {matching, knownhosts.Line([]string{"github.com"}, matching) + "\n", "  matches your ~/.ssh/known_hosts"},
-		"first use":      {unknown, "", "  first use"},
+		"in known_hosts": {matching, knownhosts.Line([]string{"github.com"}, matching) + "\n", "✓ match your ~/.ssh/known_hosts"},
+		"first use":      {unknown, "", "New to your ~/.ssh/known_hosts"},
 	} {
 		f := &oneRunFlow{answer: true, keys: []sshagent.AgentKey{testSSHKeyA}, server: []ssh.PublicKey{c.server}, known: c.known}
 		grants, out, err := f.run(t, true)
@@ -131,8 +131,8 @@ func TestOneRunSSHAsksAfterShowingTheKeys(t *testing.T) {
 			grants[0].UseKey != testSSHKeyA.Fingerprint || grants[0].User != "" || grants[0].Always {
 			t.Fatalf("%s: grants = %+v", name, grants)
 		}
-		for _, line := range []string{"SSH HOST KEYS", "github.com:22", ssh.FingerprintSHA256(c.server) + c.shown,
-			"key " + testSSHKeyA.Fingerprint + " andrew@mac (ED25519), as any user", "A sign-in opens a whole session"} {
+		for _, line := range []string{"SSH HOST KEYS", "github.com:22", c.shown, "    ED25519  " + ssh.FingerprintSHA256(c.server) + "\n",
+			"key  ED25519 " + testSSHKeyA.Fingerprint + "  andrew@mac, as any user", "A sign-in opens a whole session"} {
 			if !strings.Contains(out, line) {
 				t.Fatalf("%s: output lacks %q:\n%s", name, line, out)
 			}
