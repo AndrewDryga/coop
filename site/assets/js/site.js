@@ -7,7 +7,10 @@
 const COPY_ICONS = '<svg class="icon copy-idle" viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/>'
   + '<path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg>'
   + '<svg class="icon copy-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-for (const field of document.querySelectorAll(".cmds li, .code-file")) {
+const copyFields = [...document.querySelectorAll(".cmds li, .code-file")];
+// A terminal window that shows one command to run gets a Copy button for it in its title bar.
+for (const source of document.querySelectorAll(".window [data-copy-source]")) copyFields.push(source.closest(".window"));
+for (const field of copyFields) {
   const source = field.querySelector("[data-copy-source]");
   const name = field.querySelector(".code-file-name");
   const button = Object.assign(document.createElement("button"), { className: "copy", type: "button", innerHTML: COPY_ICONS });
@@ -366,12 +369,27 @@ const SCENES = {
     // the board redraws as the loop works: subtasks tick, task after task lands in done; then the
     // finished tasks come back and it starts over. It runs only while it is on screen.
     fits: (card) => card.clientWidth >= 280,
+    // The frames differ in height (Up next shrinks as tasks finish, and a narrow window wraps the
+    // counts), so the window keeps the height of its tallest frame and the page below never moves.
+    fit(card) {
+      const pre = card.querySelector("pre"), code = card.querySelector("code"), shown = code.innerHTML;
+      pre.style.minHeight = "";
+      let tallest = 0;
+      for (const frame of card.querySelectorAll("template")) {
+        code.innerHTML = frame.innerHTML;
+        tallest = Math.max(tallest, pre.offsetHeight);
+      }
+      code.innerHTML = shown;
+      pre.style.minHeight = `${tallest}px`;
+    },
     reset(card) {
       card.querySelector("code").innerHTML = card.querySelector("template").innerHTML;
+      this.fit(card);
     },
     async play(card) {
       const code = card.querySelector("code");
       const frames = [...card.querySelectorAll("template")].map((frame) => frame.innerHTML);
+      addEventListener("resize", () => this.fit(card));
       let visible = true, spin = 0;
       new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(card);
       setInterval(() => {
@@ -400,9 +418,12 @@ const SCENES = {
     },
     async play(card) {
       const bar = card.querySelector(".live-bar"); // only the loop has one
-      // as in a terminal, output fills the window from the top, then scrolls to keep the newest line
+      // as in a terminal, output fills the window from the top, then scrolls to keep the newest line;
+      // a reader who scrolls up to reread stays there until they scroll back to the bottom
       const code = card.querySelector("code");
-      const follow = () => { code.scrollTop = code.scrollHeight; };
+      let pinned = true;
+      code.addEventListener("scroll", () => { pinned = code.scrollTop + code.clientHeight >= code.scrollHeight - 8; }, { passive: true });
+      const follow = () => { if (pinned) code.scrollTop = code.scrollHeight; };
       const beats = [];
       for (const line of card.querySelectorAll(".line[data-beat]")) (beats[line.dataset.beat] ??= []).push(line);
       let state = null, spin = 0, seconds = 0;
@@ -511,6 +532,9 @@ const SCENES = {
 };
 
 SCENES.fork = SCENES.doctor = SCENES.loop; // the same replay, without a live bar
+
+// A finished replay shows its newest lines, as a terminal does; scrolling up reads the rest.
+for (const code of document.querySelectorAll(".scene-replay code")) code.scrollTop = code.scrollHeight;
 
 if ("IntersectionObserver" in window && matchMedia("(prefers-reduced-motion: no-preference)").matches) {
   const prepare = (card) => {

@@ -4,7 +4,7 @@ description: "Unprefixed human output, truthful progress, useful results, and re
 scope: cli-output
 sources: [internal/ui/ui.go, internal/ui/usage.go, internal/ui/section.go, internal/box/launch_sections.go, internal/box/run.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/session_cmd.go, internal/cli/models.go, internal/cli/eval_cmd.go, internal/forkctl/merge.go, internal/forkctl/rm.go]
 check: "go test ./internal -run TestRefusalsUseTheSharedBlock"
-updated: 2026-11-03
+updated: 2026-12-01
 ---
 
 # Command output: no prefixes, useful results, truthful progress
@@ -21,6 +21,11 @@ updated: 2026-11-03
   Separate process exit, stopped box, and remaining resource cleanup.
 - Announce a catalog fetch before waiting for it. A current cached list is a passive read and
   needs no progress line; a due or forced refresh is active work, even when it succeeds.
+- Output states facts and the next command. Do not print a sentence that explains what the figures
+  already show, gives general advice, or says what Coop does not do. Cut "An error means no graded
+  verdict was obtained", "Check the recorded cause before starting another paid run" and "Coop does
+  not pick a winner"; keep `For sign-in or quota errors: coop credentials <agent>`. Never mention a
+  capability that does not exist: "no preregistered decision rule is recorded" implied one.
 - Passive inspection shows useful facts and only-present issues, not ten healthy statuses.
   Doctor and active qualification still show the checks the user requested.
 - Avoid routine current-directory headers and default image labels. Show paths when they
@@ -79,6 +84,10 @@ every value. A line break stays one, so a cause quoting text a box chose goes th
 See also [[help-output-style]] and [[no-color-in-width-fields]].
 
 ## Changelog
+- 2026-12-01 — added "facts and the next command" after the owner called the notes under
+  `coop eval compare` slop. Swept `coop eval run`, `inspect` and `compare`: removed seven
+  explanatory sentences and the line about a decision rule Coop cannot record. Other commands are
+  not swept yet.
 - 2026-11-03 — converted the last 62 counted refusals (`coop fork`, forkctl, the `coop tasks` claim,
   lease, block and decisions parsers, `coop net` outside a project, `coop context`), so the check has
   no allowance table left. Traced first: nothing compares these texts except tests. The blocks now

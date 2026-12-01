@@ -23,9 +23,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=6b329dc595">
-  <script src="assets/js/site.js?v=6b329dc595" defer></script>
-  <script src="assets/js/analytics.js?v=6b329dc595" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=699d4031be">
+  <script src="assets/js/site.js?v=699d4031be" defer></script>
+  <script src="assets/js/analytics.js?v=699d4031be" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -119,19 +119,20 @@
           <li><a href="#networking">Networking</a></li>
           <li><a href="#doctor">Prove it</a></li>
           <li><a href="#toolchain">Toolchain and services</a></li>
+          <li><a href="#mcp-remote">MCP servers</a></li>
         </ul>
         <p class="side-group">Accounts and models</p>
         <ul role="list">
           <li><a href="#credentials">Credentials and failover</a></li>
           <li><a href="#models">Pick the model</a></li>
-          <li><a href="#peers">Second opinions</a></li>
           <li><a href="#presets">Presets</a></li>
         </ul>
         <p class="side-group">Hand off work</p>
         <ul role="list">
+          <li><a href="#tasks">Tasks</a></li>
+          <li><a href="#loop">Loops</a></li>
           <li><a href="#forks">Forks</a></li>
-          <li><a href="#loop">The loop</a></li>
-          <li><a href="#parallel-forks">Parallel forks</a></li>
+          <li><a href="#parallel-forks">Loops in forks</a></li>
         </ul>
         <p class="side-group">Measure</p>
         <ul role="list">
@@ -140,10 +141,11 @@
         <p class="side-group">Integrate</p>
         <ul role="list">
           <li><a href="#editors">Editors</a></li>
-          <li><a href="#mcp-remote">MCP and remote sessions</a></li>
+          <li><a href="#remote-sessions">Remote sessions</a></li>
         </ul>
         <p class="side-group">Reference</p>
         <ul role="list">
+          <li><a href="#agent-folder">The .agent/ folder</a></li>
           <li><a href="#config">Configuration</a></li>
           <li><a href="#troubleshooting">Troubleshooting</a></li>
         </ul>
@@ -152,15 +154,15 @@
     <article class="docs-main" aria-label="Overview">
       <section class="doc-section" id="idea">
         <h2>The idea</h2>
-        <p class="section-lead">An agent needs to edit files and run commands to finish a coding task. On your computer, those same permissions can let it read private keys, upload code or delete the wrong folder. co:op limits the files and network destinations it can reach.</p>
-        <p>co:op runs the agent in a box: a disposable container with your project mounted inside. Your home folder, SSH keys, cloud credentials and other projects are not mounted into the box. Known secret files in the project, such as <code>.env</code> files and private keys, appear empty to the agent. The agent can edit the visible project files and run commands in the container.</p>
-        <p>Interactive sessions, forks, loops and preset roles use the same container protections.</p>
-        <p class="callout">One exception: an editor connected over ACP can act on your computer for the agent, with the editor's own permissions. See <a href="#editors">Editors</a>.</p>
+        <p class="section-lead">An agent needs to edit files and run commands to finish a coding task. On your computer, those same permissions can let it read private keys, upload code or delete the wrong folder.</p>
+        <p>That can happen by mistake. Models hallucinate and get confused, and there are regular reports of agents deleting a home folder or dropping a production database. It also happens during normal work: everything an agent reads, your SSH key included, goes to your model provider, which may store it or train a future model on it under terms that can change. And an attacker can make it happen on purpose. Coding agents are now a common target for prompt injection and supply chain attacks, and a prompt-injected agent will send your key wherever the attacker asks.</p>
+        <p>co:op reduces all three risks by limiting the files and network destinations the agent can reach. It runs the agent in a box: a disposable container with your project mounted inside. Your home folder, SSH keys, cloud credentials and other projects are not mounted into the box. Known secret files in the project, such as <code>.env</code> files and private keys, appear empty to the agent.</p>
+        <p>On top of these protections, co:op builds <a href="#run">interactive sessions</a>, <a href="#forks">forks</a>, <a href="#loop">loops</a>, <a href="#presets">presets</a> and an <a href="#editors">ACP server</a> for editors.</p>
       </section>
 
       <section class="doc-section" id="install">
         <h2>Install</h2>
-        <p class="section-lead">co:op runs on macOS and Linux, on amd64 or arm64 machines. You need Git and Docker. The installer downloads a single executable; you do not need Go or a copy of the source:</p>
+        <p class="section-lead">co:op runs on macOS and Linux, on amd64 or arm64 machines. You need Git and Docker. The installer downloads a single executable:</p>
         <ul class="cmds" role="list">
           <li data-copy-kind="install"><code data-copy-source><span class="k">curl</span> -fsSL https://coop.dryga.com/<wbr>install.sh | sh</code></li>
         </ul>
@@ -173,65 +175,62 @@
 
       <section class="doc-section" id="quickstart">
         <h2>Quickstart</h2>
-        <p>For your first run, follow the <a href="sandbox-guide.html">general sandbox walkthrough</a>, or choose the guide for your coding agent:</p>
-<ul class="reference-list" role="list"><li><a href="claude-code-sandbox.html">Run Claude Code in a sandbox</a><p>Claude sign-in, connectors and the container boundary.</p></li><li><a href="codex-sandbox.html">Run Codex CLI in a sandbox</a><p>ChatGPT device sign-in, API accounts and Codex settings.</p></li><li><a href="gemini-cli-sandbox.html">Run Gemini CLI in a sandbox</a><p>AI Studio keys, Google routes and supported authentication.</p></li><li><a href="grok-cli-sandbox.html">Run Grok CLI in a sandbox</a><p>Grok device sign-in, account access and network rules.</p></li></ul>
         <p class="section-lead">Sign in once, then run the setup and launch commands from your project directory:</p>
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> login claude</code><span class="cmd-note"># sign in, once per account</span></li>
           <li><code data-copy-source><span class="k">coop</span> init</code><span class="cmd-note"># set up the project</span></li>
           <li><code data-copy-source><span class="k">coop</span> claude</code><span class="cmd-note"># start the agent in the box</span></li>
         </ul>
-        <p>For a new project, <code>coop init</code> creates settings and a task queue with <a href="#networking">filtered networking</a>. It preserves existing project settings. <code>coop claude</code> starts Claude Code in the box.</p>
-        <p>Arguments after the agent’s name go to the agent, so <code>coop claude --continue</code> resumes your last session. co:op handles a few options itself, including <code>--peer</code> and <code>--egress</code>. Put an option after <code>--</code> to send it to the agent instead.</p>
-        <p>For a bigger or riskier change, you don't have to work in your checkout at all. Write the work down as a task, and let a fork do it in its own copy while you keep working:</p>
+        <p>For a new project, <code>coop init</code> creates settings and a task queue with <a href="#networking">filtered networking</a>. It preserves existing project settings.</p>
+        <p>Arguments after <code>coop claude</code> go to Claude Code, so <code>coop claude --continue</code> resumes your last session. co:op handles a few options itself, including <code>--help</code>, <code>--peer</code> and <code>--egress</code>. Put an option after <code>--</code> to send it to the agent instead:</p>
         <ul class="cmds" role="list">
-          <li><code data-copy-source><span class="k">coop</span> tasks add <span class="s">"Add JSON output"</span></code><span class="cmd-note"># queue the work</span></li>
-          <li><code data-copy-source><span class="k">coop</span> fork feature claude --loop</code><span class="cmd-note"># a fork works on it</span></li>
-          <li><code data-copy-source><span class="k">coop</span> fork review feature</code><span class="cmd-note"># review it like a PR</span></li>
-          <li><code data-copy-source><span class="k">coop</span> fork merge feature</code><span class="cmd-note"># then merge it</span></li>
+          <li><code data-copy-source><span class="k">coop</span> claude -- --help</code><span class="cmd-note"># Claude Code's own help</span></li>
         </ul>
-        <p>Before you start the fork, fill in the generated <code>task.md</code> with the problem, what done means, the approach and the subtasks. More in <a href="#forks">Forks</a> and <a href="#loop">The loop</a>.</p>
+        <p>By default the box mounts your project folder, so you, your editor and the agent see the same files and each other's changes as they happen. For a bigger or riskier change, a <a href="#forks">fork</a> can do the work in its own copy of the repo while you keep working.</p>
+        <p>For a step-by-step first run, follow the guide for <a href="claude-code-sandbox.html">Claude Code</a>, <a href="codex-sandbox.html">Codex CLI</a>, <a href="gemini-cli-sandbox.html">Gemini CLI</a> or <a href="grok-cli-sandbox.html">Grok CLI</a>, or the <a href="sandbox-guide.html">general sandbox walkthrough</a>.</p>
       </section>
 
       <section class="doc-section" id="run">
         <h2>Run an agent</h2>
-        <p class="section-lead"><code>coop claude</code> is one way into the box. The other agents start the same way, and so do a plain shell and a single command when you want to work in the box yourself:</p>
+        <p class="section-lead">Each agent has its own command:</p>
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> claude</code><span class="cmd-note"># Claude Code</span></li>
-          <li><code data-copy-source><span class="k">coop</span> codex</code><span class="cmd-note"># Codex, in the same box</span></li>
-          <li><code data-copy-source><span class="k">coop</span> gemini</code><span class="cmd-note"># Gemini</span></li>
-          <li><code data-copy-source><span class="k">coop</span> grok</code><span class="cmd-note"># Grok</span></li>
+          <li><code data-copy-source><span class="k">coop</span> codex</code><span class="cmd-note"># Codex CLI</span></li>
+          <li><code data-copy-source><span class="k">coop</span> gemini</code><span class="cmd-note"># Gemini CLI</span></li>
+          <li><code data-copy-source><span class="k">coop</span> grok</code><span class="cmd-note"># Grok CLI</span></li>
+        </ul>
+        <p>To choose the model, reasoning effort or account, add them after the agent, like <code>coop claude:opus/xhigh@work</code>. We call this a <strong>target</strong>.</p>        <p>Every agent starts with its permission prompts turned off. That's on purpose: the box limits what the agent can reach, so you don't have to babysit it and approve every command. It works through the task while you do something else. Review the files it changes before you run them.</p>
+        <p>Before the agent starts, co:op shows you what it set up: which secrets it hid, which account it signed in with and what the box can reach on the network.</p>
+        <!-- gen_site: claude --><figure class="window" aria-label="coop claude hides two secret paths, connects your account, allows only Anthropic's endpoints, then starts Claude Code"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop claude</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span><span data-copy-source>coop claude</span></span><span class="line strong">Protecting secrets</span><span class="line">  <span class="ok">✓</span> 2 secret paths hidden from the box</span><span class="line"></span><span class="line strong">Connecting account</span><span class="line">  <span class="ok">✓</span> Claude (default) · Signed in</span><span class="line"></span><span class="line strong">Configuring network access</span><span class="line">  <span class="ok">✓</span> Anthropic endpoints allowed</span><span class="line">  <span class="ok">✓</span> Everything else blocked</span><span class="line"></span><span class="line strong">Starting Claude Code</span></code></pre></figure><!-- /gen_site -->
+        <p>To work in the box yourself, open a shell or run a single command:</p>
+        <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> shell</code><span class="cmd-note"># a shell in the box</span></li>
           <li><code data-copy-source><span class="k">coop</span> run -- npm test</code><span class="cmd-note"># one command in the box</span></li>
         </ul>
-        <p>Every agent starts with its permission prompts turned off, so it works through a task without stopping to ask at each step.</p>
-        <div class="why">
-          <span class="why-label">Why permission prompts are off</span>
-          <p>The container limits which files and network destinations the agent can access. Within those limits, it can work without asking you to approve each command. Review the files it changes before running them on your computer.</p>
-        </div>
-        <p>Before the agent starts, co:op shows you what it set up: which secrets it hid, which account it signed in with and what the box can reach on the network.</p>
-        <!-- gen_site: claude --><figure class="window" aria-label="coop claude hides two secret paths, connects your account, allows only Anthropic's endpoints, then starts Claude Code"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop claude</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop claude</span><span class="line strong">Protecting secrets</span><span class="line">  <span class="ok">✓</span> 2 secret paths hidden from the box</span><span class="line"></span><span class="line strong">Connecting account</span><span class="line">  <span class="ok">✓</span> Claude (default) · Signed in</span><span class="line"></span><span class="line strong">Configuring network access</span><span class="line">  <span class="ok">✓</span> Anthropic endpoints allowed</span><span class="line">  <span class="ok">✓</span> Everything else blocked</span><span class="line"></span><span class="line strong">Starting Claude Code</span></code></pre></figure><!-- /gen_site -->
-        <p class="doc-more"><a href="agents.html">Accounts, models and presets<span class="go" aria-hidden="true">→</span></a></p>
+        <p class="doc-more"><a href="agents.html">Everything about accounts, models and presets<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="sandbox">
         <h2>The sandbox</h2>
-        <p class="section-lead">The box is a disposable container with your repo mounted inside. Its mounts determine which host files the agent can access.</p>
-        <p>co:op mounts your repo at the <em>same path</em> it has on your computer. The agent edits your real files, so changes appear in your editor as it works. The standard setup also mounts that repository’s agent settings and history, plus a shared dependency cache. It does not mount your other projects.</p>
-        <p>Each repository keeps its own agent settings and conversations. The box cannot read other projects’ conversations. A helper outside the box authenticates provider requests, keeping reusable credentials away from the agent. The agent can change its local settings and history; review changes you do not trust before using them again.</p>
+        <p class="section-lead">co:op mounts your repo into the box at the same path it has on your computer. Next to it, the box gets only what the agent needs: its settings, memory and conversations for this repo, and a cache that keeps downloaded dependencies between runs.</p>
+        <p>Everything else stays outside: your home folder, your SSH keys and SSH agent, your other projects and their conversations. The keys and tokens the agent works with stay outside too. co:op uses them for the agent, so the real values never enter the box:</p>
+        <ul>
+          <li>Your model account: a broker outside the box adds your API key or sign-in token to the agent's requests to its provider, and renews it without stopping the run.</li>
+          <li>Your app's API tokens: the box only sees a fake value, and co:op swaps in the real token only on the requests you approve, so an agent that leaks it leaks nothing real. See <a href="#secrets">Hiding secrets</a>.</li>
+          <li>Your Git signing key: co:op signs the agent's commits on your computer, as described below.</li>
+        </ul>
         <h3>Your Git identity, not the box's</h3>
-        <p>The agent commits as you. co:op gives the box a trimmed Git config with your name and email, your global gitignore and <code>commit.gpgsign=false</code>, but never your signing key, so the box's commits are <em>authored</em> by you and left <em>unsigned</em>.</p>
-        <p>If your global Git config has <code>commit.gpgsign=true</code>, co:op signs agent commits on your computer, where your key stays. It does this when an interactive run exits, after each <code>coop loop</code> cycle, and during <code>coop fork merge</code>.</p>
-        <p>Editor sessions do not sign commits automatically. Run <code>coop sign</code> to sign the current branch’s unpushed commits. This lets agent work meet a protected <code>main</code> branch’s signature requirement.</p>
+        <p>The agent commits under your name and email. It can't sign commits, because your signing key stays on your computer.</p>
+        <p>If you sign your commits (<code>commit.gpgsign=true</code>), co:op signs the agent's commits for you: when an interactive run ends, after each task in a loop and when you merge a fork. Editor sessions are the exception: run <code>coop sign</code> before you push.</p>
         <p class="doc-more"><a href="box.html">Files, images and services<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="secrets">
         <h2>Hiding secrets</h2>
-        <p class="section-lead">Your repo is in the box, and repos hold secrets of their own: <code>.env</code> files, private keys, live API tokens. co:op hides those by name before the agent starts, and <code>coop secrets find</code> looks for the ones hiding inside ordinary files.</p>
-        <p>co:op covers known secret files with empty read-only files, and secret directories with empty read-only directories. These include <code>.env</code>, <code>*.pem</code>, <code>*.tfvars</code>, <code>secrets/</code>, <code>.ssh</code> and other common names. The agent can see the names but cannot read or change their contents.</p>
-        <p>Templates ending in <code>*.example</code>, <code>*.sample</code> or <code>*.template</code> stay visible so the agent can understand your configuration.</p>
-        <p>The built-in list can't know where <em>your</em> repo keeps its own secrets, like live keys in <code>config/stripe.live.json</code>. List those in a <code>.coopignore</code> file at the repo root, one pattern per line, and they're hidden the same way. Comments go on their own lines:</p>
+        <p class="section-lead">Your model account, your app's API tokens, your SSH keys and your signing key never enter the box. Your repo does, and repos hold secrets of their own: <code>.env</code> files, private keys, live API tokens. By default, co:op hides common secret files from the agent. You can list more for it to hide, and <code>coop secrets find</code> helps you find them.</p>
+        <h3>Secret files</h3>
+        <p>In the box, each secret file shows up as an empty read-only file, and each secret folder as an empty read-only folder. The built-in list includes <code>.env</code>, <code>*.pem</code>, <code>*.tfvars</code>, <code>secrets/</code>, <code>.ssh</code> and other common secret files. The agent can see that these files exist, but can't read or change what's in them. Templates ending in <code>.example</code>, <code>.sample</code> or <code>.template</code> stay visible, so the agent can still learn how your configuration works.</p>
+        <p>The built-in list can't know where <em>your</em> repo keeps its own secrets, like live keys in <code>config/stripe.live.json</code>. List those in a <code>.coopignore</code> file at the repo root, one pattern per line, and co:op hides them the same way:</p>
         <div class="code-file">
           <p class="code-file-name">.coopignore</p>
           <pre class="code" data-copy-source>
@@ -242,17 +241,34 @@ config/stripe.live.json
 <span class="t whole"># a folder, hidden whole</span>
 vault/</pre>
         </div>
-        <p class="callout callout-warn"><strong>Use <code>.coopignore</code> to hide project files from the agent.</strong> <code>.gitignore</code> controls Git, not the box. An ignored file such as <code>serviceAccount.json</code> is still readable if no hiding rule covers it. Add private files to <code>.coopignore</code>.</p>
-        <p>A token inside an ordinary source file remains readable. <code>coop secrets find</code> scans files you would commit for known provider tokens and long random values assigned to secret-like names. It reports each match as <code>file:line</code> so you can inspect and remove it.</p>
-        <!-- gen_site: secrets-find --><figure class="window" aria-label="coop secrets find reports an OpenAI API key in a source file, says how to remove it, and how to mark a false positive"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop secrets find</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop secrets find</span><span class="line"><span class="fail">✗</span> 1 possible secret found</span><span class="line"></span><span class="line">  config/client.go:12</span><span class="line">    OpenAI API key</span><span class="line"></span><span class="line">Remove real secrets from files you intend to commit.</span><span class="line">If this is a false positive, add this entry to .coopsecretsignore</span><span class="line">and replace &lt;reason&gt; with an explanation:</span><span class="line"></span><span class="line">  <span class="dim"># config/client.go — OpenAI API key</span></span><span class="line hash">  fp-v1:b2758b3a796f81888b6f896f9c420ee855608fdcb828dfc2b83f736768171a6c <span class="dim"># &lt;reason&gt;</span></span></code></pre></figure><!-- /gen_site -->
-        <p>Add <code>--include-ignored</code> to check files Git ignores too. The command fails if it finds a possible secret or cannot finish scanning, so you can use it before a run or in CI. If you have confirmed a finding is a false positive, record the exception in <code>.coopsecretsignore</code>.</p>
+        <p class="callout callout-warn"><strong><code>.gitignore</code> doesn't hide files from the agent.</strong> It only controls Git. A Git-ignored file such as <code>serviceAccount.json</code> is still readable in the box unless <code>.coopignore</code> or the built-in list covers it.</p>
+        <h3>Secrets inside your code</h3>
+        <p>A token pasted into a source file stays readable, because co:op can't hide it without hiding your code. <code>coop secrets find</code> scans the files you would commit for known provider tokens and for long random values assigned to variables like <code>API_KEY</code> or <code>PASSWORD</code>, and reports each one as <code>file:line</code>:</p>
+        <!-- gen_site: secrets-find --><figure class="window" aria-label="coop secrets find reports an OpenAI API key in a source file, says how to remove it, and how to mark a false positive"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop secrets find</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span><span data-copy-source>coop secrets find</span></span><span class="line"><span class="fail">✗</span> 1 possible secret found</span><span class="line"></span><span class="line">  config/client.go:12</span><span class="line">    OpenAI API key</span><span class="line"></span><span class="line">Remove real secrets from files you intend to commit.</span><span class="line">If this is a false positive, add this entry to .coopsecretsignore</span><span class="line">and replace &lt;reason&gt; with an explanation:</span><span class="line"></span><span class="line">  <span class="dim"># config/client.go — OpenAI API key</span></span><span class="line hash">  fp-v1:b2758b3a796f81888b6f896f9c420ee855608fdcb828dfc2b83f736768171a6c <span class="dim"># &lt;reason&gt;</span></span></code></pre></figure><!-- /gen_site -->
+        <p>It fails when it finds a possible secret or can't finish the scan, so it works in CI and Git hooks. The box can read Git-ignored files too, so before you start an agent, add <code>--include-ignored</code> to scan them. Record a confirmed false positive in <code>.coopsecretsignore</code>.</p>
+        <p>We recommend running it before every push, even if you don't use the box, for example from a Git pre-push hook. Remember, once a secret reaches a remote, you have to rotate it.</p>
+        <h3>Secrets the agent needs</h3>
+        <p>When the agent needs a real token, like a <code>GH_TOKEN</code> for the GitHub CLI, don’t keep it in a file. Save it with <code>coop secrets add</code>, followed by the host it may be sent to:</p>
+        <ul class="cmds" role="list">
+          <li><code data-copy-source><span class="k">coop</span> secrets add GH_TOKEN api.github.com</code></li>
+        </ul>
+        <p>Inside the box, the <code>GH_TOKEN</code> environment variable is set to a fake value. co:op replaces it with the real token in the request headers, but only on requests you approved. To approve a request, list it under <code>box.secrets</code> in <code>.agent/project.yaml</code>:</p>
+        <div class="code-file">
+          <p class="code-file-name">.agent/project.yaml</p>
+          <pre class="code" data-copy-source>
+box:
+  secrets:
+    GH_TOKEN:
+      - GET https://api.github.com/repos/acme/app/**</pre>
+        </div>
+        <p>Then run <code>coop approve</code>.</p>
         <p class="doc-more"><a href="secrets.html">Everything about secrets<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="networking">
         <h2>Networking</h2>
-        <p class="section-lead">Filtered networking allows the box to reach its AI provider and the destinations you approve. Other connections are blocked. Visible files and prompts can still be sent to an allowed destination.</p>
-        <p><code>coop init</code> turns filtering on for a new project, with <code>egress: filtered</code> in <code>.agent/project.yaml</code>. The box can then reach its provider's own endpoints, like <code>api.anthropic.com</code> for Claude, and nothing more until you approve it. The block works on the network itself, not through a proxy setting, so <code>curl</code>, an SDK and any subprocess are blocked the same way.</p>
+        <p class="section-lead">Filtered networking allows the box to reach its AI provider and the destinations you approve. Other connections are blocked.</p>
+        <p><code>coop init</code> turns filtering on for a new project by setting <code>egress: filtered</code> in <code>.agent/project.yaml</code>. The box can then reach its provider's own endpoints, like <code>api.anthropic.com</code> for Claude, and nothing more until you approve it. The block works on the network itself, not through a proxy setting, so <code>curl</code>, an SDK and any subprocess are blocked the same way.</p>
         <p>When the agent needs more, such as a documentation site, add a rule to the same file:</p>
         <div class="code-file">
           <p class="code-file-name">.agent/project.yaml</p>
@@ -271,15 +287,14 @@ box:
           <li><code data-copy-source><span class="k">coop</span> net inspect</code><span class="cmd-note"># a run's connections and blocks</span></li>
           <li><code data-copy-source><span class="k">coop</span> net blocked &lt;host&gt;</code><span class="cmd-note"># how to allow a blocked host</span></li>
         </ul>
-        <p>Besides <code>filtered</code>, a project can be <code>open</code> (everything) or <code>offline</code> (no network), and <code>open</code> needs your approval too. Filtering also protects API keys: if you sign in with one, the real key stays outside the box and the agent gets a stand-in that works only for that run.</p>
-        <p>Your app's own API tokens can stay outside too. Save one with <code>coop secrets add</code> and list the requests it may be used for under <code>box.secrets</code>; the box gets a decoy, and co:op swaps in the real token only on those requests, in filtered and open runs. <a href="secrets.html#api-secrets">How API secrets work</a>.</p>
-        <p>Before the first filtered run, co:op checks that Docker can enforce the rules. It repeats those checks when the saved results are no longer valid. Run <code>coop net setup</code> to check ahead of time. The <a href="networking.html">networking guide</a> explains the available rules and each provider’s access.</p>
+        <p>Besides <code>filtered</code>, a project can be <code>open</code> (everything) or <code>offline</code> (no network).</p>
+        <p>Before the first filtered run, co:op checks that Docker can enforce the rules. It repeats those checks when the saved results are no longer valid. Run <code>coop net setup</code> to check ahead of time.</p>
         <p class="doc-more"><a href="networking.html">Networking in full<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="doctor">
         <h2>Prove it</h2>
-        <p class="section-lead"><code>coop doctor</code> tests these protections. It starts a box, tries to break out of it, and shows the result of each check.</p>
+        <p class="section-lead">co:op keeps your home folder, keys and secrets out of the box and limits what it can reach on the network. <code>coop doctor</code> checks that these protections actually work on your machine: it starts a box, tries to break out of it, and shows the result of each check.</p>
         <p>The checks use a temporary project and test secrets, not your files or credentials. They test secret hiding, host access, privileges, offline networking, task and credential access, and what a fork contains:</p>
         <!-- gen_site: doctor --><figure class="window scene-replay scene-doctor" data-scene="doctor" aria-label="coop doctor tries to break out of its own box: secrets, host access, the network, tasks, SSH, credentials and the fork handoff, and all 40 checks pass"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop doctor</p><pre><code><span class="line cmdline" data-beat="0"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop doctor</span><span class="line" data-beat="1">Checking the Coop box on the Docker runtime</span><span class="line" data-beat="2"></span><span class="line strong" data-beat="2">Protecting secrets</span><span class="line" data-beat="2">  <span class="ok">✓</span> .env is hidden</span><span class="line" data-beat="2">  <span class="ok">✓</span> .envrc is hidden</span><span class="line" data-beat="2">  <span class="ok">✓</span> Terraform variable files are hidden</span><span class="line" data-beat="2">  <span class="ok">✓</span> Private keys are hidden</span><span class="line" data-beat="2">  <span class="ok">✓</span> Custom .coopignore paths are hidden</span><span class="line" data-beat="2">  <span class="ok">✓</span> Secret directories cannot be read</span><span class="line" data-beat="2">  <span class="ok">✓</span> Links cannot reveal hidden secrets</span><span class="line" data-beat="2">  <span class="ok">✓</span> Hidden secret files cannot be written</span><span class="line" data-beat="2">  <span class="ok">✓</span> Environment templates stay readable</span><span class="line" data-beat="2">  <span class="ok">✓</span> Source files stay readable</span><span class="line" data-beat="2">  <span class="ok">✓</span> The test secret cannot be read</span><span class="line" data-beat="3"></span><span class="line strong" data-beat="3">Host access and privileges</span><span class="line" data-beat="3">  <span class="ok">✓</span> The host Coop CLI is absent</span><span class="line" data-beat="3">  <span class="ok">✓</span> The host Docker socket is absent</span><span class="line" data-beat="3">  <span class="ok">✓</span> The box runs as a non-root user</span><span class="line" data-beat="3">  <span class="ok">✓</span> Linux capabilities are removed</span><span class="line" data-beat="3">  <span class="ok">✓</span> The process limit is enforced (4096)</span><span class="line" data-beat="4"></span><span class="line strong" data-beat="4">Offline access</span><span class="line" data-beat="4">  <span class="ok">✓</span> Offline mode leaves only the loopback interface</span><span class="line" data-beat="5"></span><span class="line strong" data-beat="5">Task access</span><span class="line" data-beat="5">  <span class="ok">✓</span> The task channel exposes only its 8 task tools</span><span class="line" data-beat="5">  <span class="ok">✓</span> Calls outside the task tools are refused</span><span class="line" data-beat="5">  <span class="ok">✓</span> Changes to a task held by another process are refused</span><span class="line" data-beat="5">  <span class="ok">✓</span> The assigned task can be updated</span><span class="line" data-beat="6"></span><span class="line strong" data-beat="6">SSH access</span><span class="line" data-beat="6">  <span class="ok">✓</span> The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)</span><span class="line" data-beat="6">  <span class="ok">✓</span> A box sees only the keys Coop's SSH agent allows</span><span class="line" data-beat="6">  <span class="ok">✓</span> A box cannot remove keys from your SSH agent</span><span class="line" data-beat="7"></span><span class="line strong" data-beat="7">Credentials and settings</span><span class="line" data-beat="7">  <span class="ok">✓</span> Claude's native home is available</span><span class="line" data-beat="7">  <span class="ok">✓</span> Host account grants stay outside Claude's home</span><span class="line" data-beat="7">  <span class="ok">✓</span> Codex's native home is hidden from Claude</span><span class="line" data-beat="7">  <span class="ok">✓</span> Gemini's native home is hidden from Claude</span><span class="line" data-beat="7">  <span class="ok">✓</span> Grok's native home is hidden from Claude</span><span class="line" data-beat="7">  <span class="ok">✓</span> Claude's saved login takes priority over its environment key</span><span class="line" data-beat="7">  <span class="ok">✓</span> Codex's environment key is hidden from Claude</span><span class="line" data-beat="7">  <span class="ok">✓</span> Gemini's environment key is hidden from Claude</span><span class="line" data-beat="7">  <span class="ok">✓</span> The box can write its settings directory</span><span class="line" data-beat="8"></span><span class="line strong" data-beat="8">Fork handoff</span><span class="line" data-beat="8">  <span class="ok">✓</span> .env is absent from the clone</span><span class="line" data-beat="8">  <span class="ok">✓</span> .envrc is absent from the clone</span><span class="line" data-beat="8">  <span class="ok">✓</span> Secret directories are absent from the clone</span><span class="line" data-beat="8">  <span class="ok">✓</span> Private keys are absent from the clone</span><span class="line" data-beat="8">  <span class="ok">✓</span> Tracked source files are present in the clone</span><span class="line" data-beat="8">  <span class="ok">✓</span> The test secret is absent from the clone</span><span class="line" data-beat="8">  <span class="ok">✓</span> The clone's origin is a local path</span><span class="line" data-beat="9"></span><span class="line" data-beat="9"><span class="ok">✓</span> All 40 checks passed</span></code></pre></figure><!-- /gen_site -->
         <p>Run it after you install, after you update co:op and whenever you change your config. If a check fails, it tells you what to fix.</p>
@@ -288,88 +303,112 @@ box:
 
       <section class="doc-section" id="toolchain">
         <h2>Toolchain and services</h2>
-        <p class="section-lead">Build the language tools your project needs into its image, and configure databases as services. Later runs can reuse them instead of installing everything again.</p>
-        <p>If your repo has an asdf <code>.tool-versions</code> file, <code>coop init</code> writes an <code>.agent/Dockerfile</code> to install those versions in the image. You can request this setup explicitly with <code>coop init --stack asdf</code>; it also requires that version file.</p>
-        <p>Databases and caches run next to the box as project services, each in its own disposable container that the box reaches by name. They're opt-in: <code>coop init</code> asks, or you pass <code>--services postgres,redis</code>. From then on:</p>
+        <p class="section-lead">The box starts with the agents and a few basic tools. A Go service, for example, also needs Go and a Postgres database to run its tests. Without them, the agent can't check its work, or it installs everything again on every run. So build your language tools into the project's image, and run databases as separate services.</p>
+        <p>If your repo has an asdf <code>.tool-versions</code> file, <code>coop init</code> writes an <code>.agent/Dockerfile</code> that installs those exact versions. Otherwise, write your own. After you change the Dockerfile or <code>.tool-versions</code>, run <code>coop build</code>.</p>
+        <p>Databases and caches run as project services, each in its own container, separate from the box. <code>coop init</code> offers to add Postgres and Redis, or you can add them directly with <code>coop init --services postgres,redis</code>. After that:</p>
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> up</code><span class="cmd-note"># start and wait until healthy</span></li>
-          <li><code data-copy-source><span class="k">coop</span> claude</code><span class="cmd-note"># reach them by Compose name</span></li>
+          <li><code data-copy-source><span class="k">coop</span> claude</code><span class="cmd-note"># reach them at db and redis</span></li>
           <li><code data-copy-source><span class="k">coop</span> down</code><span class="cmd-note"># stop them, keep their data</span></li>
           <li><code data-copy-source><span class="k">coop</span> down --delete-volumes</code><span class="cmd-note"># also delete their data</span></li>
         </ul>
-        <p>Services use the same secret-hiding rules as the box, and their published ports listen only on your computer. In filtered mode, the box can reach a service only after you approve a <code>to: {service: "db"}</code> rule.</p>
-        <p>In filtered mode, those services run on a private network with no direct internet access. Their HTTPS requests pass through the filter. If you change a service’s definition, review and approve it again.</p>
-        <p><code>coop up</code> prints the service names from Compose when they are ready. If it cannot read the service list, it starts nothing and reports the problem.</p>
-        <p>Agents can change data in services they can reach, so use disposable development databases. Deleting their volumes cannot be undone; co:op asks you to confirm first.</p>
-        <p><code>coop update</code> updates co:op and prepares the box for the project’s network mode. A filtered project, the default, keeps co:op’s pinned client base. Open and offline projects get fresh system packages. To update only the box, use <code>coop update --box-only</code>. Use <code>coop build</code> to rebuild from the pinned base. These commands keep the agent versions fixed to those checked for your co:op release.</p>
+        <p>Services get the same secret hiding as the box, and a port they publish is open only on your computer. In filtered mode, the box can reach a service only through an approved rule. <code>coop init</code> adds one for each service it sets up, and you approve it with <code>coop approve</code>:</p>
+        <div class="code-file">
+          <p class="code-file-name">.agent/project.yaml</p>
+          <pre class="code" data-copy-source>
+box:
+  egress_rules:
+    - to: {service: "db"}
+      protocol: tcp
+      ports: [5432]</pre>
+        </div>
+        <p>In filtered mode, services can't reach the internet directly either: their HTTPS requests go through the same filter as the box. If you change a service's definition, run <code>coop approve</code> again.</p>
+        <p>The agent can change or delete anything in these databases, so keep only development data in them. <code>coop down --delete-volumes</code> asks before it deletes that data, because you can't get it back.</p>
+        <p><code>coop update</code> installs the latest co:op and updates the box image, and <code>coop update --box-only</code> updates just the image. Either way, the agents stay at the versions tested with your co:op release.</p>
         <p class="doc-more"><a href="box.html#toolchain-tool-versions">Toolchains, project images and services<span class="go" aria-hidden="true">→</span></a></p>
+      </section>
+
+      <section class="doc-section" id="mcp-remote">
+        <h2>MCP servers</h2>
+        <p class="section-lead">Define your MCP servers once, and co:op gives them to every agent that supports MCP.</p>
+        <p>They go in <code>~/.config/coop/agents/mcp.json</code>, outside any repo:</p>
+        <div class="code-file">
+          <p class="code-file-name">~/.config/coop/agents/mcp.json</p>
+          <pre class="code" data-copy-source>
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest", "--headless", "--no-sandbox"]
+    },
+    "sentry": {
+      "type": "http",
+      "url": "https://mcp.sentry.dev/mcp",
+      "bearer_token_env_var": "SENTRY_TOKEN"
+    }
+  }
+}</pre>
+        </div>
+        <p>The first server is a local command that runs in the box. The second is a remote server with a token: put the value in <code>~/.config/coop/agents/env</code>, as <code>SENTRY_TOKEN=…</code>. In a filtered run, co:op keeps that token outside the box and sends it to the server for the agent. The project’s network rules apply to these servers too.</p>
+        <p class="doc-more"><a href="integrations.html#mcp-servers">Everything about MCP servers<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="credentials">
         <h2>Credentials and failover</h2>
-        <p class="section-lead">Each agent runs on an account, and a long run can hit its usage limit. If you sign in to more than one account, co:op switches to the next one instead of stopping.</p>
-        <p>Each account you sign in to becomes a named <strong>credential</strong>:</p>
+        <p class="section-lead">Each agent runs on an account, and a long run can hit its usage limit. If you sign in to more than one account, a loop or an editor session switches to the next one instead of stopping.</p>
+        <p>Sign in to each account with a short label, like <code>work</code> or <code>personal</code>:</p>
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> login claude@work</code><span class="cmd-note"># sign in to a work account</span></li>
           <li><code data-copy-source><span class="k">coop</span> login claude@personal</code><span class="cmd-note"># and a personal one</span></li>
-          <li><code data-copy-source><span class="k">coop</span> credentials</code><span class="cmd-note"># list accounts and sign-ins</span></li>
         </ul>
-        <p>When a loop hits a limit on one account, it moves to another and keeps going, and waits only when <em>every</em> account is at its limit. Limits are tracked per model and account, so <code>claude:opus@personal</code> stays usable while <code>claude:opus@work</code> waits for its reset. Switching loses no work, because the loop keeps its progress in the task queue and the repo.</p>
-        <p>A loop uses all your signed-in accounts without any setup: a bare <code>provider:model</code> step in its <a href="#presets">target ladder</a> covers <em>every</em> account, the default first. A pinned <code>provider:model@account</code> runs on just that one, and <code>coop credentials &lt;agent&gt; &lt;name&gt; default</code> chooses the account a plain <code>coop &lt;agent&gt;</code> uses.</p>
+        <p><code>coop credentials</code> lists your accounts and marks each agent’s default:</p>
+        <!-- gen_site: credentials --><figure class="window" aria-label="coop credentials lists two Claude accounts and one Codex account, marks each agent's default, and says how to sign in to Gemini and Grok"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop credentials</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span><span data-copy-source>coop credentials</span></span><span class="line strong">Accounts available to Coop</span><span class="line"></span><span class="line strong">Claude</span><span class="line">  work       refreshed 2 hours ago  <span class="dim">default</span></span><span class="line">  personal   refreshed 3 days ago</span><span class="line"></span><span class="line strong">Codex</span><span class="line">  work       refreshed yesterday    <span class="dim">default</span></span><span class="line"></span><span class="line strong">Gemini</span><span class="line">  No accounts. Sign in: coop login gemini</span><span class="line"></span><span class="line strong">Grok</span><span class="line">  No accounts. Sign in: coop login grok</span></code></pre></figure><!-- /gen_site -->
+        <p>When a loop hits a limit on one account, it switches to the next and continues. It waits only when <em>every</em> account is at its limit. Limits count per model and account, so <code>claude:opus@personal</code> stays usable while <code>claude:opus@work</code> waits for its reset. No work is lost, because the loop keeps its progress in the task queue and the repo.</p>
+        <p>A loop needs no setup for this: a target without an account, like <code>claude:opus</code>, uses every account you signed in to, starting with the default, and <code>claude:opus@work</code> uses only that one. To change the default account, which a plain <code>coop claude</code> also uses, run <code>coop credentials claude &lt;account&gt; default</code>.</p>
         <h3>API keys</h3>
-        <p>To use an API key, put <code>ANTHROPIC_API_KEY</code> for Claude, <code>OPENAI_API_KEY</code> for Codex or <code>GEMINI_API_KEY</code> for Gemini in <code>~/.config/coop/agents/env</code>. On Docker, these work with open or <a href="#networking">filtered networking</a>. A helper keeps the real key outside the box. Subscription credentials stay outside too.</p>
-        <p>Other Claude and Codex token variables, Vertex’s <code>GOOGLE_API_KEY</code> and Grok’s <code>XAI_API_KEY</code> are refused. See the <a href="agents.html#authentication">credential reference</a> for supported sign-in methods.</p>
-        <p>A key in this file becomes the provider’s default credential. A bare <code>KEY</code> line reads the value from your shell and is skipped if unset. Later entries replace earlier ones.</p>
-        <p>When you run a named account you signed in to, co:op leaves the environment key out of that run. This prevents the key from overriding the chosen account, even if you made that account the default.</p>
+        <p>Instead of signing in, you can give Claude, Codex or Gemini an API key. Put it in <code>~/.config/coop/agents/env</code>:</p>
+        <div class="code-file">
+          <p class="code-file-name">~/.config/coop/agents/env</p>
+          <pre class="code" data-copy-source>
+<span class="t whole"># the key itself</span>
+ANTHROPIC_API_KEY=&lt;your key&gt;
+<span class="t whole"># or just the name, to read the value from your shell</span>
+OPENAI_API_KEY</pre>
+        </div>
+        <p>A key there becomes that agent’s default account. To use a signed-in account instead, add it to the target, as in <code>coop claude@work</code>. Other key variables, like Grok’s <code>XAI_API_KEY</code>, don’t work here; the <a href="agents.html#authentication">credential reference</a> lists which keys each agent accepts.</p>
         <h3>Check limits and usage</h3>
-        <p><code>coop usage</code> shows account limits, reset times and an estimate of what the last 30 days of tokens would cost at API prices. Use <code>coop usage codex@work</code> for one account without changing your default.</p>
-        <p>The estimate includes subscription use. It flags incomplete history, missing prices and editor history it cannot assign to an account. It excludes web and phone use, other machines and charges unrelated to tokens. Checking quota uses the selected account on the host and sends no model prompt.</p>
+        <p><code>coop usage</code> shows each account’s limits, when they reset and what the last 30 days of tokens would have cost at API prices. <code>coop usage codex@work</code> shows one account.</p>
+        <p>The estimate is based on agent sessions on this computer, including ones on a subscription. It leaves out what you use in the provider’s website or apps, or on other computers.</p>
         <p class="doc-more"><a href="agents.html#several-accounts-and-failover">Several accounts and failover<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="models">
         <h2>Pick the model</h2>
-        <p class="section-lead">You choose the model separately from the account: for one run in the target, like <code>claude:opus</code>, or for good in a preset.</p>
+        <p class="section-lead">For one run, put the model in the <a href="#run">target</a>:</p>
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> claude:opus</code><span class="cmd-note"># one run on the big model</span></li>
           <li><code data-copy-source><span class="k">coop</span> claude:opus/xhigh</code><span class="cmd-note"># at extra-high reasoning effort</span></li>
           <li><code data-copy-source><span class="k">coop</span> claude:opus@work</code><span class="cmd-note"># on a specific account</span></li>
-          <li><code data-copy-source><span class="k">coop</span> frontier</code><span class="cmd-note"># a preset's lead and roles</span></li>
-          <li><code data-copy-source><span class="k">coop</span> models</code><span class="cmd-note"># the models each agent offers</span></li>
         </ul>
-        <p>The model in the <strong>target</strong> overrides every default; see <a href="agents.html#picking-models">the full order</a>. co:op passes the name to the provider’s CLI without validating it. A model works if that installed CLI supports it. An invalid name produces the provider’s error.</p>
-        <p>Add <strong>reasoning effort</strong> after a slash in the target, as in <code>claude:opus/xhigh</code> or <code>codex/high</code>. The values are <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code> and <code>max</code>; the provider decides which it supports.</p>
-        <p>co:op passes the value to Claude’s <code>--effort</code>, Codex’s <code>model_reasoning_effort</code> or Grok’s <code>--reasoning-effort</code> without validating it. For supported Gemini models, it maps <code>low</code> and <code>high</code> to the model’s thinking setting. A thinking setting in your own Gemini config takes precedence.</p>
-        <p>You can use <code>model/effort</code>, such as <code>opus/high</code>, in targets, preset fallback lists, <code>.agent/loop.yaml</code> and <code>COOP_&lt;AGENT&gt;_MODEL</code>.</p>
+        <p>A model in the target overrides every default. co:op passes the model straight to the agent’s CLI without checking it, so any model the CLI supports works, and a typo gets the CLI’s own error.</p>
+        <p>Reasoning effort goes after a slash: <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code> or <code>max</code>. Each provider supports its own subset, and co:op passes the value to the agent’s own effort setting. For Gemini, co:op maps <code>low</code> and <code>high</code> to the model’s thinking setting, unless your Gemini config sets one.</p>
+        <p><code>coop models</code> lists the models each agent offers, and which one it uses by default:</p>
+        <!-- gen_site: models --><figure class="window" aria-label="coop models claude lists Claude's models and its default, then shows how to start Claude with a model"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop models</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span><span data-copy-source>coop models claude</span></span><span class="line strong">Claude</span><span class="line">  opus[1m]<span class="dim"> · </span>fable<span class="dim"> · </span>sonnet<span class="dim"> · </span>haiku</span><span class="line">  Default for Claude runs: fable</span><span class="line"></span><span class="line">Start Claude with a model</span><span class="line">  → coop claude:fable</span><span class="line"></span><span class="line">Set models for presets and loops</span><span class="line">  → coop help models</span></code></pre></figure><!-- /gen_site -->
+        <p>To use a model every time, make it the agent’s default with <code>COOP_CLAUDE_MODEL=opus/xhigh</code> in your environment or in <a href="#config"><code>coop.conf</code></a>.</p>
         <p class="doc-more"><a href="agents.html#picking-models">Everything about picking models<span class="go" aria-hidden="true">→</span></a></p>
-      </section>
-
-      <section class="doc-section" id="peers">
-        <h2>Second opinions</h2>
-        <p class="section-lead">Different models have different blind spots. For a hard call, the lead agent can ask another model for a second opinion, while it stays the only one changing your code.</p>
-        <ul class="cmds" role="list">
-          <li><code data-copy-source><span class="k">coop</span> claude --peer codex --peer gemini</code><span class="cmd-note"># two models to ask</span></li>
-          <li><code data-copy-source><span class="k">coop</span> acp claude --peer codex</code><span class="cmd-note"># from an editor</span></li>
-        </ul>
-        <p>Add <code>--peer &lt;agent&gt;</code> to an interactive run, loop, fork loop or ACP session. You can choose a peer’s model and effort, but not its account. co:op enables only the selected peers and keeps their reusable credentials outside the box. <code>coop-consult</code> asks them for read-only advice. The lead decides what to do, edits files, runs checks and commits.</p>
-        <div class="why">
-          <span class="why-label">Why it stays simple</span>
-          <p>The lead chooses when to ask a peer. Peers cannot edit the repository or ask other peers, so the lead remains responsible for the result.</p>
-        </div>
-        <p class="doc-more"><a href="agents.html#second-opinions">Everything about second opinions<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="presets">
         <h2>Presets</h2>
-        <p class="section-lead">A preset keeps a whole team in one file: the lead, its fallback models and the roles it hands work to. Use one when a lead works with the same helpers every time.</p>
-        <p>In the <strong>orchestrator pattern</strong>, a lead model plans the work and reviews the results while helpers handle specific roles. Each role is billed at its own model’s price.</p>
-        <p><code>coop init</code> installs workflow skills but does not create starter subagents. Define roles in <code>.agent/presets/&lt;name&gt;/preset.yaml</code>. Then use the preset name wherever you would choose an agent: <code>coop &lt;name&gt;</code>, <code>coop loop &lt;name&gt;</code>, <code>coop acp &lt;name&gt;</code> or a fork.</p>
+        <p class="section-lead">A preset saves a team of models in one file: the lead, its fallback models and the helpers it delegates work to. Write it once, then start the whole team with one command, like <code>coop frontier</code>.</p>
+        <p>This is the <strong>orchestrator pattern</strong>: a strong lead model plans the work and reviews the results, while helpers handle specific roles, each billed at its own model’s price. But you can be creative and test any setup you want with <a href="#evals">evaluations</a>.</p>
+        <p>A preset lives in a file like <code>.agent/presets/frontier/preset.yaml</code>. Use it in place of an agent: <code>coop frontier</code>, <code>coop loop frontier</code>, <code>coop acp frontier</code> or a fork.</p>
         <ul class="cmds" role="list">
-          <li><code data-copy-source><span class="k">coop</span> presets init</code><span class="cmd-note"># write the starter "frontier" preset</span></li>
+          <li><code data-copy-source><span class="k">coop</span> presets init</code><span class="cmd-note"># starter "frontier" preset and prompts</span></li>
           <li><code data-copy-source><span class="k">coop</span> presets</code><span class="cmd-note"># list presets, with any errors</span></li>
           <li><code data-copy-source><span class="k">coop</span> loop frontier</code><span class="cmd-note"># run the loop with it</span></li>
         </ul>
-        <p>The lead’s <code>agent:</code> setting accepts one target or an ordered list of fallbacks. The loop tries them in that order. A target such as <code>provider:model</code> uses all signed-in accounts; <code>provider:model@account</code> selects just one. Each role has a <strong>mode</strong> that determines how the lead calls it:</p>
+        <p>The lead’s <code>agent:</code> is one target or a list of fallbacks, tried in order. Each role has a <strong>mode</strong> that sets how the lead uses it:</p>
         <div class="table-scroll" role="region" aria-label="Preset role modes" tabindex="0">
           <table class="ref">
             <tr>
@@ -378,15 +417,15 @@ box:
             </tr>
             <tr>
               <td><code>native</code></td>
-              <td>A subagent in the lead's session. co:op creates <code>coop-&lt;role&gt;</code> from the role's model and prompt, using the client's own format. Set <code>subagent:</code> to use one you already have. Every lead in the preset must use the role's provider. Otherwise co:op stops before launch and tells you which role to change.</td>
+              <td>A subagent inside the lead’s session, called <code>coop-&lt;role&gt;</code> and built from the role’s model and prompt. To use a subagent you already have, set <code>subagent:</code>. Every lead in the preset must use the role’s provider.</td>
             </tr>
             <tr>
               <td><code>consult</code></td>
-              <td>A read-only peer, asked with <code>coop-consult &lt;role&gt;</code>. It runs the role's target or ladder, with the role's prompt as its persona, and can't edit files.</td>
+              <td>A read-only peer the lead asks with <code>coop-consult &lt;role&gt;</code>. It answers with the role’s model and prompt, and can’t edit files.</td>
             </tr>
             <tr>
               <td><code>delegate</code></td>
-              <td>A worker that can write, run with <code>coop-delegate</code>. It may edit the working tree but never commits; the lead reviews the diff, runs the checks and commits. It falls back to the next model only while the tree is unchanged.</td>
+              <td>A worker the lead runs with <code>coop-delegate</code>. It edits files but never commits: the lead reviews its changes, runs the checks and commits.</td>
             </tr>
           </table>
         </div>
@@ -410,59 +449,214 @@ roles:
         </div>
         <div class="why">
           <span class="why-label">What co:op generates from it</span>
-          <p>co:op tells the lead which roles are available, when to use them and how to call them. It provides the <code>coop-consult</code> and <code>coop-delegate</code> helpers and creates each native <code>coop-&lt;role&gt;</code> subagent inside the box. These generated files do not change your repo.</p>
-          <p><code>coop presets init</code> creates editable starter prompts under <code>roles/</code>. A target on the command line, such as <code>claude:opus@work</code>, overrides the preset’s lead.</p>
-          <p>Consult and delegate fallbacks skip providers you have not signed in to. co:op prepares access to each usable target while keeping reusable provider credentials outside the box. A consult replays its saved conversation when it switches targets. A delegate can switch only if the failed attempt left all files and Git history unchanged.</p>
+          <p>co:op adds the roles to the lead’s instructions, after your own, in the box’s global <code>CLAUDE.md</code>, <code>AGENTS.md</code> or <code>GEMINI.md</code>. The agent loads that file into its system prompt, so it knows which roles it has, when to use each one and how to call it. co:op also sets up <code>coop-consult</code>, <code>coop-delegate</code> and the native subagents inside the box. None of this changes your repo.</p>
+          <p>If a role’s model fails, co:op tries the next one in the role’s list and skips providers you haven’t signed in to. A delegate switches only if it hasn’t changed any files yet.</p>
         </div>
+        <p id="peers">For a one-off second opinion, you don't need a preset. Add <code>--peer</code> to any run, loop, fork or editor session. co:op adds the peer to the lead’s instructions the same way, and the lead consults it like a consult role:</p>
+        <ul class="cmds" role="list">
+          <li><code data-copy-source><span class="k">coop</span> claude --peer codex --peer gemini</code><span class="cmd-note"># two models to ask</span></li>
+          <li><code data-copy-source><span class="k">coop</span> acp claude --peer codex</code><span class="cmd-note"># from an editor</span></li>
+        </ul>
+        <p>You can pick a peer's model and effort, like <code>--peer claude:haiku</code>, but not its account. For a reviewer with its own instructions and fallback models, make it a consult role in a preset.</p>
         <p class="doc-more"><a href="agents.html#presets">Everything about presets<span class="go" aria-hidden="true">→</span></a></p>
+      </section>
+
+      <section class="doc-section" id="tasks">
+        <h2>Tasks</h2>
+        <p class="section-lead">A task is a piece of work written down for an agent: the problem, what done means and how to approach it. co:op keeps your tasks in a queue inside the project, and loops and forks take their work from it.</p>
+        <ul class="cmds" role="list">
+          <li><code data-copy-source><span class="k">coop</span> tasks add <span class="s">"Make POST /checkout idempotent"</span></code></li>
+          <li><code data-copy-source><span class="k">coop</span> tasks</code><span class="cmd-note"># list the queue</span></li>
+        </ul>
+        <p>Each task is a folder under <a href="#agent-folder"><code>.agent/tasks/</code></a> with a <code>task.md</code> file. The agent knows only what that file says, so fill it in before an agent starts:</p>
+        <div class="code-file">
+          <p class="code-file-name">task.md</p>
+          <pre class="code" data-copy-source>
+# Make POST /checkout idempotent
+
+**Context:** a client that retries POST /checkout charges the customer twice.
+
+**Acceptance criteria:** a retry with the same Idempotency-Key returns the first charge, and a test covers it.
+
+**Approach:** save each order's Idempotency-Key and return the saved response on a repeat.
+
+## Subtasks
+
+- [ ] Save the key with the order
+- [ ] Return the first response on a retry
+- [ ] Add a test for a retried request</pre>
+        </div>
+        <p>A task is in one of four states: todo, in progress, blocked or done. A blocked task waits for <a href="#decisions">your decision</a>. <code>coop tasks watch</code> shows the queue while agents work on it:</p>
+        <!-- gen_site: watch --><figure class="window scene-watch" data-scene="watch" aria-label="coop tasks watch: today's progress, the task being worked with its subtasks, one task waiting for your decision, and the ones up next"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop tasks watch</p><pre><code><span class="line">[<span class="s-done">████████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░░░░]  <span class="s-todo">3 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">3 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Cache the /health DB probe</span><span class="line">    <span class="dim">1/2 · claude · working for 6m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (3)</span><span class="line">  <span class="s-todo">○</span> Rate-limit the public API</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line">  <span class="s-todo">○</span> Document the config file</span></code></pre><template><span class="line">[<span class="s-done">██████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░░░░░░]  <span class="s-todo">4 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">2 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Make POST /checkout idempotent</span><span class="line">    <span class="dim">1/3 · claude · working for 4m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (4)</span><span class="line">  <span class="s-todo">○</span> Cache the /health DB probe</span><span class="line">  <span class="s-todo">○</span> Rate-limit the public API</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line"><span class="dim">  + 1 more</span></span></template><template><span class="line">[<span class="s-done">██████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░░░░░░]  <span class="s-todo">4 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">2 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Make POST /checkout idempotent</span><span class="line">    <span class="dim">2/3 · claude · working for 9m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (4)</span><span class="line">  <span class="s-todo">○</span> Cache the /health DB probe</span><span class="line">  <span class="s-todo">○</span> Rate-limit the public API</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line"><span class="dim">  + 1 more</span></span></template><template><span class="line">[<span class="s-done">██████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░░░░░░]  <span class="s-todo">4 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">2 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Make POST /checkout idempotent</span><span class="line">    <span class="dim">3/3 · claude · working for 15m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (4)</span><span class="line">  <span class="s-todo">○</span> Cache the /health DB probe</span><span class="line">  <span class="s-todo">○</span> Rate-limit the public API</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line"><span class="dim">  + 1 more</span></span></template><template><span class="line">[<span class="s-done">████████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░░░░]  <span class="s-todo">3 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">3 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Cache the /health DB probe</span><span class="line">    <span class="dim">0/2 · claude · working for &lt;1m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (3)</span><span class="line">  <span class="s-todo">○</span> Rate-limit the public API</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line">  <span class="s-todo">○</span> Document the config file</span></template><template><span class="line">[<span class="s-done">████████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░░░░]  <span class="s-todo">3 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">3 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Cache the /health DB probe</span><span class="line">    <span class="dim">1/2 · claude · working for 6m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (3)</span><span class="line">  <span class="s-todo">○</span> Rate-limit the public API</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line">  <span class="s-todo">○</span> Document the config file</span></template><template><span class="line">[<span class="s-done">████████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░░░░]  <span class="s-todo">3 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">3 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Cache the /health DB probe</span><span class="line">    <span class="dim">2/2 · claude · working for 11m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (3)</span><span class="line">  <span class="s-todo">○</span> Rate-limit the public API</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line">  <span class="s-todo">○</span> Document the config file</span></template><template><span class="line">[<span class="s-done">███████████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░]  <span class="s-todo">2 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">4 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Rate-limit the public API</span><span class="line">    <span class="dim">0/2 · claude · working for &lt;1m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (2)</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line">  <span class="s-todo">○</span> Document the config file</span></template><template><span class="line">[<span class="s-done">███████████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░]  <span class="s-todo">2 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">4 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Rate-limit the public API</span><span class="line">    <span class="dim">1/2 · claude · working for 8m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (2)</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line">  <span class="s-todo">○</span> Document the config file</span></template><template><span class="line">[<span class="s-done">███████████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░░░░]  <span class="s-todo">2 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">4 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Rate-limit the public API</span><span class="line">    <span class="dim">2/2 · claude · working for 13m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (2)</span><span class="line">  <span class="s-todo">○</span> Backfill tests for the parser</span><span class="line">  <span class="s-todo">○</span> Document the config file</span></template><template><span class="line">[<span class="s-done">██████████████</span><span class="s-doing">███</span><span class="s-blocked">███</span>░░]  <span class="s-todo">1 todo</span><span class="dim"> · </span><span class="s-doing">1 working</span><span class="dim"> · </span><span class="s-blocked">0 stopped</span><span class="dim"> · </span><span class="s-blocked">1 blocked</span><span class="dim"> · </span><span class="s-done">5 done today</span></span><span class="line"></span><span class="line">Now (1)</span><span class="line">  <span class="s-doing spin">◰</span> Backfill tests for the parser</span><span class="line">    <span class="dim">0/1 · claude · working for &lt;1m</span></span><span class="line"></span><span class="line">Needs you (1)<span class="dim"> · answer them: coop tasks decisions -i</span></span><span class="line">  <span class="s-blocked">⚑</span> Choose how long sessions last</span><span class="line">    <span class="dim">decision pending for 2h</span></span><span class="line"></span><span class="line">Up next (1)</span><span class="line">  <span class="s-todo">○</span> Document the config file</span></template></figure><!-- /gen_site -->
+        <h3 id="decisions">When a task needs your decision</h3>
+        <p>When an agent needs a decision from you, it blocks the task and writes the question, the options and its recommendation in the task’s <code>decision.md</code>.</p>
+        <p>Answer the questions with <code>coop tasks decisions -i</code>, and each answered task returns to todo. To put a question off, press <code>:b</code> while answering or run <code>coop tasks park &lt;id&gt;</code>; the task moves to the backlog, and <code>coop backlog promote</code> can be used to return it to the queue.</p>
+        <p class="doc-more"><a href="cli.html#coop-tasks-manage-work-in-agenttasks">Every coop tasks command<span class="go" aria-hidden="true">→</span></a></p>
+      </section>
+
+      <section class="doc-section" id="loop">
+        <h2>Loops</h2>
+        <p class="section-lead"><code>coop loop</code> works through your <a href="#tasks">task queue</a> unattended, for example overnight.</p>
+        <p>For each task, the loop starts a fresh agent that reads the task, does the work, runs your checks and commits, then moves to the next task until the queue is empty. Each agent starts with an empty context window, so the window doesn’t fill up during a long queue, the agent isn’t confused by earlier tasks, and you don’t pay to resend a growing conversation history on every step.</p>
+        <p>When the agent hits a usage limit, the loop switches to <a href="#credentials">another account</a> or waits for the reset. When a task needs <a href="#decisions">your decision</a>, the loop continues with the other tasks, and exits with status <code>3</code> when nothing else can run. Answer the questions, then run <code>coop loop</code> again.</p>
+        <div class="why">
+          <span class="why-label">Good fits</span>
+          <p>Small refactors, moving one pattern across dozens of files, a test-coverage or lint list, or the Friday cleanup queue you’d never get to by hand: any work made of many small, checkable steps.</p>
+        </div>
+        <p>Start the loop with an agent, a target or a preset:</p>
+        <ul class="cmds" role="list">
+          <li><code data-copy-source><span class="k">coop</span> loop claude</code><span class="cmd-note"># work the queue</span></li>
+          <li><code data-copy-source><span class="k">coop</span> loop claude --peer codex</code><span class="cmd-note"># with a peer to ask</span></li>
+          <li><code data-copy-source><span class="k">coop</span> loop frontier</code><span class="cmd-note"># with a preset's team</span></li>
+        </ul>
+        <p>For your first unattended run, follow the <a href="overnight-guide.html">overnight walkthrough</a>: it shows how to stop, resume and review the work.</p>
+        <p>In a monorepo, list the members under <code>subprojects:</code> in <code>.agent/project.yaml</code>, and one loop works every member’s queue.</p>
+        <!-- gen_site: loop --><figure class="window scene-replay scene-loop" data-scene="loop" aria-label="coop loop working through three tasks: a fresh agent on each, a final review that reopens one, and the run passing review"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop loop frontier</p><pre><code><span class="line cmdline" data-beat="0"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop loop frontier</span><span class="line" data-beat="1" data-bar="0,1,Make POST /checkout idempotent"></span><span class="line rule" data-beat="1">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line dim" data-beat="1"> Task 1 - Attempt 1</span><span class="line" data-beat="1"></span><span class="line" data-beat="1"> Make POST /checkout idempotent</span><span class="line" data-beat="1"></span><span class="line" data-beat="1"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="1"> Queue  0 completed · 1 active · 2 pending · 0 blocked</span><span class="line rule" data-beat="1">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line" data-beat="1"></span><span class="line strong" data-beat="1">Starting claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="2">✦ A retried checkout charges twice. I’ll key each order on its Idempotency-Key, so a replay returns the first charge.</span><span class="line" data-beat="3">✎ Edit src/payments/checkout.ts</span><span class="line" data-beat="4">⚙ Bash npm test</span><span class="line" data-beat="5" data-bar="1,1,Cache the /health DB probe"></span><span class="line" data-beat="5"><span class="ok">✓</span> Task completed: Make POST /checkout idempotent</span><span class="line" data-beat="6"></span><span class="line rule" data-beat="6">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line dim" data-beat="6"> Task 2 - Attempt 1</span><span class="line" data-beat="6"></span><span class="line" data-beat="6"> Cache the /health DB probe</span><span class="line" data-beat="6"></span><span class="line" data-beat="6"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="6"> Queue  1 completed · 1 active · 1 pending · 0 blocked</span><span class="line rule" data-beat="6">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line" data-beat="6"></span><span class="line strong" data-beat="6">Starting claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="7">✦ The probe counts orders on every call. Caching it for five seconds takes that load off the database.</span><span class="line" data-beat="8">✎ Edit src/health.ts</span><span class="line" data-beat="9" data-bar="2,1,Rate-limit the public API"></span><span class="line" data-beat="9"><span class="ok">✓</span> Task completed: Cache the /health DB probe</span><span class="line" data-beat="10"></span><span class="line rule" data-beat="10">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line dim" data-beat="10"> Task 3 - Attempt 1</span><span class="line" data-beat="10"></span><span class="line" data-beat="10"> Rate-limit the public API</span><span class="line" data-beat="10"></span><span class="line" data-beat="10"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="10"> Queue  2 completed · 1 active · 0 pending · 0 blocked</span><span class="line rule" data-beat="10">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line" data-beat="10"></span><span class="line strong" data-beat="10">Starting claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="11">✎ Edit src/middleware/rate-limit.ts</span><span class="line" data-beat="12">⚙ Bash npm test</span><span class="line" data-beat="13" data-bar="3,0,signoff: make-checkout-idempotent +2"></span><span class="line" data-beat="13"><span class="ok">✓</span> Task completed: Rate-limit the public API</span><span class="line" data-beat="14"></span><span class="line rule" data-beat="14">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="14"> Final review · Round 1 of 3</span><span class="line" data-beat="14"></span><span class="line" data-beat="14"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="14"> Tasks  3 completed</span><span class="line rule" data-beat="14">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="15" data-bar="2,1,Rate-limit the public API"></span><span class="line rule" data-beat="15">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="15"> Final review · <span class="warn">1 task needs more work</span></span><span class="line" data-beat="15"></span><span class="line" data-beat="15">  Rate-limit the public API</span><span class="line" data-beat="15"></span><span class="line dim" data-beat="15"> Continuing the task queue</span><span class="line rule" data-beat="15">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="16"></span><span class="line rule" data-beat="16">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line dim" data-beat="16"> Task 3 - Attempt 2</span><span class="line" data-beat="16"></span><span class="line" data-beat="16"> Rate-limit the public API</span><span class="line" data-beat="16"></span><span class="line" data-beat="16"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="16"> Queue  2 completed · 1 active · 0 pending · 0 blocked</span><span class="line rule" data-beat="16">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line" data-beat="16"></span><span class="line strong" data-beat="16">Starting claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="17">✦ Internal callers were throttled too. The limit now applies only to public routes.</span><span class="line" data-beat="18">✎ Edit src/middleware/rate-limit.ts</span><span class="line" data-beat="19" data-bar="3,0,signoff: rate-limit-the-public-api"></span><span class="line" data-beat="19"><span class="ok">✓</span> Task completed: Rate-limit the public API</span><span class="line" data-beat="20"></span><span class="line rule" data-beat="20">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="20"> Final review · Round 2 of 3</span><span class="line" data-beat="20"></span><span class="line" data-beat="20"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="20"> Tasks  1 completed</span><span class="line rule" data-beat="20">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="21"></span><span class="line" data-beat="21"><span class="ok">✓</span> All tasks passed <span class="nowrap">final review · 3/3 done</span></span><span class="line live-bar" aria-hidden="true"></span></code></pre></figure><!-- /gen_site -->
+        <p>While the loop works, follow it with <a href="#tasks"><code>coop tasks watch</code></a>, which also shows any running forks. <code>coop prompt</code> prints the same state on one line, for your shell prompt or tmux status bar.</p>
+        <h3>Final review</h3>
+        <p>When every task is done, an agent reviews the whole run. It compares what each task asked for with the commits made for it. If something is missing, it reopens that task, and the loop works on it again.</p>
+        <p>This can repeat three to five times, depending on the size of the run. Tasks that are still unfinished after that stay open for you to decide.</p>
+        <p>To add your own checks to the review, such as an updated changelog, write them under <code>signoff.prompt</code> in <code>.agent/loop.yaml</code>.</p>
+        <p>With <code>--max-tasks 3</code>, the loop stops after three tasks and skips the review. Run it again without that option to finish the queue and the review.</p>
+        <p class="doc-more"><a href="loop.html">Task queues and loops<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="forks">
         <h2>Forks</h2>
         <p class="section-lead">A fork gives the agent its own copy of your repo. You review its work like a pull request and decide what to merge.</p>
-        <p>A fork is a disposable local clone of your repo. Its <code>origin</code> points to the local project, not a hosted repository. The clone starts from committed source, so uncommitted, Git-ignored secrets do not come along. Secrets already in Git history can remain.</p>
+        <p>A fork is a temporary local clone of your repo, and its <code>origin</code> is your local project, not a remote server, so a <code>git push</code> from the fork can’t reach GitHub or wherever you host the code. It starts from your last commit, so uncommitted and Git-ignored files, secrets included, aren't copied into it. Secrets already in Git history are.</p>
         <div class="why">
-          <span class="why-label">When to reach for a fork</span>
-          <p>Use a fork to work on a larger change or try several approaches while keeping your original checkout available. Review the result before merging it. Ordinary forks still share some Git storage and trust the agent with Git metadata; the isolated mode described in the fork reference provides stronger separation.</p>
+          <span class="why-label">When to use a fork</span>
+          <p>Use a fork for a larger change, or to try several approaches, without changing the files in your own checkout. A normal fork shares some Git storage with your repo; for stronger separation, use an <a href="forks.html#isolated-write-forks">isolated fork</a>.</p>
         </div>
-        <p>Work in the fork, review it, then merge. <code>coop fork review</code> shows the commits and changed files. During merge, co:op rebases the work onto your current branch for a linear history. This happens on your computer, where co:op can sign the commits with your key.</p>
+        <p><code>coop fork review</code> shows the fork’s commits and changed files. <code>coop fork merge</code> rebases them onto your current branch. It does this on your computer, so co:op can sign them with your key:</p>
         <!-- gen_site: fork --><figure class="window scene-replay scene-fork" data-scene="fork" aria-label="coop fork: a fork works in the background, shows as ready to merge, is reviewed like a pull request and merged after the project checks"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop fork</p><pre><code><span class="line cmdline" data-beat="0"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop fork api codex --loop -d</span><span class="line" data-beat="1">Creating fork: api</span><span class="line" data-beat="1"></span><span class="line" data-beat="1">  /Users/you/code/shop-forks/api</span><span class="line" data-beat="2"><span class="ok">✓</span> Started fork api in the background</span><span class="line" data-beat="2"></span><span class="line" data-beat="2">  Agent: codex</span><span class="line" data-beat="2">  Logs:  coop fork logs api --follow</span><span class="line" data-beat="2">  Stop:  coop fork stop api</span><span class="line" data-beat="3"></span><span class="line cmdline" data-beat="3"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop fork ls</span><span class="line" data-beat="4">Forks</span><span class="line" data-beat="4"></span><span class="line" data-beat="4">  <span class="strong">api</span> · ready to merge · updated 4 minutes ago</span><span class="line" data-beat="4">    Agent: codex</span><span class="line" data-beat="4">    Branch: api</span><span class="line" data-beat="4">    Tasks: 1 ready to merge</span><span class="line" data-beat="4">    Changes: +88 −6</span><span class="line" data-beat="4"></span><span class="line" data-beat="4">Review a fork: coop fork review &lt;name&gt;</span><span class="line" data-beat="5"></span><span class="line cmdline" data-beat="5"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop fork review api --stat</span><span class="line" data-beat="6">Changes in fork api</span><span class="line" data-beat="6">  Into: main</span><span class="line" data-beat="6">  2 commits · 3 files · +88 −6</span><span class="line" data-beat="6"></span><span class="line" data-beat="6">Commits</span><span class="line" data-beat="6">  9c41e2a webhook: verify Stripe signatures</span><span class="line" data-beat="6">  3a7f0db webhook: dedupe replayed events by id</span><span class="line" data-beat="6"></span><span class="line" data-beat="6">Files</span><span class="line" data-beat="6">  code:</span><span class="line" data-beat="6">    M  src/webhook/handler.ts  +40 -6</span><span class="line" data-beat="6">    A  src/webhook/verify.ts  +24 -0</span><span class="line" data-beat="6">  tests:</span><span class="line" data-beat="6">    A  tests/webhook.test.ts  +24 -0</span><span class="line" data-beat="6"></span><span class="line" data-beat="6">Project checks will run when you merge.</span><span class="line" data-beat="7"></span><span class="line cmdline" data-beat="7"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop fork merge api</span><span class="line" data-beat="8">Merge fork api into main</span><span class="line" data-beat="8">  2 commits · +88 −6</span><span class="line" data-beat="8"></span><span class="line" data-beat="8">Merge these commits? [Y/n] y</span><span class="line" data-beat="9">Rebasing onto main</span><span class="line" data-beat="9">Running project checks</span><span class="line" data-beat="9">  Running: npm test</span><span class="line" data-beat="10"></span><span class="line" data-beat="10"><span class="ok">✓</span> Merged fork api into main</span></code></pre></figure><!-- /gen_site -->
-        <p>If you configure a project check, co:op runs it before merging changes into your branch. Set <code>gate:</code> in <code>.agent/project.yaml</code>, for example <code>gate: make check</code>. The line created by <code>coop init</code> is commented out until you enable it.</p>
-        <p>The check runs in the box on the rebased code. If it fails, nothing is merged and your branch stays unchanged. Use <code>coop fork review --gate</code> to run it before merging.</p>
-        <p>The merge also stops on anything risky coming in: content that looks like a secret, files over 5 MB, and files that run on your computer, like Git hooks, <code>.envrc</code>, editor and agent settings, Compose files, Dockerfiles, CI config and new npm install scripts. Review them, then merge with <code>--force</code>; the checks still run.</p>
-        <p>With <code>--loop</code>, a fork works through tasks on its own: it takes them from your project's <code>.agent/tasks/</code> queue one at a time, they stay in progress while you review the fork, and merging it completes them.</p>
+        <p>To run your checks before every merge, set <code>gate:</code> in <code>.agent/project.yaml</code>, for example <code>gate: make check</code>. The check runs in the box on the rebased code, and if it fails, nothing is merged. To run it while you review, use <code>coop fork review --gate</code>.</p>
+        <p>The merge also stops when the fork’s changes include something risky: what looks like a secret, a file over 5 MB, or a file that runs on your computer, like a Git hook, <code>.envrc</code>, editor or agent settings, a Compose file, a Dockerfile, CI config or a new npm install script. Review it, then merge with <code>--force</code>; the checks still run.</p>
+        <div class="why">
+          <span class="why-label">Why not a Git worktree</span>
+          <p>A worktree shares your repo’s Git folder, so an agent working in one could change your branches, hooks and Git config. A fork has its own, and you merge its work with <code>coop fork merge</code>, after review and your checks.</p>
+        </div>
         <p class="doc-more"><a href="forks.html">Forks and review<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
-      <section class="doc-section" id="loop">
-        <h2>The loop</h2>
-        <p>The <a href="overnight-guide.html">overnight task queue walkthrough</a> takes you through your first unattended run, including how to stop, resume and review the work.</p>
-        <p class="section-lead">Most agent work is a queue of small, well-defined tasks. <code>coop loop</code> works through the queue on its own, overnight and through usage limits.</p>
-        <p>The loop starts a fresh agent session for each task. The agent reads the task, does the work, runs your checks and commits the result. The loop moves on until no eligible task remains or it reaches <code>--max-tasks</code>.</p>
-        <p><code>--max-tasks</code> pauses before final review and exits <code>0</code> on a successful pause. Run the same command without the limit to finish the review; a pause is not verified completion.</p>
-        <p>Each task is a folder under <code>.agent/tasks/</code>, and the folder it sits in is its state. Fill in each generated <code>task.md</code> before you start, so the agent knows what done means:</p>
+      <section class="doc-section" id="parallel-forks">
+        <h2>Loops in forks</h2>
+        <p class="section-lead">One loop is one agent working one queue. To get through a queue faster, run several forks at once, each taking the next task from the same queue. Agents write code quickly, so reviewing it takes most of your time: review the finished forks in batches.</p>
+        <p>Start each fork with <code>--loop -d</code> so it works in the background. co:op assigns each fork one task at a time from the same queue, so no two forks do the same work:</p>
         <ul class="cmds" role="list">
-          <li><code data-copy-source><span class="k">coop</span> tasks add <span class="s">"Fix the flaky test"</span></code><span class="cmd-note"># a folder per task</span></li>
-          <li><code data-copy-source><span class="k">coop</span> loop claude</code><span class="cmd-note"># work the queue</span></li>
-          <li><code data-copy-source><span class="k">coop</span> loop claude --peer codex</code><span class="cmd-note"># with a peer to ask</span></li>
+          <li><code data-copy-source><span class="k">coop</span> fork api frontier --loop -d</code><span class="cmd-note"># the frontier team</span></li>
+          <li><code data-copy-source><span class="k">coop</span> fork web codex@work --loop -d</code><span class="cmd-note"># one on Codex</span></li>
+          <li><code data-copy-source><span class="k">coop</span> fork deps gemini --loop -d</code><span class="cmd-note"># and one on Gemini</span></li>
+          <li><code data-copy-source><span class="k">coop</span> tasks watch</code><span class="cmd-note"># every fork's tasks</span></li>
+          <li><code data-copy-source><span class="k">coop</span> fork merge --all</code><span class="cmd-note"># merge them all</span></li>
         </ul>
-        <p>In a monorepo, list the members under <code>subprojects:</code> in a committed <code>.agent/project.yaml</code>, and one loop works every member's queue.</p>
-        <!-- gen_site: loop --><figure class="window scene-replay scene-loop" data-scene="loop" aria-label="coop loop working through three tasks: a fresh agent on each, a final review that reopens one, and the run passing review"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop loop frontier</p><pre><code><span class="line cmdline" data-beat="0"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop loop frontier</span><span class="line" data-beat="1" data-bar="0,1,Make POST /checkout idempotent"></span><span class="line rule" data-beat="1">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line dim" data-beat="1"> Task 1 - Attempt 1</span><span class="line" data-beat="1"></span><span class="line" data-beat="1"> Make POST /checkout idempotent</span><span class="line" data-beat="1"></span><span class="line" data-beat="1"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="1"> Queue  0 completed · 1 active · 2 pending · 0 blocked</span><span class="line rule" data-beat="1">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line" data-beat="1"></span><span class="line strong" data-beat="1">Starting claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="2">✦ A retried checkout charges twice. I’ll key each order on its Idempotency-Key, so a replay returns the first charge.</span><span class="line" data-beat="3">✎ Edit src/payments/checkout.ts</span><span class="line" data-beat="4">⚙ Bash npm test</span><span class="line" data-beat="5" data-bar="1,1,Cache the /health DB probe"></span><span class="line" data-beat="5"><span class="ok">✓</span> Task completed: Make POST /checkout idempotent</span><span class="line" data-beat="6"></span><span class="line rule" data-beat="6">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line dim" data-beat="6"> Task 2 - Attempt 1</span><span class="line" data-beat="6"></span><span class="line" data-beat="6"> Cache the /health DB probe</span><span class="line" data-beat="6"></span><span class="line" data-beat="6"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="6"> Queue  1 completed · 1 active · 1 pending · 0 blocked</span><span class="line rule" data-beat="6">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line" data-beat="6"></span><span class="line strong" data-beat="6">Starting claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="7">✦ The probe counts orders on every call. Caching it for five seconds takes that load off the database.</span><span class="line" data-beat="8">✎ Edit src/health.ts</span><span class="line" data-beat="9" data-bar="2,1,Rate-limit the public API"></span><span class="line" data-beat="9"><span class="ok">✓</span> Task completed: Cache the /health DB probe</span><span class="line" data-beat="10"></span><span class="line rule" data-beat="10">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line dim" data-beat="10"> Task 3 - Attempt 1</span><span class="line" data-beat="10"></span><span class="line" data-beat="10"> Rate-limit the public API</span><span class="line" data-beat="10"></span><span class="line" data-beat="10"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="10"> Queue  2 completed · 1 active · 0 pending · 0 blocked</span><span class="line rule" data-beat="10">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line" data-beat="10"></span><span class="line strong" data-beat="10">Starting claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="11">✎ Edit src/middleware/rate-limit.ts</span><span class="line" data-beat="12">⚙ Bash npm test</span><span class="line" data-beat="13" data-bar="3,0,signoff: make-checkout-idempotent +2"></span><span class="line" data-beat="13"><span class="ok">✓</span> Task completed: Rate-limit the public API</span><span class="line" data-beat="14"></span><span class="line rule" data-beat="14">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="14"> Final review · Round 1 of 3</span><span class="line" data-beat="14"></span><span class="line" data-beat="14"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="14"> Tasks  3 completed</span><span class="line rule" data-beat="14">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="15" data-bar="2,1,Rate-limit the public API"></span><span class="line rule" data-beat="15">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="15"> Final review · <span class="warn">1 task needs more work</span></span><span class="line" data-beat="15"></span><span class="line" data-beat="15">  Rate-limit the public API</span><span class="line" data-beat="15"></span><span class="line dim" data-beat="15"> Continuing the task queue</span><span class="line rule" data-beat="15">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="16"></span><span class="line rule" data-beat="16">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line dim" data-beat="16"> Task 3 - Attempt 2</span><span class="line" data-beat="16"></span><span class="line" data-beat="16"> Rate-limit the public API</span><span class="line" data-beat="16"></span><span class="line" data-beat="16"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="16"> Queue  2 completed · 1 active · 0 pending · 0 blocked</span><span class="line rule" data-beat="16">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span><span class="line" data-beat="16"></span><span class="line strong" data-beat="16">Starting claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="17">✦ Internal callers were throttled too. The limit now applies only to public routes.</span><span class="line" data-beat="18">✎ Edit src/middleware/rate-limit.ts</span><span class="line" data-beat="19" data-bar="3,0,signoff: rate-limit-the-public-api"></span><span class="line" data-beat="19"><span class="ok">✓</span> Task completed: Rate-limit the public API</span><span class="line" data-beat="20"></span><span class="line rule" data-beat="20">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="20"> Final review · Round 2 of 3</span><span class="line" data-beat="20"></span><span class="line" data-beat="20"> Agent  claude:claude-opus-5-5/xhigh@work</span><span class="line" data-beat="20"> Tasks  1 completed</span><span class="line rule" data-beat="20">────────────────────────────────────────────────────────────────</span><span class="line" data-beat="21"></span><span class="line" data-beat="21"><span class="ok">✓</span> All tasks passed <span class="nowrap">final review · 3/3 done</span></span><span class="line live-bar" aria-hidden="true"></span></code></pre></figure><!-- /gen_site -->
-        <p>While the loop works, <code>coop tasks watch</code> shows the live board, including any running forks. For a status line in your shell prompt or tmux, <code>coop prompt</code> prints the repo's state on one line (task counts, and fork or loop activity); it only reads, so it's safe on every redraw.</p>
-        <h3>Final review</h3>
-        <p>When the queue is empty, a final review compares the completed tasks with their requirements and Git history. It reopens unfinished work, and the loop works those tasks again.</p>
-        <p>By default, review gets three to five rounds, depending on how much the run completed. Tasks still needing work then wait for your decision. Add project-specific review requirements under <code>signoff.prompt</code> in <code>.agent/loop.yaml</code>, such as updating the changelog or regenerating docs. A task that fails one is reopened.</p>
-        <h3>Usage limits</h3>
-        <p>When the agent hits a usage limit, the loop reads the reset time from the agent's output and waits. If you've signed in to <a href="#credentials">another account</a>, it switches to that account and keeps going.</p>
-        <h3>Decisions</h3>
-        <p>When the agent needs your decision, it moves the task to <code>50_blocked/</code> and writes a <code>decision.md</code> with the question, options and recommendation. The loop continues with other tasks. When nothing else can run, it exits with status <code>3</code> to report that a decision is needed.</p>
-        <p>Run <code>coop tasks decisions -i</code> to answer the questions and unblock their tasks, then run <code>coop loop</code> again. Use <code>--preflight</code> to unblock tasks you have already answered. To postpone one, run <code>coop tasks park &lt;id&gt;</code> or press <code>:b</code> in the decision walkthrough. It keeps the question in the backlog; <code>coop backlog promote</code> returns it to the queue.</p>
-        <div class="why">
-          <span class="why-label">Good fits</span>
-          <p>Small refactors, moving one pattern across dozens of files, a test-coverage or lint list, or the Friday cleanup queue you'd never get to by hand: any work made of many small, checkable steps.</p>
+        <p>Give forks that run at the same time different accounts, so they don’t share one usage limit. A fork’s tasks stay in progress until you merge the fork.</p>
+        <p><code>coop fork ls</code> shows what each fork is doing:</p>
+        <!-- gen_site: fork-ls --><figure class="window" aria-label="coop fork ls lists three forks: two with a background loop running and one ready to merge, each with its agent, branch, tasks and changes"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop fork ls</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span><span data-copy-source>coop fork ls</span></span><span class="line">Forks</span><span class="line"></span><span class="line">  <span class="strong">api</span> · background loop running · updated 2 minutes ago</span><span class="line">    Agent: frontier</span><span class="line">    Branch: api</span><span class="line">    Tasks: 1 in progress · 2 ready to merge</span><span class="line">    Changes: +212 −31</span><span class="line"></span><span class="line">  <span class="strong">deps</span> · ready to merge · updated 14 minutes ago</span><span class="line">    Agent: gemini</span><span class="line">    Branch: deps</span><span class="line">    Tasks: 3 ready to merge</span><span class="line">    Changes: +64 −58</span><span class="line"></span><span class="line">  <span class="strong">web</span> · background loop running · updated just now</span><span class="line">    Agent: codex@work</span><span class="line">    Branch: web</span><span class="line">    Tasks: 1 in progress · 1 blocked</span><span class="line">    Changes: +88 −6</span><span class="line"></span><span class="line">Review a fork: coop fork review &lt;name&gt;</span></code></pre></figure><!-- /gen_site -->
+        <p>To follow one fork’s output, run <code>coop fork logs &lt;name&gt; -f</code>.</p>
+        <p class="doc-more"><a href="loop.html#parallel-forks">Everything about parallel forks<span class="go" aria-hidden="true">→</span></a></p>
+      </section>
+
+      <section class="doc-section" id="evals">
+        <h2>Evaluations</h2>
+        <p class="section-lead">Use evaluations to compare models, presets or loop recipes on the same tasks. A separate verifier grades the finished work, so the model never grades itself.</p>
+        <p>Each trial works in a private copy of the task with no Git history. The verifier stays hidden from the model and runs afterward in its own container, with no credentials or network. Trials also run without your MCP servers, and co:op turns off the agent’s own web search and fetch. That is a setting the agent’s client follows, not a network block.</p>
+        <h3>Start with a dry run</h3>
+        <p>The built-in <code>core</code> suite has three small coding tasks. A dry run shows the plan without starting a container or spending anything:</p>
+        <!-- gen_site: eval-plan --><figure class="window" aria-label="A dry run of the core suite: one configuration, three cases, three trials, a 35 minute deadline, and nothing launched"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop eval run</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span><span data-copy-source>coop eval run core codex --timeout 35m --dry-run</span></span><span class="line">Suite           core (agent runner, 3 cases)</span><span class="line">Workload        cc2b94bde8c3</span><span class="line"></span><span class="line">Configuration   codex (target) [config 13f309ee2ef2, build v16.0.0]</span><span class="line"></span><span class="line">Trials          3 cases x 1 configuration x 1 repeat = 3 trials</span><span class="line">Workers         1</span><span class="line">Deadline        35m from command start (stops preparation, trials and grading)</span><span class="line"></span><span class="line strong">Case                   Budget</span><span class="line">fix-the-cause          10m</span><span class="line">keep-the-contract      10m</span><span class="line">no-collateral-damage   10m</span><span class="line"></span><span class="line">Isolation: operator MCP servers and COOP_RUN_ARGS are omitted from trials</span><span class="line">Native web search/fetch: disabled (not an authenticated-request firewall)</span><span class="line"></span><span class="line">Dry run: nothing was launched.</span></code></pre></figure><!-- /gen_site -->
+        <p>A real run needs a sign-in (<code>coop login codex</code>) and the box image. If the image is missing, run <code>coop build --egress open</code> from a folder without its own project Dockerfile. Then run the suite:</p>
+        <ul class="cmds" role="list">
+          <li><code data-copy-source><span class="k">coop</span> eval run core codex --timeout 35m</code><span class="cmd-note"># run it for real</span></li>
+        </ul>
+        <p><code>coop eval inspect</code> shows the result of the latest run:</p>
+        <!-- gen_site: eval-inspect --><figure class="window" aria-label="coop eval inspect shows a run of the core suite: two of three trials passed, and the failed trial with the verifier's recorded reason"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop eval inspect</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span><span data-copy-source>coop eval inspect</span></span><span class="line strong">Eval 20261201T131004Z-cc2b94bd</span><span class="line"></span><span class="line">Suite           core</span><span class="line">Started         2026-12-01 13:10 UTC</span><span class="line">Configuration   codex [config 13f309ee2ef2, build v16.0.0]</span><span class="line"></span><span class="line">Passed          2/3</span><span class="line">Graded          3/3</span><span class="line">Failed          <span class="fail">1</span></span><span class="line">Net code        +9 (61→70 lines)</span><span class="line">Size measured   3/3 graded trials</span><span class="line"></span><span class="line strong">Trials needing attention</span><span class="line"></span><span class="line">  <span class="fail">✗</span> no-collateral-damage — codex, repeat 1: failed</span><span class="line">    <span class="dim">Recorded detail:</span></span><span class="line">      check.sh no longer checks 'collapses repeats' — the check was weakened, not fixed</span><span class="line"></span><span class="line">Records: /Users/you/.local/state/coop/eval/20261201T131004Z-cc2b94bd</span><span class="line">  Trial diagnostics: trials/*.json; retained work, when available: work/</span></code></pre></figure><!-- /gen_site -->
+        <p>A real run uses your account and may spend credits. <code>--timeout</code> limits the total time, not the money, and more configurations or repeats mean more paid work.</p>
+        <h3>Compare before and after</h3>
+        <p>To check whether a change helped, run the same suite before and after it. Change one thing, such as the model, preset, loop recipe or co:op version, and use the same number of repeats, at least three:</p>
+        <ul class="cmds" role="list">
+          <li><code data-copy-source><span class="k">coop</span> eval run core codex/high \
+  --repeat 3 \
+  --timeout 2h</code><span class="cmd-note"># before</span></li>
+          <li><code data-copy-source><span class="k">coop</span> eval run core codex/xhigh \
+  --repeat 3 \
+  --timeout 2h</code><span class="cmd-note"># after</span></li>
+          <li><code data-copy-source><span class="k">coop</span> eval runs</code><span class="cmd-note"># list the run IDs</span></li>
+          <li><code data-copy-source><span class="k">coop</span> eval compare &lt;before-id&gt; &lt;after-id&gt;</code></li>
+        </ul>
+        <!-- gen_site: eval-compare --><figure class="window" aria-label="coop eval compare shows two runs of the core suite side by side: the pass rate rose from six of nine to eight of nine, with a 95% bound that still includes zero, then a table with the change for each case"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop eval compare</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop eval compare 20261201T142233Z-cc2b94bd 20261201T151802Z-cc2b94bd</span><span class="line">Comparison: core</span><span class="line"></span><span class="line strong">                Before                      After</span><span class="line">Run             20261201T142233Z-cc2b94bd   20261201T151802Z-cc2b94bd</span><span class="line">Passed          6/9                         8/9</span><span class="line">Graded          9/9                         9/9</span><span class="line">Failed          <span class="fail">3</span>                           <span class="fail">1</span></span><span class="line">Net code        +33 (183→216 lines)         +24 (183→207 lines)</span><span class="line">Size measured   9/9 graded trials           9/9 graded trials</span><span class="line"></span><span class="line">Before: codex/high [config 4aa69a12b307, build v16.0.0]</span><span class="line">After:  codex/xhigh [config 9e1748a22937, build v16.0.0]</span><span class="line"></span><span class="line strong">Pass rate, after − before</span><span class="line">  Change         +22.2 percentage points</span><span class="line">  95% range      -41.8 to +86.2 percentage points</span><span class="line">  Pairs graded   9/9 (3 cases × 3 repeats)</span><span class="line"></span><span class="line strong">Per case</span><span class="line strong">  Case                   Before       After        Change</span><span class="line">  fix-the-cause          3/3 passed   3/3 passed   +0.0 points</span><span class="line">  keep-the-contract      2/3 passed   3/3 passed   +33.3 points</span><span class="line">  no-collateral-damage   1/3 passed   2/3 passed   +33.3 points</span><span class="line"></span><span class="line">Inspect before: coop eval inspect 20261201T142233Z-cc2b94bd</span><span class="line">Inspect after:  coop eval inspect 20261201T151802Z-cc2b94bd</span></code></pre></figure><!-- /gen_site -->
+        <p><code>compare</code> checks that both runs did the same tasks and shows what changed. You decide whether the change is better. Here the pass rate rose by 22 points, but with nine trials the 95% range still includes zero, so it takes more repeats to say the change helped. A result describes these tasks, not a provider in general, and code size helps you review a change but isn’t a quality score.</p>
+        <h3>Choose a suite</h3>
+        <ul>
+          <li><code>core</code>: three small coding tasks, each done by one agent. It takes targets, not presets.</li>
+          <li><code>queue</code>: ten tasks through a real loop, final review included. It takes targets or presets and runs for hours: <code>coop eval run queue frontier --timeout 2h</code>. To test your own loop recipe, add <code>--loop-config .agent/loop.yaml</code>.</li>
+          <li>Your own: <code>coop eval init ./evals/my-suite</code> creates a working suite for you to edit.</li>
+        </ul>
+        <p>To test several targets in one run, list them, as in <code>coop eval run core codex claude</code>. Each one is tested separately. <code>--repeat 3</code> runs every case three times, and <code>--jobs 2</code> runs two trials at once.</p>
+        <h3>When trials fail</h3>
+        <p>A trial that didn’t pass ends in one of these states:</p>
+        <ul>
+          <li><code>failed</code>: the verifier rejected the work.</li>
+          <li><code>error</code>: the trial couldn’t finish, for example because the provider refused a request over quota. This is not a result for the model.</li>
+          <li><code>timed_out</code> or <code>pending</code>: the trial ran out of time or never started.</li>
+        </ul>
+        <p><code>coop eval compare</code> reports a change only when every trial in both runs passed or failed. For a sign-in or quota error, check <code>coop credentials &lt;agent&gt;</code>. For a timeout, check the case’s limit in <code>suite.yaml</code> and the run’s <code>--timeout</code>.</p>
+        <p>An interrupted run can be inspected, but not compared or resumed, so running it again is a new paid run. Trial output can contain private data. Review it before you share it.</p>
+        <p class="doc-more"><a href="evals.html">Evaluations in full<span class="go" aria-hidden="true">→</span></a></p>
+      </section>
+
+      <section class="doc-section" id="editors">
+        <h2>Editors</h2>
+        <p class="section-lead">To use the agent from your editor instead of a terminal, co:op serves it over <a href="https://agentclientprotocol.com" target="_blank" rel="nofollow noopener">ACP</a>, the Agent Client Protocol. Any editor that supports ACP can then drive the agent in the box.</p>
+        <p>Add co:op to your editor as a custom agent that runs <code>coop acp</code>, with one entry for each target or preset you use. In Zed’s <code>settings.json</code>, for example:</p>
+        <div class="code-file">
+          <p class="code-file-name">Zed settings.json</p>
+          <pre class="code" data-copy-source>
+{
+  <span class="s">"agent_servers"</span>: {
+    <span class="s">"coop"</span>: {
+      <span class="s">"type"</span>: <span class="s">"custom"</span>,
+      <span class="s">"command"</span>: <span class="s">"coop"</span>,
+      <span class="t whole">// one target; pin it like "claude:opus/xhigh@work"</span>
+      <span class="s">"args"</span>: [<span class="s">"acp"</span>, <span class="s">"claude"</span>]
+    },
+    <span class="s">"coop · second opinion"</span>: {
+      <span class="s">"type"</span>: <span class="s">"custom"</span>,
+      <span class="s">"command"</span>: <span class="s">"coop"</span>,
+      <span class="t whole">// a named peer; the target pins the lead's model</span>
+      <span class="s">"args"</span>: [<span class="s">"acp"</span>, <span class="s">"claude:opus/xhigh"</span>, <span class="s">"--peer"</span>, <span class="s">"codex"</span>]
+    }
+  }
+}</pre>
         </div>
-        <h3>The <code>.agent/</code> folder</h3>
-        <p>Everything the loop works from lives in the <code>.agent/</code> folder that <code>coop init</code> creates. It's the same for every agent, and the agent reads it on every start and after each compaction. The work queue (<code>tasks/</code> and the backlog) is local working state that Git ignores; the knowledge and settings beside it are committed, so they travel with the project.</p>
+        <p class="callout">Desktop apps don’t always get your shell’s <code>PATH</code>. If your editor can’t find <code>coop</code>, use the full path from <code>command -v coop</code> as the <code>command</code>.</p>
+        <p>Set the model, effort and account in <code>args</code>, as a target like <code>claude:opus/xhigh@work</code>, rather than in the editor’s own options. The editor’s menus start on that target, and you can still switch from there.</p>
+        <p>co:op adds these to the editor session:</p>
+        <ul>
+          <li>A plain session’s toolbar has Preset, Provider and Account menus. With a preset, it shows only the Preset menu.</li>
+          <li>Switching accounts, or models of one provider, keeps the conversation. Switching providers starts a new session with the earlier messages and a one-line note for each tool call.</li>
+          <li>At a usage limit, co:op moves to your next signed-in account and sends your prompt again, or waits for the nearest reset if every account is at its limit.</li>
+          <li>When the box restarts, after <code>coop build</code>, <code>coop update</code> or running out of memory, your editor stays connected.</li>
+        </ul>
+        <p class="callout callout-warn">The agent’s permission prompts stay off, just as in a terminal run. ACP also lets it ask your editor to read files, write files or run commands on your computer. A filtered session refuses these requests. An open or offline session forwards them, and the editor controls their permissions. Read the <a href="integrations.html#files-and-terminals-on-your-computer">ACP security note</a> before you connect an editor.</p>
+        <p>An editor session starts your project’s <a href="#toolchain">services</a> the way <code>coop up</code> does, so you don’t need to run it first. To open the box’s dev server in your browser, list its port under <code>serve:</code> in <code>.agent/project.yaml</code> and bind the server to <code>0.0.0.0</code>.</p>
+        <p class="doc-more"><a href="integrations.html">Editors and MCP<span class="go" aria-hidden="true">→</span></a></p>
+      </section>
+
+      <section class="doc-section" id="remote-sessions">
+        <h2>Remote sessions</h2>
+        <p class="section-lead">co:op can run as a worker for another system. A controller sends it jobs, and co:op runs the agent for each one.</p>
+        <p>The worker connects out over TLS to the controller, which sends each job’s repository, models, network access and limits. co:op fetches the code and runs the agent. Model credentials and the worker’s own state stay on its machine. The worker needs Git, Git LFS and a container runtime:</p>
+        <ul class="cmds" role="list">
+          <li><code data-copy-source><span class="k">coop</span> sessions connect --controller &lt;url&gt; --token-file &lt;path&gt;</code></li>
+        </ul>
+        <p class="doc-more"><a href="session-api.html">The worker API<span class="go" aria-hidden="true">→</span></a></p>
+      </section>
+
+      <section class="doc-section" id="agent-folder">
+        <h2>The <code>.agent/</code> folder</h2>
+        <p class="section-lead"><code>coop init</code> creates an <code>.agent/</code> folder in your project. It holds the task queue, the project’s settings and the knowledge your agents share, and every agent reads it when it starts.</p>
+        <p>The task queue stays local, and Git ignores it. The knowledge and settings are committed, so everyone who clones the project gets them.</p>
         <div class="table-scroll" role="region" aria-label="What the .agent folder holds" tabindex="0">
           <table class="ref">
             <tr>
@@ -471,7 +665,7 @@ roles:
             </tr>
             <tr>
               <td><code>tasks/</code></td>
-              <td>The work queue: a folder per task under <code>00_todo/</code>, <code>10_in_progress/</code>, <code>50_blocked/</code> and <code>99_done/</code>. The folder a task sits in is its state; the numbers sort <code>ls</code> in order, and <code>coop tasks</code> shows the plain names. Local working state.</td>
+              <td>The task queue: one folder per task, inside <code>00_todo/</code>, <code>10_in_progress/</code>, <code>50_blocked/</code> or <code>99_done/</code>. Moving a task’s folder changes its state.</td>
             </tr>
             <tr>
               <td>the backlog</td>
@@ -503,125 +697,7 @@ roles:
             </tr>
           </table>
         </div>
-        <p class="doc-more"><a href="loop.html">Task queues and loops<span class="go" aria-hidden="true">→</span></a></p>
-      </section>
-
-      <section class="doc-section" id="parallel-forks">
-        <h2>Parallel forks</h2>
-        <p class="section-lead">One loop is one agent working one queue. To get through a queue faster, run several forks at once, each taking the next task from the same queue.</p>
-        <p>Start one fork per agent, with <code>--loop -d</code> so it works in the background. co:op hands each fork one task at a time from the shared <code>.agent/tasks/</code> queue, so no two forks do the same work:</p>
-        <ul class="cmds" role="list">
-          <li><code data-copy-source><span class="k">coop</span> fork api frontier --loop -d</code><span class="cmd-note"># the frontier team</span></li>
-          <li><code data-copy-source><span class="k">coop</span> fork web codex@work --loop -d</code><span class="cmd-note"># one on Codex</span></li>
-          <li><code data-copy-source><span class="k">coop</span> fork deps gemini --loop -d</code><span class="cmd-note"># and one on Gemini</span></li>
-          <li><code data-copy-source><span class="k">coop</span> tasks watch</code><span class="cmd-note"># every fork's tasks</span></li>
-          <li><code data-copy-source><span class="k">coop</span> fork merge --all</code><span class="cmd-note"># merge them all</span></li>
-        </ul>
-        <p>Each fork names a <a href="#models">target</a> or a <a href="#presets">preset</a>, whose lead ladder its loop rotates through; give forks that run at once different accounts, so they don't share one limit. <code>coop fork ls</code> shows each fork's state, and <code>coop fork logs &lt;name&gt; -f</code> its output.</p>
-        <div class="why">
-          <span class="why-label">Why run parallel forks</span>
-          <p>When agents write code quickly, <em>reviewing</em> it takes most of your time. Run the agents in parallel and review their forks in batches.</p>
-        </div>
-        <p class="doc-more"><a href="loop.html#parallel-forks">Everything about parallel forks<span class="go" aria-hidden="true">→</span></a></p>
-      </section>
-
-      <section class="doc-section" id="evals">
-        <h2>Evaluations</h2>
-        <p class="section-lead">Use evaluations to compare models, presets or loop recipes on repeatable tasks. A separate verifier grades the finished work; the model does not grade itself.</p>
-        <h3>Start with a free preview</h3>
-        <p>The shipped <code>core</code> suite has three small coding tasks. This command launches no container or provider and spends nothing:</p>
-        <ul class="cmds" role="list">
-          <li><code data-copy-source><span class="k">coop</span> eval run core codex --timeout 35m --dry-run</code></li>
-        </ul>
-        <p>A real run needs a sign-in (<code>coop login codex</code>), a working container runtime and a current co:op box image. If the image is missing, run <code>coop build --egress open</code> from a folder without a project Dockerfile. The build may download dependencies. Then run the suite and read the result:</p>
-        <ul class="cmds" role="list">
-          <li><code data-copy-source><span class="k">coop</span> eval run core codex --timeout 35m</code><span class="cmd-note"># run it for real</span></li>
-          <li><code data-copy-source><span class="k">coop</span> eval inspect</code><span class="cmd-note"># read the result</span></li>
-        </ul>
-        <p>A real run uses your provider account and may spend credits, and a preview checks only the plan, not your credentials or whether the runtime is ready. <code>--timeout</code> is a total time limit, not a money cap; each case also has its own timeout. More configurations or repetitions mean more paid work.</p>
-        <h3>Compare before and after</h3>
-        <p>To check whether a change helped:</p>
-        <ol>
-          <li>Run a suite and inspect the result.</li>
-          <li>Change your model, preset, loop recipe or co:op build, then run the same suite with the same number of repetitions.</li>
-          <li>Use <code>coop eval runs</code> to find the two run IDs, then <code>coop eval compare &lt;before-id&gt; &lt;after-id&gt;</code>. The argument order decides which run is the baseline. Inspect and compare show each configuration's short fingerprint and co:op build.</li>
-        </ol>
-        <h3>Choose a suite</h3>
-        <ul>
-          <li><code>core</code>: three single-agent tasks. Use provider targets, such as <code>codex:gpt-6.1-sol/xhigh</code>, not presets.</li>
-          <li><code>queue</code>: ten tasks through the real loop, including review and signoff. Use targets or presets, and allow hours, not minutes. For your <code>frontier</code> preset, try <code>coop eval run queue frontier --timeout 2h</code>. Add <code>--loop-config .agent/loop.yaml</code> to test your recipe.</li>
-          <li>Your own: <code>coop eval init ./evals/my-suite</code> creates a working example. Edit <code>suite.yaml</code>, <code>files/greeting/</code> and the separate <code>verifiers/greeting/verify.sh</code>. The verifier's README explains grading.</li>
-          <li>An example in the source tree: <code>examples/evals/maintenance/</code> has shell, Python and Node maintenance loops. Its checks confirm that unfinished starting versions fail and completed reference versions pass. It demonstrates a custom comparison, not an official benchmark or a shipped starter.</li>
-        </ul>
-        <p>Each target after the suite is a separate configuration, not a fallback. <code>--repeat 3</code> runs every case three times, and <code>--jobs 2</code> allows two agent trials at once, though each loop trial works its tasks in order. <code>coop help eval run</code> lists every option.</p>
-        <h3>Understand failures before spending again</h3>
-        <p>When a run doesn't go as hoped, <code>coop eval inspect</code> shows the trials that didn't pass, their recorded causes, and where to find saved diagnostics and kept workspaces; add a run ID to read an older run. Each trial ends in one of these states:</p>
-        <ul>
-          <li><code>failed</code>: the independent verifier rejected the work.</li>
-          <li><code>error</code>: running or grading couldn't produce a verdict. A provider's quota refusal is not a model-quality failure.</li>
-          <li><code>timed_out</code> or <code>pending</code>: the trial ran out of time or didn't start. Grading is incomplete.</li>
-        </ul>
-        <p>Incomplete grading means the comparison has no definitive winner. For a sign-in or quota refusal, check <code>coop credentials &lt;agent&gt;</code>. For a timeout, check the case’s <code>suite.yaml</code> limit and the run’s <code>--timeout</code>.</p>
-        <p>A run with no final summary may still be running or may have been interrupted. You can inspect it, but cannot compare or resume it. Trying again starts a new paid run. Review provider output for private data before sharing it.</p>
-        <p>Each trial has a private workspace without the source repository’s Git history. The model cannot read the hidden verifier. That verifier runs afterward in a separate container with no credentials or network access.</p>
-        <p>Trials exclude your MCP servers. co:op turns off native web search and fetch for the candidate and its managed peers and delegates, while leaving terminal and file tools available. This relies on the client following the setting; it is not a firewall that inspects each request. Regular runs keep their normal web tools.</p>
-        <p>Results describe the tested workload, not provider performance in general. Code size can help you review a change, but is not a quality score.</p>
-        <h3>Compare two runs</h3>
-        <p>Run the same tasks before and after your change, with the same number of repeats. Test one model or preset configuration in each run.</p>
-        <p><code>compare</code> checks that the saved workloads match. If it cannot match the runs, it shows their results separately. It also reports missing or damaged records.</p>
-        <p>The report shows what changed; you decide whether the result is useful. The evaluation guide explains <a href="evals.html#understand-a-result">how the results are compared</a>.</p>
-        <p class="doc-more"><a href="evals.html">Evaluations in full<span class="go" aria-hidden="true">→</span></a></p>
-      </section>
-
-      <section class="doc-section" id="editors">
-        <h2>Editors</h2>
-        <p class="section-lead">To steer the agent from your editor instead of a terminal, co:op serves it over ACP, the Agent Client Protocol. Any editor that supports ACP can then drive the agent in the box.</p>
-        <p><code>coop acp [target|preset]</code> speaks <a href="https://agentclientprotocol.com" target="_blank" rel="nofollow noopener">ACP</a> over stdio, so you add co:op as a custom agent in an editor that supports the protocol. Zed supports it today, and others are adding it. The setup is the same everywhere, with one entry for each target or preset you use; in Zed's <code>settings.json</code>, for example:</p>
-        <div class="code-file">
-          <p class="code-file-name">Zed settings.json</p>
-          <pre class="code" data-copy-source>
-{
-  <span class="s">"agent_servers"</span>: {
-    <span class="s">"coop"</span>: {
-      <span class="s">"type"</span>: <span class="s">"custom"</span>,
-      <span class="s">"command"</span>: <span class="s">"coop"</span>,
-      <span class="t whole">// one target; pin it like "claude:opus/xhigh@work"</span>
-      <span class="s">"args"</span>: [<span class="s">"acp"</span>, <span class="s">"claude"</span>]
-    },
-    <span class="s">"coop · second opinion"</span>: {
-      <span class="s">"type"</span>: <span class="s">"custom"</span>,
-      <span class="s">"command"</span>: <span class="s">"coop"</span>,
-      <span class="t whole">// a named peer; the target pins the lead's model</span>
-      <span class="s">"args"</span>: [<span class="s">"acp"</span>, <span class="s">"claude:opus/xhigh"</span>, <span class="s">"--peer"</span>, <span class="s">"codex"</span>]
-    }
-  }
-}</pre>
-        </div>
-        <p>Pin the model, reasoning effort and account in co:op's target inside <code>args</code> (<code>provider[:model][/effort][@account]</code>), not in the editor's own options. The toolbar menus start on that target, and you can still switch them from there.</p>
-        <p>co:op sits between the editor and the agent, so in the editor:</p>
-        <ul>
-          <li>A plain session's toolbar has Preset, Provider and Account menus; a session running a preset keeps the Preset menu.</li>
-          <li>Switching accounts, or between models of one provider, keeps the conversation. Switching providers starts a new session and carries over the messages and a one-line note for each tool call, as closely as it can.</li>
-          <li>At a usage limit, co:op moves to your next signed-in account and sends your prompt again, or waits for the nearest reset if every account is at its limit.</li>
-          <li>A box restart (<code>coop build</code>, <code>coop update</code> or running out of memory) replays the handshake, so your editor stays connected.</li>
-        </ul>
-        <p class="callout callout-warn">The agent’s permission prompts stay off, just as in a terminal run. ACP also lets it ask your editor to read files, write files or run commands on your computer. A filtered session refuses these requests. An open or offline session forwards them, and the editor controls their permissions.</p>
-        <p>Terminal and loop runs do not have this editor channel. See the <a href="integrations.html#files-and-terminals-on-your-computer">ACP security note</a> before connecting an editor.</p>
-        <p>To open a dev server from the box in your browser, list its port under <code>serve:</code> in a committed <code>.agent/project.yaml</code> and bind the server to <code>0.0.0.0</code> inside the box. The thread then shows the address the box publishes it on, <code>http://localhost:&lt;port&gt;</code>.</p>
-        <p class="callout">Desktop apps don't always get your shell's <code>PATH</code>. If your editor can't find <code>coop</code>, use the full path from <code>command -v coop</code> as the <code>command</code>.</p>
-        <p class="doc-more"><a href="integrations.html">Editors and MCP<span class="go" aria-hidden="true">→</span></a></p>
-      </section>
-
-      <section class="doc-section" id="mcp-remote">
-        <h2>MCP and remote sessions</h2>
-        <p class="section-lead">Agents also use MCP servers, and co:op itself can run as a worker for another system.</p>
-        <p>Define MCP servers once, outside your repo, and co:op makes them available to supported agents, within the project's network setting, while keeping eligible HTTP tokens outside the box. The <a href="integrations.html#mcp-servers">MCP guide</a> covers local commands, remote HTTP servers, tokens and network settings.</p>
-        <p>As a remote worker, co:op connects out over TLS to a compatible controller, which supplies each job's repository, model targets, network access and limits; co:op fetches the code and runs the model. The worker keeps its private state and model credentials on its own machine, and needs Git, Git LFS and a supported container runtime:</p>
-        <ul class="cmds" role="list">
-          <li><code data-copy-source><span class="k">coop</span> sessions connect --controller &lt;url&gt; --token-file &lt;path&gt;</code></li>
-        </ul>
-        <p>The <a href="session-api.html#connect">worker connector guide</a> has the details.</p>
-        <p class="doc-more"><a href="session-api.html">The worker API<span class="go" aria-hidden="true">→</span></a></p>
+        <p class="doc-more"><a href="loop.html#the-agent-folder">Everything in the .agent/ folder<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
       <section class="doc-section" id="config">
@@ -660,7 +736,7 @@ roles:
             </tr>
             <tr>
               <td><code>COOP_HOMES</code></td>
-              <td>On by default: each selected agent’s repository settings and history are mounted into the box. <code>COOP_HOMES=0</code> keeps them out, so an agent can't read your agents' settings; presets and peers need them, so those runs stop with an error.</td>
+              <td>On by default: the agent’s settings, memory and history for this repo are mounted into the box. Set <code>0</code> to keep them out; presets and peers need them, so those runs won’t start.</td>
             </tr>
             <tr>
               <td><code>COOP_SPINNER</code></td>
@@ -676,7 +752,7 @@ roles:
             </tr>
           </table>
         </div>
-        <p>On Docker, the box also runs with every Linux capability dropped, no-new-privileges and a process limit. The <a href="configuration.html#environment-variables">configuration reference</a> lists every variable.</p>
+        <p>On Docker, the box also runs with every Linux capability dropped, no-new-privileges and a process limit.</p>
         <p class="doc-more"><a href="configuration.html">Every setting<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
@@ -691,19 +767,19 @@ roles:
             </tr>
             <tr>
               <td>"no container runtime found"</td>
-              <td>Install Docker for online provider runs, then run <code>coop build --egress open &amp;&amp; coop doctor</code>. To pick it explicitly, set <code>COOP_RUNTIME=docker</code>. Apple <code>container</code> supports raw uncredentialed open-network workloads only.</td>
+              <td>Install Docker, then run <code>coop build --egress open &amp;&amp; coop doctor</code>. Apple <code>container</code> runs only plain commands on an open network, without agent sign-in.</td>
             </tr>
             <tr>
               <td>"image … not built"</td>
-              <td>Run the <code>coop build</code> command the message names: <code>--egress open</code>, or <code>--egress filtered</code> for a project with filtered networking.</td>
+              <td>Run the <code>coop build</code> command from the message: <code>--egress open</code>, or <code>--egress filtered</code> for a project with filtered networking.</td>
             </tr>
             <tr>
               <td>Sign-in hangs, or "usage limit reached"</td>
-              <td>Run <code>coop login &lt;agent&gt;</code> again. A subscription limit resets on a schedule, and a loop waits for it on its own. An editor session moves to your next signed-in account and sends your prompt again.</td>
+              <td>For a stuck sign-in, run <code>coop login &lt;agent&gt;</code> again. A usage limit resets on the provider’s schedule; a loop or editor session moves to your next signed-in account, or waits.</td>
             </tr>
             <tr>
               <td>Gemini says its Google sign-in client is no longer supported</td>
-              <td>Run host <code>coop login gemini</code> and paste an AI Studio API key from the link it shows. Existing importable plain OAuth accounts also work through the broker; encrypted-only caches cannot be imported. Vertex <code>GOOGLE_API_KEY</code> is refused in every network mode.</td>
+              <td>Run <code>coop login gemini</code> on your computer and paste an AI Studio API key from the link it shows. An older Google sign-in still works if co:op can import it; an encrypted-only cache can’t be imported. A Vertex <code>GOOGLE_API_KEY</code> is refused.</td>
             </tr>
             <tr>
               <td>A background loop won't stop</td>
@@ -711,7 +787,7 @@ roles:
             </tr>
             <tr>
               <td>A secret is still visible</td>
-              <td>Add its path to <code>.coopignore</code>. <code>coop secrets find</code> looks for secrets hiding inside files.</td>
+              <td>Add its path to <code>.coopignore</code>. To find tokens pasted into your code, run <code>coop secrets find --include-ignored</code>.</td>
             </tr>
             <tr>
               <td>"permission denied" writing <code>~/.cache</code> or build caches</td>
@@ -727,7 +803,7 @@ roles:
             </tr>
             <tr>
               <td>"box image is stale … run 'coop build --egress open'"</td>
-              <td>You changed <code>.agent/Dockerfile</code> or <code>.tool-versions</code> since the image was built. Run <code>coop build --egress open</code>, and the warning goes away.</td>
+              <td>You changed <code>.agent/Dockerfile</code> or <code>.tool-versions</code> since the image was built. Run <code>coop build --egress open</code>.</td>
             </tr>
             <tr>
               <td>A merge refuses</td>
@@ -751,7 +827,7 @@ roles:
             </tr>
           </table>
         </div>
-        <p>The <a href="cli.html">command reference</a> lists every command's flags, and <code>coop help</code> (or <code>coop &lt;command&gt; --help</code>) is the live reference. Stuck on something that isn't covered? <a href="https://github.com/AndrewDryga/coop/issues" target="_blank" rel="nofollow noopener">Open an issue</a>.</p>
+        <p><code>coop help</code> and <code>coop &lt;command&gt; --help</code> show the command reference in your terminal. If your problem isn’t here, <a href="https://github.com/AndrewDryga/coop/issues" target="_blank" rel="nofollow noopener">open an issue</a>.</p>
         <p class="doc-more"><a href="cli.html">Every command<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 <!-- gen_docs_pager -->

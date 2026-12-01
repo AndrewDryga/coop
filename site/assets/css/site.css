@@ -303,10 +303,12 @@ main:focus { outline: none; }
 .scene-watch pre { min-height: calc(13 * 1.7em + 46px); }
 
 /* replays (coop loop, coop fork): a terminal 15 rows tall showing the newest rows; the loop's live
-   bar runs under the last one while it plays */
-.scene-replay code { display: flex; flex-direction: column; justify-content: flex-end; height: calc(15 * 1.7em); overflow: hidden; }
-/* staged to play, it fills from the top like a terminal; site.js scrolls it once it is full */
-.scene-replay[data-staged] code { justify-content: flex-start; }
+   bar runs under the last one while it plays. It scrolls, so a reader can go back over lines that
+   went by too fast. A short one sits at the bottom (an auto margin, not flex-end, which would put
+   the overflow out of scroll reach); staged to play, it fills from the top like a terminal. */
+.scene-replay code { display: flex; flex-direction: column; height: calc(15 * 1.7em); overflow-y: auto; scrollbar-width: thin; }
+.scene-replay .line:first-child { margin-top: auto; }
+.scene-replay[data-staged] .line:first-child { margin-top: 0; }
 .scene-replay .line { flex: none; }
 .scene-replay .rule { overflow: hidden; color: var(--dim); white-space: pre; }
 .scene-replay .line.is-pending, .live-bar:empty { display: none; }
@@ -495,6 +497,15 @@ main:focus { outline: none; }
 .copy .copy-done { color: var(--success); stroke-width: 2; opacity: 0; transform: scale(0.6); }
 .copy.is-done .copy-idle { opacity: 0; transform: scale(0.6); }
 .copy.is-done .copy-done { opacity: 1; transform: none; }
+/* a terminal window's Copy button sits at the right end of its title bar; a failed copy says so
+   inside the window, which clips anything placed outside it */
+.window:has(> .copy) { position: relative; }
+/* smaller than the page's 44px buttons so its hover fits inside the 44px bar, clear of the window's
+   rounded corner; the ::after keeps the full 44px touch target */
+.window > .copy { position: absolute; top: 6px; right: 10px; width: 32px; height: 32px; border-radius: 7px; }
+.window > .copy .icon { width: 16px; height: 16px; }
+.window > .copy::after { content: ""; position: absolute; inset: -6px; }
+.window.copy-failed > .copy-status { top: 52px; right: 8px; }
 .copy:active { transform: translateY(1px); }
 @media (hover: hover) { .copy:hover { background: var(--raised); color: var(--text); } }
 .copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -583,18 +594,24 @@ body:has(.docs-shell) .wrap { width: min(93rem, 100% - 2 * var(--gutter)); }
 .doc-section > :is(ul:not(.cmds), ol) > li + li { margin-top: 12px; }
 .doc-section li::marker { color: var(--muted); }
 .docs-main :is(strong, b) { color: var(--text); font-weight: 600; }
-.docs-main :not(pre) > code { padding: 0.1em 0.35em; border-radius: 6px; background: rgb(255 255 255 / 6%); color: var(--text); font-size: max(0.9em, 1rem); overflow-wrap: anywhere; }
+.docs-main :not(pre) > code { padding: 0.1em 0.2em; border-radius: 6px; background: rgb(255 255 255 / 6%); color: var(--text); font-size: max(0.9em, 1rem); overflow-wrap: anywhere; }
 /* code wraps rather than hiding its end off the side; a comment (.t) dims, as do operators (.o) */
 .docs-main pre.code { padding: 20px 24px; border-radius: 12px; background: var(--surface); color: var(--body); font-size: 1rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 :is(.code, .cmds) :is(.k, .s) { color: var(--text); }
 :is(.code, .cmds) :is(.t, .o) { color: var(--muted); }
 /* commands you copy, one per row: the command, its note beside it (under it on a phone) and a Copy
    button, added by site.js, that copies the command alone */
-.cmds { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 24px; padding: 6px 6px 6px 24px; border-radius: 12px; background: var(--surface); font: 400 1rem/1.7 var(--mono); }
+/* the command column takes what its longest command needs; the notes keep at least 14ch, so a long
+   command wraps before it squeezes them to a word a line */
+.cmds { display: grid; grid-template-columns: auto minmax(14ch, 1fr) auto; gap: 4px 24px; padding: 6px 6px 6px 24px; border-radius: 12px; background: var(--surface); font: 400 1rem/1.7 var(--mono); }
 .cmds li { position: relative; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 44px; }
 .docs-main .cmds code { grid-column: 1; padding: 0 0 0 2ch; border-radius: 0; background: none; color: var(--body); font-size: 1rem; text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cmds code::before { content: "$ " / ""; color: var(--muted); }
 .cmd-note { grid-column: 2; color: var(--muted); }
+/* a command with no note also uses the notes column, so the list's longest note cannot make it wrap.
+   Only where there is a notes column: the narrow layout stacks the note under the command, and a
+   guide page's list (.guide .cmds, below) has two columns, the command and its Copy button. */
+@media (min-width: 641px) { .cmds li:not(:has(.cmd-note)) code { grid-column: 1 / 3; } }
 .cmds .copy { grid-column: 3; }
 /* a file you copy whole: its name over it, beside its Copy button */
 .code-file { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: 12px; background: var(--surface); }
@@ -644,6 +661,7 @@ body:has(.docs-shell) .wrap { width: min(93rem, 100% - 2 * var(--gutter)); }
 .guide .guide-location + :is(.cmds, .terminal-example) { margin-top: 12px; }
 .guide .cmds { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; }
 .guide .cmds .copy { grid-column: 2; }
+.guide .cmds li:not(:has(.cmd-note)) code { grid-column: 1; }
 .guide .cmds code { min-width: 0; }
 .guide .cmds .command-block { align-items: start; }
 .guide .cmds .command-block code { padding-block: 8px; }
