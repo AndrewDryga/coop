@@ -374,7 +374,7 @@ type forkAllocationGuard interface {
 // ensureSessionWorkspaceForJobContext creates or adopts only the deterministic workspace bound to an
 // already-persisted base. An existing path is read-only inspected: a crash-recovery retry must
 // never reset, clean, or replace an ambiguous workspace it did not create.
-func ensureSessionWorkspaceForJobContext(ctx context.Context, guard forkAllocationGuard, repo, generatedName, base, storeID, sessionID string, primary *primarySnapshotSource) (sessionWorkspace, error) {
+func ensureSessionWorkspaceForJobContext(ctx context.Context, guard forkAllocationGuard, repo, generatedName, base, storeID, sessionID string, primary *primarySnapshotSource, stagedWritable bool) (sessionWorkspace, error) {
 	if repo == "" || !filepath.IsAbs(repo) || !forkspace.ValidName(generatedName) || !forkspace.ValidObjectID(base) {
 		return sessionWorkspace{}, errors.New("invalid session workspace binding")
 	}
@@ -423,6 +423,8 @@ func ensureSessionWorkspaceForJobContext(ctx context.Context, guard forkAllocati
 		var createErr error
 		if primary != nil {
 			createErr = createReadOnlyPrimarySnapshot(ctx, primary, repo, generatedName, ws)
+		} else if stagedWritable {
+			createdPath, createErr = forkspace.SetupStagedWritableContext(ctx, repo, generatedName, base)
 		} else {
 			createdPath, createErr = forkspace.SetupPinnedContext(ctx, repo, generatedName, base)
 		}

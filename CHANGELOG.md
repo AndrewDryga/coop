@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Workers reuse verified, unchanged files when staging another revision of a repository.
+  On filesystems that support copy-on-write, writable job workspaces can also start
+  from a private clone of staged files.
+
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 ## 16.0.0

@@ -735,9 +735,17 @@ session for new work; quarantine retirement preserves the old workspace and hist
 report. It reads file metadata without opening file contents, so it can count private session data
 without reading the credentials in it.
 
-Forks can share Git objects with their source checkout through hard links. Storage totals count the
-space that deleting the content would free, so shared repository data is counted once, in
-`totals.baseline_shared_bytes`.
+Storage totals count hard-linked Git objects once in `totals.baseline_shared_bytes`.
+Writable jobs with a frozen source use independent file clones on filesystems that
+support copy-on-write. The worker verifies each clone against its pinned Git blob.
+Git writes the other files, including files that need checkout conversion. Each
+session owns its Git history, branch, configuration and writable files.
+
+The worker charges retained writable workspaces at their allocated-block upper
+bound. Until it can verify which extents a staged writable fork owns, the local
+inventory reports its regular-file charge in `unverified_extent_bytes`, marks the
+measurement unknown, and excludes that charge from disposable bytes. The worker
+checks free space on the actual volume before admitting another fork.
 
 Read-only primary and companion repositories reuse verified snapshots that never change. Sessions
 with the same authorized repository and pinned revisions share unchanged source files, Git objects
@@ -746,8 +754,7 @@ configuration, index and outputs, and a primary fork also keeps its own branch a
 base history its job approved. Private caches stay separate for each controller and workspace and
 for each repository binding.
 
-Only read-only jobs with a frozen source use this storage. Checkpoint, restore and writable jobs
-keep independent payloads, and existing sessions with independent payloads stay as they are.
+Only read-only jobs with a frozen source use immutable snapshots. Checkpoint and restore keep independent payloads.
 
 After a Docker-volume copy, a complete current snapshot receipt may name old inodes.
 A new session preserves that cache under `.cache-held-*` and rebuilds from its authorized

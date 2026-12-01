@@ -420,7 +420,7 @@ func (s *privateJobSourceStager) stageCopy(ctx context.Context, jobRef string, s
 		return err
 	}
 	repository := filepath.Join(temporary, "repository")
-	if err := fetchVerifiedSource(ctx, repository, remote, protocol, token, source, seed); err != nil {
+	if err := fetchVerifiedRevision(ctx, repository, remote, protocol, token, source, seed); err != nil {
 		// A source that fails its checks is refused, whatever it started from: the checks run
 		// only after Git found the fetch complete.
 		if ctx.Err() != nil || errors.Is(err, ErrJobSourceIntegrity) {
@@ -457,11 +457,22 @@ func (s *privateJobSourceStager) stageCopy(ctx context.Context, jobRef string, s
 		if s.fullFetchForTest != nil {
 			s.fullFetchForTest()
 		}
-		if err := fetchVerifiedSource(ctx, repository, remote, protocol, token, source, ""); err != nil {
+		seed = ""
+		if err := fetchVerifiedRevision(ctx, repository, remote, protocol, token, source, seed); err != nil {
 			return err
 		}
 	}
-	if err := s.fetchLFS(ctx, filepath.Join(temporary, "repository"), source.RepositoryIdentity(), protocol, token,
+	previous, err := verifiedCheckoutSeed(ctx, s.stateRoot, seed, repository, source)
+	if err != nil {
+		return err
+	}
+	if err := checkoutStagedRevision(ctx, repository, seed, previous, source); err != nil {
+		return err
+	}
+	if err := verifySourceHead(ctx, repository, source.Binding.SelectedCommit, source.Binding.AdmittedTree); err != nil {
+		return err
+	}
+	if err := s.fetchLFS(ctx, repository, source.RepositoryIdentity(), protocol, token,
 		source.Binding.SelectedCommit, source.Binding.DefaultCommit); err != nil {
 		return err
 	}
@@ -471,7 +482,7 @@ func (s *privateJobSourceStager) stageCopy(ctx context.Context, jobRef string, s
 	if err := verifySourceRepository(ctx, filepath.Join(temporary, "repository"), source); err != nil {
 		return err
 	}
-	if err := reuseStagedSourcePayloads(ctx, s.stateRoot, seed, repository, source); err != nil {
+	if err := reuseStagedSourcePayloads(ctx, seed, repository, previous, source, os.Link); err != nil {
 		return err
 	}
 	document, err := json.Marshal(source)
@@ -719,7 +730,7 @@ func (s *privateJobSourceStager) RefreshDefault(ctx context.Context, jobRef stri
 	return head, nil
 }
 
-func fetchVerifiedSource(ctx context.Context, destination, remote, protocol, token string, source workerproto.JobSource, seed string) error {
+func fetchVerifiedRevision(ctx context.Context, destination, remote, protocol, token string, source workerproto.JobSource, seed string) error {
 	if err := runSourceGit(ctx, "", token, protocol, "init", "--quiet", "--template=", "--object-format=sha1", destination); err != nil {
 		return err
 	}
@@ -770,10 +781,7 @@ func fetchVerifiedSource(ctx context.Context, destination, remote, protocol, tok
 	if actual, err := sourceGitValue(ctx, destination, token, protocol, "rev-parse", binding.SelectedCommit+"^{tree}"); err != nil || actual != binding.AdmittedTree {
 		return ErrJobSourceIntegrity
 	}
-	if err := runSourceGit(ctx, destination, token, protocol, "checkout", "--quiet", "--detach", binding.SelectedCommit); err != nil {
-		return err
-	}
-	return verifySourceHead(ctx, destination, binding.SelectedCommit, binding.AdmittedTree)
+	return nil
 }
 
 // onBranch proves a frozen commit is its branch's head, or in its history, as the remote has the

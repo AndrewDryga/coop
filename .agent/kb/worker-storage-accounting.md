@@ -2,22 +2,21 @@
 name: worker-storage-accounting
 description: the worker measures allocated blocks and charges a hardlinked baseline once, stages a discard by renaming before deleting, and closes allocation on used-byte watermarks with a free-byte reserve underneath
 subsystem: worker
-sources: [internal/forkspace/usage.go, internal/forkspace/quota_linux.go, internal/forkspace/state_root.go, internal/forkspace/immutable_primary.go, internal/sessionsvc/primary_snapshot.go, internal/forkspace/discard_stage.go, internal/sessionsvc/storage.go, internal/sessionsvc/companion_snapshot_gc.go, internal/sessionsvc/companion_gc.go, internal/workerconnector/job_source_reuse.go, internal/sessionsvc/checkpoint_storage.go, internal/sessionsvc/workspace.go, internal/workerproto/storage.go, internal/workerconnector/storage.go, docs/session-api.md]
-updated: 2026-11-04
+sources: [internal/forkspace/usage.go, internal/forkspace/quota_linux.go, internal/forkspace/state_root.go, internal/forkspace/immutable_primary.go, internal/sessionsvc/primary_snapshot.go, internal/forkspace/discard_stage.go, internal/sessionsvc/storage.go, internal/sessionsvc/companion_snapshot_gc.go, internal/sessionsvc/companion_gc.go, internal/workerconnector/job_source_reuse.go, internal/workerconnector/job_incremental_checkout.go, internal/sessionsvc/checkpoint_storage.go, internal/sessionsvc/workspace.go, internal/workerproto/storage.go, internal/workerconnector/storage.go, docs/session-api.md]
+updated: 2026-12-01
 ---
 
 A worker accounts for its own disk so a control plane can bound workspace growth. Several details are not obvious from the code.
 
-**Only exclusive bytes are reclaimable.** `git clone` of a local path hardlinks the parent's object
-files, so measuring each fork on its own charges the same baseline to every one of them and reports
-a fork root far larger than the volume holds. `forkspace.UsageScan` measures a whole root under one
-accounting: a non-directory inode with `Nlink > 1` is charged exactly once, to whichever tree reaches it first,
-and lands in `SharedBytes`. `ExclusiveBytes()` — the single-link remainder — is what discarding
-actually returns, so it is the number every category total uses
-(`internal/sessionsvc/storage.go`, `StorageTotals`). The shared remainder is reported once as
-`baseline_shared_bytes` and counted as retained, because the parent checkout keeps those links
-alive. Measurement is Lstat only and reads no file body, which is what lets it account the private
-per-session ACP state without touching its contents.
+**Reclaimable bytes exclude unverified file extents.** The worker charges multiply-linked
+inodes once in `baseline_shared_bytes`. Writable jobs can clone verified pinned payloads
+using APFS file clones or Linux FICLONE. These files have separate inodes, and edits allocate
+private blocks. A metadata scan cannot identify their exclusive extents. The local inventory
+puts the regular-file charge for those workspaces in `unverified_extent_bytes` and marks
+the measurement unknown. Protected budgets and concurrent-fork estimates use the conservative
+allocated charge. Advertised disposable bytes omit unverified extents, including during staged
+removal. Admission checks the volume's actual free space, and a fresh measurement after removal
+shows the space available. Storage accounting reads file metadata only.
 
 **A discard renames before it deletes.** `forkspace.StageWorkspaceDiscardLocked` moves the proven
 inode into `<repo>-forks/.discarding/<name>.<16 hex>` — one atomic same-filesystem rename — before
@@ -85,9 +84,18 @@ new source checks free bytes before grants, downloads and checkout materializati
 twice the default emergency reserve; an unreadable measurement also waits. Already-verified
 staged hits still work. The journal keeps the original command pending with the bounded source
 retry schedule and no terminal failure receipt. It resumes automatically after capacity returns.
-Fresh source receipts retain their own remote verification and metadata; matching authorized
-checkout/LFS payloads share immutable inodes only after both trees have been verified. This saves
-retained space but does not remove the transient space used by a fresh checkout.
+Fresh receipts have private refs, index and remote authorization. On a warm checkout the connector
+links unchanged ordinary files from the previous verified stage before Git writes missing paths.
+A link requires the pinned blob bytes and executable mode. Changes to checkout attributes use
+Git's full checkout. Transformed and LFS bytes go through the existing verification; matching
+complete stages can still share those bytes after verification.
+
+Measure staging writes with `python3 tools/staging-writes.py` on macOS or Linux. The opt-in
+1 GiB fixture stages a cold source, resolves the same revision again, advances one small file,
+and creates a writable workspace. It reports elapsed time and kernel-accounted bytes written for
+each phase. On macOS the counter belongs to an isolated APFS disk image. On Linux it belongs
+to the test process and its waited-for children. Use the same host and checkout size on both
+revisions. The job reads its own temporary Git remote and needs no provider credentials.
 
 Snapshot reclamation reads bounded rotating ownership records and immediately attempts eligible
 entries; it does not recursively measure every cache before deleting the first one. Sealing records
@@ -106,6 +114,7 @@ file only after EEXIST, preserving no-follow flags and real disappearance errors
 legacy-record migration locks and local Git excludes share this operation; no retry masks I/O loss.
 
 ## Changelog
+- 2026-12-01 — verified warm staging and private writable clones with kernel write counters.
 - 2026-11-03 — documented quota-aware Linux Btrfs space measurement and the tested overlay2
   requirement for keeping all container writes inside an OrbStack machine quota.
 - 2026-11-03 — documented immutable readonly primary payload sharing, private generation-anchor

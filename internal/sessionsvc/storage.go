@@ -148,10 +148,9 @@ type StorageBudget struct {
 	MaxReclaimPerPass     int   `json:"max_reclaim_per_pass"`
 }
 
-// StorageTotals is the full breakdown behind the two numbers the control plane sees. Every figure
-// is EXCLUSIVE bytes — what removing that content would actually return — except
-// BaselineSharedBytes, which is the multiply-linked baseline the forks share and nobody can
-// reclaim by discarding a fork.
+// StorageTotals charges retained trees at their single-link block allocation.
+// A file clone may share some of that charge. Reclaimable categories exclude
+// regular files of writable staged jobs when their private extents are unknown.
 type StorageTotals struct {
 	BaselineSharedBytes int64 `json:"baseline_shared_bytes"`
 	ActiveBytes         int64 `json:"active_bytes"`
@@ -182,17 +181,18 @@ func (t StorageTotals) retained() int64 {
 
 // StorageFork is one directory under a fork root and the evidence that put it in its category.
 type StorageFork struct {
-	Repository     string `json:"repository"`
-	Name           string `json:"name"`
-	Generation     string `json:"generation,omitempty"`
-	SessionID      string `json:"session_id,omitempty"`
-	Category       string `json:"category"`
-	Reason         string `json:"reason,omitempty"`
-	AllocatedBytes int64  `json:"allocated_bytes"`
-	SharedBytes    int64  `json:"shared_bytes"`
-	ExclusiveBytes int64  `json:"exclusive_bytes"`
-	AgeSeconds     int64  `json:"age_seconds"`
-	Unknown        bool   `json:"unknown,omitempty"`
+	Repository            string `json:"repository"`
+	Name                  string `json:"name"`
+	Generation            string `json:"generation,omitempty"`
+	SessionID             string `json:"session_id,omitempty"`
+	Category              string `json:"category"`
+	Reason                string `json:"reason,omitempty"`
+	AllocatedBytes        int64  `json:"allocated_bytes"`
+	SharedBytes           int64  `json:"shared_bytes"`
+	ExclusiveBytes        int64  `json:"exclusive_bytes"`
+	UnverifiedExtentBytes int64  `json:"unverified_extent_bytes,omitempty"`
+	AgeSeconds            int64  `json:"age_seconds"`
+	Unknown               bool   `json:"unknown,omitempty"`
 }
 
 // StorageRoot is one accounted volume.
@@ -440,7 +440,7 @@ func meanForkBytes(forks []StorageFork) int64 {
 		if fork.Generation == "" {
 			continue // not a fork coop created: control state, staged garbage, or a foreign directory
 		}
-		total += fork.ExclusiveBytes
+		total += fork.ExclusiveBytes + fork.UnverifiedExtentBytes
 		counted++
 	}
 	if counted == 0 {
@@ -475,7 +475,7 @@ func (s *Service) measureStorage(ctx context.Context) (StorageReport, error) {
 	}
 	for _, repo := range repositories {
 		s.measureForkRoot(scan, repo, byFork, limits, now, &report)
-		if filepath.Dir(filepath.Dir(repo)) == filepath.Join(s.stateRoot, "job-sources") {
+		if s.isStagedStorageRepository(repo) {
 			usage := s.measureTree(scan, repo, &report)
 			report.Totals.ControlBytes += usage.ExclusiveBytes()
 			report.Totals.BaselineSharedBytes += usage.SharedBytes
@@ -552,6 +552,10 @@ func (s *Service) accountedVolume(report *StorageReport) (forkspace.Filesystem, 
 	return tightest, found
 }
 
+func (s *Service) isStagedStorageRepository(repo string) bool {
+	return filepath.Dir(filepath.Dir(repo)) == filepath.Join(s.stateRoot, "job-sources")
+}
+
 func storageForkKey(repo, name, generation string) string {
 	return repo + "\x00" + name + "\x00" + generation
 }
@@ -605,10 +609,15 @@ func (s *Service) measureForkRoot(
 			// Proven garbage mid-removal. It is reclaimable, and it is measured separately so an
 			// operator can tell "coop is cleaning up" from "coop is holding this".
 			usage := s.measureTree(scan, path, report)
-			report.Totals.StagedDiscardBytes += usage.ExclusiveBytes()
+			fork := storageOwnEntry(repo, entry.Name(), usage,
+				StorageCategoryStagedDiscard, "workspaces proven removable whose deletion has not finished")
+			// A renamed discard has already lost the per-workspace session path.
+			if s.isStagedStorageRepository(repo) {
+				report.withholdUnverifiedExtents(&fork, usage)
+			}
+			report.Totals.StagedDiscardBytes += fork.ExclusiveBytes
 			report.Totals.BaselineSharedBytes += usage.SharedBytes
-			report.Forks = append(report.Forks, storageOwnEntry(repo, entry.Name(), usage,
-				StorageCategoryStagedDiscard, "workspaces proven removable whose deletion has not finished"))
+			report.Forks = append(report.Forks, fork)
 		default:
 			s.measureForkEntry(scan, repo, entry.Name(), path, entry.IsDir(), byFork, limits, now, report)
 		}
@@ -622,6 +631,20 @@ func storageOwnEntry(repo, name string, usage forkspace.Usage, category, reason 
 		AllocatedBytes: usage.AllocatedBytes, SharedBytes: usage.SharedBytes,
 		ExclusiveBytes: usage.ExclusiveBytes(), Unknown: usage.Unknown,
 	}
+}
+
+// Files sharing extents still own distinct inodes. Until a filesystem can
+// prove which extents are private, withhold the possible shared charge from
+// promised reclaim. Budget checks keep the full charge, and reserve checks
+// read the current volume's free space on every admission.
+func (r *StorageReport) withholdUnverifiedExtents(fork *StorageFork, usage forkspace.Usage) {
+	if usage.SingleLinkFileBytes == 0 {
+		return
+	}
+	fork.UnverifiedExtentBytes = usage.SingleLinkFileBytes
+	fork.ExclusiveBytes -= fork.UnverifiedExtentBytes
+	fork.Unknown = true
+	r.Totals.Unknown = true
 }
 
 func (s *Service) measureTree(scan *forkspace.UsageScan, path string, report *StorageReport) forkspace.Usage {
@@ -672,7 +695,10 @@ func (s *Service) measureForkEntry(
 		// Nothing proves coop created this. It is storage, it is reported, and it is never
 		// reclaimed on a guess.
 		fork.Category, fork.Reason = StorageCategoryUnattributed, "no coop generation record proves ownership"
-		report.Totals.UnattributedBytes += fork.ExclusiveBytes
+		if s.isStagedStorageRepository(repo) {
+			report.withholdUnverifiedExtents(&fork, usage)
+		}
+		report.Totals.UnattributedBytes += usage.ExclusiveBytes()
 		report.Totals.BaselineSharedBytes += fork.SharedBytes
 		report.Forks = append(report.Forks, fork)
 		return
@@ -685,6 +711,11 @@ func (s *Service) measureForkEntry(
 		// A session bound before fork generations existed still owns its workspace.
 		owner = &sess
 	}
+	// The fork can exist before its session row or in another store. In
+	// either case a staged root alone cannot rule out a writable clone.
+	if owner == nil && s.isStagedStorageRepository(repo) || owner != nil && owner.Source != nil && !owner.RepositoryReadOnly {
+		report.withholdUnverifiedExtents(&fork, usage)
+	}
 	if owner != nil {
 		fork.SessionID = owner.ID
 		fork.AgeSeconds = int64(now.Sub(owner.UpdatedAt).Seconds())
@@ -694,13 +725,13 @@ func (s *Service) measureForkEntry(
 	fork.Category, fork.Reason = s.classifyFork(repo, identity, owner, limits, now)
 	switch fork.Category {
 	case StorageCategoryActive:
-		report.Totals.ActiveBytes += fork.ExclusiveBytes
+		report.Totals.ActiveBytes += usage.ExclusiveBytes()
 	case StorageCategoryGrace:
-		report.Totals.GraceBytes += fork.ExclusiveBytes
+		report.Totals.GraceBytes += usage.ExclusiveBytes()
 	case StorageCategoryDisposable:
 		report.Totals.DisposableBytes += fork.ExclusiveBytes
 	default:
-		report.Totals.ProtectedBytes += fork.ExclusiveBytes
+		report.Totals.ProtectedBytes += usage.ExclusiveBytes()
 	}
 	report.Totals.BaselineSharedBytes += fork.SharedBytes
 	report.Forks = append(report.Forks, fork)
