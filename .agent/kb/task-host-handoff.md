@@ -3,7 +3,7 @@ name: task-host-handoff
 description: host-required tasks keep their lifecycle and evidence while box scheduling leaves them for a host session
 subsystem: tasks
 sources: [internal/cli/fork_loop_report.go, internal/cli/fork_loop_report_test.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/channel.go, internal/tasks/assignment.go, internal/tasks/projection.go, internal/tasks/watch.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/banners.go, internal/tasks/needs_host_test.go, internal/taskmcp/needs_host_test.go, internal/loop/needs_host_test.go]
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 `needs_host: <reason>` in task.md keeps Todo and InProgress tasks out of box assignment.
@@ -11,6 +11,12 @@ It is scheduling metadata, not a state or completion. `tasks_update_state` publi
 after saving the snapshot and log under the existing lease. Required checks stay open, and
 candidate artifacts and the checklist stay intact. The host can claim the task; box sessions cannot.
 Remove the marker on the host when box work can resume.
+
+A task with `needs_host` is set aside before the queue scan checks its `waits_on` and `not_before`,
+so the host can clear the marker between that scan and the lease. After leasing, the picker
+therefore checks the task's own wait again (`internal/tasks/audit.go`, commit 3e548a05): a task
+whose marker was just cleared but whose wait still holds goes back unclaimed and counts as waiting,
+not as ready (`TestHostWaitClearedBeforeLeaseStillHonorsItsWait`).
 
 The plain picker checks claims and leases before counting an idle host wait. Otherwise a host
 session actively checking a marked task could be mistaken for a drained queue. A host handoff
@@ -30,6 +36,8 @@ newer unaccepted handoff survives. That write uses the already-open projection/t
 never the path returned by validation.
 
 ## Changelog
+- 2026-11-30 — after leasing, a task whose needs_host was just cleared has its waits_on and
+  not_before checked again (3e548a05).
 - 2026-11-29 — fresh-fork no-work reporting now includes unassigned host waits and preserves
   mixed future/dependency/foreign-owner explanations without changing assignment authority.
 - 2026-11-29 — introduced host handoff; regressions reproduce ownership bypass, newer-marker
