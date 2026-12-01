@@ -92,21 +92,23 @@ func ReapOrphanChannels(ctx context.Context, rt runtime.Runtime, workspace strin
 	host, _ := thisHost()
 	scope := workspaceScope(workspace)
 	removed := 0
-	for _, kind := range []string{LabelTaskChannel, LabelSSHChannel} {
-		volumes, err := rt.VolumeLabels(ctx, LabelKey, kind, LabelHost)
-		if err != nil {
-			return removed, err
+	// One listing covers both channel kinds: every loop and fork start runs this sweep.
+	volumes, err := rt.VolumeLabels(ctx, LabelKey, "", LabelKey, LabelHost)
+	if err != nil {
+		return removed, err
+	}
+	for _, volume := range volumes {
+		if kind := volume.Labels[LabelKey]; kind != LabelTaskChannel && kind != LabelSSHChannel {
+			continue
 		}
-		for _, volume := range volumes {
-			ref, ok := parseSupervisorLabel(volume.Labels[LabelHost])
-			if !ok || ref.scope != scope || !supervisorProvablyDead(ref, host) {
-				continue
-			}
-			// A refusal is a volume still mounted, or one another sweep just took: either way it
-			// is not this sweep's to report, and the next one judges it again.
-			if rt.RemoveVolume(ctx, volume.Name) == nil {
-				removed++
-			}
+		ref, ok := parseSupervisorLabel(volume.Labels[LabelHost])
+		if !ok || ref.scope != scope || !supervisorProvablyDead(ref, host) {
+			continue
+		}
+		// A refusal is a volume still mounted, or one another sweep just took: either way it
+		// is not this sweep's to report, and the next one judges it again.
+		if rt.RemoveVolume(ctx, volume.Name) == nil {
+			removed++
 		}
 	}
 	return removed, nil
