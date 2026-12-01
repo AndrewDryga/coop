@@ -4,11 +4,11 @@ FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e13857
 RUN rm -f /etc/apt/sources.list.d/* \
  && printf '%s\n' \
     'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261101T000000Z bookworm main' \
-    'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261101T000000Z bookworm-security main' > /etc/apt/sources.list \
+    'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261130T000000Z bookworm-security main' > /etc/apt/sources.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
     clang-16=1:16.0.6-15~deb12u1 libbpf-dev=1:1.1.2-0+deb12u1 \
-    libelf-dev=0.188-2.1 zlib1g-dev=1:1.2.13.dfsg-1 \
+    libelf-dev=0.188-2.1 zlib1g-dev=1:1.2.13.dfsg-1+deb12u1 \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
