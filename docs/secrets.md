@@ -68,11 +68,19 @@ file.
 
 ### SSH keys and agent forwarding
 
-co:op hides `.ssh` folders in your project and never mounts your SSH-agent socket into the box. When
-a run needs SSH, to push over SSH or sign in to a server, list the hosts under `box.ssh` in
-`.agent/project.yaml`. Your key stays in your SSH agent. The box gets a proxy that signs only
-sign-ins to those hosts, checked against each server's pinned host key and, when you name one, the
-user you allow. Everything else is refused, and every sign-in and refusal is recorded.
+We don't recommend giving an agent SSH access. A sign-in runs outside the sandbox: on the server,
+the agent can do anything your account there allows, and none of co:op's file or network rules
+apply. In practice it is a way out of the sandbox. For servers, we recommend
+[emisar](https://emisar.dev/): it gives the agent only the actions it needs, such as reading
+container logs, without your SSH key, and can ask for your approval before a change like a
+restart. For git, use [HTTPS with an API secret](#push-over-https): a fine-grained token can push
+to one repository and nothing else.
+
+co:op hides `.ssh` folders in your project and never mounts your SSH-agent socket into the box. If
+a run still needs SSH, list the hosts under `box.ssh` in `.agent/project.yaml`. Your key stays in
+your SSH agent. The box gets a proxy that signs only sign-ins to those hosts, checked against each
+server's pinned host key and, when you name one, the user you allow. Everything else is refused,
+and every sign-in and refusal is recorded.
 
 ```yaml
 box:
@@ -122,11 +130,6 @@ What one approval still covers:
   reach through `ssh -D`, `-L`, `-W` and `ProxyJump`, which co:op's network rules don't control.
 - On GitHub, a sign-in covers every repository your key can push to, force pushes included.
 - Pinning is by host key, so every server that shares a pinned host key is covered too.
-
-For git, prefer [HTTPS with an API secret](#push-over-https): a fine-grained token can push to one
-repository and nothing else. For servers, we recommend [emisar](https://emisar.dev/). It gives the
-agent only the actions it needs, such as reading container logs, without your SSH key, and can ask
-for your approval before a change like a restart.
 
 Remote sessions and Apple's `container` runtime get no SSH agent.
 
