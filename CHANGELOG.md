@@ -4,14 +4,14 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
-- **SSH from the box, with your key kept in your agent.** List the hosts a project may sign in to
-  under `box.ssh` in `.agent/project.yaml` and run `coop approve`, or pass `--ssh github.com` to
-  `coop run`, `coop shell` or `coop <agent>` for one run. The box gets a proxy, never your agent's
-  socket: it lists only the approved key and signs only sign-ins to those hosts, checked against
-  the host keys you pinned at approval and the `user:` you allow. It refuses everything else, such
-  as signing commits, forwarding the agent or removing keys, and records every sign-in and
-  refusal. Filtered runs reach approved hosts by name through the gateway. `approve: always` asks
-  before each sign-in. See [SSH keys](docs/secrets.md#ssh-keys-and-agent-forwarding).
+- **SSH from the box, with your key kept in your agent.** List the servers a project may sign in
+  to under `box.ssh` in `.agent/project.yaml` and run `coop approve`, or pass `--ssh <host>` to
+  `coop run`, `coop shell` or `coop <agent>` for one run. The box never gets your agent: co:op gives
+  it one that signs only sign-ins to approved servers, checked against the host keys you trusted
+  and the `user:` you allow, and refuses everything else, such as signing commits, `ssh -A` or
+  removing keys. Every sign-in and refusal shows in `coop net inspect`. Filtered runs reach approved
+  servers by name through the gateway. We still recommend emisar for servers and HTTPS with an API
+  secret for git. See [SSH keys](docs/secrets.md#ssh-keys-and-agent-forwarding).
 
 - **A slow Docker no longer ends a working filtered box.** Coop checks the network gateway once a
   second and ended the run after three failed checks in a row, even when Docker was only too busy

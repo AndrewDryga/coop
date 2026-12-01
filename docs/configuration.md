@@ -191,36 +191,35 @@ restrictions but can't relax them on its own:
 
 ### SSH hosts: box.ssh
 
-`box.ssh` lists the servers the box may sign in to with a key from your SSH agent. It is a request
-until `coop approve` records it, with the key each host uses and the server's host keys. See
-[SSH keys](secrets.md#ssh-keys-and-agent-forwarding) for how it works and what an approval covers.
+`box.ssh` lists the servers a run may sign in to with a key from your SSH agent. Nothing is allowed
+until `coop approve` records the list, along with the key each server uses and its host keys. After
+that, every run in the project can use it. See [SSH keys](secrets.md#ssh-keys-and-agent-forwarding)
+for an example, how it works and what an approval allows.
 
 ```yaml
 box:
   ssh:
     - host: github.com
+      user: git
     - host: deploy.example.com
       port: 2222
       user: deploy
       key: SHA256:2QkbVdKbBjzGs0Ksd5mbgAcbjS7G9Q0kOsyK0ehzF8Y
       host_key: SHA256:Xq7mZt3RbW9kVn2HcLp5YsJd8GfA0eUoN4iTr6wQx1M
-      approve: always
 ```
 
 | Field | Default | What it holds |
 |---|---|---|
-| `host` | required | The server's exact host name. An IP address or a wildcard such as `*.example.com` is refused, since access is pinned to one server's host key. |
-| `port` | `22` | The SSH port, 1 to 65535. |
-| `user` | any user | The only user the key may sign in as, such as `git` or `deploy`. Up to 64 printable characters, no spaces. |
-| `key` | the agent's only key | The key to use, as the `SHA256:…` fingerprint `ssh-add -l` prints. Needed when your agent holds more than one key. |
-| `host_key` | the keys the server offers | A server key fingerprint, as `ssh-keygen -lf` prints. `coop approve` then pins only a key with this fingerprint. |
-| `approve` | not set | `always` asks you before every sign-in. It is the only value. |
+| `host` | required | The server's host name. An IP address or a wildcard such as `*.example.com` is refused, because access is tied to one server's host key. |
+| `port` | `22` | The SSH port. |
+| `user` | any user | The only user the key may sign in as, such as `git` or `deploy`. |
+| `key` | the agent's only key | Which key to use, as the `SHA256:…` fingerprint `ssh-add -l` prints. Needed when your agent holds more than one key. |
+| `host_key` | the keys the server offers | A server key fingerprint, as `ssh-keygen -lf` prints. `coop approve` then trusts only that key. |
 
-A list holds at most 16 hosts, each host and port once. An unknown field or a value outside these
-rules is refused with a message that names the entry, for example
-`.agent/project.yaml: box.ssh entry 2 host "10.0.0.5" is an address; use the server's host name`.
-Any change to the list needs `coop approve` again before the next launch. When a server changes its
-host key, set `host_key:` to the new fingerprint its owner published and run `coop approve`.
+The list holds up to 16 servers. A mistake is refused with a message that names the entry, for
+example `.agent/project.yaml: box.ssh entry 2 host "10.0.0.5" is an address; use the server's host
+name`. Any change to the list needs `coop approve` again before the next run. When a server changes
+its host key, set `host_key:` to the new fingerprint and run `coop approve`.
 
 ### Review checks
 

@@ -338,17 +338,17 @@ See [API secrets](secrets.md#api-secrets), with an example for `gh api`.
 
 ## SSH
 
-A filtered run reaches the SSH hosts that `box.ssh` or `--ssh` approved, by name. The box's `ssh`
-hands each connection to co:op's gateway, which checks the name and port against that list,
-resolves the name itself and connects only to a public address. No network rule is involved, and
-the box still can't connect to the server's address directly. This works for clients that read
+A filtered run can reach the SSH servers that `box.ssh` or `--ssh` allow, by name. When `ssh` in
+the box connects, co:op's gateway checks the name and port against that list, looks the name up
+itself and connects only to a public address. You don't write a network rule for it, and the box
+still can't reach the server's address directly. This works for anything that reads
 `/etc/ssh/ssh_config`, such as `ssh` and git.
 
-The gateway refuses a host the list doesn't name (`coop: github.com:22 is not in box.ssh`), an IP
-address (`coop: SSH hosts are reached by name`) and a name that resolves only to private addresses.
-To reach a server on your own network, use an open run, which connects directly. In either mode the
-agent proxy signs only for the approved servers. `coop net blocked <host>` explains a refusal and
-shows the `box.ssh` entry to add. See [SSH keys](secrets.md#ssh-keys-and-agent-forwarding).
+The gateway refuses a server that isn't on the list (`coop: github.com:22 is not in box.ssh`), an
+IP address (`coop: SSH hosts are reached by name`) and a name that points only to private
+addresses. To reach a server on your own network, use an open run, which connects directly. Either
+way, co:op signs only sign-ins to the approved servers. `coop net blocked <host>` explains a
+refusal and shows the `box.ssh` entry to add. See [SSH keys](secrets.md#ssh-keys-and-agent-forwarding).
 
 ## Project services
 

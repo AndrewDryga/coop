@@ -68,70 +68,78 @@ file.
 
 ### SSH keys and agent forwarding
 
-We don't recommend giving an agent SSH access. A sign-in runs outside the sandbox: on the server,
-the agent can do anything your account there allows, and none of co:op's file or network rules
-apply. In practice it is a way out of the sandbox. For servers, we recommend
-[emisar](https://emisar.dev/): it gives the agent only the actions it needs, such as reading
-container logs, without your SSH key, and can ask for your approval before a change like a
-restart. For git, use [HTTPS with an API secret](#push-over-https): a fine-grained token can push
-to one repository and nothing else.
+We don't recommend giving an agent SSH access. Once it signs in to a server, it is outside the
+sandbox: it can do anything your account there allows, and co:op's file and network rules don't
+reach it. For servers, we recommend [emisar](https://emisar.dev/). It gives the agent only the
+actions it needs, such as reading container logs, without your SSH key, and can ask you before a
+change like a restart. For git, [HTTPS with an API secret](#push-over-https) is narrower: a
+fine-grained token can push to one repository and nothing else.
 
-co:op hides `.ssh` folders in your project and never mounts your SSH-agent socket into the box. If
-a run still needs SSH, list the hosts under `box.ssh` in `.agent/project.yaml`. Your key stays in
-your SSH agent. The box gets a proxy that signs only sign-ins to those hosts, checked against each
-server's pinned host key and, when you name one, the user you allow. Everything else is refused,
-and every sign-in and refusal is recorded.
+co:op hides `.ssh` folders in your project and never puts your SSH agent in the box. If a run still
+needs SSH, you can allow it one server at a time.
 
-```yaml
-box:
-  ssh:
-    - host: github.com
-    - host: deploy.example.com
-      port: 2222                    # default 22
-      user: deploy                  # the only user the key may sign in as
-      key: SHA256:abc…              # which key in your agent; needed when it holds several
-      approve: always               # ask before every sign-in
-```
+#### Example: sign in to a server
+
+Say an agent should check logs on `deploy.example.com` as the `deploy` user.
+
+1. Make sure your key is in your SSH agent. `ssh-add -l` lists the keys it holds, and
+   `ssh-add ~/.ssh/id_ed25519` adds one.
+2. Add the server to `.agent/project.yaml`:
+
+   ```yaml
+   box:
+     ssh:
+       - host: deploy.example.com
+         user: deploy
+   ```
+
+3. Run `coop approve`. It shows the server, the user and your key. After you say yes, it reads the
+   server's host keys and tells you whether they match your `~/.ssh/known_hosts`. Say yes again to
+   trust them.
+4. Start a run. `ssh` works in the box as usual:
+
+   ```sh
+   coop run -- ssh deploy@deploy.example.com 'tail -n 50 /var/log/app.log'
+   ```
+
+From then on, every run in this project can sign in to that server, until you remove it from
+`box.ssh`. Any change to the list needs `coop approve` again, and runs won't start until you do.
+
+For GitHub, add `- host: github.com` with `user: git`, and `git push` over SSH works in the box.
+Every field is in the [`box.ssh` reference](configuration.md#ssh-hosts-boxssh).
+
+To allow a server for one run without saving anything, use `--ssh`. co:op shows the host keys and
+asks once before the run starts:
 
 ```sh
-coop approve
+coop claude --ssh deploy.example.com
 ```
 
-`coop approve` shows each host with its user and key. After your yes, it reads each server's host
-keys, compares them with your `~/.ssh/known_hosts`, under the host's name or the addresses it
-resolves to, and asks you to trust them before it pins them. A key that differs from your
-known_hosts is shown in red and needs its own yes. Until a changed `box.ssh` is approved, launches
-stop. Every field is in the [`box.ssh` reference](configuration.md#ssh-hosts-boxssh).
+#### How it works
 
-The key must be in your agent: `ssh-add -l` lists it, and `ssh-add` adds it. Without `key:`, co:op
-uses the agent's only key and records which one it is, so adding keys later changes nothing.
+Your key never enters the box. co:op gives the box its own SSH agent, which passes a sign-in to
+your agent only when it goes to a server you approved, the server shows the host key co:op pinned,
+and it uses the user you named. Everything else is refused: other servers, adding or removing keys,
+passing the agent on with `ssh -A`, and signing anything that isn't a sign-in, so commits can't be
+SSH-signed in the box. `coop net inspect` shows every sign-in and refusal, and
+`coop net blocked <host>` explains why one was refused.
 
-For one run, pass `--ssh` to `coop run`, `coop shell` or `coop <agent>`. co:op shows the host keys
-and asks before the run starts, and saves nothing:
+A few rules to know:
 
-```sh
-coop claude --ssh github.com
-```
+- Use the server's name, not its IP address. A filtered run reaches the server through co:op's
+  gateway by that name (see [SSH in filtered runs](networking.md#ssh)), and a server on a private
+  address needs an open run. If you only know the IP, its DNS name often works, such as the name
+  `dig -x <ip>` prints.
+- If your agent holds more than one key, set `key:` to the one to use.
+- If a server's host key changes, set `host_key:` to the new fingerprint and run `coop approve`.
+- Remote sessions and Apple's `container` runtime get no SSH agent.
 
-In the box, `ssh` and `git` work as usual. Filtered runs reach an approved host by name through
-co:op's gateway, so an IP address is refused, and a server on a private address needs an open run.
-See [SSH in filtered runs](networking.md#ssh). `coop net inspect` shows each sign-in, and
-`coop net blocked <host>` explains a refusal.
+What an approval still allows:
 
-With `approve: always`, the run prints a line when a server asks for a sign-in, and you answer
-with `coop approve` in another terminal within a minute. A loop has nobody to ask, so it refuses
-those sign-ins.
-
-The box sees only the approved keys. It can't add, remove or lock keys in your agent, forward it
-with `ssh -A`, or have it sign anything but a sign-in, so commits can't be SSH-signed in the box.
-What one approval still covers:
-
-- A sign-in opens a whole session. On a server, that is a shell and the server's own network
-  reach through `ssh -D`, `-L`, `-W` and `ProxyJump`, which co:op's network rules don't control.
-- On GitHub, a sign-in covers every repository your key can push to, force pushes included.
-- Pinning is by host key, so every server that shares a pinned host key is covered too.
-
-Remote sessions and Apple's `container` runtime get no SSH agent.
+- A sign-in opens a whole session: a shell on the server, and that server's own network reach
+  through `ssh -D`, `-L`, `-W` and `ProxyJump`.
+- On GitHub, it covers every repository your key can push to, force pushes included.
+- Every server that shares a pinned host key is covered too.
 
 Mounts, environment variables and MCP servers you add can give the agent more
 access. Keep credential folders out of the sandbox. If the agent needs production access, give it
