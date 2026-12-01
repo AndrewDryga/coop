@@ -91,6 +91,21 @@ does a failed admin reply or an observed child exit. Probes grant no forwarding 
 The terminal observation records a fixed proxy stop reason so `coop net inspect` can tell a repeated
 timeout from a failed admin check or an observed exit.
 
+The host's watch (`filteredExecution.watch`) runs `coop-net watch` in the guard once a second, with a
+6 s deadline per probe. It sorts each failed probe by who failed. If `coop-net watch` ran and found the
+guard down, it exits `networkgateway.WatchDownStatus` (3); that, or a guard Docker reports as not
+running, counts toward three failures in a row. Anything else is Docker's side: the probe's deadline,
+`runtime.ErrDockerUnanswered` when ExecRead's inspect failed, or a client that failed with another
+status (`runtime.ExitStatus`, usually 1). Those end the run only once probes have failed for
+`gatewayDockerPatience` (3 min). A loaded host can leave Docker that slow
+for a minute or more: on 2026-11-30 the old three-strike rule ended a working editor box six times
+in an hour. Waiting is safe because the watch grants nothing. The kernel refuses what the guard has
+not admitted, and leases expire in nft. A gateway image from before this status existed exits 1 for a
+down guard, so it gets the patience window too; the image is pinned per release, so that never
+happens in practice (`TestFilteredSlowDockerDoesNotEndHealthyWork`,
+`TestFilteredReportedProbeFailureEndsRunAfterThreeChecks`, `TestFilteredDockerPatienceEndsRun`,
+`TestFilteredWatchCountsOnlyTheGatewaysOwnDownStatus`).
+
 Filtered project services use the same guard through a second, bounded listener on `:15444`.
 Compose puts only the approved service closure on an internal network and points standard HTTPS
 proxy variables at the controller's `coop-gateway` alias. The controller admits that listener only
@@ -455,6 +470,8 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-11-30 — the host's gateway watch waits out a Docker that does not answer or whose client
+  fails (3 min) and keeps three strikes for `coop-net watch`'s own down status (exit 3).
 - 2026-11-30 — box.ssh slice 5: the guard's SSH route, `AdmitSSH`, `guarded_ssh`, SSH reply ports and
   `ssh_denied`; proved live against github.com:22 (`TestRestrictedNetworkSSHRoute`).
 - 2026-11-24 — bumped Envoy to 1.40.2 with the same 16 KiB ClientHello bound.

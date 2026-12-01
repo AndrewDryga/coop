@@ -850,6 +850,24 @@ func ProbeRuntime(ctx context.Context, config LaunchConfig) error {
 	return probeRuntime(ctx, config, "ready")
 }
 
+// WatchDownStatus is the exit status of `coop-net watch` when it ran and the guard's liveness
+// probe failed. A Docker client that could not run the exec exits 1, so the host's watch can tell
+// a gateway that is down apart from a Docker that is only slow or busy.
+const WatchDownStatus = 3
+
+type gatewayDown struct{ error }
+
+func (e gatewayDown) Unwrap() error { return e.error }
+
+// GatewayDown marks a liveness failure the guard itself reported.
+func GatewayDown(err error) error { return gatewayDown{err} }
+
+// IsGatewayDown reports whether err is a liveness failure the guard reported.
+func IsGatewayDown(err error) bool {
+	var down gatewayDown
+	return errors.As(err, &down)
+}
+
 // ProbeRuntimeLiveness keeps the running watchdog independent of the guard's
 // bounded proxy timeout recovery. It only succeeds while the guard is serving.
 func ProbeRuntimeLiveness(ctx context.Context, config LaunchConfig) error {

@@ -331,7 +331,12 @@ func dockerCommandOutput(ctx context.Context, binary string, env []string, timeo
 		if dockerRefused(err, stderr.Bytes()) {
 			return nil, dockerFailure{refused: true}
 		}
-		return nil, dockerFailure{}
+		failure := dockerFailure{}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			failure.status = exit.ExitCode()
+		}
+		return nil, failure
 	}
 	if out.overflow {
 		return nil, errors.New("Docker observation exceeded its bound; outcome unknown")
@@ -340,8 +345,26 @@ func dockerCommandOutput(ctx context.Context, binary string, env []string, timeo
 }
 
 // dockerFailure is a client command that ran and failed. Its text carries none of the client's
-// output; refused is the one fact read from it.
-type dockerFailure struct{ refused bool }
+// output; refused and the exit status are the only facts read from it.
+type dockerFailure struct {
+	refused bool
+	status  int
+}
+
+// ExitStatus is the exit status of a Docker client command that ran and failed, 0 for any other
+// error. An exec passes its process's status through, so a caller can tell a status the process
+// chose apart from a client that failed (which exits 1).
+func ExitStatus(err error) int {
+	var failure dockerFailure
+	if errors.As(err, &failure) {
+		return failure.status
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	return 0
+}
 
 func (dockerFailure) Error() string {
 	return "Docker operation failed; outcome unknown" + daemonSelectionNote()

@@ -516,3 +516,10 @@ func TestEnvoyEvidenceRefusesUnsafeAndAmbiguousValues(t *testing.T) {
 		t.Fatal("unknown meter became zero")
 	}
 }
+
+func TestGatewayDownIsRecognizedThroughWrapping(t *testing.T) {
+	err := fmt.Errorf("watch: %w", GatewayDown(errors.New("guard not serving")))
+	if !IsGatewayDown(err) || IsGatewayDown(errors.New("guard not serving")) || WatchDownStatus == 1 {
+		t.Fatal("gateway-down status is not distinct from a failed client")
+	}
+}

@@ -538,11 +538,24 @@ func (d *Docker) RemoveContainer(ctx context.Context, ref DockerRef) error {
 // release-owned command/path, never a request's executable or extraction target.
 func (d *Docker) ExecRead(ctx context.Context, ref DockerRef, limit int, command ...string) ([]byte, error) {
 	value, present, err := d.InspectContainer(ctx, ref)
-	if err != nil || ref.ID == "" || !present || !value.State.Running || value.State.Paused || len(command) == 0 {
-		return nil, errors.Join(errors.New("Docker evidence source unavailable"), err)
+	if err != nil {
+		return nil, dockerUnanswered{errors.Join(errors.New("Docker evidence source unavailable"), err)}
+	}
+	if ref.ID == "" || !present || !value.State.Running || value.State.Paused || len(command) == 0 {
+		return nil, errors.New("Docker evidence source unavailable")
 	}
 	return d.output(ctx, limit, append([]string{"container", "exec", ref.ID}, command...)...)
 }
+
+// ErrDockerUnanswered marks a call that failed because Docker itself did not answer, not because
+// of anything Docker reported about the container. A caller that polls may wait such a miss out.
+// A call that ran out of time carries context.DeadlineExceeded instead.
+var ErrDockerUnanswered = errors.New("Docker did not answer")
+
+// dockerUnanswered keeps its error's text and adds ErrDockerUnanswered to its chain.
+type dockerUnanswered struct{ error }
+
+func (e dockerUnanswered) Unwrap() []error { return []error{e.error, ErrDockerUnanswered} }
 
 // ExecApply runs one release-owned, fixed-argv command in a running helper
 // container for its effect rather than its output. Network topology updates

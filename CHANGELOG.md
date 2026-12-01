@@ -13,6 +13,13 @@
   refusal. Filtered runs reach approved hosts by name through the gateway. `approve: always` asks
   before each sign-in. See [SSH keys](docs/secrets.md#ssh-keys-and-agent-forwarding).
 
+- **A slow Docker no longer ends a working filtered box.** Coop checks the network gateway once a
+  second and ended the run after three failed checks in a row, even when Docker was only too busy
+  to answer. On a loaded host that killed agents in the middle of a turn. A check Docker leaves
+  unanswered now ends the run only after three minutes of failed checks. A gateway that answers
+  that it is down still ends the run after three checks. Network access stays closed while checks
+  fail.
+
 - **Credential brokers start on a loaded host.** A run with native credentials or brokered MCP
   secrets gave its broker 30 seconds to report ready, counted from before Docker started the
   broker's container. On a busy host Docker's start alone could take that long, so the turn failed

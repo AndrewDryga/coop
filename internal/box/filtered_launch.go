@@ -499,13 +499,36 @@ func (f *filteredExecution) launch(ctx context.Context, spec RunSpec, options []
 	return code, outcome
 }
 
-// The packet filter stays in force while Coop tolerates a brief loss of the host's gateway probe.
+// The packet filter stays in force while Coop tolerates a lost gateway probe: the host's watch grants
+// nothing, and the kernel refuses whatever the guard has not admitted. A probe that `coop-net watch`
+// answered with a failure ends the run after gatewayProbeFailureLimit in a row. A probe Docker did not
+// answer (its call timed out, or its daemon did not respond) says nothing about the gateway, and a
+// loaded host can leave Docker that slow for a minute or more, so those misses end the run only once
+// probes have failed for gatewayDockerPatience. Vars so a test need not wait this long.
+var (
+	gatewayWatchTick      = time.Second
+	gatewayProbeTimeout   = 6 * time.Second
+	gatewayDockerPatience = 3 * time.Minute
+)
+
 const gatewayProbeFailureLimit = 3
 
+// dockerUnanswered reports whether a probe failed only on Docker's side: it did not answer in time,
+// or its client failed without running `coop-net watch` to the end. Only that command's own
+// WatchDownStatus, or a guard Docker reports as not running, says the gateway is down.
+func dockerUnanswered(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, runtime.ErrDockerUnanswered) {
+		return true
+	}
+	status := runtime.ExitStatus(err)
+	return status != 0 && status != networkgateway.WatchDownStatus
+}
+
 func (f *filteredExecution) watch(ctx context.Context, cancel context.CancelFunc) error {
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(gatewayWatchTick)
 	defer ticker.Stop()
-	probeFailures := 0
+	var failures, reported int // probes failed in a row; those `coop-net watch` itself failed
+	var failingSince time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -521,22 +544,28 @@ func (f *filteredExecution) watch(ctx context.Context, cancel context.CancelFunc
 		}
 		// One exec answers both the liveness probe and the observation: `coop-net watch` exits non-zero
 		// only when the probe fails, and prints the snapshot when it could read one.
-		probe, stop := context.WithTimeout(ctx, 6*time.Second)
+		probe, stop := context.WithTimeout(ctx, gatewayProbeTimeout)
 		data, err := f.docker.ExecRead(probe, f.ref("guard"), networkgateway.MaxSnapshotBytes, "/usr/local/bin/coop-net", "watch")
 		if err != nil {
 			stop()
 			if ctx.Err() != nil {
 				return nil
 			}
-			probeFailures++
-			if probeFailures < gatewayProbeFailureLimit {
+			if failures == 0 {
+				failingSince = time.Now()
+			}
+			failures++
+			if !dockerUnanswered(err) {
+				reported++
+			}
+			if reported < gatewayProbeFailureLimit && time.Since(failingSince) < gatewayDockerPatience {
 				continue // nft remains fail-closed while bounded observation retries run
 			}
 			cancel()
 			// The loop shows only the first line. The failed operation follows on the next line.
-			return fmt.Errorf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt.\n%w", probeFailures, err)
+			return fmt.Errorf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt.\n%w", failures, err)
 		}
-		probeFailures = 0
+		failures, reported = 0, 0
 		// Observation loss is not permission to open networking, nor an
 		// implicit stop-on-audit-loss policy. Retain the last producer time so
 		// readers can report stale/unavailable evidence without inventing zeros.

@@ -18,6 +18,9 @@ func main() {
 		// Gateway failures are fixed reason codes; parser/process errors must
 		// not leak private configuration or provider data through Docker logs.
 		fmt.Fprintln(os.Stderr, err)
+		if networkgateway.IsGatewayDown(err) {
+			os.Exit(networkgateway.WatchDownStatus)
+		}
 		os.Exit(1)
 	}
 }
@@ -84,7 +87,7 @@ func run() error {
 		// A live guard can publish degraded health while it retries a proxy timeout.
 		// Observation loss does not decide the exit status of this liveness check.
 		if err := networkgateway.ProbeRuntimeLiveness(ctx, config); err != nil {
-			return err
+			return networkgateway.GatewayDown(err)
 		}
 		if value, err := networkgateway.ObserveRuntime(ctx, config); err == nil {
 			_ = json.NewEncoder(os.Stdout).Encode(value)

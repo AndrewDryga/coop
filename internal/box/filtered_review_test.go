@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
 	"os"
@@ -87,6 +88,98 @@ func TestFilteredTransientHealthProbeDoesNotKillHealthyWork(t *testing.T) {
 	}
 	if gone, err := f.cleanup("cancelled"); err != nil || !gone || d.stopGrace["agent"] != 10 {
 		t.Fatal("provider lost its bounded graceful stop", gone, err, d.stopGrace)
+	}
+}
+
+// fastGatewayWatch shrinks the watch's tick, probe deadline and Docker patience for one test.
+func fastGatewayWatch(t *testing.T, patience time.Duration) {
+	tick, timeout, prior := gatewayWatchTick, gatewayProbeTimeout, gatewayDockerPatience
+	gatewayWatchTick, gatewayProbeTimeout, gatewayDockerPatience = 5*time.Millisecond, 10*time.Millisecond, patience
+	t.Cleanup(func() { gatewayWatchTick, gatewayProbeTimeout, gatewayDockerPatience = tick, timeout, prior })
+}
+
+func (d *filteredDaemonFixture) watchExecs() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(slices.DeleteFunc(slices.Clone(d.execs), func(verb string) bool { return verb != "watch" }))
+}
+
+// A loaded host once left Docker unable to answer the probe for about 20 s, and three missed checks
+// ended a working agent mid-turn. A Docker that times out on every probe for a while (30 s on the
+// real clock; scaled down here) leaves the work running, however many checks it misses.
+func TestFilteredSlowDockerDoesNotEndHealthyWork(t *testing.T) {
+	fastGatewayWatch(t, 5*time.Second)
+	f, d := filteredFixture(t)
+	d.holdAgent, d.dockerSlowUntil = true, time.Now().Add(300*time.Millisecond)
+	d.probeRecovered = make(chan struct{}, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := f.launch(ctx, RunSpec{}, nil, nil, io.Discard, io.Discard); done <- err }()
+	select {
+	case <-d.probeRecovered:
+		if n := d.watchExecs(); n <= gatewayProbeFailureLimit+1 {
+			t.Fatalf("only %d probes ran; Docker's slow spell never outlasted the limit", n)
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal("cancellation was lost", err)
+		}
+	case err := <-done:
+		t.Fatal("a slow Docker ended healthy work", err)
+	case <-ctx.Done():
+		<-done
+		t.Fatal("fixture health never recovered")
+	}
+	if gone, err := f.cleanup("cancelled"); err != nil || !gone {
+		t.Fatal("cleanup", gone, err)
+	}
+}
+
+// A probe that `coop-net watch` answered with a failure still ends the run after three checks, however
+// long Docker's patience is.
+func TestFilteredReportedProbeFailureEndsRunAfterThreeChecks(t *testing.T) {
+	fastGatewayWatch(t, time.Hour)
+	f, d := filteredFixture(t)
+	d.holdAgent, d.brokenProbe = true, true
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err := f.launch(ctx, RunSpec{}, nil, nil, io.Discard, io.Discard)
+	want := fmt.Sprintf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt.\n", gatewayProbeFailureLimit)
+	if err == nil || ctx.Err() != nil || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("a failed gateway did not end the run after three checks: %v", err)
+	}
+	if n := d.watchExecs(); n != gatewayProbeFailureLimit {
+		t.Fatalf("the run ended after %d probes, want %d", n, gatewayProbeFailureLimit)
+	}
+	if gone, err := f.cleanup("runtime_failed"); err != nil || !gone {
+		t.Fatal("cleanup", gone, err)
+	}
+}
+
+// Docker's patience is bounded: a Docker that never answers ends the run with the same message once
+// the window has passed.
+func TestFilteredDockerPatienceEndsRun(t *testing.T) {
+	fastGatewayWatch(t, 200*time.Millisecond)
+	f, d := filteredFixture(t)
+	d.holdAgent, d.dockerSlowUntil = true, time.Now().Add(time.Hour)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := f.launch(ctx, RunSpec{}, nil, nil, io.Discard, io.Discard)
+	if err == nil || ctx.Err() != nil {
+		t.Fatal("an unanswering Docker never ended the run", err)
+	}
+	first, rest, _ := strings.Cut(err.Error(), "\n")
+	if !strings.HasPrefix(first, "the network gateway failed ") || !strings.HasSuffix(first, " liveness checks in a row, so Coop ended the attempt.") ||
+		!strings.Contains(rest, "deadline exceeded") {
+		t.Fatalf("the window's end did not lead with the gateway check: %q", err)
+	}
+	if n := d.watchExecs(); n <= gatewayProbeFailureLimit || time.Since(start) < 200*time.Millisecond {
+		t.Fatalf("the run ended after %d probes in %v, before Docker's patience ran out", n, time.Since(start))
+	}
+	if gone, err := f.cleanup("runtime_failed"); err != nil || !gone {
+		t.Fatal("cleanup", gone, err)
 	}
 }
 
@@ -494,5 +587,32 @@ func TestFilteredRepositoryWritableReviewMountsItsQueueSnapshot(t *testing.T) {
 	}
 	if !slices.Contains(options, protected[0].Source+":/workspace/.agent/tasks:ro") {
 		t.Fatalf("the task queue is not mounted read-only from its snapshot: %q", options)
+	}
+}
+
+// A Docker client that fails at once, without running coop-net watch to its own verdict, exits 1:
+// that is Docker's trouble, waited out like a slow answer. Only coop-net watch's WatchDownStatus
+// counts toward the three-check limit.
+func TestFilteredWatchCountsOnlyTheGatewaysOwnDownStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		ends   bool
+	}{{1, false}, {networkgateway.WatchDownStatus, true}} {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			fastGatewayWatch(t, time.Hour)
+			f, d := filteredFixture(t)
+			d.holdAgent, d.watchExit = true, tc.status
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, err := f.launch(ctx, RunSpec{}, nil, nil, io.Discard, io.Discard)
+			ended := err != nil && strings.Contains(err.Error(), "liveness checks in a row")
+			if ended != tc.ends {
+				t.Fatalf("exit status %d: ended=%v (%v), want %v", tc.status, ended, err, tc.ends)
+			}
+			if !tc.ends && d.watchExecs() <= gatewayProbeFailureLimit {
+				t.Fatalf("only %d probes ran; the run should have outlived %d failed checks", d.watchExecs(), gatewayProbeFailureLimit)
+			}
+			_, _ = f.cleanup("runtime_failed")
+		})
 	}
 }
