@@ -1670,8 +1670,7 @@ Usage: coop approve [--case-exposure]
   lists the services and their ports and offers to add and approve the rules.
 
   For box.ssh, it reads each new server's host keys after your yes and asks
-  you to trust them. It first asks any sign-in questions that runs with
-  approve: always are waiting on.
+  you to trust them. Runs then sign in to an approved host without asking.
 
 OPTIONS
   --case-exposure  additionally review file exposure with mount protection

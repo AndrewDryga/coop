@@ -89,7 +89,7 @@ func TestEveryRecordedReasonHasPlainText(t *testing.T) {
 	for _, sure := range []string{
 		"upstream_reset", "proxy_flow_stale", "socket_join_expired", "dns_query_invalid", "owned_run_set_incomplete", "gateway_start_timeout",
 		"terminal_observation_unavailable", "last_lookup_exchange_failed", "native_broker_connect_refused",
-		"ssh_agent_change_refused", "ssh_host_key_unknown", "ssh_connection_limit", "ssh_prompt_user_unsafe",
+		"ssh_agent_change_refused", "ssh_host_key_unknown", "ssh_connection_limit", "ssh_user_not_approved",
 	} {
 		if !codes[sure] {
 			t.Errorf("the source scan no longer finds %q; update reasonWrite", sure)

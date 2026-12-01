@@ -142,14 +142,14 @@ func TestPlanSSHCarriesWhatWasApprovedAndOffersARepick(t *testing.T) {
 func TestSSHGrantsConvertsForTheProxy(t *testing.T) {
 	pinned := sshTestHostKey(t)
 	got := SSHGrants([]networkstate.SSHGrant{{Host: "deploy.example.com", Port: 2222, User: "deploy", Key: sshKeyA.Fingerprint,
-		HostKey: "ignored", Always: true, UseKey: sshKeyA.Fingerprint, HostKeys: []string{pinned}}})
-	want := sshagent.Grant{Host: "deploy.example.com", Port: 2222, User: "deploy", UseKey: sshKeyA.Fingerprint, HostKeys: []string{pinned}, Always: true}
+		HostKey: "ignored", UseKey: sshKeyA.Fingerprint, HostKeys: []string{pinned}}})
+	want := sshagent.Grant{Host: "deploy.example.com", Port: 2222, User: "deploy", UseKey: sshKeyA.Fingerprint, HostKeys: []string{pinned}}
 	if len(got) != 1 || got[0].Host != want.Host || got[0].Port != want.Port || got[0].User != want.User || got[0].UseKey != want.UseKey ||
-		len(got[0].HostKeys) != 1 || got[0].HostKeys[0] != pinned || !got[0].Always {
+		len(got[0].HostKeys) != 1 || got[0].HostKeys[0] != pinned {
 		t.Fatalf("SSHGrants = %+v, want %+v", got, want)
 	}
 	// The proxy accepts what an approval stores.
-	if _, err := sshagent.New(got, func() (io.ReadWriteCloser, error) { return nil, errors.New("unused") }, nil, nopRecorder{}); err != nil {
+	if _, err := sshagent.New(got, func() (io.ReadWriteCloser, error) { return nil, errors.New("unused") }, nopRecorder{}); err != nil {
 		t.Fatalf("the proxy refused converted grants: %v", err)
 	}
 }

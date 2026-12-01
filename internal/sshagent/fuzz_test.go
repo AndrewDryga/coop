@@ -45,7 +45,7 @@ func (fuzzRecorder) Record(Event) {}
 func fuzzProxy(t testing.TB) *Proxy {
 	host, key := fuzzSigner(t, 2), fuzzSigner(t, 1)
 	p, err := New([]Grant{{Host: "github.com", Port: 22, UseKey: fp(key.PublicKey()), HostKeys: []string{authorized(host.PublicKey())}}},
-		func() (io.ReadWriteCloser, error) { return nil, errors.New("no agent") }, nil, fuzzRecorder{})
+		func() (io.ReadWriteCloser, error) { return nil, errors.New("no agent") }, fuzzRecorder{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -466,11 +466,6 @@ var diagnosticReasons = map[string]string{
 	"ssh_sign_key_mismatch":       "Coop's SSH agent refused a request whose key was not the one in the sign-in it asked to sign.",
 	"ssh_key_not_allowed":         "Coop's SSH agent refused to sign with a key box.ssh does not approve for this host.",
 	"ssh_user_not_approved":       "Coop's SSH agent refused to sign in as a user box.ssh does not approve for this host.",
-	"ssh_prompt_declined":         "You declined this sign-in when coop approve asked.",
-	"ssh_prompt_timeout":          "Nobody answered this sign-in's question within 60 seconds, so Coop refused it.",
-	"ssh_prompt_unattended":       "This host asks before every sign-in (approve: always), and nobody could answer in this run, so Coop refused it.",
-	"ssh_prompt_busy":             "Coop refused this sign-in because another sign-in's question was still waiting for an answer.",
-	"ssh_prompt_user_unsafe":      "Coop refused to ask about this sign-in because its user name cannot be shown as it was sent.",
 }
 
 // KnownReason reports whether this build has a sentence of its own for a reason code.

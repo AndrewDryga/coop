@@ -13,15 +13,12 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
-	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/sshagent"
-	"github.com/AndrewDryga/coop/internal/ui"
-	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
@@ -48,11 +45,6 @@ type sshAccess struct {
 	filtered bool
 	upstream string   // the person's agent, the SSH_AUTH_SOCK of this coop process
 	notes    []string // launch cautions
-	// ask says a person can answer approve: always questions (RunSpec.SSHQuestions); notice also
-	// shows where to answer in the editor (RunSpec.SSHNotice).
-	ask    bool
-	notice func(string)
-	origin string // what the run is, for coop approve to tell two runs of a project apart
 	// knownHosts and config are the generated files the box mounts read-only.
 	knownHosts, config string
 	// probe is coop doctor's own agent server (RunSpec.SSHAgentProbe), served in place of a proxy
@@ -151,7 +143,7 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 		return nil, err
 	}
 	for _, one := range spec.OneRunSSH {
-		// A host box.ssh already approves keeps its approval, user: and approve: always included.
+		// A host box.ssh already approves keeps its approval, user: included.
 		if !slices.ContainsFunc(grants, func(g networkstate.SSHGrant) bool { return g.Host == one.Host && g.Port == one.Port }) {
 			grants = append(grants, one)
 		}
@@ -160,10 +152,7 @@ func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *p
 		return nil, fmt.Errorf("SSH access: %w", err)
 	}
 	access := &sshAccess{grants: grants, volume: NewSSHChannelVolume(), filtered: cfg.Egress == "filtered",
-		upstream: os.Getenv("SSH_AUTH_SOCK"), ask: spec.SSHQuestions, notice: spec.SSHNotice, origin: sshPromptOrigin(spec)}
-	if note := sshUnattendedNote(grants, access.ask); note != "" {
-		access.notes = append(access.notes, note)
-	}
+		upstream: os.Getenv("SSH_AUTH_SOCK")}
 	access.notes = append(access.notes, sshAgentNotes(access.upstream, grants)...)
 	return access, nil
 }
@@ -222,24 +211,6 @@ func sshApproval(cfg *config.Config, spec RunSpec, requested []project.SSHHost, 
 		matches = matches && slices.ContainsFunc(approved, func(g networkstate.SSHGrant) bool { return sameJSON(g.Request(), want) })
 	}
 	return slices.Clone(approved), matches, canonical, nil
-}
-
-// sshUnattendedNote says, in a run nobody can answer questions for (a loop), that its approve:
-// always hosts refuse every sign-in, which the box would otherwise find out only by failing.
-func sshUnattendedNote(grants []networkstate.SSHGrant, ask bool) string {
-	if ask {
-		return ""
-	}
-	var hosts []string
-	for _, grant := range grants {
-		if grant.Always && !slices.Contains(hosts, grant.Host) {
-			hosts = append(hosts, grant.Host)
-		}
-	}
-	if len(hosts) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("SSH: nobody can answer approve: always questions in this run, so sign-ins to %s are refused. Use coop run, coop shell or an editor session to be asked.", strings.Join(hosts, ", "))
 }
 
 // sshAgentNotes say why ssh in the box will find no key: no agent, an agent Coop cannot reach, or
@@ -349,34 +320,9 @@ func SSHRunLogDir() (string, error) {
 	return filepath.Join(filepath.Dir(root), "ssh-runs"), nil
 }
 
-// SSHPromptDir is the owner-only folder of the approve: always questions runs wait on, beside the
-// network state, which no box may mount (protectRunPrivateState): a box can neither ask nor answer.
-func SSHPromptDir() (string, error) {
-	root, err := NetworkStatePath()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(filepath.Dir(root), "ssh-prompts"), nil
-}
-
-// PendingSSHPrompts is the approve: always questions waiting for an answer in repo's runs, oldest
-// first, and the folder their answers go to.
-func PendingSSHPrompts(repo string) (string, []sshagent.Prompt, error) {
-	dir, err := SSHPromptDir()
-	if err != nil {
-		return "", nil, err
-	}
-	canonical, err := canonicalProjectDir(repo)
-	if err != nil {
-		return "", nil, err
-	}
-	prompts, err := sshagent.PendingPrompts(dir, canonical, time.Now())
-	return dir, prompts, err
-}
-
 // start opens the run's SSH log and serves the box's agent socket through a proxy that enforces the
 // grants and records every decision in it. logID is the filtered run's execution ID; an open run
-// gets a fresh one. projectPath is the project's folder, which coop approve finds questions by.
+// gets a fresh one. projectPath is the project's folder, recorded with the log.
 func (a *sshAccess) start(ctx context.Context, rt runtime.Runtime, image, runID, owner, logID, projectPath string) (*helperChannel, *sshagent.RunLog, error) {
 	if a.probe != nil {
 		channel, err := startSSHChannel(ctx, rt, image, a.volume, runID, owner, a.probe)
@@ -386,17 +332,13 @@ func (a *sshAccess) start(ctx context.Context, rt runtime.Runtime, image, runID,
 	if err != nil {
 		return nil, nil, err
 	}
-	prompts, err := SSHPromptDir()
-	if err != nil {
-		return nil, nil, err
-	}
 	if projectPath, err = canonicalProjectDir(projectPath); err != nil {
 		return nil, nil, err
 	}
-	return a.startLogged(ctx, rt, image, runID, owner, dir, prompts, logID, projectPath)
+	return a.startLogged(ctx, rt, image, runID, owner, dir, logID, projectPath)
 }
 
-func (a *sshAccess) startLogged(ctx context.Context, rt runtime.Runtime, image, runID, owner, dir, prompts, logID, projectPath string) (*helperChannel, *sshagent.RunLog, error) {
+func (a *sshAccess) startLogged(ctx context.Context, rt runtime.Runtime, image, runID, owner, dir, logID, projectPath string) (*helperChannel, *sshagent.RunLog, error) {
 	mode := "open"
 	if a.filtered {
 		mode = "filtered"
@@ -408,7 +350,7 @@ func (a *sshAccess) startLogged(ctx context.Context, rt runtime.Runtime, image, 
 	if err != nil {
 		return nil, nil, fmt.Errorf("SSH log: %w", err)
 	}
-	proxy, err := sshagent.New(SSHGrants(a.grants), a.dial, a.prompter(prompts, logID, projectPath), log)
+	proxy, err := sshagent.New(SSHGrants(a.grants), a.dial, log)
 	if err == nil {
 		var channel *helperChannel
 		if channel, err = startSSHChannel(ctx, rt, image, a.volume, runID, owner, proxy); err == nil {
@@ -416,66 +358,6 @@ func (a *sshAccess) startLogged(ctx context.Context, rt runtime.Runtime, image, 
 		}
 	}
 	return nil, nil, errors.Join(err, log.Close())
-}
-
-// prompter is how the run's proxy asks approve: always questions: nil, so every such sign-in
-// refuses at once, unless a person can answer them with coop approve.
-func (a *sshAccess) prompter(dir, run, projectPath string) sshagent.Prompter {
-	if !a.ask {
-		return nil // never a typed nil, which would read as someone to ask
-	}
-	return &sshagent.FilePrompter{Dir: dir, Run: run, Project: projectPath, Origin: a.origin, Comment: a.keyComment, Announce: a.announce}
-}
-
-// sshPromptOrigin names what a run is, such as "claude, editor session" or "terminal".
-func sshPromptOrigin(spec RunSpec) string {
-	where := "terminal"
-	if spec.ActivityKind == forkspace.ExecutionACP || spec.ActivityKind == forkspace.ExecutionForkACP {
-		where = "editor session"
-	}
-	if spec.Agent == "" {
-		return where
-	}
-	return spec.Agent + ", " + where
-}
-
-// announce tells the person once per question where to answer it: a line on the run's stderr (on a
-// line of its own even under an agent's full-screen view) and, in an editor session, a notice there.
-func (a *sshAccess) announce(text string) {
-	line := text + "\n"
-	if f, ok := sshPromptOut.(*os.File); ok && ui.IsTerminal(f) {
-		line = "\r" + text + "\r\n" // the box's tty may hold the terminal raw
-	}
-	_, _ = io.WriteString(sshPromptOut, line)
-	if a.notice != nil {
-		a.notice(text)
-	}
-}
-
-// sshPromptOut is where a run prints where to answer its questions; tests capture it.
-var sshPromptOut io.Writer = os.Stderr
-
-// keyComment is the comment the run's agent gives a key, so a question names the key as ssh-add -l
-// does; "" when the agent cannot say.
-func (a *sshAccess) keyComment(fingerprint string) string {
-	conn, err := a.dial()
-	if err != nil {
-		return ""
-	}
-	defer conn.Close()
-	if c, ok := conn.(net.Conn); ok {
-		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-	}
-	keys, err := agent.NewClient(conn).List()
-	if err != nil {
-		return ""
-	}
-	for _, key := range sshagent.DistinctKeys(keys) {
-		if key.Fingerprint == fingerprint {
-			return key.Comment
-		}
-	}
-	return ""
 }
 
 // pruneSSHRunLogs removes the SSH logs retention lets go: older than a run record is kept, and

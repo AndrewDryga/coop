@@ -154,10 +154,8 @@ lock can also be taken just after the check, so a real child says it waits on th
 `COOP_ACP_LAUNCH_WAIT_FD` (never stdout, the wire, or stderr, which carries what a box writes), and
 `acpLaunchWaitReporter` writes to it by number, never through an `*os.File`: a file wrapping a descriptor
 it does not own closes it from its finalizer, and in the test binary that closed other tests' files. Then
-`heedLaunchWait` puts the session on a holding child (`Restarter.ReplaceUnstarted`). The same descriptor
-carries one longer word: `q`, a two-byte length and the line saying an `approve: always` SSH question waits
-for `coop approve` (`acpSSHNoticeReporter`, shown through `Control.Notify`). It is one write of at most
-512 bytes, macOS's `PIPE_BUF`, so it never interleaves with the one-byte words. A parked box's word is
+`heedLaunchWait` puts the session on a holding child (`Restarter.ReplaceUnstarted`). Every word is one
+byte, so words never interleave. A parked box's word is
 nobody's news until the session takes that box. Only a session's own parked boxes holding the lock is not
 a wait to report: nobody can close them. `EditorBoxStamp` watches the lock, so the session moves when it
 comes free. A holding child in any mode drops the mount window once validated, or it would hold the lock
@@ -273,6 +271,7 @@ to keep this rather than start the adapter with hooks off. It reaches a project 
 a file that no longer loads too, since nothing can read that request.
 
 ## Changelog
+- 2026-11-30 — the `q` word is gone with box.ssh `approve: always`: the descriptor carries one-byte words only.
 - 2026-11-30 — the wait descriptor also carries the `q` word for a waiting SSH question (`approve: always`).
 - 2026-11-29 — holding moves detach stdout and start the normal replacement before asynchronous,
   joined cleanup; blocked-stop regressions cover replay, held prompts and interrupted factories.

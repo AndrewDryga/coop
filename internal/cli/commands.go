@@ -218,7 +218,6 @@ func (a *app) runInBoxMode(cmd []string, agent string, peers []agents.Target, se
 		CompanionRepositories: companionRepositories,
 		StartingNotice:        a.loginStartingNotice(agent),
 		Login:                 a.loginProvider == agent && agent != "",
-		SSHQuestions:          true, // the person at this terminal can answer with coop approve
 	}
 	if spec.Login {
 		spec.Preset, spec.Peers, spec.ConsultLead = nil, nil, ""

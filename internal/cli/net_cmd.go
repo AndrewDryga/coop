@@ -458,11 +458,7 @@ func writeApprovedAccess(w io.Writer, p ui.Palette, access box.NetworkAccess) {
 		fmt.Fprintf(w, "\n%s\n", p.Bold(p.Cyan("APPROVED SSH")))
 		for _, grant := range access.Approval.SSH {
 			fmt.Fprintf(w, "  %s\n", sshHostLine(grant))
-			fmt.Fprintf(w, "    key %s · %d %s pinned", grant.UseKey, len(grant.HostKeys), plural(len(grant.HostKeys), "host key"))
-			if grant.Always {
-				fmt.Fprint(w, " · asks before every sign-in")
-			}
-			fmt.Fprintln(w)
+			fmt.Fprintf(w, "    key %s · %d %s pinned\n", grant.UseKey, len(grant.HostKeys), plural(len(grant.HostKeys), "host key"))
 		}
 	}
 }

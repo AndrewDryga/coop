@@ -86,9 +86,6 @@ func writeSSHChange(w io.Writer, p ui.Palette, plan box.SSHPlan) {
 		if entry.KeyNote != "" {
 			fmt.Fprintln(w, indentLines(entry.KeyNote, "      "))
 		}
-		if entry.Request.Always {
-			fmt.Fprintln(w, "      asks before every sign-in")
-		}
 		if entry.NeedsHostKeys() {
 			fmt.Fprintln(w, "      host keys are read from the server after you approve")
 		}

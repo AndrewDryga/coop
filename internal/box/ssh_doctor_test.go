@@ -47,7 +47,7 @@ func TestSSHAgentProbeServesOnlyDoctorsAgent(t *testing.T) {
 		mine, theirs := net.Pipe()
 		go func() { _ = agent.ServeAgent(keyring, theirs); _ = theirs.Close() }()
 		return mine, nil
-	}, nil, discardEvents{})
+	}, discardEvents{})
 	if err != nil {
 		t.Fatal(err)
 	}

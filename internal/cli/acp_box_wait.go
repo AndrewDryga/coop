@@ -667,13 +667,6 @@ func (w *acpBoxWait) follow(child *acpproxy.Child, word io.ReadCloser) {
 				go w.yield()
 				continue
 			}
-			if err == nil && b[0] == acpSSHQuestion {
-				var text []byte
-				if text, err = readACPSSHQuestion(word); err == nil {
-					w.notify(w.sshQuestionNotice(child, string(text)))
-					continue
-				}
-			}
 			waiting := err == nil && b[0] == acpLaunchWaiting
 			w.mu.Lock()
 			if w.launchWaits == nil {
@@ -695,36 +688,6 @@ func (w *acpBoxWait) follow(child *acpproxy.Child, word io.ReadCloser) {
 			}
 		}
 	}()
-}
-
-// acpParkedSSHQuestion labels a question from a box the session is not on, so the person does not
-// take it for the session's own.
-const acpParkedSSHQuestion = "From a spare box of this session, not the one it runs on: "
-
-// sshQuestionNotice is what the editor is told when child says an SSH question waits.
-func (w *acpBoxWait) sshQuestionNotice(child *acpproxy.Child, text string) string {
-	w.mu.Lock()
-	parked := child != w.live
-	w.mu.Unlock()
-	if parked {
-		return acpParkedSSHQuestion + text
-	}
-	return text
-}
-
-// readACPSSHQuestion reads the line after an acpSSHQuestion word.
-func readACPSSHQuestion(r io.Reader) ([]byte, error) {
-	var size [2]byte
-	if _, err := io.ReadFull(r, size[:]); err != nil {
-		return nil, err
-	}
-	n := int(size[0])<<8 | int(size[1])
-	if n > acpSSHQuestionMax {
-		return nil, errors.New("an SSH question line is too long")
-	}
-	text := make([]byte, n)
-	_, err := io.ReadFull(r, text)
-	return text, err
 }
 
 // heedLaunchWait acts on the session's child saying it waits for the lock, however it came to: the check
@@ -773,11 +736,6 @@ const (
 	acpLaunchWaiting  = 'w'
 	acpLaunchDone     = 'd'
 	acpLaunchOwnBoxes = 'o' // the session's parked boxes are all that keep it out
-	// acpSSHQuestion is followed by a two-byte length and the line saying an approve: always SSH
-	// question waits for coop approve. One write carries it all, so it never interleaves.
-	acpSSHQuestion = 'q'
-	// acpSSHQuestionMax keeps that write within the pipe's atomic size (PIPE_BUF is 512 on macOS).
-	acpSSHQuestionMax = 512 - 3
 )
 
 // acpLaunchWaitReporter is how an inner child tells its supervisor about the lock, nil if it did not ask:
@@ -795,24 +753,6 @@ func acpLaunchWaitReporter() (func(waiting bool), func()) {
 			word(acpLaunchDone)
 		}
 	}, func() { word(acpLaunchOwnBoxes) }
-}
-
-// acpSSHNoticeReporter is how an inner child has its editor told that an approve: always SSH
-// question waits (box.RunSpec.SSHNotice), nil if it has no supervisor to tell.
-func acpSSHNoticeReporter() func(string) {
-	fd, ok := acpChildWordFD()
-	if !ok {
-		return nil
-	}
-	return func(text string) { acpChildWrite(fd, acpSSHQuestionWord(text)) }
-}
-
-// acpSSHQuestionWord frames text for the supervisor, cut to fit one atomic write.
-func acpSSHQuestionWord(text string) []byte {
-	if len(text) > acpSSHQuestionMax {
-		text = strings.ToValidUTF8(text[:acpSSHQuestionMax], "")
-	}
-	return append([]byte{acpSSHQuestion, byte(len(text) >> 8), byte(len(text))}, text...)
 }
 
 // acpChildWordFD is the descriptor an inner child tells its supervisor on, if it was given one.

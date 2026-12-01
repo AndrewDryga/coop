@@ -128,7 +128,7 @@ func TestOneRunSSHAsksAfterShowingTheKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(grants) != 1 || !slices.Equal(grants[0].HostKeys, []string{networkstate.HostKeyLine(c.server)}) ||
-			grants[0].UseKey != testSSHKeyA.Fingerprint || grants[0].User != "" || grants[0].Always {
+			grants[0].UseKey != testSSHKeyA.Fingerprint || grants[0].User != "" {
 			t.Fatalf("%s: grants = %+v", name, grants)
 		}
 		for _, line := range []string{"SSH HOST KEYS", "github.com:22", c.shown, "    ED25519  " + ssh.FingerprintSHA256(c.server) + "\n",

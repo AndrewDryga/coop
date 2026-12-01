@@ -306,6 +306,9 @@ func readProjectFile(path string, parent, before os.FileInfo) ([]byte, error) {
 func Parse(data []byte) (*Project, error) {
 	var p Project
 	var err error
+	if err := removedSSHSettings(data); err != nil {
+		return nil, err
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)                                             // an unknown key is a typo doing nothing — fail loudly instead
 	if err := dec.Decode(&p); err != nil && !errors.Is(err, io.EOF) { // EOF = an all-comments/empty file

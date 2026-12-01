@@ -1861,7 +1861,7 @@ func TestApprovedAccessListsRulesSecretsAndSSH(t *testing.T) {
 		Approval: &networkstate.Approval{
 			Envelope: []egress.Rule{{To: egress.Destination{Domain: "registry.terraform.io"}, Protocol: "tls", Ports: []int{443}}},
 			SSH: []networkstate.SSHGrant{
-				{Host: "deploy.example.com", Port: 2222, User: "deploy", UseKey: "SHA256:key", HostKeys: []string{"a", "b"}, Always: true},
+				{Host: "deploy.example.com", Port: 2222, User: "deploy", UseKey: "SHA256:key", HostKeys: []string{"a", "b"}},
 				{Host: "github.com", Port: 22, UseKey: "SHA256:key", HostKeys: []string{"a"}},
 			},
 		},
@@ -1879,7 +1879,7 @@ APPROVED SECRETS
 
 APPROVED SSH
   deploy.example.com:2222 as deploy
-    key SHA256:key · 2 host keys pinned · asks before every sign-in
+    key SHA256:key · 2 host keys pinned
   github.com:22 as any user
     key SHA256:key · 1 host key pinned
 `

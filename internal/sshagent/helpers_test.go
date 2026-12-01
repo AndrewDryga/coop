@@ -49,6 +49,7 @@ func (r *memRecorder) last(t *testing.T) Event {
 type upstream struct {
 	agent.ExtendedAgent
 	bindSupported bool
+	signDelay     time.Duration // a person confirming an ssh-add -c key
 
 	mu    sync.Mutex
 	calls []string
@@ -103,6 +104,7 @@ func (u *upstream) Sign(k ssh.PublicKey, d []byte) (*ssh.Signature, error) {
 
 func (u *upstream) SignWithFlags(k ssh.PublicKey, d []byte, f agent.SignatureFlags) (*ssh.Signature, error) {
 	u.note("sign")
+	time.Sleep(u.signDelay)
 	return u.ExtendedAgent.SignWithFlags(k, d, f)
 }
 
@@ -153,7 +155,6 @@ type fixture struct {
 	keyA, keyB, unlisted *testKey
 	dialErr              error
 	grants               []Grant
-	prompter             Prompter
 }
 
 func newFixture(t *testing.T, edit func(f *fixture)) *fixture {
@@ -174,7 +175,7 @@ func newFixture(t *testing.T, edit func(f *fixture)) *fixture {
 	if edit != nil {
 		edit(f)
 	}
-	proxy, err := New(f.grants, f.dial, f.prompter, f.rec)
+	proxy, err := New(f.grants, f.dial, f.rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,18 +355,4 @@ func signed(t *testing.T, reply []byte) *ssh.Signature {
 		t.Fatal(err)
 	}
 	return &sig
-}
-
-// fixedPrompter answers every question the same way and remembers what it was asked.
-type fixedPrompter struct {
-	answer Answer
-	mu     sync.Mutex
-	asked  []Question
-}
-
-func (p *fixedPrompter) Ask(_ context.Context, q Question) Answer {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.asked = append(p.asked, q)
-	return p.answer
 }

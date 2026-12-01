@@ -12,7 +12,6 @@ import (
 	"os"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,11 +42,11 @@ func TestNewRefusesUnsafeSetups(t *testing.T) {
 		"two keys on line": {Grant{Host: "a", UseKey: "SHA256:x", HostKeys: []string{good.HostKeys[0] + "\n" + good.HostKeys[0]}}, dial, &memRecorder{}},
 		"pin with options": {Grant{Host: "a", UseKey: "SHA256:x", HostKeys: []string{"cert-authority " + good.HostKeys[0]}}, dial, &memRecorder{}},
 	} {
-		if _, err := New([]Grant{tc.grant}, tc.dial, nil, tc.recorder); err == nil {
+		if _, err := New([]Grant{tc.grant}, tc.dial, tc.recorder); err == nil {
 			t.Errorf("%s: New accepted it", name)
 		}
 	}
-	if _, err := New([]Grant{good}, dial, nil, &memRecorder{}); err != nil {
+	if _, err := New([]Grant{good}, dial, &memRecorder{}); err != nil {
 		t.Fatalf("a good grant was refused: %v", err)
 	}
 }
@@ -443,7 +442,7 @@ func TestAllowedSignIns(t *testing.T) {
 				t.Fatal(err)
 			}
 			ev := f.rec.last(t)
-			if !ev.Allowed || ev.Kind != KindSign || ev.Host != tc.host || ev.User != tc.user || ev.Key != fp(key.PublicKey()) || ev.HostKey != fp(host.PublicKey()) || ev.Prompt != "" {
+			if !ev.Allowed || ev.Kind != KindSign || ev.Host != tc.host || ev.User != tc.user || ev.Key != fp(key.PublicKey()) || ev.HostKey != fp(host.PublicKey()) {
 				t.Fatalf("recorded %+v", ev)
 			}
 		})
@@ -559,88 +558,12 @@ func TestSignUpstreamErrors(t *testing.T) {
 	})
 }
 
-func alwaysGitHub(prompter Prompter) func(f *fixture) {
-	return func(f *fixture) {
-		f.grants[0].Always = true
-		f.prompter = prompter
-	}
-}
-
 func signGitHub(t *testing.T, f *fixture) []byte {
 	t.Helper()
 	c := f.conn()
 	session := newSession(t)
 	wantSuccess(t, c.bind(bindFor(t, f.hostA, session, false)))
 	return c.sign(f.keyA.PublicKey(), userAuthData(session, "git", f.keyA.PublicKey(), nil))
-}
-
-func TestAlwaysPrompts(t *testing.T) {
-	for name, tc := range map[string]struct {
-		prompter Prompter
-		reason   string
-		prompt   string
-	}{
-		"yes":            {&fixedPrompter{answer: Allowed}, "", "yes"},
-		"no":             {&fixedPrompter{answer: Declined}, ReasonPromptDeclined, "no"},
-		"timeout":        {&fixedPrompter{answer: TimedOut}, ReasonPromptTimeout, "timeout"},
-		"unknown answer": {&fixedPrompter{answer: Answer(42)}, ReasonPromptDeclined, "no"},
-		"nil prompter":   {nil, ReasonPromptUnattended, "unattended"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, alwaysGitHub(tc.prompter))
-			reply := signGitHub(t, f)
-			if tc.reason == "" {
-				signed(t, reply)
-			} else {
-				wantRefused(t, f, reply, tc.reason)
-				if slices.Contains(f.up.seen(), "sign") {
-					t.Fatal("a refused sign reached the person's agent")
-				}
-			}
-			if ev := f.rec.last(t); ev.Prompt != tc.prompt {
-				t.Fatalf("recorded prompt %q, want %q", ev.Prompt, tc.prompt)
-			}
-			if p, ok := tc.prompter.(*fixedPrompter); ok {
-				want := Question{Host: "github.com", Port: 22, User: "git", Key: fp(f.keyA.PublicKey())}
-				if len(p.asked) != 1 || p.asked[0] != want {
-					t.Fatalf("asked %+v, want %+v", p.asked, want)
-				}
-			}
-		})
-	}
-}
-
-func TestNoPromptWithoutAlways(t *testing.T) {
-	p := &fixedPrompter{answer: Declined}
-	f := newFixture(t, func(f *fixture) { f.prompter = p })
-	signed(t, signGitHub(t, f))
-	if len(p.asked) != 0 {
-		t.Fatalf("asked %v", p.asked)
-	}
-}
-
-type blockingPrompter struct {
-	asked   chan struct{}
-	release chan struct{}
-}
-
-func (p *blockingPrompter) Ask(context.Context, Question) Answer {
-	p.asked <- struct{}{}
-	<-p.release
-	return Allowed
-}
-
-func TestOnePromptAtATime(t *testing.T) {
-	p := &blockingPrompter{asked: make(chan struct{}), release: make(chan struct{})}
-	f := newFixture(t, alwaysGitHub(p))
-	first := make(chan []byte, 1)
-	var wg sync.WaitGroup
-	wg.Go(func() { first <- signGitHub(t, f) })
-	<-p.asked
-	wantRefused(t, f, signGitHub(t, f), ReasonPromptBusy)
-	close(p.release)
-	wg.Wait()
-	signed(t, <-first)
 }
 
 // bindingSigner plays OpenSSH's ssh client against a real x/crypto handshake: before its first
@@ -814,7 +737,7 @@ func TestUpstreamErrorRedials(t *testing.T) {
 	setup := func(t *testing.T) (*fixture, *boxConn, *pipeDialer) {
 		f := newFixture(t, nil)
 		d := &pipeDialer{f: f}
-		proxy, err := New(f.grants, d.dial, nil, f.rec)
+		proxy, err := New(f.grants, d.dial, f.rec)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -859,7 +782,7 @@ func TestStuckAgentDoesNotHoldServe(t *testing.T) {
 				dialed <- struct{}{}
 				return client, nil
 			}
-			proxy, err := New(f.grants, stuck, nil, f.rec)
+			proxy, err := New(f.grants, stuck, f.rec)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -950,71 +873,13 @@ func TestIdleConnectionCloses(t *testing.T) {
 	}
 }
 
-type slowPrompter struct{ wait time.Duration }
-
-func (p slowPrompter) Ask(context.Context, Question) Answer {
-	time.Sleep(p.wait)
-	return Allowed
-}
-
 // The idle limit counts only time spent waiting for the box, never time spent answering it.
 func TestIdleLimitSparesALongAnswer(t *testing.T) {
-	f := newFixture(t, alwaysGitHub(slowPrompter{300 * time.Millisecond}))
+	f := newFixture(t, func(f *fixture) { f.up.signDelay = 300 * time.Millisecond })
 	f.proxy.idle = 100 * time.Millisecond
 	signed(t, signGitHub(t, f))
 }
 
-type ctxPrompter struct{ asked, ended chan struct{} }
-
-func (p ctxPrompter) Ask(ctx context.Context, _ Question) Answer {
-	p.asked <- struct{}{}
-	<-ctx.Done()
-	close(p.ended)
-	return TimedOut
-}
-
-// A question ends when the box that asked it hangs up, not only when the run ends.
-func TestQuestionEndsWithItsConnection(t *testing.T) {
-	p := ctxPrompter{asked: make(chan struct{}), ended: make(chan struct{})}
-	f := newFixture(t, alwaysGitHub(p))
-	c := f.conn()
-	session := newSession(t)
-	wantSuccess(t, c.bind(bindFor(t, f.hostA, session, false)))
-	request := frame(signRequest(f.keyA.PublicKey().Marshal(), userAuthData(session, "git", f.keyA.PublicKey(), nil)))
-	if _, err := c.conn.Write(request); err != nil {
-		t.Fatal(err)
-	}
-	<-p.asked
-	c.conn.Close()
-	select {
-	case <-p.ended:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the question outlived its connection")
-	}
-}
-
-// The person must see the user name exactly as the server gets it, so a name that sanitizing
-// would change is refused rather than asked about.
-func TestPromptRefusesAUserItCannotShow(t *testing.T) {
-	for name, user := range map[string]string{
-		"control characters": "git\x1b[2J",
-		"too long":           strings.Repeat("g", 65),
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := &fixedPrompter{answer: Allowed}
-			f := newFixture(t, alwaysGitHub(p))
-			c := f.conn()
-			session := newSession(t)
-			wantSuccess(t, c.bind(bindFor(t, f.hostA, session, false)))
-			wantRefused(t, f, c.sign(f.keyA.PublicKey(), userAuthData(session, user, f.keyA.PublicKey(), nil)), ReasonPromptUserUnsafe)
-			if len(p.asked) != 0 {
-				t.Fatalf("asked %+v", p.asked)
-			}
-		})
-	}
-}
-
-// Only the RSA hash flags reach the person's agent.
 func TestSignFlagsAreMasked(t *testing.T) {
 	f := newFixture(t, nil)
 	c := f.conn()

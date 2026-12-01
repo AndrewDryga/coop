@@ -38,7 +38,6 @@ type LogLine struct {
 	User      string `json:"user,omitempty"`
 	Key       string `json:"key,omitempty"`
 	HostKey   string `json:"host_key,omitempty"`
-	Prompt    string `json:"prompt,omitempty"`
 	Count     int    `json:"count,omitempty"`
 }
 
@@ -83,7 +82,7 @@ func (l *RunLog) Record(ev Event) {
 	}
 	line := LogLine{Conn: ev.Conn, Kind: ev.Kind, Allowed: ev.Allowed, Reason: ev.Reason, Cause: ev.Cause,
 		Request: ev.Request, Extension: ev.Extension, Host: ev.Host, Port: ev.Port, User: ev.User, Key: ev.Key,
-		HostKey: ev.HostKey, Prompt: ev.Prompt, Count: ev.Count}
+		HostKey: ev.HostKey, Count: ev.Count}
 	if err := l.write(line); err != nil {
 		l.lost++
 		return
@@ -204,4 +203,23 @@ func RunLogs(dir string) ([]RunLogFile, int, error) {
 		logs = append(logs, log)
 	}
 	return logs, unreadable, nil
+}
+
+// ownerOnlyDir makes dir when missing and checks it is a folder only its owner can use.
+func ownerOnlyDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("sshagent: %s is not an owner-only folder", dir)
+	}
+	return nil
+}
+
+func validRunID(id string) bool {
+	return len(id) == 32 && strings.Trim(id, "0123456789abcdef") == ""
 }

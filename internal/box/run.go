@@ -300,13 +300,7 @@ type RunSpec struct {
 	// box.ssh's: no grants, files or log. Only coop doctor sets it, with an agent it made itself, to
 	// prove the channel from inside a box.
 	SSHAgentProbe SSHAgentServer `json:"-"`
-	// SSHQuestions says a person is there to answer this run's approve: always SSH questions with
-	// coop approve: an interactive run or an editor session. The run then asks, and prints where to
-	// answer on its stderr; SSHNotice, when set, shows the same line in the editor. Unset (loops,
-	// forks' loops, evals, gates), nobody can answer, so such a host refuses every sign-in at once.
-	SSHQuestions bool         `json:"-"`
-	SSHNotice    func(string) `json:"-"`
-	ssh          *sshAccess   // the run's SSH access, decided by attachProjectSSH
+	ssh           *sshAccess     // the run's SSH access, decided by attachProjectSSH
 	// cachePrivate maps each cache subdirectory a scoped agent keeps per-project data in to this
 	// run's empty stand-in for it (cachePrivateDirs); Run creates them.
 	cachePrivate map[string]string

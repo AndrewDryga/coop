@@ -94,7 +94,6 @@ func TestSSHIsPendingUntilApprovedAndOnEveryChange(t *testing.T) {
 		"user":      func(h project.SSHHost) []project.SSHHost { h.User = "git"; return []project.SSHHost{h} },
 		"key":       func(h project.SSHHost) []project.SSHHost { h.Key = testClientKey; return []project.SSHHost{h} },
 		"host_key":  func(h project.SSHHost) []project.SSHHost { h.HostKey = testClientKey; return []project.SSHHost{h} },
-		"approve":   func(h project.SSHHost) []project.SSHHost { h.Approve = "always"; return []project.SSHHost{h} },
 		"one-off o": func(h project.SSHHost) []project.SSHHost { h.User = "root"; return []project.SSHHost{h} },
 	} {
 		input := Admission{SSH: change(entry)}
@@ -224,7 +223,6 @@ func TestSSHDigestCoversEveryField(t *testing.T) {
 		"user":      func(g *SSHGrant) { g.User = "git" },
 		"key":       func(g *SSHGrant) { g.Key, g.UseKey = other, other },
 		"host_key":  func(g *SSHGrant) { g.HostKey = ssh.FingerprintSHA256(key) },
-		"always":    func(g *SSHGrant) { g.Always = true },
 		"use_key":   func(g *SSHGrant) { g.UseKey = other },
 		"host_keys": func(g *SSHGrant) { g.HostKeys = []string{HostKeyLine(testHostKey(t))} },
 	} {

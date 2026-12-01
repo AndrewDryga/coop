@@ -114,7 +114,7 @@ func (f *sshFlow) lastGrants() []networkstate.SSHGrant {
 // server is contacted until the person says yes: the project file chose them.
 func TestApproveSSHShowsTheKeyAndContactsNoServerBeforeTheYes(t *testing.T) {
 	deploy := newEntry("deploy.example.com", 2222, testSSHKeyA)
-	deploy.Request.User, deploy.Request.Always = "deploy", true
+	deploy.Request.User = "deploy"
 	pinned := box.SSHPlanEntry{Request: networkstate.SSHGrant{Host: "github.com", Port: 22}, Key: testSSHKeyA, Held: true,
 		Pinned: []string{networkstate.HostKeyLine(newHostKey(t))}}
 	plan := box.SSHPlan{Entries: []box.SSHPlanEntry{deploy, pinned},
@@ -125,7 +125,6 @@ func TestApproveSSHShowsTheKeyAndContactsNoServerBeforeTheYes(t *testing.T) {
 SSH (+ new, - removed)
   + deploy.example.com:2222 as deploy
       key  ED25519 ` + testSSHKeyA.Fingerprint + `  andrew@mac
-      asks before every sign-in
       host keys are read from the server after you approve
     github.com:22 as any user
       key  ED25519 ` + testSSHKeyA.Fingerprint + `  andrew@mac

@@ -176,7 +176,7 @@ func runDoctorSSH(a *app, fixture, img string) doctorSSHRun {
 		return mine, nil
 	}
 	proxy, err := sshagent.New([]sshagent.Grant{{Host: "doctor.coop.invalid", Port: 22, UseKey: fingerprints[0],
-		HostKeys: []string{networkstate.HostKeyLine(host.PublicKey())}}}, dial, nil, events)
+		HostKeys: []string{networkstate.HostKeyLine(host.PublicKey())}}}, dial, events)
 	if err != nil {
 		return doctorSSHRun{failure: sentence(err.Error())}
 	}

@@ -101,7 +101,7 @@ func sshTestProxy(t *testing.T) (*sshagent.Proxy, string, agent.Agent, *sshTestR
 			box, host := net.Pipe()
 			go func() { _ = agent.ServeAgent(keyring, host); _ = host.Close() }()
 			return box, nil
-		}, nil, recorder)
+		}, recorder)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 )
 
 // SSHGrant is one approved box.ssh host with what `coop approve` resolved for it: the client key it
-// may use and the server's pinned host keys. The first six fields are the request as the file wrote
+// may use and the server's pinned host keys. The first five fields are the request as the file wrote
 // it; a launch compares only those, so it never contacts a server.
 type SSHGrant struct {
 	Host     string   `json:"host"`               // canonical name
@@ -25,21 +25,20 @@ type SSHGrant struct {
 	User     string   `json:"user,omitempty"`     // "" means any user
 	Key      string   `json:"key,omitempty"`      // box.ssh key: as written ("" if omitted)
 	HostKey  string   `json:"host_key,omitempty"` // box.ssh host_key: as written
-	Always   bool     `json:"always,omitempty"`
-	UseKey   string   `json:"use_key"`   // the client key fingerprint this host may use
-	HostKeys []string `json:"host_keys"` // "ssh-ed25519 AAAA…" lines, sorted, 1..maxSSHHostKeys
+	UseKey   string   `json:"use_key"`            // the client key fingerprint this host may use
+	HostKeys []string `json:"host_keys"`          // "ssh-ed25519 AAAA…" lines, sorted, 1..maxSSHHostKeys
 }
 
 const maxSSHHostKeys = 8
 
 // SSHRequest is the request half of a box.ssh entry, the part a launch compares with the approval.
 func SSHRequest(h project.SSHHost) SSHGrant {
-	return SSHGrant{Host: h.Host, Port: h.Port, User: h.User, Key: h.Key, HostKey: h.HostKey, Always: h.Always()}
+	return SSHGrant{Host: h.Host, Port: h.Port, User: h.User, Key: h.Key, HostKey: h.HostKey}
 }
 
 // Request is the grant's request half: what box.ssh asked for, without what approve resolved.
 func (g SSHGrant) Request() SSHGrant {
-	return SSHGrant{Host: g.Host, Port: g.Port, User: g.User, Key: g.Key, HostKey: g.HostKey, Always: g.Always}
+	return SSHGrant{Host: g.Host, Port: g.Port, User: g.User, Key: g.Key, HostKey: g.HostKey}
 }
 
 // Address is host:port.

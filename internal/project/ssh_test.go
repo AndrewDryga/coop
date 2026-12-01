@@ -16,7 +16,6 @@ func TestParseSSHCanonicalizesEntries(t *testing.T) {
       port: 2222
       user: deploy
       host_key: ` + testFingerprint + `
-      approve: always
     - host: other.example.com
       port: 22
 `))
@@ -25,7 +24,7 @@ func TestParseSSHCanonicalizesEntries(t *testing.T) {
 	}
 	want := []SSHHost{
 		{Host: "github.com", Port: 22, Key: testFingerprint},
-		{Host: "deploy.example.com", Port: 2222, User: "deploy", HostKey: testFingerprint, Approve: "always"},
+		{Host: "deploy.example.com", Port: 2222, User: "deploy", HostKey: testFingerprint},
 		{Host: "other.example.com", Port: 22},
 	}
 	if len(p.Box.SSH) != len(want) {
@@ -35,9 +34,6 @@ func TestParseSSHCanonicalizesEntries(t *testing.T) {
 		if p.Box.SSH[i] != want[i] {
 			t.Errorf("entry %d = %+v, want %+v", i+1, p.Box.SSH[i], want[i])
 		}
-	}
-	if !p.Box.SSH[1].Always() || p.Box.SSH[0].Always() {
-		t.Fatal("Always does not follow approve: always")
 	}
 }
 
@@ -66,7 +62,8 @@ func TestParseSSHRefusesWhatCoopCannotEnforce(t *testing.T) {
 		{entry("host: github.com\n      key: " + testFingerprint + "x"), "is not a key fingerprint"},
 		{entry("host: github.com\n      host_key: abc"), `.agent/project.yaml: box.ssh entry 1 host_key "abc" is not a host key fingerprint; use the SHA256:… form that ssh-keygen -lf prints`},
 		{entry(`host: github.com` + "\n      " + `host_key: "SHA256:` + strings.Repeat("-", 43) + `"`), "is not a host key fingerprint"},
-		{entry("host: github.com\n      approve: each"), `.agent/project.yaml: box.ssh entry 1 approve "each" is not a choice; the only value is always`},
+		{entry("host: github.com\n      approve: always"), ".agent/project.yaml: box.ssh entry 1 approve: was removed; an approved host is always available to runs, so delete the line"},
+		{"box:\n  ssh:\n    - host: ok.example.com\n    - host: github.com\n      approve: each\n", "box.ssh entry 2 approve: was removed"},
 		{"box:\n  ssh:\n    - host: github.com\n    - host: GITHUB.com\n      port: 22\n", ".agent/project.yaml: box.ssh lists github.com:22 twice"},
 		{entry("host: github.com\n      hostname: x"), `unknown setting "hostname"`},
 		{"box:\n  ssh:\n    - host: ok.example.com\n    - host: a_b\n", `box.ssh entry 2 host "a_b"`},

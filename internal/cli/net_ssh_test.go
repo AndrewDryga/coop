@@ -71,8 +71,7 @@ func TestNetSSHExplainsEveryRefusalInWords(t *testing.T) {
 		sshagent.ReasonConnectionLimit, sshagent.ReasonBindRepeated, sshagent.ReasonBindReplayed, sshagent.ReasonBindLimit,
 		sshagent.ReasonForwardingRefused, sshagent.ReasonBindSignature, sshagent.ReasonHostKeyUnknown, sshagent.ReasonSignUnbound,
 		sshagent.ReasonSignNotUserAuth, sshagent.ReasonSignSession, sshagent.ReasonSignHostKey, sshagent.ReasonSignKey,
-		sshagent.ReasonKeyNotAllowed, sshagent.ReasonUserNotApproved, sshagent.ReasonPromptDeclined, sshagent.ReasonPromptTimeout,
-		sshagent.ReasonPromptUnattended, sshagent.ReasonPromptBusy, sshagent.ReasonPromptUserUnsafe,
+		sshagent.ReasonKeyNotAllowed, sshagent.ReasonUserNotApproved,
 	} {
 		line := netSSHRefused(sshagent.KindSign, reason, "github.com")
 		var b bytes.Buffer
@@ -245,7 +244,7 @@ func TestNetBlockedFindsSSHRefusals(t *testing.T) {
 	unknown := netSSHRefused(sshagent.KindBind, sshagent.ReasonHostKeyUnknown, "")
 	unknown.HostKey = netTestHostKey
 	netWriteSSHLog(t, netTestOpenRun, project, "open", time.Now().Add(time.Hour),
-		unknown, netSSHRefused(sshagent.KindSign, sshagent.ReasonPromptDeclined, "github.com"), netSSHRefused(sshagent.KindSign, sshagent.ReasonPromptDeclined, "github.com"))
+		unknown, netSSHRefused(sshagent.KindSign, sshagent.ReasonAgentRefused, "github.com"), netSSHRefused(sshagent.KindSign, sshagent.ReasonAgentRefused, "github.com"))
 	a := &app{cfg: &config.Config{RepoOverride: project}}
 	blocked := func(t *testing.T, code int, args ...string) string {
 		t.Helper()
@@ -267,7 +266,7 @@ func TestNetBlockedFindsSSHRefusals(t *testing.T) {
 	}
 	got = blocked(t, 0, "github.com")
 	want := "github.com:22 was blocked\n  Run " + networkreport.ShortID(netTestOpenRun) + " · "
-	if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, " · sign-in\n\n"+networkstate.DiagnosticReason(sshagent.ReasonPromptDeclined)+" It happened 2 times.\n") {
+	if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, " · sign-in\n\n"+networkstate.DiagnosticReason(sshagent.ReasonAgentRefused)+" It happened 2 times.\n") {
 		t.Errorf("blocked in an open run:\n%s", got)
 	}
 	got = blocked(t, 0, netTestHostKey)

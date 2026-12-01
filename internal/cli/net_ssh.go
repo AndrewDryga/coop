@@ -349,7 +349,6 @@ type netSSHEventJSON struct {
 	User      string `json:"user,omitempty"`
 	Key       string `json:"key,omitempty"`
 	HostKey   string `json:"host_key,omitempty"`
-	Prompt    string `json:"prompt,omitempty"`
 	Count     int    `json:"count,omitempty"`
 }
 
@@ -360,7 +359,7 @@ func netSSHDTO(log sshagent.RunLogFile) *netSSHJSON {
 	for _, line := range log.Lines {
 		event := netSSHEventJSON{At: line.At, Conn: line.Conn, Kind: line.Kind, Allowed: line.Allowed, Reason: line.Reason,
 			Cause: line.Cause, Request: line.Request, Extension: line.Extension, Host: line.Host, Port: line.Port, User: line.User,
-			Key: line.Key, HostKey: line.HostKey, Prompt: line.Prompt, Count: line.Count}
+			Key: line.Key, HostKey: line.HostKey, Count: line.Count}
 		if !line.Allowed && line.Reason != "" {
 			event.Message = netSSHSentence(line)
 		}

@@ -22,23 +22,40 @@ type SSHHost struct {
 	User    string `yaml:"user"`     // "" means any user
 	Key     string `yaml:"key"`      // SHA256:<43 base64 chars>, as ssh-add -l prints
 	HostKey string `yaml:"host_key"` // SHA256:<43 base64 chars>, as ssh-keygen -lf prints
-	Approve string `yaml:"approve"`  // "" or "always"
 }
-
-// Always reports approve: always: the person is asked on the host before every sign-in.
-func (h SSHHost) Always() bool { return h.Approve == SSHApproveAlways }
 
 // Address is host:port, as the approval screen and the refusals name an entry.
 func (h SSHHost) Address() string { return fmt.Sprintf("%s:%d", h.Host, h.Port) }
 
 const (
-	maxSSHHosts      = 16
-	maxSSHUser       = 64
-	sshField         = "box.ssh"
-	SSHApproveAlways = "always"
+	maxSSHHosts = 16
+	maxSSHUser  = 64
+	sshField    = "box.ssh"
 	// DefaultSSHPort is the port an entry without port: uses.
 	DefaultSSHPort = 22
 )
+
+// removedSSHSettings refuses a box.ssh setting that was removed with a sentence saying what to do,
+// rather than the bare "unknown setting" the strict decode would give. It reads the file leniently,
+// so a file that does not parse is left for that decode to report.
+func removedSSHSettings(data []byte) error {
+	var doc struct {
+		Box struct {
+			SSH []struct {
+				Approve yaml.Node `yaml:"approve"`
+			} `yaml:"ssh"`
+		} `yaml:"box"`
+	}
+	if yaml.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	for i, h := range doc.Box.SSH {
+		if h.Approve.Kind != 0 {
+			return fmt.Errorf("%s: %s entry %d approve: was removed; an approved host is always available to runs, so delete the line", File, sshField, i+1)
+		}
+	}
+	return nil
+}
 
 // normalizeSSH lowercases each box.ssh host, fills port 22 and refuses an entry Coop could not
 // enforce exactly as written. data is the file itself: an empty user: or a port: 0 decode like an
@@ -84,9 +101,6 @@ func normalizeSSH(hosts []SSHHost, data []byte) error {
 		}
 		if h.HostKey != "" && !ValidSSHFingerprint(h.HostKey) {
 			return fmt.Errorf("%s host_key %q is not a host key fingerprint; use the SHA256:… form that ssh-keygen -lf prints", entry, h.HostKey)
-		}
-		if h.Approve != "" && h.Approve != SSHApproveAlways {
-			return fmt.Errorf("%s approve %q is not a choice; the only value is always", entry, h.Approve)
 		}
 		if seen[h.Address()] {
 			return fmt.Errorf("%s: %s lists %s twice", File, sshField, h.Address())

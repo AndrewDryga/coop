@@ -21,7 +21,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -55,11 +54,6 @@ const (
 	ReasonSignKey           = "ssh_sign_key_mismatch"
 	ReasonKeyNotAllowed     = "ssh_key_not_allowed"
 	ReasonUserNotApproved   = "ssh_user_not_approved"
-	ReasonPromptDeclined    = "ssh_prompt_declined"
-	ReasonPromptTimeout     = "ssh_prompt_timeout"
-	ReasonPromptUnattended  = "ssh_prompt_unattended"
-	ReasonPromptBusy        = "ssh_prompt_busy"
-	ReasonPromptUserUnsafe  = "ssh_prompt_user_unsafe" // the user name cannot be shown as sent
 )
 
 // Event kinds.
@@ -119,34 +113,11 @@ var refusedTypes = map[byte]struct{ name, reason string }{
 
 // Grant is one approved box.ssh host with what coop approve resolved for it.
 type Grant struct {
-	Host     string   // canonical host name, for records and questions
-	Port     int      // for records and questions
+	Host     string   // canonical host name, for records
+	Port     int      // for records
 	User     string   // the only user a sign-in may name; "" means any user
 	UseKey   string   // SHA256 fingerprint of the client key this host may use
 	HostKeys []string // the server's pinned host keys, authorized_keys form ("ssh-ed25519 AAAA…")
-	Always   bool     // ask the person before every sign-in
-}
-
-// Answer is a person's answer to a sign-in question. The zero value refuses.
-type Answer int
-
-const (
-	Declined Answer = iota
-	Allowed
-	TimedOut
-)
-
-// Question is what a Prompter asks before a sign-in to an approve: always host.
-type Question struct {
-	Host string
-	Port int
-	User string // sanitized for display
-	Key  string // client key fingerprint
-}
-
-// Prompter asks the person on the host. The proxy asks one question at a time per run.
-type Prompter interface {
-	Ask(ctx context.Context, q Question) Answer
 }
 
 // Recorder keeps the run's SSH events. Connections are served concurrently, so it must be safe
@@ -169,16 +140,14 @@ type Event struct {
 	User      string // sanitized
 	Key       string // client key fingerprint
 	HostKey   string // server host key fingerprint
-	Prompt    string // the answer to an approve: always question: yes, no, timeout, busy, unattended
 	Count     int    // for list: how many keys were shown
 }
 
-// Proxy serves one run's agent connections. Its replay set and its one open question are shared
-// by every connection of the run.
+// Proxy serves one run's agent connections. Its replay set is shared by every connection of the
+// run.
 type Proxy struct {
 	grants   []grant
 	dial     func() (io.ReadWriteCloser, error)
-	prompter Prompter
 	recorder Recorder
 
 	mu          sync.Mutex
@@ -187,7 +156,6 @@ type Proxy struct {
 	conns       int // connections served so far, for their numbers
 	open        int // connections open now
 	idle        time.Duration
-	asking      atomic.Bool
 }
 
 type grant struct {
@@ -196,14 +164,13 @@ type grant struct {
 }
 
 // New returns a proxy for the run's approved grants. dial opens a new connection to the person's
-// own agent; it is called lazily, once per box connection that needs it. A nil prompter means
-// nobody can answer, so an approve: always grant never signs. The recorder is required: no
-// decision goes unrecorded.
-func New(grants []Grant, dial func() (io.ReadWriteCloser, error), prompter Prompter, recorder Recorder) (*Proxy, error) {
+// own agent; it is called lazily, once per box connection that needs it. The recorder is required:
+// no decision goes unrecorded.
+func New(grants []Grant, dial func() (io.ReadWriteCloser, error), recorder Recorder) (*Proxy, error) {
 	if dial == nil || recorder == nil {
 		return nil, errors.New("sshagent: an agent dialer and a recorder are required")
 	}
-	p := &Proxy{dial: dial, prompter: prompter, recorder: recorder,
+	p := &Proxy{dial: dial, recorder: recorder,
 		sessions: map[[sha256.Size]byte]struct{}{}, maxSessions: maxRunSessions, idle: idleTimeout}
 	for _, g := range grants {
 		if g.UseKey == "" || len(g.HostKeys) == 0 {
@@ -232,9 +199,9 @@ func (p *Proxy) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	if err != nil {
 		return err
 	}
-	// connCtx ends with the connection, whatever ends it, so a question asked for it does not
-	// outlive it. Ending it closes both sides: a request stuck in the person's agent (an ssh-add -c
-	// confirmation, an untouched security key, a wedged agent) cannot hold Serve open.
+	// connCtx ends with the connection, whatever ends it. Ending it closes both sides: a request
+	// stuck in the person's agent (an ssh-add -c confirmation, an untouched security key, a wedged
+	// agent) cannot hold Serve open.
 	connCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(connCtx, func() { conn.Close(); c.closeUpstream() })
 	frames, readErr := make(chan []byte), make(chan error, 1)
@@ -289,7 +256,7 @@ func (p *Proxy) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 			return err
 		}
 		idle.Stop()
-		reply, ok := c.handle(connCtx, body)
+		reply, ok := c.handle(body)
 		if !ok {
 			c.record(Event{Kind: KindRequest, Reason: ReasonFrameInvalid})
 			return errors.New("sshagent: agent request does not parse")
@@ -375,7 +342,7 @@ type binding struct {
 
 // handle answers one request. It returns ok false for a body that does not parse, which closes
 // the connection.
-func (c *connection) handle(ctx context.Context, body []byte) ([]byte, bool) {
+func (c *connection) handle(body []byte) ([]byte, bool) {
 	switch body[0] {
 	case msgRequestIdentities:
 		if len(body) != 1 {
@@ -391,7 +358,7 @@ func (c *connection) handle(ctx context.Context, body []byte) ([]byte, bool) {
 		if ssh.Unmarshal(body, &req) != nil {
 			return nil, false
 		}
-		return c.sign(ctx, req.KeyBlob, req.Data, req.Flags), true
+		return c.sign(req.KeyBlob, req.Data, req.Flags), true
 	case msgExtension:
 		var ext struct {
 			Name     string `sshtype:"27"`
@@ -602,7 +569,7 @@ func (p *Proxy) sessionFreeLocked(sum [sha256.Size]byte) string {
 }
 
 // sign applies the signing rules and, when they all pass, has the person's agent sign.
-func (c *connection) sign(ctx context.Context, keyBlob, data []byte, flags uint32) []byte {
+func (c *connection) sign(keyBlob, data []byte, flags uint32) []byte {
 	ev := Event{Kind: KindSign}
 	if c.bindReason != "" {
 		return c.refuse(ev, ReasonConnectionSpent)
@@ -643,28 +610,15 @@ func (c *connection) sign(ctx context.Context, keyBlob, data []byte, flags uint3
 	}
 	ev.Host, ev.Port = where(matching)
 	var approved []*grant
-	always := false
 	for _, g := range matching {
 		if g.User == "" || g.User == string(auth.user) {
 			approved = append(approved, g)
 		}
-		always = always || g.Always
 	}
 	if len(approved) == 0 {
 		return c.refuse(ev, ReasonUserNotApproved)
 	}
 	ev.Host, ev.Port = where(approved)
-	if always {
-		// The person must see the user exactly as the server will get it, not a cleaned stand-in.
-		if ev.User != string(auth.user) {
-			return c.refuse(ev, ReasonPromptUserUnsafe)
-		}
-		var reason string
-		ev.Prompt, reason = c.proxy.ask(ctx, Question{Host: ev.Host, Port: ev.Port, User: ev.User, Key: fp})
-		if reason != "" {
-			return c.refuse(ev, reason)
-		}
-	}
 	key, err := ssh.ParsePublicKey(keyBlob)
 	if err != nil {
 		return c.refuse(ev, ReasonKeyNotAllowed)
@@ -681,26 +635,6 @@ func (c *connection) sign(ctx context.Context, keyBlob, data []byte, flags uint3
 	ev.Allowed = true
 	c.record(ev)
 	return appendString([]byte{msgSignResponse}, ssh.Marshal(sig))
-}
-
-// ask puts an approve: always question to the person, one at a time per run. It returns the
-// recorded answer and, unless the person said yes, the refusal reason.
-func (p *Proxy) ask(ctx context.Context, q Question) (string, string) {
-	if p.prompter == nil {
-		return "unattended", ReasonPromptUnattended
-	}
-	if !p.asking.CompareAndSwap(false, true) {
-		return "busy", ReasonPromptBusy
-	}
-	defer p.asking.Store(false)
-	switch p.prompter.Ask(ctx, q) {
-	case Allowed:
-		return "yes", ""
-	case TimedOut:
-		return "timeout", ReasonPromptTimeout
-	default:
-		return "no", ReasonPromptDeclined
-	}
 }
 
 // where names the hosts a bind or sign is for: several grants may pin one host key, and naming only

@@ -195,7 +195,7 @@ func SSHGrants(grants []networkstate.SSHGrant) []sshagent.Grant {
 	out := make([]sshagent.Grant, 0, len(grants))
 	for _, g := range grants {
 		out = append(out, sshagent.Grant{Host: g.Host, Port: g.Port, User: g.User, UseKey: g.UseKey,
-			HostKeys: slices.Clone(g.HostKeys), Always: g.Always})
+			HostKeys: slices.Clone(g.HostKeys)})
 	}
 	return out
 }
