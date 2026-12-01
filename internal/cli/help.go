@@ -317,6 +317,11 @@ const networkOptionRows = `  --egress <mode>        network access: filtered (de
   --allow-domain <host>  allow TLS to this exact host on port 443; repeatable
   --egress-rules <path>  add the network rules in this file`
 
+// sshOptionRow is the one description of --ssh, in the network rows' column. Only run, shell and
+// each agent take it: a loop, an editor session or a fork has nobody to answer its question.
+const sshOptionRow = `  --ssh <host>[:<port>]  let ssh sign in to this host with your agent's key,
+                         after you confirm; repeatable`
+
 // peerOptionRow is the one description of --peer, in the network rows' column. A peer is a target
 // without @account (resolvePeerTargets refuses one): peers share the run's accounts.
 const peerOptionRow = `  --peer <target>        start a read-only peer agent (no @account); repeatable`
@@ -336,6 +341,7 @@ Usage:
 
 OPTIONS
 ` + networkOptionRows + `
+` + sshOptionRow + `
 
   Put Coop options before --. Everything after it belongs to your command.
   Without --, Coop options end where your command starts.
@@ -397,7 +403,7 @@ func agentHelp(name string) string {
 		{`-p "<prompt>"`, "run one prompt and exit"},
 		{"--", "pass all remaining arguments directly to " + title},
 	}, 25))
-	b.WriteString("\nNETWORK OPTIONS\n" + networkOptionRows + "\n")
+	b.WriteString("\nNETWORK OPTIONS\n" + networkOptionRows + "\n" + sshOptionRow + "\n")
 
 	fmt.Fprintf(&b, "\nEXAMPLES\n  coop %s\n  coop %s\n  coop %s\n  coop %s -p \"fix the failing test\"\n  coop %s -- --help\n", name, example, account, name, name)
 
@@ -637,6 +643,7 @@ Usage:
 
 OPTIONS
 ` + networkOptionRows + `
+` + sshOptionRow + `
 
 EXAMPLES
   coop shell
@@ -2128,6 +2135,10 @@ Usage: coop approve [--case-exposure]
 
   If a filtered box is stuck because the project's services have no rules, it
   lists the services and their ports and offers to add and approve the rules.
+
+  For box.ssh, it reads each new server's host keys after your yes and asks
+  you to trust them. It first asks any sign-in questions that runs with
+  approve: always are waiting on.
 
 OPTIONS
   --case-exposure  additionally review file exposure with mount protection

@@ -114,6 +114,7 @@
 <li><a href="#coopconf">coop.conf</a></li>
 <li class="reference-subsection"><a href="#what-can-sync">What can sync</a></li>
 <li><a href="#project-settings-agentprojectyaml">Project settings: .agent/project.yaml</a></li>
+<li class="reference-subsection"><a href="#ssh-hosts-boxssh">SSH hosts: box.ssh</a></li>
 <li class="reference-subsection"><a href="#review-checks">Review checks</a></li>
 <li><a href="#path-routed-context">Path-routed context</a></li>
 <li><a href="#exit-codes">Exit codes</a></li>
@@ -490,7 +491,7 @@ Reporting keys belong in host environment variables, not <code>coop.conf</code>,
 </tr>
 <tr>
 <td><code>box:</code></td>
-<td>The box policy: the <a href="box.html#your-own-image-agentdockerfile"><code>dockerfile</code> and <code>compose</code> paths</a>, <a href="box.html#box-only-environment-boxenv"><code>env</code> defaults</a>, egress and <a href="networking.html"><code>egress_<wbr/>rules:</code></a>, <a href="secrets.html#api-secrets"><code>secrets:</code></a>, resource caps (<code>memory</code>, <code>cpus</code>, <code>pids</code>; <code>pids</code> can only lower the process limit, so raising or removing it takes your own <code>COOP_<wbr/>PIDS</code>), <code>auto_<wbr/>up</code> and <code>network</code>.</td>
+<td>The box policy: the <a href="box.html#your-own-image-agentdockerfile"><code>dockerfile</code> and <code>compose</code> paths</a>, <a href="box.html#box-only-environment-boxenv"><code>env</code> defaults</a>, egress and <a href="networking.html"><code>egress_<wbr/>rules:</code></a>, <a href="secrets.html#api-secrets"><code>secrets:</code></a>, <a href="#ssh-hosts-boxssh"><code>ssh:</code></a>, resource caps (<code>memory</code>, <code>cpus</code>, <code>pids</code>; <code>pids</code> can only lower the process limit, so raising or removing it takes your own <code>COOP_<wbr/>PIDS</code>), <code>auto_<wbr/>up</code> and <code>network</code>.</td>
 </tr>
 <tr>
 <td><code>services:</code></td>
@@ -522,6 +523,66 @@ restrictions but can&#39;t relax them on its own:</p>
 <li><code>open</code> is a request that a human approves with <code>coop approve</code>.</li>
 <li>You can&#39;t set <code>no_new_privileges</code> here.</li>
 </ul>
+<h3 id="ssh-hosts-boxssh">SSH hosts: box.ssh</h3>
+<p><code>box.ssh</code> lists the servers the box may sign in to with a key from your SSH agent. It is a request
+until <code>coop approve</code> records it, with the key each host uses and the server&#39;s host keys. See
+<a href="secrets.html#ssh-keys-and-agent-forwarding">SSH keys</a> for how it works and what an approval covers.</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="SSH hosts: box.ssh code example" tabindex="0" data-copy-source=""><code class="language-yaml">box:
+  ssh:
+    - host: github.com
+    - host: deploy.example.com
+      port: 2222
+      user: deploy
+      key: SHA256:2QkbVdKbBjzGs0Ksd5mbgAcbjS7G9Q0kOsyK0ehzF8Y
+      host_key: SHA256:Xq7mZt3RbW9kVn2HcLp5YsJd8GfA0eUoN4iTr6wQx1M
+      approve: always
+</code></pre></div>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="SSH hosts: box.ssh table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Field</th>
+<th scope="col">Default</th>
+<th scope="col">What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>host</code></td>
+<td>required</td>
+<td>The server&#39;s exact host name. An IP address or a wildcard such as <code>*.example.com</code> is refused, since access is pinned to one server&#39;s host key.</td>
+</tr>
+<tr>
+<td><code>port</code></td>
+<td><code>22</code></td>
+<td>The SSH port, 1 to 65535.</td>
+</tr>
+<tr>
+<td><code>user</code></td>
+<td>any user</td>
+<td>The only user the key may sign in as, such as <code>git</code> or <code>deploy</code>. Up to 64 printable characters, no spaces.</td>
+</tr>
+<tr>
+<td><code>key</code></td>
+<td>the agent&#39;s only key</td>
+<td>The key to use, as the <code>SHA256:…</code> fingerprint <code>ssh-add -l</code> prints. Needed when your agent holds more than one key.</td>
+</tr>
+<tr>
+<td><code>host_<wbr/>key</code></td>
+<td>the keys the server offers</td>
+<td>A server key fingerprint, as <code>ssh-keygen -lf</code> prints. <code>coop approve</code> then pins only a key with this fingerprint.</td>
+</tr>
+<tr>
+<td><code>approve</code></td>
+<td>not set</td>
+<td><code>always</code> asks you before every sign-in. It is the only value.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A list holds at most 16 hosts, each host and port once. An unknown field or a value outside these
+rules is refused with a message that names the entry, for example
+<code>.agent/project.yaml: box.ssh entry 2 host &#34;10.0.0.5&#34; is an address; use the server&#39;s host name</code>.
+Any change to the list needs <code>coop approve</code> again before the next launch. When a server changes its
+host key, set <code>host_key:</code> to the new fingerprint its owner published and run <code>coop approve</code>.</p>
 <h3 id="review-checks">Review checks</h3>
 <p><code>review:</code> applies only to the check that <code>coop fork review --gate</code> or a controller review runs:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Review checks code example" tabindex="0" data-copy-source=""><code class="language-yaml">review:

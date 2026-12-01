@@ -2291,6 +2291,9 @@ decoy and a response never carries a value. The connector keeps each command, th
 in its owner-only journal until your controller acknowledges it. The repository&#39;s <code>box.secrets</code> and
 the worker&#39;s own <code>coop secrets</code> play no part. Send <code>secrets</code> only to a worker that reports <code>project-secrets:1</code>.
 <code>coop sessions fleet</code> refuses a job with secrets, since it keeps every command it sends.</p>
+<p>The repository&#39;s <code>box.ssh</code> doesn&#39;t apply to a remote session either: the worker holds no SSH agent
+of yours. Push over HTTPS with a secret instead, as in
+<a href="secrets.html#push-over-https">Push over HTTPS</a>.</p>
 <h3 id="controller-owned-model-access">Controller-owned model access</h3>
 <p>A job may set <code>model_credentials</code> to <code>controller</code>. The controller then keeps all
 provider keys and OAuth tokens and issues temporary proxy grants to the worker.

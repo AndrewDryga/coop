@@ -2134,6 +2134,10 @@ in its owner-only journal until your controller acknowledges it. The repository'
 the worker's own `coop secrets` play no part. Send `secrets` only to a worker that reports `project-secrets:1`.
 `coop sessions fleet` refuses a job with secrets, since it keeps every command it sends.
 
+The repository's `box.ssh` doesn't apply to a remote session either: the worker holds no SSH agent
+of yours. Push over HTTPS with a secret instead, as in
+[Push over HTTPS](secrets.md#push-over-https).
+
 ### Controller-owned model access
 
 A job may set `model_credentials` to `controller`. The controller then keeps all

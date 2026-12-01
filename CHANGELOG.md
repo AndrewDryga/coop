@@ -4,6 +4,15 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **SSH from the box, with your key kept in your agent.** List the hosts a project may sign in to
+  under `box.ssh` in `.agent/project.yaml` and run `coop approve`, or pass `--ssh github.com` to
+  `coop run`, `coop shell` or `coop <agent>` for one run. The box gets a proxy, never your agent's
+  socket: it lists only the approved key and signs only sign-ins to those hosts, checked against
+  the host keys you pinned at approval and the `user:` you allow. It refuses everything else, such
+  as signing commits, forwarding the agent or removing keys, and records every sign-in and
+  refusal. Filtered runs reach approved hosts by name through the gateway. `approve: always` asks
+  before each sign-in. See [SSH keys](docs/secrets.md#ssh-keys-and-agent-forwarding).
+
 - **Credential brokers start on a loaded host.** A run with native credentials or brokered MCP
   secrets gave its broker 30 seconds to report ready, counted from before Docker started the
   broker's container. On a busy host Docker's start alone could take that long, so the turn failed

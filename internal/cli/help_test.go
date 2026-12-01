@@ -271,6 +271,12 @@ func TestSharedOptionRowsReadTheSameEverywhere(t *testing.T) {
 			t.Errorf("coop help %s lost the network flag rows", name)
 		}
 	}
+	for name, page := range referenceHelpPages() {
+		takesSSH := name == "run" || name == "shell" || agents.Valid(name)
+		if strings.Contains(page, sshOptionRow) != takesSSH {
+			t.Errorf("coop help %s: --ssh row present = %v, want %v (only run, shell and each agent take --ssh)", name, !takesSSH, takesSSH)
+		}
+	}
 }
 
 // helpPointer is a labeled next step, "Start again: coop up": a capitalized label, a colon, then

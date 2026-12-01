@@ -174,7 +174,7 @@ Reporting keys belong in host environment variables, not `coop.conf`, project fi
 |---|---|
 | `subprojects:` | A monorepo's members. See [monorepos](loop.md#monorepos). |
 | `serve:` | The dev server ports co:op publishes. See [the dev server in your browser](box.md#dev-servers-in-your-browser). |
-| `box:` | The box policy: the [`dockerfile` and `compose` paths](box.md#your-own-image-agentdockerfile), [`env` defaults](box.md#box-only-environment-boxenv), egress and [`egress_rules:`](networking.md), [`secrets:`](secrets.md#api-secrets), resource caps (`memory`, `cpus`, `pids`; `pids` can only lower the process limit, so raising or removing it takes your own `COOP_PIDS`), `auto_up` and `network`. |
+| `box:` | The box policy: the [`dockerfile` and `compose` paths](box.md#your-own-image-agentdockerfile), [`env` defaults](box.md#box-only-environment-boxenv), egress and [`egress_rules:`](networking.md), [`secrets:`](secrets.md#api-secrets), [`ssh:`](#ssh-hosts-boxssh), resource caps (`memory`, `cpus`, `pids`; `pids` can only lower the process limit, so raising or removing it takes your own `COOP_PIDS`), `auto_up` and `network`. |
 | `services:` | `require_real_files:`, the hidden files your services need to read. Listing a file grants no access. See [secret files in services](box.md#secret-files-in-services). |
 | `gate:` | The merge gate: the check command that `coop fork merge` runs in the box. |
 | `gate_sources:` | The exact paths of project-specific files that define the gate. The loop always reviews changes to them. |
@@ -188,6 +188,39 @@ restrictions but can't relax them on its own:
 - `egress` can choose `filtered` or `offline` without approval.
 - `open` is a request that a human approves with `coop approve`.
 - You can't set `no_new_privileges` here.
+
+### SSH hosts: box.ssh
+
+`box.ssh` lists the servers the box may sign in to with a key from your SSH agent. It is a request
+until `coop approve` records it, with the key each host uses and the server's host keys. See
+[SSH keys](secrets.md#ssh-keys-and-agent-forwarding) for how it works and what an approval covers.
+
+```yaml
+box:
+  ssh:
+    - host: github.com
+    - host: deploy.example.com
+      port: 2222
+      user: deploy
+      key: SHA256:2QkbVdKbBjzGs0Ksd5mbgAcbjS7G9Q0kOsyK0ehzF8Y
+      host_key: SHA256:Xq7mZt3RbW9kVn2HcLp5YsJd8GfA0eUoN4iTr6wQx1M
+      approve: always
+```
+
+| Field | Default | What it holds |
+|---|---|---|
+| `host` | required | The server's exact host name. An IP address or a wildcard such as `*.example.com` is refused, since access is pinned to one server's host key. |
+| `port` | `22` | The SSH port, 1 to 65535. |
+| `user` | any user | The only user the key may sign in as, such as `git` or `deploy`. Up to 64 printable characters, no spaces. |
+| `key` | the agent's only key | The key to use, as the `SHA256:…` fingerprint `ssh-add -l` prints. Needed when your agent holds more than one key. |
+| `host_key` | the keys the server offers | A server key fingerprint, as `ssh-keygen -lf` prints. `coop approve` then pins only a key with this fingerprint. |
+| `approve` | not set | `always` asks you before every sign-in. It is the only value. |
+
+A list holds at most 16 hosts, each host and port once. An unknown field or a value outside these
+rules is refused with a message that names the entry, for example
+`.agent/project.yaml: box.ssh entry 2 host "10.0.0.5" is an address; use the server's host name`.
+Any change to the list needs `coop approve` again before the next launch. When a server changes its
+host key, set `host_key:` to the new fingerprint its owner published and run `coop approve`.
 
 ### Review checks
 

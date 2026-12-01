@@ -68,33 +68,67 @@ file.
 
 ### SSH keys and agent forwarding
 
-co:op hides `.ssh` folders in your project and doesn't forward your computer's SSH-agent socket
-into the box. We don't recommend forwarding it. The agent never reads your key, but with the socket
-it can sign in anywhere your keys work, with all the access you have there. What it runs over SSH
-happens outside the sandbox, where co:op's file and network rules don't apply, and if your keys
-open your own computer, the agent can control that too.
+co:op hides `.ssh` folders in your project and never mounts your SSH-agent socket into the box. When
+a run needs SSH, to push over SSH or sign in to a server, list the hosts under `box.ssh` in
+`.agent/project.yaml`. Your key stays in your SSH agent. The box gets a proxy that signs only
+sign-ins to those hosts, checked against each server's pinned host key and, when you name one, the
+user you allow. Everything else is refused, and every sign-in and refusal is recorded.
 
-For secure access to servers, we recommend [emisar](https://emisar.dev/). It gives the agent only
-the actions it needs, such as reading container logs, without your SSH key, and can ask for your
-approval before a change like a restart.
-
-If a run still needs your key, such as one that pushes over SSH, forward the socket for that run
-only, with `COOP_RUN_ARGS`. With Docker Desktop or OrbStack on a Mac, the socket lives in Docker's
-VM. On Linux, mount your own agent's socket:
-
-```sh macos
-COOP_RUN_ARGS="-v /run/host-services/ssh-auth.sock:/run/ssh-agent.sock -e SSH_AUTH_SOCK=/run/ssh-agent.sock" \
-  coop claude --egress open
+```yaml
+box:
+  ssh:
+    - host: github.com
+    - host: deploy.example.com
+      port: 2222                    # default 22
+      user: deploy                  # the only user the key may sign in as
+      key: SHA256:abc…              # which key in your agent; needed when it holds several
+      approve: always               # ask before every sign-in
 ```
 
-```sh linux
-COOP_RUN_ARGS="-v $SSH_AUTH_SOCK:/run/ssh-agent.sock -e SSH_AUTH_SOCK=/run/ssh-agent.sock" \
-  coop claude
+```sh
+coop approve
 ```
 
-A filtered run on a Mac refuses the VM path, because it doesn't exist on the Mac itself, so that
-run needs `--egress open`. co:op's base image has no SSH client: add `openssh-client` to your
-[`.agent/Dockerfile`](box.md#your-own-image-agentdockerfile) and run `coop build`.
+`coop approve` shows each host with its user and key. After your yes, it reads each server's host
+keys, compares them with your `~/.ssh/known_hosts` and asks you to trust them before it pins them. A
+key that differs from your known_hosts is shown in red and needs its own yes. Until a changed
+`box.ssh` is approved, launches stop. Every field is in the
+[`box.ssh` reference](configuration.md#ssh-hosts-boxssh).
+
+The key must be in your agent: `ssh-add -l` lists it, and `ssh-add` adds it. Without `key:`, co:op
+uses the agent's only key and records which one it is, so adding keys later changes nothing.
+
+For one run, pass `--ssh` to `coop run`, `coop shell` or `coop <agent>`. co:op shows the host keys
+and asks before the run starts, and saves nothing:
+
+```sh
+coop claude --ssh github.com
+```
+
+In the box, `ssh` and `git` work as usual. Filtered runs reach an approved host by name through
+co:op's gateway, so an IP address is refused, and a server on a private address needs an open run.
+See [SSH in filtered runs](networking.md#ssh). `coop net inspect` shows each sign-in, and
+`coop net blocked <host>` explains a refusal.
+
+With `approve: always`, the run prints a line when a server asks for a sign-in, and you answer
+with `coop approve` in another terminal within a minute. A loop has nobody to ask, so it refuses
+those sign-ins.
+
+The box sees only the approved keys. It can't add, remove or lock keys in your agent, forward it
+with `ssh -A`, or have it sign anything but a sign-in, so commits can't be SSH-signed in the box.
+What one approval still covers:
+
+- A sign-in opens a whole session. On a server, that is a shell and the server's own network
+  reach through `ssh -D`, `-L`, `-W` and `ProxyJump`, which co:op's network rules don't control.
+- On GitHub, a sign-in covers every repository your key can push to, force pushes included.
+- Pinning is by host key, so every server that shares a pinned host key is covered too.
+
+For git, prefer [HTTPS with an API secret](#push-over-https): a fine-grained token can push to one
+repository and nothing else. For servers, we recommend [emisar](https://emisar.dev/). It gives the
+agent only the actions it needs, such as reading container logs, without your SSH key, and can ask
+for your approval before a change like a restart.
+
+Remote sessions and Apple's `container` runtime get no SSH agent.
 
 Mounts, environment variables and MCP servers you add can give the agent more
 access. Keep credential folders out of the sandbox. If the agent needs production access, give it

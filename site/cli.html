@@ -289,6 +289,8 @@ OPTIONS
   --egress &lt;mode&gt;        network access: filtered (default), open or offline
   --allow-domain &lt;host&gt;  allow TLS to this exact host on port 443; repeatable
   --egress-rules &lt;path&gt;  add the network rules in this file
+  --ssh &lt;host&gt;[:&lt;port&gt;]  let ssh sign in to this host with your agent&#39;s key,
+                         after you confirm; repeatable
 
   Put Coop options before --. Everything after it belongs to your command.
   Without --, Coop options end where your command starts.
@@ -327,6 +329,8 @@ OPTIONS
   --egress &lt;mode&gt;        network access: filtered (default), open or offline
   --allow-domain &lt;host&gt;  allow TLS to this exact host on port 443; repeatable
   --egress-rules &lt;path&gt;  add the network rules in this file
+  --ssh &lt;host&gt;[:&lt;port&gt;]  let ssh sign in to this host with your agent&#39;s key,
+                         after you confirm; repeatable
 
 EXAMPLES
   coop shell
@@ -359,6 +363,8 @@ NETWORK OPTIONS
   --egress &lt;mode&gt;        network access: filtered (default), open or offline
   --allow-domain &lt;host&gt;  allow TLS to this exact host on port 443; repeatable
   --egress-rules &lt;path&gt;  add the network rules in this file
+  --ssh &lt;host&gt;[:&lt;port&gt;]  let ssh sign in to this host with your agent&#39;s key,
+                         after you confirm; repeatable
 
 EXAMPLES
   coop claude
@@ -385,6 +391,8 @@ NETWORK OPTIONS
   --egress &lt;mode&gt;        network access: filtered (default), open or offline
   --allow-domain &lt;host&gt;  allow TLS to this exact host on port 443; repeatable
   --egress-rules &lt;path&gt;  add the network rules in this file
+  --ssh &lt;host&gt;[:&lt;port&gt;]  let ssh sign in to this host with your agent&#39;s key,
+                         after you confirm; repeatable
 
 EXAMPLES
   coop codex
@@ -411,6 +419,8 @@ NETWORK OPTIONS
   --egress &lt;mode&gt;        network access: filtered (default), open or offline
   --allow-domain &lt;host&gt;  allow TLS to this exact host on port 443; repeatable
   --egress-rules &lt;path&gt;  add the network rules in this file
+  --ssh &lt;host&gt;[:&lt;port&gt;]  let ssh sign in to this host with your agent&#39;s key,
+                         after you confirm; repeatable
 
 EXAMPLES
   coop gemini
@@ -437,6 +447,8 @@ NETWORK OPTIONS
   --egress &lt;mode&gt;        network access: filtered (default), open or offline
   --allow-domain &lt;host&gt;  allow TLS to this exact host on port 443; repeatable
   --egress-rules &lt;path&gt;  add the network rules in this file
+  --ssh &lt;host&gt;[:&lt;port&gt;]  let ssh sign in to this host with your agent&#39;s key,
+                         after you confirm; repeatable
 
 EXAMPLES
   coop grok
@@ -1495,6 +1507,10 @@ Start again: coop up</code></pre></div></section><section class="doc-section ref
 
   If a filtered box is stuck because the project&#39;s services have no rules, it
   lists the services and their ports and offers to add and approve the rules.
+
+  For box.ssh, it reads each new server&#39;s host keys after your yes and asks
+  you to trust them. It first asks any sign-in questions that runs with
+  approve: always are waiting on.
 
 OPTIONS
   --case-exposure  additionally review file exposure with mount protection

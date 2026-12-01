@@ -336,6 +336,20 @@ The following servers still run with their secrets inside the box. co:op names e
 Your app can use a real API token on the requests you approve while the box holds only a decoy.
 See [API secrets](secrets.md#api-secrets), with an example for `gh api`.
 
+## SSH
+
+A filtered run reaches the SSH hosts that `box.ssh` or `--ssh` approved, by name. The box's `ssh`
+hands each connection to co:op's gateway, which checks the name and port against that list,
+resolves the name itself and connects only to a public address. No network rule is involved, and
+the box still can't connect to the server's address directly. This works for clients that read
+`/etc/ssh/ssh_config`, such as `ssh` and git.
+
+The gateway refuses a host the list doesn't name (`coop: github.com:22 is not in box.ssh`), an IP
+address (`coop: SSH hosts are reached by name`) and a name that resolves only to private addresses.
+To reach a server on your own network, use an open run, which connects directly. In either mode the
+agent proxy signs only for the approved servers. `coop net blocked <host>` explains a refusal and
+shows the `box.ssh` entry to add. See [SSH keys](secrets.md#ssh-keys-and-agent-forwarding).
+
 ## Project services
 
 A `service:` rule requests access to one project service and needs your approval. Before a filtered
@@ -494,6 +508,9 @@ base, gateway and client images, but those builds don't run instructions from yo
 | `box.network: true` with no `service:` rule | `<Agent> cannot start because filtered boxes reach project services only through approved network rules`, then a complete rule to paste for each Compose service. In a terminal, `coop approve` offers to add them |
 | `COOP_AUTO_UP=0` with an approved `service:` rule | `a filtered box starts the project services its approved network rules name, and COOP_AUTO_UP=0 says not to start them — unset COOP_AUTO_UP, or drop the service rules from box.egress_rules and run coop approve`. With `box.auto_up: false` instead, it names that setting |
 | `-v /var/run:/x` (or any mount of `/run`, `/proc`, `/sys`, `/dev`, `/`, or the Docker socket's directory) | `a filtered box cannot mount …: it is or holds …, which reaches Docker or the kernel` |
+| `protocol: ssh` in a network rule | `SSH hosts go under box.ssh in .agent/project.yaml, not in network rules` |
+| `--ssh` on a runtime other than Docker | `--ssh needs Docker; container cannot run Coop's SSH agent helper` · `Set COOP_RUNTIME=docker, or leave out --ssh.` |
+| `--ssh` beside `--egress offline` | `Cannot combine "--egress offline" and "--ssh" in "coop claude"` · `--ssh needs network access. Use --egress filtered or open, or leave out --ssh.` (exit 2) |
 | a project file with an unapproved rule, or a changed rule | `<Agent> cannot start because this project asks for network access that has not been approved` · `Review it: coop approve` |
 | a `box.egress` changed after the project's approval | `<Agent> cannot start because box.egress: offline in .agent/project.yaml has not been approved` · `Review it: coop approve`. With `COOP_EGRESS=open` set, it adds `, and COOP_EGRESS=open does not override an approval` |
 | a project file with a rule that `coop approve` refuses | `<Agent> cannot start because this project asks for network access that cannot be approved:` and the reason above · `Change .agent/project.yaml, then review it: coop approve` |
