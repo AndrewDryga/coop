@@ -417,8 +417,9 @@ func TestApproveWithNothingToApproveSaysSo(t *testing.T) {
 			if code != 0 || err != nil {
 				t.Fatalf("code=%d err=%v, want it to exit 0", code, err)
 			}
-			if want := netApproveUnchanged + "\n"; out != want {
-				t.Errorf("printed\n%s\nwant\n%s", out, want)
+			// Nothing to approve, then what the standing approval allows (here at most service rules).
+			if rest, ok := strings.CutPrefix(out, netApproveUnchanged+"\n"); !ok || rest != "" && !strings.HasPrefix(rest, "\nAPPROVED NETWORK RULES\n  service db:5432 · TCP\n") {
+				t.Errorf("printed\n%s", out)
 			}
 			if after := directoryListing(t, root, repo); after != before {
 				t.Errorf("a no-op wrote something:\n%s\nwas\n%s", after, before)
@@ -471,7 +472,7 @@ func TestApproveAddsTheServiceRulesItShowed(t *testing.T) {
 		t.Fatalf("approval = %+v, %v; want it saved with both digests", access.Approval, err)
 	}
 	// Nothing left to say.
-	if code, asked, out, err = runApprove(t, a, repo, func(string) bool { return false }); code != 0 || err != nil || len(asked) != 0 || out != netApproveUnchanged+"\n" {
+	if code, asked, out, err = runApprove(t, a, repo, func(string) bool { return false }); code != 0 || err != nil || len(asked) != 0 || out != netApproveUnchanged+"\n\nAPPROVED NETWORK RULES\n  service api:3000,9229 · TCP\n  service db:5432 · TCP\n" {
 		t.Fatalf("again: code=%d err=%v asked=%q out=%s", code, err, asked, out)
 	}
 	// Approval saved the definition, so changing it asks again.

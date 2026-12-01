@@ -1664,7 +1664,7 @@ Usage: coop approve [--case-exposure]
 
   Shows what .agent/project.yaml asks for, compared with your last approval.
   Confirm the changes to allow new runs to use them.
-  If nothing changed, there is nothing to approve.
+  If nothing changed, it says so and lists what is approved.
 
   If a filtered box is stuck because the project's services have no rules, it
   lists the services and their ports and offers to add and approve the rules.

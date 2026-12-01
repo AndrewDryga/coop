@@ -81,6 +81,9 @@ func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool
 		}
 		if services == nil {
 			ui.Note("%s", netApproveUnchanged)
+			if err := showApprovedAccess(ctx, a, repo); err != nil {
+				return 1, err
+			}
 			if caseReview != nil {
 				ui.Note("%s", netCaseExposureSettled(caseReview.Paths))
 			}
@@ -148,10 +151,24 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 		return 1, services
 	}
 	ui.Note("%s", netApproveUnchanged)
+	if err := showApprovedAccess(context.Background(), a, repo); err != nil {
+		return 1, err
+	}
 	if caseExposure {
 		ui.Note("%s", netCaseExposureSettled(paths))
 	}
 	return 0, nil
+}
+
+// showApprovedAccess follows "nothing to approve" with what the standing approval allows, so the
+// person sees what they approved without a second command.
+func showApprovedAccess(ctx context.Context, a *app, repo string) error {
+	access, err := box.ProjectNetworkAccess(ctx, a.cfg, repo)
+	if err != nil {
+		return err
+	}
+	writeApprovedAccess(os.Stderr, ui.For(os.Stderr), access)
+	return nil
 }
 
 // netCaseExposureSettled answers `coop approve --case-exposure` when it has no file access to ask

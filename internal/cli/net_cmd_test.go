@@ -1852,3 +1852,43 @@ func TestNetRefusesAnUnknownOptionAsAnOption(t *testing.T) {
 		t.Fatalf("coop net bogus = %d:\n%s", code, got)
 	}
 }
+
+// coop net and an unchanged coop approve list everything the approval allows beyond the provider:
+// network rules, API secret requests and SSH hosts, each under its own heading.
+func TestApprovedAccessListsRulesSecretsAndSSH(t *testing.T) {
+	access := box.NetworkAccess{
+		Mode: egress.Filtered,
+		Approval: &networkstate.Approval{
+			Envelope: []egress.Rule{{To: egress.Destination{Domain: "registry.terraform.io"}, Protocol: "tls", Ports: []int{443}}},
+			SSH: []networkstate.SSHGrant{
+				{Host: "deploy.example.com", Port: 2222, User: "deploy", UseKey: "SHA256:key", HostKeys: []string{"a", "b"}, Always: true},
+				{Host: "github.com", Port: 22, UseKey: "SHA256:key", HostKeys: []string{"a"}},
+			},
+		},
+		ApprovedSecrets: map[string][]string{"GH_TOKEN": {"GET https://api.github.com/repos/acme/app/**"}},
+	}
+	var b strings.Builder
+	writeApprovedAccess(&b, ui.Palette{}, access)
+	want := `
+APPROVED NETWORK RULES
+  registry.terraform.io:443 · TLS
+
+APPROVED SECRETS
+  GH_TOKEN
+    GET https://api.github.com/repos/acme/app/**
+
+APPROVED SSH
+  deploy.example.com:2222 as deploy
+    key SHA256:key · 2 host keys pinned · asks before every sign-in
+  github.com:22 as any user
+    key SHA256:key · 1 host key pinned
+`
+	if b.String() != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", b.String(), want)
+	}
+	b.Reset()
+	writeApprovedAccess(&b, ui.Palette{}, box.NetworkAccess{Mode: egress.Filtered})
+	if b.String() != "" {
+		t.Fatalf("no approval printed %q", b.String())
+	}
+}

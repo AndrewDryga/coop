@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -422,18 +423,48 @@ func writeNetAccess(w io.Writer, p ui.Palette, access box.NetworkAccess, service
 	if access.Widening != "" {
 		fmt.Fprintf(w, "%s %s\n", p.Yellow("⚠"), access.Widening)
 	}
+	writeApprovedAccess(w, p, access)
+	if services != nil {
+		fmt.Fprintf(w, "\n%s %s\n\n  %s\n", p.Yellow("⚠"), p.Yellow(services.Headline()), services.TerminalRemedy())
+	}
+	fmt.Fprintf(w, "\nFor more details see:\n  %s\n", p.Cyan("coop help net"))
+}
+
+// writeApprovedAccess lists what this project's approval allows a new run beyond its agent's
+// provider: network rules, API secret requests and SSH hosts. coop net and an unchanged coop approve
+// show the same list.
+func writeApprovedAccess(w io.Writer, p ui.Palette, access box.NetworkAccess) {
+	if access.Approval == nil {
+		return
+	}
 	// A provider bundle is included automatically, so it is never listed here as
 	// something this project asked for.
-	if access.Mode == egress.Filtered && access.Approval != nil && len(access.Approval.Envelope) != 0 {
+	if access.Mode == egress.Filtered && len(access.Approval.Envelope) != 0 {
 		fmt.Fprintf(w, "\n%s\n", p.Bold(p.Cyan("APPROVED NETWORK RULES")))
 		for _, rule := range access.Approval.Envelope {
 			fmt.Fprintf(w, "  %s\n", networkreport.RuleText(rule))
 		}
 	}
-	if services != nil {
-		fmt.Fprintf(w, "\n%s %s\n\n  %s\n", p.Yellow("⚠"), p.Yellow(services.Headline()), services.TerminalRemedy())
+	if len(access.ApprovedSecrets) != 0 {
+		fmt.Fprintf(w, "\n%s\n", p.Bold(p.Cyan("APPROVED SECRETS")))
+		for _, name := range slices.Sorted(maps.Keys(access.ApprovedSecrets)) {
+			fmt.Fprintf(w, "  %s\n", ui.SafeInline(name))
+			for _, line := range access.ApprovedSecrets[name] {
+				fmt.Fprintf(w, "    %s\n", ui.SafeInline(line))
+			}
+		}
 	}
-	fmt.Fprintf(w, "\nFor more details see:\n  %s\n", p.Cyan("coop help net"))
+	if len(access.Approval.SSH) != 0 {
+		fmt.Fprintf(w, "\n%s\n", p.Bold(p.Cyan("APPROVED SSH")))
+		for _, grant := range access.Approval.SSH {
+			fmt.Fprintf(w, "  %s\n", sshHostLine(grant))
+			fmt.Fprintf(w, "    key %s · %d %s pinned", grant.UseKey, len(grant.HostKeys), plural(len(grant.HostKeys), "host key"))
+			if grant.Always {
+				fmt.Fprint(w, " · asks before every sign-in")
+			}
+			fmt.Fprintln(w)
+		}
+	}
 }
 
 // writeNetPending is the same condition a launch refuses on, said where the
