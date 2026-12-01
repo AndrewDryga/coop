@@ -820,17 +820,23 @@ session for new work; quarantine retirement preserves the old workspace and hist
 <p><code>/v1/storage</code> measures the disk blocks allocated to files, not the file sizes that applications
 report. It reads file metadata without opening file contents, so it can count private session data
 without reading the credentials in it.</p>
-<p>Forks can share Git objects with their source checkout through hard links. Storage totals count the
-space that deleting the content would free, so shared repository data is counted once, in
-<code>totals.baseline_shared_bytes</code>.</p>
+<p>Storage totals count hard-linked Git objects once in <code>totals.baseline_shared_bytes</code>.
+Writable jobs with a frozen source use independent file clones on filesystems that
+support copy-on-write. The worker verifies each clone against its pinned Git blob.
+Git writes the other files, including files that need checkout conversion. Each
+session owns its Git history, branch, configuration and writable files.</p>
+<p>The worker charges retained writable workspaces at their allocated-block upper
+bound. Until it can verify which extents a staged writable fork owns, the local
+inventory reports its regular-file charge in <code>unverified_extent_bytes</code>, marks the
+measurement unknown, and excludes that charge from disposable bytes. The worker
+checks free space on the actual volume before admitting another fork.</p>
 <p>Read-only primary and companion repositories reuse verified snapshots that never change. Sessions
 with the same authorized repository and pinned revisions share unchanged source files, Git objects
 and LFS payloads, and storage totals count each payload once. Each session keeps its own Git
 configuration, index and outputs, and a primary fork also keeps its own branch and the default and
 base history its job approved. Private caches stay separate for each controller and workspace and
 for each repository binding.</p>
-<p>Only read-only jobs with a frozen source use this storage. Checkpoint, restore and writable jobs
-keep independent payloads, and existing sessions with independent payloads stay as they are.</p>
+<p>Only read-only jobs with a frozen source use immutable snapshots. Checkpoint and restore keep independent payloads.</p>
 <p>After a Docker-volume copy, a complete current snapshot receipt may name old inodes.
 A new session preserves that cache under <code>.cache-held-*</code> and rebuilds from its authorized
 frozen source. It never rewrites the old receipt or changes existing session projections.

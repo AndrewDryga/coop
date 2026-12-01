@@ -516,8 +516,10 @@ func TestDiscardStagesItsWorkspaceAndRefusesAReceiptUntilTheBytesAreGone(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Totals.StagedDiscardBytes < storageTestPayload {
-		t.Fatalf("staged discard bytes = %d, want the stuck tree still accounted", report.Totals.StagedDiscardBytes)
+	discard := storageForkEntry(t, report, filepath.Base(forkspace.StagedDiscardDir(repo)))
+	if discard.AllocatedBytes < storageTestPayload || discard.UnverifiedExtentBytes < storageTestPayload ||
+		report.Totals.StagedDiscardBytes >= storageTestPayload || !discard.Unknown {
+		t.Fatalf("staged removal lost its allocation or advertised unverified extents: %+v", discard)
 	}
 
 	// The obstruction clears; the next pass finishes the removal it started.
@@ -561,8 +563,10 @@ func TestReclaimStoragePurgesInterruptedDeleteButRetainsUnboundGeneration(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Totals.StagedDiscardBytes < storageTestPayload {
-		t.Fatalf("staged discard bytes = %d, want the interrupted tree counted", report.Totals.StagedDiscardBytes)
+	discard := storageForkEntry(t, report, filepath.Base(forkspace.StagedDiscardDir(repo)))
+	if discard.AllocatedBytes < storageTestPayload || discard.UnverifiedExtentBytes < storageTestPayload ||
+		report.Totals.StagedDiscardBytes >= storageTestPayload || !discard.Unknown {
+		t.Fatalf("staged removal lost its allocation or advertised unverified extents: %+v", discard)
 	}
 
 	result, err := service.ReclaimStorage(context.Background())

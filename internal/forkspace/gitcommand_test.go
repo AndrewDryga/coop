@@ -17,6 +17,7 @@ func TestHostGitRejectsSubmoduleEscapeArguments(t *testing.T) {
 		{"clone", "--recursive", "source", "destination"}, {"clone", "--recurs", "source", "destination"},
 		{"fetch", "--recurse-submodules=on-demand"}, {"fetch", "--recurse-submodules-default=yes"},
 		{"checkout", "--recurse-submodules"}, {"reset", "--recurse-submodules"},
+		{"checkout-index", "--force", "--all"}, {"checkout-index", "--prefix=elsewhere", "--stdin", "-z"},
 		{"add", "-A"}, {"add", "-u"}, {"submodule", "foreach", "true"}, {"submodule", "update"},
 		{"commit", "-am", "implicit add"}, {"new-unreviewed-command"}, {"lfs", "checkout"}, {"lfs", "status"},
 		{"rebase", "--exec=true", "HEAD"}, {"rebase", "-xtrue", "HEAD"}, {"rebase", "--strategy=evil", "HEAD"},
@@ -30,7 +31,7 @@ func TestHostGitRejectsSubmoduleEscapeArguments(t *testing.T) {
 		})
 	}
 	for _, args := range [][]string{
-		{"status"}, {"diff"}, {"checkout", "-b", "branch"}, {"worktree", "add", "path"},
+		{"checkout-index", "--stdin", "-z"}, {"status"}, {"diff"}, {"checkout", "-b", "branch"}, {"worktree", "add", "path"},
 		{"cat-file", "--filters", "HEAD:file"}, {"cat-file", "--textconv", "HEAD:file"},
 		{"hash-object", "--pa=file", "--stdin"},
 		// A verb alone is not a shape: these read box-written credential helpers or write the

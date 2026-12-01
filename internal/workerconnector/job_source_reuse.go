@@ -12,56 +12,60 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
-// Git already shares immutable object packs between staged sources. This does
-// the same for verified checkout/LFS bytes after the new source passed its own
-// remote, tree and submodule checks. Each descriptor keeps independent refs,
-// config, index and its exact freshness receipt. No execution workspace is a
-// candidate: both roots must be private connector-owned source directories.
-func reuseStagedSourcePayloads(ctx context.Context, stateRoot, seed, destination string, source workerproto.JobSource) error {
-	return reuseStagedSourcePayloadsWithLink(ctx, stateRoot, seed, destination, source, os.Link)
-}
-
-func reuseStagedSourcePayloadsWithLink(ctx context.Context, stateRoot, seed, destination string, source workerproto.JobSource, link func(string, string) error) error {
+// Only immutable connector-owned sources with a verified receipt may supply a checkout.
+func verifiedCheckoutSeed(ctx context.Context, stateRoot, seed, destination string, source workerproto.JobSource) (*workerproto.JobSource, error) {
 	if seed == "" {
-		return nil
+		return nil, nil
 	}
 	parent := filepath.Join(stateRoot, "job-sources")
 	if filepath.Dir(filepath.Dir(seed)) != parent || filepath.Base(seed) != "repository" ||
 		filepath.Dir(filepath.Dir(destination)) != parent || filepath.Base(destination) != "repository" {
-		return ErrJobSourceIntegrity
+		return nil, ErrJobSourceIntegrity
 	}
 	if err := requirePrivateDirectory(filepath.Dir(seed)); err != nil {
-		return nil
+		return nil, nil
 	}
 	if err := requirePrivateDirectory(seed); err != nil {
-		return nil
+		return nil, nil
 	}
 	pinned, err := safefile.OpenRoot(filepath.Dir(seed))
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	data, err := safefile.ReadRegular(pinned, "source.json", 256<<10)
 	_ = pinned.Close()
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var previous workerproto.JobSource
-	if json.Unmarshal(data, &previous) != nil || previous.RepositoryIdentity() != source.RepositoryIdentity() ||
-		previous.Binding.SelectedCommit != source.Binding.SelectedCommit || previous.Binding.AdmittedTree != source.Binding.AdmittedTree ||
-		!reflect.DeepEqual(previous.Submodules, source.Submodules) {
-		return nil
+	if json.Unmarshal(data, &previous) != nil || previous.RepositoryIdentity() != source.RepositoryIdentity() {
+		return nil, nil
+	}
+	key, err := previous.StagingKey()
+	if err != nil || key != filepath.Base(filepath.Dir(seed)) {
+		return nil, nil
 	}
 	if err = verifyStagedJobSource(filepath.Dir(seed), previous); err != nil {
-		return nil
+		return nil, nil
 	}
-	// A bad seed is not needed by the now-verified new copy. Do not link any of
-	// its bytes, even if one ordinary tracked file happens to compare equal.
+	// A damaged seed is a cache miss. The authorized objects still suffice for a full checkout.
 	if err = verifySourceRepository(ctx, seed, previous); err != nil {
+		return nil, nil
+	}
+	return &previous, nil
+}
+
+// Filtered payloads, LFS objects and submodule checkouts that Git had to
+// materialize still share storage after both copies have been fully verified.
+func reuseStagedSourcePayloads(ctx context.Context, seed, destination string, previous *workerproto.JobSource, source workerproto.JobSource, link func(string, string) error) error {
+	if previous == nil || previous.Binding.SelectedCommit != source.Binding.SelectedCommit ||
+		previous.Binding.AdmittedTree != source.Binding.AdmittedTree || !reflect.DeepEqual(previous.Submodules, source.Submodules) {
 		return nil
 	}
 	from, err := os.OpenRoot(seed)
@@ -121,7 +125,10 @@ func reuseStagedSourcePayloadsWithLink(ctx context.Context, stateRoot, seed, des
 		}
 		// Source trees are host-only and never checked out again. Future fetches
 		// append immutable Git/LFS objects and leave their pinned working tree alone.
-		if err = from.Chmod(rel, original.Mode().Perm()&^0222); err != nil {
+		if original.Mode().Perm()&0222 != 0 {
+			err = from.Chmod(rel, original.Mode().Perm()&^0222)
+		}
+		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
 			}
@@ -140,6 +147,9 @@ func reuseStagedSourcePayloadsWithLink(ctx context.Context, stateRoot, seed, des
 			return err
 		}
 		if err = link(filepath.Join(seed, rel), name); err != nil {
+			if hardlinkUnavailable(err) {
+				return nil
+			}
 			// GC may remove an optional old source after verification/hash.
 			// The new independent file still owns the verified content; only
 			// a vanished seed is a cache miss, not destination/I/O corruption.
@@ -154,6 +164,10 @@ func reuseStagedSourcePayloadsWithLink(ctx context.Context, stateRoot, seed, des
 		}
 		return os.Rename(name, path)
 	})
+}
+
+func hardlinkUnavailable(err error) bool {
+	return errors.Is(err, syscall.EXDEV) || errors.Is(err, syscall.EMLINK) || errors.Is(err, syscall.ENOTSUP)
 }
 
 func stagedImmutablePayload(relative string) bool {

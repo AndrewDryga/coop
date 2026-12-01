@@ -15,7 +15,7 @@ func Setup(repo, name string) (string, error) {
 }
 
 func SetupContext(ctx context.Context, repo, name string) (ws string, err error) {
-	return setupContext(ctx, repo, name, "", false)
+	return setupContext(ctx, repo, name, "", ordinaryFork)
 }
 
 // SetupPinnedContext creates a session workspace at an already-validated commit without using
@@ -24,7 +24,7 @@ func SetupPinnedContext(ctx context.Context, repo, name, commit string) (ws stri
 	if !ValidObjectID(commit) {
 		return "", errors.New("invalid pinned commit")
 	}
-	return setupContext(ctx, repo, name, commit, false)
+	return setupContext(ctx, repo, name, commit, ordinaryFork)
 }
 
 // PrepareProjectedForkContext initializes only the private metadata of a newly
@@ -68,10 +68,27 @@ func SetupIsolatedContext(ctx context.Context, repo, name, commit string) (strin
 	if !ValidObjectID(commit) {
 		return "", errors.New("invalid isolated commit")
 	}
-	return setupContext(ctx, repo, name, commit, true)
+	return setupContext(ctx, repo, name, commit, isolatedFork)
 }
 
-func setupContext(ctx context.Context, repo, name, commit string, isolated bool) (ws string, err error) {
+type checkoutKind uint8
+
+const (
+	ordinaryFork checkoutKind = iota
+	isolatedFork
+	stagedWritableFork
+)
+
+// SetupStagedWritableContext creates a private writable fork of a worker-owned,
+// grant-validated staged checkout at its exact admitted commit.
+func SetupStagedWritableContext(ctx context.Context, repo, name, commit string) (string, error) {
+	if !ValidObjectID(commit) {
+		return "", errors.New("invalid staged commit")
+	}
+	return setupContext(ctx, repo, name, commit, stagedWritableFork)
+}
+
+func setupContext(ctx context.Context, repo, name, commit string, kind checkoutKind) (ws string, err error) {
 	ws = Workspace(repo, name)
 	// Production callers hold the fork lifecycle lock. Refuse before cloning so an interrupted
 	// session discard cannot be hidden by a new, unanchored workspace at the same public name.
@@ -103,12 +120,18 @@ func setupContext(ctx context.Context, repo, name, commit string, isolated bool)
 		}
 	}()
 	var checkoutErr error
-	if isolated {
+	if kind == isolatedFork {
 		checkoutErr = CheckoutIndependent(ctx, ws, commit, name)
 	} else if commit == "" {
 		checkoutErr = gitCheckoutNewBranchContext(ctx, ws, name)
 	} else if checkoutErr = GitRefCommand(ctx, ws, "update-ref", "refs/heads/"+name, commit).Run(); checkoutErr == nil {
-		checkoutErr = GitSwitchBranch(ctx, ws, name)
+		if kind == stagedWritableFork {
+			if err := checkoutStagedWritable(ctx, repo, ws, name, commit); err != nil {
+				return ws, fmt.Errorf("check out staged workspace: %w", err)
+			}
+		} else {
+			checkoutErr = GitSwitchBranch(ctx, ws, name)
+		}
 	}
 	if ctx.Err() != nil {
 		return ws, errors.Join(ctx.Err(), checkoutErr)
@@ -126,7 +149,7 @@ func setupContext(ctx context.Context, repo, name, commit string, isolated bool)
 	if err := propagateGitEnvContext(ctx, repo, ws); err != nil {
 		return ws, err
 	}
-	if isolated {
+	if kind == isolatedFork {
 		if checkoutErr != nil {
 			return ws, fmt.Errorf("isolated checkout: %w", checkoutErr)
 		}

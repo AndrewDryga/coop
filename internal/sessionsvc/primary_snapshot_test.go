@@ -249,7 +249,7 @@ func TestReadOnlyPrimaryRetryPreservesPublishedGenerationAndRejectsChangedReceip
 	failure := errors.New("reservation persistence interrupted")
 	reserveSessionWorkspaceLocked = func(string, forkspace.WorkspaceReservation) error { return failure }
 	t.Cleanup(func() { reserveSessionWorkspaceLocked = prior })
-	_, err = ensureSessionWorkspaceForJobContext(ctx, nil, repo, "shared-retry", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p)
+	_, err = ensureSessionWorkspaceForJobContext(ctx, nil, repo, "shared-retry", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p, false)
 	if !errors.Is(err, errSessionWorkspacePublicationPending) {
 		t.Fatalf("publication did not remain retryable: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestReadOnlyPrimaryRetryPreservesPublishedGenerationAndRejectsChangedReceip
 		t.Fatal(err)
 	}
 	reserveSessionWorkspaceLocked = prior
-	recovered, err := ensureSessionWorkspaceForJobContext(ctx, nil, repo, "shared-retry", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p)
+	recovered, err := ensureSessionWorkspaceForJobContext(ctx, nil, repo, "shared-retry", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,13 +267,13 @@ func TestReadOnlyPrimaryRetryPreservesPublishedGenerationAndRejectsChangedReceip
 	if err != nil || !os.SameFile(before, after) {
 		t.Fatalf("recovery replaced payload: %v", err)
 	}
-	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, repo, "shared-retry", p.source.Binding.SelectedCommit, testSessionStoreID, "other", p); err == nil {
+	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, repo, "shared-retry", p.source.Binding.SelectedCommit, testSessionStoreID, "other", p, false); err == nil {
 		t.Fatal("foreign session adopted projection")
 	}
 	if err := os.WriteFile(filepath.Join(workspace, ".git", primarySnapshotMarker), []byte(`{"version":99}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, repo, "shared-retry", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p); err == nil {
+	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, repo, "shared-retry", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p, false); err == nil {
 		t.Fatal("unknown projection receipt accepted")
 	}
 	check, err := CheckPrimarySnapshots(svc.stateRoot)
@@ -448,7 +448,7 @@ func TestPrimaryLastDiscardReleasesCacheAndOldIndependentForksAreRefusedAndKept(
 		t.Fatal(err)
 	}
 	// A read-only fork with no receipt is refused by name and left exactly as it was.
-	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, staged, "historical", p.source.Binding.SelectedCommit, testSessionStoreID, "old", p); err == nil ||
+	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, staged, "historical", p.source.Binding.SelectedCommit, testSessionStoreID, "old", p, false); err == nil ||
 		!strings.Contains(err.Error(), "has no primary snapshot receipt") {
 		t.Fatalf("old read-only fork without a receipt = %v", err)
 	}
@@ -460,7 +460,7 @@ func TestPrimaryLastDiscardReleasesCacheAndOldIndependentForksAreRefusedAndKept(
 		t.Fatal("old copy gained false sharing provenance")
 	}
 	sessionWorkspaceWrite(t, filepath.Join(old.Path, "keep.txt"), "operator history\n")
-	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, staged, "historical", p.source.Binding.SelectedCommit, testSessionStoreID, "old", p); err == nil {
+	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, staged, "historical", p.source.Binding.SelectedCommit, testSessionStoreID, "old", p, false); err == nil {
 		t.Fatal("dirty historical fork adopted")
 	}
 	if data, err := os.ReadFile(filepath.Join(old.Path, "keep.txt")); err != nil || string(data) != "operator history\n" {
@@ -507,14 +507,14 @@ func TestMissingPrimaryReceiptCannotHydrateSharedPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := ensureSessionWorkspaceForJobContext(ctx, nil, repo, "missing-marker", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p)
+	owner, err := ensureSessionWorkspaceForJobContext(ctx, nil, repo, "missing-marker", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(owner.Path, ".git", primarySnapshotMarker)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, repo, "missing-marker", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p); err == nil || !strings.Contains(err.Error(), "has no primary snapshot receipt") {
+	if _, err = ensureSessionWorkspaceForJobContext(ctx, nil, repo, "missing-marker", p.source.Binding.SelectedCommit, testSessionStoreID, "owner", p, false); err == nil || !strings.Contains(err.Error(), "has no primary snapshot receipt") {
 		t.Fatalf("lost receipt became mutable history: %v", err)
 	}
 	if !pathExists(filepath.Join(owner.Path, "payload.bin")) {

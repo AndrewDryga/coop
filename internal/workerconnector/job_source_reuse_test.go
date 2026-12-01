@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -197,11 +198,22 @@ func TestOptionalSourceReuseSurvivesSeedGCBeforeLink(t *testing.T) {
 	if err = verifySourceRepository(ctx, destination, next); err != nil {
 		t.Fatal(err)
 	}
-	if err = reuseStagedSourcePayloadsWithLink(ctx, root, seed, destination, next, func(string, string) error { return os.ErrPermission }); !errors.Is(err, os.ErrPermission) {
+	previous, err := verifiedCheckoutSeed(ctx, root, seed, destination, next)
+	if err != nil || previous == nil {
+		t.Fatalf("missing verified seed: %v", err)
+	}
+	if err = reuseStagedSourcePayloads(ctx, seed, destination, previous, next, func(string, string) error { return os.ErrPermission }); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("optional reuse swallowed a non-disappearance I/O failure: %v", err)
 	}
+	// A volume can refuse another link once an inode reaches its link limit.
+	// The verified target bytes already exist and remain usable.
+	for _, refusal := range []error{syscall.EXDEV, syscall.EMLINK, syscall.ENOTSUP} {
+		if err := reuseStagedSourcePayloads(ctx, seed, destination, previous, next, func(string, string) error { return refusal }); err != nil {
+			t.Fatalf("unavailable hardlink rejected a verified independent stage: %v", err)
+		}
+	}
 	removed := false
-	err = reuseStagedSourcePayloadsWithLink(ctx, root, seed, destination, next, func(from, to string) error {
+	err = reuseStagedSourcePayloads(ctx, seed, destination, previous, next, func(from, to string) error {
 		removed = true
 		if err := os.RemoveAll(filepath.Dir(seed)); err != nil {
 			t.Fatal(err)

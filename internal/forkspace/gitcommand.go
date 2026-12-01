@@ -287,6 +287,10 @@ func nonRecursiveGitArgs(args []string) ([]string, error) {
 		default:
 			return nil, fmt.Errorf("host Git LFS command %q has no safety policy", lfs[0])
 		}
+	case "checkout-index":
+		if !slices.Equal(args[i+1:], []string{"--stdin", "-z"}) {
+			return nil, fmt.Errorf("host Git checkout-index requires a non-overwriting checkout of the private index")
+		}
 	case "add", "submodule":
 		return nil, fmt.Errorf("host git %s can enter box-written submodule configuration; use explicit index plumbing or a child view", verb)
 	case "rebase", "reset", "checkout", "read-tree", "update-index", "merge", "clean",

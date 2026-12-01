@@ -18,18 +18,11 @@ const (
 	usageBlockBytes      = 512 // stat(2) st_blocks is 512-byte units on both Linux and Darwin
 )
 
-// Usage is the storage one directory tree PHYSICALLY holds.
-//
-// It is allocated blocks, not apparent size: a sparse file, a compressed extent, and a 5-byte file
-// in a 4 KiB cluster all charge what the volume actually gave them, which is the only number that
-// changes when the tree is removed.
-//
-// SharedBytes is the part of AllocatedBytes sitting on non-directory inodes with more than one
-// link — a fork's git objects hardlinked from the parent checkout, most of the time. A directory's
-// link count names its child directories, not another tree holding its allocated blocks; those
-// blocks remain exclusive. Removing a shared file link does not return its bytes, so only
-// ExclusiveBytes is reclaimable, and a caller that treats AllocatedBytes as reclaimable would
-// promise storage it cannot deliver.
+// Usage measures allocated blocks charged to a directory tree. Sparse holes
+// carry no charge. Multiply-linked non-directory inodes are counted once per
+// scan in SharedBytes. Filesystem clones have separate inodes, and Lstat
+// cannot identify the extents they share. SingleLinkFileBytes bounds that
+// uncertainty where a caller materialized regular files by copy-on-write.
 //
 // Unknown marks a measurement that could not see everything: an unreadable directory, an inode
 // whose identity the kernel would not give up, a tree past the bounds above. The totals then read
@@ -38,13 +31,15 @@ const (
 // Nothing here opens a file. The measurement is Lstat only, so it can run over credential-bearing
 // private state (an agent's ACP home) without reading a byte of it.
 type Usage struct {
-	AllocatedBytes int64
-	SharedBytes    int64
-	Entries        int64
-	Unknown        bool
+	AllocatedBytes      int64
+	SingleLinkFileBytes int64
+	SharedBytes         int64
+	Entries             int64
+	Unknown             bool
 }
 
-// ExclusiveBytes is what removing this tree would actually return to the volume.
+// ExclusiveBytes is the allocation charge after known hardlinks are excluded.
+// A filesystem clone can share extents within this upper bound.
 func (u Usage) ExclusiveBytes() int64 { return u.AllocatedBytes - u.SharedBytes }
 
 // Filesystem is the volume a path lives on. FreeBytes is what an unprivileged writer may still
@@ -58,7 +53,7 @@ type Filesystem struct {
 // the checkout it was cloned from and from every sibling fork, so measuring each tree in isolation
 // would charge the same baseline to all of them and report a fork root far larger than the volume
 // holds. Inside one scan a shared inode is charged exactly once, to whichever tree reaches it
-// first; single-link — that is, reclaimable — bytes never depend on that order.
+// first. The single-link charge is independent of that order.
 type UsageScan struct {
 	shared  map[[2]uint64]struct{}
 	entries int64
@@ -109,6 +104,9 @@ func (s *UsageScan) Measure(path string) (Usage, error) {
 		// reclaim the directory blocks, even when another measured tree happens to reuse its inode
 		// number after deletion.
 		if entry.IsDir() || stat.Nlink <= 1 {
+			if entry.Type().IsRegular() {
+				usage.SingleLinkFileBytes += blocks
+			}
 			usage.AllocatedBytes += blocks
 			return nil
 		}

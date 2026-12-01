@@ -2039,7 +2039,7 @@ func (s *Service) executeCreateIntent(ctx context.Context, op session.Operation,
 	if execution.RepositoryReadOnly && job.Source != nil {
 		primary = &primarySnapshotSource{stateRoot: s.stateRoot, source: *job.Source}
 	}
-	workspace, err = ensureSessionWorkspaceForJobContext(ctx, s, execution.Repository, intent.ForkName, selected, intent.OwnerStoreID, intent.SessionID, primary)
+	workspace, err = ensureSessionWorkspaceForJobContext(ctx, s, execution.Repository, intent.ForkName, selected, intent.OwnerStoreID, intent.SessionID, primary, job.Source != nil && !execution.RepositoryReadOnly)
 	if err != nil {
 		if errors.Is(err, errSessionWorkspacePublicationPending) {
 			// The generation or reservation may already be visible. Keep the
