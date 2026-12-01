@@ -78,7 +78,8 @@ func allPassed() doctorEvidence {
 		runtime: "docker", image: "coop-box", baseImage: "coop-box",
 		usingReal: true, hardened: true, pids: "4096", pidsConfig: "4096",
 		verdicts: verdicts, ssh: passingSSHRun(),
-		sshKeys: []sshagent.AgentKey{{Fingerprint: "SHA256:mine", Type: "ED25519", Comment: "me@laptop"}},
+		filesystem: box.FilesystemReport{Backend: "mounts", Reason: "Kernel protection needs the project on APFS (macOS) or ext4 or XFS (Linux)"},
+		sshKeys:    []sshagent.AgentKey{{Fingerprint: "SHA256:mine", Type: "ED25519", Comment: "me@laptop"}},
 	}
 }
 
@@ -179,6 +180,7 @@ func TestApprovedDoctorReports(t *testing.T) {
 		{"18c-doctor-limits-not-applied", func() doctorEvidence {
 			e := allPassed()
 			e.runtime, e.hardened = "container", false
+			e.filesystem = box.FilesystemReport{Backend: "mounts", Reason: "Kernel protection needs Docker; this box runs on another runtime"}
 			return e
 		}},
 		{"18d-doctor-process-limit-disabled", func() doctorEvidence {

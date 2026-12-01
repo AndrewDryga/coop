@@ -80,7 +80,8 @@ func (r FilesystemReport) fallbackError(err error) error {
 }
 
 func selectFilesystemAdmission(ctx context.Context, rt runtime.Runtime, cfg *config.Config, spec RunSpec, mounts []Mount, binding *runtime.Docker, progress func(string)) (admission *filesystemAdmission, result error) {
-	reason := "This launch uses mount-based filesystem protection"
+	// Every mount fallback names its own cause: the doctor line above it already says "mounts".
+	var reason string
 	kernelCandidate := false
 	defer func() {
 		if result != nil {
@@ -99,7 +100,21 @@ func selectFilesystemAdmission(ctx context.Context, rt runtime.Runtime, cfg *con
 			spec.OnFilesystemReport(report)
 		}
 	}()
-	if spec.Login || spec.GradeSnapshot || spec.FormatCorrection || !cfg.NoNewPrivileges && spec.CapturedEgress == nil || !rt.IsDocker() || !filesystemProfileCandidate(spec.Repo) {
+	switch {
+	case spec.Login:
+		reason = "Sign-in boxes don't use kernel protection"
+	case spec.GradeSnapshot:
+		reason = "Grading boxes don't use kernel protection"
+	case spec.FormatCorrection:
+		reason = "Format-correction boxes don't use kernel protection"
+	case !cfg.NoNewPrivileges && spec.CapturedEgress == nil:
+		reason = "Kernel protection needs no-new-privileges, which COOP_NO_NEW_PRIVILEGES turned off"
+	case !rt.IsDocker():
+		reason = "Kernel protection needs Docker; this box runs on another runtime"
+	case !filesystemProfileCandidate(spec.Repo):
+		reason = "Kernel protection needs the project on APFS (macOS) or ext4 or XFS (Linux)"
+	}
+	if reason != "" {
 		return nil, nil
 	}
 	kernelCandidate = true

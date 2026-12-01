@@ -1,6 +1,8 @@
 Checking the Coop box on the Docker runtime
 
 Protecting secrets
+  Filesystem protection: mounts
+    Kernel protection needs the project on APFS (macOS) or ext4 or XFS (Linux).
   ✓ .env is hidden
   ✓ .envrc is hidden
   ✓ Terraform variable files are hidden

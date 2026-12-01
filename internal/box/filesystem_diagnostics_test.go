@@ -133,9 +133,17 @@ func TestFilesystemBuildDiagnosticSelectsTheCause(t *testing.T) {
 func TestFilesystemSelectionReportsQuietFallback(t *testing.T) {
 	var reports []FilesystemReport
 	spec := RunSpec{Quiet: true, OnFilesystemReport: func(report FilesystemReport) { reports = append(reports, report) }}
-	a, err := selectFilesystemAdmission(t.Context(), runtime.Runtime{Name: "podman"}, &config.Config{}, spec, nil, nil, nil)
+	a, err := selectFilesystemAdmission(t.Context(), runtime.Runtime{Name: "podman"}, &config.Config{NoNewPrivileges: true}, spec, nil, nil, nil)
 	if err != nil || a != nil || len(reports) != 1 || reports[0].Backend != "mounts" || reports[0].Reason == "" {
 		t.Fatalf("fallback: %v %v %+v", a, err, reports)
+	}
+	// The doctor line above the reason already says "mounts": the reason names the cause.
+	if reason := reports[0].Reason; !strings.Contains(reason, "needs Docker") || strings.Contains(reason, "mount-based") {
+		t.Fatalf("reason restates the backend instead of its cause: %q", reason)
+	}
+	reports = nil
+	if _, err := selectFilesystemAdmission(t.Context(), runtime.Runtime{Name: "podman"}, &config.Config{}, spec, nil, nil, nil); err != nil || len(reports) != 1 || !strings.Contains(reports[0].Reason, "no-new-privileges") {
+		t.Fatalf("no-new-privileges fallback: %v %+v", err, reports)
 	}
 }
 
