@@ -197,7 +197,7 @@ func TestSSHAccessAsksAndSignsOnYes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	box := agent.NewClient(conn).(agent.ExtendedAgent)
+	box := agent.NewClient(conn)
 	session := make([]byte, 32)
 	_, _ = rand.Read(session)
 	sig, err := host.Sign(rand.Reader, session)

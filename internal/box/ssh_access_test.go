@@ -469,6 +469,9 @@ func TestBaseImageCarriesTheSSHClientAndProxyCommand(t *testing.T) {
 		t.Fatal("the base image installs no openssh-client")
 	}
 	_, script, ok := strings.Cut(df, "COPY <<'SSHPROXY' "+sshProxyCommand+"\n")
+	if !ok {
+		t.Fatal("the base image installs no coop-ssh-proxy")
+	}
 	if script, _, ok = strings.Cut(script, "\nSSHPROXY\nRUN chmod +x "+sshProxyCommand+"\n"); !ok {
 		t.Fatal("the base image installs no executable coop-ssh-proxy")
 	}

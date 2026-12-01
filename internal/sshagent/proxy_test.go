@@ -98,9 +98,9 @@ func TestRefusedRequestsNeverReachTheAgent(t *testing.T) {
 func TestRefusedExtensionNameIsSanitizedAndBounded(t *testing.T) {
 	f := newFixture(t, nil)
 	c := f.conn()
-	name := "evil\x1b[2J‮" + string(bytes.Repeat([]byte("a"), 200))
+	name := "evil\x1b[2J\u202e" + string(bytes.Repeat([]byte("a"), 200))
 	ev := wantRefused(t, f, c.call(extension(name, nil)), ReasonExtensionRefused)
-	if len(ev.Extension) > 64 || bytes.ContainsAny([]byte(ev.Extension), "\x1b‮") {
+	if len(ev.Extension) > 64 || bytes.ContainsAny([]byte(ev.Extension), "\x1b\u202e") {
 		t.Fatalf("recorded extension name %q", ev.Extension)
 	}
 	if ev.Extension[:6] != "evil?[" {
@@ -775,7 +775,7 @@ func TestClean(t *testing.T) {
 	for in, want := range map[string]string{
 		"git":                                 "git",
 		"a\x1bb":                              "a?b",
-		"a‮b":                                 "a?b",
+		"a\u202eb":                            "a?b",
 		"\xff":                                "?",
 		string(bytes.Repeat([]byte("é"), 40)): string(bytes.Repeat([]byte("é"), 32)),
 	} {

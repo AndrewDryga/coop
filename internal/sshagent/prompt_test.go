@@ -291,7 +291,7 @@ func TestMalformedQuestionsAreNotShown(t *testing.T) {
 	}{
 		"as written":            {},
 		"hidden user":           {edit: func(r *PromptRecord) { r.User = "git\x1b[2K" }},
-		"bidi host":             {edit: func(r *PromptRecord) { r.Host = "github.com‮" }},
+		"bidi host":             {edit: func(r *PromptRecord) { r.Host = "github.com\u202e" }},
 		"hidden key comment":    {edit: func(r *PromptRecord) { r.KeyComment = "me\rroot" }},
 		"hidden origin":         {edit: func(r *PromptRecord) { r.Origin = "claude\x1b[2K" }},
 		"another file's ID":     {edit: func(r *PromptRecord) { r.ID = strings.Repeat("cd", 16) }},
