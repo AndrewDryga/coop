@@ -24,6 +24,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/sshagent"
 	"github.com/AndrewDryga/coop/internal/ui"
 	"go.yaml.in/yaml/v3"
 )
@@ -619,6 +620,11 @@ type netRun struct {
 	networkstate.ExecutionSummary
 	Outcome string
 	Live    bool
+	// SSH is what the run's SSH agent did, when the run used one. A run with no network record
+	// here (an open run) is listed from its SSH log alone, and sshMode is how that run reached the
+	// network: "open", or "filtered" for a run whose record is gone.
+	SSH     *netSSHCounts
+	sshMode string
 }
 
 func (a *app) cmdNetRuns(args []string) (int, error) {
@@ -630,21 +636,26 @@ func (a *app) cmdNetRuns(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	runs, project := page.Executions, ""
+	logs, unreadable, err := netSSHLogs()
+	if err != nil {
+		return 1, err
+	}
+	page.Unreadable += unreadable
+	summaries, project := page.Executions, ""
 	if !opts.allProjects {
 		repo, err := netProject(a.cfg.RepoOverride)
 		if err != nil {
 			return 1, err
 		}
 		project = netResolvedPath(repo)
-		runs = netFilterProject(runs, project)
+		summaries = netFilterProject(summaries, project)
 	}
-	total := len(runs)
-	if !opts.all && !opts.allProjects && len(runs) > netRecentRuns {
-		runs = runs[:netRecentRuns]
+	listed := netListedRuns(summaries, logs, page.Executions, project)
+	total := len(listed)
+	if !opts.all && !opts.allProjects && len(listed) > netRecentRuns {
+		listed = listed[:netRecentRuns]
 	}
-	listed, err := netRunOutcomes(runs, !opts.json) // the JSON listing carries no ACTIVITY
-	if err != nil {
+	if err := netRunOutcomes(listed, !opts.json); err != nil { // the JSON listing carries no ACTIVITY
 		return 1, err
 	}
 	if opts.json {
@@ -713,6 +724,14 @@ func writeNetRunRows(w io.Writer, p ui.Palette, now time.Time, runs []netRun, he
 	}
 	for _, run := range runs {
 		line := "  " + p.Bold(p.Cyan(networkreport.ShortID(run.ID))) + "  " + padRight(networkreport.When(now, run.StartedAt), width+2) + run.Outcome
+		if run.SSH != nil {
+			line += " · " + run.SSH.text()
+		}
+		if run.sshMode != "" {
+			// Its SSH log is all Coop records of such a run: no receipt or cleanup is owed.
+			fmt.Fprintln(w, line)
+			continue
+		}
 		// A finished run says only what it did, and a running one that it is
 		// live: its final record and cleanup are still to come. The EXCEPTIONS —
 		// no receipt, cleanup still owed — earn a word for any other run, and
@@ -793,6 +812,9 @@ type netRunJSON struct {
 	Live           bool      `json:"live"`
 	ProjectName    string    `json:"project_name,omitempty"`
 	ProjectPath    string    `json:"project_path,omitempty"`
+	// Mode is "open" for a run listed from its SSH log alone, which has no network record.
+	Mode string        `json:"mode,omitempty"`
+	SSH  *netSSHCounts `json:"ssh,omitempty"`
 }
 
 type netListingJSON struct {
@@ -815,7 +837,8 @@ func netListingDTO(runs []netRun, total int, page networkstate.ExecutionPage, wi
 		Incomplete: page.Incomplete, Unreadable: page.Unreadable}
 	for _, run := range runs {
 		row := netRunJSON{ID: run.ID, Epoch: run.Epoch, SessionID: run.SessionID, AttemptID: run.AttemptID,
-			StartedAt: run.StartedAt.UTC(), Final: run.Final, CleanupPending: run.CleanupPending, Live: run.Live}
+			StartedAt: run.StartedAt.UTC(), Final: run.Final, CleanupPending: run.CleanupPending, Live: run.Live, SSH: run.SSH}
+		row.Mode = run.sshMode
 		if withProject {
 			row.ProjectName, row.ProjectPath = filepath.Base(run.Project), run.Project
 		}
@@ -870,35 +893,57 @@ func netExecutionsOf(evidence *networkstate.Evidence) (networkstate.ExecutionPag
 // observed now, or its supervisor is still running here.
 //
 // Without outcomes, a finished run is not read at all: only an unfinished one needs its record, to
-// tell whether it is still live.
-func netRunOutcomes(summaries []networkstate.ExecutionSummary, outcomes bool) ([]netRun, error) {
-	if len(summaries) == 0 {
-		return nil, nil
+// tell whether it is still live. A run listed from its SSH log alone has no record to read.
+func netRunOutcomes(runs []netRun, outcomes bool) error {
+	if !slices.ContainsFunc(runs, func(run netRun) bool { return run.sshMode == "" }) {
+		return nil
 	}
 	evidence, err := openNetEvidence()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer evidence.Close()
-	runs := make([]netRun, 0, len(summaries))
-	for _, summary := range summaries {
-		run := netRun{ExecutionSummary: summary, Outcome: netActivityUnknown}
-		if summary.Final && !outcomes {
-			runs = append(runs, run)
+	for i := range runs {
+		run := &runs[i]
+		if run.sshMode != "" || run.Final && !outcomes {
 			continue
 		}
-		if inspection, err := evidence.Inspect(summary.ID, time.Now(), true); err == nil {
+		if inspection, err := evidence.Inspect(run.ID, time.Now(), true); err == nil {
 			run.Outcome = netRunOutcome(inspection)
-			run.Live = !summary.Final && networkreport.RunLive(inspection)
+			run.Live = !run.Final && networkreport.RunLive(inspection)
 		}
-		if !summary.Final && !run.Live {
-			if record, err := evidence.Execution(summary.ID); err == nil {
+		if !run.Final && !run.Live {
+			if record, err := evidence.Execution(run.ID); err == nil {
 				run.Live = box.NetworkSupervisorRunning(record.Supervisor)
 			}
 		}
+	}
+	return nil
+}
+
+// netListedRuns are the rows of the run listing, newest first: each recorded run, with what its SSH
+// agent did when it used one, and each run of the project that used SSH with no network record here.
+func netListedRuns(summaries []networkstate.ExecutionSummary, logs []sshagent.RunLogFile, recorded []networkstate.ExecutionSummary, project string) []netRun {
+	runs := make([]netRun, 0, len(summaries))
+	for _, summary := range summaries {
+		run := netRun{ExecutionSummary: summary, Outcome: netActivityUnknown}
+		if log := netSSHLogFor(logs, summary.ID); log != nil {
+			counts := netSSHCount(*log)
+			run.SSH = &counts
+		}
 		runs = append(runs, run)
 	}
-	return runs, nil
+	for _, log := range netSSHOnly(logs, recorded, project) {
+		counts, mode := netSSHCount(log), netSSHRunMode(log)
+		outcome := mode
+		if mode == "filtered" {
+			outcome = "filtered · network record missing"
+		}
+		runs = append(runs, netRun{ExecutionSummary: networkstate.ExecutionSummary{ID: log.Run, Project: log.Project, StartedAt: log.Started},
+			Outcome: outcome, SSH: &counts, sshMode: mode})
+	}
+	slices.SortStableFunc(runs, func(x, y netRun) int { return y.StartedAt.Compare(x.StartedAt) })
+	return runs
 }
 
 // netFilterProject keeps the runs recorded for one project. Both sides resolve
@@ -1079,6 +1124,28 @@ func (a *app) cmdNetRun(verb string, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	// An open run has no network record, only its SSH log, so inspect looks there first.
+	var logs []sshagent.RunLogFile
+	if verb == "inspect" {
+		if logs, _, err = netSSHLogs(); err != nil {
+			return 1, err
+		}
+		page, err := netExecutions()
+		if err != nil {
+			return 1, err
+		}
+		open, err := a.netSSHOnlyRun(logs, page, opts.id, "coop net inspect")
+		if err != nil {
+			return 1, err
+		}
+		if open != nil {
+			if opts.json {
+				return 0, netWriteJSON(os.Stdout, netSSHRunJSON{Version: networkview.Version, ID: open.Run, Mode: netSSHRunMode(*open), SSH: netSSHDTO(*open)})
+			}
+			p := ui.For(os.Stdout)
+			return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetSSHRun(b, p, *open) })
+		}
+	}
 	evidence, err := openNetRunEvidence(opts.id)
 	if err != nil {
 		return 1, err
@@ -1101,10 +1168,18 @@ func (a *app) cmdNetRun(verb string, args []string) (int, error) {
 	if err != nil {
 		return 1, netRunErr(id, err)
 	}
+	log := netSSHLogFor(logs, id)
 	if opts.json {
+		if log != nil {
+			return 0, netWriteJSON(os.Stdout, netInspectionJSON{Inspection: inspection, SSH: netSSHDTO(*log)})
+		}
 		return 0, netWriteJSON(os.Stdout, inspection)
 	}
+	p := ui.For(os.Stdout)
 	view := networkreport.View{ID: id}
+	if log != nil {
+		view.Appendix = func(w io.Writer) { writeNetSSH(w, p, *log) }
+	}
 	// A run still owed its cleanup or its final record that nothing is observing
 	// is what recovery exists for. Coop tries once itself, then reads the run
 	// again, so a dead supervisor's leftovers are reported only when something
@@ -1116,7 +1191,6 @@ func (a *app) cmdNetRun(verb string, args []string) (int, error) {
 			inspection = again
 		}
 	}
-	p := ui.For(os.Stdout)
 	return 0, netRender(os.Stdout, func(b *bytes.Buffer) { networkreport.WriteRun(b, p, view, inspection) })
 }
 

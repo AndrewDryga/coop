@@ -29,6 +29,11 @@ Task access
   ✓ Changes to a task held by another process are refused
   ✓ The assigned task can be updated
 
+SSH access
+  ✓ The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)
+  ✓ A box sees only the keys Coop's SSH agent allows
+  ✓ A box cannot remove keys from your SSH agent
+
 Credentials and settings
   ✓ Claude's native home is available
   ✓ Host account grants stay outside Claude's home
@@ -58,4 +63,4 @@ Leftover run folders
 
   Coop's daily cleanup removes each one once it can prove nothing still uses it.
 
-✓ All 37 checks passed
+✓ All 40 checks passed

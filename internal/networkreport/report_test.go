@@ -52,11 +52,12 @@ var notPrintedReasons = map[string]bool{
 	"unknown_reason": true, // the retag for --json; the human sentence is the message beside it
 }
 
-// TestEveryRecordedReasonHasPlainText reads the gateway's source for the reason codes it records, so
-// a new code cannot reach a person raw, or as "this version cannot explain", without failing here.
+// TestEveryRecordedReasonHasPlainText reads the gateway's source for the reason codes it records, and
+// the SSH agent proxy's for the codes a run's SSH log holds, so a new code cannot reach a person raw,
+// or as "this version cannot explain", without failing here.
 func TestEveryRecordedReasonHasPlainText(t *testing.T) {
 	codes := map[string]bool{}
-	for _, dir := range []string{"../networkgateway", "../networkview", "../networkstate"} {
+	for _, dir := range []string{"../networkgateway", "../networkview", "../networkstate", "../sshagent"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)
@@ -71,7 +72,10 @@ func TestEveryRecordedReasonHasPlainText(t *testing.T) {
 				t.Fatal(err)
 			}
 			scan := reasonWrite
-			if strings.HasPrefix(base, "native_") {
+			switch {
+			case dir == "../sshagent":
+				scan = sshAgentReason
+			case strings.HasPrefix(base, "native_"):
 				scan = brokerRefusal
 			}
 			for _, line := range strings.Split(string(source), "\n") {
@@ -85,6 +89,7 @@ func TestEveryRecordedReasonHasPlainText(t *testing.T) {
 	for _, sure := range []string{
 		"upstream_reset", "proxy_flow_stale", "socket_join_expired", "dns_query_invalid", "owned_run_set_incomplete", "gateway_start_timeout",
 		"terminal_observation_unavailable", "last_lookup_exchange_failed", "native_broker_connect_refused",
+		"ssh_agent_change_refused", "ssh_host_key_unknown", "ssh_connection_limit", "ssh_prompt_user_unsafe",
 	} {
 		if !codes[sure] {
 			t.Errorf("the source scan no longer finds %q; update reasonWrite", sure)
@@ -103,6 +108,9 @@ func TestEveryRecordedReasonHasPlainText(t *testing.T) {
 		}
 	}
 }
+
+// sshAgentReason captures a refusal code the SSH agent proxy defines or records.
+var sshAgentReason = regexp.MustCompile(`\bReason\w*\s*(?:=|:)\s*"([a-z][a-z0-9_]*)"`)
 
 // A code this build does not know is named, safely, instead of guessed at or dropped.
 func TestAnUnknownReasonIsNamedNotGuessed(t *testing.T) {

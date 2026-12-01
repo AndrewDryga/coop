@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/netip"
 	"net/url"
 	"os"
@@ -20,6 +21,8 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkreport"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/networkview"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/sshagent"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -36,6 +39,9 @@ type netDiagnosticOptions struct {
 	json       bool
 	policy     networkstate.PolicyQuery
 	port       int // blocked: the port a host:port or URL named, 0 for any
+	// hostKey is blocked's SHA256:… query: the host key of a server the SSH agent did not know,
+	// which named no host.
+	hostKey string
 }
 
 func parseNetDiagnosticArgs(verb string, args []string) (netDiagnosticOptions, error) {
@@ -137,6 +143,13 @@ func parseNetDiagnosticArgs(verb string, args []string) (netDiagnosticOptions, e
 				Rows:     [][2]string{{"Usage:", "coop net blocked <event> --run <run>"}, {"Help:", ui.HelpCommand(command)}},
 			}
 		}
+		return opts, nil
+	}
+	if strings.HasPrefix(opts.query, "SHA256:") {
+		if !project.ValidSSHFingerprint(opts.query) {
+			return opts, netInvalidAddress(command)
+		}
+		opts.hostKey = opts.query
 		return opts, nil
 	}
 	host, port, err := netQueryHost(opts.query)
@@ -268,6 +281,9 @@ func (a *app) netDiagnostic(verb string, args []string) (int, error) {
 	}
 	if verb == "check" && opts.run == "" {
 		return a.netCheckCurrent(opts)
+	}
+	if verb == "blocked" && !netEvidenceID(opts.query) {
+		return a.netBlocked(opts)
 	}
 	evidence, err := openNetRunEvidence(opts.run)
 	if err != nil {
@@ -546,6 +562,8 @@ type netExplanation struct {
 	RunID   string            `json:"run_id"`
 	Host    string            `json:"host"`
 	Causes  []netExplainCause `json:"causes"`
+	// SSH is what the run's SSH agent refused this host (or this host key) for, grouped by cause.
+	SSH []netSSHCause `json:"ssh,omitempty"`
 	// lossy: the run's record lost or trimmed refusals, so an absence here proves nothing.
 	lossy bool
 	// port is the one the query named, 0 for any: the port a likely fix for a lookup allows.
@@ -568,35 +586,79 @@ func netEventNotRetained(runID string) error {
 
 func (a *app) netExplain(evidence *networkstate.Evidence, page networkstate.ExecutionPage, opts netDiagnosticOptions) (int, error) {
 	p := ui.For(os.Stdout)
-	if netEvidenceID(opts.query) {
-		runID, err := netResolveRun(page, opts.run, "coop net blocked")
-		if err != nil {
-			return 1, err
-		}
-		result, err := evidence.Explain(runID, opts.query, true)
-		if err != nil {
-			if errors.Is(err, networkstate.ErrEventNotRetained) {
-				return 1, netEventNotRetained(runID)
-			}
-			return 1, netRunErr(runID, err)
-		}
-		explanation := netExplanation{Version: networkview.Version, RunID: runID, Host: networkreport.Destination(result.Event.Name, result.Event.Peer, result.Event.DestinationID),
-			Causes: []netExplainCause{{Count: 1, Explanation: result}}}
-		if opts.json {
-			return 0, netWriteJSON(os.Stdout, explanation)
-		}
-		return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetExplanation(b, p, time.Now(), explanation) })
+	runID, err := netResolveRun(page, opts.run, "coop net blocked")
+	if err != nil {
+		return 1, err
 	}
-	// One run when named; otherwise this project's runs newest first, so the
-	// answer is the most recent time this host was blocked here — never a
-	// refusal from some other project's box.
-	var runs []string
+	result, err := evidence.Explain(runID, opts.query, true)
+	if err != nil {
+		if errors.Is(err, networkstate.ErrEventNotRetained) {
+			return 1, netEventNotRetained(runID)
+		}
+		return 1, netRunErr(runID, err)
+	}
+	explanation := netExplanation{Version: networkview.Version, RunID: runID, Host: networkreport.Destination(result.Event.Name, result.Event.Peer, result.Event.DestinationID),
+		Causes: []netExplainCause{{Count: 1, Explanation: result}}}
+	if opts.json {
+		return 0, netWriteJSON(os.Stdout, explanation)
+	}
+	return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetExplanation(b, p, time.Now(), explanation) })
+}
+
+// netBlockedRun is one run `coop net blocked` searches: a recorded run, its SSH log when it used
+// SSH, or a run that has only its SSH log (an open run).
+type netBlockedRun struct {
+	id      string
+	started time.Time
+	network bool
+	ssh     *sshagent.RunLogFile
+}
+
+// netBlocked finds the newest refusal of a host, or of an SSH server by its host key, in one run
+// when named, otherwise in this project's runs newest first — never a refusal from some other
+// project's box. A run's gateway refusals and its SSH agent's refusals are one answer.
+func (a *app) netBlocked(opts netDiagnosticOptions) (int, error) {
+	evidence, err := openNetEvidence()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		evidence = nil // a host that ran only open boxes has SSH logs and no network state
+	case err != nil:
+		return 1, err
+	default:
+		defer evidence.Close()
+	}
+	var page networkstate.ExecutionPage
+	if evidence != nil {
+		if page, err = netExecutionsOf(evidence); err != nil {
+			return 1, err
+		}
+	}
+	logs, unreadable, err := netSSHLogs()
+	if err != nil {
+		return 1, err
+	}
+	if evidence == nil && len(logs) == 0 {
+		_, err := openNetRunEvidence(opts.run) // says that nothing was recorded here yet
+		return 1, err
+	}
+	var runs []netBlockedRun
 	if opts.run != "" {
-		runID, err := netResolveRun(page, opts.run, "coop net blocked")
+		open, err := a.netSSHOnlyRun(logs, page, opts.run, "coop net blocked")
 		if err != nil {
 			return 1, err
 		}
-		runs = []string{runID}
+		if open != nil {
+			runs = []netBlockedRun{{id: open.Run, ssh: open}}
+		} else {
+			if evidence == nil {
+				return 1, netUnknownRunErr(opts.run)
+			}
+			runID, err := netResolveRun(page, opts.run, "coop net blocked")
+			if err != nil {
+				return 1, err
+			}
+			runs = []netBlockedRun{{id: runID, network: true, ssh: netSSHLogFor(logs, runID)}}
+		}
 	} else {
 		repo, err := netProject(a.cfg.RepoOverride)
 		if err != nil {
@@ -606,24 +668,36 @@ func (a *app) netExplain(evidence *networkstate.Evidence, page networkstate.Exec
 				Rows:     [][2]string{{"Usage:", "coop net blocked <host> --run <run>"}, {"Help:", "coop help net blocked"}},
 			}
 		}
-		for _, run := range netFilterProject(page.Executions, netResolvedPath(repo)) {
-			runs = append(runs, run.ID)
+		project := netResolvedPath(repo)
+		for _, run := range netFilterProject(page.Executions, project) {
+			runs = append(runs, netBlockedRun{id: run.ID, started: run.StartedAt, network: true, ssh: netSSHLogFor(logs, run.ID)})
 		}
+		for _, log := range netSSHOnly(logs, page.Executions, project) {
+			runs = append(runs, netBlockedRun{id: log.Run, started: log.Started, ssh: &log})
+		}
+		slices.SortStableFunc(runs, func(x, y netBlockedRun) int { return y.started.Compare(x.started) })
 	}
+	p := ui.For(os.Stdout)
 	lossy := false
-	for _, runID := range runs {
-		explanation, err := netExplainHost(evidence, runID, opts.query, opts.port)
-		if err != nil {
-			return 1, netRunErr(runID, err)
+	for _, run := range runs {
+		explanation := netExplanation{Version: networkview.Version, RunID: run.id, Host: opts.query, port: opts.port}
+		if run.network && opts.hostKey == "" {
+			if explanation, err = netExplainHost(evidence, run.id, opts.query, opts.port); err != nil {
+				return 1, netRunErr(run.id, err)
+			}
 		}
-		if len(explanation.Causes) == 0 {
-			lossy = lossy || explanation.lossy
+		if explanation.Causes == nil {
+			explanation.Causes = []netExplainCause{}
+		}
+		explanation.SSH = netSSHCauses(run.ssh, opts.query, opts.port, opts.hostKey)
+		if len(explanation.Causes) == 0 && len(explanation.SSH) == 0 {
+			lossy = lossy || explanation.lossy || run.ssh != nil && (run.ssh.Lost != 0 || run.ssh.Unreadable != 0)
 			continue
 		}
 		if opts.json {
 			return 0, netWriteJSON(os.Stdout, explanation)
 		}
-		return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetExplanation(b, p, time.Now(), explanation) })
+		return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetBlocked(b, p, time.Now(), explanation, opts.hostKey) })
 	}
 	// No match exits 1, as grep does, so a script can tell it from a recorded block without
 	// reading the answer.
@@ -634,15 +708,37 @@ func (a *app) netExplain(evidence *networkstate.Evidence, page networkstate.Exec
 	// block may simply be in a record coop could not open.
 	scope := "in this project's runs"
 	if opts.run != "" {
-		scope = "in run " + networkreport.ShortID(runs[0])
+		scope = "in run " + networkreport.ShortID(runs[0].id)
 	}
 	// A run that trimmed its oldest refusals (or lost records) may have dropped this one.
-	complete := !page.Incomplete && page.Unreadable == 0 && !lossy
+	complete := !page.Incomplete && page.Unreadable == 0 && unreadable == 0 && !lossy
+	if opts.hostKey != "" {
+		// A host key is no destination coop net check could answer for.
+		return 1, netRender(os.Stdout, func(b *bytes.Buffer) {
+			if !complete {
+				fmt.Fprintf(b, "%s %s\n\n", p.Yellow("⚠"), p.Yellow(netIncompleteRecording))
+			}
+			fmt.Fprintf(b, "No recorded block for the server with host key %s %s.\n", opts.hostKey, scope)
+		})
+	}
 	asked := opts.query
 	if opts.port != 0 {
 		asked = networkreport.HostPort(asked, strconv.Itoa(opts.port))
 	}
 	return 1, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetNoBlock(b, p, asked, scope, complete) })
+}
+
+// writeNetBlocked is one run's answer: the gateway's explanation of the host, with the SSH agent's
+// refusals of it under it, or the SSH agent's alone.
+func writeNetBlocked(w io.Writer, p ui.Palette, now time.Time, explanation netExplanation, hostKey string) {
+	if len(explanation.Causes) == 0 {
+		writeNetSSHBlocked(w, p, now, explanation.RunID, explanation.Host, hostKey, explanation.SSH)
+		return
+	}
+	writeNetExplanation(w, p, now, explanation)
+	if len(explanation.SSH) != 0 {
+		writeNetSSHAlso(w, explanation.SSH)
+	}
 }
 
 // writeNetNoBlock answers "nothing blocked this here" — and only says it as an

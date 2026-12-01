@@ -1,8 +1,8 @@
 ---
 name: doctor-report-accounting
-description: how `coop doctor` counts — the 37 or 40 checks, the outcomes a row can have, and why a failed probe adds one failure plus the checks it was carrying
+description: how `coop doctor` counts — the 40 or 43 checks, the outcomes a row can have, and why a failed probe adds one failure plus the checks it was carrying
 subsystem: doctor
-sources: [internal/cli/doctor.go, internal/cli/doctor_report.go, internal/cli/doctor_checks.go, internal/cli/doctor_test.go, internal/cli/approved_doctor_test.go, Makefile]
+sources: [internal/cli/doctor.go, internal/cli/doctor_report.go, internal/cli/doctor_checks.go, internal/cli/doctor_ssh.go, internal/box/ssh_doctor.go, internal/cli/doctor_test.go, internal/cli/approved_doctor_test.go, tools/gendocs/scenes.go, Makefile]
 updated: 2026-11-30
 ---
 
@@ -13,9 +13,19 @@ list of successful lookups.)
 The inventory is a table, not prose: `doctorSecretChecks`, `doctorKernelChecks`, `doctorHostChecks`,
 `doctorCredentialChecks` and `doctorCloneChecks` in doctor_checks.go carry each check's stable id
 and its two labels (held / did not hold). The probes emit `RESULT PASS|FAIL <id>`; the wording
-lives only in the table, so a reworded label cannot change what was measured. 37 ordinary checks
-on a real image, a Docker runtime and a readable process cap with mount protection; 40 when the
+lives only in the table, so a reworded label cannot change what was measured. 40 ordinary checks
+on a real image, a Docker runtime and a readable process cap with mount protection; 43 when the
 sandbox reports kernel protection, which adds the three `doctorKernelChecks` (approved 18q).
+
+The `SSH access` section (doctor_ssh.go) carries three checks from one probe box: the box's
+`ssh -V` is OpenSSH 8.9 or newer (older sends no session-bind, so the proxy refuses every sign-in),
+`ssh-add -l` lists only the allowed key, and `ssh-add -D` is refused and recorded while doctor's
+agent keeps both keys. The box gets the real helper channel through `RunSpec.SSHAgentProbe`: a
+`sshagent.Proxy` over an in-process keyring holding two throwaway keys, so the person's agent is
+never touched and no box.ssh, SSH files or SSH log are used. Not Docker → skipped with the reason;
+the Alpine stand-in → skipped. After the checks, uncounted `doctorNote` rows add the person's side:
+no agent, an unreachable one, one holding no keys, this project's box.ssh waiting for approval, or
+an approved key the agent does not hold (`box.ProjectSSH`; offline config compares none).
 
 Row outcomes (doctor_report.go), because the easy version lies:
 - `doctorPass` / `doctorFail` — it ran.
@@ -23,7 +33,7 @@ Row outcomes (doctor_report.go), because the easy version lies:
 - `doctorNotApplied` / `doctorDisabled` — this runtime does not apply the limit / somebody
   switched it off. Different statements, different verdict clauses.
 - `doctorProbeFail` — the probe died: ONE failure plus `covers` checks counted as uncompleted, so
-  the totals still add to 37 (or 40) instead of shrinking into something that reads clean.
+  the totals still add to 40 (or 43) instead of shrinking into something that reads clean.
 - `doctorUnrun` — checks a failure elsewhere prevented; neither performed nor skipped.
 - `doctorNote` — the abandoned-box survey and the leftover run folder count
   (`box.LeftoverRunFolders`), outside the tally entirely.
@@ -38,7 +48,7 @@ row in that section. Context prints right under its line with no blank lines. Ho
 folder, box survey, leftover run folders) are sections added after the checks; only the
 stand-in's warning sits between the header and the first section. `assertDoctorLayout` checks every approved report.
 
-`doctorSections` opens the six sections in print order, and both `cmdDoctor` and the approved-report
+`doctorSections` opens the seven sections in print order, and both `cmdDoctor` and the approved-report
 fixtures go through it — a check cannot land in one section for a real run and another for the
 transcript that is supposed to prove it. Rendering is a pure function of the measurements, which is
 why `internal/cli/testdata/approved/18*.txt` pins every report without a container runtime.
@@ -67,6 +77,8 @@ traverse a foreign-owned private bind. A real image keeps its configured USER so
 detects incompatible image ownership. Docker Desktop has a different host UID mapping.
 
 ## Changelog
+- 2026-11-30 — added the `SSH access` section (three checks, 40/43 totals, approved 18y–18z2) and its
+  uncounted host notes (box.ssh task, slice 7).
 - 2026-11-30 — the owner called a real run messy. Rows after a block now start after a blank line,
   the filesystem line's cause sits under it, the settings-sync note moved from above the checks to
   its own `Settings folder` section (approved 18v, 18w), and the stand-in is no longer also named

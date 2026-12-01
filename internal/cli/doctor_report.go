@@ -86,12 +86,12 @@ func (s *doctorSection) unrun(label string, covers int) {
 	s.add(doctorRow{outcome: doctorUnrun, label: label, covers: covers})
 }
 
-// doctorSections opens the six sections in print order. cmdDoctor and the approved-report
+// doctorSections opens the seven sections in print order. cmdDoctor and the approved-report
 // fixtures both go through it, so a check can never land in one section for a real run and a
 // different one for the transcript that is supposed to prove the run.
-func (r *doctorReport) doctorSections() (secrets, host, offline, tasks, credentials, clone *doctorSection) {
+func (r *doctorReport) doctorSections() (secrets, host, offline, tasks, sshAccess, credentials, clone *doctorSection) {
 	return r.section(sectionSecrets), r.section(sectionHost), r.section(sectionOffline),
-		r.section(sectionTasks), r.section(sectionCredentials), r.section(sectionClone)
+		r.section(sectionTasks), r.section(sectionSSH), r.section(sectionCredentials), r.section(sectionClone)
 }
 
 // tally is the report's arithmetic, in the categories the verdict distinguishes.

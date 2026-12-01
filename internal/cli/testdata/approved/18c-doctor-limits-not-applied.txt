@@ -29,6 +29,11 @@ Task access
   ✓ Changes to a task held by another process are refused
   ✓ The assigned task can be updated
 
+SSH access
+  ⚠ SSH access not checked
+
+        SSH access needs Docker; Apple container cannot run Coop's SSH agent helper.
+
 Credentials and settings
   ✓ Claude's native home is available
   ✓ Host account grants stay outside Claude's home
@@ -49,4 +54,4 @@ Fork handoff
   ✓ The test secret is absent from the clone
   ✓ The clone's origin is a local path
 
-⚠ 35 checks passed; 2 limits are not applied by this runtime
+⚠ 35 checks passed; 3 could not be checked; 2 limits are not applied by this runtime

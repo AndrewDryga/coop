@@ -55,6 +55,9 @@ type sshAccess struct {
 	origin string // what the run is, for coop approve to tell two runs of a project apart
 	// knownHosts and config are the generated files the box mounts read-only.
 	knownHosts, config string
+	// probe is coop doctor's own agent server (RunSpec.SSHAgentProbe), served in place of a proxy
+	// over grants; such a run writes no SSH files and no log.
+	probe SSHAgentServer
 }
 
 func (a *sshAccess) active() bool { return a != nil && a.volume != "" }
@@ -102,6 +105,12 @@ func (a *sshAccess) launchNotes() []string {
 func attachProjectSSH(cfg *config.Config, rt runtime.Runtime, spec RunSpec, p *project.Project, policyRepo string) (*sshAccess, error) {
 	if spec.Login || spec.FormatCorrection || spec.HandshakeOnly {
 		return nil, nil
+	}
+	if spec.SSHAgentProbe != nil {
+		if !rt.SupportsRunLimits() {
+			return nil, fmt.Errorf("SSH access needs Docker; %s cannot run Coop's SSH agent helper", filepath.Base(rt.Name))
+		}
+		return &sshAccess{volume: NewSSHChannelVolume(), probe: spec.SSHAgentProbe}, nil
 	}
 	requested := p.Box.SSH
 	if spec.networkSmoke != nil {
@@ -176,36 +185,43 @@ func approvedRunSSH(cfg *config.Config, spec RunSpec, requested []project.SSHHos
 	if len(requested) == 0 {
 		return nil, nil
 	}
-	canonical, err := canonicalProjectDir(policyRepo)
+	approved, matches, canonical, err := sshApproval(cfg, spec, requested, policyRepo)
 	if err != nil {
 		return nil, err
-	}
-	exposed, err := networkExposureRoots(cfg, spec)
-	if err != nil {
-		return nil, err
-	}
-	root, err := NetworkStatePath()
-	if err != nil {
-		return nil, err
-	}
-	approval, err := priorApproval(root, canonical, exposed)
-	if err != nil {
-		return nil, err
-	}
-	var approved []networkstate.SSHGrant
-	if approval != nil {
-		approved = approval.SSH
-	}
-	matches := len(approved) == len(requested)
-	for _, host := range requested {
-		want := networkstate.SSHRequest(host)
-		matches = matches && slices.ContainsFunc(approved, func(g networkstate.SSHGrant) bool { return sameJSON(g.Request(), want) })
 	}
 	if !matches {
 		return nil, fmt.Errorf("%s cannot start because box.ssh in %s is not what was approved\n\n  Review it: %s",
 			networkLaunchName(spec), project.File, ApproveCommand(approvingProject(cfg), canonical))
 	}
-	return slices.Clone(approved), nil
+	return approved, nil
+}
+
+// sshApproval is the project's approved box.ssh grants and whether the file asks for exactly them.
+func sshApproval(cfg *config.Config, spec RunSpec, requested []project.SSHHost, policyRepo string) (approved []networkstate.SSHGrant, matches bool, canonical string, err error) {
+	if canonical, err = canonicalProjectDir(policyRepo); err != nil {
+		return nil, false, "", err
+	}
+	exposed, err := networkExposureRoots(cfg, spec)
+	if err != nil {
+		return nil, false, "", err
+	}
+	root, err := NetworkStatePath()
+	if err != nil {
+		return nil, false, "", err
+	}
+	approval, err := priorApproval(root, canonical, exposed)
+	if err != nil {
+		return nil, false, "", err
+	}
+	if approval != nil {
+		approved = approval.SSH
+	}
+	matches = len(approved) == len(requested)
+	for _, host := range requested {
+		want := networkstate.SSHRequest(host)
+		matches = matches && slices.ContainsFunc(approved, func(g networkstate.SSHGrant) bool { return sameJSON(g.Request(), want) })
+	}
+	return slices.Clone(approved), matches, canonical, nil
 }
 
 // sshUnattendedNote says, in a run nobody can answer questions for (a loop), that its approve:
@@ -287,7 +303,7 @@ func sshConfig(grants []networkstate.SSHGrant, filtered bool) string {
 // writeFiles generates the box's known_hosts and ssh config in the run's private artifacts, and
 // returns them for the run's generated-file set.
 func (a *sshAccess) writeFiles(artifacts compositionArtifactOps) ([]string, error) {
-	if !a.active() {
+	if !a.active() || a.probe != nil {
 		return nil, nil
 	}
 	known, err := sshKnownHosts(a.grants)
@@ -362,6 +378,10 @@ func PendingSSHPrompts(repo string) (string, []sshagent.Prompt, error) {
 // grants and records every decision in it. logID is the filtered run's execution ID; an open run
 // gets a fresh one. projectPath is the project's folder, which coop approve finds questions by.
 func (a *sshAccess) start(ctx context.Context, rt runtime.Runtime, image, runID, owner, logID, projectPath string) (*helperChannel, *sshagent.RunLog, error) {
+	if a.probe != nil {
+		channel, err := startSSHChannel(ctx, rt, image, a.volume, runID, owner, a.probe)
+		return channel, nil, err
+	}
 	dir, err := SSHRunLogDir()
 	if err != nil {
 		return nil, nil, err

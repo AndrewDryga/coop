@@ -46,6 +46,9 @@ type View struct {
 	// Cleanup is what coop's one bounded recovery attempt learned about a run
 	// whose cleanup was still owed. Zero when nothing was owed or attempted.
 	Cleanup Cleanup
+	// Appendix, when set, writes what else the run recorded, after the network exceptions and
+	// before the footer: `coop net inspect` shows the run's SSH agent there.
+	Appendix func(io.Writer)
 }
 
 // Heading is what this view leads with: the run it identifies when a person
@@ -105,6 +108,9 @@ func WriteRun(w io.Writer, p ui.Palette, view View, inspection networkstate.Insp
 	writeOtherEndpoints(w, p, observed)
 	writeRawTraffic(w, inspection)
 	writeWarnings(w, p, runExceptions(p, view, inspection))
+	if view.Appendix != nil {
+		view.Appendix(w)
+	}
 	fmt.Fprintf(w, "\n%s\n", p.Dim("Full details: coop net inspect "+view.ID+" --json"))
 }
 

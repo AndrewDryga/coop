@@ -20,6 +20,7 @@ const (
 	sectionHost        = "Host access and privileges"
 	sectionOffline     = "Offline access"
 	sectionTasks       = "Task access"
+	sectionSSH         = "SSH access"
 	sectionCredentials = "Credentials and settings"
 	sectionClone       = "Fork handoff"
 )

@@ -3,7 +3,7 @@ Checking the Coop box on the Docker runtime
 ⚠ No built Coop image was found
 
       Alpine is being used for the checks below.
-      The non-root user, task channel, and settings permissions cannot be checked.
+      The non-root user, task channel, SSH access, and settings permissions cannot be checked.
 
   Run coop build --egress open, then coop doctor.
 
@@ -35,6 +35,9 @@ Offline access
 Task access
   ⚠ Task channel not checked
 
+SSH access
+  ⚠ SSH access not checked
+
 Credentials and settings
   ✓ Claude's native home is available
   ✓ Host account grants stay outside Claude's home
@@ -55,4 +58,4 @@ Fork handoff
   ✓ The test secret is absent from the clone
   ✓ The clone's origin is a local path
 
-⚠ 31 checks passed; 6 could not be checked
+⚠ 31 checks passed; 9 could not be checked

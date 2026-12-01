@@ -16,6 +16,7 @@ func TestProbeKindsAreAllParsed(t *testing.T) {
 		doctorKernelProbe,
 		doctorCredAndHomeProbe("/home/node", true),
 		doctorTaskProbe,
+		doctorSSHProbe,
 	}
 	kind := regexp.MustCompile(`RESULT ([A-Z_]+)`)
 	seen := map[string]bool{}

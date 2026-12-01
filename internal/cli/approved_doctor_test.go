@@ -10,7 +10,9 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	boxruntime "github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/sshagent"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -38,6 +40,17 @@ type doctorEvidence struct {
 	leftovers  int                          // run folders killed runs left in the runfiles root
 	kept       map[string]box.KeptRunFolder // why the daily cleanup kept them, by path
 	settings   string                       // Coop's settings folder, for the sync note
+	ssh        doctorSSHRun                 // what the SSH probe box and doctor's own agent reported
+	sshKeys    []sshagent.AgentKey          // the person's agent
+	sshErr     error                        // why the person's agent could not be read
+	sshGrants  []networkstate.SSHGrant      // the project's approved box.ssh
+	sshPending bool                         // the project's box.ssh waits for approval
+}
+
+// passingSSHRun is a box that saw only the allowed key and could not empty the agent.
+func passingSSHRun() doctorSSHRun {
+	return doctorSSHRun{version: "OpenSSH_9.2p1 Debian-2+deb12u3, OpenSSL 3.0.15 3 Sep 2024", answered: true, socket: true, checked: true,
+		listed: []string{"SHA256:allowed"}, allowed: "SHA256:allowed", hidden: "SHA256:hidden", refused: true, kept: true}
 }
 
 // allPassed is the evidence of a healthy run on the shared image: every check ran and held.
@@ -64,7 +77,8 @@ func allPassed() doctorEvidence {
 	return doctorEvidence{
 		runtime: "docker", image: "coop-box", baseImage: "coop-box",
 		usingReal: true, hardened: true, pids: "4096", pidsConfig: "4096",
-		verdicts: verdicts,
+		verdicts: verdicts, ssh: passingSSHRun(),
+		sshKeys: []sshagent.AgentKey{{Fingerprint: "SHA256:mine", Type: "ED25519", Comment: "me@laptop"}},
 	}
 }
 
@@ -74,7 +88,7 @@ func (e doctorEvidence) render(t *testing.T) string {
 	return captureStderr(t, func() {
 		doctorHeader(e.runtime, e.image, e.baseImage, e.usingReal)
 		report := &doctorReport{}
-		secrets, host, offline, tasks, credentials, clone := report.doctorSections()
+		secrets, host, offline, tasks, sshAccess, credentials, clone := report.doctorSections()
 		if e.filesystem.Backend != "" {
 			secrets.add(filesystemRow(e.filesystem))
 		}
@@ -107,6 +121,7 @@ func (e doctorEvidence) render(t *testing.T) string {
 			tasks.pass("Changes to a task held by another process are refused")
 			tasks.pass("The assigned task can be updated")
 		}
+		doctorCheckSSH(sshAccess, e.hardened, e.usingReal, e.runtime, func() doctorSSHRun { return e.ssh })
 		for _, def := range doctorCredentialChecks {
 			credentials.record(def, e.verdicts[def.id] == "PASS")
 		}
@@ -114,6 +129,7 @@ func (e doctorEvidence) render(t *testing.T) string {
 		for _, def := range doctorCloneChecks {
 			clone.record(def, e.verdicts[def.id] == "PASS")
 		}
+		reportSSHHost(sshAccess, e.sshKeys, e.sshErr, e.sshGrants, e.sshPending, nil)
 		reportSyncedSettings(report, e.settings)
 		e.survey(report)
 		report.print()
@@ -257,6 +273,30 @@ func TestApprovedDoctorReports(t *testing.T) {
 			e := allPassed()
 			e.filesystem = box.FilesystemReport{Backend: "bpf",
 				Reason: "The protection helper runs without AppArmor. To confine it, run: coop setup apparmor"}
+			return e
+		}},
+		{"18y-doctor-ssh-no-agent-pending", func() doctorEvidence {
+			e := allPassed()
+			e.sshKeys, e.sshErr, e.sshPending = nil, sshagent.ErrNoAgent, true
+			return e
+		}},
+		{"18z-doctor-ssh-old-client", func() doctorEvidence {
+			e := allPassed()
+			e.ssh.version = "OpenSSH_8.4p1 Debian-5+deb11u3, OpenSSL 1.1.1w  11 Sep 2023"
+			e.sshGrants = []networkstate.SSHGrant{{Host: "github.com", Port: 22, UseKey: "SHA256:gone"}}
+			return e
+		}},
+		{"18z1-doctor-ssh-no-client", func() doctorEvidence {
+			e := allPassed()
+			e.ssh = doctorSSHRun{version: "sh: 1: ssh: not found", answered: true}
+			e.sshKeys = nil
+			return e
+		}},
+		{"18z2-doctor-ssh-agent-exposed", func() doctorEvidence {
+			e := allPassed()
+			e.ssh.listed = []string{"SHA256:allowed", "SHA256:hidden"}
+			e.ssh.removed, e.ssh.kept, e.ssh.refused = true, false, false
+			e.sshErr = errors.New("dial unix /private/tmp/ssh-agent.sock: connect: connection refused")
 			return e
 		}},
 		{"18q-doctor-kernel-protection", func() doctorEvidence {

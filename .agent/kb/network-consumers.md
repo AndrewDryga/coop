@@ -2,8 +2,8 @@
 name: network-consumers
 description: how the loop, direct/ACP runs and remote sessions consume one frozen network capture per box, and which surface reads which evidence
 subsystem: networking
-sources: [internal/networkstate/execution.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go]
-updated: 2026-11-19
+sources: [internal/networkstate/execution.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go]
+updated: 2026-11-30
 ---
 
 Admission happens ONCE per unit of work and the resulting `*box.CapturedEgress` is passed down; a
@@ -152,6 +152,22 @@ lost the snapshot it had just admitted. Accepted limit: a process holding a capt
 box for 90 days after its last run ended (an idle `coop acp` supervisor) can find its snapshot gone;
 its next child is refused with "start the session again" (`CapturedEgressFromReference`).
 
+**SSH logs** (`<state>/coop/ssh-runs/<run>.jsonl`, `sshagent.RunLog`) are the only record of a run's
+SSH agent, and the only record at all of an open run. `sshagent.ReadRunLog`/`RunLogs` read them
+bounded (4,096 decisions + the `lost` line, 4 KiB a line; another run's line, unknown fields or junk
+are counted as unreadable, never shown). `cli/net_ssh.go` joins them to the views: `runs` appends
+`SSH N sign-ins, M refused` to a recorded run's row and lists this project's runs that have only a
+log as `open` rows (`--json`: `mode`, `ssh: {signed, refused}`); a log whose box asked nothing is not
+a row. `inspect` resolves an open run by prefix (or as this project's newest run) before the
+network evidence, and adds an `SSH` section through `networkreport.View.Appendix` (refusals with
+`networkstate.DiagnosticReason` sentences first, then sign-ins per host, user and key); `--json`
+adds `ssh.events` with a `message` per refusal and never the project path. `blocked` (non-event-id)
+runs `netBlocked`: this project's recorded runs and log-only runs newest first, the gateway's
+explanation with the agent's refusals under it (`Coop's SSH agent also refused this host:`), or the
+agent's alone; `blocked SHA256:…` finds a bind refused for an unknown host key. A decision about a
+key several pinned hosts share names them all (`a, b`), so host matching splits on `, `. It works
+with no network state at all (a host that ran only open boxes).
+
 `export` is redacted by default because it is the shareable artifact (`--include-addresses` puts the remote
 hostnames and IP addresses back); `inspect`/`check`/`blocked`/
 `watch` show names, as the local operator view. An event that has aged out of a run's bounded
@@ -207,6 +223,8 @@ daemon's StartedAt evidence; the open path's plain client exit): the recorded ho
 number — never Ctrl-C inferred from 130.
 
 ## Changelog
+- 2026-11-30 — `coop net runs/inspect/blocked` read each run's SSH log and list open runs that used SSH
+  (box.ssh task, slice 7).
 - 2026-11-19 — a session's open child gets a 5 s stop window too (`sessionACPStopGrace`); the old 250 ms
   killed the proxy before it stopped its own box child, so every cancel ended "ACP child did not stop"
   (task 2026-11-19-cancel-a-running-session-turn-with-a-settled-rec).

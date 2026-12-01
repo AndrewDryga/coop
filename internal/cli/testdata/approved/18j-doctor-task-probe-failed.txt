@@ -28,6 +28,11 @@ Task access
 
         The task channel did not respond.
 
+SSH access
+  ✓ The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)
+  ✓ A box sees only the keys Coop's SSH agent allows
+  ✓ A box cannot remove keys from your SSH agent
+
 Credentials and settings
   ✓ Claude's native home is available
   ✓ Host account grants stay outside Claude's home
@@ -48,4 +53,4 @@ Fork handoff
   ✓ The test secret is absent from the clone
   ✓ The clone's origin is a local path
 
-✗ 33 checks passed; 1 probe failed; 4 checks could not be completed
+✗ 36 checks passed; 1 probe failed; 4 checks could not be completed

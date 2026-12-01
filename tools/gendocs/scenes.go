@@ -397,6 +397,8 @@ var doctorSections = []struct {
 	{"Offline access", []string{"Offline mode leaves only the loopback interface"}},
 	{"Task access", []string{"The task channel exposes only its 8 task tools", "Calls outside the task tools are refused",
 		"Changes to a task held by another process are refused", "The assigned task can be updated"}},
+	{"SSH access", []string{"The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)",
+		"A box sees only the keys Coop's SSH agent allows", "A box cannot remove keys from your SSH agent"}},
 	{"Credentials and settings", []string{"Claude's native home is available", "Host account grants stay outside Claude's home",
 		"Codex's native home is hidden from Claude", "Gemini's native home is hidden from Claude",
 		"Grok's native home is hidden from Claude", "Claude's saved login takes priority over its environment key",
@@ -420,7 +422,7 @@ var doctorScene = func() string {
 	}
 	beats = append(beats, beat{nil, plain("", fmt.Sprintf("%s All %d checks passed", okMark, checks))})
 	return `<figure class="window scene-replay scene-doctor" data-scene="doctor" aria-label="coop doctor tries to break out of its own ` +
-		`box: secrets, host access, the network, tasks, credentials and the fork handoff, and all 37 checks pass">` +
+		fmt.Sprintf(`box: secrets, host access, the network, tasks, SSH, credentials and the fork handoff, and all %d checks pass">`, checks) +
 		windowBar("coop doctor") + "<pre><code>" + replay(beats) + "</code></pre></figure>"
 }()
 

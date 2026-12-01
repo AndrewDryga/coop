@@ -165,7 +165,7 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	hardened := a.rt.SupportsRunLimits()
 
 	report := &doctorReport{}
-	secrets, host, offline, taskSection, credentials, cloneSection := report.doctorSections()
+	secrets, host, offline, taskSection, sshSection, credentials, cloneSection := report.doctorSections()
 
 	// The checks start several boxes, one after another. A box that Coop removes itself stops on a
 	// signal and returns here, so without this a Ctrl-C or kill would end one check and doctor would
@@ -228,6 +228,13 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 		if ctx.Err() != nil {
 			return nil
 		}
+		// The SSH agent channel, attacked from inside a box like the task channel: it must show only
+		// the allowed key and refuse to change the agent behind it.
+		doctorCheckSSH(sshSection, hardened, usingReal, a.rt.Name, func() doctorSSHRun { return runDoctorSSH(a, fixture, img) })
+
+		if ctx.Err() != nil {
+			return nil
+		}
 		// A scoped agent box must preserve both the credential boundary and a writable application
 		// config home under the normal generated-mount composition.
 		doctorCheckCredAndHomeScope(credentials, a, fixture, img, usingReal)
@@ -245,6 +252,7 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 		return stopped, nil
 	}
 
+	doctorSSHHost(sshSection, original, repo) // as the person's own runs read box.ssh, not as the probes ran
 	reportSyncedSettings(report, a.cfg.BoxHome)
 	a.doctorReportOrphanBoxes(report, repo, withoutProject)
 	root, leftovers, err := box.LeftoverRunFolders(a.cfg, time.Now())
@@ -264,7 +272,7 @@ func doctorHeader(runtimeName, image, baseImage string, usingReal bool) {
 	if !usingReal {
 		ui.Note("")
 		warnBlock("No built Coop image was found",
-			"Alpine is being used for the checks below.\nThe non-root user, task channel, and settings permissions cannot be checked.",
+			"Alpine is being used for the checks below.\nThe non-root user, task channel, SSH access, and settings permissions cannot be checked.",
 			"Run coop build --egress open, then coop doctor.")
 	}
 }
@@ -284,7 +292,7 @@ func filesystemRow(value box.FilesystemReport) doctorRow {
 // missing from this list is dropped silently and its check then reads as failed, which is how the
 // writable-config-home check reported failure on every host from 2026-07 until this list existed
 // (TestProbeKindsAreAllParsed keeps the two in step).
-var probeMeasurements = []string{"UID", "CAPS", "PIDS", "HOME"}
+var probeMeasurements = []string{"UID", "CAPS", "PIDS", "HOME", "SSHV"}
 
 // parseProbeResults reads the probe's RESULT lines into id → verdict. The measured kinds come back
 // under those same keys with their measured value, since the host interprets them.
