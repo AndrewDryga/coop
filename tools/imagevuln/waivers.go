@@ -13,12 +13,27 @@ type waiver struct {
 	Expires                            time.Time
 }
 
-var waivers = []waiver{
-	{
-		Advisory: "CVE-2026-140252", Package: "tar", Version: "7.5.22",
-		Reason:  "npm 12.2.3, the newest npm, bundles tar 7.5.22; the fix is in tar 8.0.0, which no npm release ships yet. Remove when an npm release with tar >= 8.0.0 replaces imageNPMVersion in internal/box/image.go.",
-		Expires: endOfDay("2026-12-31"),
-	},
+var waivers = npmTar("2026-12-31",
+	"CVE-2026-140234", "CVE-2026-140235", "CVE-2026-140236", "CVE-2026-140238",
+	"CVE-2026-140239", "CVE-2026-140240", "CVE-2026-140241", "CVE-2026-140242",
+	"CVE-2026-140244", "CVE-2026-140245", "CVE-2026-140246", "CVE-2026-140247",
+	"CVE-2026-140248", "CVE-2026-140249", "CVE-2026-140250", "CVE-2026-140251",
+	"CVE-2026-140252",
+)
+
+// npmTar waives advisories in tar 7.5.22, the copy that npm 12.2.3, the newest npm, bundles. Their
+// fixes are in tar 7.5.24 and 8.x, which no npm release ships yet. npm extracts packages inside the
+// box, where a package's install scripts already run with the same rights.
+func npmTar(expires string, advisories ...string) []waiver {
+	list := make([]waiver, len(advisories))
+	for i, advisory := range advisories {
+		list[i] = waiver{
+			Advisory: advisory, Package: "tar", Version: "7.5.22",
+			Reason:  "npm bundles tar 7.5.22. Remove when an npm release with a fixed tar replaces imageNPMVersion in internal/box/image.go.",
+			Expires: endOfDay(expires),
+		}
+	}
+	return list
 }
 
 // Tests pin the clock so expiry checks do not depend on the real date.
@@ -44,19 +59,20 @@ func waiverFor(advisory, pkg, version string) *waiver {
 	return nil
 }
 
-// waivedText adds "; N waived until DATE (ADVISORY)" per waiver to an image's count line.
+// waivedText adds "; N waived until DATE (PACKAGE VERSION)" for each package version and expiry.
 func waivedText(waivedBy []*waiver) string {
+	var groups []string
+	counts := make(map[string]int)
+	for _, w := range waivedBy {
+		group := fmt.Sprintf("until %s (%s %s)", w.Expires.Format(time.DateOnly), w.Package, w.Version)
+		if counts[group] == 0 {
+			groups = append(groups, group)
+		}
+		counts[group]++
+	}
 	var text string
-	for i := range waivers {
-		n := 0
-		for _, w := range waivedBy {
-			if w == &waivers[i] {
-				n++
-			}
-		}
-		if n > 0 {
-			text += fmt.Sprintf("; %d waived until %s (%s)", n, waivers[i].Expires.Format(time.DateOnly), waivers[i].Advisory)
-		}
+	for _, group := range groups {
+		text += fmt.Sprintf("; %d waived %s", counts[group], group)
 	}
 	return text
 }

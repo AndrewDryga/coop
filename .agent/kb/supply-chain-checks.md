@@ -53,6 +53,11 @@ Node24/Bookworm; the gateway retains its Envoy digest and installs exact patched
 from a dated snapshot. Updating one base image cannot patch the other image's OS packages.
 
 ## Changelog
+- 2026-12-02 — the scanner's database gained fixed versions for 16 more advisories in the same tar
+  7.5.22 (CVE-2026-140234 to CVE-2026-140251; fixes in tar 7.5.24, 8.0.0 and 8.0.2), and they
+  failed image-vuln. The waiver list now covers all 17, built by `npmTar` with one expiry, and an
+  image's line counts waived findings per package version: `17 waived until 2026-12-31 (tar
+  7.5.22)`. Checked against CI's own base and clients reports.
 - 2026-12-02 — added expiring waivers (`tools/imagevuln/waivers.go`) after CVE-2026-140252 in npm's
   bundled tar 7.5.22 failed the scan with no npm release shipping tar 8.0.0; the one waiver expires
   2026-12-31. Checked by the package tests with a pinned clock.

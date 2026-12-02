@@ -291,6 +291,17 @@ func TestWaiverAcceptsOnlyItsExactFindingUntilExpiry(t *testing.T) {
 	}
 }
 
+func TestWaivedTextCountsEachPackageVersionOnce(t *testing.T) {
+	pinWaivers(t, "2026-12-02T00:00:00Z")
+	waivers = append(waivers,
+		waiver{Advisory: "CVE-2026-140234", Package: "tar", Version: "7.5.22", Expires: endOfDay("2026-12-31")},
+		waiver{Advisory: "CVE-2026-140000", Package: "zlib", Version: "1.3.1", Expires: endOfDay("2026-12-20")})
+	got := waivedText([]*waiver{&waivers[0], &waivers[2], &waivers[1], &waivers[1]})
+	if want := "; 3 waived until 2026-12-31 (tar 7.5.22); 1 waived until 2026-12-20 (zlib 1.3.1)"; got != want {
+		t.Fatalf("waivedText = %q, want %q", got, want)
+	}
+}
+
 func TestScanAllReportsWaivedFindingsAndUnusedWaivers(t *testing.T) {
 	pinWaivers(t, "2026-12-02T00:00:00Z")
 	builders := []builder{{"all", func(context.Context, *os.File) ([]image, error) {
@@ -320,7 +331,7 @@ func TestScanAllReportsWaivedFindingsAndUnusedWaivers(t *testing.T) {
 	unused := "Waiver for CVE-2026-140252 (tar 7.5.22) matched no finding; remove it from tools/imagevuln/waivers.go.\n"
 
 	output, results, err := scanRun(true, nil)
-	if err != nil || !strings.Contains(output, "base: 0 fixable HIGH/CRITICAL findings; 1 waived until 2026-12-31 (CVE-2026-140252); 329 without a published fix (see report)\n") ||
+	if err != nil || !strings.Contains(output, "base: 0 fixable HIGH/CRITICAL findings; 1 waived until 2026-12-31 (tar 7.5.22); 329 without a published fix (see report)\n") ||
 		!strings.Contains(output, "clients: 0 fixable HIGH/CRITICAL findings; 329 without a published fix (see report)\n") || strings.Contains(output, unused) {
 		t.Fatalf("waived finding misreported: error=%v output=%s", err, output)
 	}

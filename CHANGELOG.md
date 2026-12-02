@@ -29,8 +29,9 @@
   name.
 
 - **Known issue: npm in the box bundles an affected tar.** npm 12.2.3, which the box images
-  install, bundles tar 7.5.22, which is affected by CVE-2026-140252. The fix is in tar 8.0.0, and
-  no npm release ships it yet.
+  install, bundles tar 7.5.22. Seventeen advisories from CVE-2026-140234 to CVE-2026-140252 affect
+  it, among them crafted archives that create links outside the folder npm extracts to. Their
+  fixes are in tar 7.5.24 and 8.x, and no npm release ships them yet.
 
 ## 16.1.0
 
