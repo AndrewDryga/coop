@@ -65,11 +65,13 @@ and outputs and to use simple English where it helps. This pass used version 3.1
 control the edit; editorial judgment is still needed, so there is no keyword-ban check.
 
 Use “the sandbox” when introducing what co:op mounts on the homepage.
-On the homepage, name the destinations filtered networking allows. Explain what the AI
-provider can receive in the sandbox guide, where readers choose which files to expose.
+Lead the homepage networking card with the default block on outbound connections and the
+reader’s ability to allow services. Keep the details of provider access in the sandbox guide.
 
 ## Changelog
 
+- 2026-12-02 — refocused the homepage card on restricted networking. Checked the four CLI
+  sandbox walkthroughs, where naming the allowed destinations helps readers verify the filter.
 - 2026-12-02 — shortened the networking card. Checked the site templates and confirmed the
   sandbox guide already covers provider access beside the instructions for hiding files.
 - 2026-12-02 — updated the opening mount description. Checked both landing page templates.
