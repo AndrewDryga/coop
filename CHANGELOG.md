@@ -14,6 +14,11 @@
   credential broker no longer name a mode, as in `Coop needs a local Docker runtime for this`.
   `coop secrets add` refuses a pasted fake value with `… holds the fake value Coop gives the box,
   not the secret`. Update any script that matched the old text.
+- **Saving a new secret from inside the box: write it under its final name.** The 14.0.0 notes
+  said a tool in the box that writes a temporary file and renames it onto a secret's name must
+  write inside a hidden folder. With eBPF protection the box can't create anything inside a hidden
+  folder, so that doesn't work either. The tool must write the file directly under its final
+  name.
 
 ## 16.1.0
 

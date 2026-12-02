@@ -418,16 +418,17 @@ runs, it checks every file the box opens against the built-in list. As a result:
 - A new file that the built-in list matches, such as `late.pem` or `.env`, is unreadable in the
   box as soon as it exists, in any letter case or Unicode spelling. The box can still create,
   overwrite, truncate or delete such a file, so installers and key generators keep working. The
-  box can't read the file, rename it, or rename another file to a matching filename. A tool in the
-  box that saves a new secret file by writing a temporary file and renaming it must write it
-  inside an already hidden folder.
+  box can't read the file, rename it, or rename another file to a matching filename. So a tool in
+  the box that saves a new secret by writing a temporary file and renaming it fails with
+  `Operation not permitted`. Writing the file directly under its final name works.
+- Inside a hidden folder, the box can't create a file or folder, or move a file in.
 - Restart the affected agent or service after you change `.coopignore`, create a file that only
   `.coopignore` hides, create a hidden folder, mark an already-public file or folder as secret, or
   create an unprotected hardlink to a secret from the host. Protection that is already running
   doesn't reload its rules or revoke memory mappings that were already readable.
-- To save a secret atomically, write the temporary file outside the project or inside an already
-  hidden folder. A new temporary file at a public path is protected only when the built-in list
-  matches its filename.
+- On the host, to save a secret atomically, write the temporary file outside the project or
+  inside an already hidden folder. A new temporary file at a public path is protected only when
+  the built-in list matches its filename.
 - Protection belongs to the file or folder, not to its path. Removing the hiding rule doesn't make
   a hidden secret public while it still has another hardlink in the project. Remove the other
   hardlinks and restart before you make the original file public.
