@@ -113,7 +113,7 @@ func TestSessionHTTPUnixSocketOwnershipAndStalePaths(t *testing.T) {
 
 // The daemon proves each supported contract version independently, so a connector claims only
 // what its daemon answers.
-func TestSessionHTTPCapabilitiesAdvertiseSupportedVersions(t *testing.T) {
+func TestDocsSessionHTTPCapabilitiesAdvertiseSupportedVersions(t *testing.T) {
 	service, _ := newHTTPTestSessionService(t)
 	defer service.Stop()
 	response := sessionHTTPTestRequest(

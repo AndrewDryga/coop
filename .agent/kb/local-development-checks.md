@@ -2,8 +2,8 @@
 name: local-development-checks
 description: explicit local check scopes, reverse-consumer guard and conservative broad fallback
 subsystem: development
-sources: [Makefile, tools/testshard/main.go, internal/local_checks_test.go, release_test.go, runtime_selection_test.go, live_selection_test.go, AGENTS.md, CONTRIBUTING.md, .agent/project.yaml, internal/testutil/procharness/binaries.go, internal/testutil/procharness/binaries_test.go, internal/testutil/procharness/stdio.go, internal/testutil/procharness/capture.go, internal/testutil/gitrepo/committed.go, internal/scaffold/adapter_manifest_test.go, internal/scaffold/scaffold_test.go, .github/workflows/ci.yml]
-updated: 2026-11-29
+sources: [Makefile, docs_selection_test.go, tools/testshard/main.go, internal/local_checks_test.go, release_test.go, runtime_selection_test.go, live_selection_test.go, AGENTS.md, CONTRIBUTING.md, .agent/project.yaml, internal/testutil/procharness/binaries.go, internal/testutil/procharness/binaries_test.go, internal/testutil/procharness/stdio.go, internal/testutil/procharness/capture.go, internal/testutil/gitrepo/committed.go, internal/scaffold/adapter_manifest_test.go, internal/scaffold/scaffold_test.go, .github/workflows/ci.yml]
+updated: 2026-12-02
 ---
 
 `make check-local SCOPE=<owner>` has explicit rules/docs and six Go scopes: agent, runtime,
@@ -35,6 +35,12 @@ paths, modes and links. After an intentional template edit, review and refresh i
 and run the full `go test -count=1 ./internal/scaffold` package;
 `TestSkillsTemplatesMatchCanonical` proves the two skill copies agree but does not qualify the
 changed generated output. Docs-only checks do not exercise either Go test.
+
+The docs scope also runs `docs-tests`, selecting `TestDocs` in the root, agent, CLI and
+session-service packages with `-count=1`. Tests that read published Markdown use that prefix.
+`TestDocsReadersAreSelected` checks the target against page readers discovered in test source,
+including path slices, split paths, local helpers and the root tracked-Markdown scan. The
+complete gendocs package runs in `docs-check`.
 
 Docs/rules run actual docs, alignment, site and KB checks; they do not run Docker, race,
 process benchmarks or live models. A local scope pass is not the completed broad candidate gate.
@@ -80,6 +86,7 @@ owners still build their real inputs. Pure log cap/rune tests avoid full review 
 large-output pager, HTTP, session custody and failed-review owners remain.
 
 ## Changelog
+- 2026-12-02 — added package-owned Markdown assertions to the docs scope and a source guard for reader selection.
 - 2026-11-29 — check-local runs sessionsvc and acpproxy as several processes (tools/testshard).
 - 2026-11-28 — isolate corruption checks on an unexecuted copy after Linux ETXTBSY repro.
 - 2026-10-28 — documented the embedded-template output fingerprint after approved skill edits

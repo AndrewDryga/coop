@@ -213,7 +213,7 @@ func TestEvalHelpRunExamplesParse(t *testing.T) {
 	}
 }
 
-func TestEvalDiscoveryAndFocusedHelp(t *testing.T) {
+func TestDocsEvalDiscoveryAndFocusedHelp(t *testing.T) {
 	for _, cfg := range []*config.Config{freshConfig(t), signedInConfig(t)} {
 		if out := helpText(cfg); !strings.Contains(out, "EVALUATIONS") || !strings.Contains(out, "coop eval") {
 			t.Fatalf("eval is not discoverable from root help:\n%s", out)

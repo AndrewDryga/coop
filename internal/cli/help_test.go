@@ -564,7 +564,7 @@ func TestManualPagesEndWithoutANewline(t *testing.T) {
 // A person spells the no-network mode offline on every surface; none is internal only and the
 // parsers refuse it, so no page may teach it (.agent/kb/rules/offline-not-none.md). The generated
 // docs/cli.md follows the manual, so the manual stands for it.
-func TestHelpSpellsTheNoNetworkModeOffline(t *testing.T) {
+func TestDocsHelpSpellsTheNoNetworkModeOffline(t *testing.T) {
 	surfaces := map[string]string{"CLI manual": RenderManual()}
 	for _, path := range []string{"README.md", "docs/agents.md", "docs/box.md", "docs/configuration.md",
 		"docs/integrations.md", "docs/loop.md", "docs/networking.md"} {

@@ -42,7 +42,7 @@ While you edit, run the smallest owner that covers your change:
 
 ```bash
 make check-local SCOPE=rules     # KB cards and rules
-make check-local SCOPE=docs      # docs, site content and comment alignment
+make check-local SCOPE=docs      # docs, package assertions, site content and comment alignment
 make check-local SCOPE=agent     # adapters and their reverse consumers
 make check-local SCOPE=runtime   # runtime and its reverse consumers
 make check-local SCOPE=sessions  # session store/service and their reverse consumers

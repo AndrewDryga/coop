@@ -186,7 +186,7 @@ func targetSelection(makefile, target, tag string) (goTestRun, error) {
 		return goTestRun{}, errors.New(target + "'s go test line uses -skip: " + line)
 	}
 	tags := goTestTags(line)
-	if !slices.Contains(tags, tag) {
+	if tag != "" && !slices.Contains(tags, tag) {
 		return goTestRun{}, errors.New(target + "'s go test line lacks -tags " + tag + ": " + line)
 	}
 	expr := strings.ReplaceAll(run.FindStringSubmatch(line)[1], "$$", "$")
@@ -199,7 +199,7 @@ func targetSelection(makefile, target, tag string) (goTestRun, error) {
 	}
 	var pkgs []string
 	for _, field := range strings.Fields(line) {
-		if strings.HasPrefix(field, "./") && field != "./..." {
+		if field == "." || (strings.HasPrefix(field, "./") && field != "./...") {
 			pkgs = append(pkgs, path.Clean(field))
 		}
 	}

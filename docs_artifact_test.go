@@ -38,9 +38,9 @@ func TestDocsArtifactDetector(t *testing.T) {
 	}
 }
 
-// TestNoDocArtifactsInTrackedMarkdown graduates the check into the gate: every tracked *.md is
+// TestDocsNoArtifactsInTrackedMarkdown graduates the check into the gate: every tracked *.md is
 // scanned so an AI-wrapper artifact can't ship in docs again (README, CHANGELOG, site, rules, …).
-func TestNoDocArtifactsInTrackedMarkdown(t *testing.T) {
+func TestDocsNoArtifactsInTrackedMarkdown(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
