@@ -72,9 +72,8 @@
         </li>
         <li class="step">
           <h2>Secrets stay protected</h2>
-          <p>The box can’t read <code>.env</code>, private keys or the files you list in <code>.coopignore</code>.</p>
-          <p><code>coop secrets find</code> catches secrets left in your code.</p>
-          <p><code>coop secrets add</code> gives the box a decoy for an API token, swapped for the real one only on requests you approve.</p>
+          <p>Your agent can call an API without seeing the real token. It uses a stand-in, and co:op supplies the real token only on approved requests.</p>
+          <p>The sandbox also hides <code>.env</code> values, private keys and files listed in <code>.coopignore</code>. A built-in scan helps you find secrets left in code.</p>
         </li>
         <li class="step">
           <h2>Networking is restricted</h2>
