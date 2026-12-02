@@ -62,14 +62,14 @@ The tasks scope is `internal/tasks`, not every task-related package. Shared prim
 Run `make check` once, when your code change is complete, not after every small edit. Review can
 continue while it runs, but a check that's still pending isn't a pass.
 
-`make check` runs the static owner first, then the test owners side by side, each writing its own
+`make check` runs the static owner first, then the test owners in parallel, each writing its own
 log into that run's folder under `.agent/gate/`. A pass prints one line, and a failure prints the
 log's tail and path.
 
 Only two `make check` runs at once for the project and its forks: the gate holds a slot in
-`~/.cache`, which is the project's shared cache volume in a coop box. On the host it takes one of the
-host's own two slots. A third gate says it is waiting for another gate and starts
-when one finishes; its timeouts start only then.
+`~/.cache`, which is the project's shared cache volume in a co:op box. On the host it takes one of
+the host's own two slots. A third gate says it is waiting for another gate and starts when one
+finishes. Its timeouts start only then.
 
 `make check` leaves out `check-unit`, because the race owners run the same packages and tests under
 the race detector. CI runs every owner in the Makefile's `CI_OWNERS` on its own runner, including
@@ -91,11 +91,11 @@ commit.
 The unit tests need Go, `git`, `git-lfs`, a POSIX `sh` and the standard utilities listed in the
 Makefile's `TEST_HOST_PROGRAMS`, which macOS and Linux ship. Some tests also use `jq`, `node`,
 `shellcheck`, `ssh-keygen`, `bash`, `zsh`, `expect`, `script`, `flock`, `cloc`, `sha256sum` or
-`shasum` when they're installed. If one is missing, the test skips and names the program.
+`shasum` when they're installed. If one is missing, the test skips and reports which program.
 
 CI's `check-unit` runs the tests with only the required programs on PATH, so a test that needs
 another program and doesn't skip fails there. The race owners can't repeat that locally, so run
-`make test-minimal-path` by hand when a test starts using a program.
+`make test-minimal-path` yourself when a test starts using a program.
 
 The gate needs `staticcheck`, `govulncheck`, `shellcheck`, `git-lfs` and npm at the Makefile's `NPM_VERSION` (`make install-npm`). The Makefile pins
 `govulncheck` and ShellCheck (`make install-shellcheck` installs the pinned release to
@@ -122,18 +122,18 @@ through the normal host approval flow before this check can reach the advisory s
 `make install-trivy` installs the pinned scanner into `~/.local/bin` after checking its reviewed
 release SHA-256. Put that directory on PATH, then run `make image-vuln` with Docker available.
 The target builds and scans the current ordinary base, locked-client, network and filesystem
-images by immutable image ID; it does not change network approval or qualification. Builds use
+images by immutable image ID. It does not change network approval or qualification. Builds use
 only release-owned embedded sources. Reports and build logs go into a fresh folder under
-`.agent/image-vuln/` (override with `OUT=<directory>`); CI retains these as artifacts even on failure.
+`.agent/image-vuln/` (override with `OUT=<directory>`). CI retains these as artifacts even on failure.
 
 The image check fails on HIGH/CRITICAL findings with a published fixed version. Findings without
-a published fix remain in the full JSON reports and visible per-image counts; they do not fail
+a published fix remain in the full JSON reports and visible per-image counts. They do not fail
 this policy. Passing the policy does not mean an image is vulnerability-free.
 It also fails on build, scanner or database errors and missing expected package inventories.
 No vulnerability ignore file or ambient Trivy configuration is applied. The filesystem image
-carries its runtime C library inventory; the check also requires Go binary inventories and the
+carries its runtime C library inventory. The check also requires Go binary inventories and the
 installed direct npm packages at their pinned versions. The separate lock audit includes packages
-for other platforms; each image scan covers the Docker daemon's native architecture.
+for other platforms. Each image scan covers the Docker daemon's native architecture.
 
 A clean scan covers the packages Trivy can identify. It does not prove the absence of flaws in
 bundled native binaries, establish exploitability of advisory matches, or replace provider-client
@@ -146,7 +146,7 @@ qualification. Updating pins still follows the provider-client qualification pro
 | Local iteration | `make check-local SCOPE=<owner>` | the docs or rules checks, or an owner's checks and its reverse consumers |
 | Blocking | `make check` | formatting, vet and Staticcheck (both with and without the test build tags), ShellCheck, `go build ./...`, govulncheck, the npm lockfile audit, unit tests under `-race` (CI also runs them plain, with only the required host programs on PATH), deterministic provider process E2E, tagged process-control races, generated docs, rules cards, maintenance tools, and comment alignment. Needs no runtime or credentials |
 | Focused deterministic | `make provider-scripted-e2e` · `make acp-scripted-e2e` · `make live-process-control` | provider CLI, loop and fork policy, ACP switching and recovery, and live-harness contracts, all with fixtures |
-| Runtime boundary | `make doctor` · `COOP_RUNTIME=docker make box-runtime-e2e` · `make review-writes-e2e` · `make network-runtime-e2e` · `make task-channel-e2e` · `make ssh-channel-e2e` · `make filesystem-runtime-e2e` | real box isolation, process reaping and signal forwarding, report-only review mounts, filtered networking, the in-box task channel (in the image `coop build` makes, and CI runs it daily), the SSH agent channel (builds the gateway image; CI does not run it), and the filesystem guard (needs an APFS Docker runtime and `COOP_FILESYSTEM_CLIENT_IMAGE` naming a locally built client image; CI doesn't run it). Requires Docker (or Apple `container` for doctor) |
+| Runtime boundary | `make doctor` · `COOP_RUNTIME=docker make box-runtime-e2e` · `make review-writes-e2e` · `make network-runtime-e2e` · `make task-channel-e2e` · `make ssh-channel-e2e` · `make filesystem-runtime-e2e` | real box isolation, process reaping and signal forwarding, report-only review mounts, filtered networking, the in-box task channel (in the image `coop build` makes, and CI runs it daily), the SSH agent channel (builds the gateway image, and CI does not run it), and the filesystem guard (needs an APFS Docker runtime and `COOP_FILESYSTEM_CLIENT_IMAGE` set to a locally built client image, and CI doesn't run it). Requires Docker (or Apple `container` for doctor) |
 | Pinned clients, offline | `make native-roles-e2e` · `make skills-e2e` · `make mcp-e2e` | each pinned client's own role, skill and MCP handling, with no network, in the locked image `coop net setup` builds. No credentials or model calls |
 | Upstream compatibility | provider live targets [below](#live-provider-suites) · `make acp-e2e` | installed CLIs plus isolated credentials. Opt-in, and they consume quota |
 
@@ -199,8 +199,8 @@ make provider-accounts-live-e2e-all
 
 An explicit list uses co:op's normal target syntax. `all` is strict mode: its list of providers
 comes from the registry, every provider must be attempted and must pass, and a missing prerequisite
-can't skip a provider. To select non-default accounts in strict mode, pass an explicit list that
-names every provider in registry order.
+can't skip a provider. To select non-default accounts in strict mode, pass an explicit list of
+every provider in registry order.
 
 Once a provider request starts, auth errors, rate limits, timeouts, wrong output, repository or
 source changes and incomplete cleanup all count as failures. Most probes make one attempt. Resume
@@ -236,7 +236,7 @@ A suite's summary line starts with its stable prefix and reports one of these re
 | `credential_refresh_required` | Sign in to the selected account again. The access token copied for the run would expire before the deadline. |
 | `credential_not_portable` | Select a portable provider credential, one that isn't tied to this host. For Gemini live probes, use a `GEMINI_API_KEY` account stored by co:op or backed by an explicit env var. Live suites automatically use filtered networking for supported API keys. They refuse `GOOGLE_API_KEY` even with open networking. |
 | `not_configured` | Account recovery only: fewer than two accounts are configured for that provider. This result makes no claim about recovery. |
-| `ring_prerequisite` | Fix the named prerequisite. The consult ring started zero paid calls. |
+| `ring_prerequisite` | Fix the reported prerequisite. The consult ring started zero paid calls. |
 | `failed` with `attempted=true` | Treat it as a compatibility failure in the upstream CLI or provider. Reproduce the syntax or policy problem with the deterministic fixture. |
 | `repository_changed`, `source_changed`, `cleanup_failed`, `harness_failed` | Treat it as a local isolation or harness defect. These results override provider success. |
 
@@ -263,7 +263,7 @@ proves Claude's shared MCP route, and it requires a shared MCP tool call from ev
 
 After a client pin changes, run the smallest live suite it affects, once you know that suite's scope
 and billing. Clear `COOP_IMAGE` and `COOP_BASE_IMAGE` (in the shell and in coop.conf) first. An
-open-network suite runs whatever image they name, so it wouldn't test co:op's own pinned clients.
+open-network suite runs whatever image they select, so it wouldn't test co:op's own pinned clients.
 
 No report is saved. A live run proves that run only, and a missing run stays unverified, never
 waived. Builds, CI and releases make no model calls and never wait for a live run.
