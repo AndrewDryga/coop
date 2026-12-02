@@ -174,7 +174,7 @@ func TestSessionHTTPCapabilitiesAdvertiseSupportedVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	example := regexp.MustCompile("(?m)^\\| `GET` \\| `/v1/capabilities` \\| `([^`]+)`").FindSubmatch(reference)
+	example := regexp.MustCompile("(?s)`GET /v1/capabilities` returns:\n\n```json\n(.*?)\n```").FindSubmatch(reference)
 	var documented map[string]any
 	if example == nil || json.Unmarshal(example[1], &documented) != nil || !reflect.DeepEqual(documented, document) {
 		t.Fatalf("docs/session-api.md capabilities example = %s, daemon answers %s", example, response.Body.String())
