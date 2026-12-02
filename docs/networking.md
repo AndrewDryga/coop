@@ -328,8 +328,10 @@ The following servers still run with their secrets inside the box, and the launc
 - a server whose secret is in two places, or whose secret header is anything other than literal
   text followed by one variable reference
 - a server whose URL isn't plain `https` on port 443
-- every server, when the box has no network to reach a helper on (Apple's `container` runtime,
-  `--network none` or `--network container:…` in your runtime arguments)
+- every server, when the box can't reach a helper: on Apple's `container` runtime, or with
+  `--network none` or `--network container:…` in your runtime arguments. This happens only when
+  co:op has no sign-in or API key for the agent. With one, such a run doesn't start, because the
+  [provider broker](#provider-credentials-stay-outside-the-box) needs the same network.
 
 ## API secrets
 

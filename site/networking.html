@@ -508,8 +508,10 @@ allows exact paths for streamable HTTP and the same-host routes described above 
 <li>a server whose secret is in two places, or whose secret header is anything other than literal
 text followed by one variable reference</li>
 <li>a server whose URL isn&#39;t plain <code>https</code> on port 443</li>
-<li>every server, when the box has no network to reach a helper on (Apple&#39;s <code>container</code> runtime,
-<code>--network none</code> or <code>--network container:…</code> in your runtime arguments)</li>
+<li>every server, when the box can&#39;t reach a helper: on Apple&#39;s <code>container</code> runtime, or with
+<code>--network none</code> or <code>--network container:…</code> in your runtime arguments. This happens only when
+co:op has no sign-in or API key for the agent. With one, such a run doesn&#39;t start, because the
+<a href="#provider-credentials-stay-outside-the-box">provider broker</a> needs the same network.</li>
 </ul>
 </section><section class="doc-section reference-section" id="api-secrets"><h2>API secrets</h2>
 <p>Your app can use a real API token on the requests you approve while the box holds only a fake
