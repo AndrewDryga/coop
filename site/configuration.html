@@ -124,7 +124,7 @@
       <article class="docs-main reference-content" aria-label="Reference">
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
 <p>co:op reads its settings from environment variables, from <code>~/.config/coop/coop.conf</code> and from the
-committed <code>.agent/project.yaml</code>. The <a href="https://coop.dryga.com/docs.html#config">website guide</a>
+committed <code>.agent/project.yaml</code>. The <a href="https://coop.dryga.com/docs.html#config">overview</a>
 lists the settings you&#39;re most likely to change.</p>
 </section><section class="doc-section reference-section" id="environment-variables"><h2>Environment variables</h2>
 <p>Set these in your shell or in <a href="#coopconf"><code>coop.conf</code></a>. On/off settings take <code>1</code>/<code>true</code>/<code>yes</code>/<code>on</code>
@@ -172,7 +172,7 @@ or <code>0</code>/<code>false</code>/<code>no</code>/<code>off</code> in any let
 <tr>
 <td><code>COOP_<wbr/>HOME_<wbr/>IN_<wbr/>BOX</code></td>
 <td><code>/home/node</code></td>
-<td>The box&#39;s home folder, where agent homes and instructions mount.</td>
+<td>The box&#39;s home folder, where provider folders and instructions mount.</td>
 </tr>
 <tr>
 <td><code>COOP_<wbr/>RUN_<wbr/>ARGS</code></td>
@@ -207,7 +207,7 @@ or <code>0</code>/<code>false</code>/<code>no</code>/<code>off</code> in any let
 <tr>
 <td><code>COOP_<wbr/>HOMES</code></td>
 <td><code>1</code></td>
-<td>Mounts each selected agent&#39;s home for this repo into the box: its settings, memory and history. Agents sign in through their homes, so with <code>0</code> an agent runs only offline, and co:op refuses presets, peers and fork sessions.</td>
+<td>Mounts each selected agent&#39;s provider folder for this repo into the box: its settings, memory and history. Agents sign in through these folders, so with <code>0</code> an agent runs only offline, and co:op refuses presets, peers and fork sessions.</td>
 </tr>
 <tr>
 <td><code>COOP_<wbr/>EGRESS</code></td>
@@ -418,11 +418,11 @@ working, that answer is lost and needs a retry.</p>
 </tr>
 <tr>
 <td><code>preflight.enabled</code></td>
-<td>Runs the task queue cleanup before every loop in this project.</td>
+<td>Runs the queue check (preflight) before every loop in this project.</td>
 </tr>
 </tbody>
 </table></div></div>
-<p>The <code>--preflight</code> flag turns on the same cleanup for one run.</p>
+<p>The <code>--preflight</code> flag turns on the same check for one run.</p>
 <h3 id="command-valued-settings">Command-valued settings</h3>
 <p>co:op splits <code>COOP_GATE</code>, <code>COOP_RUN_ARGS</code>, <code>COOP_EDITOR</code> and the <code>COOP_&lt;AGENT&gt;_CMD</code> overrides into
 arguments. Single and double quotes group text into one argument, and <code>\</code> escapes a character.
@@ -585,7 +585,7 @@ When a server changes its host key, set <code>host_key:</code> to the new finger
   env:
     DATABASE_URL: postgres://postgres:test@db:5432/app_test
 </code></pre></div>
-<p><code>review.env</code> values are literal strings, set only in the check&#39;s box. Names beginning with <code>COOP_</code>
+<p><code>review.env</code> values are literal strings, set only in the check&#39;s box. Variables that start with <code>COOP_</code>
 are reserved. A controller review with open networking starts the services in <code>review.compose</code>
 before the check, then removes them and their volumes. <code>coop fork review --gate</code> doesn&#39;t start
 them.</p>

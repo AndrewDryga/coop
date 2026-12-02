@@ -50,10 +50,8 @@ git clone https://github.com/AndrewDryga/coop && cd coop && make install
 mode.
 [Upgrading](../MIGRATING.md) lists what to change when a new version needs it.
 
-`coop update` and `install.sh` check a release the same way. Both always check the archive against
-the release's `checksums.txt`. When [cosign](https://github.com/sigstore/cosign) is installed, both
-also verify the release signature and stop if it is missing or does not match. Without cosign, the
-signature is not checked. To check it yourself, see [Verifying a download](#verifying-a-download).
+`coop update` and `install.sh` check a release the same way, described in
+[Verifying a download](#verifying-a-download). Without cosign, the signature is not checked.
 
 ## Verifying a download
 
@@ -63,7 +61,7 @@ fetch it from `https://raw.githubusercontent.com/AndrewDryga/coop/main/install.s
 The script checks the archive against the release's `checksums.txt` with `sha256sum` or `shasum`, and
 stops if the file or the tool is missing. If [cosign](https://github.com/sigstore/cosign) is
 installed, it also verifies the release signature, which proves `checksums.txt` came from the release
-workflow for that tag.
+workflow for that tag, and stops if the signature is missing or does not match.
 
 To verify a release yourself before you run anything, download the release files. Set `VER` to a tag from the
 [releases page](https://github.com/AndrewDryga/coop/releases). The Mac example is for Apple silicon

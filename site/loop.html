@@ -121,7 +121,7 @@
 <p><code>coop loop</code> works through your task queue unattended, with a fresh agent for each task. When the
 queue is empty, or only tasks reserved by other agents remain, a reviewer checks the work this run
 completed and reopens anything unfinished. Tasks that need your decision wait for you. Start with
-the <a href="https://coop.dryga.com/docs.html#loop">loop guide</a>, or use this page for the details.</p>
+the <a href="https://coop.dryga.com/docs.html#loop">overview</a>, or use this page for the details.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop init                 # scaffold AGENTS.md, the .agent/ working folder, and the hooks
 coop tasks add &#34;...&#34;      # add a task (a folder under .agent/tasks/00_todo/)
 coop loop claude          # a fresh agent per task, then the final review
@@ -133,12 +133,13 @@ says. The task&#39;s state is the directory that holds it: <code>00_todo/</code>
 shows the states without it.</p>
 <p>Before starting an agent, the loop claims the next task in <code>00_todo/</code> on the host, or resumes one
 left in <code>10_in_progress/</code>. The agent starts with an empty context window and works only on that
-task. Tasks run in folder order, and <code>priority: high</code> or <code>priority: low</code> in a task&#39;s frontmatter
+task. This page calls that agent the task&#39;s worker. Tasks run in folder order, and <code>priority: high</code> or <code>priority: low</code> in a task&#39;s frontmatter
 moves it ahead or back.</p>
 <p>Start the loop with an agent (<code>claude</code>, <code>codex</code>, <code>gemini</code> or <code>grok</code>) or a preset that defines the
 lead agent. To run a custom command for each task, set <code>work.command</code> in <code>.agent/loop.yaml</code>. That
-command replaces the whole iteration command and turns off preflight, the review after each task,
-the final review and verify. Pass an agent or preset anyway: the box starts with that agent&#39;s
+command replaces the whole iteration command and turns off every other step: the queue check
+before work (preflight), the review after each task, the final review and the optional pass after
+it (verify). Pass an agent or preset anyway: the box starts with that agent&#39;s
 account and network settings.</p>
 <p>When the agent reaches a rate or usage limit, the loop switches to the next configured target. If
 every target is limited, the loop waits with a countdown until one can run, then retries the same
@@ -179,13 +180,13 @@ stays in <code>00_todo/</code> or <code>10_in_progress/</code>, with a one-line 
 <p><code>coop tasks watch</code> shows the reason too, and an interactive box&#39;s <code>tasks_claim</code> refuses the task.
 <code>coop tasks claim &lt;id&gt;</code> on the host still works. A run that stops because only such tasks remain
 exits <code>1</code>, and its final report gives the reason and says to continue in a host session.</p>
-<p>A worker in a box records the reason with <code>tasks_update_state</code>, after saving its prepared
-candidate and evidence, the checks still pending in <code>state.md</code>, and the next action. The worker
+<p>A worker in a box records the reason with <code>tasks_update_state</code>, after saving the changes it
+prepared and its evidence, the checks still pending in <code>state.md</code>, and the next action. The worker
 should also keep a patch of the task&#39;s changes in <code>artifacts/</code>, with its base revision and changed
 paths, and leave unrelated edits in the checkout unchanged. The worker then stops, without
 completing the task or blocking it for a decision. Continue the task in a host session. Only the
 host removes <code>needs_host</code> from <code>task.md</code>, once the task can run in a box again.</p>
-<p>A fork keeps its assignment and candidate. Run the host check in the fork&#39;s workspace and record
+<p>A fork keeps its assignment and its prepared changes. Run the host check in the fork&#39;s workspace and record
 the results in the fork&#39;s copy of the task folder, then remove <code>needs_host</code> from both the
 project&#39;s <code>task.md</code> and the fork&#39;s copy. Notes added only to the project&#39;s copy don&#39;t reach the
 fork&#39;s. A newer reason in the fork&#39;s copy stays when you remove only the project&#39;s line.</p>
@@ -319,10 +320,10 @@ that value.</p>
 <code>state.md</code>, which co:op finalizes before the review. The reviewer inspects the code and test
 coverage, and relies on that record instead of running the checks again. If a check is missing,
 failed or outdated, the reviewer reopens the task and tells the worker what to check.</p>
-<p>If your project runs its broad gate once at the end of a batch, say so in <code>AGENTS.md</code> and in
-<code>signoff.prompt</code>. Workers on narrow tasks then leave that gate to the final review, which reopens
-the latest task to run it. If the gate passes, that worker records the result without a new
-commit. If it fails, the worker fixes the cause.</p>
+<p>If your project runs its full checks once at the end of a batch, say so in <code>AGENTS.md</code> and in
+<code>signoff.prompt</code>. Workers on narrow tasks then leave those checks to the final review, which
+reopens the latest task to run them. If they pass, that worker records the result without a new
+commit. If one fails, the worker fixes the cause.</p>
 <p>By default (<code>writes: tasks</code>), the reviewer can only report findings: the repository and task
 queues are read-only. The reviewer&#39;s reply ends with a PASS or FAIL verdict that lists the task
 IDs to reopen. co:op checks the whole verdict and reopens those tasks in one transaction.
@@ -375,12 +376,12 @@ changed commits with the trailer are still refused, and co:op lists them.</p>
 <p>If the loop warns at startup that an unfinished task has several commits with its <code>Coop-Task</code>
 trailer, a loop can&#39;t finish that task. Finish the work, then close the task on the host with
 <code>coop tasks done &lt;id&gt;</code> while no loop is running. You don&#39;t need to rewrite its commits.</p>
-<p>Configure the loop in one committed <code>.agent/loop.yaml</code>, with a section per stage:</p>
+<p>Configure the loop in one committed <code>.agent/loop.yaml</code>, with a section per step:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Final review table"><table class="ref">
 <thead>
 <tr>
 <th scope="col">Section</th>
-<th scope="col">Stage</th>
+<th scope="col">Step</th>
 </tr>
 </thead>
 <tbody>
@@ -414,20 +415,20 @@ signoff:
   prompt: |
     Check that user-visible changes are described in the changelog.
 </code></pre></div>
-<p>Set <code>agent:</code> for <code>work</code>, <code>between</code>, <code>signoff</code> or <code>verify</code> to choose that stage&#39;s models. Each
-takes a list of targets (<code>provider[:model][/effort][@account]</code>) or presets, tried in order at a
+<p>Set <code>agent:</code> for <code>work</code>, <code>between</code>, <code>signoff</code> or <code>verify</code> to choose that step&#39;s models. Each
+takes a list of targets (<code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;]</code>) or presets, tried in order at a
 usage limit. A preset runs its lead targets at its place in the list. An entry that is neither
-stops the loop before it starts, with the stage in the message. Without <code>agent:</code>, <code>signoff</code> uses
+stops the loop before it starts, with the step in the message. Without <code>agent:</code>, <code>signoff</code> uses
 the work agent, and <code>between</code> and <code>verify</code> use the <code>signoff</code> agent. In the example, a stronger
 model reviews work done by a cheaper one.</p>
-<p>Every stage except <code>work</code> also accepts a <code>prompt:</code>, which adds to co:op&#39;s built-in checks and
-doesn&#39;t replace them:</p>
+<p>Every step except <code>work</code> also accepts a <code>prompt:</code>:</p>
 <ul>
 <li><code>signoff.prompt</code> adds checks to the final review, such as a CHANGELOG entry or regenerated
 docs. co:op reopens a task that fails one, as it does for a built-in check.</li>
 <li><code>preflight.prompt</code> adds an agent pass to co:op&#39;s host-side preflight.</li>
-<li><code>between.prompt</code> sets the review after each completed task, which can reopen the task.</li>
-<li><code>verify.prompt</code> sets the pass after the final review.</li>
+<li><code>between.prompt</code> sets the review after each completed task, which can reopen the task. It is
+required when <code>between</code> is enabled.</li>
+<li><code>verify.prompt</code> sets the pass after the final review. It is required when <code>verify</code> is enabled.</li>
 </ul>
 <p>The review after each task is off until you set <code>between.enabled</code> and a prompt. A task that
 changes a file defining the gate is always reviewed before the next task starts, with the
@@ -445,7 +446,7 @@ Restart the loop to apply a change to it.</p>
 changed the gate. Run the command the loop prints to review that task before other work. The
 final review also stops if co:op can&#39;t read the run&#39;s changes.</p>
 <p>The same file holds <code>signoff.rounds</code>, <code>preflight.enabled</code>, <code>between.enabled</code>, <code>verify.enabled</code>,
-<code>work.command</code> and <code>mcp: false</code>, which runs every stage without the shared MCP servers (<code>--no-mcp</code>
+<code>work.command</code> and <code>mcp: false</code>, which runs every step without the shared MCP servers (<code>--no-mcp</code>
 does that for one run). Every field is optional, and without the file co:op uses its built-in
 defaults. <code>coop init</code> writes a starter file with every setting commented out.</p>
 </section><section class="doc-section reference-section" id="the-agent-folder"><h2>The .agent/ folder</h2>
@@ -616,7 +617,7 @@ worker on the system where it started, because co:op can&#39;t check it from her
 name. Running it twice is safe.</p>
 <p>Remove an unused fork with <code>coop fork rm &lt;name&gt;</code>. <code>--yes</code> skips the confirmation prompt.
 <code>--force</code> may stop a detached worker and discard uncommitted or unmerged Git work, the reviewed
-candidate and pending proposals. <code>--force</code> also returns the fork&#39;s assigned tasks to their
+commits and proposed tasks. <code>--force</code> also returns the fork&#39;s assigned tasks to their
 original queue.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="usage-reports.html"><span>Previous</span>Usage and billing</a><a class="docs-pager-next" href="forks.html"><span>Next</span>Forks and review</a></nav>

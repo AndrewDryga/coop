@@ -230,7 +230,7 @@ agent, or running another box on the same repository and account, can change sev
 </section><section class="doc-section reference-section" id="what-each-run-can-see"><h2>What each run can see</h2>
 <p>A box gets provider folders only for the agents its run uses: the lead (the agent you started),
 the peers you add with <code>--peer</code> and the providers of a preset&#39;s consult and delegate roles.
-<code>coop shell</code>, <code>coop run</code> and maintenance boxes get none. <code>coop login</code> runs with a separate home
+<code>coop shell</code>, <code>coop run</code> and maintenance boxes get none. <code>coop login</code> runs with a provider folder
 for that one provider and no project mounted.</p>
 <p>API keys and OAuth access and refresh tokens stay outside every box that runs an agent. Each run
 has a broker that adds the credentials to requests sent to the selected providers, and the host
@@ -407,7 +407,7 @@ or preset on its command: <code>coop fork &lt;name&gt; &lt;target|preset&gt; --l
 <li>the target&#39;s <code>:model</code></li>
 <li>the active entry of the preset&#39;s fallback list</li>
 <li><code>COOP_&lt;AGENT&gt;_MODEL</code></li>
-<li>a model baked into <code>COOP_&lt;AGENT&gt;_CMD</code></li>
+<li>a model set in <code>COOP_&lt;AGENT&gt;_CMD</code></li>
 <li>the agent CLI&#39;s own default</li>
 </ol>
 <h3 id="reasoning-effort">Reasoning effort</h3>
@@ -646,7 +646,7 @@ roles:
 </code></pre></div>
 <h3 id="run-a-preset">Run a preset</h3>
 <p>Use a preset in place of an agent. A target in that position
-(<code>&lt;agent&gt;[:model][/effort][+fast][@account]</code>) runs that agent with no preset:</p>
+(<code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][+fast][@&lt;account&gt;]</code>) runs that agent with no preset:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run a preset code example" tabindex="0"><code class="language-bash">coop presets init                # create the starter frontier preset and its prompt files
 coop frontier                    # an interactive run of its lead, with its roles
 coop loop frontier               # a loop: the lead switches targets at a usage limit

@@ -1,7 +1,7 @@
 # Editors, MCP and controllers
 
 Use this reference to connect an editor over ACP, define MCP servers once for every agent, or run
-co:op as a worker for a controller. For a shorter introduction, see the guide's
+co:op as a worker for a controller. For a shorter introduction, see the overview's
 [Editors](https://coop.dryga.com/docs.html#editors),
 [MCP servers](https://coop.dryga.com/docs.html#mcp-remote) and
 [Remote sessions](https://coop.dryga.com/docs.html#remote-sessions) sections.
@@ -14,8 +14,9 @@ the box. We call this an editor session.
 
 ### Set up Zed
 
-1. Install co:op. The [install script](install.md) puts `coop` in `~/.local/bin` and builds the box
-   image, which includes the ACP adapters. Check that your shell can find `coop`:
+1. Install co:op. The [install script](install.md) puts `coop` in `~/.local/bin`. If it finds
+   Docker, it also builds the box image, which includes the ACP adapters. Check that your shell can
+   find `coop`:
 
 ```bash
 command -v coop      # for example /Users/you/.local/bin/coop
@@ -109,8 +110,8 @@ provider's settings say, and ignores the editor's permission `mode` setting. The
 those calls can reach, and co:op refuses an agent's requests for
 [files and terminals on your computer](#files-and-terminals-on-your-computer).
 
-co:op keeps an editor session's agent home in
-`~/.config/coop/agents/<agent>/acp-homes/<repository-key>/home/`. Each repository has its own home,
+co:op keeps an editor session's provider folder in
+`~/.config/coop/agents/<agent>/acp-homes/<repository-key>/home/`. Each repository has its own folder,
 shared by the provider's accounts, so you can switch accounts during a thread without losing the
 conversation or exposing another project's threads. `coop <agent>` and `coop loop` runs use
 separate homes.
@@ -185,7 +186,7 @@ work with it, and only the presets that can run in full under those network rule
 | Gemini | an AI Studio API key or importable plain OAuth account, but not Vertex |
 | Grok | its OAuth login |
 
-co:op refuses a Vertex `GOOGLE_API_KEY` in every network mode. co:op's credential broker keeps API
+co:op refuses a Vertex `GOOGLE_API_KEY` in every network mode. co:op's provider broker keeps API
 keys and OAuth grants outside the box.
 
 Switching providers never widens the session's network access. If the target asks for an
@@ -324,7 +325,8 @@ format. Add your servers to it:
 To use a file other than `~/.config/coop/agents/mcp.json`, set `COOP_MCP_FILE` to its absolute
 path. If no file exists at that path, co:op refuses to start the run.
 
-Keep the file outside repositories, companion repositories, agent homes and editor session homes.
+Keep the file outside repositories, companion repositories and provider folders, including those
+of editor sessions.
 co:op mounts those directories in full, which would expose the file to the box, so co:op refuses a
 `COOP_MCP_FILE` in any of them before launch, even if the file is empty or doesn't exist yet. The
 file must also:
@@ -406,8 +408,8 @@ The network mode decides which MCP servers a box can reach and where co:op keeps
 
 #### Filtered runs
 
-In a filtered run, co:op's credential broker keeps a server's `bearer_token_env_var` token outside
-the box and sends it to the server for the agent. The box gets a config that points to a loopback
+In a filtered run, the run's broker keeps a server's `bearer_token_env_var` token outside the
+box and sends it to the server for the agent. The box gets a config that points to a loopback
 listener and reads `COOP_MCP_TOKEN_<n>`, a variable that holds a fake value. The fake value works
 only for this server during this run. In an editor session, the ACP adapter also receives only the
 fake value.
@@ -439,13 +441,7 @@ if the project has no network. On that network, only the fake value gives access
 launch, co:op lists the servers whose secrets stay outside the box.
 
 A server the helper can't handle still works, but its secret stays inside the box. co:op reports
-each such server and the reason at launch. This happens for:
-
-- a server whose secret is in two places, or whose secret header is anything other than literal
-  text followed by one variable reference
-- a URL that is not plain `https` on port 443
-- every server, when the box can't reach a helper container (Apple's `container` runtime,
-  `--network none`, `--network container:…`)
+each such server and the reason at launch. [Open runs](networking.md#open-runs) lists the cases.
 
 Remote sessions with open networking use the same helper, with the same exceptions.
 

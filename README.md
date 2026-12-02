@@ -37,7 +37,7 @@ Agents act on what they read in code, docs, issues and web pages, even when an a
 - A comment hidden in a README can tell your agent to post your SSH key in an issue. In the box
   there is no key to post.
 - A package the agent installs can try to send your `.env` to a stranger's server. In the box,
-  `.env` is an empty file, and with filtered networking, the default, that server can't be reached.
+  `.env` can't be read, and with filtered networking, the default, that server can't be reached.
 
 The agent can still change or delete files in the project you give it. For a cleanup or a large
 refactor, use a [fork](https://coop.dryga.com/forks.html), so you review the changes before they
@@ -83,13 +83,12 @@ Code, `--dangerously-bypass-approvals-and-sandbox` for Codex, `--yolo` for Gemin
 can reach, so you don't have to approve every command.
 
 The agent edits your checkout directly, at the same path it has on your computer, so you and your
-editor see its changes as it makes them. If you have unfinished work there, give the agent
-[its own fork](https://coop.dryga.com/forks.html) and review its changes separately.
+editor see its changes as it makes them.
 
 Arguments after `coop claude` go to Claude Code: `coop claude --continue` resumes its last session
-in the box, and `coop claude -p "…"` runs one prompt and exits. co:op handles `--help`, `-h`,
-`--peer`, `--egress` and a leading `help` or `login` itself. Put `--` before one of them to pass it
-to the agent, as in `coop claude -- --help`.
+in the box, and `coop claude -p "…"` runs one prompt and exits. co:op handles its own options,
+such as `--help`, `--peer` and `--egress`, and a leading `help` or `login`. Put `--` before one of
+them to pass it to the agent, as in `coop claude -- --help`.
 
 Other ways into the box:
 
@@ -109,8 +108,8 @@ limits yourself.
 ## What stays out of the box
 
 - Your home folder, SSH keys, cloud logins and other repos. The box mounts one folder: your project.
-- Secret files in the project. `.env`, private keys and the files you list in `.coopignore` are
-  empty in the box, and `coop secrets find` finds secrets left in your code.
+- Secret files in the project. The box can't read `.env`, private keys or the files you list in
+  `.coopignore`, and `coop secrets find` finds secrets left in your code.
 - Your app's API tokens. With [`coop secrets add`](https://coop.dryga.com/secrets.html#api-secrets),
   the box gets a fake value for each token, and co:op replaces it with the real token only on
   requests you approve.

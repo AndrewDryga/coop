@@ -7,7 +7,7 @@ each run enforces this.
 
 Filtering works on the network itself, so changing proxy settings can't bypass the rules. The same
 rules apply to every tool in the box: the provider CLI, `curl`, an SDK or a subprocess. The
-[credential broker](#provider-credentials-stay-outside-the-box) for API-key and subscription
+[provider broker](#provider-credentials-stay-outside-the-box) for API-key and subscription
 accounts works behind the packet filter and doesn't replace it.
 
 `coop net` shows what a new run in this project can reach, and why. `coop net runs` lists recorded
@@ -79,7 +79,7 @@ and starts the run only if Docker is running and all five pass. Later runs skip 
 the saved results are still valid. You still need to [approve](#asking-for-access) what each
 project can reach.
 
-The checks use co:op's pinned gateway and locked client images with the selected Docker daemon, and
+The checks use co:op's pinned gateway and client images with the selected Docker daemon, and
 co:op builds those images if needed.
 
 Run `coop net setup` to do these checks ahead of time, for example before an unattended run, after
@@ -440,7 +440,7 @@ Review the Dockerfile and the files it copies, then build the image on the host 
 `coop build --egress filtered`, or with plain `coop build` when the project's effective network
 mode is filtered. The review matters because the build runs project instructions with ordinary
 Docker networking: `--egress` selects the image to build and doesn't filter traffic during the
-build. co:op uses its locked client image as the base and tags the result
+build. co:op uses its client image as the base and tags the result
 `coop-<repo>-<path hash>-filtered:<hash>`. The build then saves approval for the image's exact
 inputs outside the agent's mounts. If saving approval fails, the command fails even if Docker
 finished the build.
@@ -484,7 +484,7 @@ file instead. Pointing `box.dockerfile` at another Dockerfile still needs a revi
 Before starting the box, co:op checks the built image, because the Dockerfile's `FROM` line can't
 show what the image contains. Two checks must pass:
 
-1. The locked image's layers must be the first layers of the built image, so the box is that exact
+1. The client image's layers must be the first layers of the built image, so the box is that exact
    image plus your own layers.
 2. Every pinned client entry point must match the file in the locked image byte for byte. This
    includes each launcher, the program it execs, and the native binaries it needs. co:op reads them
@@ -584,8 +584,7 @@ report on stderr under `Networking stats:`. Before the report, co:op prints why 
 in `The Coop box has stopped: main process exited with status 0.` When Ctrl-C reached `coop`, the
 reason is `interrupted by Ctrl-C`.
 
-If you press Ctrl-C before the box starts, co:op removes what it set up for the run, prints
-`Stopped before the box started.` and exits `130`, with no network report.
+A run you stop with Ctrl-C before the box starts has no network report.
 
 What the report shows depends on what co:op could record:
 
@@ -637,7 +636,7 @@ refuses it and shows the longer prefixes you can use.
 
 co:op keeps a finished run's record for 90 days after it ends. If cleanup is still pending, co:op
 keeps the record until cleanup finishes. A worker session's runs are kept for as long as the
-session, so its network evidence and final receipt never change.
+session, so its network evidence and final record never change.
 
 Each run also keeps a copy of the rules it started with, which the `--run` option below reads. co:op
 removes the saved copy of a launch's rules only when no retained run record refers to it and no
@@ -707,7 +706,7 @@ says that instead and offers to add them. See [project services](#project-servic
 
 Plain `coop approve` doesn't allow any file exposure. With mount protection, a launch may refuse
 hidden files that stay readable under another letter case. To review that permission as well, use
-`coop approve --case-exposure`. A run that uses eBPF enforcement protects those files without this
+`coop approve --case-exposure`. A run that uses eBPF protection keeps those files hidden without this
 approval. See [hiding secrets](secrets.md).
 
 ### Pending requests
@@ -795,7 +794,7 @@ show the project's canonical folder path but never the saved access, so run `coo
 want to see the mode and rules.
 
 When you confirm in the terminal, the command removes only that approval record.
-`.agent/project.yaml`, run records, their receipts and this host's setup results stay. Until you
+`.agent/project.yaml`, run records and this host's setup results stay. Until you
 run `coop approve` again, only offline runs of that project start.
 
 If the approved path was a symlink, the approval belongs to the directory it pointed to. Once both
@@ -835,5 +834,5 @@ followed by the causes and what to do next. An unreadable run record doesn't sto
 others: co:op lists the records it couldn't read and exits 1.
 
 Recovery removes only that run's resources, using their exact names and the run's labels. Recovery
-never matches a name prefix or runs a general prune. A recovered run gets a final receipt marked
+never matches a name prefix or runs a general prune. A recovered run gets a final record marked
 `partial`, with the workload outcome `supervisor_lost`.

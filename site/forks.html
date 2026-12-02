@@ -135,8 +135,8 @@ coop fork rm perf        # or delete the fork and its work
 <p><code>coop fork &lt;name&gt; &lt;target&gt;</code> creates a fork, and <code>coop fork &lt;name&gt;</code> reopens it. The target can be an
 agent, as in <code>coop fork perf codex</code>, or include the model and account, as in
 <code>coop fork perf codex:gpt-6-astra@work</code>. With a preset, as in <code>coop fork perf frontier</code>, the
-preset&#39;s lead runs the fork. The <a href="https://coop.dryga.com/docs.html#forks">forks guide</a> has a short
-overview of the workflow.</p>
+preset&#39;s lead runs the fork. The <a href="https://coop.dryga.com/docs.html#forks">overview</a> has a short
+introduction to the workflow.</p>
 <p>An ordinary fork keeps the agent&#39;s edits out of your checkout while it works, but you still need to
 trust what it writes. Git can share object files between the fork and your repo, and Git or editor
 settings the agent writes can run code when you open the fork on your computer. Use
@@ -343,7 +343,7 @@ explains.</p>
 repository you delete without <code>coop fork rm</code> leaves its records. To remove them, run
 <code>coop fork rm --gone</code> at a terminal, from any folder. The command lists the repositories that no
 longer exist, then asks before it removes their records and any record folders that hold only unused
-lock files. <code>--yes</code> skips the question, but not the terminal.</p>
+lock files. <code>--yes</code> skips the question, but the command still needs a terminal.</p>
 <p>A repository counts as gone only when it and its forks folder are missing, while the folder that
 held the repository still holds other files and is on the same disk as the folder above it. co:op
 keeps the records of every other repository: one on a disk that isn&#39;t connected, one whose whole

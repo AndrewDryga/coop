@@ -57,7 +57,7 @@ agent, or running another box on the same repository and account, can change sev
 
 A box gets provider folders only for the agents its run uses: the lead (the agent you started),
 the peers you add with `--peer` and the providers of a preset's consult and delegate roles.
-`coop shell`, `coop run` and maintenance boxes get none. `coop login` runs with a separate home
+`coop shell`, `coop run` and maintenance boxes get none. `coop login` runs with a provider folder
 for that one provider and no project mounted.
 
 API keys and OAuth access and refresh tokens stay outside every box that runs an agent. Each run
@@ -268,7 +268,7 @@ If several settings choose a model, the most specific wins:
 1. the target's `:model`
 2. the active entry of the preset's fallback list
 3. `COOP_<AGENT>_MODEL`
-4. a model baked into `COOP_<AGENT>_CMD`
+4. a model set in `COOP_<AGENT>_CMD`
 5. the agent CLI's own default
 
 ### Reasoning effort
@@ -486,7 +486,7 @@ roles:
 ### Run a preset
 
 Use a preset in place of an agent. A target in that position
-(`<agent>[:model][/effort][+fast][@account]`) runs that agent with no preset:
+(`<agent>[:<model>][/<effort>][+fast][@<account>]`) runs that agent with no preset:
 
 ```bash
 coop presets init                # create the starter frontier preset and its prompt files

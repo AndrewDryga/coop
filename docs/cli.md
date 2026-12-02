@@ -96,8 +96,8 @@ OPTIONS
   --egress <mode>        network access: filtered (default), open or offline
   --allow-domain <host>  allow TLS to this exact host on port 443; repeatable
   --egress-rules <path>  add the network rules in this file
-  --ssh <host>[:<port>]  let ssh sign in to this host with your agent's key,
-                         after you confirm; repeatable
+  --ssh <host>[:<port>]  let ssh sign in to this host with a key from your
+                         SSH agent, after you confirm; repeatable
 
   Put Coop options before --. Everything after it belongs to your command.
   Without --, Coop options end where your command starts.
@@ -142,8 +142,8 @@ OPTIONS
   --egress <mode>        network access: filtered (default), open or offline
   --allow-domain <host>  allow TLS to this exact host on port 443; repeatable
   --egress-rules <path>  add the network rules in this file
-  --ssh <host>[:<port>]  let ssh sign in to this host with your agent's key,
-                         after you confirm; repeatable
+  --ssh <host>[:<port>]  let ssh sign in to this host with a key from your
+                         SSH agent, after you confirm; repeatable
 
 EXAMPLES
   coop shell
@@ -182,8 +182,8 @@ NETWORK OPTIONS
   --egress <mode>        network access: filtered (default), open or offline
   --allow-domain <host>  allow TLS to this exact host on port 443; repeatable
   --egress-rules <path>  add the network rules in this file
-  --ssh <host>[:<port>]  let ssh sign in to this host with your agent's key,
-                         after you confirm; repeatable
+  --ssh <host>[:<port>]  let ssh sign in to this host with a key from your
+                         SSH agent, after you confirm; repeatable
 
 EXAMPLES
   coop claude
@@ -216,8 +216,8 @@ NETWORK OPTIONS
   --egress <mode>        network access: filtered (default), open or offline
   --allow-domain <host>  allow TLS to this exact host on port 443; repeatable
   --egress-rules <path>  add the network rules in this file
-  --ssh <host>[:<port>]  let ssh sign in to this host with your agent's key,
-                         after you confirm; repeatable
+  --ssh <host>[:<port>]  let ssh sign in to this host with a key from your
+                         SSH agent, after you confirm; repeatable
 
 EXAMPLES
   coop codex
@@ -250,8 +250,8 @@ NETWORK OPTIONS
   --egress <mode>        network access: filtered (default), open or offline
   --allow-domain <host>  allow TLS to this exact host on port 443; repeatable
   --egress-rules <path>  add the network rules in this file
-  --ssh <host>[:<port>]  let ssh sign in to this host with your agent's key,
-                         after you confirm; repeatable
+  --ssh <host>[:<port>]  let ssh sign in to this host with a key from your
+                         SSH agent, after you confirm; repeatable
 
 EXAMPLES
   coop gemini
@@ -284,8 +284,8 @@ NETWORK OPTIONS
   --egress <mode>        network access: filtered (default), open or offline
   --allow-domain <host>  allow TLS to this exact host on port 443; repeatable
   --egress-rules <path>  add the network rules in this file
-  --ssh <host>[:<port>]  let ssh sign in to this host with your agent's key,
-                         after you confirm; repeatable
+  --ssh <host>[:<port>]  let ssh sign in to this host with a key from your
+                         SSH agent, after you confirm; repeatable
 
 EXAMPLES
   coop grok
@@ -317,7 +317,7 @@ EXAMPLES
 
 ACCOUNTS
   Without @account, signs in to the agent's default account.
-  Use a name such as @work to keep a separate login.
+  Use a label such as @work to keep a separate login.
   An agent's first account becomes its default, with or without @account.
 
 Show accounts:  coop credentials
@@ -342,9 +342,9 @@ USE AN ACCOUNT
 
   The list marks the default account with "default".
 
-Copy or move an account:       coop help credentials transfer
-Account removal options:       coop help credentials rm
-Models and automatic rotation: coop help models
+Copy or move an account: coop help credentials transfer
+Account removal options: coop help credentials rm
+Models and failover:     coop help models
 
 ==============================================================================
 
@@ -433,7 +433,8 @@ SET REASONING EFFORT
 
   Claude, Codex, and Grok pass the level to their own CLI.
   Gemini takes low or high as its thinking setting, on models Coop can map.
-  A thinking setting you pin on one model in your Gemini settings still wins.
+  A thinking setting you saved for a model in your Gemini settings takes
+  precedence.
 
 CHOOSE AN ACCOUNT
   Add @account after the model. A --peer target takes no @account: peers use
@@ -443,15 +444,16 @@ CHOOSE AN ACCOUNT
   coop credentials
 
 FULL SYNTAX
-  A target is an agent, optionally with a model, effort and account:
+  A target is an agent, optionally with a model, effort, fast mode and
+  account:
 
-  coop <agent>:<model>/<effort>@<account>
+  coop <agent>[:<model>][/<effort>][+fast][@<account>]
   coop codex:gpt-6-astra/high@personal
 
 SET A DEFAULT MODEL
   export COOP_CLAUDE_MODEL=opus
 
-AUTOMATIC ROTATION
+FAILOVER
   Loops and presets can try models in order when one is rate-limited.
   Leave off @account to let Coop also try another signed-in account.
   Add @account when you want to use only that account.
@@ -472,8 +474,8 @@ Usage: coop usage [<agent>[@<account>]]
   Shows your accounts' limits, then a 30-day estimate (≈$.../30d) of what your
   recorded activity would cost at standard API prices, subscription use
   included. The estimate reads Coop and native CLI history on this computer
-  and is not a bill. Name an account to see all its limits and the history
-  its estimate reads.
+  and is not a bill. Add @account, as in coop usage codex@work, to see all
+  of that account's limits and the history its estimate reads.
 
 EXAMPLES
   coop usage
@@ -489,7 +491,7 @@ PROVIDER REPORTS
 EXIT STATUS
   0  any usable history, quota or configured report; failures stay visible
   1  no usable history, quota or configured report
-  2  invalid selector or arguments
+  2  invalid agent, account or arguments
 
 Credentials: coop credentials
 Guide:       https://coop.dryga.com/usage-reports.html
@@ -547,7 +549,7 @@ HOW TO DEFINE A PRESET
   Syntax:
 
     agent:   presets use Coop's standard model, effort, account, and
-             automatic-rotation syntax. For details, see:
+             failover syntax. For details, see:
                coop help models
 
     mode:    controls how a role works
@@ -817,7 +819,8 @@ Usage: coop tasks park <id> ["<reason>"] [--tasks <path>]...
   takes it or returns it to todo. Your reason is saved in the task's log.
   A blocked task's decision is left unanswered and moves with it, so it
   stays open. Release a task in progress before you park it.
-  coop backlog promote brings it back, blocked while its decision is open.
+  coop backlog promote returns it to the queue, blocked while its decision is
+  open.
 
 EXAMPLES
   coop tasks park login-retries "After the release."
@@ -974,7 +977,7 @@ COMMANDS
   rm <id>        delete an idea
 
   Backlog items live in .agent/tasks/xx_backlog/.
-  Agents leave them alone until you promote them.
+  The loop and agents skip them until you promote them.
   Put work that is ready to start directly in coop tasks.
 
 EXAMPLES
@@ -1099,7 +1102,7 @@ OPTIONS
   --max-tasks <n>        pause after N tasks finish or become blocked
   --preflight            before starting, resolve answered decisions and
                          release stale claims
-  --no-preflight         skip that preparation
+  --no-preflight         skip that check
   --no-mcp               run without configured MCP servers
   --debug-on-fail        open a box shell after a failure; retry when you exit
   --egress <mode>        network access: filtered (default), open or offline
@@ -1124,7 +1127,7 @@ STOP AND CONTINUE
   For a background fork loop: coop fork stop <name>
 
 CONFIGURE STEPS: .agent/loop.yaml
-  preflight  optional preparation before starting
+  preflight  optional queue check before starting
   work       the agent that works on each task
   between    optional review after each task
   signoff    final review of completed work
@@ -1152,10 +1155,12 @@ NETWORK ACCESS
   whole loop. See coop help net for rules and approvals.
 
 EXIT STATUS
-  0    review and enabled final checks passed, or the task limit was reached
-  1    the run failed or could not start, final checks failed, or work remains,
-       including work another agent holds; a preset or .agent/loop.yaml that
-       does not load is a run that could not start
+  0    review and enabled final checks passed, or the task limit was reached.
+       Also when this run's review passed and other agents hold the rest
+  1    the run failed or could not start, final checks failed, or work
+       remains. Also when other agents hold every task and this run completed
+       none. A preset or .agent/loop.yaml that does not load is a run that
+       could not start
   2    rejected input, such as an unknown option or target, or a preset name
        nothing defines
   3    stopped for a decision
@@ -1186,9 +1191,8 @@ RUN AND COMPARE
   coop eval compare <before-id> <after-id>  compare two runs without spending
 
   Change your model, preset, loop recipe or Coop build, run the same suite
-  again, then use the two IDs from coop eval runs. Errors are not model-quality
-  failures. Inspect their causes before rerunning. Incomplete grading has no
-  definitive winner.
+  again, then use the two IDs from coop eval runs. An error is a trial with
+  no verdict. See its cause: coop eval inspect <run-id>
 
 CHOOSE A SUITE
   coop eval ls                              list the shipped starter suites
@@ -1209,7 +1213,8 @@ Usage: coop eval run <suite> <target|preset>... --timeout <duration> [<options>]
 
   Each target (<agent>[:<model>][/<effort>][@<account>]) or preset is a
   separate configuration, not a fallback. Presets need a loop suite such as
-  queue. Real runs use your accounts and may spend credits. Dry runs are free.
+  queue. Real runs use your accounts and may spend credits. A dry run spends
+  nothing.
 
 OPTIONS
   --timeout <duration>  time limit for the whole run; required for a real run
@@ -1300,14 +1305,14 @@ coop eval compare: compare before and after without another paid run
 Usage: coop eval compare <before-id> <after-id>
 
   Use IDs from coop eval runs. The first is your baseline and the second the
-  changed configuration, whatever their timestamps.
+  changed configuration, even if the first run is the newer one.
 
   Only runs with final summaries can compare. Different workloads are shown
   separately, never merged into a score. Errors, timeouts and pending trials
-  remain in the requested total. Incomplete grading cannot establish a
-  definitive winner. Change size is a review signal, not a quality score.
-  Per-case counts are summed over configurations and repeats, so use the same
-  matrix for a before/after test.
+  remain in the requested total. Change and its 95% range print only when
+  every trial in both runs passed or failed. Net code is the change in lines
+  of code. Per-case counts are summed over configurations and repeats, so use
+  the same matrix for a before/after test.
 
 Investigate a result: coop eval inspect <run-id>
 
@@ -1488,7 +1493,8 @@ OPTIONS
   -f, --force  allow changes otherwise blocked by the merge policy
   -y, --yes    confirm merging and removal without prompting
 
-  Review the diff first. Your working tree must be clean and the fork stopped.
+  Review first: coop fork review <name>. Your checkout must have no
+  uncommitted changes to tracked files, and the fork must be stopped.
   Coop rebases the commits, runs configured project checks and merges the
   result. --force does not bypass those checks.
 
@@ -1522,8 +1528,10 @@ OPTIONS
 
   Deleting a fork removes its files and local session data, plus its service
   containers and Docker volumes.
-  Assigned tasks return to the project queue. Proposed tasks that have not been
-  imported are discarded. Tasks already imported into the project are kept.
+  A fork that holds assigned tasks, reviewed changes or proposed tasks is
+  deleted only with --force. Its assigned tasks then return to the project
+  queue, and proposed tasks not yet imported are discarded. Tasks already
+  imported into the project are kept.
 
   Coop keeps each project's fork records until you delete its forks. With
   --gone, run from anywhere at a terminal (--yes does not replace a person), it
@@ -1666,8 +1674,9 @@ Usage: coop approve [--case-exposure]
   Confirm the changes to allow new runs to use them.
   If nothing changed, it says so and lists what is approved.
 
-  If a filtered box is stuck because the project's services have no rules, it
-  lists the services and their ports and offers to add and approve the rules.
+  If a filtered box cannot start because the project's services have no rules,
+  it lists the services and their ports and offers to add and approve the
+  rules.
 
   For box.ssh, it reads each new server's host keys after your yes and asks
   you to trust them. Runs then sign in to an approved host without asking.
@@ -1887,7 +1896,7 @@ Usage: coop net recover [<run>]
   Removes containers and temporary volumes left by an interrupted run.
   Without an ID, checks every run waiting for cleanup on this host and
   reports the ones it cleaned up or could not.
-  Running boxes and resources Coop cannot safely identify are left alone.
+  Running boxes and resources Coop cannot safely identify are not removed.
 
   Coop normally retries this cleanup automatically.
 
@@ -2036,8 +2045,7 @@ COOP SETS UP
   - Commit checks. Coop verifies formatting for the languages it detects or
     you choose.
   - Project settings for sandboxed runs, including filtered internet access.
-  - An optional starter Docker Compose file for project services. You can
-    extend it with anything else your project needs.
+  - An optional starter Docker Compose file for project services.
 
 OPTIONS
   --agents <list>       set up Claude, Codex, Gemini, Grok, or all
@@ -2177,9 +2185,10 @@ EDITOR SETUP
   Your editor must support ACP, the Agent Client Protocol.
 
   Without an agent or preset, Coop starts the first signed-in provider in
-  Claude, Codex, Gemini, Grok order, using its default account. This does not
-  pin the choice: use the editor's selectors after connecting.
-  No providers signed in? Run coop login <agent>, then reconnect your editor.
+  Claude, Codex, Gemini, Grok order, using its default account. You can
+  change the provider in the editor's Provider menu after connecting.
+  With no provider signed in, run coop login <agent>, then reconnect your
+  editor.
 
 OPTIONS
   --peer <target>        start a read-only peer agent (no @account); repeatable
@@ -2189,7 +2198,7 @@ OPTIONS
   --egress-rules <path>  add the network rules in this file
 
 SWITCHING AGENTS
-  Use the editor's Provider and Account controls to change who runs the session.
+  Use the editor's Provider and Account menus to change who runs the session.
   A preset chooses its agents automatically. Select None in Preset to choose
   a provider or account yourself.
 
@@ -2204,8 +2213,8 @@ SWITCHING AGENTS
 PROJECT BOX
   With filtered networking the editor connects even when this project's box
   cannot start yet. Messages are held, the thread says why, and the session
-  moves onto the box once it is ready. Approved build files rebuild by
-  themselves. New or changed ones need coop build, or /build in the thread,
+  moves onto the box once it is ready. Coop rebuilds approved build files
+  without asking. New or changed ones need coop build, or /build in the thread,
   which shows where Coop saved them and gives a code that builds exactly
   those files. Unapproved network access needs coop approve, and a broken
   .agent/project.yaml needs fixing. A box that exits as it starts, or does
@@ -2344,7 +2353,7 @@ BEFORE RUNNING
   Choose a new backup file outside the session-data directory.
   Its parent directory must already exist.
 
-  The backup contains private session data. Keep it protected.
+  The backup contains private session data.
 
 DEFAULT SESSION DATA
   ~/.local/state/coop/sessions

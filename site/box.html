@@ -194,8 +194,8 @@ setup. A run builds the tools into an image for the project when that image is m
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Toolchain: .tool-versions code example" tabindex="0"><code class="language-bash">cd ~/code/phoenix-app       # has a .tool-versions
 coop claude --egress open   # builds elixir/erlang/node/… into the project&#39;s image, then runs the agent
 </code></pre></div>
-<p>Filtered and offline runs never build that image. A filtered run, the default, uses co:op&#39;s locked
-image without your tools. An offline run uses the image once <code>coop build --egress open</code> has built
+<p>Filtered and offline runs never build that image. A filtered run, the default, uses co:op&#39;s client
+image, which has the agent CLIs but not your tools. An offline run uses the image once <code>coop build --egress open</code> has built
 it.</p>
 <p>The image is co:op&#39;s box plus the versions the file lists, installed with asdf. Every box of the
 project uses it, and no box can change it. The first build of a new toolchain can be slow (Erlang
@@ -248,7 +248,7 @@ for the image checks and the limits of build protection.</p>
 settings. Plain <code>coop build</code> follows the project&#39;s network mode, so it builds the filtered image
 unless the project or <code>COOP_EGRESS</code> sets open or offline. <code>coop build --egress filtered</code> builds the
 filtered image whatever the project&#39;s mode.</p>
-<p>If only co:op&#39;s client base changed, or the image is missing, the next launch rebuilds the approved
+<p>If only co:op&#39;s client image changed, or the image is missing, the next launch rebuilds the approved
 files without asking. If the files changed, co:op waits for a new build:</p>
 <ul>
 <li>An interactive agent launch in a host terminal can offer <code>Build and continue?</code>, with No as the
@@ -283,14 +283,14 @@ reserved for co:op. For an API token your app needs, use <a href="secrets.html#a
 which keep the real value outside the box.</p>
 <h3 id="the-box-contract">The box contract</h3>
 <p>With open or offline networking, an <code>.agent/Dockerfile</code> can start from your own base image.
-Filtered runs must inherit co:op&#39;s fixed client base. A box image needs the following:</p>
+A filtered run&#39;s image must be built on co:op&#39;s client image. A box image needs the following:</p>
 <ol>
 <li>It runs as a non-root user. Claude Code refuses <code>--dangerously-skip-permissions</code> as root.</li>
 <li>That user&#39;s home is <code>/home/node</code>. co:op mounts the selected provider folders from
 <code>~/.config/coop/agents/</code> at <code>$HOME/.claude</code>, <code>$HOME/.codex</code>, <code>$HOME/.gemini</code> and <code>$HOME/.grok</code>.
 On a different base, set <code>COOP_HOME_IN_BOX=/home/&lt;user&gt;</code>.</li>
 <li><code>claude</code>, <code>codex</code>, <code>gemini</code> and <code>grok</code> are on <code>PATH</code> (the first three need Node), plus the ACP
-adapters if you want <code>coop acp</code>. Grok&#39;s ACP server is the <code>grok</code> binary.</li>
+adapters if you want <code>coop acp</code>. Grok&#39;s ACP adapter is the <code>grok</code> binary.</li>
 <li>It runs <code>git config --system --add safe.directory &#39;*&#39;</code> so Git can use the repository files
 owned by your host user. They normally appear at the repo&#39;s path on your computer. New remote
 sessions use <code>/workspace</code> inside their private boxes.</li>
@@ -446,7 +446,8 @@ run&#39;s services within seconds. An editor session&#39;s box is removed when t
 dies. The session&#39;s services stay until the next <code>coop acp</code>, loop or <code>coop down</code> in that checkout,
 and so does anything else left behind, such as the services of a loop killed between tasks. That
 cleanup never removes the services of a session that is still running.</p>
-<p>Services need Docker Engine 26 or later. Docker mounts each project folder that a service binds
+<p>Services need Docker Engine 26 or later, and a filtered box starts them only on Docker Engine 28
+or later. Docker mounts each project folder that a service binds
 through a volume bound to the checkout, and checks the path every time it starts the container, so
 a folder replaced by a link that leads out of the checkout fails to mount. Boxes in one checkout
 and <code>coop up</code> don&#39;t wait for each other to start services: a start waits only for another start of
@@ -568,7 +569,7 @@ admin page, the variable holds the first port listed, and the box still reaches 
 another port in the variable, add a second label:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="One URL inside and out code example" tabindex="0" data-copy-source=""><code class="language-yaml">    expose: [&#34;5432&#34;, &#34;8080&#34;]
     labels:
-      coop.service.port: &#34;8080&#34;          # COOP_SERVICE_*_URL names this port
+      coop.service.port: &#34;8080&#34;          # COOP_SERVICE_*_URL uses this port
 </code></pre></div>
 <p>The label&#39;s value must be one of the service&#39;s <code>expose</code> ports. In the variable, the service is
 written in capitals, with every character that is not a letter or digit turned into <code>_</code>, so
@@ -651,12 +652,11 @@ coop update --self-only  # just upgrade the coop binary
 coop update --box-only   # just prepare this project&#39;s box image
 </code></pre></div>
 <p><code>coop update</code> prepares the image for the project&#39;s network mode, using the definitions of the
-co:op version it installed. A filtered project keeps co:op&#39;s pinned client base, and an open or
+co:op version it installed. A filtered project keeps co:op&#39;s client image, and an open or
 offline project gets fresh OS packages. See <a href="#stable-and-fresh-rebuilds">stable and fresh rebuilds</a>.</p>
 <p>If GitHub has a newer release, <code>coop update</code> downloads its versioned archive and checksum, verifies
-the archive and replaces the <code>coop</code> binary atomically. If cosign is installed, <code>coop update</code> first
-verifies the release signature, as <code>install.sh</code> does, and stops if the signature is missing or
-does not match.</p>
+the archive and replaces the <code>coop</code> binary atomically. The checks are the ones <code>install.sh</code> runs,
+described in <a href="install.html#verifying-a-download">Verifying a download</a>.</p>
 <p>When the binary is not replaced:</p>
 <ul>
 <li>A dev or source build, or a binary that is already current or newer, skips the self-update and
@@ -668,8 +668,8 @@ image, then exits 1. <code>coop update --self-only</code> stops at the error.</l
 <h3 id="a-newer-coop-repairs-its-own-box">A newer co:op repairs its own box</h3>
 <p>After <code>coop update --self-only</code> or <code>go install</code>, the installed co:op can use a different box
 definition from the one the shared image was built with. The next interactive launch rebuilds that
-image before it starts the agent. Filtered runs use the client image checked for filtered
-networking, so they need no repair.</p>
+image before it starts the agent. Filtered runs use co:op&#39;s client image, so they need no
+rebuild.</p>
 <ul>
 <li>co:op never rebuilds an image for its age alone. Once the image is 30 days old, an open or
 offline launch prints a note to run <code>coop update</code>.</li>
@@ -694,7 +694,7 @@ offline launch prints a note to run <code>coop update</code>.</li>
 </tr>
 <tr>
 <td><code>coop update</code>, filtered project</td>
-<td>co:op&#39;s pinned client base</td>
+<td>co:op&#39;s client image</td>
 <td>the OS and runtime change only with a co:op release</td>
 </tr>
 <tr>
@@ -711,7 +711,7 @@ co:op release, and co:op verifies Grok&#39;s binary against its checksum. Each c
 disabled, so the versions change only with co:op.</p>
 <p>With open or offline networking, you can use other client versions in a custom image selected
 with <code>COOP_IMAGE</code> or built from an <code>.agent/Dockerfile</code> on another base. The checks for co:op&#39;s own
-image do not cover those clients. Filtered runs require co:op&#39;s fixed client base and reject images
+image do not cover those clients. Filtered runs require co:op&#39;s client image and reject images
 that replace its clients.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="overnight-guide.html"><span>Previous</span>First overnight run</a><a class="docs-pager-next" href="secrets.html"><span>Next</span>Secrets</a></nav>

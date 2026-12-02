@@ -146,7 +146,7 @@ destinations you approved, and other connections are blocked. A box with no agen
 each run enforces this.</p>
 <p>Filtering works on the network itself, so changing proxy settings can&#39;t bypass the rules. The same
 rules apply to every tool in the box: the provider CLI, <code>curl</code>, an SDK or a subprocess. The
-<a href="#provider-credentials-stay-outside-the-box">credential broker</a> for API-key and subscription
+<a href="#provider-credentials-stay-outside-the-box">provider broker</a> for API-key and subscription
 accounts works behind the packet filter and doesn&#39;t replace it.</p>
 <p><code>coop net</code> shows what a new run in this project can reach, and why. <code>coop net runs</code> lists recorded
 runs, and <code>coop net --help</code> lists the commands.</p>
@@ -206,7 +206,7 @@ you choose it.</p>
 and starts the run only if Docker is running and all five pass. Later runs skip the checks while
 the saved results are still valid. You still need to <a href="#asking-for-access">approve</a> what each
 project can reach.</p>
-<p>The checks use co:op&#39;s pinned gateway and locked client images with the selected Docker daemon, and
+<p>The checks use co:op&#39;s pinned gateway and client images with the selected Docker daemon, and
 co:op builds those images if needed.</p>
 <p>Run <code>coop net setup</code> to do these checks ahead of time, for example before an unattended run, after
 upgrading Docker or co:op, or when troubleshooting network setup:</p>
@@ -599,7 +599,7 @@ them.</p>
 <code>coop build --egress filtered</code>, or with plain <code>coop build</code> when the project&#39;s effective network
 mode is filtered. The review matters because the build runs project instructions with ordinary
 Docker networking: <code>--egress</code> selects the image to build and doesn&#39;t filter traffic during the
-build. co:op uses its locked client image as the base and tags the result
+build. co:op uses its client image as the base and tags the result
 <code>coop-&lt;repo&gt;-&lt;path hash&gt;-filtered:&lt;hash&gt;</code>. The build then saves approval for the image&#39;s exact
 inputs outside the agent&#39;s mounts. If saving approval fails, the command fails even if Docker
 finished the build.</p>
@@ -639,7 +639,7 @@ file instead. Pointing <code>box.dockerfile</code> at another Dockerfile still n
 <p>Before starting the box, co:op checks the built image, because the Dockerfile&#39;s <code>FROM</code> line can&#39;t
 show what the image contains. Two checks must pass:</p>
 <ol>
-<li>The locked image&#39;s layers must be the first layers of the built image, so the box is that exact
+<li>The client image&#39;s layers must be the first layers of the built image, so the box is that exact
 image plus your own layers.</li>
 <li>Every pinned client entry point must match the file in the locked image byte for byte. This
 includes each launcher, the program it execs, and the native binaries it needs. co:op reads them
@@ -827,8 +827,7 @@ network setup that didn&#39;t run normally, and unfinished cleanup. A clean run 
 report on stderr under <code>Networking stats:</code>. Before the report, co:op prints why the box stopped, as
 in <code>The Coop box has stopped: main process exited with status 0.</code> When Ctrl-C reached <code>coop</code>, the
 reason is <code>interrupted by Ctrl-C</code>.</p>
-<p>If you press Ctrl-C before the box starts, co:op removes what it set up for the run, prints
-<code>Stopped before the box started.</code> and exits <code>130</code>, with no network report.</p>
+<p>A run you stop with Ctrl-C before the box starts has no network report.</p>
 <p>What the report shows depends on what co:op could record:</p>
 <ul>
 <li>For TLS traffic, the gateway records each connection&#39;s requested host name, resolved address and
@@ -876,7 +875,7 @@ a short prefix can match runs from other projects too. If a prefix matches more 
 refuses it and shows the longer prefixes you can use.</p>
 <p>co:op keeps a finished run&#39;s record for 90 days after it ends. If cleanup is still pending, co:op
 keeps the record until cleanup finishes. A worker session&#39;s runs are kept for as long as the
-session, so its network evidence and final receipt never change.</p>
+session, so its network evidence and final record never change.</p>
 <p>Each run also keeps a copy of the rules it started with, which the <code>--run</code> option below reads. co:op
 removes the saved copy of a launch&#39;s rules only when no retained run record refers to it and no
 launch has used it for 90 days. co:op keeps the copy a worker session was created with for the
@@ -934,7 +933,7 @@ filtered box still can&#39;t start because the project&#39;s services have no ne
 says that instead and offers to add them. See <a href="#project-services">project services</a>.</p>
 <p>Plain <code>coop approve</code> doesn&#39;t allow any file exposure. With mount protection, a launch may refuse
 hidden files that stay readable under another letter case. To review that permission as well, use
-<code>coop approve --case-exposure</code>. A run that uses eBPF enforcement protects those files without this
+<code>coop approve --case-exposure</code>. A run that uses eBPF protection keeps those files hidden without this
 approval. See <a href="secrets.html">hiding secrets</a>.</p>
 <h3 id="pending-requests">Pending requests</h3>
 <p>If the project&#39;s request differs from your saved approval, co:op treats it as pending:</p>
@@ -1007,7 +1006,7 @@ checkout and give its path explicitly so co:op can inspect it.</li>
 show the project&#39;s canonical folder path but never the saved access, so run <code>coop net</code> first if you
 want to see the mode and rules.</p>
 <p>When you confirm in the terminal, the command removes only that approval record.
-<code>.agent/project.yaml</code>, run records, their receipts and this host&#39;s setup results stay. Until you
+<code>.agent/project.yaml</code>, run records and this host&#39;s setup results stay. Until you
 run <code>coop approve</code> again, only offline runs of that project start.</p>
 <p>If the approved path was a symlink, the approval belongs to the directory it pointed to. Once both
 the symlink and directory are gone, co:op can&#39;t find the approval from that path. <code>coop net forget</code>
@@ -1040,7 +1039,7 @@ clean up and isn&#39;t listed. Pass that run&#39;s ID to see why it was skipped.
 followed by the causes and what to do next. An unreadable run record doesn&#39;t stop recovery of the
 others: co:op lists the records it couldn&#39;t read and exits 1.</p>
 <p>Recovery removes only that run&#39;s resources, using their exact names and the run&#39;s labels. Recovery
-never matches a name prefix or runs a general prune. A recovered run gets a final receipt marked
+never matches a name prefix or runs a general prune. A recovered run gets a final record marked
 <code>partial</code>, with the workload outcome <code>supervisor_lost</code>.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="secrets.html"><span>Previous</span>Secrets</a><a class="docs-pager-next" href="coding-agent-sandboxes.html"><span>Next</span>Compare agent sandboxes</a></nav>

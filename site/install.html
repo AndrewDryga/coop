@@ -166,17 +166,15 @@ service you start yourself keeps your compose file&#39;s own settings.</p>
 <p><code>coop update</code> installs the newest release, then rebuilds the box image for this project&#39;s network
 mode.
 <a href="migrating.html">Upgrading</a> lists what to change when a new version needs it.</p>
-<p><code>coop update</code> and <code>install.sh</code> check a release the same way. Both always check the archive against
-the release&#39;s <code>checksums.txt</code>. When <a href="https://github.com/sigstore/cosign" target="_blank" rel="nofollow noopener">cosign</a> is installed, both
-also verify the release signature and stop if it is missing or does not match. Without cosign, the
-signature is not checked. To check it yourself, see <a href="#verifying-a-download">Verifying a download</a>.</p>
+<p><code>coop update</code> and <code>install.sh</code> check a release the same way, described in
+<a href="#verifying-a-download">Verifying a download</a>. Without cosign, the signature is not checked.</p>
 </section><section class="doc-section reference-section" id="verifying-a-download"><h2>Verifying a download</h2>
 <p><code>install.sh</code> comes from the <code>main</code> branch, served by GitHub Pages at coop.dryga.com. You can also
 fetch it from <code>https://raw.githubusercontent.com/AndrewDryga/coop/main/install.sh</code>.</p>
 <p>The script checks the archive against the release&#39;s <code>checksums.txt</code> with <code>sha256sum</code> or <code>shasum</code>, and
 stops if the file or the tool is missing. If <a href="https://github.com/sigstore/cosign" target="_blank" rel="nofollow noopener">cosign</a> is
 installed, it also verifies the release signature, which proves <code>checksums.txt</code> came from the release
-workflow for that tag.</p>
+workflow for that tag, and stops if the signature is missing or does not match.</p>
 <p>To verify a release yourself before you run anything, download the release files. Set <code>VER</code> to a tag from the
 <a href="https://github.com/AndrewDryga/coop/releases" target="_blank" rel="nofollow noopener">releases page</a>. The Mac example is for Apple silicon
 and the Linux one for Intel or AMD. Switch <code>arm64</code> and <code>amd64</code> to match your machine:</p>

@@ -1,7 +1,7 @@
 # Configuration
 
 co:op reads its settings from environment variables, from `~/.config/coop/coop.conf` and from the
-committed `.agent/project.yaml`. The [website guide](https://coop.dryga.com/docs.html#config)
+committed `.agent/project.yaml`. The [overview](https://coop.dryga.com/docs.html#config)
 lists the settings you're most likely to change.
 
 ## Environment variables
@@ -19,14 +19,14 @@ or `0`/`false`/`no`/`off` in any letter case, and co:op rejects any other value.
 | `COOP_BASE_IMAGE` | `coop-box` | The shared base image. `coop-box` selects co:op's own image, tagged `coop-box:<definition>` for each box definition. |
 | `COOP_REPO` | the nearest folder with `.git` | Sets the project folder instead of detecting it from the current directory. co:op follows symlinks, but refuses one that leads to your home folder or above it. With this unset outside a repository, the current folder is the project, unless that is your home folder or above it, which co:op refuses. With this set to your home folder, commands such as `coop tasks` work, but no box starts there. |
 | `COOP_WORKDIR` | the repo's real path | Where the repo mounts in the box, as an absolute path. |
-| `COOP_HOME_IN_BOX` | `/home/node` | The box's home folder, where agent homes and instructions mount. |
+| `COOP_HOME_IN_BOX` | `/home/node` | The box's home folder, where provider folders and instructions mount. |
 | `COOP_RUN_ARGS` | unset | Extra arguments for the container runtime. A filtered box accepts only bind mounts, `-e KEY=VALUE` and `--label KEY=VALUE`. |
 | `COOP_BOX` | `1` in every box | Lets a process detect that it runs inside the box. |
 | `COOP_PIDS` | `4096` | Limits the number of processes in the box. `0`, `unlimited` or empty turns off co:op's limit. The host's own limit still applies (on systemd hosts, `DefaultTasksMax`). |
 | `COOP_MEMORY`, `COOP_CPUS` | unset | Limits the box's memory and CPUs, for example `4g` and `2`. |
 | `COOP_NO_NEW_PRIVILEGES` | `1` | Runs the box with `--security-opt no-new-privileges`. Filtered boxes always run with it, so `0` applies only with `--egress open` or `offline`. |
 | `COOP_ALLOW_CASE_EXPOSED_SECRETS` | off | On a case-insensitive disk such as a Mac's, lets a run start when mount protection can't hide every letter-case spelling of a long filename. The box or a service can then read a secret under another spelling, such as `.ENV.PRODUCTION`. To keep this access for paths you've reviewed, run `coop approve --case-exposure`. eBPF protection keeps these files hidden and needs neither. See [hiding secrets](secrets.md). |
-| `COOP_HOMES` | `1` | Mounts each selected agent's home for this repo into the box: its settings, memory and history. Agents sign in through their homes, so with `0` an agent runs only offline, and co:op refuses presets, peers and fork sessions. |
+| `COOP_HOMES` | `1` | Mounts each selected agent's provider folder for this repo into the box: its settings, memory and history. Agents sign in through these folders, so with `0` an agent runs only offline, and co:op refuses presets, peers and fork sessions. |
 | `COOP_EGRESS` | `filtered` | The box's network mode: `filtered`, `open` or `offline`. See the list below and [networking](networking.md). |
 | `COOP_NETWORK` | `1` | Lets an open box join the project services' network. A filtered box never joins it and reaches only the services its approved rules list. Without such rules, it refuses to start in a project with services unless this is `0`. |
 | `COOP_CACHE` | `1` | Mounts the project's cache volume at `~/.cache` in the box. |
@@ -102,9 +102,9 @@ Loop settings are in `.agent/loop.yaml`. See [the loop](loop.md) for the whole f
 | `work.command` | Replaces the command each work iteration runs. |
 | `work.agent`, `between.agent`, `signoff.agent` | The targets or presets for work, per-task review and final review. |
 | `signoff.rounds` | Limits the number of final review rounds. The default is `5`. |
-| `preflight.enabled` | Runs the task queue cleanup before every loop in this project. |
+| `preflight.enabled` | Runs the queue check (preflight) before every loop in this project. |
 
-The `--preflight` flag turns on the same cleanup for one run.
+The `--preflight` flag turns on the same check for one run.
 
 ### Command-valued settings
 
@@ -233,7 +233,7 @@ review:
     DATABASE_URL: postgres://postgres:test@db:5432/app_test
 ```
 
-`review.env` values are literal strings, set only in the check's box. Names beginning with `COOP_`
+`review.env` values are literal strings, set only in the check's box. Variables that start with `COOP_`
 are reserved. A controller review with open networking starts the services in `review.compose`
 before the check, then removes them and their volumes. `coop fork review --gate` doesn't start
 them.

@@ -134,7 +134,7 @@
       <article class="docs-main reference-content" aria-label="Reference">
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
 <p>Use this reference to connect an editor over ACP, define MCP servers once for every agent, or run
-co:op as a worker for a controller. For a shorter introduction, see the guide&#39;s
+co:op as a worker for a controller. For a shorter introduction, see the overview&#39;s
 <a href="https://coop.dryga.com/docs.html#editors">Editors</a>,
 <a href="https://coop.dryga.com/docs.html#mcp-remote">MCP servers</a> and
 <a href="https://coop.dryga.com/docs.html#remote-sessions">Remote sessions</a> sections.</p>
@@ -144,8 +144,9 @@ Protocol. You send prompts from the agent panel of Zed or another ACP editor, an
 the box. We call this an editor session.</p>
 <h3 id="set-up-zed">Set up Zed</h3>
 <ol>
-<li>Install co:op. The <a href="install.html">install script</a> puts <code>coop</code> in <code>~/.local/bin</code> and builds the box
-image, which includes the ACP adapters. Check that your shell can find <code>coop</code>:</li>
+<li>Install co:op. The <a href="install.html">install script</a> puts <code>coop</code> in <code>~/.local/bin</code>. If it finds
+Docker, it also builds the box image, which includes the ACP adapters. Check that your shell can
+find <code>coop</code>:</li>
 </ol>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Set up Zed code example" tabindex="0"><code class="language-bash">command -v coop      # for example /Users/you/.local/bin/coop
 </code></pre></div>
@@ -241,8 +242,8 @@ absolute file paths resolve in the box.</p>
 provider&#39;s settings say, and ignores the editor&#39;s permission <code>mode</code> setting. The box limits what
 those calls can reach, and co:op refuses an agent&#39;s requests for
 <a href="#files-and-terminals-on-your-computer">files and terminals on your computer</a>.</p>
-<p>co:op keeps an editor session&#39;s agent home in
-<code>~/.config/coop/agents/&lt;agent&gt;/acp-homes/&lt;repository-key&gt;/home/</code>. Each repository has its own home,
+<p>co:op keeps an editor session&#39;s provider folder in
+<code>~/.config/coop/agents/&lt;agent&gt;/acp-homes/&lt;repository-key&gt;/home/</code>. Each repository has its own folder,
 shared by the provider&#39;s accounts, so you can switch accounts during a thread without losing the
 conversation or exposing another project&#39;s threads. <code>coop &lt;agent&gt;</code> and <code>coop loop</code> runs use
 separate homes.</p>
@@ -317,7 +318,7 @@ work with it, and only the presets that can run in full under those network rule
 </tr>
 </tbody>
 </table></div></div>
-<p>co:op refuses a Vertex <code>GOOGLE_API_KEY</code> in every network mode. co:op&#39;s credential broker keeps API
+<p>co:op refuses a Vertex <code>GOOGLE_API_KEY</code> in every network mode. co:op&#39;s provider broker keeps API
 keys and OAuth grants outside the box.</p>
 <p>Switching providers never widens the session&#39;s network access. If the target asks for an
 unsupported provider or preset, co:op refuses the session before launch.</p>
@@ -429,7 +430,8 @@ format. Add your servers to it:</p>
 <h3 id="where-the-file-lives">Where the file lives</h3>
 <p>To use a file other than <code>~/.config/coop/agents/mcp.json</code>, set <code>COOP_MCP_FILE</code> to its absolute
 path. If no file exists at that path, co:op refuses to start the run.</p>
-<p>Keep the file outside repositories, companion repositories, agent homes and editor session homes.
+<p>Keep the file outside repositories, companion repositories and provider folders, including those
+of editor sessions.
 co:op mounts those directories in full, which would expose the file to the box, so co:op refuses a
 <code>COOP_MCP_FILE</code> in any of them before launch, even if the file is empty or doesn&#39;t exist yet. The
 file must also:</p>
@@ -522,8 +524,8 @@ co:op reads the value once at launch, and it stays fixed for the run.</p>
 <h3 id="network-modes">Network modes</h3>
 <p>The network mode decides which MCP servers a box can reach and where co:op keeps their tokens.</p>
 <h4 id="filtered-runs">Filtered runs</h4>
-<p>In a filtered run, co:op&#39;s credential broker keeps a server&#39;s <code>bearer_token_env_var</code> token outside
-the box and sends it to the server for the agent. The box gets a config that points to a loopback
+<p>In a filtered run, the run&#39;s broker keeps a server&#39;s <code>bearer_token_env_var</code> token outside the
+box and sends it to the server for the agent. The box gets a config that points to a loopback
 listener and reads <code>COOP_MCP_TOKEN_&lt;n&gt;</code>, a variable that holds a fake value. The fake value works
 only for this server during this run. In an editor session, the ACP adapter also receives only the
 fake value.</p>
@@ -548,14 +550,7 @@ fake value that is valid for that run. The box&#39;s config points to <code>coop
 if the project has no network. On that network, only the fake value gives access to the secret. At
 launch, co:op lists the servers whose secrets stay outside the box.</p>
 <p>A server the helper can&#39;t handle still works, but its secret stays inside the box. co:op reports
-each such server and the reason at launch. This happens for:</p>
-<ul>
-<li>a server whose secret is in two places, or whose secret header is anything other than literal
-text followed by one variable reference</li>
-<li>a URL that is not plain <code>https</code> on port 443</li>
-<li>every server, when the box can&#39;t reach a helper container (Apple&#39;s <code>container</code> runtime,
-<code>--network none</code>, <code>--network container:…</code>)</li>
-</ul>
+each such server and the reason at launch. <a href="networking.html#open-runs">Open runs</a> lists the cases.</p>
 <p>Remote sessions with open networking use the same helper, with the same exceptions.</p>
 <h4 id="offline-runs">Offline runs</h4>
 <p>An offline run (<code>--egress offline</code>) can&#39;t reach a remote MCP server, so co:op leaves every remote

@@ -21,8 +21,8 @@ coop fork rm perf        # or delete the fork and its work
 `coop fork <name> <target>` creates a fork, and `coop fork <name>` reopens it. The target can be an
 agent, as in `coop fork perf codex`, or include the model and account, as in
 `coop fork perf codex:gpt-6-astra@work`. With a preset, as in `coop fork perf frontier`, the
-preset's lead runs the fork. The [forks guide](https://coop.dryga.com/docs.html#forks) has a short
-overview of the workflow.
+preset's lead runs the fork. The [overview](https://coop.dryga.com/docs.html#forks) has a short
+introduction to the workflow.
 
 An ordinary fork keeps the agent's edits out of your checkout while it works, but you still need to
 trust what it writes. Git can share object files between the fork and your repo, and Git or editor
@@ -266,7 +266,7 @@ co:op keeps each project's fork records in its private state until you delete th
 repository you delete without `coop fork rm` leaves its records. To remove them, run
 `coop fork rm --gone` at a terminal, from any folder. The command lists the repositories that no
 longer exist, then asks before it removes their records and any record folders that hold only unused
-lock files. `--yes` skips the question, but not the terminal.
+lock files. `--yes` skips the question, but the command still needs a terminal.
 
 A repository counts as gone only when it and its forks folder are missing, while the folder that
 held the repository still holds other files and is on the same disk as the folder above it. co:op

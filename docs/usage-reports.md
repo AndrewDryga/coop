@@ -85,7 +85,7 @@ doesn't select a co:op account.
 Set the environment variables listed as `key_env` in the shell where you run co:op. Don't put the
 keys in this JSON file, your project or `agents/env`, which co:op passes into the box. Reporting
 keys can have broader permissions than model API keys, so grant only the access needed for reports.
-co:op keeps these keys out of agent homes and the box, and its error messages include neither the
+co:op keeps these keys out of provider folders and the box, and its error messages include neither the
 key nor the provider's response body.
 
 - OpenAI: use an organization Admin API key. `organization` selects the organization sent to the

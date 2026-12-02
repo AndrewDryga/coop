@@ -8,8 +8,8 @@ With the settings we tested on a Mac on November 24, 2026, Claude Code’s Bash 
 | --- | --- | --- |
 | [Claude Code ](https://coop.dryga.com/claude-code-sandbox.html) | If you block Bash from reading `.env`, check Claude’s `Read` tool too. It has its own permissions. | co:op hides `.env` from both tools by default. |
 | [Codex CLI ](https://coop.dryga.com/codex-sandbox.html) | Workspace-write blocks network access by default. On our Mac it could still read files outside the checkout. | The box holds only the folders you mount. Other repos and SSH keys stay outside by default. |
-| [Gemini CLI ](https://coop.dryga.com/gemini-cli-sandbox.html) | Both macOS Seatbelt profiles we tested could read `.env` and reach `example.com`. Gemini’s Docker sandbox uses different rules. | You approve sites for one run or the whole project. The network receipt shows which sites the agent contacted. |
-| [Grok Build CLI ](https://coop.dryga.com/grok-cli-sandbox.html) | Sandboxing is off by default. In [xAI’s strict mode](https://docs.x.ai/build/features/sandbox), shell commands can reach the network on macOS. Linux blocks them. | The project’s file and network rules apply on both systems. |
+| [Gemini CLI ](https://coop.dryga.com/gemini-cli-sandbox.html) | Both macOS Seatbelt profiles we tested could read `.env` and reach `example.com`. Gemini’s Docker sandbox uses different rules. | You approve sites for one run or the whole project. The network report shows which sites the agent contacted. |
+| [Grok CLI ](https://coop.dryga.com/grok-cli-sandbox.html) | Sandboxing is off by default. In [xAI’s strict mode](https://docs.x.ai/build/features/sandbox), shell commands can reach the network on macOS. Linux blocks them. | The project’s file and network rules apply on both systems. |
 
 ## What if the agent installs a malicious package?
 
@@ -19,7 +19,7 @@ In a filtered co:op run, an install script could read the README and write to th
 
 > **How we tested it**
 >
-> We installed a local npm package on a Mac. Its install script checked which files it could read and wrote the results to the checkout. The network receipt showed no allowed external connections. [Package install test results](../examples/sandbox/2026-11-24-native-profiles.txt)
+> We installed a local npm package on a Mac. Its install script checked which files it could read and wrote the results to the checkout. The network report showed no allowed external connections. [Package install test results](../examples/sandbox/2026-11-24-native-profiles.txt)
 
 Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules to all four agents. [Claude’s sandbox rules](https://code.claude.com/docs/en/sandboxing#what-the-sandbox-restricts)
 
@@ -99,7 +99,7 @@ We requested the headers from `https://example.com/` with curl and with Node’s
 | **co:op** *No sites approved* | Blocked | Blocked |
 | **co:op** *One site approved* | HTTP 200 | HTTP 200 |
 
-In co:op, the network receipt showed blocked DNS lookups with no sites approved and two allowed TLS connections with one approved. Approving the site left all four project secrets hidden.
+In co:op, the network report showed blocked DNS lookups with no sites approved and two allowed TLS connections with one approved. Approving the site left all four project secrets hidden.
 
 ### What about files outside the checkout?
 
@@ -122,7 +122,7 @@ If npm reports `EAI_AGAIN` in a filtered co:op run, check whether co:op blocked 
 coop run --allow-domain registry.npmjs.org -- npm view is-number@7.0.0 version
 ```
 
-npm returned `7.0.0`, and the network receipt showed connections to `registry.npmjs.org:443`. Afterward, `coop net check https://registry.npmjs.org` showed the registry was still blocked for the project. [See the network checks and output](../examples/sandbox/2026-11-24-native-profiles.txt)
+npm returned `7.0.0`, and the network report showed connections to `registry.npmjs.org:443`. Afterward, `coop net check https://registry.npmjs.org` showed the registry was still blocked for the project. [See the network checks and output](../examples/sandbox/2026-11-24-native-profiles.txt)
 
 Approving a registry gives the agent access to every package there. If only the build needs dependencies, install them in your project image and keep the registry blocked during agent sessions. [Build a co:op project image](box.md#your-own-image-agentdockerfile)
 

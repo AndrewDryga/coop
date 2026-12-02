@@ -143,10 +143,10 @@
 <tr role="row">
 <th scope="row" role="rowheader"><a href="https://coop.dryga.com/gemini-cli-sandbox.html">Gemini CLI </a></th>
 <td role="cell" data-label="Native sandbox">Both macOS Seatbelt profiles we tested could read <code>.env</code> and reach <code>example.com</code>. Gemini’s Docker sandbox uses different rules.</td>
-<td role="cell" data-label="With co:op" class="comparison-coop">You approve sites for one run or the whole project. The network receipt shows which sites the agent contacted.</td>
+<td role="cell" data-label="With co:op" class="comparison-coop">You approve sites for one run or the whole project. The network report shows which sites the agent contacted.</td>
 </tr>
 <tr role="row">
-<th scope="row" role="rowheader"><a href="https://coop.dryga.com/grok-cli-sandbox.html">Grok Build CLI </a></th>
+<th scope="row" role="rowheader"><a href="https://coop.dryga.com/grok-cli-sandbox.html">Grok CLI </a></th>
 <td role="cell" data-label="Native sandbox">Sandboxing is off by default. In <a href="https://docs.x.ai/build/features/sandbox" target="_blank" rel="nofollow noopener">xAI’s strict mode</a>, shell commands can reach the network on macOS. Linux blocks them.</td>
 <td role="cell" data-label="With co:op" class="comparison-coop">The project’s file and network rules apply on both systems.</td>
 </tr>
@@ -157,7 +157,7 @@
 <p>In a filtered co:op run, an install script could read the README and write to the checkout, but couldn’t read <code>.env.coop-demo</code>. Your SSH keys and provider credentials stay outside the box by default, and the project’s network rules apply to the script. The script can edit the same files your agent can, so we recommend reviewing source changes after an install.</p>
 <details class="guide-detail">
 <summary><strong>How we tested it</strong></summary><div>
-<p>We installed a local npm package on a Mac. Its install script checked which files it could read and wrote the results to the checkout. The network receipt showed no allowed external connections. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Package install test results</a></p>
+<p>We installed a local npm package on a Mac. Its install script checked which files it could read and wrote the results to the checkout. The network report showed no allowed external connections. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Package install test results</a></p>
 </div></details>
 <p>Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules to all four agents. <a href="https://code.claude.com/docs/en/sandboxing#what-the-sandbox-restricts" target="_blank" rel="nofollow noopener">Claude’s sandbox rules</a></p>
 </section><section class="doc-section reference-section" id="can-an-agent-break-out-of-its-sandbox"><h2>Can an agent break out of its sandbox?</h2>
@@ -311,7 +311,7 @@
 </tr>
 </tbody>
 </table></div></div>
-<p>In co:op, the network receipt showed blocked DNS lookups with no sites approved and two allowed TLS connections with one approved. Approving the site left all four project secrets hidden.</p>
+<p>In co:op, the network report showed blocked DNS lookups with no sites approved and two allowed TLS connections with one approved. Approving the site left all four project secrets hidden.</p>
 <h3 id="what-about-files-outside-the-checkout">What about files outside the checkout?</h3>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What about files outside the checkout? table"><table role="table" class="ref ref-wide comparison-table">
 <thead role="rowgroup">
@@ -357,7 +357,7 @@
 <p>If npm reports <code>EAI_AGAIN</code> in a filtered co:op run, check whether co:op blocked the registry. In our test, <code>coop net blocked registry.npmjs.org</code> showed that it had, so we allowed the registry for one run:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a test needs the npm registry code example" tabindex="0"><code class="language-sh">coop run --allow-domain registry.npmjs.org -- npm view is-number@7.0.0 version
 </code></pre></div>
-<p>npm returned <code>7.0.0</code>, and the network receipt showed connections to <code>registry.npmjs.org:443</code>. Afterward, <code>coop net check https://registry.npmjs.org</code> showed the registry was still blocked for the project. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">See the network checks and output</a></p>
+<p>npm returned <code>7.0.0</code>, and the network report showed connections to <code>registry.npmjs.org:443</code>. Afterward, <code>coop net check https://registry.npmjs.org</code> showed the registry was still blocked for the project. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">See the network checks and output</a></p>
 <p>Approving a registry gives the agent access to every package there. If only the build needs dependencies, install them in your project image and keep the registry blocked during agent sessions. <a href="box.html#your-own-image-agentdockerfile">Build a co:op project image</a></p>
 </section><section class="doc-section reference-section" id="how-the-agent-signs-in-without-getting-your-key"><h2>How the agent signs in without getting your key</h2>
 <p>The agent’s CLI gets a fake value, not your key. A separate container checks each provider request and adds the real credential before sending it. Code in the box can still make provider requests that count against your account. <a href="networking.html#provider-credentials-stay-outside-the-box">How co:op handles provider credentials</a></p>

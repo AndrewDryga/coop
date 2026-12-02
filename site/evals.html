@@ -121,7 +121,7 @@
 <p>Pick a bug you&#39;ve already fixed. Give the agent the broken code and the original bug report. Keep
 the regression test in a separate folder as the verifier, where the agent can&#39;t read or change it.
 <code>coop eval</code> runs the verifier on the agent&#39;s finished work. The
-<a href="https://coop.dryga.com/docs.html#evals">guide</a> shows each command&#39;s output.</p>
+<a href="https://coop.dryga.com/docs.html#evals">overview</a> shows each command&#39;s output.</p>
 </section><section class="doc-section reference-section" id="catch-a-regression-the-project-tests-miss"><h2>Catch a regression the project tests miss</h2>
 <p>Our example CSV importer stores amounts in cents. Its <code>summary</code> command prints <code>2 130</code> for two
 entries totaling $1.30. A script that reads that output expects an integer in the second column.</p>
@@ -170,8 +170,8 @@ coop eval inspect
 <p>Change one thing, such as the model, preset, loop recipe or co:op version, and run the same
 suite again. Find the run IDs with <code>coop eval runs</code>, then compare them with
 <code>coop eval compare &lt;before-id&gt; &lt;after-id&gt;</code>. The first ID is the baseline, even if that run is
-the newer one. <code>inspect</code> and <code>compare</code> print a short fingerprint with each target or preset.
-The fingerprint changes when the preset, the loop recipe or the co:op build changes.</p>
+the newer one. <code>inspect</code> and <code>compare</code> print a short configuration fingerprint with each target
+or preset. That fingerprint changes when the preset, the loop recipe or the co:op build changes.</p>
 </li>
 </ol>
 <p><code>coop help eval run</code> lists every option, including these:</p>
@@ -289,7 +289,7 @@ and platform. Saving the copy doesn&#39;t approve a build. The original profile 
 and unchanged while the agent and the verifier run. If you rebuild a different image after
 preparation, co:op refuses to start the agent.</p>
 <p>The saved profile counts toward the suite&#39;s 2 GiB and 200,000-entry limit. A dry run doesn&#39;t look
-up the image, so the workload fingerprint it prints isn&#39;t final.</p>
+up the image, so the <code>Workload</code> fingerprint it prints isn&#39;t final.</p>
 </section><section class="doc-section reference-section" id="understand-a-result"><h2>Understand a result</h2>
 <p><code>coop eval inspect</code> shows the latest run, or an older one if you add its run ID. <code>Passed</code> and
 <code>Graded</code> are out of every trial the run requested. <code>Trials needing attention</code> shows why each

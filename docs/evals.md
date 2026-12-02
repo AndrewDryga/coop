@@ -3,7 +3,7 @@
 Pick a bug you've already fixed. Give the agent the broken code and the original bug report. Keep
 the regression test in a separate folder as the verifier, where the agent can't read or change it.
 `coop eval` runs the verifier on the agent's finished work. The
-[guide](https://coop.dryga.com/docs.html#evals) shows each command's output.
+[overview](https://coop.dryga.com/docs.html#evals) shows each command's output.
 
 ## Catch a regression the project tests miss
 
@@ -68,8 +68,8 @@ try the next bug your team has fixed before you switch agents.
 3. Change one thing, such as the model, preset, loop recipe or co:op version, and run the same
    suite again. Find the run IDs with `coop eval runs`, then compare them with
    `coop eval compare <before-id> <after-id>`. The first ID is the baseline, even if that run is
-   the newer one. `inspect` and `compare` print a short fingerprint with each target or preset.
-   The fingerprint changes when the preset, the loop recipe or the co:op build changes.
+   the newer one. `inspect` and `compare` print a short configuration fingerprint with each target
+   or preset. That fingerprint changes when the preset, the loop recipe or the co:op build changes.
 
 `coop help eval run` lists every option, including these:
 
@@ -158,7 +158,7 @@ and unchanged while the agent and the verifier run. If you rebuild a different i
 preparation, co:op refuses to start the agent.
 
 The saved profile counts toward the suite's 2 GiB and 200,000-entry limit. A dry run doesn't look
-up the image, so the workload fingerprint it prints isn't final.
+up the image, so the `Workload` fingerprint it prints isn't final.
 
 ## Understand a result
 
