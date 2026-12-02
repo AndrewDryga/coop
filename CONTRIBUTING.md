@@ -3,7 +3,9 @@
 To build co:op from source, clone the repo and run `make install`:
 
 ```bash
-git clone https://github.com/AndrewDryga/coop && cd coop && make install
+git clone https://github.com/AndrewDryga/coop
+cd coop
+make install
 ```
 
 `make install` puts the binary at `~/.local/bin/coop`. `make check` is the gate. CI runs the same
@@ -13,7 +15,7 @@ checks from the Makefile on separate runners.
 
 co:op is a single static Go binary plus a config folder. The main packages:
 
-```
+```text
 main.go               entrypoint
 internal/agent/       one file per coding agent (claude/codex/gemini/grok): commands, resume, MCP, defaults, packages
 internal/box/         the engine: secret-shadowing mounts, git env, image selection, container run
@@ -72,37 +74,54 @@ the host's own two slots. A third gate says it is waiting for another gate and s
 finishes. Its timeouts start only then.
 
 `make check` leaves out `check-unit`, because the race owners run the same packages and tests under
-the race detector. CI runs every owner in the Makefile's `CI_OWNERS` on its own runner, including
-`check-unit`, on every push to main, pull request and release tag. The required `check` status waits
-for every owner, doctor, review-writes and image-vuln, and a failed, cancelled, skipped or missing job can't
-pass it. The doctor, review-writes and image-vuln jobs stay out of `make check` because they need Docker.
+the race detector. CI runs these jobs on every push to main, pull request and release tag:
 
-The check jobs cache downloaded modules and compiled Go objects, and only pushes to main save to
-that cache. The doctor, review-writes and image-vuln jobs use setup-go's own cache. Behavioral
-tests always rerun. The release publisher starts fresh, without that cache or imported artifacts.
+| CI job | Runs | Go cache |
+|---|---|---|
+| one per owner in the Makefile's `CI_OWNERS`, including `check-unit` | `make <owner>` on its own runner | downloaded modules and compiled Go objects. Only pushes to main save to it. |
+| doctor | `make doctor` and `make box-runtime-e2e` | setup-go's own cache |
+| review-writes | `make review-writes-e2e` | setup-go's own cache |
+| image-vuln | `make install-trivy` and `make image-vuln` | setup-go's own cache |
 
-Before GoReleaser publishes a tag, the release job runs `go run ./tools/releasenotes notes <tag>`.
-It refuses a tag that isn't the checked-out commit or whose CHANGELOG.md section isn't finalized.
-Otherwise it prints the tag's section of `.github/release-notes.md`, the short summary the release
-commit carries, as the release notes. Then `go run ./tools/releasenotes verify-remote <tag>` refuses
-if origin's tag changed since checkout. To preview the notes, run `notes` on a freshly tagged
-commit.
+The doctor, review-writes and image-vuln jobs stay out of `make check` because they need Docker.
+The required `check` status waits for every job, and a failed, cancelled, skipped or missing job
+can't pass it. Behavioral tests always rerun. The release publisher starts fresh, without that
+cache or imported artifacts.
 
-The unit tests need Go, `git`, `git-lfs`, a POSIX `sh` and the standard utilities listed in the
-Makefile's `TEST_HOST_PROGRAMS`, which macOS and Linux ship. Some tests also use `jq`, `node`,
-`shellcheck`, `ssh-keygen`, `bash`, `zsh`, `expect`, `script`, `flock`, `cloc`, `sha256sum` or
-`shasum` when they're installed. If one is missing, the test skips and reports which program.
+Before GoReleaser publishes a tag, the release job runs two commands:
+
+1. `go run ./tools/releasenotes notes <tag>` refuses a tag that isn't the checked-out commit or
+   whose CHANGELOG.md section isn't finalized. Otherwise it prints the tag's section of
+   `.github/release-notes.md`, the short summary the release commit carries, as the release notes.
+2. `go run ./tools/releasenotes verify-remote <tag>` refuses if origin's tag changed since
+   checkout.
+
+To see the notes before a release, run `notes` on a freshly tagged commit.
+
+The unit tests use these programs:
+
+| Programs | When |
+|---|---|
+| Go, `git`, `git-lfs`, a POSIX `sh` and the standard utilities in the Makefile's `TEST_HOST_PROGRAMS`, which macOS and Linux ship | always: they're required |
+| `jq`, `node`, `shellcheck`, `ssh-keygen`, `bash`, `zsh`, `expect`, `script`, `flock`, `cloc`, `sha256sum`, `shasum` | when they're installed. If one is missing, the test skips and reports which program. |
 
 CI's `check-unit` runs the tests with only the required programs on PATH, so a test that needs
 another program and doesn't skip fails there. The race owners can't repeat that locally, so run
 `make test-minimal-path` yourself when a test starts using a program.
 
-The gate needs `staticcheck`, `govulncheck`, `shellcheck`, `git-lfs` and npm at the Makefile's `NPM_VERSION` (`make install-npm`). The Makefile pins
-`govulncheck` and ShellCheck (`make install-shellcheck` installs the pinned release to
-`~/.local/bin` after checking its digest), and installs Staticcheck with `make install-staticcheck`
-from `tools/staticcheck.mod`. CI and this repository's own box (`.agent/Dockerfile`) install the
-same pins. co:op's box images ship neither `staticcheck` nor `govulncheck`. A missing or wrong-version
-tool fails the gate and prints the command that installs it. The gate never skips a check silently.
+The gate needs these tools:
+
+| Tool | Pinned by | Install it with |
+|---|---|---|
+| `staticcheck` | `tools/staticcheck.mod` | `make install-staticcheck` |
+| `govulncheck` | `GOVULNCHECK_VERSION` in the Makefile | `go install golang.org/x/vuln/cmd/govulncheck@$(make -s govulncheck-version)` |
+| `shellcheck` | `SHELLCHECK_VERSION` in the Makefile | `make install-shellcheck`, which installs the release to `~/.local/bin` after checking its digest |
+| npm | `NPM_VERSION` in the Makefile | `make install-npm` |
+| `git-lfs` | no pin | `brew install git-lfs` (macOS) or `apt-get install -y git-lfs` (Debian) |
+
+A missing or wrong-version tool fails the gate and prints the command that installs it. The gate
+never skips a check silently. CI and this repository's own box (`.agent/Dockerfile`) install the
+same pins. co:op's box images ship neither `staticcheck` nor `govulncheck`.
 
 `.tool-versions` pins the exact Go toolchain, so an asdf user and co:op's own box get the
 repository's required `go` and `gofmt` version automatically. CI reads the version from `go.mod`.
@@ -119,17 +138,29 @@ without installing dependencies, running lifecycle scripts or changing the lock.
 Existing filtered development boxes need the requested `registry.npmjs.org:443` egress approved
 through the normal host approval flow before this check can reach the advisory service.
 
-`make install-trivy` installs the pinned scanner into `~/.local/bin` after checking its reviewed
-release SHA-256. Put that directory on PATH, then run `make image-vuln` with Docker available.
-The target builds and scans the current ordinary base, locked-client, network and filesystem
-images by immutable image ID. It does not change network approval or qualification. Builds use
-only release-owned embedded sources. Reports and build logs go into a fresh folder under
-`.agent/image-vuln/` (override with `OUT=<directory>`). CI retains these as artifacts even on failure.
+To scan the images, run these with Docker available:
 
-The image check fails on HIGH/CRITICAL findings with a published fixed version. Findings without
-a published fix remain in the full JSON reports and visible per-image counts. They do not fail
-this policy. Passing the policy does not mean an image is vulnerability-free.
-It also fails on build, scanner or database errors and missing expected package inventories.
+```bash
+make install-trivy
+export PATH="$HOME/.local/bin:$PATH"
+make image-vuln
+```
+
+`make install-trivy` installs the pinned scanner into `~/.local/bin` after checking its reviewed
+release SHA-256. `make image-vuln` builds and scans the current ordinary base, locked-client,
+network and filesystem images by immutable image ID. It does not change network approval or
+qualification. Builds use only release-owned embedded sources. Reports and build logs go into a
+fresh folder under `.agent/image-vuln/` (override with `OUT=<directory>`). CI retains these as
+artifacts even on failure.
+
+The image check fails on:
+
+- HIGH/CRITICAL findings with a published fixed version
+- build, scanner or database errors
+- missing expected package inventories
+
+Findings without a published fix remain in the full JSON reports and visible per-image counts.
+They do not fail this policy. Passing the policy does not mean an image is vulnerability-free.
 No vulnerability ignore file or ambient Trivy configuration is applied. The filesystem image
 carries its runtime C library inventory. The check also requires Go binary inventories and the
 installed direct npm packages at their pinned versions. The separate lock audit includes packages
