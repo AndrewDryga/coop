@@ -147,14 +147,21 @@ The old name is an unknown command: change scripts, CI jobs and hooks that call 
 </ul>
 </section><section class="doc-section reference-section" id="v1530-stricter-targets-and-closes-a-new-worker-hello-field-refused-git-links"><h2>v15.3.0: stricter targets and closes, a new worker hello field, refused Git links</h2>
 <ul>
-<li><strong>Workers and controllers.</strong> A worker&#39;s hello now carries <code>account_usage</code>, and a controller
-that decodes the hello strictly refuses it. Upgrade the controller to one that accepts
-<code>account_usage</code> first, then the worker. Workers also advertise <code>fast-target:1</code>. Send a <code>+fast</code>
-job target only to a worker that does.</li>
-<li><strong>Session API.</strong> A cancel now waits about 15 seconds for its turn&#39;s cleanup, up from 5, before
-it answers <code>409 operation_uncertain</code>. Keep reading the turn after that answer, as before. A
-restore of a malformed checkpoint bundle answers <code>400 invalid_request</code> instead of
+<li><strong>Workers and controllers.</strong>
+<ul>
+<li>A worker&#39;s hello now carries <code>account_usage</code>, and a controller that decodes the hello strictly
+refuses it. Upgrade the controller to one that accepts <code>account_usage</code> first, then the worker.</li>
+<li>Workers also advertise <code>fast-target:1</code>. Send a <code>+fast</code> job target only to a worker that does.</li>
+</ul>
+</li>
+<li><strong>Session API.</strong>
+<ul>
+<li>A cancel now waits about 15 seconds for its turn&#39;s cleanup, up from 5, before it answers
+<code>409 operation_uncertain</code>. Keep reading the turn after that answer, as before.</li>
+<li>A restore of a malformed checkpoint bundle answers <code>400 invalid_request</code> instead of
 <code>500 internal_error</code>: do not retry it.</li>
+</ul>
+</li>
 <li><strong>Claude efforts.</strong> A Claude target with an effort other than low, medium, high, xhigh or max
 is refused before the box starts. Claude Code only warned and ran at its default effort. Fix
 such a target in <code>loop.yaml</code>, a preset or <code>COOP_CLAUDE_MODEL</code>.</li>
@@ -162,36 +169,63 @@ such a target in <code>loop.yaml</code>, a preset or <code>COOP_CLAUDE_MODEL</co
 target would refuse, such as one with two <code>/</code> or an <code>@account</code>.</li>
 <li><strong><code>coop tasks done</code> on a blocked task.</strong> A plain close is refused while the task&#39;s decision has
 no answer. Answer it with <code>coop tasks unblock</code>, or close it yourself with <code>--force</code>.</li>
-<li><strong>Loops.</strong> A final review whose commits now include a merge commit no longer makes the loop
-exit 1 every time: its tasks move to blocked for you, and the loop exits 3 when that is all
-that is left. A loop in a shallow clone refuses at start. Run <code>git fetch --unshallow</code> first.</li>
+<li><strong>Loops.</strong>
+<ul>
+<li>A final review whose commits now include a merge commit no longer makes the loop exit 1 every
+time: its tasks move to blocked for you, and the loop exits 3 when that is all that is left.</li>
+<li>A loop in a shallow clone refuses at start. Run <code>git fetch --unshallow</code> first.</li>
+</ul>
+</li>
 <li><strong>Git links.</strong> <code>.git/config</code>, <code>.git/commondir</code> and a worktree&#39;s <code>gitdir</code> backlink are refused
 when they are symbolic links. Replace such a link with a copy of the linked file.</li>
 <li><strong><code>coop help</code>.</strong> An unknown option after <code>coop help</code> exits 2. It used to print help and exit 0.</li>
 </ul>
 </section><section class="doc-section reference-section" id="v1520-new-session-api-answers-checkpoint-bundles-and-fork-requests"><h2>v15.2.0: new session API answers, checkpoint bundles and fork requests</h2>
 <ul>
-<li><strong>Session API, publication.</strong> A new-PR publish can now be refused with
-<code>publication_branch_has_closed_pull_request</code>, with <code>closed_pull_request {number, url}</code>, and with
-<code>publication_push_outcome_unverified</code>. Treat any <code>error_code</code> you don&#39;t recognise on a <code>refused</code>
-publication as a final refusal: don&#39;t retry it, and publish to a new branch. Ignore fields you
-don&#39;t recognise. The same new-PR request sent again after a confirmed publish now replays
-<code>published</code> instead of checking the branch again.</li>
-<li><strong>Session API, checkpoints.</strong> A checkpoint of work rebased onto a newer default-branch commit
-carries an <code>upstream_revision</code> in its manifest. Both the capturing and the restoring worker must
-have this version. A 15.0.0 worker answers <code>500 internal_error</code> to such a bundle and changes
-nothing. Send those restores only to workers that advertise <code>checkpoint-upstream:1</code>. A capture
-that cannot check the default branch right now answers 503. Retry it with a new idempotency key.</li>
-<li><strong>Forks.</strong> A fork rebase request written for a merge-commit round, a changed land or a skipped
-commit is not readable by 15.0.0. Finish or discard such a fork before downgrading.</li>
-<li><strong><code>coop fork --loop</code> on a conflicted isolated fork exits 1.</strong> It used to exit 0.</li>
-<li><strong>An isolated fork has no <code>origin</code> remote.</strong> One created before 15.2.0 still has your checkout as
-<code>origin</code>. co:op never fetches from it. Remove it with
-<code>git -C &lt;fork folder&gt; config --remove-section remote.origin</code>.</li>
-<li><strong>A first Ctrl-C in <code>coop fork --loop</code> exits 130 after the running pass.</strong> It used to continue
-to the review. Run the loop again to review.</li>
-<li><strong>Session API, checkpoints.</strong> A restore whose upstream commit is not on the refreshed default
-branch now answers <code>409 invalid_session_state</code> instead of <code>503 repository_unavailable</code>.</li>
+<li>
+<p><strong>Session API, publication.</strong></p>
+<ul>
+<li>A new-PR publish can now be refused with <code>publication_branch_has_closed_pull_request</code> (with
+<code>closed_pull_request {number, url}</code>) or with <code>publication_push_outcome_unverified</code>.</li>
+<li>Treat any <code>error_code</code> you don&#39;t recognise on a <code>refused</code> publication as a final refusal:
+don&#39;t retry it, and publish to a new branch. Ignore fields you don&#39;t recognise.</li>
+<li>The same new-PR request sent again after a confirmed publish now replays <code>published</code> instead
+of checking the branch again.</li>
+</ul>
+</li>
+<li>
+<p><strong>Session API, checkpoints.</strong> A checkpoint of work rebased onto a newer default-branch commit
+carries an <code>upstream_revision</code> in its manifest.</p>
+<ul>
+<li>Both the capturing and the restoring worker must have this version. A 15.0.0 worker answers
+<code>500 internal_error</code> to such a bundle and changes nothing. Send those restores only to workers
+that advertise <code>checkpoint-upstream:1</code>.</li>
+<li>A capture that cannot check the default branch right now answers 503. Retry it with a new
+idempotency key.</li>
+</ul>
+</li>
+<li>
+<p><strong>Forks.</strong> A fork rebase request written for a merge-commit round, a changed land or a skipped
+commit is not readable by 15.0.0. Finish or discard such a fork before downgrading.</p>
+</li>
+<li>
+<p><strong><code>coop fork --loop</code> on a conflicted isolated fork exits 1.</strong> It used to exit 0.</p>
+</li>
+<li>
+<p><strong>An isolated fork has no <code>origin</code> remote.</strong> One created before 15.2.0 still has your checkout as
+<code>origin</code>. co:op never fetches from it. Remove it:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="v15.2.0: new session API answers, checkpoint bundles and fork requests code example" tabindex="0"><code class="language-bash">git -C &#34;$(coop fork path &lt;name&gt;)&#34; \
+  config --remove-section remote.origin
+</code></pre></div>
+</li>
+<li>
+<p><strong>A first Ctrl-C in <code>coop fork --loop</code> exits 130 after the running pass.</strong> It used to continue
+to the review. Run the loop again to review.</p>
+</li>
+<li>
+<p><strong>Session API, checkpoints.</strong> A restore whose upstream commit is not on the refreshed default
+branch now answers <code>409 invalid_session_state</code> instead of <code>503 repository_unavailable</code>.</p>
+</li>
 </ul>
 </section><section class="doc-section reference-section" id="v1500-session-store-schema-27-has-no-way-back"><h2>v15.0.0: session store schema 27 has no way back</h2>
 <p>The worker&#39;s session store moves from schema 26 to 27 the first time this build opens it. Schema
@@ -199,22 +233,63 @@ branch now answers <code>409 invalid_session_state</code> instead of <code>503 r
 build that uses schema 26 refuses the store as newer than it supports, so the worker cannot be
 rolled back to it.</p>
 <ol>
-<li>Stop the worker, then run <code>coop sessions check --state &lt;path&gt;</code> with the new build. Exit 3 means
-it will convert the store.</li>
-<li>Copy the stopped state folder aside. That copy and the old build are your only way back.</li>
-<li>Start the new build. On a store with many events, building the indexes makes the first start
-take longer.</li>
+<li>
+<p>Stop the worker, then check its state folder with the new build:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="v15.0.0: session store schema 27 has no way back code example" tabindex="0"><code class="language-bash">coop sessions check --state /var/lib/coop/sessions
+</code></pre></div>
+<p>Exit 3 means the new build will convert the store.</p>
+</li>
+<li>
+<p>Copy the stopped state folder aside. That copy and the old build are your only way back.</p>
+</li>
+<li>
+<p>Start the new build. On a store with many events, building the indexes makes the first start
+take longer.</p>
+</li>
 </ol>
 </section><section class="doc-section reference-section" id="v1500-changed-session-api-answers-service-variables-and-fork-merges"><h2>v15.0.0: changed session API answers, service variables and fork merges</h2>
 <ul>
 <li><strong>Session API.</strong> Controllers that match on error answers need a look. CHANGELOG.md lists each
-one under 15.0.0. In short: a replayed refused publish returns its saved error instead of <code>202</code>.
-A bad workspace restore answers <code>400</code> or <code>415</code> instead of <code>413</code>. A bad discard answers
-<code>400 invalid_request</code> or <code>409 discard_plan_stale</code> instead of <code>409 operation_uncertain</code>. A turn
-on a spent budget answers <code>409 budget_exhausted</code>. A worker that cannot read its store answers
-<code>500</code>. A controller&#39;s 403 on a source grant answers <code>409 invalid_session_state</code> instead of
-a retryable 503. A job whose network rules include a provider rule is refused when it is
-created: drop that rule.</li>
+one under 15.0.0. In short:
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="v15.0.0: changed session API answers, service variables and fork merges table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Case</th>
+<th scope="col">Answer now</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a replayed refused publish</td>
+<td>its saved error, not <code>202</code></td>
+</tr>
+<tr>
+<td>a bad workspace restore</td>
+<td><code>400</code> or <code>415</code>, not <code>413</code></td>
+</tr>
+<tr>
+<td>a bad discard</td>
+<td><code>400 invalid_<wbr/>request</code> or <code>409 discard_<wbr/>plan_<wbr/>stale</code>, not <code>409 operation_<wbr/>uncertain</code></td>
+</tr>
+<tr>
+<td>a turn on a spent budget</td>
+<td><code>409 budget_<wbr/>exhausted</code></td>
+</tr>
+<tr>
+<td>a worker that cannot read its store</td>
+<td><code>500</code></td>
+</tr>
+<tr>
+<td>a controller&#39;s 403 on a source grant</td>
+<td><code>409 invalid_<wbr/>session_<wbr/>state</code>, not a retryable 503</td>
+</tr>
+<tr>
+<td>a job whose network rules include a provider rule</td>
+<td>refused when it is created: drop that rule</td>
+</tr>
+</tbody>
+</table></div></div>
+</li>
 <li><strong>Service variables.</strong> <code>COOP_SERVICE_&lt;NAME&gt;_URL</code> uses a service&#39;s first <code>expose</code> port, not the
 last. If your app relied on the last one, add the <code>coop.service.port</code> label to that service in
 <code>.agent/compose.yml</code>. A Compose file where two services map to the same variable name is now
@@ -231,88 +306,174 @@ image is never rebuilt.</li>
 refused. Set <code>COOP_PIDS</code> yourself to raise it.</li>
 <li><strong>An agent&#39;s <code>coop tasks claim</code> over a task you claimed at a terminal needs <code>--force</code>.</strong> Scripts
 that relied on the silent takeover add the flag.</li>
-<li><strong>MCP settings are checked at launch for every agent.</strong> A Grok or Gemini launch refuses a header
-that refers to an environment variable that is not set, as Codex already did, and any launch
-refuses a header or env value that is not a string. Set the variable or fix the value in
-<code>mcp.json</code>.</li>
+<li><strong>MCP settings are checked at launch for every agent.</strong> In <code>mcp.json</code>:
+<ul>
+<li>A Grok or Gemini launch refuses a header that refers to an environment variable that is not
+set, as Codex already did. Set the variable.</li>
+<li>Any launch refuses a header or env value that is not a string. Fix the value.</li>
+</ul>
+</li>
 <li><strong>With eBPF protection a box cannot rename a file onto a secret name</strong> such as <code>.env</code> or
 <code>key.pem</code>. A tool in the box that saves a new secret by writing a temporary file and renaming it
 must write inside a hidden folder.</li>
-<li><strong>Options that were silently ignored are refused.</strong> <code>coop fork --loop</code> and <code>-d</code> refuse
-<code>--continue</code> and <code>--new</code>, and <code>coop context</code> refuses a second <code>--task</code>.</li>
-<li><strong>Exit codes.</strong> <code>coop context</code> with an unreadable <code>.agent/project.yaml</code>, <code>coop presets init</code> that
-cannot write, and the <code>coop sessions</code> commands with no home folder exit 1, not 2. <code>coop eval run</code>
-exits 2, not 1, when its options make the plan impossible.</li>
+<li><strong>Options that were silently ignored are refused.</strong>
+<ul>
+<li><code>coop fork --loop</code> and <code>-d</code> refuse <code>--continue</code> and <code>--new</code>.</li>
+<li><code>coop context</code> refuses a second <code>--task</code>.</li>
+</ul>
+</li>
+<li><strong>Exit codes.</strong>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="v14.0.0: stricter defaults, changed exit codes and session API answers table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Command</th>
+<th scope="col">When</th>
+<th scope="col">Exits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>coop context</code></td>
+<td><code>.agent/project.yaml</code> can&#39;t be read</td>
+<td>1, not 2</td>
+</tr>
+<tr>
+<td><code>coop presets init</code></td>
+<td>it cannot write</td>
+<td>1, not 2</td>
+</tr>
+<tr>
+<td>the <code>coop sessions</code> commands</td>
+<td>there is no home folder</td>
+<td>1, not 2</td>
+</tr>
+<tr>
+<td><code>coop eval run</code></td>
+<td>its options make the plan impossible</td>
+<td>2, not 1</td>
+</tr>
+</tbody>
+</table></div></div>
+</li>
 <li><strong><code>coop update</code> checks the release signature when cosign is installed</strong> and refuses a release
 whose signature is missing or does not verify.</li>
 <li><strong>Run files stay in the state folder.</strong> When co:op cannot create its run-files folder there, it
 stops and prints the folder&#39;s path instead of using the settings folder. Fix the folder&#39;s
 permissions.</li>
-<li><strong>Session API.</strong> A failed <code>POST /v1/sessions/{id}/prepare</code> answers 503, 409 or 500 with the code a
-failed turn would carry, not a bare 500. Checkpoint capture and restore answer 409
-<code>invalid_session_state</code> or 400 for requests they refuse. A completed turn records why the agent
-stopped. Clients that treated every 500 as retryable should read the code.</li>
+<li><strong>Session API.</strong>
+<ul>
+<li>A failed <code>POST /v1/sessions/{id}/prepare</code> answers 503, 409 or 500 with the code a failed turn
+would carry, not a bare 500. Clients that treated every 500 as retryable should read the code.</li>
+<li>Checkpoint capture and restore answer 409 <code>invalid_session_state</code> or 400 for requests they
+refuse.</li>
+<li>A completed turn records why the agent stopped.</li>
+</ul>
+</li>
 <li><strong>Helper images are rebuilt</strong> (Go 1.27.4). A filtered project may ask for <code>coop net setup</code> once.</li>
 <li><strong>A Gemini settings file from before v11 no longer picks the key.</strong> co:op no longer reads
 <code>profiles/&lt;account&gt;/settings.json</code> under <code>~/.config/coop/agents/gemini/</code> to choose between
-<code>GEMINI_API_KEY</code> and <code>GOOGLE_API_KEY</code>. The key is chosen in <code>agents/env</code>: keep the one you want
-there. A leftover file that selected <code>vertex-ai</code> no longer picks the Vertex key, and one that
-selected <code>oauth-personal</code>, or nothing, no longer hides a key you set. The file is not changed or
-deleted.</li>
+<code>GEMINI_API_KEY</code> and <code>GOOGLE_API_KEY</code>. The file is not changed or deleted.
+<ul>
+<li>A leftover file that selected <code>vertex-ai</code> no longer picks the Vertex key.</li>
+<li>One that selected <code>oauth-personal</code>, or nothing, no longer hides a key you set.</li>
+<li>The key is chosen in <code>agents/env</code>: keep the one you want there.</li>
+</ul>
+</li>
 </ul>
 </section><section class="doc-section reference-section" id="v1310-per-project-tools-git-folders-and-docker-engine-28"><h2>v13.1.0: per-project tools, Git folders and Docker Engine 28</h2>
 <ul>
-<li><strong><code>COOP_NO_ASDF</code> is retired.</strong> A <code>coop.conf</code> that still sets it stops every command except
-<code>coop version</code>, and the error shows the file and line. Delete the line.</li>
-<li><strong>Offline runs need a tools image.</strong> A repo with a <code>.tool-versions</code> and no <code>.agent/Dockerfile</code>
+<li>
+<p><strong><code>COOP_NO_ASDF</code> is retired.</strong> A <code>coop.conf</code> that still sets it stops every command except
+<code>coop version</code>, and the error shows the file and line. Delete the line.</p>
+</li>
+<li>
+<p><strong>Offline runs need a tools image.</strong> A repo with a <code>.tool-versions</code> and no <code>.agent/Dockerfile</code>
 now runs on an image with its tools built in. An open-network run builds it when it is missing.
-Before an offline run, run <code>coop build</code> once.</li>
-<li><strong>The <code>coop-asdf</code> and <code>coop-cache</code> volumes are no longer used.</strong> Remove them with
-<code>docker volume rm coop-asdf coop-cache</code>. On native Linux with IDs other than 1000, add your user
-and group IDs to the names.</li>
-<li><strong>A checkout made with <code>git init --separate-git-dir</code> is refused.</strong> Move its Git folder back into
-<code>.git</code>. The message gives the commands.</li>
-<li><strong>Filtered runs with Compose services need Docker Engine 28 or later.</strong> With an older Docker they
-refuse to start services and say so. Upgrade Docker.</li>
+Before an offline run, run <code>coop build --egress offline</code> once.</p>
+</li>
+<li>
+<p><strong>The <code>coop-asdf</code> and <code>coop-cache</code> volumes are no longer used.</strong> Remove them. On native Linux
+with IDs other than 1000, the names end with your user and group IDs:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="v13.1.0: per-project tools, Git folders and Docker Engine 28 code example" tabindex="0"><code class="language-bash">docker volume rm coop-asdf coop-cache       # macOS, or IDs 1000
+docker volume rm &#34;coop-asdf-$(id -u)-$(id -g)&#34; \
+  &#34;coop-cache-$(id -u)-$(id -g)&#34;            # other Linux IDs
+</code></pre></div>
+</li>
+<li>
+<p><strong>A checkout made with <code>git init --separate-git-dir</code> is refused.</strong> Move its Git folder back into
+<code>.git</code>. The message gives the commands.</p>
+</li>
+<li>
+<p><strong>Filtered runs with Compose services need Docker Engine 28 or later.</strong> With an older Docker they
+refuse to start services and say so. Upgrade Docker.</p>
+</li>
 </ul>
 </section><section class="doc-section reference-section" id="v1300-old-host-state-is-refused-or-read-as-unknown"><h2>v13.0.0: old host state is refused or read as unknown</h2>
 <p>co:op no longer reads these records of builds up to v12.1.0. None is changed or deleted.</p>
 <ul>
-<li><strong>A box left behind with a version 1 <code>coop.host</code> label.</strong> <code>coop doctor</code> lists it as a box co:op
-cannot attribute. Remove it yourself: <code>docker rm -f &lt;name&gt;</code> (and <code>docker volume rm</code> for a run&#39;s
-volumes) once you know its co:op is gone.</li>
-<li><strong>A record with a <code>linux-proc-v1:</code> start token</strong> (a fork <code>.pid</code> file, a task claim, a network run
-record or a label written by a Linux co:op that could not read its PID namespace). It counts as
-unverifiable, so the record stays and its owner is never judged gone. Remove it yourself if you
-know the process is gone.</li>
-<li><strong>A filesystem custody record in <code>~/.local/state/coop/filesystem/coop-fs-*</code> that has an <code>Image</code>
+<li>
+<p><strong>A box left behind with a version 1 <code>coop.host</code> label.</strong> <code>coop doctor</code> lists it as a box co:op
+cannot attribute. Once you know its co:op is gone, remove the box and its run&#39;s volumes yourself:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="v13.0.0: old host state is refused or read as unknown code example" tabindex="0"><code class="language-bash">docker rm -f &lt;id&gt;
+docker volume rm &lt;volume&gt;
+</code></pre></div>
+</li>
+<li>
+<p><strong>A record with a <code>linux-proc-v1:</code> start token</strong>, written by a Linux co:op that could not read
+its PID namespace:</p>
+<ul>
+<li>a fork <code>.pid</code> file</li>
+<li>a task claim</li>
+<li>a network run record</li>
+<li>a label</li>
+</ul>
+<p>It counts as unverifiable, so the record stays and its owner is never judged gone. Remove it
+yourself if you know the process is gone.</p>
+</li>
+<li>
+<p><strong>A filesystem custody record in <code>~/.local/state/coop/filesystem/coop-fs-*</code> that has an <code>Image</code>
 and no <code>Controller</code>.</strong> Written only by main builds of 2026-11-01 and 2026-11-02. The message
 &#34;filesystem custody record from before the shared filesystem controller&#34; identifies it. Its
 protection keeps holding. Run co:op v12.1.0 in the project: its daily sweep retires a record
-whose owner is gone. Then come back.</li>
-<li><strong>A credential renewal journal without <code>received_at</code></strong>
+whose owner is gone. Then come back.</p>
+</li>
+<li>
+<p><strong>A credential renewal journal without <code>received_at</code></strong>
 (<code>~/.config/coop/agents/&lt;agent&gt;/credentials/&lt;account&gt;/renewal.json</code>, kept by co:op v11.3.0 or
 earlier). The message says it was kept without an arrival time. Open the account once with co:op
-v12.1.0 to finish it, or run <code>coop login &lt;agent&gt;@&lt;account&gt;</code>.</li>
-<li><strong>Version 4 service approvals</strong> grant nothing and are not read. <code>coop up</code> shows the review again.</li>
+v12.1.0 to finish it, or run <code>coop login &lt;agent&gt;@&lt;account&gt;</code>.</p>
+</li>
+<li>
+<p><strong>Version 4 service approvals</strong> grant nothing and are not read. <code>coop up</code> shows the review again.</p>
+</li>
 </ul>
 </section><section class="doc-section reference-section" id="v1300-old-session-store-data-is-refused-by-name"><h2>v13.0.0: old session store data is refused by name</h2>
 <p>co:op no longer converts session data below schema 26 and no longer reads a few old session shapes.
 Nothing is deleted: the data is refused or quarantined until you act. A turn that was running when
 the worker stopped is still marked interrupted, as before.</p>
 <ol>
-<li>Stop the worker or service, then run <code>coop sessions check --state &lt;path&gt;</code> with the new build.
-Exit 0 means the data is current. Exit 4 with &#34;session schema N is older than this coop build
-supports&#34; means the store needs the converting build first.</li>
-<li>For a store below schema 26, back up the stopped state folder, open it once with a co:op build at
+<li>
+<p>Stop the worker or service, then check its state folder with the new build:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="v13.0.0: old session store data is refused by name code example" tabindex="0"><code class="language-bash">coop sessions check --state /var/lib/coop/sessions
+</code></pre></div>
+<p>Exit 0 means the data is current. Exit 4 with &#34;session schema N is older than this coop build
+supports&#34; means the store needs the converting build first.</p>
+</li>
+<li>
+<p>For a store below schema 26, back up the stopped state folder, open it once with a co:op build at
 or before commit 29133b0e, such as v12.1.0 (it converts to schema 26 on start), stop it, then
-use the new build.</li>
-<li>For a stored session that the log shows as quarantined (no saved job, a blank mode, or the
+use the new build.</p>
+</li>
+<li>
+<p>For a stored session that the log shows as quarantined (no saved job, a blank mode, or the
 removed <code>readonly</code> or <code>bare</code> mode), either retire its record with
 <code>{&#34;retire_quarantined&#34;: true, &#34;expected_revision&#34;: N}</code> on <code>/v1/sessions/{id}/discard</code>, or cancel,
-close and discard it with a build at or before commit 29133b0e before you upgrade.</li>
-<li>A read-only fork that the error says has no primary snapshot receipt: discard its session with a
-build at or before commit 29133b0e, then upgrade.</li>
+close and discard it with a build at or before commit 29133b0e before you upgrade.</p>
+</li>
+<li>
+<p>A read-only fork that the error says has no primary snapshot receipt: discard its session with a
+build at or before commit 29133b0e, then upgrade.</p>
+</li>
 </ol>
 </section><section class="doc-section reference-section" id="v1300-old-network-records-are-refused-by-name"><h2>v13.0.0: old network records are refused by name</h2>
 <p>co:op no longer reads network approvals, withdrawals and run records written by co:op v11.3.0 and
@@ -338,15 +499,27 @@ to starts as usual.</li>
 <code>~/.config/coop/agents/&lt;agent&gt;/</code>, and no longer imports history or editor thread bindings from the
 folders co:op before v11 used.</p>
 <ul>
-<li>Run <code>coop login &lt;agent&gt;@&lt;account&gt;</code> for every account that <code>coop credentials</code> shows as needing a
-new sign-in. The old folder stays where it is, untouched. A co:op-held API key (Gemini) is saved
-again the same way.</li>
-<li>To convert an account instead of signing in again, open it once with co:op v12.1.0 or earlier
-(for example <code>coop credentials &lt;agent&gt;</code> or starting a box with that account), then upgrade.</li>
-<li>A launch that says a history import &#34;was started by an older Coop and never finished&#34; needs the
-same: open that project once with co:op v12.1.0 or earlier, then upgrade.</li>
-<li>History and editor threads never imported stay in the old folders. They are not read, and a thread
-from before v11 reopens by its editor id only.</li>
+<li>
+<p>Run <code>coop login &lt;agent&gt;@&lt;account&gt;</code> for every account that <code>coop credentials</code> shows as needing a
+new sign-in:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="v13.0.0: logins and history from before v11 are not converted code example" tabindex="0"><code class="language-bash">coop credentials
+coop login claude@work
+</code></pre></div>
+<p>The old folder stays where it is, untouched. A co:op-held API key (Gemini) is saved again the
+same way.</p>
+</li>
+<li>
+<p>To convert an account instead of signing in again, open it once with co:op v12.1.0 or earlier
+(for example <code>coop credentials &lt;agent&gt;</code> or starting a box with that account), then upgrade.</p>
+</li>
+<li>
+<p>A launch that says a history import &#34;was started by an older Coop and never finished&#34; needs the
+same: open that project once with co:op v12.1.0 or earlier, then upgrade.</p>
+</li>
+<li>
+<p>History and editor threads never imported stay in the old folders. They are not read, and a thread
+from before v11 reopens by its editor id only.</p>
+</li>
 </ul>
 </section><section class="doc-section reference-section" id="v1300-old-fork-and-task-records-are-refused-not-converted"><h2>v13.0.0: old fork and task records are refused, not converted</h2>
 <p>co:op no longer converts the fork and task records that builds up to v12.1.0 could. It refuses
@@ -355,8 +528,12 @@ them and leaves them as they are. co:op v12.1.0 is the last release that convert
 then come back. Check before you upgrade. Most installations have none.</p>
 <ul>
 <li><strong>Fork generation records of version 1 or 2.</strong> The refusal says &#34;version 1 generation record&#34; or
-&#34;version 2&#34;. Run <code>coop fork stop &lt;name&gt;</code>, then start the fork once with v12.1.0
-(<code>coop fork &lt;name&gt; &lt;agent&gt;</code>). It anchors the fork as version 3.</li>
+&#34;version 2&#34;. To anchor the fork as version 3:
+<ol>
+<li>Run <code>coop fork stop &lt;name&gt;</code>.</li>
+<li>Start the fork once with v12.1.0: <code>coop fork &lt;name&gt; &lt;agent&gt;</code>.</li>
+</ol>
+</li>
 <li><strong>Version 1 workspace reservations.</strong> Every read of the project&#39;s reservations fails and the fork
 name stays blocked. Recover it offline, or end the remote session that made it with v12.1.0.</li>
 <li><strong>Version 1 review candidates, and lands that lost their candidate record.</strong> Run the review or
@@ -386,13 +563,53 @@ on every other agent. To pick a profile, use <code>coop codex --profile &lt;name
 and the destinations you approved. A plain <code>coop run</code> or <code>coop shell</code> can reach only the destinations
 you approved.</p>
 <ul>
-<li>For unrestricted access, add <code>--egress open</code> to the command (in an editor, to the agent arguments),
-set <code>COOP_EGRESS=open</code> in your environment or <code>coop.conf</code>, or set <code>box.egress: open</code> in the project
-and approve it with <code>coop approve</code>.</li>
-<li>A filtered box runs without your <code>.tool-versions</code> tools. Build them into <code>.agent/Dockerfile</code>
-(<code>coop init --stack asdf</code> writes one). It starts and reaches only the <code>.agent/compose.yml</code>
-services its approved rules list: add <code>service:</code> rules under <code>box.egress_rules</code> and run
-<code>coop approve</code>, which offers them. Run with <code>--egress open</code> to keep the old behavior.</li>
+<li>For unrestricted access, set open networking in one of these places:
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="v13.0.0: boxes use filtered networking by default table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Where</th>
+<th scope="col">Setting</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>one command</td>
+<td><code>--egress open</code>, as in <code>coop claude --egress open</code></td>
+</tr>
+<tr>
+<td>editor agent settings</td>
+<td><code>[&#34;acp&#34;, &#34;--egress&#34;, &#34;open&#34;]</code></td>
+</tr>
+<tr>
+<td>your environment or <code>coop.conf</code></td>
+<td><code>COOP_<wbr/>EGRESS=open</code></td>
+</tr>
+<tr>
+<td>the project</td>
+<td><code>box.egress: open</code> in <code>.agent/project.yaml</code>, approved with <code>coop approve</code></td>
+</tr>
+</tbody>
+</table></div></div>
+</li>
+<li>A filtered box runs without your <code>.tool-versions</code> tools, and it starts and reaches only the
+<code>.agent/compose.yml</code> services its approved rules list. Run with <code>--egress open</code> to keep the old
+behavior, or:
+<ul>
+<li>
+<p>Build the tools into <code>.agent/Dockerfile</code> (<code>coop init --stack asdf</code> writes one).</p>
+</li>
+<li>
+<p>Add <code>service:</code> rules under <code>box.egress_rules</code> and run <code>coop approve</code>, which offers them. A rule
+for a Postgres service named <code>db</code>:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="v13.0.0: boxes use filtered networking by default code example" tabindex="0" data-copy-source=""><code class="language-yaml">box:
+  egress_rules:
+    - to: {service: &#34;db&#34;}
+      protocol: tcp
+      ports: [5432]
+</code></pre></div>
+</li>
+</ul>
+</li>
 <li>A project with its own <code>.agent/Dockerfile</code> and no <code>box.egress</code> needs one more <code>coop build</code>. After
 that, co:op rebuilds those files itself when its client image changes.</li>
 <li>Filtered project images have new names, so an existing filtered project also needs <code>coop build</code>
@@ -404,29 +621,79 @@ once. <code>coop update</code> no longer builds new or changed files.</li>
 </ul>
 </section><section class="doc-section reference-section" id="v1300-the-no-network-mode-is-called-offline"><h2>v13.0.0: the no-network mode is called offline</h2>
 <p>The command line and <code>COOP_EGRESS</code> now say <code>offline</code>, as <code>.agent/project.yaml</code> already did. co:op
-refuses <code>none</code> with a message that lists <code>offline</code>.</p>
-<ul>
-<li>Replace <code>--egress none</code> with <code>--egress offline</code> in scripts, aliases and editor agent settings
-(for example <code>[&#34;acp&#34;, &#34;--egress&#34;, &#34;offline&#34;]</code>).</li>
-<li>Replace <code>COOP_EGRESS=none</code> with <code>COOP_EGRESS=offline</code> in your environment and <code>coop.conf</code>.</li>
-<li>Controller JobSpec documents and the session API keep <code>none</code> for their offline mode.</li>
-</ul>
+refuses <code>none</code> with a message that lists <code>offline</code>. Replace the old value:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="v13.0.0: the no-network mode is called offline table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Where</th>
+<th scope="col">Old</th>
+<th scope="col">New</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>scripts and aliases</td>
+<td><code>--egress none</code></td>
+<td><code>--egress offline</code></td>
+</tr>
+<tr>
+<td>editor agent settings</td>
+<td><code>[&#34;acp&#34;, &#34;--egress&#34;, &#34;none&#34;]</code></td>
+<td><code>[&#34;acp&#34;, &#34;--egress&#34;, &#34;offline&#34;]</code></td>
+</tr>
+<tr>
+<td>your environment and <code>coop.conf</code></td>
+<td><code>COOP_<wbr/>EGRESS=none</code></td>
+<td><code>COOP_<wbr/>EGRESS=offline</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p>Controller JobSpec documents and the session API keep <code>none</code> for their offline mode.</p>
 </section><section class="doc-section reference-section" id="v1300-coop-tasks-watch---json-names-task-states-like-its-counts"><h2>v13.0.0: <code>coop tasks watch --json</code> names task states like its counts</h2>
-<p>Each task&#39;s <code>state</code> is now <code>todo</code>, <code>in_progress</code>, <code>blocked</code> or <code>done</code> instead of its folder name,
-such as <code>10_in_progress</code>. Update scripts that matched the folder names.</p>
+<p>Each task&#39;s <code>state</code> now uses the words of the counts, not the folder name. Update scripts that
+matched the folder names:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="v13.0.0: coop tasks watch --json names task states like its counts table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Old <code>state</code></th>
+<th scope="col">New <code>state</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>00_<wbr/>todo</code></td>
+<td><code>todo</code></td>
+</tr>
+<tr>
+<td><code>10_<wbr/>in_<wbr/>progress</code></td>
+<td><code>in_<wbr/>progress</code></td>
+</tr>
+<tr>
+<td><code>50_<wbr/>blocked</code></td>
+<td><code>blocked</code></td>
+</tr>
+<tr>
+<td><code>99_<wbr/>done</code></td>
+<td><code>done</code></td>
+</tr>
+</tbody>
+</table></div></div>
 </section><section class="doc-section reference-section" id="v1200-network-records-are-renamed"><h2>v12.0.0: network records are renamed</h2>
-<p>co:op now names each project&#39;s network records by the project&#39;s folder.</p>
+<p>co:op now names each project&#39;s network records by the project&#39;s folder. Run these once after the
+upgrade:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="v12.0.0: network records are renamed code example" tabindex="0"><code class="language-bash">coop net setup                 # on this host
+coop approve                   # in each filtered project
+coop build --egress filtered   # if it has its own .agent/Dockerfile
+</code></pre></div>
 <ul>
-<li>Run <code>coop net setup</code> once. This release&#39;s new images already need it, and co:op no longer reads
-the old setup record.</li>
-<li>Run <code>coop approve</code> once in each project that uses filtered networking, and review its access
-again. Until you do, its runs stop with &#34;coop renamed its network records&#34;. The review shows
-what changed since you last approved. To take a project&#39;s access back instead, run
-<code>coop net forget</code>.</li>
+<li>This release&#39;s new images already need <code>coop net setup</code>, and co:op no longer reads the old setup
+record.</li>
+<li><code>coop approve</code> reviews the project&#39;s access again and shows what changed since you last
+approved. Until you run it, the project&#39;s runs stop with &#34;coop renamed its network records&#34;. To
+take a project&#39;s access back instead, run <code>coop net forget</code>.</li>
 <li>A project whose access you took back with <code>coop net forget</code> stays that way.</li>
 <li>Create a new session to replace each filtered worker session from before the upgrade. The old one
 can&#39;t find its saved network rules, and restarting the worker doesn&#39;t help.</li>
-<li>A filtered project with its own <code>.agent/Dockerfile</code> needs <code>coop build --egress filtered</code> once.</li>
 <li>Copies of launch network rules that earlier versions saved stay on disk, because co:op can&#39;t
 tell which sessions still use them. Copies made by <code>coop net setup</code> are the exception: co:op
 removes them with their check&#39;s run record.</li>
@@ -435,32 +702,63 @@ removes them with their check&#39;s run record.</li>
 <p>co:op now keeps each project&#39;s fork records in <code>~/.local/state/coop/forks/&lt;key&gt;/</code> instead of
 <code>&lt;project&gt;-forks/.coop</code>. Fork workspaces stay in <code>&lt;project&gt;-forks/</code>.</p>
 <ul>
-<li>Stop every co:op process that uses forks before you upgrade: fork loops, <code>coop fork &lt;name&gt; acp</code>
+<li>
+<p>Stop every co:op process that uses forks before you upgrade: fork loops, <code>coop fork &lt;name&gt; acp</code>
 sessions and the session service. The first command of the new version in a project moves its
 records, and an older process still running would keep writing to the old place, which the new
-version never reads.</li>
-<li>In each project that has forks, start a box or run <code>coop fork ls</code> once after upgrading. Do this
+version never reads.</p>
+</li>
+<li>
+<p>In each project that has forks, start a box or run <code>coop fork ls</code> once after upgrading. Do this
 before you start a box from a folder that holds several projects. Until a project&#39;s records move, a box
-that can write to that project&#39;s forks folder could change them.</li>
-<li>Forks need each fork&#39;s folder and your home folder on one disk. co:op refuses forks for a project
+that can write to that project&#39;s forks folder could change them.</p>
+</li>
+<li>
+<p>Forks need each fork&#39;s folder and your home folder on one disk. co:op refuses forks for a project
 on another disk (an external drive or a separate APFS volume) and prints both folders&#39; paths.
 That project&#39;s old folder stays in place, so an older co:op can still use its forks. On a
 session worker, check before you upgrade that its state root (<code>--state</code>) is on the same disk as
-the worker&#39;s home folder, because its job forks live under the state root.</li>
-<li>To go back to an older co:op, move the folder back first:
-<code>mv ~/.local/state/coop/forks/&lt;key&gt; &lt;project&gt;-forks/.coop</code>. <code>&lt;key&gt;</code> is the SHA-256 of the
-project&#39;s real path: <code>printf %s &#34;$(cd &lt;project&gt; &amp;&amp; pwd -P)&#34; | shasum -a 256</code>.</li>
+the worker&#39;s home folder, because its job forks live under the state root.</p>
+</li>
+<li>
+<p>To go back to an older co:op, move the folder back first. <code>&lt;key&gt;</code> is the SHA-256 of the
+project&#39;s real path:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="v12.0.0: fork records move into Coop&#39;s private folder code example" tabindex="0"><code class="language-bash"># prints &lt;key&gt;
+printf %s &#34;$(cd &lt;project&gt; &amp;&amp; pwd -P)&#34; | shasum -a 256
+mv ~/.local/state/coop/forks/&lt;key&gt; &lt;project&gt;-forks/.coop
+</code></pre></div>
+</li>
 </ul>
 </section><section class="doc-section reference-section" id="v1200-read-only-and-bare-runs-are-removed"><h2>v12.0.0: read-only and bare runs are removed</h2>
 <p><code>--readonly</code> and <code>--bare</code> are refused as unknown options, and every box is writable.</p>
-<ul>
-<li>For a read-only second opinion, use <code>--peer &lt;target&gt;</code>.</li>
-<li>For isolation, use a fork: <code>coop fork &lt;name&gt; &lt;target&gt;</code>.</li>
-<li><code>--bare</code> has no replacement. Claude Code&#39;s own <code>--bare</code> still works after <code>--</code>.</li>
-<li>A session job that asks for <code>mode: &#34;readonly&#34;</code> or <code>&#34;bare&#34;</code> is refused. Send <code>mode: &#34;normal&#34;</code>,
-with <code>repository_read_only: true</code> for a job that must not change its repository.</li>
-<li>A session created in a removed mode can&#39;t run again. Close and discard it.</li>
-</ul>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="v12.0.0: read-only and bare runs are removed table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Old</th>
+<th scope="col">New</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--readonly</code>, for a read-only second opinion</td>
+<td><code>--peer &lt;target&gt;</code></td>
+</tr>
+<tr>
+<td><code>--readonly</code>, for isolation</td>
+<td>a fork: <code>coop fork &lt;name&gt; &lt;target&gt;</code></td>
+</tr>
+<tr>
+<td><code>--bare</code></td>
+<td>no replacement. Claude Code&#39;s own <code>--bare</code> still works after <code>--</code>.</td>
+</tr>
+<tr>
+<td>a session job with <code>mode: &#34;readonly&#34;</code> or <code>&#34;bare&#34;</code></td>
+<td><code>mode: &#34;normal&#34;</code>, with <code>repository_<wbr/>read_<wbr/>only: true</code> for a job that must not change its repository</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A session job that asks for a removed mode is refused. A session created in a removed mode can&#39;t
+run again. Close and discard it.</p>
 </section><section class="doc-section reference-section" id="v1110-project-image-preparation"><h2>v11.1.0: project image preparation</h2>
 <p>If you upgrade from v11.0.2 or earlier, run <code>coop update --box-only</code> once with the newly installed
 binary. The older updater keeps running in its old process after installation, so that first update
@@ -485,9 +783,11 @@ credential sources only after it has saved the credentials in a form it can reco
 for other writers. It doesn&#39;t copy refresh grants into repository homes, and the host renews them.
 Online provider runs now require Docker, including open-network runs. Raw workloads without
 credentials can still use Apple&#39;s container runtime.</p>
-<p>To sign in, run <code>coop login &lt;provider&gt;@&lt;account&gt;</code> on the host. To remove an account, run
-<code>coop credentials &lt;provider&gt; &lt;account&gt; rm</code>, which asks you to confirm. Removal deletes that
-account&#39;s ordinary repository histories, but not editor conversations.</p>
+<p>Sign in and remove accounts on the host:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="v11.0.0: upgrading from v10.1.2 code example" tabindex="0"><code class="language-bash">coop login claude@work
+coop credentials claude work rm     # remove, after you confirm
+</code></pre></div>
+<p>Removal deletes that account&#39;s ordinary repository histories, but not editor conversations.</p>
 <p>Logging in or out with the native client inside a box isn&#39;t a supported way to manage the shared
 account. If it changes local credential files, co:op refuses to reuse that home, and its error shows
 the native home and the home&#39;s recovery directory, labeled &#34;recovery custody&#34;. To recover:</p>
@@ -511,9 +811,37 @@ writers.</p>
 binary to start workers, fork loops or sessions with MCP.</p>
 <h3 id="controller-owned-workers-and-session-schema-25">Controller-owned workers and session schema 25</h3>
 <p>A worker now connects with one command:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Controller-owned workers and session schema 25 code example" tabindex="0"><code class="language-sh">coop sessions connect --controller https://controller.example --token-file /private/enrollment-token
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Controller-owned workers and session schema 25 code example" tabindex="0"><code class="language-bash">coop sessions connect \
+  --controller https://controller.example \
+  --token-file /private/enrollment-token
 </code></pre></div>
-<p>Before you run it against an existing root, prepare that root:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Controller-owned workers and session schema 25 table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Option</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--controller &lt;https-url&gt;</code></td>
+<td>The controller to trust and connect to.</td>
+</tr>
+<tr>
+<td><code>--token-file &lt;path&gt;</code></td>
+<td>The enrollment token, needed only on the first connection.</td>
+</tr>
+<tr>
+<td><code>--state &lt;path&gt;</code></td>
+<td>A separate private worker root.</td>
+</tr>
+<tr>
+<td><code>--ca-file &lt;path&gt;</code></td>
+<td>A private controller CA.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>Before you run the command against an existing root, prepare that root:</p>
 <ol>
 <li>Stop the connection or service that owns it.</li>
 <li>Back it up. Use the old binary&#39;s <code>sessions compact --backup &lt;path&gt;</code> when it&#39;s available, or a
@@ -521,18 +849,31 @@ verified copy of the stopped root.</li>
 </ol>
 <p>When the new service opens the state, it upgrades the SQLite schema to 25. An older binary can&#39;t
 reopen the upgraded root, so keep the backup and the old binary for rollback.</p>
-<p>Use <code>--state &lt;path&gt;</code> for a separate private worker root, and <code>--ca-file &lt;path&gt;</code> for a private
-controller CA. The connection owns its local service: it refuses a root that&#39;s already listening,
-and never reuses or replaces it. <code>coop worker</code>, <code>sessions serve</code>, <code>sessions policies</code> and
-<code>connect --config</code> are gone, and there&#39;s no worker JSON file or local execution-policy catalog to
-translate.</p>
-<p>Controllers must send worker protocol v2 and canonical version-2 JobSpec documents, and select
-workers that advertise live <code>job-setup:2</code>. Each job freezes its setup: source and companions,
-targets, mode, networking, explicit <code>environment</code>, <code>check.argv</code> and <code>check.environment</code> values, and
-positive CPU, memory and PID caps. Work and review use the same frozen setup, and check-only
-environment values override work values. Resolve repository defaults before you submit a job,
-because worker <code>COOP_GATE</code> and repository <code>gate:</code> no longer choose controller reviews.
-<a href="session-api.html#sessions">The session API</a> lists the fields, limits and digest requirements.</p>
+<p>The connection owns its local service: it refuses a root that&#39;s already listening, and never
+reuses or replaces it. These are gone, and there&#39;s no worker JSON file or local execution-policy
+catalog to translate:</p>
+<ul>
+<li><code>coop worker</code></li>
+<li><code>sessions serve</code></li>
+<li><code>sessions policies</code></li>
+<li><code>connect --config</code></li>
+</ul>
+<p>Controllers must:</p>
+<ul>
+<li>send worker protocol v2 and canonical version-2 JobSpec documents</li>
+<li>select workers that advertise live <code>job-setup:2</code></li>
+<li>resolve repository defaults before they submit a job, because worker <code>COOP_GATE</code> and repository
+<code>gate:</code> no longer choose controller reviews</li>
+</ul>
+<p>Each job freezes its setup, and work and review use the same frozen setup:</p>
+<ul>
+<li>source and companions</li>
+<li>targets, mode and networking</li>
+<li>explicit <code>environment</code>, <code>check.argv</code> and <code>check.environment</code> values. Check-only environment
+values override work values.</li>
+<li>positive CPU, memory and PID caps</li>
+</ul>
+<p><a href="session-api.html#sessions">The session API</a> lists the fields, limits and digest requirements.</p>
 <p>You can still read older jobs. A job without the current setup can&#39;t run new turns or reviews, and
 can&#39;t finish a session creation that was interrupted. For each of those jobs:</p>
 <ol>
@@ -630,7 +971,7 @@ reviewed any unmerged Git work and decided to discard it.</p>
 Turn work that&#39;s really separate into canonical tasks yourself, and archive the old slice only
 after you&#39;ve verified that every note and change has a home.</p>
 <p>After you migrate, start any number of forks against the same queue:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Canonical tasks across isolated forks code example" tabindex="0"><code class="language-sh">coop fork perf codex --loop -d
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Canonical tasks across isolated forks code example" tabindex="0"><code class="language-bash">coop fork perf codex --loop -d
 coop fork docs claude --loop -d
 coop tasks watch
 </code></pre></div>
@@ -743,11 +1084,13 @@ Docker, where it used to pick <code>container</code>. Your box image must exist 
 so if your images lived on the other one, run <code>coop build</code> once after you upgrade. To keep Apple
 <code>container</code>, set <code>COOP_RUNTIME=container</code>. co:op falls back to <code>container</code> only when Docker&#39;s daemon
 doesn&#39;t answer, and it tells you when it falls back.</p>
-<p>co:op no longer supports Podman as a container runtime. Install Docker, or Apple <code>container</code> on
-macOS 26, then run <code>coop build &amp;&amp; coop doctor</code>. Auto-detection no longer looks for Podman, and an
-explicit <code>COOP_RUNTIME=podman</code> now stops with the reason. co:op no longer manages anything on the
-Podman side, so stop leftover sibling stacks there first:
-<code>podman compose -p &lt;project&gt; -f .agent/compose.yml down --remove-orphans</code>.</p>
+<p>co:op no longer supports Podman as a container runtime. Auto-detection no longer looks for Podman,
+and an explicit <code>COOP_RUNTIME=podman</code> now stops with the reason. co:op no longer manages anything
+on the Podman side, so first stop leftover sibling stacks there:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Strict coop.conf, one removal verb and supported runtimes code example" tabindex="0"><code class="language-bash">podman compose -p &lt;project&gt; -f .agent/compose.yml \
+  down --remove-orphans
+</code></pre></div>
+<p>Then install Docker, or Apple <code>container</code> on macOS 26, and run <code>coop build &amp;&amp; coop doctor</code>.</p>
 <h3 id="one-composition-model-direct-fork-loops">One composition model, direct fork loops</h3>
 <p>co:op removes <code>coop fusion</code> and its mandatory &#34;consult everyone before every action&#34; governor
 prompt. Presets, peers, roles and consultation all stay.</p>
@@ -835,9 +1178,11 @@ fork and loop commands:</p>
 There&#39;s no batch up/down command, so start and stop each worker explicitly.</p>
 <p>co:op also no longer inspects or removes Compose projects named only after the folder, which date
 from before project names included a hash for each workspace. Finish or stop sibling services
-before you upgrade. If one of those old stacks remains afterwards, inspect it with
-<code>docker compose ls</code>, then run
-<code>docker compose -p &lt;legacy-project&gt; -f .agent/compose.yml down --remove-orphans</code>.</p>
+before you upgrade. If one of those old stacks remains afterwards, inspect it, then stop it:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="One composition model, direct fork loops code example" tabindex="0"><code class="language-bash">docker compose ls
+docker compose -p &lt;legacy-project&gt; -f .agent/compose.yml \
+  down --remove-orphans
+</code></pre></div>
 <p>When you re-enter a fork session, co:op uses one record, <code>.coop/session.&lt;provider&gt;.&lt;account&gt;</code>. It
 ignores the older provider-only <code>.coop/session.&lt;provider&gt;</code> file, which you can remove whenever you
 like, and no longer adopts the latest Codex session by working directory. The first re-entry without
@@ -846,15 +1191,24 @@ co:op records an exact hint for later resumes.</p>
 <p><code>coop init</code> now maintains only the current scaffold, and doesn&#39;t rewrite files that versions before
 v8 generated. If you&#39;re upgrading from a version older than v8, make these changes yourself:</p>
 <ul>
-<li>In <code>.githooks/prepare-commit-msg</code>, replace <code>$HOME/.config/coop/git-hooks/prepare-commit-msg</code>
+<li>
+<p>In <code>.githooks/prepare-commit-msg</code>, replace <code>$HOME/.config/coop/git-hooks/prepare-commit-msg</code>
 with <code>$HOME/.coop-git-hooks/prepare-commit-msg</code>, then run
-<code>chmod +x .githooks/prepare-commit-msg</code>.</li>
-<li>If <code>.agent/rules/</code> exists, run <code>mkdir -p .agent/kb</code> and <code>git mv .agent/rules .agent/kb/rules</code> so
-the rule cards stay tracked at their current path. Then update project-owned instructions, such
-as <code>AGENTS.md</code>, to refer to <code>.agent/kb/rules/</code>.</li>
-<li>In <code>.gitignore</code>, remove the old co:op stanza that contains <code>.agent/*</code> or <code>**/.agent/*</code> together
+<code>chmod +x .githooks/prepare-commit-msg</code>.</p>
+</li>
+<li>
+<p>If <code>.agent/rules/</code> exists, move it with Git, so the rule cards stay tracked at their current
+path:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="One composition model, direct fork loops code example" tabindex="0"><code class="language-bash">mkdir -p .agent/kb
+git mv .agent/rules .agent/kb/rules
+</code></pre></div>
+<p>Then update project-owned instructions, such as <code>AGENTS.md</code>, to refer to <code>.agent/kb/rules/</code>.</p>
+</li>
+<li>
+<p>In <code>.gitignore</code>, remove the old co:op stanza that contains <code>.agent/*</code> or <code>**/.agent/*</code> together
 with <code>!.agent/rules/</code> or <code>!**/.agent/rules/</code>. Then run <code>coop init</code> once to append the current
-monorepo-aware stanza.</li>
+monorepo-aware stanza.</p>
+</li>
 </ul>
 <p>Existing project-owned hooks and custom hook paths stay protected. Instead of overwriting them,
 <code>init</code> describes how to chain co:op&#39;s current hook.</p>
