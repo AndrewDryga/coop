@@ -140,12 +140,14 @@
       </details>
       <article class="docs-main reference-content" aria-label="Reference">
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
-<p>Boxes run behind a per-run gateway by default. The box can reach its selected providers and the
-destinations you approved. Other connections are blocked.</p>
+<p>By default, a box uses filtered networking: it can reach its agent&#39;s AI provider and the
+destinations you approved, and other connections are blocked. A box with no agent, started with
+<code>coop run</code> or <code>coop shell</code>, reaches only the approved destinations. A gateway that co:op starts for
+each run enforces this.</p>
 <p>Filtering works on the network itself, so changing proxy settings can&#39;t bypass the rules. The same
 rules apply to every tool in the box: the provider CLI, <code>curl</code>, an SDK or a subprocess. The
-<a href="#provider-credentials-stay-outside-the-box">credential broker</a> handles API-key and subscription
-accounts. It works behind the packet filter and doesn&#39;t replace it.</p>
+<a href="#provider-credentials-stay-outside-the-box">credential broker</a> for API-key and subscription
+accounts works behind the packet filter and doesn&#39;t replace it.</p>
 <p><code>coop net</code> shows what a new run in this project can reach, and why. <code>coop net runs</code> lists recorded
 runs, and <code>coop net --help</code> lists the commands.</p>
 </section><section class="doc-section reference-section" id="allow-one-website"><h2>Allow one website</h2>
@@ -163,7 +165,7 @@ runs, and <code>coop net --help</code> lists the commands.</p>
 Approve this access for new runs and running editor sessions? [y/N] y
 ✓ Approved for new runs and running editor sessions
 </code></pre></div>
-<p>New runs can reach that exact name over HTTPS, but not its subdomains or other ports. Everything
+<p>New runs can reach <code>api.github.com</code> over HTTPS, but not its subdomains or other ports. Everything
 else stays blocked:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Allow one website code example" tabindex="0"><code>$ coop run -- curl -sS -o /dev/null -w &#39;%{http_code}\n&#39; https://api.github.com/
 200
@@ -176,39 +178,38 @@ single run, see <a href="#access-for-one-run">access for one run</a>. <a href="#
 explains how approval works.</p>
 </section><section class="doc-section reference-section" id="network-modes"><h2>Network modes</h2>
 <p>Every box uses filtered networking unless you or the project choose another mode, even outside a
-co:op project. A plain <code>coop run</code> or <code>coop shell</code> reaches only the destinations you approved, and
-an agent also reaches its provider. <code>coop init</code> writes
-<code>box.egress: filtered</code> into new projects and leaves an existing project file unchanged.</p>
+co:op project. <code>coop init</code> writes <code>box.egress: filtered</code> into new projects and leaves an existing
+project file unchanged. When the mode comes from the default, the run&#39;s
+<code>Configuring network access</code> section starts with
+<code>Filtered by default. Use --egress open for unrestricted access.</code></p>
 <p>There are two other modes: <code>open</code> allows all network traffic, and <code>offline</code> turns networking off.
 The command line, <code>COOP_EGRESS</code> and the project file use the same three words. Where you set the
-mode decides what it covers:</p>
+mode decides which runs it applies to:</p>
 <ul>
 <li>For a single run, use <code>--egress open</code> or <code>--egress offline</code>. The project&#39;s network rules don&#39;t
 apply to that run, approved or not, and its <code>Configuring network access</code> section says
 <code>This project&#39;s network rules do not apply to this run.</code></li>
-<li>For your runs, set <code>COOP_EGRESS</code>. <code>COOP_EGRESS=offline</code> always keeps a run offline unless you
-pass <code>--egress</code>. For <code>filtered</code> and <code>open</code>, a project&#39;s saved approval outranks <code>COOP_EGRESS</code>,
-and the run shows a warning.</li>
+<li>For all your runs, set <code>COOP_EGRESS</code>. <code>COOP_EGRESS=offline</code> keeps a run offline unless you pass
+<code>--egress</code>. For <code>filtered</code> and <code>open</code>, a project&#39;s saved approval takes precedence over
+<code>COOP_EGRESS</code>, and the run shows a warning.</li>
 <li>For one project, set <code>box.egress</code>. <code>COOP_EGRESS</code> overrides it, with a warning when that allows
 more than the project asks for. A project&#39;s request for <code>open</code> needs your approval on the host.
-Once you approve a project, a changed <code>box.egress</code> needs your approval again, with or without
-<code>COOP_EGRESS</code>, because the approval outranks it.</li>
+After you approve a project, a changed <code>box.egress</code> needs your approval again, with or without
+<code>COOP_EGRESS</code>.</li>
 </ul>
-<p>When the mode comes from the default, the run&#39;s <code>Configuring network access</code> section starts with
-<code>Filtered by default. Use --egress open for unrestricted access.</code></p>
 <p>Filtered networking needs Docker. On another runtime, such as Apple&#39;s <code>container</code>, co:op refuses a
 run with no mode set. Run it with <code>--egress open</code> or <code>--egress offline</code>, set <code>COOP_EGRESS</code>, or
-switch to Docker with <code>COOP_RUNTIME=docker</code>. co:op never switches to open networking on its own.</p>
+switch to Docker with <code>COOP_RUNTIME=docker</code>. co:op never switches a run to open networking unless
+you choose it.</p>
 </section><section class="doc-section reference-section" id="setting-up-a-host"><h2>Setting up a host</h2>
-<p>Before your first filtered session, co:op runs five checks to make sure Docker can enforce the
-network rules. It shows you the results, then starts your session if all five pass. If Docker
-isn&#39;t running or a check fails, co:op explains the problem and won&#39;t start the session.</p>
-<p>Later runs skip these checks while the saved results are still valid. You still need to
-<a href="#asking-for-access">approve</a> what each project can access on the network.</p>
+<p>Before your first filtered run, co:op runs five checks that Docker can enforce the network rules,
+and starts the run only if Docker is running and all five pass. Later runs skip the checks while
+the saved results are still valid. You still need to <a href="#asking-for-access">approve</a> what each
+project can reach.</p>
 <p>The checks use co:op&#39;s pinned gateway and locked client images with the selected Docker daemon, and
 co:op builds those images if needed.</p>
-<p>Run <code>coop net setup</code> to do these checks ahead of time. This is useful before an unattended run,
-after upgrading Docker or co:op, or when troubleshooting network setup:</p>
+<p>Run <code>coop net setup</code> to do these checks ahead of time, for example before an unattended run, after
+upgrading Docker or co:op, or when troubleshooting network setup:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Setting up a host code example" tabindex="0"><code>Setting up restricted networking using Docker 29.4.0 on linux/arm64.
 The gateway and client images are already available and will be reused.
 
@@ -225,23 +226,22 @@ Checking filtered access:
 <code>✗ this host is not ready for filtered runs</code> and <code>No setup was saved</code>.</p>
 <p>If you press Ctrl-C during the checks, co:op stops them and removes what they set up. A launch
 prints <code>Stopped before the box started.</code> and exits <code>130</code>. <code>coop net setup</code> prints
-<code>Setup stopped. No setup was saved.</code> and exits <code>130</code>. Neither lists results, because the checks
-didn&#39;t finish.</p>
+<code>Setup stopped. No setup was saved.</code> and exits <code>130</code>.</p>
 <h3 id="fleet-workers-and-docker-in-docker">Fleet workers and Docker-in-Docker</h3>
-<p>Install a Docker CLI and a matching Buildx plugin that work together through <code>docker build</code>.
-Buildx alone isn&#39;t enough: Debian bookworm&#39;s Docker CLI 20.10 doesn&#39;t pass that command to the
-plugin. Docker CLI 27.5.1 with Buildx 0.20.1 is a supported pairing for a Docker-in-Docker (DinD)
-sidecar running Docker 27.5.1, except for project services: filtered runs start them only on Docker
-Engine 28 or later.</p>
+<p>A worker accepts filtered jobs only after <code>coop net setup</code> passes, because session API requests
+don&#39;t build images or run these checks. Run the command as the worker&#39;s OS user, using the same
+Docker endpoint and network state directory as the worker. If setup fails, don&#39;t retry the jobs
+with open networking. Before accepting a job, co:op checks that the saved results still match the
+daemon, runtime requirements and exact images in use.</p>
 <p>Filtered runs need a Linux Docker daemon running as root on amd64 or arm64, accessed through a
 local Unix socket. Rootless Docker and daemons with user-namespace remapping aren&#39;t supported.
-With DinD, mount the worker&#39;s state and temporary directories at the same absolute paths in the
-daemon container. Never mount the Docker socket into the agent&#39;s container.</p>
-<p>Run <code>coop net setup</code> as the worker&#39;s OS user, using the same Docker endpoint and network state
-directory as the worker. Session API requests don&#39;t build images or run these setup checks. If
-setup fails, the worker can&#39;t accept filtered jobs. Don&#39;t retry them with open networking. Before
-accepting a job, co:op checks that the saved results still match the daemon, runtime requirements
-and exact images in use.</p>
+With Docker-in-Docker (DinD), mount the worker&#39;s state and temporary directories at the same
+absolute paths in the daemon container. Never mount the Docker socket into the agent&#39;s container.</p>
+<p>Install a Docker CLI and a matching Buildx plugin that work together through <code>docker build</code>.
+Buildx alone isn&#39;t enough: Debian bookworm&#39;s Docker CLI 20.10 doesn&#39;t pass that command to the
+plugin. Docker CLI 27.5.1 with Buildx 0.20.1 is a supported pairing for a DinD daemon running
+Docker 27.5.1, except for project services: filtered runs start them only on Docker Engine 28 or
+later.</p>
 </section><section class="doc-section reference-section" id="supported-today"><h2>Supported today</h2>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Supported today table"><table class="ref ref-wide">
 <thead>
@@ -254,17 +254,17 @@ and exact images in use.</p>
 <tbody>
 <tr>
 <td><code>to: {domain: &#34;api.example.com&#34;}</code> · <code>protocol: tls</code> · <code>ports: [443]</code></td>
-<td>that exact name over TLS on port 443</td>
+<td>that exact host name over TLS on port 443</td>
 <td>the gateway checks the visible SNI and routes to a validated IPv4 address</td>
 </tr>
 <tr>
 <td><code>to: {domain: &#34;*.example.com&#34;}</code> · <code>protocol: tls</code> · <code>ports: [443]</code></td>
-<td>one label under that name (<code>www.example.com</code>), but never the bare domain and never <code>a.b.example.com</code></td>
+<td>one label under that domain (<code>www.example.com</code>), but never the bare domain and never <code>a.b.example.com</code></td>
 <td>the same hostname check applies to DNS requests and the SNI</td>
 </tr>
 <tr>
 <td><code>to: {domain: &#34;dns.google&#34;}</code> · <code>protocol: tls</code> · <code>ports: [853, 8443]</code></td>
-<td>that name over TLS on those ports, and on no other</td>
+<td>that host name over TLS on those ports, and on no other</td>
 <td>the gateway redirects only those ports, then checks the original port that the kernel reports</td>
 </tr>
 <tr>
@@ -279,7 +279,7 @@ and exact images in use.</p>
 </tr>
 <tr>
 <td><code>to: {service: &#34;db&#34;}</code> · <code>protocol: tcp</code> · <code>ports: [5432]</code></td>
-<td>one Compose sidecar that belongs to this project</td>
+<td>one of this project&#39;s Compose services</td>
 <td>co:op reads the service container&#39;s exact IP address from the runtime at launch</td>
 </tr>
 <tr>
@@ -289,9 +289,9 @@ and exact images in use.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>In a filtered run, <code>COOP_RUN_ARGS</code> and extra runtime arguments accept bind mounts, <code>-e KEY=VALUE</code>
-and <code>--label KEY=VALUE</code> only. co:op refuses any other flag by name. Its own tracking labels take
-precedence over your labels with the same key.</p>
+<p>In a filtered run, <code>COOP_RUN_ARGS</code> and extra runtime arguments accept only bind mounts,
+<code>-e KEY=VALUE</code> and <code>--label KEY=VALUE</code>. co:op refuses any other flag and quotes it in the error.
+co:op&#39;s own tracking labels take precedence over your labels with the same key.</p>
 </section><section class="doc-section reference-section" id="provider-access"><h2>Provider access</h2>
 <p>Each agent gets access to the provider endpoints its client needs:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Provider access table"><table class="ref">
@@ -322,9 +322,9 @@ precedence over your labels with the same key.</p>
 </table></div></div>
 <p>Provider rules don&#39;t include release feeds, package registries, update checks or telemetry
 (<code>raw.githubusercontent.com</code>, <code>registry.npmjs.org</code>, <code>api.github.com</code> and the Datadog intakes).
-co:op disables this traffic through each client&#39;s settings inside the box, and your host profiles
-stay unchanged. Updates are also disabled in co:op&#39;s images, so clients can&#39;t update themselves
-even when their home folders aren&#39;t mounted.</p>
+co:op disables this traffic through each client&#39;s settings inside the box, and the clients&#39;
+settings on your host stay unchanged. Updates are also disabled in co:op&#39;s images, so clients can&#39;t
+update themselves even when their home folders aren&#39;t mounted.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Provider access table"><table class="ref ref-wide">
 <thead>
 <tr>
@@ -341,7 +341,7 @@ even when their home folders aren&#39;t mounted.</p>
 </tr>
 <tr>
 <td>Codex</td>
-<td>reads a generated <code>config.toml</code> that sets <code>check_<wbr/>for_<wbr/>update_<wbr/>on_<wbr/>startup = false</code>, <code>analytics.enabled = false</code> and the <code>otel</code> exporters to <code>none</code>, on top of your own settings</td>
+<td>reads a generated <code>config.toml</code> that sets <code>check_<wbr/>for_<wbr/>update_<wbr/>on_<wbr/>startup = false</code>, <code>analytics.enabled = false</code> and the <code>otel</code> exporters to <code>none</code>, in addition to your own settings</td>
 <td><code>/etc/codex/managed_<wbr/>config.toml</code>, which also turns off Codex&#39;s background server and its updater</td>
 </tr>
 <tr>
@@ -356,50 +356,51 @@ even when their home folders aren&#39;t mounted.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>A session that only answers a prompt should produce no blocked requests from these background
+<p>A run that only answers a prompt should produce no blocked requests from these background
 features. If the agent or your project requests one of these hosts directly, co:op records the
-blocked request as usual and never hides it from the report. You can inspect it and approve access.</p>
+blocked request as usual, and you can inspect it and approve access.</p>
 <p>Grok may also ask whether it can keep your coding data. That choice is stored on your Grok account,
 not in the box, so co:op doesn&#39;t set it. A box can&#39;t save it either: the
 <a href="#provider-credentials-stay-outside-the-box">provider broker</a> passes only the requests Grok needs
 to run, and co:op records the refused one. Set the choice in Grok outside co:op.</p>
 </section><section class="doc-section reference-section" id="provider-credentials-stay-outside-the-box"><h2>Provider credentials stay outside the box</h2>
-<p>API keys and OAuth or subscription accounts both use a provider broker for each Docker run, whether
-networking is open or filtered. The broker accepts requests only for the selected providers and
-accounts, and the provider folders mounted into the box never contain reusable credentials.</p>
-<p>The host can refresh credentials during a long run without restarting the client. Removing or
-replacing an account stops the old run from using it.</p>
-<p>Clients keep using their original provider URLs. co:op&#39;s adapter for each provider lists the origins
-and routes its client may use. A private loopback listener handles TLS for those origins. It checks
-each request&#39;s path, method and query, then adds the selected account&#39;s credentials before
-forwarding the request. Requests to undeclared routes on those origins are blocked.</p>
-<p>Only the run itself receives the broker&#39;s certificate authority, and co:op never installs it on
-the host or in a global trust store. The broker still verifies the provider&#39;s TLS certificate.
-Other origins follow the run&#39;s open or filtered network rules.</p>
-<p>A separate container with no Linux capabilities holds the short-lived credential snapshot. The box
-joins that container&#39;s network namespace after co:op inspects the container, but can&#39;t read the
-private snapshot or the CA signing key. When the run stops, co:op removes that container, so nothing can
-reach the broker. If the host stops renewing or publishing snapshots, they expire and the broker refuses access. Filtered
-runs keep their approved network rules, and co:op still records which traffic came from the box.
-Open runs still allow ordinary outbound traffic.</p>
-<p>The lead and its teammates share one account per provider inside a box. Run teammates in separate
-boxes if they shouldn&#39;t trust one another. A fallback list can include both API-key and
-subscription accounts.</p>
-<p>The supported API variables are <code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code> and <code>GEMINI_API_KEY</code>. co:op
-refuses alternate token variables, Vertex credentials and <code>XAI_API_KEY</code> instead of exposing them.
-Gemini&#39;s own plain-file OAuth credentials are supported, but an encrypted-only cache with no
+<p>For each Docker run, with open or filtered networking, a provider broker outside the box adds your
+account&#39;s credentials to the client&#39;s requests. This applies to API keys and to OAuth or
+subscription accounts. The broker accepts requests only for the selected providers and accounts,
+and the provider folders mounted into the box never contain reusable credentials.</p>
+<p>The supported API key variables are <code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code> and <code>GEMINI_API_KEY</code>.
+co:op refuses alternate token variables, Vertex credentials and <code>XAI_API_KEY</code> instead of exposing
+them. Gemini&#39;s own plain-file OAuth credentials are supported, but an encrypted-only cache with no
 credential that co:op can import is not. co:op also refuses custom provider base URLs.</p>
+<p>The host can refresh credentials during a long run without restarting the client. Removing or
+replacing an account stops the old run from using it. A fallback list can include both API-key and
+subscription accounts.</p>
+<p>The lead and the other agents in a box share one account per provider. Run agents in separate
+boxes if they shouldn&#39;t trust one another.</p>
 <p>Offline runs receive no provider keys and don&#39;t start a broker. Online provider runs need Docker
 with an ordinary bridge or a project services network. Host networking, arbitrary joins to another
 container&#39;s network, and Apple&#39;s <code>container</code> runtime don&#39;t support this setup.</p>
+<p>Clients keep using their original provider URLs. co:op&#39;s adapter for each provider lists the origins
+and routes its client may use. A private loopback listener handles TLS for those origins. The
+listener checks each request&#39;s path, method and query, then adds the selected account&#39;s credentials
+before forwarding the request. Requests to undeclared routes on those origins are blocked. Other
+origins follow the run&#39;s open or filtered network rules.</p>
+<p>Only that run receives the broker&#39;s certificate authority, and co:op never installs it on the host
+or in a global trust store. The broker still verifies the provider&#39;s TLS certificate.</p>
+<p>A separate container with no Linux capabilities holds the short-lived credential snapshot. The box
+joins that container&#39;s network namespace after co:op inspects the container, but can&#39;t read the
+private snapshot or the CA signing key. When the run stops, co:op removes that container, so
+nothing can reach the broker. If the host stops renewing or publishing snapshots, they expire and
+the broker refuses access. Filtered runs keep their approved network rules, and co:op still records
+which traffic came from the box. Open runs still allow ordinary outbound traffic.</p>
 </section><section class="doc-section reference-section" id="a-clients-own-downloads"><h2>A client&#39;s own downloads</h2>
 <p>A client may need to download public files as well as call its model API. For example, Codex
 fetches its curated plugin store from chatgpt.com and github.com whenever an API-key run starts,
 and Claude Code registers its official plugin marketplace from downloads.claude.ai on a new
 Claude home&#39;s first interactive start.</p>
 <p>These downloads use credential-free broker routes, which send no credentials and reject any that
-the box supplies. They allow only the exact requests that the provider&#39;s adapter lists, including
-their query strings, and refuse redirects. For Codex, these are:</p>
+the box supplies. The routes allow only the exact requests that the provider&#39;s adapter lists,
+including their query strings, and refuse redirects. For Codex, these are:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="A client&#39;s own downloads table"><table class="ref">
 <thead>
 <tr>
@@ -420,7 +421,7 @@ their query strings, and refuse redirects. For Codex, these are:</p>
 </table></div></div>
 <p>The github.com lines fetch one public repository and never push. The same discovery path with
 <code>service=git-receive-pack</code> isn&#39;t in the list.</p>
-<p>For Claude Code, a filtered run allows two bounded requests on downloads.claude.ai:</p>
+<p>For Claude Code, a filtered run allows two requests on downloads.claude.ai:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="A client&#39;s own downloads table"><table class="ref">
 <thead>
 <tr>
@@ -437,42 +438,45 @@ their query strings, and refuse redirects. For Codex, these are:</p>
 </table></div></div>
 <p>The broker checks that <code>latest</code> returns a 40-character SHA-1 commit hash before allowing that
 commit&#39;s ZIP archive. Binary updates and other paths on downloads.claude.ai follow the project&#39;s
-ordinary network policy. Claude&#39;s fallback repository on github.com also requires ordinary
-network approval in filtered mode.</p>
+network rules. Claude&#39;s fallback repository on github.com also needs an approved rule in filtered
+mode.</p>
 <p>At startup, Codex also copies the plugins installed on your ChatGPT account, downloading each one
 from <code>sdmntpr*.oaiusercontent.com</code>. Those hosts serve every ChatGPT user&#39;s uploaded files, so a
-filtered box never allows them. Instead, its broker asks chatgpt.com for the installed-plugin list
-without download links, and Codex has nothing to fetch. Your account&#39;s plugins don&#39;t sync into a
+filtered box never allows them. The box&#39;s broker asks chatgpt.com for the installed-plugin list
+without download links, so Codex has nothing to fetch and your account&#39;s plugins don&#39;t sync into a
 filtered box. The curated store isn&#39;t affected, and an open box downloads your plugins as usual.</p>
 </section><section class="doc-section reference-section" id="mcp-servers"><h2>MCP servers</h2>
 <h3 id="filtered-runs">Filtered runs</h3>
-<p>Bearer tokens for MCP servers stay outside filtered boxes. When a shared server uses
-<code>bearer_token_env_var</code>, co:op adds a route for it to the run&#39;s broker. The MCP configuration inside
-the box points to that route&#39;s loopback listener and uses <code>COOP_MCP_TOKEN_&lt;n&gt;</code> instead of your
-token. This stand-in works only for that server and run, and the broker adds the real token when it
-forwards the request.</p>
+<p>Bearer tokens for MCP servers stay outside filtered boxes. When a server in your MCP configuration
+uses <code>bearer_token_env_var</code>, co:op adds a route for it to the run&#39;s broker. The MCP configuration
+inside the box points to that route&#39;s loopback listener and uses <code>COOP_MCP_TOKEN_&lt;n&gt;</code>, which holds a
+fake value in place of your token. The fake value works only for that server and that run, and
+the broker adds the real token when it forwards the request.</p>
 <p>The route allows only the server&#39;s exact URL path and the methods MCP uses: POST, GET and DELETE.
-It waits for long tool calls to finish. The agent can&#39;t bypass the broker by connecting directly to
-that server&#39;s host.</p>
-<p>Your token variables never enter a filtered box, even if that box doesn&#39;t load MCP. That covers
-every variable the default <code>~/.config/coop/agents/mcp.json</code> or your <code>COOP_MCP_FILE</code> reads a secret
-from, whichever file is active and even with MCP turned off, because the env file holds those
-tokens either way. If one of these files is there but co:op can&#39;t read it, the launch stops and
-names the file. A session&#39;s ACP adapter receives the stand-in too. If a
-token is missing, co:op stops the launch, names the server and says to put the token in
-<code>agents/env</code>. A token variable passed with <code>-e</code> stops the launch too. Tools supplied by a remote
-session&#39;s controller use the same route, restricted to the server&#39;s exact path.</p>
+The route waits for long tool calls to finish. The agent can&#39;t bypass the broker by connecting
+directly to that server&#39;s host.</p>
+<p>Your token variables never enter a filtered box. This applies to every variable the default
+<code>~/.config/coop/agents/mcp.json</code> or your <code>COOP_MCP_FILE</code> reads a secret from, whichever file is
+active and even with MCP turned off, because the env file holds those tokens either way. A
+session&#39;s ACP adapter receives the fake value too. Tools supplied by a remote session&#39;s
+controller use the same route, restricted to the server&#39;s exact path.</p>
+<p>The launch stops in three cases:</p>
+<ul>
+<li>One of these files exists but co:op can&#39;t read it. The error identifies the file.</li>
+<li>A token is missing. The error identifies the server and says to set the token in <code>agents/env</code>.</li>
+<li>A token variable is passed with <code>-e</code>.</li>
+</ul>
 <h3 id="legacy-sse-servers">Legacy SSE servers</h3>
 <p>Legacy SSE servers need broader access because they choose a message endpoint during each
 connection. co:op allows <code>GET</code> on the stream&#39;s path and <code>POST</code> on any path at the same host. Other
-hosts and methods are blocked, and the broker still sends only one secret header.</p>
-<p>The credential still stays outside the box, but a legacy SSE connection lets the box reach more
-paths on that host than streamable HTTP does. co:op names these servers at launch and explains what
-to ask their vendors for. Use a server&#39;s streamable HTTP URL when it offers one.</p>
+hosts and methods are blocked, and the broker still sends only one secret header. The credential
+still stays outside the box.</p>
+<p>Use a server&#39;s streamable HTTP URL when it offers one. The launch lists the servers that use legacy
+SSE and says to ask for a streamable HTTP URL.</p>
 <p>Some legacy SSE servers return a full endpoint URL instead of a path, and the client then posts
-directly to that URL, bypassing co:op. Filtered networking blocks the request. Open networking
-sends only the stand-in, so authentication fails without exposing the real token. To use this
-server, switch to its streamable HTTP URL.</p>
+directly to that URL, bypassing the broker. Filtered networking blocks that request. With open
+networking, the request carries only the fake value, so authentication fails without exposing
+the real token. Such a server works only through its streamable HTTP URL.</p>
 <h3 id="offline-runs">Offline runs</h3>
 <p>An offline box can&#39;t reach remote MCP servers, so co:op removes them from its MCP configuration.
 The launch reports: &#34;MCP servers that need internet are left out: …&#34;. Local command servers remain
@@ -482,25 +486,24 @@ session&#39;s editor adapter also receives only the local servers.</p>
 <p>With open networking, the box connects directly to the internet, so co:op uses a separate helper
 container to keep supported MCP credentials outside the box.</p>
 <p>If the MCP configuration includes a remote server with a secret, co:op starts a helper from the
-gateway image (<code>coop-net broker</code>). It joins the box&#39;s network, and co:op adds a hosts entry so the
-box can find it. The helper runs without privileges (<code>--cap-drop ALL</code>, uid 65532, read-only root,
-256 MB). It has the label <code>coop=broker</code> and the box&#39;s supervisor labels.</p>
-<p>The helper exits with the <code>coop</code> process that started it, even after a crash, and box cleanup
-removes any helper left behind.</p>
+gateway image (<code>coop-net broker</code>), which it builds on first use. The helper joins the box&#39;s network,
+and co:op adds a hosts entry so the box can find it. The helper runs without privileges
+(<code>--cap-drop ALL</code>, uid 65532, read-only root, 256 MB) and has the label <code>coop=broker</code> and the box&#39;s
+supervisor labels. The helper exits with the <code>coop</code> process that started it, even after a crash,
+and box cleanup removes any helper that remains.</p>
 <p>Inside the box, each brokered MCP server points to <code>http://coop-broker:&lt;port&gt;</code>, where the port is
-15580 plus the server&#39;s index. The box sends a stand-in token, and the helper replaces it with the
-real credential and connects only to that server&#39;s host. Your token variable stays outside the box.</p>
+15580 plus the server&#39;s index. The box sends a fake value, and the helper replaces it with the
+real credential and connects only to that server&#39;s host.</p>
 <p>The box talks to the helper over plain HTTP on the container network. If the project has no
 co:op-managed network, the helper uses Docker&#39;s default bridge, which is shared with other
-containers that have no assigned network. On that bridge, the stand-in token protects access to the
-credential. It&#39;s a random 256-bit value created for the run and accepted only by its own listener
-for its server&#39;s route. co:op controls the helper&#39;s hosts entry and rejects any <code>--add-host</code>
-argument that would replace it.</p>
-<p>Remote sessions with open networking also use the helper for tools the controller provides. co:op
-builds the helper image on first use.</p>
-<p>The MCP helper is separate from the provider broker used in open and filtered runs. It allows exact
-paths for streamable HTTP and the same-host routes described above for legacy SSE.</p>
-<p>The following servers still run with their secrets inside the box. co:op names each one at launch:</p>
+containers that have no assigned network. On that bridge, only the fake value gives access to the
+credential. The fake value is a random 256-bit value created for the run and accepted only by its
+own listener for its server&#39;s route. co:op controls the helper&#39;s hosts entry and rejects any
+<code>--add-host</code> argument that would replace it.</p>
+<p>Remote sessions with open networking also use the helper for tools the controller provides.</p>
+<p>The MCP helper is separate from the provider broker used in open and filtered runs. The helper
+allows exact paths for streamable HTTP and the same-host routes described above for legacy SSE.</p>
+<p>The following servers still run with their secrets inside the box, and the launch lists each one:</p>
 <ul>
 <li>a server whose secret is in two places, or whose secret header is anything other than literal
 text followed by one variable reference</li>
@@ -509,67 +512,77 @@ text followed by one variable reference</li>
 <code>--network none</code> or <code>--network container:…</code> in your runtime arguments)</li>
 </ul>
 </section><section class="doc-section reference-section" id="api-secrets"><h2>API secrets</h2>
-<p>Your app can use a real API token on the requests you approve while the box holds only a decoy.
-See <a href="secrets.html#api-secrets">API secrets</a>, with an example for <code>gh api</code>.</p>
+<p>Your app can use a real API token on the requests you approve while the box holds only a fake
+value. See <a href="secrets.html#api-secrets">API secrets</a>, which has an example for <code>gh api</code>.</p>
 </section><section class="doc-section reference-section" id="ssh"><h2>SSH</h2>
-<p>A filtered run can reach the SSH servers that <code>box.ssh</code> or <code>--ssh</code> allow, by name. When <code>ssh</code> in
-the box connects, co:op&#39;s gateway checks the name and port against that list, looks the name up
-itself and connects only to a public address. You don&#39;t write a network rule for it, and the box
-still can&#39;t reach the server&#39;s address directly. This works for anything that reads
-<code>/etc/ssh/ssh_config</code>, such as <code>ssh</code> and git.</p>
+<p>A filtered run can reach the SSH servers that <code>box.ssh</code> or <code>--ssh</code> allow, such as
+<code>deploy.example.com</code>, without a network rule. When <code>ssh</code> in the box connects, co:op&#39;s gateway
+checks the host name and port against that list, resolves the host name and connects only to a
+public address. The box still can&#39;t reach the server&#39;s address directly. This works for anything
+that reads <code>/etc/ssh/ssh_config</code>, such as <code>ssh</code> and git.</p>
 <p>The gateway refuses a server that isn&#39;t on the list (<code>coop: github.com:22 is not in box.ssh</code>), an
-IP address (<code>coop: SSH hosts are reached by name</code>) and a name that points only to private
-addresses. To reach a server on your own network, use an open run, which connects directly. Either
-way, co:op signs only sign-ins to the approved servers. <code>coop net blocked &lt;host&gt;</code> explains a
-refusal and shows the <code>box.ssh</code> entry to add. See <a href="secrets.html#ssh-keys-and-agent-forwarding">SSH keys</a>.</p>
+IP address (<code>coop: SSH hosts are reached by name</code>) and a host name that resolves only to private
+addresses. To reach a server on your own network, use an open run, which connects directly. In
+both modes, co:op signs only sign-ins to the approved servers. <code>coop net blocked &lt;host&gt;</code> explains a
+refusal and shows the <code>box.ssh</code> entry to add. See
+<a href="secrets.html#ssh-keys-and-agent-forwarding">SSH keys</a>.</p>
 </section><section class="doc-section reference-section" id="project-services"><h2>Project services</h2>
-<p>A <code>service:</code> rule requests access to one project service and needs your approval. Before a filtered
-run starts, co:op recreates that service and its dependencies on an internal network owned by the
-project. They can talk to each other, but have no direct internet connection, and Docker gives your
-computer no address on that network, so a service can&#39;t reach anything listening on it. That needs
-Docker Engine 28 or later; with an older Docker, filtered runs refuse to start services. Docker&#39;s DNS
-server on this network resolves only service names. The filtered box sends
-its own DNS requests only to the gateway.</p>
-<p>The services reach the gateway through the standard HTTPS proxy variables. The gateway forwards
-requests only for approved TLS names, after checking the name in the actual ClientHello. Removing
-the proxy variables disconnects the services from the internet. It doesn&#39;t bypass the gateway.</p>
-<p>Allowed and blocked external requests appear in <code>coop net watch</code>, <code>inspect</code>, <code>blocked</code> and the JSON
-views, with the name of the Compose service they came from. Direct traffic between services stays on
-the internal network and isn&#39;t reported as external traffic.</p>
-<p>In filtered mode, you must name the service you need. co:op rejects <code>box.network: true</code> alone, and
-<code>coop net</code> shows the same refusal with the rules to add. <code>coop init --services</code> adds a rule for each
-service it sets up, so one <code>coop approve</code> lets the box reach them.</p>
+<p>A filtered box reaches a project service, such as a Postgres database, only through a <code>service:</code>
+rule that you approved:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Project services code example" tabindex="0"><code>box:
+  egress_rules:
+    - to: {service: &#34;db&#34;}
+      protocol: tcp
+      ports: [5432]
+</code></pre></div>
+<p><code>coop init --services</code> adds a rule for each service it sets up, so one <code>coop approve</code> lets the box
+reach them. co:op rejects <code>box.network: true</code> without a <code>service:</code> rule, and <code>coop net</code> shows the
+same refusal with the rules to add.</p>
 <p>For any other Compose file, <code>coop approve</code> lists the services and their ports and asks once whether
 to add and approve their rules:</p>
 <ul>
-<li>If you answer yes, it writes the rules under <code>box.egress_rules</code>, keeping the file&#39;s comments and
-order. It also saves each service&#39;s definition, so a later edit asks again.</li>
-<li>If you answer no, nothing changes.</li>
+<li>If you answer yes, <code>coop approve</code> writes the rules under <code>box.egress_rules</code>, keeping the file&#39;s
+comments and order. If you answer no, nothing changes.</li>
 <li>A service that declares no TCP port gets no guessed port. You need to finish its rule yourself.</li>
-<li>With no terminal, the command asks nothing and writes nothing. It shows the rules and
+<li>With no terminal, the command asks nothing and writes nothing. The command shows the rules and
 <code>box.network: false</code>, and exits non-zero.</li>
 </ul>
-<p>A filtered run starts the project services it needs without waiting for other boxes, except where
-co:op&#39;s filesystem protection can&#39;t run (see <a href="box.html#project-services">Project services</a>). Each loop run and editor session gets its own Compose project, network and
-volumes. A run started directly uses the project&#39;s development stack. The box gets
-<code>COOP_SERVICE_&lt;NAME&gt;_URL</code> with the service&#39;s name and port, such as <code>postgres://db:5432</code>, for the
-first <code>expose</code> port a rule allows, or the one its <code>coop.service.port</code> label names. The scheme is the service&#39;s <code>coop.service.scheme</code> label, else the
-image&#39;s own for <code>postgres</code> and <code>redis</code>, else <code>http</code>. The gateway never wraps a service&#39;s traffic in
-TLS. See <a href="box.html#one-url-inside-and-out">one URL inside and out</a>.</p>
-<p>The box reaches only the services co:op starts for it, so it won&#39;t start with <code>COOP_AUTO_UP=0</code> or
-<code>box.auto_up: false</code> while its approved rules name services. Unset the setting, or remove those
-rules and run <code>coop approve</code>.</p>
-<p>Service approval covers both the name and the Compose definition you reviewed, and each launch
+<p>Approving a <code>service:</code> rule also approves the Compose definition you reviewed, and each launch
 compares that definition with the current file. Changing <code>db:</code> to use a different image or network
-setup requires another approval. Changing an unrelated service doesn&#39;t.</p>
-<p>If the definition changed, the launch stops and tells you how to review it. <code>coop net</code> lists the
-change under <code>⚠ New runs need your approval</code> as
+setup requires another approval. Changing an unrelated service doesn&#39;t. If the definition changed,
+the launch stops and tells you how to review it. <code>coop net</code> lists the change under
+<code>⚠ New runs need your approval</code> as
 <code>The Compose service &#34;db&#34; changed after its network access was approved.</code></p>
+<p>A filtered run starts the project services it needs without waiting for other boxes, except where
+co:op&#39;s filesystem protection can&#39;t run (see <a href="box.html#project-services">Project services</a>). Each
+loop run and editor session gets its own Compose project, network and volumes. A run started
+directly uses the project&#39;s development stack.</p>
+<p>The box reaches only the services co:op starts for it, so it won&#39;t start with <code>COOP_AUTO_UP=0</code> or
+<code>box.auto_up: false</code> while its approved rules include a <code>service:</code> rule. Unset the setting, or
+remove those rules and run <code>coop approve</code>.</p>
+<p>For each service a rule allows, the box gets <code>COOP_SERVICE_&lt;NAME&gt;_URL</code>, such as
+<code>COOP_SERVICE_DB_URL=postgres://db:5432</code>. The port is the first <code>expose</code> port a rule allows, or the
+one in the service&#39;s <code>coop.service.port</code> label. The scheme is the service&#39;s <code>coop.service.scheme</code>
+label, else <code>postgres</code> or <code>redis</code> for those images, else <code>http</code>. The gateway never wraps a
+service&#39;s traffic in TLS. See <a href="box.html#one-url-inside-and-out">one URL inside and out</a>.</p>
+<p>Before a filtered run starts, co:op recreates each of those services and its dependencies on an
+internal network owned by the project. The services can talk to each other but have no direct
+internet connection. Docker gives your computer no address on that network, so a service can&#39;t
+reach anything listening on your computer. This needs Docker Engine 28 or later, and with an older
+Docker, filtered runs refuse to start services. Docker&#39;s DNS server on this network resolves only
+service names. The filtered box sends its own DNS requests only to the gateway.</p>
+<p>The services reach the gateway through the standard HTTPS proxy variables. The gateway forwards
+requests only to host names that a <code>tls</code> rule allows, after checking the host name in the actual
+ClientHello. Removing the proxy variables disconnects a service from the internet and doesn&#39;t
+bypass the gateway.</p>
+<p>Allowed and blocked external requests appear in <code>coop net watch</code>, <code>inspect</code>, <code>blocked</code> and the JSON
+views, labeled with the Compose service they came from. Direct traffic between services stays on
+the internal network and isn&#39;t reported as external traffic.</p>
 </section><section class="doc-section reference-section" id="tls-ports-and-localhost"><h2>TLS ports and localhost</h2>
-<p>A <code>tls</code> rule isn&#39;t limited to port 443. It lists its ports, such as <code>[443]</code>, <code>[853]</code> or
-<code>[443, 8443]</code>, and the gateway redirects only those. It reads the original destination port from
-the kernel&#39;s <code>SO_ORIGINAL_DST</code> record, so the client can&#39;t choose a different port after the
-redirect.</p>
+<p>A <code>tls</code> rule isn&#39;t limited to port 443. The rule lists its ports, such as <code>[443]</code>, <code>[853]</code> or
+<code>[443, 8443]</code>, and the gateway redirects only those. The gateway reads the original destination
+port from the kernel&#39;s <code>SO_ORIGINAL_DST</code> record, so the client can&#39;t choose a different port after
+the redirect.</p>
 <p>A request to an unlisted port is blocked and recorded with its port number. Connecting directly to
 the gateway&#39;s TLS listener is also blocked and counted, because that connection has no original
 destination port.</p>
@@ -579,64 +592,65 @@ exception is Docker&#39;s DNS address, <code>127.0.0.11</code>, which is blocked
 for DNS.</p>
 </section><section class="doc-section reference-section" id="your-projects-image"><h2>Your project&#39;s image</h2>
 <p>You can use your own project image in filtered mode if its <code>.agent/Dockerfile</code> starts with
-<code>ARG COOP_BASE_IMAGE=coop-box</code> / <code>FROM ${COOP_BASE_IMAGE}</code>. Build it on the host with
+<code>ARG COOP_BASE_IMAGE=coop-box</code> / <code>FROM ${COOP_BASE_IMAGE}</code>. The base image uses the non-root box
+user. To install packages, put <code>USER root</code> before the installation commands and <code>USER node</code> after
+them.</p>
+<p>Review the Dockerfile and the files it copies, then build the image on the host with
 <code>coop build --egress filtered</code>, or with plain <code>coop build</code> when the project&#39;s effective network
-mode is filtered. co:op uses its locked client image as the base and tags the result
-<code>coop-&lt;repo&gt;-&lt;path hash&gt;-filtered:&lt;hash&gt;</code>.</p>
-<p>A filtered launch uses only a project image built from files you approved by running <code>coop build</code>.</p>
+mode is filtered. The review matters because the build runs project instructions with ordinary
+Docker networking: <code>--egress</code> selects the image to build and doesn&#39;t filter traffic during the
+build. co:op uses its locked client image as the base and tags the result
+<code>coop-&lt;repo&gt;-&lt;path hash&gt;-filtered:&lt;hash&gt;</code>. The build then saves approval for the image&#39;s exact
+inputs outside the agent&#39;s mounts. If saving approval fails, the command fails even if Docker
+finished the build.</p>
+<p>A filtered launch uses only a project image built from files you approved by running <code>coop build</code>:</p>
 <ul>
-<li>If the image is missing or the clients changed, co:op rebuilds those same files by itself. It
-works on a private snapshot and compares that snapshot with your approval first.</li>
+<li>If the image is missing or the clients changed, co:op rebuilds those same files without asking.
+The rebuild works on a private snapshot, which co:op first compares with your approval, and
+fetches again whatever the approved Dockerfile fetches.</li>
 <li>If the build inputs changed, co:op asks you to review and rebuild, and <code>coop update</code> leaves that
 to you too. Build inputs include copied scripts and file modes, but not the secrets and Git
-metadata that co:op leaves out of the build. The message names the files that changed, or says
+metadata that co:op leaves out of the build. The message lists the files that changed, or says
 that only a build setting or co:op&#39;s own client image did.</li>
 </ul>
-<p><code>coop build</code> warns when the build context holds many files the Dockerfile never copies, since a
-change to any of them asks for another build.</p>
-<p>To keep unrelated edits from requiring a rebuild, list the files this image doesn&#39;t build from in
-<code>.agent/Dockerfile.dockerignore</code>, or in an ignore file named after your configured Dockerfile. Its
-rules take precedence over the root <code>.dockerignore</code>.</p>
+<p>Because co:op rebuilds only files you approved, an agent can&#39;t use a build&#39;s ordinary networking
+by editing the build files.</p>
+<p>With open networking, an editor connection may build a missing image, and a run warns when the
+build inputs have changed but keeps using the old image until you run <code>coop build --egress open</code>.
+Offline launches don&#39;t build project images automatically. co:op may still prepare its own embedded
+base, gateway and client images, but those builds don&#39;t run instructions from your repository.</p>
+<p>A change to any file in the build context asks for another build, even a file the Dockerfile never
+copies, and <code>coop build</code> warns when the context holds many such files. To keep unrelated edits from
+requiring a rebuild, list the files this image doesn&#39;t build from in
+<code>.agent/Dockerfile.dockerignore</code>, or in <code>&lt;path&gt;.dockerignore</code> for a Dockerfile you set with
+<code>box.dockerfile</code>. This file&#39;s rules take precedence over the root <code>.dockerignore</code>.</p>
 <ul>
-<li>The running box still sees excluded files through its repository mount.</li>
+<li>Excluded files are still present in the running box through its repository mount.</li>
 <li>For a toolchain-only image, exclude everything with <code>**</code> and add <code>!path/to/input</code> for each file
-it copies.</li>
+the Dockerfile copies.</li>
 <li>The Dockerfile and the active ignore file always count as build inputs.</li>
-<li>A Docker exception can&#39;t bring back secrets, Git metadata, generated output or
-<code>.agent/project.yaml</code>. co:op leaves all of these out.</li>
+<li>A <code>!</code> exception can&#39;t include secrets, Git metadata, generated output or <code>.agent/project.yaml</code>.
+co:op leaves all of these out.</li>
 </ul>
 <p><code>.agent/project.yaml</code> is never a build input, with or without an ignore file. Adding a network rule
 needs <code>coop approve</code> and no rebuild, and <code>COPY . .</code> can&#39;t put that file in an image. co:op refuses a
-Dockerfile that copies the file by name, so copy another file instead. Pointing <code>box.dockerfile</code> at
-another Dockerfile still needs a review and a build.</p>
-<p>Before starting the box, co:op checks the built image itself, because the Dockerfile&#39;s <code>FROM</code> line
-alone can&#39;t show what the image contains. Two checks must pass:</p>
+Dockerfile whose <code>COPY</code> or <code>ADD</code> source is that file or a pattern that matches it, so copy another
+file instead. Pointing <code>box.dockerfile</code> at another Dockerfile still needs a review and a build.</p>
+<p>Before starting the box, co:op checks the built image, because the Dockerfile&#39;s <code>FROM</code> line can&#39;t
+show what the image contains. Two checks must pass:</p>
 <ol>
 <li>The locked image&#39;s layers must be the first layers of the built image, so the box is that exact
 image plus your own layers.</li>
-<li>Every pinned client entry point must match the file in the locked image byte for byte. That
-covers each launcher, what it execs, and the native binaries it needs. co:op reads them out of a
-container that it creates and never starts, so nothing from the image runs to describe itself.</li>
+<li>Every pinned client entry point must match the file in the locked image byte for byte. This
+includes each launcher, the program it execs, and the native binaries it needs. co:op reads them
+from a container that it creates and never starts, so no code from the image runs for the check.</li>
 </ol>
 <p>You can add tools to the image, but you can&#39;t replace, wrap or delete a pinned client. The host
-setup checks cover co:op&#39;s own image, and your project image must pass both checks above on every
-launch. co:op rejects <code>COOP_IMAGE</code> because an arbitrary image hasn&#39;t passed those checks.</p>
+setup checks apply to co:op&#39;s own image, and your project image must pass both checks above on
+every launch. co:op rejects <code>COOP_IMAGE</code> because an arbitrary image hasn&#39;t passed those checks.</p>
 <p>A build gets its tag only after both checks pass. co:op removes an image that fails them, unless
 another tag or a container still uses it, and a run on the same files says why it was refused.</p>
-<p>co:op caches what it reads from an image outside every agent mount, tied to the image&#39;s ID.</p>
-<p>The base image uses the non-root box user. To install packages, put <code>USER root</code> before the
-installation commands and <code>USER node</code> after them. Review the Dockerfile and its copied files before
-building, because the build runs project instructions with ordinary Docker networking. <code>--egress</code>
-selects the image to build. It doesn&#39;t filter traffic during the build.</p>
-<p>co:op checks the resulting image and saves approval for its exact inputs outside the agent&#39;s
-mounts. If saving approval fails, the command fails even if Docker finished the build.</p>
-<p>An agent&#39;s edit can&#39;t reach a build&#39;s ordinary networking, because co:op rebuilds only files you
-approved. Such a rebuild fetches again whatever the
-approved Dockerfile fetches. An editor connection with open networking may build a missing image.
-An open-network run warns when the build inputs have changed, but keeps using the old image until
-you run <code>coop build --egress open</code>.
-Offline launches don&#39;t build project images automatically. co:op may still prepare its own embedded
-base, gateway and client images, but those builds don&#39;t run instructions from your repository.</p>
+<p>co:op caches what it reads from an image, keyed by the image&#39;s ID, outside every agent mount.</p>
 </section><section class="doc-section reference-section" id="refused-with-the-reason-you-will-see"><h2>Refused, with the reason you will see</h2>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Refused, with the reason you will see table"><table class="ref">
 <thead>
@@ -659,7 +673,7 @@ base, gateway and client images, but those builds don&#39;t run instructions fro
 <td><code>raw tcp to &lt;dest&gt; on port 443 is not allowed — the gateway takes 443 for TLS; use another port</code> (on 53, <code>for DNS</code>)</td>
 </tr>
 <tr>
-<td>raw <code>tcp</code> on a port a <code>tls</code> rule also names</td>
+<td>raw <code>tcp</code> on a port a <code>tls</code> rule also lists</td>
 <td><code>raw tcp to &lt;dest&gt; on port 8443 clashes with a TLS rule on the same port — the gateway takes that port for TLS; use another port</code></td>
 </tr>
 <tr>
@@ -704,7 +718,7 @@ base, gateway and client images, but those builds don&#39;t run instructions fro
 </tr>
 <tr>
 <td><code>COOP_<wbr/>AUTO_<wbr/>UP=0</code> with an approved <code>service:</code> rule</td>
-<td><code>a filtered box starts the project services its approved network rules name, and COOP_<wbr/>AUTO_<wbr/>UP=0 says not to start them — unset COOP_<wbr/>AUTO_<wbr/>UP, or drop the service rules from box.egress_<wbr/>rules and run coop approve</code>. With <code>box.auto_<wbr/>up: false</code> instead, it names that setting</td>
+<td><code>a filtered box starts the project services its approved network rules name, and COOP_<wbr/>AUTO_<wbr/>UP=0 says not to start them — unset COOP_<wbr/>AUTO_<wbr/>UP, or drop the service rules from box.egress_<wbr/>rules and run coop approve</code>. With <code>box.auto_<wbr/>up: false</code>, the message shows that setting instead</td>
 </tr>
 <tr>
 <td><code>-v /var/run:/x</code> (or any mount of <code>/run</code>, <code>/proc</code>, <code>/sys</code>, <code>/dev</code>, <code>/</code>, or the Docker socket&#39;s directory)</td>
@@ -719,7 +733,7 @@ base, gateway and client images, but those builds don&#39;t run instructions fro
 <td><code>--ssh needs Docker; container cannot run Coop&#39;s SSH agent helper</code> · <code>Set COOP_<wbr/>RUNTIME=docker, or leave out --ssh.</code></td>
 </tr>
 <tr>
-<td><code>--ssh</code> beside <code>--egress offline</code></td>
+<td><code>--ssh</code> with <code>--egress offline</code></td>
 <td><code>Cannot combine &#34;--egress offline&#34; and &#34;--ssh&#34; in &#34;coop claude&#34;</code> · <code>--ssh needs network access. Use --egress filtered or open, or leave out --ssh.</code> (exit 2)</td>
 </tr>
 <tr>
@@ -739,7 +753,7 @@ base, gateway and client images, but those builds don&#39;t run instructions fro
 <td><code>egress rules file &lt;path&gt; is inside &lt;project&gt;, which the box can reach — keep the rules file outside the project</code></td>
 </tr>
 <tr>
-<td><code>--allow-domain</code> or <code>--egress-rules</code> beside <code>--egress open</code> or <code>--egress offline</code></td>
+<td><code>--allow-domain</code> or <code>--egress-rules</code> with <code>--egress open</code> or <code>--egress offline</code></td>
 <td><code>Cannot combine &#34;--egress offline&#34; and &#34;--allow-domain&#34; in &#34;coop run&#34;</code> · <code>--allow-domain only adds to filtered access. Use --egress filtered, or leave out --allow-domain.</code> (exit 2)</td>
 </tr>
 <tr>
@@ -777,32 +791,31 @@ base, gateway and client images, but those builds don&#39;t run instructions fro
 </tbody>
 </table></div></div>
 <p>If co:op can&#39;t enforce a rule, it stops the launch before saving approval or creating a container.
-It never starts a run with a requested restriction silently removed.</p>
+co:op never starts a run with a requested restriction silently removed.</p>
 <h3 id="ranges-no-rule-can-reach">Ranges no rule can reach</h3>
-<p>Some destinations can never be allowed, by a <code>cidr:</code> rule or any other rule:</p>
+<p>No rule, <code>cidr:</code> or other, can allow these destinations:</p>
 <ul>
 <li>the host&#39;s own interface addresses</li>
 <li>every subnet the container runtime allocates and the gateway address it holds in each one, so
-sibling containers, other sessions&#39; boxes and the daemon&#39;s own address are out of reach</li>
+the box can&#39;t reach other containers, other sessions&#39; boxes or the daemon&#39;s own address</li>
 <li>the loopback, link-local and metadata ranges</li>
 </ul>
 <p>co:op reads this list from the daemon at launch and updates it while the box runs. When another
-filtered box creates a network, or a VPN brings an interface up, co:op adds the new subnets,
-gateways and host addresses to the running box&#39;s protected set in one atomic kernel update. Those
-addresses are blocked as soon as the update takes effect. A network change stops the box only if
-the update is refused or the protected set would exceed 256 ranges. An address remains blocked
-after it disappears from the host.</p>
+filtered box creates a network, or a VPN adds an interface, co:op adds the new subnets,
+gateways and host addresses to the running box&#39;s protected set in one atomic kernel update. A
+network change stops the box only if the update is refused or the protected set would exceed 256
+ranges. An address remains blocked after it disappears from the host.</p>
 <p>An approved CIDR can&#39;t override these protected ranges, and packets to protected addresses are
-still dropped and counted. The only exception is an approved <code>service:</code> rule: it allows the exact
-container address you approved, without allowing the rest of that subnet.</p>
+still dropped and counted. The only exception is an approved <code>service:</code> rule, which allows that
+service&#39;s exact container address without allowing the rest of its subnet.</p>
 <h3 id="serve-ports-and-mounts">Serve ports and mounts</h3>
 <p>A published <code>serve</code> port accepts connections only from the host. Other containers on the same bridge
 can&#39;t connect through it.</p>
 <p>A Docker socket or kernel control directory could let the agent bypass the gateway. For example,
 one <code>curl</code> request to a Docker socket could start another container outside the filtered network.
 So filtered runs reject mounts of <code>/var/run</code>, <code>/run</code>, <code>/proc</code>, <code>/sys</code>, <code>/dev</code>, <code>/</code> and the Docker
-endpoint&#39;s socket directory, and the error names the blocked mount. They also reject a mount whose
-source doesn&#39;t exist, which <code>--egress open</code> lets Docker create as an empty folder.</p>
+endpoint&#39;s socket directory, and the error shows the blocked mount. Filtered runs also reject a
+mount whose source doesn&#39;t exist, which <code>--egress open</code> lets Docker create as an empty folder.</p>
 </section><section class="doc-section reference-section" id="observed-versus-counted"><h2>Observed versus counted</h2>
 <p><code>coop net inspect [&lt;run&gt;]</code> shows network activity for a run, or this project&#39;s newest one if you
 omit the run. The report starts with totals for allowed traffic, then lists every destination the
@@ -811,27 +824,29 @@ box or its Compose services reached.</p>
 network setup that didn&#39;t run normally, and unfinished cleanup. A clean run omits these sections.
 <code>--json</code> includes every field.</p>
 <p>At the end of an interactive filtered run, co:op saves the final network record and prints the same
-report on stderr under <code>Networking stats:</code>. First, it says why the box stopped, as in
-<code>The Coop box has stopped: main process exited with status 0.</code> When Ctrl-C reached <code>coop</code>, the
+report on stderr under <code>Networking stats:</code>. Before the report, co:op prints why the box stopped, as
+in <code>The Coop box has stopped: main process exited with status 0.</code> When Ctrl-C reached <code>coop</code>, the
 reason is <code>interrupted by Ctrl-C</code>.</p>
 <p>If you press Ctrl-C before the box starts, co:op removes what it set up for the run, prints
-<code>Stopped before the box started.</code> and exits <code>130</code>. There is no network report, because nothing ran.</p>
+<code>Stopped before the box started.</code> and exits <code>130</code>, with no network report.</p>
 <p>What the report shows depends on what co:op could record:</p>
 <ul>
-<li>For TLS traffic, the gateway records each connection&#39;s requested name, resolved address and
-transferred bytes. It also saves an event when it blocks a name. <code>coop net blocked &lt;host&gt;</code> finds
-this project&#39;s newest run that blocked that host, groups its blocked attempts by cause and counts
-repeats. Give <code>&lt;host&gt;:&lt;port&gt;</code> to see only blocks on that port. Use <code>--run &lt;run&gt;</code> to choose a
-run, and with it you can supply an exact event ID instead of a host. When no recorded block matches, it says so and exits <code>1</code>, as <code>grep</code> does.</li>
+<li>For TLS traffic, the gateway records each connection&#39;s requested host name, resolved address and
+transferred bytes. The gateway also saves an event when it blocks a host name.
+<code>coop net blocked &lt;host&gt;</code> finds this project&#39;s newest run that blocked that host, groups its
+blocked attempts by cause and counts repeats. Give <code>&lt;host&gt;:&lt;port&gt;</code> to see only blocks on that
+port. Use <code>--run &lt;run&gt;</code> to choose a run, and with it you can supply an exact event ID instead of
+a host. When no recorded block matches, the command says so and exits <code>1</code>, as <code>grep</code> does.</li>
 <li>A blocked DNS lookup doesn&#39;t record which port the program wanted, so <code>coop net blocked</code> shows a
-rule for TLS on the port you named, or on 443, labeled as the likely fix.</li>
-<li>A direct connection to an address the run looked up, such as <code>http://</code> to a name approved only
-for TLS or <code>https://</code> to a port its rule doesn&#39;t list, is listed under that name with the address
-and port beside it, so <code>coop net blocked &lt;host&gt;</code> finds it. For each port other than 80, it shows
-a rule for TLS on that port, labeled as the likely fix, even when port 80 was blocked too. An address that two looked-up names share
-is listed as an address.</li>
+rule for TLS on the port you gave, or on 443, labeled as the likely fix.</li>
+<li>A direct connection to an address the run looked up is listed under the host name that resolved
+to it, with the address and port, so <code>coop net blocked &lt;host&gt;</code> finds it. Examples are <code>http://</code>
+to a host approved only for TLS and <code>https://</code> to a port its rule doesn&#39;t list. For each port
+other than 80, <code>coop net blocked</code> shows a rule for TLS on that port, labeled as the likely fix,
+even when port 80 was blocked too. An address that two looked-up host names share is listed as an
+address.</li>
 <li>For raw traffic, the kernel counts packets and bytes for each approved address rule. These
-appear under <code>Raw traffic</code> in <code>coop net inspect</code>, each row named by its rule, such as
+appear under <code>Raw traffic</code> in <code>coop net inspect</code>, each row labeled with its rule, such as
 <code>10.42.8.0/24:5432 · TCP</code> or <code>1.1.1.1 · ICMP echo-request</code>, and as <code>address_grants</code> in <code>--json</code>.
 Raw traffic isn&#39;t counted as connections, so a run that sent only raw traffic shows
 <code>Allowed   raw traffic only</code>. Individual hosts within a CIDR aren&#39;t recorded or shown.</li>
@@ -839,39 +854,41 @@ Raw traffic isn&#39;t counted as connections, so a run that sent only raw traffi
 destinations, so the report shows only a count
 (<code>N packets were blocked, and Coop did not record where they were going</code>). <code>coop net blocked</code>
 has no destination record to open, so check the program&#39;s own error for the address it wanted.
-When the report also lists a direct connection, whose packets are part of that count, it reads
-<code>N packets were dropped in all, direct connections included</code>.</li>
+When the report also lists a direct connection, whose packets are part of that count, the line
+reads <code>N packets were dropped in all, direct connections included</code>.</li>
 <li>An unmeasured metric appears as UNKNOWN, never zero. A total is also UNKNOWN if any part of it
 wasn&#39;t measured.</li>
 <li>Only traffic co:op can identify as coming from the box or its Compose services appears as
 <code>Allowed</code>. co:op&#39;s own resolver connection and a closing kernel socket with no owner appear only
-in <code>--json</code>. Other connections that co:op can&#39;t tie to either one appear under
+in <code>--json</code>. Other connections that co:op can&#39;t attribute to the box or its services appear under
 <code>Other observed endpoints</code> with the reason, and don&#39;t count as allowed traffic.</li>
 </ul>
 </section><section class="doc-section reference-section" id="runs-checks-and-exports"><h2>Runs, checks and exports</h2>
+<p><code>coop net runs</code> shows this project&#39;s 25 newest runs. When there are more, it shows a count and the
+<code>--all</code> option. A run that is still running is marked <code>live</code>. The listings use the same project as
+<code>coop run</code>: the Git repository you&#39;re in, or the current folder outside Git. Use <code>--all-projects</code>
+to see runs from every project, each labeled with its project&#39;s folder and path. With <code>--json</code>, the
+listing has <code>total</code> and <code>more</code>, each run has <code>live</code>, and with <code>--all-projects</code> each run also has
+<code>project_name</code> and <code>project_path</code>.</p>
 <p>Use any unique prefix of a run&#39;s ID to select it. The eight characters shown by <code>coop net runs</code> work
 with every run command. A run ID is looked up among the runs of every project on this machine, so
 a short prefix can match runs from other projects too. If a prefix matches more than one run, co:op
 refuses it and shows the longer prefixes you can use.</p>
-<p>The listings use the same project as <code>coop run</code>: the Git repository you&#39;re in, or the current
-folder outside Git. <code>coop net runs</code> shows this project&#39;s 25 newest runs. When there are more, it
-shows a count and the <code>--all</code> option. A run that is still going is marked <code>live</code>. Use
-<code>--all-projects</code> to see runs from every project, labeled by name and path. With <code>--json</code>, the
-listing has <code>total</code> and <code>more</code>, each run has <code>live</code>, and with <code>--all-projects</code> each run also has
-<code>project_name</code> and <code>project_path</code>. co:op keeps a finished run&#39;s record for 90 days after it ends.
-If cleanup is still pending, it keeps the record until cleanup finishes. A worker session&#39;s runs
-are kept for as long as the session, so its network evidence and final receipt never change.</p>
+<p>co:op keeps a finished run&#39;s record for 90 days after it ends. If cleanup is still pending, co:op
+keeps the record until cleanup finishes. A worker session&#39;s runs are kept for as long as the
+session, so its network evidence and final receipt never change.</p>
 <p>Each run also keeps a copy of the rules it started with, which the <code>--run</code> option below reads. co:op
 removes the saved copy of a launch&#39;s rules only when no retained run record refers to it and no
-launch has used it for 90 days. It keeps the copy a worker session was created with for the whole
-session. An editor session that starts no box for 90 days may need to be started again. A copy made
-by <code>coop net setup</code> is removed along with that check&#39;s run record. Each <code>coop net setup</code> also
-keeps a record of what it proved. When a newer setup proves the same images, co:op removes the
+launch has used it for 90 days. co:op keeps the copy a worker session was created with for the
+whole session. An editor session that starts no box for 90 days may need to be started again. A
+copy made by <code>coop net setup</code> is removed along with that check&#39;s run record. Each <code>coop net setup</code>
+also keeps a record of what it proved. When a newer setup proves the same images, co:op removes the
 older record once no running box uses it and nothing has used it for 90 days.</p>
 <p><code>coop net check &lt;url-or-host&gt;</code> tells you whether the rules would allow a normal new run in this
-project to reach a destination. It gives one answer and one reason, based on the approved project
-rules and each agent&#39;s provider access. Use <code>--run &lt;run&gt;</code> to check the rules a recorded run started
-with instead. Neither check sends network traffic. The exit status is the answer:</p>
+project to reach a destination, as in <code>coop net check https://example.com</code>. The command gives one
+answer and one reason, based on the approved project rules and each agent&#39;s provider access. Use
+<code>--run &lt;run&gt;</code> to check the rules a recorded run started with instead. Neither check sends network
+traffic. The exit status is the answer:</p>
 <ul>
 <li>0: the rules allow the connection</li>
 <li>3: the rules block it, or new runs need approval first</li>
@@ -880,47 +897,43 @@ with instead. Neither check sends network traffic. The exit status is the answer
 </ul>
 <p>To check an IP address, also specify <code>--protocol tcp|udp --port &lt;n&gt;</code> (or <code>--icmp</code>) and a run,
 because the answer depends on the transport and that run&#39;s protected ranges. A blocked answer
-names what no rule covered: the address, its port, or the connection type.</p>
-<p><code>coop net export &lt;run&gt;</code> exports the run&#39;s final record as JSON. It leaves out destination names and
-addresses by default, because even a blocked name can contain a secret. Use <code>--include-addresses</code> to
-include them in the export on your machine. The <code>digest</code> is a checksum of the exported content. It
-isn&#39;t a signature and doesn&#39;t make a partial record complete.</p>
+says what no rule allowed: the address, its port, or the connection type.</p>
+<p><code>coop net export &lt;run&gt;</code> exports the run&#39;s final record as JSON. The export leaves out destination
+host names and addresses by default, because even a blocked host name can contain a secret. Use
+<code>--include-addresses</code> to include them. The <code>digest</code> is a checksum of the exported content. A
+digest isn&#39;t a signature and doesn&#39;t make a partial record complete.</p>
 </section><section class="doc-section reference-section" id="asking-for-access"><h2>Asking for access</h2>
-<p>Add the rule to <code>.agent/project.yaml</code> under <code>box.egress_rules</code>, then ask a human to run
-<code>coop approve</code> on the host. Editing the repository file requests access but doesn&#39;t grant it. co:op
-stores approval outside the repository, so editing or deleting the file can&#39;t widen access, and
-nothing inside the box can approve its own request. New runs use the approved rules, and a box
-that&#39;s already running keeps the rules it started with.</p>
-<p>In a filtered editor session (<code>coop acp</code>), each new thread starts with a note naming what the
-agent can reach and how to allow more.</p>
-<p>A running editor session can pick up a new approval without reconnecting. Once no prompt is
-running, co:op starts a box with the new rules, then stops the old box and any processes left in
-it, and the editor shows a line explaining this. A box started for another reason, such as a crash
-or provider switch, also gets the new rules.</p>
+<p>To give a project more network access, add the rule to <code>.agent/project.yaml</code> under
+<code>box.egress_rules</code>, then run <code>coop approve</code> in a terminal on the host. The file only requests
+access. co:op stores approval outside the repository, so editing or deleting the file can&#39;t widen
+access, and nothing inside the box can approve its own request. New runs use the approved rules,
+and a box that&#39;s already running keeps the rules it started with.</p>
+<p>A running editor session (<code>coop acp</code>) applies a new approval without reconnecting. Once no prompt
+is running, co:op starts a box with the new rules, then stops the old box and any processes left in
+it. A box started for another reason, such as a crash or provider switch, also gets the new rules.</p>
 <p>If co:op can&#39;t apply the rules, or the new box stops before the switch, the session keeps its
 previous rules and explains why. After <code>coop net forget</code>, a running session keeps its rules until
 you reconnect the editor.</p>
 <h3 id="reviewing-a-request">Reviewing a request</h3>
-<p>Approval covers the file&#39;s exact network mode, rules and the reviewed definition of every <code>service:</code>
-it names. To change network access, edit the file and review it again. Before saving approval,
-<code>coop approve</code> checks that the runtime can enforce the rules, just as it does at launch. It refuses
-unsupported rules, such as an IPv6 destination, rules that clash, such as raw TCP on a port a TLS
-rule names, and a <code>serve</code> port the gateway takes, so they can&#39;t be approved and then fail at every
-launch.</p>
+<p><code>coop approve</code> compares the request with the access already approved. Unchanged rules have no
+marker, additions use <code>+</code> and removals use <code>-</code>. A network mode change is described in words, and a
+request for <code>open</code> gets a red warning because it would allow unrestricted traffic. To confirm,
+answer <code>y</code> to <code>Approve this access for new runs and running editor sessions? [y/N]</code>. Provider
+endpoints aren&#39;t shown as access the project requested, because co:op allows the endpoints each
+agent needs.</p>
+<p>An approval applies to the file&#39;s exact network mode, its rules and the reviewed definition of
+every service a <code>service:</code> rule lists. Before saving approval, <code>coop approve</code> checks that the
+runtime can enforce the rules, as it does at launch. The command refuses unsupported rules, such as
+an IPv6 destination, rules that clash, such as raw TCP on a port a TLS rule lists, and a <code>serve</code>
+port the gateway takes, so they can&#39;t be approved and then fail at every launch.</p>
+<p>If the file is already exactly what was approved, <code>coop approve</code> prints
+<code>No approval needed: this project&#39;s requested access has not changed.</code> and grants nothing new. If a
+filtered box still can&#39;t start because the project&#39;s services have no network rules, the command
+says that instead and offers to add them. See <a href="#project-services">project services</a>.</p>
 <p>Plain <code>coop approve</code> doesn&#39;t allow any file exposure. With mount protection, a launch may refuse
 hidden files that stay readable under another letter case. To review that permission as well, use
 <code>coop approve --case-exposure</code>. A run that uses eBPF enforcement protects those files without this
 approval. See <a href="secrets.html">hiding secrets</a>.</p>
-<p>The review compares the request with the access already approved. Unchanged rules have no marker,
-additions use <code>+</code> and removals use <code>-</code>. co:op explains any network mode change in plain words, and a
-request for <code>open</code> gets a red warning because it would allow unrestricted traffic. To confirm,
-answer <code>Approve this access for new runs and running editor sessions? [y/N]</code>.</p>
-<p>If the file is already exactly what was approved, <code>coop approve</code> prints
-<code>No approval needed: this project&#39;s requested access has not changed.</code> and grants nothing new. If a
-filtered box still can&#39;t start because the project&#39;s services have no network rules, it says that
-instead and offers to add them. See <a href="#project-services">project services</a>.</p>
-<p>Provider endpoints aren&#39;t shown as access the project requested, because co:op allows the endpoints
-each agent needs.</p>
 <h3 id="pending-requests">Pending requests</h3>
 <p>If the project&#39;s request differs from your saved approval, co:op treats it as pending:</p>
 <ul>
@@ -928,9 +941,9 @@ each agent needs.</p>
 <code>Review changes: coop approve</code>.</li>
 <li>Running <code>coop net</code> without a subcommand shows the same comparison under
 <code>⚠ New runs need your approval</code>.</li>
-<li>Every launch stops before starting a box or its main process. It explains why and prints
-<code>Review it: coop approve</code>. This applies to <code>coop run</code>, a named agent, <code>coop loop</code>, an interactive
-fork, fork ACP, and a fork review or merge gate.</li>
+<li>Every launch stops before starting a box or its main process. The launch explains why and prints
+<code>Review it: coop approve</code>. This applies to <code>coop run</code>, an agent command such as <code>coop claude</code>,
+<code>coop loop</code>, an interactive fork, fork ACP, and a fork review or merge gate.</li>
 <li>If <code>coop approve</code> would refuse the request, a launch and <code>coop net</code> give its reason and ask you to
 change <code>.agent/project.yaml</code> first.</li>
 <li><code>coop acp</code> connects your editor anyway and runs no agent until you approve. See
@@ -938,33 +951,36 @@ change <code>.agent/project.yaml</code> first.</li>
 project folder or an offline setting still stops it.</li>
 </ul>
 <h3 id="access-for-one-run">Access for one run</h3>
-<p>For one run, use <code>--allow-domain &lt;host&gt;</code> to allow an exact name over TLS on port 443, or pass
-<code>--egress-rules &lt;path&gt;</code> to add the rules in a file. Both add to the project&#39;s approved rules for
-that run only. A rules file lists its rules under one top-level <code>egress_rules</code> key, the way
-<code>.agent/project.yaml</code> lists them under <code>box.egress_rules</code>:</p>
+<p>For one run, use <code>--allow-domain &lt;host&gt;</code> to allow that exact host over TLS on port 443:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Access for one run code example" tabindex="0"><code>coop run --allow-domain registry.npmjs.org -- npm view is-number@7.0.0 version
+</code></pre></div>
+<p>To add other rules, pass <code>--egress-rules &lt;path&gt;</code>. Both flags add to the project&#39;s approved rules
+for that run only, and co:op refuses them on an open or offline run. A rules file lists its rules
+under one top-level <code>egress_rules</code> key, the way <code>.agent/project.yaml</code> lists them under
+<code>box.egress_rules</code>:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Access for one run code example" tabindex="0"><code>egress_rules:
   - to: {domain: &#34;docs.example.com&#34;}
     protocol: tls
     ports: [443]
 </code></pre></div>
 <p>Keep the file outside the project. co:op refuses a rules file inside a folder mounted into the
-agent&#39;s box, where the agent could write its own rules, and a file with other hard links or one that
-someone else can change.</p>
-<p>Both flags only add to filtered access, and co:op refuses them by name on an open or offline run.</p>
+agent&#39;s box, where the agent could write its own rules. co:op also refuses a file with other hard
+links or one that someone else can change.</p>
 <h3 id="the-approval-follows-the-directory">The approval follows the directory</h3>
-<p>Approval belongs to the project directory itself. If you move an approved checkout aside and put
-another checkout at the same path, co:op refuses the next launch until a human reviews it again.
-<code>coop net</code> reports that access is blocked and names the command to review it.</p>
-<p>co:op identifies the directory by a hidden marker file with <code>0600</code> permissions. The marker is
-hard-linked to a file in co:op&#39;s private state, so the checkout and <code>$XDG_STATE_HOME</code> (or
-<code>~/.local/state</code>) must be on the same filesystem, and that filesystem must support hard links. The
-marker contains identifiers, not credentials.</p>
+<p>An approval belongs to the project directory you approved, not to whatever is at its path. If you
+move an approved checkout away and put another checkout at the same path, co:op refuses the next
+launch until you run <code>coop approve</code> again. <code>coop net</code> reports that access is blocked and shows the
+command to review it.</p>
+<p>co:op identifies the directory by a hidden marker file, <code>.coop-network-approval</code>, with <code>0600</code>
+permissions. The marker is hard-linked to a file in co:op&#39;s private state, so the checkout and
+<code>$XDG_STATE_HOME</code> (or <code>~/.local/state</code>) must be on the same filesystem, and that filesystem must
+support hard links. The marker contains identifiers, not credentials.</p>
 <p>Running <code>git clean -x</code> removes ignored files, including this marker. Run <code>coop approve</code> again to
 review and restore access. Copying the marker&#39;s contents doesn&#39;t restore its hard link.</p>
-<p>If you move a checkout with its marker intact, <code>coop approve</code> can recover it. It verifies the marker
-against co:op&#39;s private hard link, removes the old marker and private link, then asks you to approve
-the checkout&#39;s new path. A copied marker can&#39;t inherit the original checkout&#39;s access or cancel its
-approval.</p>
+<p>If you move a checkout with its marker intact, run <code>coop approve</code> to recover the approval. The
+command verifies the marker against co:op&#39;s private hard link, removes the old marker and private
+link, then asks you to approve the checkout&#39;s new path. A copied marker can&#39;t inherit the original
+checkout&#39;s access or cancel its approval.</p>
 <p>If a marker is malformed, inspect it with <code>ls -l -- ./.coop-network-approval</code>. Only after confirming
 it&#39;s stale, remove it inside that checkout with <code>rm -- ./.coop-network-approval</code>, then run
 <code>coop approve</code> again.</p>
@@ -976,29 +992,29 @@ the access again, and <code>coop net forget</code> removes them.</p>
 <li>You may mount the exact project directory.</li>
 <li>You may not mount a path inside it that an existing agent could swap before Docker opens the
 mount, or a writable parent directory that would let the agent replace the project.</li>
-<li>No mount may expose co:op&#39;s private state, even read-only. That includes the paths it will
+<li>No mount may expose co:op&#39;s private state, even read-only. This includes the paths co:op will
 use for network state, forks, execution records and launch locks on a first run, before those
 paths exist.</li>
-<li>co:op inspects existing named volumes. When it uses the marker to verify approval, it refuses
+<li>co:op inspects existing named volumes. When co:op uses the marker to verify approval, it refuses
 <code>--volumes-from</code> and custom volume-driver options. To mount a cache, keep it outside the
-checkout and name its path explicitly so co:op can inspect it.</li>
+checkout and give its path explicitly so co:op can inspect it.</li>
 </ul>
 <h3 id="forgetting-an-approval">Forgetting an approval</h3>
-<p><code>coop net forget</code> removes a project&#39;s network approval. Its confirmation prompt and success message
-name the project&#39;s canonical folder path. It leaves <code>.agent/project.yaml</code> unchanged. <code>coop approve</code>
-restores approval. It never lists the saved access, so run <code>coop net</code> first if you want to see the
-mode and rules. When you confirm in the terminal, it removes only that approval record. Run it in
-the project, or pass <code>--project &lt;path&gt;</code> if the checkout is already gone. Run records, their
-receipts and this host&#39;s setup results stay. Until you approve again, only offline runs of that
-project start.</p>
+<p><code>coop net forget</code> removes a project&#39;s network approval. Run it in the project, or pass
+<code>--project &lt;path&gt;</code> if the checkout is already gone. The confirmation prompt and the success message
+show the project&#39;s canonical folder path but never the saved access, so run <code>coop net</code> first if you
+want to see the mode and rules.</p>
+<p>When you confirm in the terminal, the command removes only that approval record.
+<code>.agent/project.yaml</code>, run records, their receipts and this host&#39;s setup results stay. Until you
+run <code>coop approve</code> again, only offline runs of that project start.</p>
 <p>If the approved path was a symlink, the approval belongs to the directory it pointed to. Once both
 the symlink and directory are gone, co:op can&#39;t find the approval from that path. <code>coop net forget</code>
-explains this and leaves other projects&#39; approvals alone.</p>
+explains this and leaves other projects&#39; approvals unchanged.</p>
 </section><section class="doc-section reference-section" id="when-a-run-is-interrupted"><h2>When a run is interrupted</h2>
 <p>The <code>coop</code> process that starts a filtered run manages its gateway containers, volumes and network
-record. If it dies because of <code>SIGKILL</code>, a crash or a reboot, the run stays <code>cleanup pending</code> until
-co:op recovers it. If it died after cleanup but before saving the final record, the status is
-<code>final record missing</code>. co:op attempts recovery automatically:</p>
+record. If that process dies because of <code>SIGKILL</code>, a crash or a reboot, the run stays
+<code>cleanup pending</code> until co:op recovers it. If the process died after cleanup but before saving the
+final record, the status is <code>final record missing</code>. co:op attempts recovery automatically:</p>
 <ul>
 <li>If a loop or <code>coop run</code> is killed while its box runs, the run is recovered within seconds.</li>
 <li><code>coop net inspect</code> makes one recovery attempt for that run, with a time limit, before
@@ -1006,25 +1022,24 @@ reporting its cleanup status.</li>
 <li>Starting a loop, fork or build checks for runs waiting for cleanup and attempts recovery.</li>
 <li>Every filtered launch does the same before starting its own box.</li>
 </ul>
-<p>If recovery succeeds, you don&#39;t need to do anything. If it can&#39;t finish, co:op reports what
-prevented it, such as Docker being stopped, a different daemon at the saved endpoint, a resource it
-couldn&#39;t remove, or a resource Docker may still be creating. If Docker never answered a request to
-create a resource, co:op counts that resource as gone only if it&#39;s still missing ten minutes later.
-<code>coop net inspect</code> shows <code>⚠ Cleanup incomplete — &lt;the blocker&gt;</code> and what to do next, and co:op
-retries automatically.</p>
+<p>If recovery can&#39;t finish, co:op reports what prevented it, such as Docker being stopped, a
+different daemon at the saved endpoint, a resource co:op couldn&#39;t remove, or a resource Docker may
+still be creating. If Docker never answered a request to create a resource, co:op counts that
+resource as gone only if it&#39;s still missing ten minutes later. <code>coop net inspect</code> shows
+<code>⚠ Cleanup incomplete — &lt;the blocker&gt;</code> and what to do next, and co:op retries automatically.</p>
 <p>To recover runs now:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="When a run is interrupted code example" tabindex="0"><code>coop net recover           # settle every pending run now
 coop net recover &lt;run&gt;     # settle one run now
 </code></pre></div>
 <p>Without a run, <code>coop net recover</code> reports only the runs it cleaned up or couldn&#39;t clean up. A run
 whose own <code>coop</code> process is still running, in this project or another, is left for that process to
-clean up and isn&#39;t listed. Name the run to see why it was left alone.</p>
+clean up and isn&#39;t listed. Pass that run&#39;s ID to see why it was skipped.</p>
 <p>When <code>coop net recover</code> can&#39;t finish a run, it prints <code>⚠ Cleanup incomplete for network run &lt;run&gt;</code>,
 followed by the causes and what to do next. An unreadable run record doesn&#39;t stop recovery of the
-others: co:op names any records it couldn&#39;t read and exits 1.</p>
-<p>Recovery removes only that run&#39;s resources, using their exact names and the run&#39;s labels. It never
-matches a name prefix or runs a general prune. It saves a final receipt marked <code>partial</code>, with the
-workload outcome <code>supervisor_lost</code>.</p>
+others: co:op lists the records it couldn&#39;t read and exits 1.</p>
+<p>Recovery removes only that run&#39;s resources, using their exact names and the run&#39;s labels. Recovery
+never matches a name prefix or runs a general prune. A recovered run gets a final receipt marked
+<code>partial</code>, with the workload outcome <code>supervisor_lost</code>.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="secrets.html"><span>Previous</span>Secrets</a><a class="docs-pager-next" href="coding-agent-sandboxes.html"><span>Next</span>Compare agent sandboxes</a></nav>
         <p class="reference-source"><a href="https://github.com/AndrewDryga/coop/blob/main/docs/networking.md" target="_blank" rel="nofollow noopener">View this page on GitHub</a></p>
