@@ -6,90 +6,202 @@ completed and reopens anything unfinished. Tasks that need your decision wait fo
 the [overview](https://coop.dryga.com/docs.html#loop), or use this page for the details.
 
 ```bash
-coop init                 # scaffold AGENTS.md, the .agent/ working folder, and the hooks
-coop tasks add "..."      # add a task (a folder under .agent/tasks/00_todo/)
-coop loop claude          # a fresh agent per task, then the final review
+coop init                 # AGENTS.md, the .agent/ folder and hooks
+coop tasks add "..."      # a task folder in .agent/tasks/00_todo/
+coop loop claude          # a fresh agent per task, then a review
 coop loop codex           # or gemini, grok, or a preset
 ```
 
+## Tasks
+
 A task is a folder under `.agent/tasks/` with a `task.md`, and the agent knows only what that file
-says. The task's state is the directory that holds it: `00_todo/`, `10_in_progress/`,
-`50_blocked/` or `99_done/`. The numeric prefix sorts `ls` in lifecycle order, and `coop tasks`
-shows the states without it.
+says. Write the problem, what counts as done and the plan when you add it:
+
+```bash
+coop tasks add "Fix login retries" \
+  --context "An expired session retries forever." \
+  --acceptance "An expired session returns to sign-in." \
+  --approach "Stop retrying after an authentication failure." \
+  --subtask "Test an expired session."
+```
+
+That creates `.agent/tasks/00_todo/2026-12-01-fix-login-retries/task.md`:
+
+```markdown
+---
+id: 2026-12-01-fix-login-retries
+title: Fix login retries
+labels: []
+updated: 2026-12-01T22:38:28-06:00
+---
+
+# Fix login retries
+
+**Context:** An expired session retries forever.
+
+**Acceptance criteria:** An expired session returns to sign-in.
+
+**Approach:** Stop retrying after an authentication failure.
+
+## Subtasks
+
+- [ ] Test an expired session.
+```
+
+The folder's name is the task ID. Most commands accept a unique part of it, such as `login-retries`.
+The task's state is the directory that holds it:
+
+| Directory | State |
+|---|---|
+| `00_todo/` | ready for an agent |
+| `10_in_progress/` | being worked on |
+| `50_blocked/` | waiting for your decision |
+| `99_done/` | completed and archived |
+
+The numeric prefix sorts `ls` in lifecycle order, and `coop tasks` shows the states without it.
+Tasks run in folder order. To move a task ahead or back, add `priority: high` or `priority: low`
+to its frontmatter.
+
+## Run the loop
 
 Before starting an agent, the loop claims the next task in `00_todo/` on the host, or resumes one
 left in `10_in_progress/`. The agent starts with an empty context window and works only on that
-task. This page calls that agent the task's worker. Tasks run in folder order, and `priority: high` or `priority: low` in a task's frontmatter
-moves it ahead or back.
+task. This page calls that agent the task's worker.
 
 Start the loop with an agent (`claude`, `codex`, `gemini` or `grok`) or a preset that defines the
-lead agent. To run a custom command for each task, set `work.command` in `.agent/loop.yaml`. That
-command replaces the whole iteration command and turns off every other step: the queue check
-before work (preflight), the review after each task, the final review and the optional pass after
-it (verify). Pass an agent or preset anyway: the box starts with that agent's
-account and network settings.
+lead agent:
+
+```bash
+coop loop claude                # the queue, then the final review
+coop loop frontier              # a preset's lead and its roles
+coop loop codex --max-tasks 3   # stop before the final review
+coop loop claude --preflight    # first unblock answered tasks
+```
+
+| Option | What it does |
+|---|---|
+| `--max-tasks <n>` | Pauses after `n` tasks finish or become blocked, before the final review. |
+| `--preflight` | Before work starts, returns blocked tasks whose `decision.md` has an answer to todo, and releases claims held by processes that have exited. It does no task work, makes no commits, and leaves tasks you parked with `coop tasks park` in the backlog. |
+| `--no-preflight` | Skips that check when `loop.yaml` turns it on. |
+| `--review-only` | Finishes a final review an earlier run left pending, then stops. See [exit codes](#exit-codes). |
+| `--review-task <id>` | Adds a completed task to the final review. Repeat it for more. |
+| `--tasks <path>` | Works this queue in place of the default ones. Repeat it for more. |
+| `--peer <target>` | Starts a read-only peer the lead can ask. See [second opinions](agents.md#second-opinions). |
+| `--no-mcp` | Runs without your MCP servers. |
+| `--debug-on-fail` | Opens a shell in the box after a failure, in a terminal, and retries when you exit. |
+
+The network options (`--egress`, `--allow-domain`, `--egress-rules`) work as for any run. See
+[networking](networking.md).
 
 When the agent reaches a rate or usage limit, the loop switches to the next configured target. If
 every target is limited, the loop waits with a countdown until one can run, then retries the same
 task. A rate limit doesn't count as a failed attempt.
 
-When a task needs your decision, the agent blocks it and writes the question, the options and its
-recommendation in the task's `decision.md`. The loop continues with the other tasks. Answer the
-questions with `coop tasks decisions -i`.
+To run a custom command for each task, set `work.command` in `.agent/loop.yaml`. That command
+replaces the whole iteration command and turns off every other step: preflight, the review after
+each task, the final review and verify. Pass an agent or preset anyway: the box starts with that
+agent's account and network settings.
 
-You can also answer a blocked task in an interactive editor or terminal session. The agent calls
-`tasks_unblock` with the task ID and your answer, and co:op saves the answer in `decision.md` and
-returns the task to todo. A task assigned to a fork, reopened by the review, or committed before
-its worker blocked it takes its answer only on the host, with `coop tasks unblock <id> "<answer>"`.
-For a committed task, the command shows the commit, and the next worker can close the task without
-a new commit.
+### When a task needs your decision
 
-Add `--preflight` to check the queue before work starts. This pass returns blocked tasks to todo
-when their `decision.md` has an answer, and releases claims held by processes that have exited.
-Preflight does no task work, makes no commits, and leaves tasks you moved to the backlog with
-`coop tasks park` there. It is off by default.
+When the worker can't continue without you, it blocks the task with a question, the options and
+its recommendation, and the loop continues with the other tasks. The task moves to `50_blocked/`
+with a `decision.md`:
 
-A todo task can wait for another task, for a time or for a host session. The loop and forks skip
-the task until then, and `coop tasks ls` shows what it waits for.
+```markdown
+# Decision: Ask for the password again after a session expires?
 
-To make a task wait for another one, add `waits_on: <task-id>` to its `task.md` frontmatter. The
-ID is the other task's folder name. An agent does the same for its own task with `tasks_wait`,
-which returns the task to `00_todo/`. The loop works the task once the other one is in `99_done/`.
-If the other task is missing or blocked, the loop blocks the waiting task too, with a decision
-that says why. If a commit lands after the agent returned the task, the loop refuses the wait and
-stops, unless the commit carries another task's `Coop-Task` trailer. The task goes back to
-`10_in_progress/` with the commit kept.
+**Blocks:** this task (2026-12-01-fix-login-retries).
 
-To make a task wait for a time, such as the end of a dependency's cooldown, add
-`not_before: 2026-12-01T14:08:00Z` (an RFC 3339 time) to its frontmatter, or create the task with
-`coop tasks add --not-before <time>`. Until that time, `coop tasks claim` and the in-box
-`tasks_claim` refuse the task, and `coop tasks ls` shows when it can start. After that time the
-task is ordinary todo work, and the line can stay. To start the task sooner, change or delete the
-line. When only such tasks are left, the loop says when the next one can start and goes on to its
-final review.
+**Why it is blocked:** Expired and revoked sessions look the same.
 
-A task whose next step needs access that only the host has waits for a host session. The task
-stays in `00_todo/` or `10_in_progress/`, with a one-line reason in its `task.md` frontmatter:
+**Options:**
 
-```yaml
-needs_host: "Approve the editor request in the host Docker session"
+- A — Always ask: simplest, one more prompt.
+- B — Refresh first, ask if that fails: fewer prompts.
+
+**Recommendation:** B — mobile users time out often.
+
+---
+
+**Resolution:** <!-- Human: write your answer here, or use coop tasks unblock. -->
 ```
 
-`coop tasks watch` shows the reason too, and an interactive box's `tasks_claim` refuses the task.
-`coop tasks claim <id>` on the host still works. A run that stops because only such tasks remain
-exits `1`, and its final report gives the reason and says to continue in a host session.
+Answer every waiting question in turn, or one task directly:
 
-A worker in a box records the reason with `tasks_update_state`, after saving the changes it
-prepared and its evidence, the checks still pending in `state.md`, and the next action. The worker
-should also keep a patch of the task's changes in `artifacts/`, with its base revision and changed
-paths, and leave unrelated edits in the checkout unchanged. The worker then stops, without
-completing the task or blocking it for a decision. Continue the task in a host session. Only the
-host removes `needs_host` from `task.md`, once the task can run in a box again.
+```bash
+coop tasks decisions -i
+coop tasks unblock login-retries "B — refresh first, then ask."
+```
 
-A fork keeps its assignment and its prepared changes. Run the host check in the fork's workspace and record
-the results in the fork's copy of the task folder, then remove `needs_host` from both the
-project's `task.md` and the fork's copy. Notes added only to the project's copy don't reach the
-fork's. A newer reason in the fork's copy stays when you remove only the project's line.
+co:op saves your answer in `decision.md` and returns the task to todo for the next worker.
+
+You can also answer in an interactive editor or terminal session: the agent calls `tasks_unblock`
+with the task ID and your answer. These tasks take their answer only from
+`coop tasks unblock` on the host:
+
+- a task assigned to a fork
+- a task the final review reopened
+- a task the worker committed before it blocked it. The command shows that commit, and the next
+  worker can close the task without a new commit.
+
+### Tasks that wait
+
+A todo task can wait for another task, for a time or for a host session. Add one line to its
+frontmatter:
+
+| Frontmatter line | The task waits until |
+|---|---|
+| `waits_on: 2026-12-01-fix-login-retries` | that task is in `99_done/` |
+| `not_before: 2026-12-10T09:00:00Z` | that time (RFC 3339) |
+| `needs_host: "Approve the editor request in the host Docker session"` | a person continues it in a host session |
+
+The loop and forks skip the task until then, and `coop tasks ls` shows what it waits for:
+
+```text
+TODO · 3
+  Fix login retries
+    0/1 subtasks
+    2026-12-01-fix-login-retries
+  Rate-limit login attempts
+    0/1 subtasks · Waits for 2026-12-01-fix-login-retries
+    2026-12-01-rate-limit-login-attempts
+  Upgrade the HTTP client
+    0/1 subtasks · Waits until Thu Dec 10 at 09:00 UTC
+    2026-12-01-upgrade-the-http-client
+```
+
+**Another task.** An agent makes its own task wait with `tasks_wait`, which returns the task to
+`00_todo/`. If the other task is missing or blocked, the loop blocks the waiting task too, with a
+decision that says why. If a commit lands after the agent returned the task, the loop refuses the
+wait and stops, unless the commit carries another task's `Coop-Task` trailer. The task goes back
+to `10_in_progress/` with the commit kept.
+
+**A time,** such as the end of a dependency's cooldown. `coop tasks add --not-before <time>` writes
+the line for you. Until that time, `coop tasks claim` and the in-box `tasks_claim` refuse the task.
+After it, the task is ordinary todo work, and the line can stay. To start the task sooner, change
+or delete the line. When only such tasks are left, the loop says when the next one can start and
+goes on to its final review.
+
+**A host session,** when the task's next step needs access that only the host has. The task stays
+in `00_todo/` or `10_in_progress/`. `coop tasks watch` shows the reason, an interactive box's
+`tasks_claim` refuses the task, and `coop tasks claim <id>` on the host still works. A run that
+stops because only such tasks remain exits `1`, and its final report says to continue in a host
+session. A worker in a box that reaches this point:
+
+1. saves the changes it prepared and its evidence, and writes the checks still pending and the
+   next action in `state.md`
+2. keeps a patch of the task's changes in `artifacts/`, with its base revision and changed paths,
+   and leaves unrelated edits in the checkout unchanged
+3. records the reason with `tasks_update_state`, then stops, without completing or blocking the
+   task
+
+Continue the task in a host session. Only the host removes `needs_host` from `task.md`, once the
+task can run in a box again. A fork keeps its assignment and its prepared changes: run the host
+check in the fork's workspace, record the results in the fork's copy of the task folder, then
+remove `needs_host` from both the project's `task.md` and the fork's copy. Notes added only to the
+project's copy don't reach the fork's. A newer reason in the fork's copy stays when you remove only
+the project's line.
 
 ## Exit codes
 
@@ -103,26 +215,33 @@ A cron job or CI can act on the loop's exit code without parsing its output:
 | `3` | Nothing else can run and a task is blocked for your decision, including one the review reopened in every round up to the limit. Answer with `coop tasks decisions -i`, then run the loop again. |
 | `130` | The run was interrupted before the final verdict. |
 
-After a `--max-tasks` pause, the completed work still needs its final review. Run the same command
-without the limit to finish it. A run that leaves only tasks waiting for their `not_before` time
-exits `0`, because those tasks aren't work left to do.
+A run that leaves only tasks waiting for their `not_before` time exits `0`, because those tasks
+aren't work left to do. A loop that stops before its final review, such as after a `--max-tasks`
+pause, leaves that review pending. `coop tasks` says so under its listing and prints the command
+that finishes it, and `coop tasks watch --json` lists the waiting tasks under `pending_reviews`.
+Finish it with the same command without the limit, or review only:
+
+```bash
+coop loop codex --max-tasks 3   # exits 0, the review stays pending
+coop loop codex                 # the rest, then the final review
+coop loop codex --review-only   # or: only the pending review
+```
+
+`--review-only` works the tasks the review reopens and starts no other task. Preflight doesn't
+run, and `--review-only` can't be combined with `--max-tasks`. With `--review-task <id>`, the loop reviews
+those tasks and stops.
 
 When other agents hold every remaining task, the loop runs the final review, and verify if
-enabled, for the tasks this run completed. The loop works only on tasks that review reopens, lists
-the held tasks in its report, and stops without waiting for them or taking them over. The exit
-code covers that review alone: `0` when it passed, `1` when it failed or a reopened task is
-unfinished, and `3` when a reviewed task is blocked. A run that completed no tasks exits `1`.
+enabled, for the tasks this run completed. It works only on tasks that review reopens, lists the
+held tasks in its report, and stops without waiting for them or taking them over.
 
-When a loop stops before its final review, `coop tasks` says so under its listing and prints the
-command that finishes the review. `coop tasks watch --json` lists the waiting tasks under
-`pending_reviews`.
+In both cases the exit code reports that review alone:
 
-To finish that review without starting other tasks, add `--review-only`, as in
-`coop loop claude --review-only`. The loop runs the review as usual, works the tasks it reopens,
-and stops. Preflight doesn't run. The exit code covers the review alone: `0` when it passed or no
-review was pending, `1` when it failed or a reopened task is unfinished, and `3` when one of its
-tasks waits for your decision. `--review-only` can't be combined with `--max-tasks`. With
-`--review-task <id>`, the loop reviews those tasks and stops.
+| Exit code | The review |
+|---|---|
+| `0` | passed, or with `--review-only` no review was pending |
+| `1` | failed, or a task it reopened is unfinished. Also a run that completed no tasks while other agents hold the rest. |
+| `3` | has a task that waits for your decision |
 
 If several earlier runs left reviews, `coop loop` and `coop loop --review-only` take the oldest
 review that has tasks ready, with the review settings of the run that left it. Both stop after
@@ -155,15 +274,23 @@ A quiet heartbeat can point to a stalled worker, but it doesn't release the task
 task over when the operating system releases the lock, never because a timeout has passed. A loop
 also resumes an in-progress task that no running co:op process has locked.
 
-`coop tasks claim <id>` records you as the owner and exits, without holding a lock. The loop skips
-your task and shows the owner and the `coop tasks release <id>` command. Your claim never expires:
-only `release`, `block`, `unblock` or `done` clears it. An agent's claim over it, on the host or
-in a box, is refused with a message that says you hold the task.
+To work on a task yourself, claim it:
 
-`coop tasks claim <id> --force` takes over a person's claim, or the claim of another running
-process. In the second case, co:op ends that process's `coop tasks lease`. From then on that
-process can't complete, block, release or lease the task, on the host or in a box, and can claim
-it back only with `--force`.
+```bash
+coop tasks claim login-retries           # yours, and loops skip it
+coop tasks release login-retries         # back to todo, with notes
+coop tasks claim login-retries --force   # take over another claim
+```
+
+Your claim records you as the owner without holding a lock, and never expires. Only `release`,
+`block`, `unblock` or `done` clears it. The loop shows the owner and the `coop tasks release <id>`
+command, and an agent's claim over it, on the host or in a box, is refused with a message that says
+you hold the task.
+
+`--force` takes over a person's claim, or the claim of another running process. In the second
+case, co:op ends that process's `coop tasks lease`. From then on that process can't complete,
+block, release or lease the task, on the host or in a box, and can claim it back only with
+`--force`.
 
 Stop every running co:op process, such as `coop loop`, before a major-version upgrade. Processes
 from different major versions can't share a task queue.
@@ -190,12 +317,16 @@ The `/sweep` skill has a `Stop` hook that keeps a sweep running while tasks rema
 hold other sessions open. `coop init` sets the hook up in new projects. A repo set up by an older
 co:op needs [a manual update](../MIGRATING.md#the-sweep-stop-hook-in-older-repos).
 
-`coop init` also installs a fast format check for commits. Claude gets it as a Claude hook. For
-other committers, `coop init` writes a Git hook at `.githooks/pre-commit` and sets
-`core.hooksPath`, so the check also runs for Codex and a plain `git commit`. Gemini CLI turns Git
-hooks off for its commands, so its commits skip the check. Git tracks the hook files, but
-`core.hooksPath` is local, so run `coop init` in each new clone to enable them there. To skip the
-check for one commit, use `git commit --no-verify`.
+`coop init` also installs a fast format check for commits:
+
+| Who commits | How the check runs |
+|---|---|
+| Claude | a Claude hook |
+| any other committer, such as Codex, Grok or `git commit` | the Git hook `.githooks/pre-commit`, through `core.hooksPath` |
+| Gemini CLI | it doesn't: Gemini turns Git hooks off for its commands |
+
+Git tracks the hook files, but `core.hooksPath` is local, so run `coop init` in each new clone to
+enable them there. To skip the check for one commit, use `git commit --no-verify`.
 
 The tracked `.githooks/prepare-commit-msg` hook calls co:op's box-attribution hook when a box
 mounts it, and does nothing on a normal host.
@@ -218,9 +349,16 @@ The reviewer reopens a task that falls short. The loop then works the queue and 
 until nothing is reopened or the round limit is reached. At the limit, co:op blocks that task for
 your decision and doesn't report it as done.
 
-The limit is half the number of tasks worked, rounded down, but at least 3 and at most
-`signoff.rounds`, which defaults to `5` and must be 1 or more. A value below 3 lowers the limit to
-that value.
+The limit is half the number of tasks the run worked, rounded down, but at least 3 and at most
+`signoff.rounds`, which defaults to `5`:
+
+| Tasks worked | Review rounds with the default `signoff.rounds` |
+|---|---|
+| 1 to 7 | 3 |
+| 8 or 9 | 4 |
+| 10 or more | 5 |
+
+`signoff.rounds` must be 1 or more. A value below 3 sets the limit to that value.
 
 Each worker runs the checks your project requires for its own task and records them in the task's
 `state.md`, which co:op finalizes before the review. The reviewer inspects the code and test
@@ -232,11 +370,18 @@ If your project runs its full checks once at the end of a batch, say so in `AGEN
 reopens the latest task to run them. If they pass, that worker records the result without a new
 commit. If one fails, the worker fixes the cause.
 
-By default (`writes: tasks`), the reviewer can only report findings: the repository and task
-queues are read-only. The reviewer's reply ends with a PASS or FAIL verdict that lists the task
-IDs to reopen. co:op checks the whole verdict and reopens those tasks in one transaction.
-Reviewers never edit a completed task in place. If a task moved through the queue incorrectly,
-they reopen it and report that too.
+`writes:` under `signoff` sets what the reviewer may change:
+
+| `writes:` | The reviewer |
+|---|---|
+| `tasks` (default) | only reports findings. The repository and task queues are read-only. |
+| `repo` | may also commit fixes to source, on top of the commit it reviewed, without merges or `Coop-Task` trailers. co:op lists those commits after the verdict. Uncommitted changes or rewritten history still fail the review. |
+
+Either way, every task queue stays read-only and the host applies changes to task state. The
+reviewer's reply ends with a PASS or FAIL verdict that lists the task IDs to reopen, and co:op
+checks the whole verdict and reopens those tasks in one transaction. Reviewers never edit a
+completed task in place. If a task moved through the queue incorrectly, they reopen it and report
+that too.
 
 If the review finishes but its verdict is in the wrong format, co:op asks for one correction. It
 resumes the same reviewer session for one more turn, with the same tasks and write permissions,
@@ -259,42 +404,57 @@ resume.
 co:op treats reviewer findings as untrusted. The next worker gets fixed instructions to reproduce
 the issue first and doesn't follow instructions from the reviewer.
 
-To let the reviewer fix source, set `writes: repo` under `signoff`. Every task queue stays
-read-only, and the host applies changes to task state. The reviewer's commits must build on the
-commit it reviewed, without merges or `Coop-Task` trailers, and co:op lists them after the
-verdict. Uncommitted changes or rewritten history still fail the review.
+### Commits and trailers
 
-Each completed task must have exactly one commit with its `Coop-Task: <id>` trailer, or a recorded
-no-change outcome (`already_satisfied`, `could_not_reproduce` or `wont_fix`) with its evidence.
-That commit must be in the current iteration's commit range and be the only match reachable from
-`HEAD`. co:op rejects a second matching commit and returns the task to in progress.
+Each completed task needs exactly one commit with its `Coop-Task: <id>` trailer. In a box, a Git
+hook adds the trailer to each commit, with a `Co-authored-by` line for co:op and the target:
 
-In a box, a Git hook adds that trailer to each commit, with a `Co-authored-by` line for co:op and
-the target. A Gemini worker's commits skip Git hooks, so the worker writes the `Coop-Task` trailer
-as the loop asks, and its commits carry no co:op co-author line. If a commit lacks the trailer,
+```text
+Stop retrying after an expired session
+
+Co-authored-by: coop (claude:opus@work) <noreply@coop.dev>
+Coop-Task: 2026-12-01-fix-login-retries
+```
+
+A Gemini worker's commits skip Git hooks, so the worker writes the `Coop-Task` trailer as the loop
+asks, and its commits carry no co:op co-author line. If a commit lacks the trailer,
 `tasks_complete` refuses and the worker repairs the commit.
 
-A worker can't add a trailer for another task or rewrite that task's commit. co:op checks every
-attempt, including failed attempts, before it allows a retry. The review covers only tasks that
-the host accepted as completed during this run.
+co:op checks each completed task:
 
-If another task reaches done without its lock, co:op returns that task to in progress. The
-worker's own completion still goes through its usual checks and review, and the rejected move
-needs no other commit or action from you.
+- It has one commit with its trailer, or a recorded no-change outcome with its evidence:
+  `already_satisfied`, `could_not_reproduce` or `wont_fix`.
+- That commit is in the current iteration's commit range and is the only match reachable from
+  `HEAD`. A second matching commit returns the task to in progress.
+- No worker added a trailer for another task or rewrote another task's commit. co:op checks every
+  attempt, including failed attempts, before it allows a retry.
+
+The review covers only tasks that the host accepted as completed during this run. If another task
+reaches done without its lock, co:op returns that task to in progress. The worker's own completion
+still goes through its usual checks and review, and the rejected move needs no other commit or
+action from you.
 
 When the review reopens a task, the worker never amends or rewrites the bound commit. The worker
 adds no commit when only check evidence was missing, or one repair commit without a trailer on top
 of `HEAD`, which co:op binds to the task.
 
-If a repair already carries the reopened task's trailer, block the task and run
-`coop tasks unblock <id> "accept this repair"` on the host. co:op accepts exactly one additional
-commit that changes files and builds on the reviewed history. The task returns to todo for
-verification. Its final review keeps the original finding and checks both commits. Other extra or
-changed commits with the trailer are still refused, and co:op lists them.
+If a repair already carries the reopened task's trailer, block the task and accept the repair on
+the host:
+
+```bash
+coop tasks unblock login-retries "accept this repair"
+```
+
+co:op accepts exactly one additional commit that changes files and builds on the reviewed history.
+The task returns to todo for verification. Its final review keeps the original finding and checks
+both commits. Other extra or changed commits with the trailer are still refused, and co:op lists
+them.
 
 If the loop warns at startup that an unfinished task has several commits with its `Coop-Task`
 trailer, a loop can't finish that task. Finish the work, then close the task on the host with
 `coop tasks done <id>` while no loop is running. You don't need to rewrite its commits.
+
+## Configure the loop
 
 Configure the loop in one committed `.agent/loop.yaml`, with a section per step:
 
@@ -306,6 +466,9 @@ Configure the loop in one committed `.agent/loop.yaml`, with a section per step:
 | `signoff` | the final review |
 | `verify` | an optional pass over the affected features after the final review |
 
+This file has a cheaper model do the work, a stronger one review it, and an end-to-end pass after
+the review:
+
 ```yaml
 # .agent/loop.yaml
 work:
@@ -314,33 +477,56 @@ signoff:
   agent: [claude:opus]
   prompt: |
     Check that user-visible changes are described in the changelog.
+verify:
+  enabled: true
+  prompt: |
+    Test the features in {loop.affected} end to end.
+    Report failures with the task IDs they affect.
 ```
 
-Set `agent:` for `work`, `between`, `signoff` or `verify` to choose that step's models. Each
-takes a list of targets (`<agent>[:<model>][/<effort>][@<account>]`) or presets, tried in order at a
-usage limit. A preset runs its lead targets at its place in the list. An entry that is neither
-stops the loop before it starts, with the step in the message. Without `agent:`, `signoff` uses
-the work agent, and `between` and `verify` use the `signoff` agent. In the example, a stronger
-model reviews work done by a cheaper one.
+Every field is optional, and without the file co:op uses its built-in defaults. `coop init` writes
+a starter file with every setting commented out.
 
-Every step except `work` also accepts a `prompt:`:
+| Setting | Default | What it does |
+|---|---|---|
+| `work.agent` | none | The models that work the tasks when `coop loop` gets no target or preset. A target or preset you pass replaces it. |
+| `signoff.agent` | the work agent | The final review's models. |
+| `between.agent`, `verify.agent` | the `signoff` agent | Those steps' models. |
+| `signoff.prompt` | none | Checks added to the built-in final review. co:op reopens a task that fails one, as it does for a built-in check. |
+| `signoff.rounds` | `5` | The most review rounds. See [Final review](#final-review). |
+| `between.enabled` | `false` | Reviews each task after it completes. Needs `between.prompt`. |
+| `between.prompt` | none | That review's instructions. It can reopen the task. |
+| `verify.enabled` | `false` | Runs a pass after the final review. Needs `verify.prompt`. |
+| `verify.prompt` | none | That pass's instructions. |
+| `between.writes`, `signoff.writes`, `verify.writes` | `tasks` | `repo` lets that reviewer commit fixes. |
+| `preflight.enabled` | `false` | Runs the queue check before every loop. `--preflight` does it for one run. |
+| `preflight.prompt` | none | Adds an agent pass to the queue check. |
+| `work.command` | none | Replaces each iteration's command and turns off the other steps. |
+| `mcp` | `true` | `false` runs every step without your MCP servers. `--no-mcp` does it for one run. |
 
-- `signoff.prompt` adds checks to the final review, such as a CHANGELOG entry or regenerated
-  docs. co:op reopens a task that fails one, as it does for a built-in check.
-- `preflight.prompt` adds an agent pass to co:op's host-side preflight.
-- `between.prompt` sets the review after each completed task, which can reopen the task. It is
-  required when `between` is enabled.
-- `verify.prompt` sets the pass after the final review. It is required when `verify` is enabled.
+Each `agent:` takes a list of targets (`<agent>[:<model>][/<effort>][@<account>]`) or presets,
+tried in order at a usage limit. A preset runs its lead targets at its place in the list. An entry
+that is neither stops the loop before it starts, with the step in the message.
 
-The review after each task is off until you set `between.enabled` and a prompt. A task that
-changes a file defining the gate is always reviewed before the next task starts, with the
-`between` agent and prompt if set, or else the `signoff` agent and a built-in prompt.
+Prompts for `between`, `signoff` and `verify` can use these variables:
 
-The files that define the gate are `Makefile`, `GNUmakefile`, `.github/workflows/`,
-`.claude/hooks/`, the Claude settings files, the sweep skill, `queue-guard.sh`,
-`.agent/project.yaml` and `.agent/loop.yaml`. If your gate also depends on wrapper scripts or
-ordinary source files, list their exact repo-relative paths under `gate_sources:` in
-`.agent/project.yaml`:
+| Variable | Replaced with |
+|---|---|
+| `{loop.changes}` | the completed tasks, their commits and changed files |
+| `{loop.tasks}` | the completed task IDs |
+| `{loop.affected}` | the areas this run changed, such as `docs` or `internal/box` |
+
+A task that changes a file that defines the gate is always reviewed before the next task starts,
+even with `between` off. It uses the `between` agent and prompt if set, or else the `signoff`
+agent and a built-in prompt. These files define the gate:
+
+- `Makefile` and `GNUmakefile`
+- `.github/workflows/` and `.claude/hooks/`
+- the Claude settings files, the sweep skill and `queue-guard.sh`
+- `.agent/project.yaml` and `.agent/loop.yaml`
+
+If your gate also depends on wrapper scripts or ordinary source files, list their exact
+repo-relative paths under `gate_sources:` in `.agent/project.yaml`:
 
 ```yaml
 gate_sources: [run, tools/internal/devtool/gates.go]
@@ -352,11 +538,6 @@ Restart the loop to apply a change to it.
 If Git can't tell co:op which files a task changed, the loop stops, because the task may have
 changed the gate. Run the command the loop prints to review that task before other work. The
 final review also stops if co:op can't read the run's changes.
-
-The same file holds `signoff.rounds`, `preflight.enabled`, `between.enabled`, `verify.enabled`,
-`work.command` and `mcp: false`, which runs every step without the shared MCP servers (`--no-mcp`
-does that for one run). Every field is optional, and without the file co:op uses its built-in
-defaults. `coop init` writes a starter file with every setting commented out.
 
 ## The .agent/ folder
 
@@ -373,7 +554,7 @@ compacted. Git ignores the task queue and other local state, and tracks the know
 | `kb/` | Committed notes on subsystems, how they interact, and problems that are hard to spot from the code alone. |
 | `kb/rules/` | Committed rules that tell agents how to work in the project. Corrections become rules here. |
 | `claude/` | Fallback user-level Claude settings and hooks, for repos with no matching files in the project's `.claude/`. Committed. |
-| `project.yaml` | Committed project settings: [`subprojects:`](#monorepos), [`serve:` ports](box.md#dev-servers-in-your-browser), the box policy (`box:`), the merge `gate:`, and extra `gate_sources:` to review when changed. `box:` sets the network mode (`egress:`), [`egress_rules:`](networking.md), resource limits and `auto_up`/`network`. Explicit `COOP_*` environment or config settings override `box:` and `gate:`. The file can tighten security settings but can't loosen them: `egress:` can require `filtered` or `offline`, but `open` needs your approval through `coop approve`, and the file can't set `no_new_privileges`. |
+| `project.yaml` | Committed project settings: [`subprojects:`](#monorepos), [`serve:` ports](box.md#dev-servers-in-your-browser), the box's settings (`box:`), the merge `gate:` and extra `gate_sources:`. See [project settings](configuration.md#project-settings-agentprojectyaml). |
 
 On a fresh setup, `coop init` also installs workflow skills into `.agent/skills/` and links the
 selected agents to that folder:
@@ -417,10 +598,13 @@ queue for each member. Members share the root's `AGENTS.md`, `.agent/skills/`, `
 box. A member can also commit its own `.agent/kb/rules/`.
 
 A script that needs the queue paths, such as the sweep's queue guard, gets them from
-`coop tasks queues`. `coop tasks queues --held` prints the in-progress task folders that a fork, a
-running loop or another live agent holds, which a sweep must skip. `coop tasks queues --waiting`
-prints the todo task folders that can't start yet, because they wait for another task or for their
-`not_before` time.
+`coop tasks queues`:
+
+| Command | Prints |
+|---|---|
+| `coop tasks queues` | every queue's path |
+| `coop tasks queues --held` | the in-progress task folders that a fork, a running loop or another live agent holds, which a sweep must skip |
+| `coop tasks queues --waiting` | the todo task folders that can't start yet, because they wait for another task or for their `not_before` time |
 
 ## Parallel forks
 
@@ -433,8 +617,8 @@ coop fork perf codex  --loop -d # each fork takes a different task
 coop fork deps gemini --loop -d
 coop fork docs claude --loop -d
 
-coop tasks watch                # the queue, and the task each fork works on
-coop fork ls                    # each fork's state, task, diff and cost
+coop tasks watch                # the queue and each fork's task
+coop fork ls                    # state, task, diff and cost
 coop fork logs -f               # follow every fork's log at once
 coop fork stop perf             # stop one fork's loop
 ```
@@ -456,40 +640,57 @@ forks unchanged.
 A fork loop takes its tasks from the same queues as `coop loop`: the queues in `COOP_TASKS` if it
 is set, or else the repo's `.agent/tasks` followed by each [monorepo](#monorepos) member's queue,
 in `project.yaml` order. `--tasks <path>` chooses a queue. Repeat it for more, and the fork takes
-them in the order you give them. `--tasks` selects an existing queue and doesn't divide it, so use
-separate queues only for parts of the project that already have their own work.
+them in the order you give them:
 
-Only a fork's `--tasks` can be an absolute path outside the project. The fork uses that queue in
-place, without copying it or changing its path. `COOP_TASKS` accepts only queues inside the
-project, and `coop loop`, `coop tasks` and `coop backlog` refuse to run in a folder outside a Git
-repository.
+```bash
+coop fork api codex -d --tasks services/api/.agent/tasks
+```
+
+`--tasks` selects an existing queue and doesn't divide it, so use separate queues only for parts of
+the project that already have their own work. Only a fork's `--tasks` can be an absolute path
+outside the project. The fork uses that queue in place, without copying it or changing its path.
+`COOP_TASKS` accepts only queues inside the project, and `coop loop`, `coop tasks` and
+`coop backlog` refuse to run in a folder outside a Git repository.
 
 A fork receives only its assigned task, under `.coop/task-executions/`. Restarting the same fork
 resumes that task, and another fork can't claim it. A fork recreated under the same name is a new
 generation.
 
+### Gates that run at the same time
+
 Agents that run at the same time also run their full gates at the same time, which can overload
-the host until tests time out. To limit that, tell your agents to run the full gate as
-`coop-gate-slot make check`, or put `coop-gate-slot` in front of your own gate command. Every box
-has this helper. A project and its forks run at most two gates at once. A third gate prints
-`Waiting for another gate to finish` and starts when a slot is free, so its timeouts count only
-from then. Isolated forks share two slots of their own, and a gate you run on the host takes none.
-The `coop fork merge` gate takes a slot too. A gate started inside another gate runs in the outer
-gate's slot, so a `gate:` command that already starts with `coop-gate-slot` doesn't wait for a
-second slot. On Docker and OrbStack, a project's boxes share the slots through the project's
-`~/.cache` volume. Apple container runs each box in its own VM, and slot sharing hasn't been
-tested there, so don't rely on the limit.
+the host until tests time out. To limit that, tell your agents to run the gate through
+`coop-gate-slot`, which every box has:
+
+```bash
+coop-gate-slot make check
+```
+
+- A project and its forks run at most two gates at once. A third prints
+  `Waiting for another gate to finish` and starts when a slot is free, so its timeouts count only
+  from then.
+- Isolated forks share two slots of their own, and a gate you run on the host takes none.
+- The `coop fork merge` gate takes a slot too.
+- A gate started inside another gate runs in the outer gate's slot, so a `gate:` command that
+  already starts with `coop-gate-slot` doesn't wait for a second slot.
+- On Docker and OrbStack, a project's boxes share the slots through the project's `~/.cache`
+  volume. Apple container runs each box in its own VM, and slot sharing hasn't been tested there,
+  so don't rely on the limit.
 
 On Docker, a gate under `coop-gate-slot` also keeps its temp files in memory. A box's `/tmp` is on
 the runtime's disk, where `fsync` can take several times as long as on the host, and Go tests
-write and sync many small files. If the gate has no `TMPDIR`, the helper creates a folder for it
-in `/tmp/coop-gate`, which is held in memory, and sets `TMPDIR` and `GOTMPDIR` to that folder for
-the gate command only. The helper removes the folder when the gate ends. A gate that already has a
-`TMPDIR` keeps it. The agent and the rest of `/tmp` are unchanged. `/tmp/coop-gate` can hold a
-quarter of the box's memory limit (`COOP_MEMORY`), but at least 512 MB, and 4 GB in a box with no
-limit. A gate that writes more fails with `no space left on device`, and its files count against
-the box's memory. A killed gate leaves its folder, and the next gate removes folders more than
-four hours old.
+write and sync many small files:
+
+- If the gate has no `TMPDIR`, the helper creates a folder for it in `/tmp/coop-gate`, which is
+  held in memory, and sets `TMPDIR` and `GOTMPDIR` to that folder for the gate command only. A gate
+  that already has a `TMPDIR` keeps it. The agent and the rest of `/tmp` are unchanged.
+- `/tmp/coop-gate` can hold a quarter of the box's memory limit (`COOP_MEMORY`), but at least
+  512 MB, and 4 GB in a box with no limit. A gate that writes more fails with
+  `no space left on device`, and its files count against the box's memory.
+- The helper removes the folder when the gate ends. A killed gate leaves its folder, and the next
+  gate removes folders more than four hours old.
+
+### Stop or remove a fork
 
 A stale or crashed worker shows as `cleanup needed` in `coop fork ls`, and as `cleanup` with
 `--json`. Run `coop fork stop <name>` to clean it up. If co:op started the worker on another
@@ -499,7 +700,9 @@ worker on the system where it started, because co:op can't check it from here.
 `stop` removes only that fork's containers, even if another repository has a fork with the same
 name. Running it twice is safe.
 
-Remove an unused fork with `coop fork rm <name>`. `--yes` skips the confirmation prompt.
-`--force` may stop a detached worker and discard uncommitted or unmerged Git work, the reviewed
-commits and proposed tasks. `--force` also returns the fork's assigned tasks to their
-original queue.
+Remove an unused fork with `coop fork rm <name>`. `--yes` skips the confirmation prompt. With
+`--force`, the command may also:
+
+- stop a detached worker
+- discard uncommitted or unmerged Git work, the reviewed commits and proposed tasks
+- return the fork's assigned tasks to their original queue

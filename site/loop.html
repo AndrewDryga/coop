@@ -106,14 +106,22 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
+<li><a href="#tasks">Tasks</a></li>
+<li><a href="#run-the-loop">Run the loop</a></li>
+<li class="reference-subsection"><a href="#when-a-task-needs-your-decision">When a task needs your decision</a></li>
+<li class="reference-subsection"><a href="#tasks-that-wait">Tasks that wait</a></li>
 <li><a href="#exit-codes">Exit codes</a></li>
 <li class="reference-subsection"><a href="#task-locks-and-claims">Task locks and claims</a></li>
 <li class="reference-subsection"><a href="#completion-records">Completion records</a></li>
 <li class="reference-subsection"><a href="#sweeps-and-commit-hooks">Sweeps and commit hooks</a></li>
 <li><a href="#final-review">Final review</a></li>
+<li class="reference-subsection"><a href="#commits-and-trailers">Commits and trailers</a></li>
+<li><a href="#configure-the-loop">Configure the loop</a></li>
 <li><a href="#the-agent-folder">The .agent/ folder</a></li>
 <li><a href="#monorepos">Monorepos</a></li>
 <li><a href="#parallel-forks">Parallel forks</a></li>
+<li class="reference-subsection"><a href="#gates-that-run-at-the-same-time">Gates that run at the same time</a></li>
+<li class="reference-subsection"><a href="#stop-or-remove-a-fork">Stop or remove a fork</a></li>
 </ul></nav>
       </details>
       <article class="docs-main reference-content" aria-label="Reference">
@@ -122,74 +130,238 @@
 queue is empty, or only tasks reserved by other agents remain, a reviewer checks the work this run
 completed and reopens anything unfinished. Tasks that need your decision wait for you. Start with
 the <a href="https://coop.dryga.com/docs.html#loop">overview</a>, or use this page for the details.</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop init                 # scaffold AGENTS.md, the .agent/ working folder, and the hooks
-coop tasks add &#34;...&#34;      # add a task (a folder under .agent/tasks/00_todo/)
-coop loop claude          # a fresh agent per task, then the final review
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop init                 # AGENTS.md, the .agent/ folder and hooks
+coop tasks add &#34;...&#34;      # a task folder in .agent/tasks/00_todo/
+coop loop claude          # a fresh agent per task, then a review
 coop loop codex           # or gemini, grok, or a preset
 </code></pre></div>
+</section><section class="doc-section reference-section" id="tasks"><h2>Tasks</h2>
 <p>A task is a folder under <code>.agent/tasks/</code> with a <code>task.md</code>, and the agent knows only what that file
-says. The task&#39;s state is the directory that holds it: <code>00_todo/</code>, <code>10_in_progress/</code>,
-<code>50_blocked/</code> or <code>99_done/</code>. The numeric prefix sorts <code>ls</code> in lifecycle order, and <code>coop tasks</code>
-shows the states without it.</p>
+says. Write the problem, what counts as done and the plan when you add it:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Tasks code example" tabindex="0"><code class="language-bash">coop tasks add &#34;Fix login retries&#34; \
+  --context &#34;An expired session retries forever.&#34; \
+  --acceptance &#34;An expired session returns to sign-in.&#34; \
+  --approach &#34;Stop retrying after an authentication failure.&#34; \
+  --subtask &#34;Test an expired session.&#34;
+</code></pre></div>
+<p>That creates <code>.agent/tasks/00_todo/2026-12-01-fix-login-retries/task.md</code>:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Tasks code example" tabindex="0"><code class="language-markdown">---
+id: 2026-12-01-fix-login-retries
+title: Fix login retries
+labels: []
+updated: 2026-12-01T22:38:28-06:00
+---
+
+# Fix login retries
+
+**Context:** An expired session retries forever.
+
+**Acceptance criteria:** An expired session returns to sign-in.
+
+**Approach:** Stop retrying after an authentication failure.
+
+## Subtasks
+
+- [ ] Test an expired session.
+</code></pre></div>
+<p>The folder&#39;s name is the task ID. Most commands accept a unique part of it, such as <code>login-retries</code>.
+The task&#39;s state is the directory that holds it:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Tasks table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Directory</th>
+<th scope="col">State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>00_<wbr/>todo/</code></td>
+<td>ready for an agent</td>
+</tr>
+<tr>
+<td><code>10_<wbr/>in_<wbr/>progress/</code></td>
+<td>being worked on</td>
+</tr>
+<tr>
+<td><code>50_<wbr/>blocked/</code></td>
+<td>waiting for your decision</td>
+</tr>
+<tr>
+<td><code>99_<wbr/>done/</code></td>
+<td>completed and archived</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The numeric prefix sorts <code>ls</code> in lifecycle order, and <code>coop tasks</code> shows the states without it.
+Tasks run in folder order. To move a task ahead or back, add <code>priority: high</code> or <code>priority: low</code>
+to its frontmatter.</p>
+</section><section class="doc-section reference-section" id="run-the-loop"><h2>Run the loop</h2>
 <p>Before starting an agent, the loop claims the next task in <code>00_todo/</code> on the host, or resumes one
 left in <code>10_in_progress/</code>. The agent starts with an empty context window and works only on that
-task. This page calls that agent the task&#39;s worker. Tasks run in folder order, and <code>priority: high</code> or <code>priority: low</code> in a task&#39;s frontmatter
-moves it ahead or back.</p>
+task. This page calls that agent the task&#39;s worker.</p>
 <p>Start the loop with an agent (<code>claude</code>, <code>codex</code>, <code>gemini</code> or <code>grok</code>) or a preset that defines the
-lead agent. To run a custom command for each task, set <code>work.command</code> in <code>.agent/loop.yaml</code>. That
-command replaces the whole iteration command and turns off every other step: the queue check
-before work (preflight), the review after each task, the final review and the optional pass after
-it (verify). Pass an agent or preset anyway: the box starts with that agent&#39;s
-account and network settings.</p>
+lead agent:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run the loop code example" tabindex="0"><code class="language-bash">coop loop claude                # the queue, then the final review
+coop loop frontier              # a preset&#39;s lead and its roles
+coop loop codex --max-tasks 3   # stop before the final review
+coop loop claude --preflight    # first unblock answered tasks
+</code></pre></div>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Run the loop table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Option</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--max-tasks &lt;n&gt;</code></td>
+<td>Pauses after <code>n</code> tasks finish or become blocked, before the final review.</td>
+</tr>
+<tr>
+<td><code>--preflight</code></td>
+<td>Before work starts, returns blocked tasks whose <code>decision.md</code> has an answer to todo, and releases claims held by processes that have exited. It does no task work, makes no commits, and leaves tasks you parked with <code>coop tasks park</code> in the backlog.</td>
+</tr>
+<tr>
+<td><code>--no-preflight</code></td>
+<td>Skips that check when <code>loop.yaml</code> turns it on.</td>
+</tr>
+<tr>
+<td><code>--review-only</code></td>
+<td>Finishes a final review an earlier run left pending, then stops. See <a href="#exit-codes">exit codes</a>.</td>
+</tr>
+<tr>
+<td><code>--review-task &lt;id&gt;</code></td>
+<td>Adds a completed task to the final review. Repeat it for more.</td>
+</tr>
+<tr>
+<td><code>--tasks &lt;path&gt;</code></td>
+<td>Works this queue in place of the default ones. Repeat it for more.</td>
+</tr>
+<tr>
+<td><code>--peer &lt;target&gt;</code></td>
+<td>Starts a read-only peer the lead can ask. See <a href="agents.html#second-opinions">second opinions</a>.</td>
+</tr>
+<tr>
+<td><code>--no-mcp</code></td>
+<td>Runs without your MCP servers.</td>
+</tr>
+<tr>
+<td><code>--debug-on-fail</code></td>
+<td>Opens a shell in the box after a failure, in a terminal, and retries when you exit.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The network options (<code>--egress</code>, <code>--allow-domain</code>, <code>--egress-rules</code>) work as for any run. See
+<a href="networking.html">networking</a>.</p>
 <p>When the agent reaches a rate or usage limit, the loop switches to the next configured target. If
 every target is limited, the loop waits with a countdown until one can run, then retries the same
 task. A rate limit doesn&#39;t count as a failed attempt.</p>
-<p>When a task needs your decision, the agent blocks it and writes the question, the options and its
-recommendation in the task&#39;s <code>decision.md</code>. The loop continues with the other tasks. Answer the
-questions with <code>coop tasks decisions -i</code>.</p>
-<p>You can also answer a blocked task in an interactive editor or terminal session. The agent calls
-<code>tasks_unblock</code> with the task ID and your answer, and co:op saves the answer in <code>decision.md</code> and
-returns the task to todo. A task assigned to a fork, reopened by the review, or committed before
-its worker blocked it takes its answer only on the host, with <code>coop tasks unblock &lt;id&gt; &#34;&lt;answer&gt;&#34;</code>.
-For a committed task, the command shows the commit, and the next worker can close the task without
-a new commit.</p>
-<p>Add <code>--preflight</code> to check the queue before work starts. This pass returns blocked tasks to todo
-when their <code>decision.md</code> has an answer, and releases claims held by processes that have exited.
-Preflight does no task work, makes no commits, and leaves tasks you moved to the backlog with
-<code>coop tasks park</code> there. It is off by default.</p>
-<p>A todo task can wait for another task, for a time or for a host session. The loop and forks skip
-the task until then, and <code>coop tasks ls</code> shows what it waits for.</p>
-<p>To make a task wait for another one, add <code>waits_on: &lt;task-id&gt;</code> to its <code>task.md</code> frontmatter. The
-ID is the other task&#39;s folder name. An agent does the same for its own task with <code>tasks_wait</code>,
-which returns the task to <code>00_todo/</code>. The loop works the task once the other one is in <code>99_done/</code>.
-If the other task is missing or blocked, the loop blocks the waiting task too, with a decision
-that says why. If a commit lands after the agent returned the task, the loop refuses the wait and
-stops, unless the commit carries another task&#39;s <code>Coop-Task</code> trailer. The task goes back to
-<code>10_in_progress/</code> with the commit kept.</p>
-<p>To make a task wait for a time, such as the end of a dependency&#39;s cooldown, add
-<code>not_before: 2026-12-01T14:08:00Z</code> (an RFC 3339 time) to its frontmatter, or create the task with
-<code>coop tasks add --not-before &lt;time&gt;</code>. Until that time, <code>coop tasks claim</code> and the in-box
-<code>tasks_claim</code> refuse the task, and <code>coop tasks ls</code> shows when it can start. After that time the
-task is ordinary todo work, and the line can stay. To start the task sooner, change or delete the
-line. When only such tasks are left, the loop says when the next one can start and goes on to its
-final review.</p>
-<p>A task whose next step needs access that only the host has waits for a host session. The task
-stays in <code>00_todo/</code> or <code>10_in_progress/</code>, with a one-line reason in its <code>task.md</code> frontmatter:</p>
-<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0" data-copy-source=""><code class="language-yaml">needs_host: &#34;Approve the editor request in the host Docker session&#34;
+<p>To run a custom command for each task, set <code>work.command</code> in <code>.agent/loop.yaml</code>. That command
+replaces the whole iteration command and turns off every other step: preflight, the review after
+each task, the final review and verify. Pass an agent or preset anyway: the box starts with that
+agent&#39;s account and network settings.</p>
+<h3 id="when-a-task-needs-your-decision">When a task needs your decision</h3>
+<p>When the worker can&#39;t continue without you, it blocks the task with a question, the options and
+its recommendation, and the loop continues with the other tasks. The task moves to <code>50_blocked/</code>
+with a <code>decision.md</code>:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="When a task needs your decision code example" tabindex="0"><code class="language-markdown"># Decision: Ask for the password again after a session expires?
+
+**Blocks:** this task (2026-12-01-fix-login-retries).
+
+**Why it is blocked:** Expired and revoked sessions look the same.
+
+**Options:**
+
+- A — Always ask: simplest, one more prompt.
+- B — Refresh first, ask if that fails: fewer prompts.
+
+**Recommendation:** B — mobile users time out often.
+
+---
+
+**Resolution:** &lt;!-- Human: write your answer here, or use coop tasks unblock. --&gt;
 </code></pre></div>
-<p><code>coop tasks watch</code> shows the reason too, and an interactive box&#39;s <code>tasks_claim</code> refuses the task.
-<code>coop tasks claim &lt;id&gt;</code> on the host still works. A run that stops because only such tasks remain
-exits <code>1</code>, and its final report gives the reason and says to continue in a host session.</p>
-<p>A worker in a box records the reason with <code>tasks_update_state</code>, after saving the changes it
-prepared and its evidence, the checks still pending in <code>state.md</code>, and the next action. The worker
-should also keep a patch of the task&#39;s changes in <code>artifacts/</code>, with its base revision and changed
-paths, and leave unrelated edits in the checkout unchanged. The worker then stops, without
-completing the task or blocking it for a decision. Continue the task in a host session. Only the
-host removes <code>needs_host</code> from <code>task.md</code>, once the task can run in a box again.</p>
-<p>A fork keeps its assignment and its prepared changes. Run the host check in the fork&#39;s workspace and record
-the results in the fork&#39;s copy of the task folder, then remove <code>needs_host</code> from both the
-project&#39;s <code>task.md</code> and the fork&#39;s copy. Notes added only to the project&#39;s copy don&#39;t reach the
-fork&#39;s. A newer reason in the fork&#39;s copy stays when you remove only the project&#39;s line.</p>
+<p>Answer every waiting question in turn, or one task directly:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a task needs your decision code example" tabindex="0"><code class="language-bash">coop tasks decisions -i
+coop tasks unblock login-retries &#34;B — refresh first, then ask.&#34;
+</code></pre></div>
+<p>co:op saves your answer in <code>decision.md</code> and returns the task to todo for the next worker.</p>
+<p>You can also answer in an interactive editor or terminal session: the agent calls <code>tasks_unblock</code>
+with the task ID and your answer. These tasks take their answer only from
+<code>coop tasks unblock</code> on the host:</p>
+<ul>
+<li>a task assigned to a fork</li>
+<li>a task the final review reopened</li>
+<li>a task the worker committed before it blocked it. The command shows that commit, and the next
+worker can close the task without a new commit.</li>
+</ul>
+<h3 id="tasks-that-wait">Tasks that wait</h3>
+<p>A todo task can wait for another task, for a time or for a host session. Add one line to its
+frontmatter:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Tasks that wait table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Frontmatter line</th>
+<th scope="col">The task waits until</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>waits_<wbr/>on: 2026-12-01-fix-login-retries</code></td>
+<td>that task is in <code>99_<wbr/>done/</code></td>
+</tr>
+<tr>
+<td><code>not_<wbr/>before: 2026-12-10T09:00:00Z</code></td>
+<td>that time (RFC 3339)</td>
+</tr>
+<tr>
+<td><code>needs_<wbr/>host: &#34;Approve the editor request in the host Docker session&#34;</code></td>
+<td>a person continues it in a host session</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The loop and forks skip the task until then, and <code>coop tasks ls</code> shows what it waits for:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Tasks that wait code example" tabindex="0"><code class="language-text">TODO · 3
+  Fix login retries
+    0/1 subtasks
+    2026-12-01-fix-login-retries
+  Rate-limit login attempts
+    0/1 subtasks · Waits for 2026-12-01-fix-login-retries
+    2026-12-01-rate-limit-login-attempts
+  Upgrade the HTTP client
+    0/1 subtasks · Waits until Thu Dec 10 at 09:00 UTC
+    2026-12-01-upgrade-the-http-client
+</code></pre></div>
+<p><strong>Another task.</strong> An agent makes its own task wait with <code>tasks_wait</code>, which returns the task to
+<code>00_todo/</code>. If the other task is missing or blocked, the loop blocks the waiting task too, with a
+decision that says why. If a commit lands after the agent returned the task, the loop refuses the
+wait and stops, unless the commit carries another task&#39;s <code>Coop-Task</code> trailer. The task goes back
+to <code>10_in_progress/</code> with the commit kept.</p>
+<p><strong>A time,</strong> such as the end of a dependency&#39;s cooldown. <code>coop tasks add --not-before &lt;time&gt;</code> writes
+the line for you. Until that time, <code>coop tasks claim</code> and the in-box <code>tasks_claim</code> refuse the task.
+After it, the task is ordinary todo work, and the line can stay. To start the task sooner, change
+or delete the line. When only such tasks are left, the loop says when the next one can start and
+goes on to its final review.</p>
+<p><strong>A host session,</strong> when the task&#39;s next step needs access that only the host has. The task stays
+in <code>00_todo/</code> or <code>10_in_progress/</code>. <code>coop tasks watch</code> shows the reason, an interactive box&#39;s
+<code>tasks_claim</code> refuses the task, and <code>coop tasks claim &lt;id&gt;</code> on the host still works. A run that
+stops because only such tasks remain exits <code>1</code>, and its final report says to continue in a host
+session. A worker in a box that reaches this point:</p>
+<ol>
+<li>saves the changes it prepared and its evidence, and writes the checks still pending and the
+next action in <code>state.md</code></li>
+<li>keeps a patch of the task&#39;s changes in <code>artifacts/</code>, with its base revision and changed paths,
+and leaves unrelated edits in the checkout unchanged</li>
+<li>records the reason with <code>tasks_update_state</code>, then stops, without completing or blocking the
+task</li>
+</ol>
+<p>Continue the task in a host session. Only the host removes <code>needs_host</code> from <code>task.md</code>, once the
+task can run in a box again. A fork keeps its assignment and its prepared changes: run the host
+check in the fork&#39;s workspace, record the results in the fork&#39;s copy of the task folder, then
+remove <code>needs_host</code> from both the project&#39;s <code>task.md</code> and the fork&#39;s copy. Notes added only to the
+project&#39;s copy don&#39;t reach the fork&#39;s. A newer reason in the fork&#39;s copy stays when you remove only
+the project&#39;s line.</p>
 </section><section class="doc-section reference-section" id="exit-codes"><h2>Exit codes</h2>
 <p>A cron job or CI can act on the loop&#39;s exit code without parsing its output:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Exit codes table"><table class="ref">
@@ -222,23 +394,44 @@ fork&#39;s. A newer reason in the fork&#39;s copy stays when you remove only the
 </tr>
 </tbody>
 </table></div></div>
-<p>After a <code>--max-tasks</code> pause, the completed work still needs its final review. Run the same command
-without the limit to finish it. A run that leaves only tasks waiting for their <code>not_before</code> time
-exits <code>0</code>, because those tasks aren&#39;t work left to do.</p>
+<p>A run that leaves only tasks waiting for their <code>not_before</code> time exits <code>0</code>, because those tasks
+aren&#39;t work left to do. A loop that stops before its final review, such as after a <code>--max-tasks</code>
+pause, leaves that review pending. <code>coop tasks</code> says so under its listing and prints the command
+that finishes it, and <code>coop tasks watch --json</code> lists the waiting tasks under <code>pending_reviews</code>.
+Finish it with the same command without the limit, or review only:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Exit codes code example" tabindex="0"><code class="language-bash">coop loop codex --max-tasks 3   # exits 0, the review stays pending
+coop loop codex                 # the rest, then the final review
+coop loop codex --review-only   # or: only the pending review
+</code></pre></div>
+<p><code>--review-only</code> works the tasks the review reopens and starts no other task. Preflight doesn&#39;t
+run, and <code>--review-only</code> can&#39;t be combined with <code>--max-tasks</code>. With <code>--review-task &lt;id&gt;</code>, the loop reviews
+those tasks and stops.</p>
 <p>When other agents hold every remaining task, the loop runs the final review, and verify if
-enabled, for the tasks this run completed. The loop works only on tasks that review reopens, lists
-the held tasks in its report, and stops without waiting for them or taking them over. The exit
-code covers that review alone: <code>0</code> when it passed, <code>1</code> when it failed or a reopened task is
-unfinished, and <code>3</code> when a reviewed task is blocked. A run that completed no tasks exits <code>1</code>.</p>
-<p>When a loop stops before its final review, <code>coop tasks</code> says so under its listing and prints the
-command that finishes the review. <code>coop tasks watch --json</code> lists the waiting tasks under
-<code>pending_reviews</code>.</p>
-<p>To finish that review without starting other tasks, add <code>--review-only</code>, as in
-<code>coop loop claude --review-only</code>. The loop runs the review as usual, works the tasks it reopens,
-and stops. Preflight doesn&#39;t run. The exit code covers the review alone: <code>0</code> when it passed or no
-review was pending, <code>1</code> when it failed or a reopened task is unfinished, and <code>3</code> when one of its
-tasks waits for your decision. <code>--review-only</code> can&#39;t be combined with <code>--max-tasks</code>. With
-<code>--review-task &lt;id&gt;</code>, the loop reviews those tasks and stops.</p>
+enabled, for the tasks this run completed. It works only on tasks that review reopens, lists the
+held tasks in its report, and stops without waiting for them or taking them over.</p>
+<p>In both cases the exit code reports that review alone:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Exit codes table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Exit code</th>
+<th scope="col">The review</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0</code></td>
+<td>passed, or with <code>--review-only</code> no review was pending</td>
+</tr>
+<tr>
+<td><code>1</code></td>
+<td>failed, or a task it reopened is unfinished. Also a run that completed no tasks while other agents hold the rest.</td>
+</tr>
+<tr>
+<td><code>3</code></td>
+<td>has a task that waits for your decision</td>
+</tr>
+</tbody>
+</table></div></div>
 <p>If several earlier runs left reviews, <code>coop loop</code> and <code>coop loop --review-only</code> take the oldest
 review that has tasks ready, with the review settings of the run that left it. Both stop after
 that review while other reviews remain, and print the command that continues with the next one.
@@ -264,14 +457,19 @@ that its loop waits for a usage limit to reset, or that its worker is gone or yo
 <p>A quiet heartbeat can point to a stalled worker, but it doesn&#39;t release the task. A loop takes the
 task over when the operating system releases the lock, never because a timeout has passed. A loop
 also resumes an in-progress task that no running co:op process has locked.</p>
-<p><code>coop tasks claim &lt;id&gt;</code> records you as the owner and exits, without holding a lock. The loop skips
-your task and shows the owner and the <code>coop tasks release &lt;id&gt;</code> command. Your claim never expires:
-only <code>release</code>, <code>block</code>, <code>unblock</code> or <code>done</code> clears it. An agent&#39;s claim over it, on the host or
-in a box, is refused with a message that says you hold the task.</p>
-<p><code>coop tasks claim &lt;id&gt; --force</code> takes over a person&#39;s claim, or the claim of another running
-process. In the second case, co:op ends that process&#39;s <code>coop tasks lease</code>. From then on that
-process can&#39;t complete, block, release or lease the task, on the host or in a box, and can claim
-it back only with <code>--force</code>.</p>
+<p>To work on a task yourself, claim it:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Task locks and claims code example" tabindex="0"><code class="language-bash">coop tasks claim login-retries           # yours, and loops skip it
+coop tasks release login-retries         # back to todo, with notes
+coop tasks claim login-retries --force   # take over another claim
+</code></pre></div>
+<p>Your claim records you as the owner without holding a lock, and never expires. Only <code>release</code>,
+<code>block</code>, <code>unblock</code> or <code>done</code> clears it. The loop shows the owner and the <code>coop tasks release &lt;id&gt;</code>
+command, and an agent&#39;s claim over it, on the host or in a box, is refused with a message that says
+you hold the task.</p>
+<p><code>--force</code> takes over a person&#39;s claim, or the claim of another running process. In the second
+case, co:op ends that process&#39;s <code>coop tasks lease</code>. From then on that process can&#39;t complete,
+block, release or lease the task, on the host or in a box, and can claim it back only with
+<code>--force</code>.</p>
 <p>Stop every running co:op process, such as <code>coop loop</code>, before a major-version upgrade. Processes
 from different major versions can&#39;t share a task queue.</p>
 <h3 id="completion-records">Completion records</h3>
@@ -290,12 +488,31 @@ with <code>git fetch --unshallow</code>.</p>
 <p>The <code>/sweep</code> skill has a <code>Stop</code> hook that keeps a sweep running while tasks remain, and doesn&#39;t
 hold other sessions open. <code>coop init</code> sets the hook up in new projects. A repo set up by an older
 co:op needs <a href="migrating.html#the-sweep-stop-hook-in-older-repos">a manual update</a>.</p>
-<p><code>coop init</code> also installs a fast format check for commits. Claude gets it as a Claude hook. For
-other committers, <code>coop init</code> writes a Git hook at <code>.githooks/pre-commit</code> and sets
-<code>core.hooksPath</code>, so the check also runs for Codex and a plain <code>git commit</code>. Gemini CLI turns Git
-hooks off for its commands, so its commits skip the check. Git tracks the hook files, but
-<code>core.hooksPath</code> is local, so run <code>coop init</code> in each new clone to enable them there. To skip the
-check for one commit, use <code>git commit --no-verify</code>.</p>
+<p><code>coop init</code> also installs a fast format check for commits:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Sweeps and commit hooks table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Who commits</th>
+<th scope="col">How the check runs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claude</td>
+<td>a Claude hook</td>
+</tr>
+<tr>
+<td>any other committer, such as Codex, Grok or <code>git commit</code></td>
+<td>the Git hook <code>.githooks/pre-commit</code>, through <code>core.hooksPath</code></td>
+</tr>
+<tr>
+<td>Gemini CLI</td>
+<td>it doesn&#39;t: Gemini turns Git hooks off for its commands</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>Git tracks the hook files, but <code>core.hooksPath</code> is local, so run <code>coop init</code> in each new clone to
+enable them there. To skip the check for one commit, use <code>git commit --no-verify</code>.</p>
 <p>The tracked <code>.githooks/prepare-commit-msg</code> hook calls co:op&#39;s box-attribution hook when a box
 mounts it, and does nothing on a normal host.</p>
 <p><code>coop init</code> leaves an existing custom <code>core.hooksPath</code> unchanged. Copy both tracked hooks into
@@ -313,9 +530,31 @@ your active hook directory, or have your existing hooks call them. If you alread
 <p>The reviewer reopens a task that falls short. The loop then works the queue and reviews again,
 until nothing is reopened or the round limit is reached. At the limit, co:op blocks that task for
 your decision and doesn&#39;t report it as done.</p>
-<p>The limit is half the number of tasks worked, rounded down, but at least 3 and at most
-<code>signoff.rounds</code>, which defaults to <code>5</code> and must be 1 or more. A value below 3 lowers the limit to
-that value.</p>
+<p>The limit is half the number of tasks the run worked, rounded down, but at least 3 and at most
+<code>signoff.rounds</code>, which defaults to <code>5</code>:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Final review table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Tasks worked</th>
+<th scope="col">Review rounds with the default <code>signoff.rounds</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 to 7</td>
+<td>3</td>
+</tr>
+<tr>
+<td>8 or 9</td>
+<td>4</td>
+</tr>
+<tr>
+<td>10 or more</td>
+<td>5</td>
+</tr>
+</tbody>
+</table></div></div>
+<p><code>signoff.rounds</code> must be 1 or more. A value below 3 sets the limit to that value.</p>
 <p>Each worker runs the checks your project requires for its own task and records them in the task&#39;s
 <code>state.md</code>, which co:op finalizes before the review. The reviewer inspects the code and test
 coverage, and relies on that record instead of running the checks again. If a check is missing,
@@ -324,11 +563,30 @@ failed or outdated, the reviewer reopens the task and tells the worker what to c
 <code>signoff.prompt</code>. Workers on narrow tasks then leave those checks to the final review, which
 reopens the latest task to run them. If they pass, that worker records the result without a new
 commit. If one fails, the worker fixes the cause.</p>
-<p>By default (<code>writes: tasks</code>), the reviewer can only report findings: the repository and task
-queues are read-only. The reviewer&#39;s reply ends with a PASS or FAIL verdict that lists the task
-IDs to reopen. co:op checks the whole verdict and reopens those tasks in one transaction.
-Reviewers never edit a completed task in place. If a task moved through the queue incorrectly,
-they reopen it and report that too.</p>
+<p><code>writes:</code> under <code>signoff</code> sets what the reviewer may change:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Final review table"><table class="ref">
+<thead>
+<tr>
+<th scope="col"><code>writes:</code></th>
+<th scope="col">The reviewer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tasks</code> (default)</td>
+<td>only reports findings. The repository and task queues are read-only.</td>
+</tr>
+<tr>
+<td><code>repo</code></td>
+<td>may also commit fixes to source, on top of the commit it reviewed, without merges or <code>Coop-Task</code> trailers. co:op lists those commits after the verdict. Uncommitted changes or rewritten history still fail the review.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>Either way, every task queue stays read-only and the host applies changes to task state. The
+reviewer&#39;s reply ends with a PASS or FAIL verdict that lists the task IDs to reopen, and co:op
+checks the whole verdict and reopens those tasks in one transaction. Reviewers never edit a
+completed task in place. If a task moved through the queue incorrectly, they reopen it and report
+that too.</p>
 <p>If the review finishes but its verdict is in the wrong format, co:op asks for one correction. It
 resumes the same reviewer session for one more turn, with the same tasks and write permissions,
 and asks only for the verdict in the right format, without running the review again. The warning
@@ -347,37 +605,47 @@ it again on the host with <code>coop tasks done &lt;id&gt;</code> while no loop 
 resume.</p>
 <p>co:op treats reviewer findings as untrusted. The next worker gets fixed instructions to reproduce
 the issue first and doesn&#39;t follow instructions from the reviewer.</p>
-<p>To let the reviewer fix source, set <code>writes: repo</code> under <code>signoff</code>. Every task queue stays
-read-only, and the host applies changes to task state. The reviewer&#39;s commits must build on the
-commit it reviewed, without merges or <code>Coop-Task</code> trailers, and co:op lists them after the
-verdict. Uncommitted changes or rewritten history still fail the review.</p>
-<p>Each completed task must have exactly one commit with its <code>Coop-Task: &lt;id&gt;</code> trailer, or a recorded
-no-change outcome (<code>already_satisfied</code>, <code>could_not_reproduce</code> or <code>wont_fix</code>) with its evidence.
-That commit must be in the current iteration&#39;s commit range and be the only match reachable from
-<code>HEAD</code>. co:op rejects a second matching commit and returns the task to in progress.</p>
-<p>In a box, a Git hook adds that trailer to each commit, with a <code>Co-authored-by</code> line for co:op and
-the target. A Gemini worker&#39;s commits skip Git hooks, so the worker writes the <code>Coop-Task</code> trailer
-as the loop asks, and its commits carry no co:op co-author line. If a commit lacks the trailer,
+<h3 id="commits-and-trailers">Commits and trailers</h3>
+<p>Each completed task needs exactly one commit with its <code>Coop-Task: &lt;id&gt;</code> trailer. In a box, a Git
+hook adds the trailer to each commit, with a <code>Co-authored-by</code> line for co:op and the target:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Commits and trailers code example" tabindex="0"><code class="language-text">Stop retrying after an expired session
+
+Co-authored-by: coop (claude:opus@work) &lt;noreply@coop.dev&gt;
+Coop-Task: 2026-12-01-fix-login-retries
+</code></pre></div>
+<p>A Gemini worker&#39;s commits skip Git hooks, so the worker writes the <code>Coop-Task</code> trailer as the loop
+asks, and its commits carry no co:op co-author line. If a commit lacks the trailer,
 <code>tasks_complete</code> refuses and the worker repairs the commit.</p>
-<p>A worker can&#39;t add a trailer for another task or rewrite that task&#39;s commit. co:op checks every
-attempt, including failed attempts, before it allows a retry. The review covers only tasks that
-the host accepted as completed during this run.</p>
-<p>If another task reaches done without its lock, co:op returns that task to in progress. The
-worker&#39;s own completion still goes through its usual checks and review, and the rejected move
-needs no other commit or action from you.</p>
+<p>co:op checks each completed task:</p>
+<ul>
+<li>It has one commit with its trailer, or a recorded no-change outcome with its evidence:
+<code>already_satisfied</code>, <code>could_not_reproduce</code> or <code>wont_fix</code>.</li>
+<li>That commit is in the current iteration&#39;s commit range and is the only match reachable from
+<code>HEAD</code>. A second matching commit returns the task to in progress.</li>
+<li>No worker added a trailer for another task or rewrote another task&#39;s commit. co:op checks every
+attempt, including failed attempts, before it allows a retry.</li>
+</ul>
+<p>The review covers only tasks that the host accepted as completed during this run. If another task
+reaches done without its lock, co:op returns that task to in progress. The worker&#39;s own completion
+still goes through its usual checks and review, and the rejected move needs no other commit or
+action from you.</p>
 <p>When the review reopens a task, the worker never amends or rewrites the bound commit. The worker
 adds no commit when only check evidence was missing, or one repair commit without a trailer on top
 of <code>HEAD</code>, which co:op binds to the task.</p>
-<p>If a repair already carries the reopened task&#39;s trailer, block the task and run
-<code>coop tasks unblock &lt;id&gt; &#34;accept this repair&#34;</code> on the host. co:op accepts exactly one additional
-commit that changes files and builds on the reviewed history. The task returns to todo for
-verification. Its final review keeps the original finding and checks both commits. Other extra or
-changed commits with the trailer are still refused, and co:op lists them.</p>
+<p>If a repair already carries the reopened task&#39;s trailer, block the task and accept the repair on
+the host:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Commits and trailers code example" tabindex="0"><code class="language-bash">coop tasks unblock login-retries &#34;accept this repair&#34;
+</code></pre></div>
+<p>co:op accepts exactly one additional commit that changes files and builds on the reviewed history.
+The task returns to todo for verification. Its final review keeps the original finding and checks
+both commits. Other extra or changed commits with the trailer are still refused, and co:op lists
+them.</p>
 <p>If the loop warns at startup that an unfinished task has several commits with its <code>Coop-Task</code>
 trailer, a loop can&#39;t finish that task. Finish the work, then close the task on the host with
 <code>coop tasks done &lt;id&gt;</code> while no loop is running. You don&#39;t need to rewrite its commits.</p>
+</section><section class="doc-section reference-section" id="configure-the-loop"><h2>Configure the loop</h2>
 <p>Configure the loop in one committed <code>.agent/loop.yaml</code>, with a section per step:</p>
-<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Final review table"><table class="ref">
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Configure the loop table"><table class="ref">
 <thead>
 <tr>
 <th scope="col">Section</th>
@@ -407,48 +675,148 @@ trailer, a loop can&#39;t finish that task. Finish the work, then close the task
 </tr>
 </tbody>
 </table></div></div>
-<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Final review code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/loop.yaml
+<p>This file has a cheaper model do the work, a stronger one review it, and an end-to-end pass after
+the review:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Configure the loop code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/loop.yaml
 work:
   agent: [claude:sonnet]
 signoff:
   agent: [claude:opus]
   prompt: |
     Check that user-visible changes are described in the changelog.
+verify:
+  enabled: true
+  prompt: |
+    Test the features in {loop.affected} end to end.
+    Report failures with the task IDs they affect.
 </code></pre></div>
-<p>Set <code>agent:</code> for <code>work</code>, <code>between</code>, <code>signoff</code> or <code>verify</code> to choose that step&#39;s models. Each
-takes a list of targets (<code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;]</code>) or presets, tried in order at a
-usage limit. A preset runs its lead targets at its place in the list. An entry that is neither
-stops the loop before it starts, with the step in the message. Without <code>agent:</code>, <code>signoff</code> uses
-the work agent, and <code>between</code> and <code>verify</code> use the <code>signoff</code> agent. In the example, a stronger
-model reviews work done by a cheaper one.</p>
-<p>Every step except <code>work</code> also accepts a <code>prompt:</code>:</p>
+<p>Every field is optional, and without the file co:op uses its built-in defaults. <code>coop init</code> writes
+a starter file with every setting commented out.</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Configure the loop table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Setting</th>
+<th scope="col">Default</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>work.agent</code></td>
+<td>none</td>
+<td>The models that work the tasks when <code>coop loop</code> gets no target or preset. A target or preset you pass replaces it.</td>
+</tr>
+<tr>
+<td><code>signoff.agent</code></td>
+<td>the work agent</td>
+<td>The final review&#39;s models.</td>
+</tr>
+<tr>
+<td><code>between.agent</code>, <code>verify.agent</code></td>
+<td>the <code>signoff</code> agent</td>
+<td>Those steps&#39; models.</td>
+</tr>
+<tr>
+<td><code>signoff.prompt</code></td>
+<td>none</td>
+<td>Checks added to the built-in final review. co:op reopens a task that fails one, as it does for a built-in check.</td>
+</tr>
+<tr>
+<td><code>signoff.rounds</code></td>
+<td><code>5</code></td>
+<td>The most review rounds. See <a href="#final-review">Final review</a>.</td>
+</tr>
+<tr>
+<td><code>between.enabled</code></td>
+<td><code>false</code></td>
+<td>Reviews each task after it completes. Needs <code>between.prompt</code>.</td>
+</tr>
+<tr>
+<td><code>between.prompt</code></td>
+<td>none</td>
+<td>That review&#39;s instructions. It can reopen the task.</td>
+</tr>
+<tr>
+<td><code>verify.enabled</code></td>
+<td><code>false</code></td>
+<td>Runs a pass after the final review. Needs <code>verify.prompt</code>.</td>
+</tr>
+<tr>
+<td><code>verify.prompt</code></td>
+<td>none</td>
+<td>That pass&#39;s instructions.</td>
+</tr>
+<tr>
+<td><code>between.writes</code>, <code>signoff.writes</code>, <code>verify.writes</code></td>
+<td><code>tasks</code></td>
+<td><code>repo</code> lets that reviewer commit fixes.</td>
+</tr>
+<tr>
+<td><code>preflight.enabled</code></td>
+<td><code>false</code></td>
+<td>Runs the queue check before every loop. <code>--preflight</code> does it for one run.</td>
+</tr>
+<tr>
+<td><code>preflight.prompt</code></td>
+<td>none</td>
+<td>Adds an agent pass to the queue check.</td>
+</tr>
+<tr>
+<td><code>work.command</code></td>
+<td>none</td>
+<td>Replaces each iteration&#39;s command and turns off the other steps.</td>
+</tr>
+<tr>
+<td><code>mcp</code></td>
+<td><code>true</code></td>
+<td><code>false</code> runs every step without your MCP servers. <code>--no-mcp</code> does it for one run.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>Each <code>agent:</code> takes a list of targets (<code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;]</code>) or presets,
+tried in order at a usage limit. A preset runs its lead targets at its place in the list. An entry
+that is neither stops the loop before it starts, with the step in the message.</p>
+<p>Prompts for <code>between</code>, <code>signoff</code> and <code>verify</code> can use these variables:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Configure the loop table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Variable</th>
+<th scope="col">Replaced with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{loop.changes}</code></td>
+<td>the completed tasks, their commits and changed files</td>
+</tr>
+<tr>
+<td><code>{loop.tasks}</code></td>
+<td>the completed task IDs</td>
+</tr>
+<tr>
+<td><code>{loop.affected}</code></td>
+<td>the areas this run changed, such as <code>docs</code> or <code>internal/box</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A task that changes a file that defines the gate is always reviewed before the next task starts,
+even with <code>between</code> off. It uses the <code>between</code> agent and prompt if set, or else the <code>signoff</code>
+agent and a built-in prompt. These files define the gate:</p>
 <ul>
-<li><code>signoff.prompt</code> adds checks to the final review, such as a CHANGELOG entry or regenerated
-docs. co:op reopens a task that fails one, as it does for a built-in check.</li>
-<li><code>preflight.prompt</code> adds an agent pass to co:op&#39;s host-side preflight.</li>
-<li><code>between.prompt</code> sets the review after each completed task, which can reopen the task. It is
-required when <code>between</code> is enabled.</li>
-<li><code>verify.prompt</code> sets the pass after the final review. It is required when <code>verify</code> is enabled.</li>
+<li><code>Makefile</code> and <code>GNUmakefile</code></li>
+<li><code>.github/workflows/</code> and <code>.claude/hooks/</code></li>
+<li>the Claude settings files, the sweep skill and <code>queue-guard.sh</code></li>
+<li><code>.agent/project.yaml</code> and <code>.agent/loop.yaml</code></li>
 </ul>
-<p>The review after each task is off until you set <code>between.enabled</code> and a prompt. A task that
-changes a file defining the gate is always reviewed before the next task starts, with the
-<code>between</code> agent and prompt if set, or else the <code>signoff</code> agent and a built-in prompt.</p>
-<p>The files that define the gate are <code>Makefile</code>, <code>GNUmakefile</code>, <code>.github/workflows/</code>,
-<code>.claude/hooks/</code>, the Claude settings files, the sweep skill, <code>queue-guard.sh</code>,
-<code>.agent/project.yaml</code> and <code>.agent/loop.yaml</code>. If your gate also depends on wrapper scripts or
-ordinary source files, list their exact repo-relative paths under <code>gate_sources:</code> in
-<code>.agent/project.yaml</code>:</p>
-<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Final review code example" tabindex="0" data-copy-source=""><code class="language-yaml">gate_sources: [run, tools/internal/devtool/gates.go]
+<p>If your gate also depends on wrapper scripts or ordinary source files, list their exact
+repo-relative paths under <code>gate_sources:</code> in <code>.agent/project.yaml</code>:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Configure the loop code example" tabindex="0" data-copy-source=""><code class="language-yaml">gate_sources: [run, tools/internal/devtool/gates.go]
 </code></pre></div>
 <p>The loop uses the list it read at startup, so a task can&#39;t avoid the review by editing the list.
 Restart the loop to apply a change to it.</p>
 <p>If Git can&#39;t tell co:op which files a task changed, the loop stops, because the task may have
 changed the gate. Run the command the loop prints to review that task before other work. The
 final review also stops if co:op can&#39;t read the run&#39;s changes.</p>
-<p>The same file holds <code>signoff.rounds</code>, <code>preflight.enabled</code>, <code>between.enabled</code>, <code>verify.enabled</code>,
-<code>work.command</code> and <code>mcp: false</code>, which runs every step without the shared MCP servers (<code>--no-mcp</code>
-does that for one run). Every field is optional, and without the file co:op uses its built-in
-defaults. <code>coop init</code> writes a starter file with every setting commented out.</p>
 </section><section class="doc-section reference-section" id="the-agent-folder"><h2>The .agent/ folder</h2>
 <p><code>coop init</code> creates an <code>.agent/</code> folder that holds the task queue, the project&#39;s settings and the
 knowledge your agents share. Every agent reads it when it starts and after its conversation is
@@ -485,7 +853,7 @@ compacted. Git ignores the task queue and other local state, and tracks the know
 </tr>
 <tr>
 <td><code>project.yaml</code></td>
-<td>Committed project settings: <a href="#monorepos"><code>subprojects:</code></a>, <a href="box.html#dev-servers-in-your-browser"><code>serve:</code> ports</a>, the box policy (<code>box:</code>), the merge <code>gate:</code>, and extra <code>gate_<wbr/>sources:</code> to review when changed. <code>box:</code> sets the network mode (<code>egress:</code>), <a href="networking.html"><code>egress_<wbr/>rules:</code></a>, resource limits and <code>auto_<wbr/>up</code>/<code>network</code>. Explicit <code>COOP_<wbr/>*</code> environment or config settings override <code>box:</code> and <code>gate:</code>. The file can tighten security settings but can&#39;t loosen them: <code>egress:</code> can require <code>filtered</code> or <code>offline</code>, but <code>open</code> needs your approval through <code>coop approve</code>, and the file can&#39;t set <code>no_<wbr/>new_<wbr/>privileges</code>.</td>
+<td>Committed project settings: <a href="#monorepos"><code>subprojects:</code></a>, <a href="box.html#dev-servers-in-your-browser"><code>serve:</code> ports</a>, the box&#39;s settings (<code>box:</code>), the merge <code>gate:</code> and extra <code>gate_<wbr/>sources:</code>. See <a href="configuration.html#project-settings-agentprojectyaml">project settings</a>.</td>
 </tr>
 </tbody>
 </table></div></div>
@@ -548,10 +916,29 @@ folders with an <code>.agent/</code> folder at any depth, skips hidden and build
 queue for each member. Members share the root&#39;s <code>AGENTS.md</code>, <code>.agent/skills/</code>, <code>.agent/kb/</code> and
 box. A member can also commit its own <code>.agent/kb/rules/</code>.</p>
 <p>A script that needs the queue paths, such as the sweep&#39;s queue guard, gets them from
-<code>coop tasks queues</code>. <code>coop tasks queues --held</code> prints the in-progress task folders that a fork, a
-running loop or another live agent holds, which a sweep must skip. <code>coop tasks queues --waiting</code>
-prints the todo task folders that can&#39;t start yet, because they wait for another task or for their
-<code>not_before</code> time.</p>
+<code>coop tasks queues</code>:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Monorepos table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Command</th>
+<th scope="col">Prints</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>coop tasks queues</code></td>
+<td>every queue&#39;s path</td>
+</tr>
+<tr>
+<td><code>coop tasks queues --held</code></td>
+<td>the in-progress task folders that a fork, a running loop or another live agent holds, which a sweep must skip</td>
+</tr>
+<tr>
+<td><code>coop tasks queues --waiting</code></td>
+<td>the todo task folders that can&#39;t start yet, because they wait for another task or for their <code>not_<wbr/>before</code> time</td>
+</tr>
+</tbody>
+</table></div></div>
 </section><section class="doc-section reference-section" id="parallel-forks"><h2>Parallel forks</h2>
 <p>To finish a queue sooner, run several loops at once, each unattended in its own <a href="forks.html">fork</a>.
 They all take tasks from the same queue in your project, called the canonical queue, and the host
@@ -560,8 +947,8 @@ assigns each task to one fork:</p>
 coop fork deps gemini --loop -d
 coop fork docs claude --loop -d
 
-coop tasks watch                # the queue, and the task each fork works on
-coop fork ls                    # each fork&#39;s state, task, diff and cost
+coop tasks watch                # the queue and each fork&#39;s task
+coop fork ls                    # state, task, diff and cost
 coop fork logs -f               # follow every fork&#39;s log at once
 coop fork stop perf             # stop one fork&#39;s loop
 </code></pre></div>
@@ -579,46 +966,62 @@ forks unchanged.</p>
 <p>A fork loop takes its tasks from the same queues as <code>coop loop</code>: the queues in <code>COOP_TASKS</code> if it
 is set, or else the repo&#39;s <code>.agent/tasks</code> followed by each <a href="#monorepos">monorepo</a> member&#39;s queue,
 in <code>project.yaml</code> order. <code>--tasks &lt;path&gt;</code> chooses a queue. Repeat it for more, and the fork takes
-them in the order you give them. <code>--tasks</code> selects an existing queue and doesn&#39;t divide it, so use
-separate queues only for parts of the project that already have their own work.</p>
-<p>Only a fork&#39;s <code>--tasks</code> can be an absolute path outside the project. The fork uses that queue in
-place, without copying it or changing its path. <code>COOP_TASKS</code> accepts only queues inside the
-project, and <code>coop loop</code>, <code>coop tasks</code> and <code>coop backlog</code> refuse to run in a folder outside a Git
-repository.</p>
+them in the order you give them:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Parallel forks code example" tabindex="0"><code class="language-bash">coop fork api codex -d --tasks services/api/.agent/tasks
+</code></pre></div>
+<p><code>--tasks</code> selects an existing queue and doesn&#39;t divide it, so use separate queues only for parts of
+the project that already have their own work. Only a fork&#39;s <code>--tasks</code> can be an absolute path
+outside the project. The fork uses that queue in place, without copying it or changing its path.
+<code>COOP_TASKS</code> accepts only queues inside the project, and <code>coop loop</code>, <code>coop tasks</code> and
+<code>coop backlog</code> refuse to run in a folder outside a Git repository.</p>
 <p>A fork receives only its assigned task, under <code>.coop/task-executions/</code>. Restarting the same fork
 resumes that task, and another fork can&#39;t claim it. A fork recreated under the same name is a new
 generation.</p>
+<h3 id="gates-that-run-at-the-same-time">Gates that run at the same time</h3>
 <p>Agents that run at the same time also run their full gates at the same time, which can overload
-the host until tests time out. To limit that, tell your agents to run the full gate as
-<code>coop-gate-slot make check</code>, or put <code>coop-gate-slot</code> in front of your own gate command. Every box
-has this helper. A project and its forks run at most two gates at once. A third gate prints
+the host until tests time out. To limit that, tell your agents to run the gate through
+<code>coop-gate-slot</code>, which every box has:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Gates that run at the same time code example" tabindex="0"><code class="language-bash">coop-gate-slot make check
+</code></pre></div>
+<ul>
+<li>A project and its forks run at most two gates at once. A third prints
 <code>Waiting for another gate to finish</code> and starts when a slot is free, so its timeouts count only
-from then. Isolated forks share two slots of their own, and a gate you run on the host takes none.
-The <code>coop fork merge</code> gate takes a slot too. A gate started inside another gate runs in the outer
-gate&#39;s slot, so a <code>gate:</code> command that already starts with <code>coop-gate-slot</code> doesn&#39;t wait for a
-second slot. On Docker and OrbStack, a project&#39;s boxes share the slots through the project&#39;s
-<code>~/.cache</code> volume. Apple container runs each box in its own VM, and slot sharing hasn&#39;t been
-tested there, so don&#39;t rely on the limit.</p>
+from then.</li>
+<li>Isolated forks share two slots of their own, and a gate you run on the host takes none.</li>
+<li>The <code>coop fork merge</code> gate takes a slot too.</li>
+<li>A gate started inside another gate runs in the outer gate&#39;s slot, so a <code>gate:</code> command that
+already starts with <code>coop-gate-slot</code> doesn&#39;t wait for a second slot.</li>
+<li>On Docker and OrbStack, a project&#39;s boxes share the slots through the project&#39;s <code>~/.cache</code>
+volume. Apple container runs each box in its own VM, and slot sharing hasn&#39;t been tested there,
+so don&#39;t rely on the limit.</li>
+</ul>
 <p>On Docker, a gate under <code>coop-gate-slot</code> also keeps its temp files in memory. A box&#39;s <code>/tmp</code> is on
 the runtime&#39;s disk, where <code>fsync</code> can take several times as long as on the host, and Go tests
-write and sync many small files. If the gate has no <code>TMPDIR</code>, the helper creates a folder for it
-in <code>/tmp/coop-gate</code>, which is held in memory, and sets <code>TMPDIR</code> and <code>GOTMPDIR</code> to that folder for
-the gate command only. The helper removes the folder when the gate ends. A gate that already has a
-<code>TMPDIR</code> keeps it. The agent and the rest of <code>/tmp</code> are unchanged. <code>/tmp/coop-gate</code> can hold a
-quarter of the box&#39;s memory limit (<code>COOP_MEMORY</code>), but at least 512 MB, and 4 GB in a box with no
-limit. A gate that writes more fails with <code>no space left on device</code>, and its files count against
-the box&#39;s memory. A killed gate leaves its folder, and the next gate removes folders more than
-four hours old.</p>
+write and sync many small files:</p>
+<ul>
+<li>If the gate has no <code>TMPDIR</code>, the helper creates a folder for it in <code>/tmp/coop-gate</code>, which is
+held in memory, and sets <code>TMPDIR</code> and <code>GOTMPDIR</code> to that folder for the gate command only. A gate
+that already has a <code>TMPDIR</code> keeps it. The agent and the rest of <code>/tmp</code> are unchanged.</li>
+<li><code>/tmp/coop-gate</code> can hold a quarter of the box&#39;s memory limit (<code>COOP_MEMORY</code>), but at least
+512 MB, and 4 GB in a box with no limit. A gate that writes more fails with
+<code>no space left on device</code>, and its files count against the box&#39;s memory.</li>
+<li>The helper removes the folder when the gate ends. A killed gate leaves its folder, and the next
+gate removes folders more than four hours old.</li>
+</ul>
+<h3 id="stop-or-remove-a-fork">Stop or remove a fork</h3>
 <p>A stale or crashed worker shows as <code>cleanup needed</code> in <code>coop fork ls</code>, and as <code>cleanup</code> with
 <code>--json</code>. Run <code>coop fork stop &lt;name&gt;</code> to clean it up. If co:op started the worker on another
 operating system, such as a Linux container that shares the folder, the listing says so. Stop that
 worker on the system where it started, because co:op can&#39;t check it from here.</p>
 <p><code>stop</code> removes only that fork&#39;s containers, even if another repository has a fork with the same
 name. Running it twice is safe.</p>
-<p>Remove an unused fork with <code>coop fork rm &lt;name&gt;</code>. <code>--yes</code> skips the confirmation prompt.
-<code>--force</code> may stop a detached worker and discard uncommitted or unmerged Git work, the reviewed
-commits and proposed tasks. <code>--force</code> also returns the fork&#39;s assigned tasks to their
-original queue.</p>
+<p>Remove an unused fork with <code>coop fork rm &lt;name&gt;</code>. <code>--yes</code> skips the confirmation prompt. With
+<code>--force</code>, the command may also:</p>
+<ul>
+<li>stop a detached worker</li>
+<li>discard uncommitted or unmerged Git work, the reviewed commits and proposed tasks</li>
+<li>return the fork&#39;s assigned tasks to their original queue</li>
+</ul>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="usage-reports.html"><span>Previous</span>Usage and billing</a><a class="docs-pager-next" href="forks.html"><span>Next</span>Forks and review</a></nav>
         <p class="reference-source"><a href="https://github.com/AndrewDryga/coop/blob/main/docs/loop.md" target="_blank" rel="nofollow noopener">View this page on GitHub</a></p>
