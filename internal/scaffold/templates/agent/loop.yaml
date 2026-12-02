@@ -2,7 +2,7 @@
 # Start a loop with an agent or preset: coop loop claude
 # Help: coop help loop
 #
-# Stages: preflight → work → between → signoff → verify
+# Steps: preflight → work → between → signoff → verify
 
 # Include shared MCP servers from ~/.config/coop/agents/mcp.json (default: true).
 # Set false when this workflow does not need those tools.

@@ -1988,7 +1988,7 @@ Investigate a result: coop eval inspect <run-id>`,
 Usage: coop eval ls
 
   core runs three small single-agent tasks. queue exercises the real Coop loop
-  over ten queued tasks, including its review stages. Both have independent
+  over ten queued tasks, including its review steps. Both have independent
   verifiers checked against correct answers and plausible near misses.
 
 Dry run:         coop eval run core codex --timeout 35m --dry-run

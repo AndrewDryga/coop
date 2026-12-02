@@ -65,9 +65,10 @@ client image) and four notations for a target.
   `2026-12-01-polish-every-docs-page-to-the-owner-s-standard`). Swept README.md, docs/*.md,
   MIGRATING.md, CONTRIBUTING.md and `internal/cli/help.go` for every word in the right-hand column
   and fixed each hit, then had an independent reviewer read all pages against each other, which
-  found eight more mixed terms (fixed in 2213e9c5). Left: `site/docs.html`'s `.agent/` table and the
-  `loop.yaml` template say "stages"; the main menu's approved text says "steps". CLI messages still
-  say "decoy" and "restricted networking", queued as
-  `2026-12-01-use-the-docs-terms-in-cli-messages-fake-value-an`. Frozen headings keep old words
+  found eight more mixed terms (fixed in 2213e9c5). Frozen headings keep old words
   where other pages link to their anchors ("Isolated-write forks", two MIGRATING headings with
   "by name").
+- 2026-12-01 — the last mixed terms are fixed: CLI messages say "filtered networking" and
+  "fake value" (7f25b418), and the `loop.yaml` template, `coop help eval ls` and the overview's
+  `.agent/` table say "steps" (task `2026-12-01-say-step-not-stage-for-the-sections-of-agent-loo`).
+  Four Docker errors that are not only about the filtered mode now name no mode at all.
