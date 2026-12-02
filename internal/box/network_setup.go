@@ -205,7 +205,7 @@ func setupImages(ctx context.Context, cfg *config.Config, rt runtime.Runtime, st
 	}
 	gatewayPresent := networkImagePresent(ctx, docker, gatewayimage.Tag(), gatewayimage.BuildLabel, gatewayimage.Fingerprint())
 	clientPresent := networkImagePresent(ctx, docker, definition.Tag, "coop.clients.definition", definition.Labels["coop.clients.definition"])
-	fmt.Fprintf(out, "Setting up restricted networking using Docker %s on %s/%s.\n", info.ServerVersion, binding.OS, binding.Architecture)
+	fmt.Fprintf(out, "Setting up filtered networking using Docker %s on %s/%s.\n", info.ServerVersion, binding.OS, binding.Architecture)
 	fmt.Fprintln(out, setupImageSentence(gatewayPresent, clientPresent))
 	// The Docker build writes to the operator's terminal when there is one: a
 	// first client build takes minutes, and silence reads as a hang. When both

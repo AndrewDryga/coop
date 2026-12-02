@@ -52,7 +52,7 @@ func NetworkProviderBundles(ctx context.Context, cfg *config.Config, spec RunSpe
 		}
 		ag, ok := agents.Get(name)
 		if !ok {
-			return nil, errors.New("unknown provider in the restricted credential scope")
+			return nil, errors.New("unknown provider in the filtered run's credential scope")
 		}
 		targets := networkTargetsForProvider(cfg, spec, name)
 		for _, target := range targets {
@@ -127,10 +127,10 @@ const RestrictedCredentialHorizon = time.Hour
 func NetworkTargetBundle(ctx context.Context, cfg *config.Config, target agents.Target, client egress.Client) (egress.Bundle, error) {
 	ag, ok := agents.Get(target.Provider)
 	if !ok {
-		return egress.Bundle{}, errors.New("unknown provider in the restricted credential scope")
+		return egress.Bundle{}, errors.New("unknown provider in the filtered run's credential scope")
 	}
 	if len(target.Accounts) > 1 {
-		return egress.Bundle{}, fmt.Errorf("restricted networking requires one concrete %s account", target.Provider)
+		return egress.Bundle{}, fmt.Errorf("filtered networking requires one concrete %s account", target.Provider)
 	}
 	account := target.Account()
 	if account == "" {
@@ -170,7 +170,7 @@ func NetworkTargetBundle(ctx context.Context, cfg *config.Config, target agents.
 		}
 		input.AuthMode = strings.TrimSpace(selection.AuthMode)
 		if input.AuthMode == "" {
-			return egress.Bundle{}, fmt.Errorf("%s account %q uses a sign-in method that restricted networking cannot use", target.Provider, account)
+			return egress.Bundle{}, fmt.Errorf("%s account %q uses a sign-in method that filtered networking cannot use", target.Provider, account)
 		}
 	}
 	return ag.NetworkBundle(input)

@@ -73,7 +73,7 @@ func networkServer(name string, server server, raw json.RawMessage) (NetworkServ
 	}
 	for _, key := range []string{"headersHelper", "oauth"} {
 		if value, exists := definition[key]; exists && string(value) != "null" {
-			return NetworkServer{}, fmt.Errorf("restricted networking does not support signing in through %s", key)
+			return NetworkServer{}, fmt.Errorf("filtered networking does not support signing in through %s", key)
 		}
 	}
 	var err error

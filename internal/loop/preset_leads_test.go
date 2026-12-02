@@ -48,7 +48,7 @@ func TestLoopChecksTheReviewStagesThatRun(t *testing.T) {
 		name, loopYAML, want string
 	}{
 		{"signoff on another provider", "signoff:\n  agent: [codex:gpt-5.6-sol]\n", "signoff agent: preset t: thinker is a native claude subagent, but codex can lead"},
-		{"a verify pass switched off", "verify:\n  enabled: false\n  agent: [codex:gpt-5.6-sol]\n", "restricted networking needs docker"},
+		{"a verify pass switched off", "verify:\n  enabled: false\n  agent: [codex:gpt-5.6-sol]\n", "filtered networking needs docker"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", t.TempDir())

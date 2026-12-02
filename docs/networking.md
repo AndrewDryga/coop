@@ -85,7 +85,7 @@ co:op builds those images if needed.
 Run `coop net setup` to do these checks ahead of time, for example before an unattended run, after
 upgrading Docker or co:op, or when troubleshooting network setup:
 
-    Setting up restricted networking using Docker 29.4.0 on linux/arm64.
+    Setting up filtered networking using Docker 29.4.0 on linux/arm64.
     The gateway and client images are already available and will be reused.
 
     Checking filtered access:

@@ -40,7 +40,7 @@ func admissionFixture(t *testing.T) (*config.Config, string, string) {
 // filteredReachedRuntimePreflight is how these tests prove a filtered resolution SUCCEEDED without
 // a Docker host: the fixture runtime cannot serve the gateway, so admission stops at the runtime
 // preflight — after the mode was resolved, before any authority state exists.
-const filteredReachedRuntimePreflight = "restricted networking needs docker"
+const filteredReachedRuntimePreflight = "filtered networking needs docker"
 
 func admitFixture(t *testing.T, cfg *config.Config, repo string, options NetworkAdmission) (*CapturedEgress, error) {
 	t.Helper()

@@ -310,7 +310,7 @@ func TestLoopRefusesAnUnqualifiedNetworkBeforeAnyBox(t *testing.T) {
 	}
 	// A filtered launch needs the qualified gateway; this fixture's runtime cannot
 	// serve it, so admission refuses at the runtime preflight and names Docker.
-	if !strings.Contains(err.Error(), "restricted networking needs docker") {
+	if !strings.Contains(err.Error(), "filtered networking needs docker") {
 		t.Errorf("refusal %q does not name the real reason", err)
 	}
 }

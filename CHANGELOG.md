@@ -8,6 +8,12 @@
   `coop eval inspect` and `coop eval init` start with `Dry run:`, where they said `Preview…:`.
   Update any script that matched them. The help pages now use the same words as the docs: a
   "dry run" of an evaluation, and a "fake value" in place of a saved secret.
+- **Messages say "filtered networking".** Errors about the filtered mode said "restricted
+  networking", and `coop net setup` printed `Setting up restricted networking using Docker …`. They
+  now use the mode's name. Four Docker errors that also come from project services, builds and the
+  credential broker no longer name a mode, as in `Coop needs a local Docker runtime for this`.
+  `coop secrets add` refuses a pasted fake value with `… holds the fake value Coop gives the box,
+  not the secret`. Update any script that matched the old text.
 
 ## 16.1.0
 

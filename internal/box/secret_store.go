@@ -175,7 +175,7 @@ func checkSecretValue(name string, value []byte) error {
 	case bytes.ContainsFunc(value, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }):
 		return fmt.Errorf("%s contains a line break or control character, which a request header cannot carry", name)
 	case bytes.Contains(value, []byte(secretDecoyPrefix)):
-		return fmt.Errorf("%s holds a Coop decoy, not a secret; paste the real value", name)
+		return fmt.Errorf("%s holds the fake value Coop gives the box, not the secret; paste the real value", name)
 	}
 	return nil
 }

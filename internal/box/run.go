@@ -800,7 +800,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// admit first (which marks the resolved mode explicit), but a missed caller
 	// must not turn a project's filtered request into an ordinary offline box.
 	if cfg.Egress == "filtered" && spec.CapturedEgress == nil {
-		return -1, errors.New("restricted networking requires host policy capture before box launch")
+		return -1, errors.New("filtered networking requires host policy capture before box launch")
 	}
 	noticeUnappliedLimits(cfg, rt, spec)
 	noticeKeptNoNewPrivileges(cfg, spec)

@@ -71,7 +71,7 @@ func TestSecretStoreRefusesBadInput(t *testing.T) {
 		{"GH_TOKEN", []string{"api.github.com"}, "", "no value"},
 		{"GH_TOKEN", []string{"api.github.com"}, "short", "shorter than 8"},
 		{"GH_TOKEN", []string{"api.github.com"}, "ghp_value\r\nX-Evil: 1", "line break"},
-		{"GH_TOKEN", []string{"api.github.com"}, "coop_decoy_GH_TOKEN_abc", "decoy"},
+		{"GH_TOKEN", []string{"api.github.com"}, "coop_decoy_GH_TOKEN_abc", "fake value"},
 		{"GH_TOKEN", []string{"api.github.com"}, strings.Repeat("x", 33<<10), "longer than 32 KiB"},
 	} {
 		_, err := SaveSecret(cfg, c.name, c.hosts, []byte(c.value))

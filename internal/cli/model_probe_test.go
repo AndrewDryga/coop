@@ -25,10 +25,10 @@ func TestModelProbeAdmissionPreservesPolicyAndIsolation(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	for _, tc := range []struct{ name, host, policy, wantMode, wantError string }{
 		// Nothing chose a mode, so the probe gets the filtered default; this runtime cannot serve it.
-		{"implicit filtered", "", "", "filtered", "restricted networking needs docker"},
+		{"implicit filtered", "", "", "filtered", "filtered networking needs docker"},
 		{"explicit open", "open", "", "open", ""},
 		{"project offline", "", "box:\n  egress: offline\n", "none", ""},
-		{"project filtered", "", "box:\n  egress: filtered\n", "filtered", "restricted networking needs docker"},
+		{"project filtered", "", "box:\n  egress: filtered\n", "filtered", "filtered networking needs docker"},
 		{"pending grant", "", "box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: example.com}\n      protocol: tls\n      ports: [443]\n", "filtered", "coop approve"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,7 +104,7 @@ func TestModelProbeFailuresAreSafeAndUseful(t *testing.T) {
 	for _, tc := range []struct{ detail, want string }{
 		{"image \"private\" is not built; coop build " + secret, "The Coop box image is not built: coop build"},
 		{"Review it: coop approve " + secret, "Project access needs review: coop approve"},
-		{"restricted networking needs docker " + secret, "Filtered networking requires Docker: set COOP_RUNTIME=docker"},
+		{"filtered networking needs docker " + secret, "Filtered networking requires Docker: set COOP_RUNTIME=docker"},
 		{"run coop build --egress filtered " + secret, "The filtered project image needs rebuilding: coop build --egress filtered"},
 		{"run coop net setup " + secret, "Filtered networking needs host setup: coop net setup"},
 		{"no space left on device " + secret, "The container runtime has no free storage."},

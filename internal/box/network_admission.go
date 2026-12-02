@@ -27,7 +27,7 @@ func NetworkStatePath() (string, error) {
 		return "", err
 	}
 	if !filepath.IsAbs(base) {
-		return "", errors.New("restricted networking needs XDG_STATE_HOME to be an absolute path")
+		return "", errors.New("filtered networking needs XDG_STATE_HOME to be an absolute path")
 	}
 	return filepath.Join(base, "coop", "network"), nil
 }
@@ -84,7 +84,7 @@ const (
 // or offline run never creates an approval store as a side effect.
 func AdmitNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options NetworkAdmission) (*CapturedEgress, error) {
 	if cfg == nil {
-		return nil, errors.New("restricted networking needs host configuration")
+		return nil, errors.New("filtered networking needs host configuration")
 	}
 	// Admission marks the posture it resolved on the configuration it is given, so a second one has to
 	// start from the first's starting point to resolve the same way, and to see an edit made meanwhile.
@@ -130,7 +130,7 @@ func CheckNetworkApproval(cfg *config.Config, spec RunSpec, options NetworkAdmis
 // previewNetworkMode is CheckNetworkApproval returning the mode the launch would resolve.
 func previewNetworkMode(cfg *config.Config, spec RunSpec, options NetworkAdmission) (egress.Mode, error) {
 	if cfg == nil {
-		return "", errors.New("restricted networking needs host configuration")
+		return "", errors.New("filtered networking needs host configuration")
 	}
 	options.HoldPending = false
 	var mode egress.Mode
@@ -307,7 +307,7 @@ func captureFilteredNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec
 // withdrawal or a replaced folder still refuses.
 func AdmitHoldingNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options NetworkAdmission) (*CapturedEgress, error) {
 	if cfg == nil {
-		return nil, errors.New("restricted networking needs host configuration")
+		return nil, errors.New("filtered networking needs host configuration")
 	}
 	canonical, err := canonicalProjectDir(projectPolicyRepo(spec))
 	if err != nil {
@@ -486,7 +486,7 @@ func canonicalProjectDir(repo string) (string, error) {
 		canonical, err = filepath.EvalSymlinks(canonical)
 	}
 	if err != nil {
-		return "", errors.New("restricted networking needs a project directory that exists on this host")
+		return "", errors.New("filtered networking needs a project directory that exists on this host")
 	}
 	return canonical, nil
 }
@@ -573,7 +573,7 @@ func checkFilteredRuntime(rt runtime.Runtime) error {
 	if rt.SupportsFilteredNetwork() {
 		return nil
 	}
-	return fmt.Errorf("restricted networking needs docker; %s cannot run the network gateway — run this with --egress open or --egress offline, set COOP_EGRESS, or set COOP_RUNTIME=docker", filepath.Base(rt.Name))
+	return fmt.Errorf("filtered networking needs docker; %s cannot run the network gateway — run this with --egress open or --egress offline, set COOP_EGRESS, or set COOP_RUNTIME=docker", filepath.Base(rt.Name))
 }
 
 // checkFilteredSupport refuses a combination this release cannot enforce, before

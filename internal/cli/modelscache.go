@@ -351,7 +351,7 @@ func safeModelProbeCause(target agents.Target, text string) string {
 		return "The filtered project image needs rebuilding: coop build --egress filtered"
 	case strings.Contains(text, "coop net setup"):
 		return "Filtered networking needs host setup: coop net setup"
-	case strings.Contains(text, "restricted networking needs docker"):
+	case strings.Contains(text, "filtered networking needs docker"):
 		return "Filtered networking requires Docker: set COOP_RUNTIME=docker"
 	case strings.Contains(text, "unset coop_image"):
 		return "Filtered networking requires Coop's image: unset COOP_IMAGE"

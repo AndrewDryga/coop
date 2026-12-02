@@ -919,7 +919,7 @@ func (a grokAgent) NetworkBundle(input NetworkBundleInput) (egress.Bundle, error
 // NetworkAuthSelection: restricted networking serves Grok's signed-in login, never an API key.
 func (grokAgent) NetworkAuthSelection(_ string, markerPresent bool) (NetworkAuthSelection, error) {
 	if !markerPresent {
-		return NetworkAuthSelection{}, fmt.Errorf("grok API-key authentication is unsupported for restricted networking")
+		return NetworkAuthSelection{}, fmt.Errorf("grok API-key authentication is unsupported for filtered networking")
 	}
 	return NetworkAuthSelection{AuthMode: "access-file"}, nil
 }

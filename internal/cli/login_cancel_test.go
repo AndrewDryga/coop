@@ -145,7 +145,7 @@ func TestSignalWhileAdmittingTheSignInCancelsIt(t *testing.T) {
 				}
 				started <- struct{}{}
 				<-spec.Ctx.Done()
-				return nil, fmt.Errorf("restricted networking: %w", spec.Ctx.Err())
+				return nil, fmt.Errorf("filtered networking: %w", spec.Ctx.Err())
 			}
 			go func() {
 				<-started

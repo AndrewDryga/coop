@@ -1195,7 +1195,7 @@ func (a geminiAgent) NetworkBundle(input NetworkBundleInput) (egress.Bundle, err
 // family qualified by this release.
 func (geminiAgent) NetworkAuthSelection(_ string, markerPresent bool) (NetworkAuthSelection, error) {
 	if markerPresent {
-		return NetworkAuthSelection{}, fmt.Errorf("gemini stored authentication is unsupported for restricted networking")
+		return NetworkAuthSelection{}, fmt.Errorf("gemini stored authentication is unsupported for filtered networking")
 	}
 	return NetworkAuthSelection{AuthMode: "api-key", EnvKey: "GEMINI_API_KEY"}, nil
 }

@@ -519,7 +519,7 @@ func (s *Service) SessionNetworkReceipt(ctx context.Context, id string) (Session
 		Fingerprint: bound.NetworkFingerprint,
 	}
 	if out.Mode != string(egress.Filtered) {
-		out.Reason = "this session did not run under restricted networking, so no policy was captured for it"
+		out.Reason = "this session did not run under filtered networking, so no policy was captured for it"
 		return out, nil
 	}
 	policy, err := loadSessionSnapshot(bound)
@@ -676,7 +676,7 @@ func (s *Service) SessionNetworkExplanation(ctx context.Context, id, eventID str
 		SessionID: bound.ID, Mode: bound.NetworkMode, Projection: "destinations-withheld",
 	}
 	if out.Mode != string(egress.Filtered) {
-		out.Reason = "this session did not run under restricted networking, so it retained no refusals"
+		out.Reason = "this session did not run under filtered networking, so it retained no refusals"
 		return out, nil
 	}
 	policy, err := loadSessionSnapshot(bound)
