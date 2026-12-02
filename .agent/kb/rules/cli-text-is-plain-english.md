@@ -4,7 +4,7 @@ description: CLI docs, website copy and messages use direct English while preser
 scope: cli-output
 sources: [internal/cli/help.go, internal/cli/models.go, internal/cli/usage.go, internal/box/launch_sections.go, internal/tasks/cmd.go, docs, install.sh, tools/site, tools/gendocs/references.go, site/docs.html, README.md, CONTRIBUTING.md, MIGRATING.md, brand, site/README.md]
 check: none
-updated: 2026-11-04
+updated: 2026-12-02
 ---
 
 # Write public docs and messages in plain English
@@ -64,7 +64,12 @@ and outputs and to use simple English where it helps. This pass used version 3.1
 225a6f39ac85f76ee48dbad772ea4abe4ed6c9d8. Its factual-preservation and technical-voice rules
 control the edit; editorial judgment is still needed, so there is no keyword-ban check.
 
+Use “the sandbox” when introducing what co:op mounts on the homepage.
+
 ## Changelog
+
+- 2026-12-02 — updated the opening mount description. Checked both landing page templates.
+  The other container references describe the runtime, its home directory or Compose services.
 - 2026-11-04 — the owner rejected that pass as over-explained, repetitive and twisted. The rule
   [[docs-say-it-once]] now records the correction, and a second pass cuts instead of adding.
 - 2026-11-04 — the owner asked for simple English and Humanizer across the README and other
