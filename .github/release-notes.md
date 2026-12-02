@@ -21,7 +21,8 @@ errors no longer name a mode. If a script matches these lines, update it. A tool
 saves a new secret file must write it under its final name: with eBPF protection, it can't create
 a file inside a hidden folder.
 
-**Known issue.** npm in the box images bundles tar 7.5.22, which is affected by CVE-2026-140252. No
-npm release ships the fixed tar 8.0.0 yet.
+**Known issue.** npm in the box images bundles tar 7.5.22, which 17 advisories affect
+(CVE-2026-140234 to CVE-2026-140252), among them crafted archives that create links outside the
+folder npm extracts to. No npm release ships a fixed tar yet.
 
 [Full changelog](https://github.com/AndrewDryga/coop/compare/v16.1.0...v16.2.0)
