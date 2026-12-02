@@ -185,6 +185,9 @@ that cannot check the default branch right now answers 503; retry it with a new 
 <li><strong>Forks.</strong> A fork rebase request written for a merge-commit round, a changed land or a skipped
 commit is not readable by 15.0.0. Finish or discard such a fork before downgrading.</li>
 <li><strong><code>coop fork --loop</code> on a conflicted isolated fork exits 1.</strong> It used to exit 0.</li>
+<li><strong>An isolated fork has no <code>origin</code> remote.</strong> One created before 15.2.0 still has your checkout as
+<code>origin</code>. co:op never fetches from it. Remove it with
+<code>git -C &lt;fork folder&gt; config --remove-section remote.origin</code>.</li>
 <li><strong>A first Ctrl-C in <code>coop fork --loop</code> exits 130 after the running pass.</strong> It used to continue
 to the review. Run the loop again to review.</li>
 <li><strong>Session API, checkpoints.</strong> A restore whose upstream commit is not on the refreshed default
