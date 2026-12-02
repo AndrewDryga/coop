@@ -1187,9 +1187,10 @@ func TestACPControlAutomaticAccountRateLimitKeepsPolicy(t *testing.T) {
 	}
 }
 
-// An account the person chose, in the target or in the Account menu, is used alone (docs/agents.md: "A
-// pinned model@account runs just that one account"). At its usage limit the session waits for that
-// account's reset and sends the prompt again there; only Auto moves to another account.
+// An account the person chose, in the target or in the Account menu, is used alone (docs/agents.md:
+// "A target with `@account`, like `claude:opus@work`, uses only that account"). At its usage limit
+// the session waits for that account's reset and sends the prompt again there; only Auto moves to
+// another account.
 func TestACPControlPinnedAccountWaitsForItsOwnReset(t *testing.T) {
 	prompt := []byte(`{"jsonrpc":"2.0","id":"p1","method":"session/prompt","params":{"sessionId":"S","prompt":[{"type":"text","text":"hi"}]}}` + "\n")
 	limitErr := []byte(`{"jsonrpc":"2.0","id":"p1","error":{"code":-32000,"message":"You've hit your session limit"}}` + "\n")
