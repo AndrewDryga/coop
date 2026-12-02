@@ -15,7 +15,8 @@ address that every worker can reach. Supply its TLS certificate and private key.
 ```bash
 umask 077
 state="$HOME/.local/state/coop/fleet"
-coop sessions fleet serve "$state" :9443 controller.crt controller.key
+coop sessions fleet serve "$state" :9443 \
+  controller.crt controller.key
 ```
 
 In another terminal, create one invitation for each worker. Transfer the resulting files over
@@ -30,7 +31,8 @@ On each VM, start the worker using its own token and the CA for the controller's
 
 ```bash
 coop sessions connect --controller https://controller.example:9443 \
-  --token-file /run/secrets/worker.token --ca-file /etc/coop/controller-ca.crt
+  --token-file /run/secrets/worker.token \
+  --ca-file /etc/coop/controller-ca.crt
 ```
 
 Use the controller's state directory to submit a v2 job document and a UTF-8 prompt file.
@@ -54,41 +56,84 @@ For queued jobs, `status` reports when the pool is offline or draining, a model 
 missing, or account permits are occupied. Otherwise the job waits for an eligible worker with
 enough free capacity to poll.
 
+#### Account limits and worker capacity
+
 By default one job at a time may use a given `provider@account` across the fleet. Give the same
-provider account the same name on all workers. Use `limit-account "$state" claude@work 3` under
-`coop sessions fleet` to allow three concurrent jobs. A limit of zero pauses new placements.
-Fresh exhausted usage windows can defer placements until their reset. Each fallback and preset
-account holds a permit for the job's lifetime.
+provider account the same name on all workers. To allow three concurrent jobs on `claude@work`:
+
+```bash
+coop sessions fleet limit-account "$state" claude@work 3
+```
+
+A limit of zero pauses new placements. Fresh exhausted usage windows can defer placements until
+their reset. Each fallback and preset account holds a permit for the job's lifetime.
 
 Docker workers measure the daemon's CPU and memory. The worker holds back one quarter for the host.
 For Compose jobs set `runtime.max_services` to the number of services the job may start. The
 controller reserves the per-container limits for the agent and each allowed service. A normal
 invitation waits for a machine report before offering jobs. An operator can explicitly admit a
-slot-only worker with `invite <state-dir> <worker> <pool> --slots-only`. That mode uses the
-worker's slot report for placement and accepts jobs without a Compose stack.
+slot-only worker with `--slots-only`. That mode uses the worker's slot report for placement and
+accepts jobs without a Compose stack:
 
-For private GitHub sources, pass a final configuration file to `serve` with numeric `app_id`,
-numeric `installation_id`, and `private_key_file` pointing to a private PEM file on the controller.
+```bash
+coop sessions fleet invite "$state" vm-c build --slots-only \
+  > vm-c.token
+```
+
+#### Private GitHub repositories
+
+For private GitHub sources, pass a GitHub App file to `serve` as its last argument. `app_id` and
+`installation_id` are numbers, and `private_key_file` is the path of a private PEM file on the
+controller:
+
+```json
+{
+  "app_id": 1048576,
+  "installation_id": 52314789,
+  "private_key_file": "/etc/coop/github-app.pem"
+}
+```
+
+```bash
+coop sessions fleet serve "$state" :9443 \
+  controller.crt controller.key github-app.json
+```
+
 The App needs read access to repository contents. Each source grant identifies a repository from the
 assigned job and carries a single-repository installation token. Without an App, source access
 uses anonymous GitHub reads.
 
-`drain` stops new placements on a worker while it finishes assigned jobs. `resume` enables
-placement again. `revoke` denies future controller requests by that worker. To replace a lost
-invitation for a worker that has never received work, revoke the identity and invite it again.
+#### Manage workers
+
+| Command | What it does |
+| --- | --- |
+| `coop sessions fleet drain <state-dir> <worker>` | Stops new placements on the worker while it finishes assigned jobs. |
+| `coop sessions fleet resume <state-dir> <worker>` | Enables placement again. |
+| `coop sessions fleet revoke <state-dir> <worker>` | Denies future controller requests by the worker. |
+
+To replace a lost invitation for a worker that has never received work, revoke the identity and
+invite it again.
+
 If the controller is offline, new work waits. Running turns may continue on the worker, which
 journals receipts for reconnection. Restart `serve` with the same state directory. Loss of a
 worker may still require manual recovery of its workspace.
 
 ### Recover a Ryker job locally
 
-On the Ryker controller, run `scripts/compose.sh fleet-checkout <job-uuid> <source-repo> <output-parent>`.
+On the Ryker controller, run:
+
+```bash
+scripts/compose.sh fleet-checkout <job-uuid> <source-repo> \
+  <output-parent>
+```
+
 For unpublished local work, submit the managed repository reference and its approved
 commit along with the path to your clone. Any additional names are untracked files
-relative to that clone. For example,
+relative to that clone. For example:
 
-```sh
-scripts/compose.sh fleet-submit-local "$job" local project ./my-clone "$base" fixtures/sample.bin < prompt.txt
+```bash
+scripts/compose.sh fleet-submit-local "$job" local project \
+  ./my-clone "$base" fixtures/sample.bin < prompt.txt
 ```
 
 The controller authenticates the archive and holds it encrypted. The first assigned
@@ -97,7 +142,8 @@ co:op includes tracked working changes and unpublished commits, and rejects hidd
 files, unresolved conflicts, dirty submodules, and changes to the approved project setup.
 Subsequent recovery uses the worker's last saved checkpoint.
 
-Use an existing output directory and a clone that contains the job's base commit, any upstream commit the worker rebased onto, and the pinned objects for initialized submodules. The wrapper
+Use an existing output directory and a clone that contains the job's base commit, any upstream
+commit the worker rebased onto, and the pinned objects for initialized submodules. The wrapper
 streams the saved workspace to `coop sessions fleet checkout`. co:op validates the checkpoint
 and its task identity, reconstructs the Git objects, and prints the path of a fresh checkout.
 You can inspect the recovered commits and any tracked or untracked edits there. The source
@@ -107,9 +153,10 @@ For generated reports and binaries, have the worker write files inside the activ
 task's `artifacts/` directory. Ryker retains them in the authenticated checkpoint.
 List the saved names, media types, sizes and SHA-256 digests from the controller host:
 
-```sh
+```bash
 scripts/compose.sh fleet-artifacts "$job" /path/to/results
-scripts/compose.sh fleet-artifacts "$job" /path/to/results tests/junit.xml dist/output.bin
+scripts/compose.sh fleet-artifacts "$job" /path/to/results \
+  tests/junit.xml dist/output.bin
 ```
 
 The second command retrieves the selected files into a fresh private directory under
@@ -118,23 +165,29 @@ the existing results directory. It works after worker loss and requires no sourc
 ### Connect to a controller
 
 ```bash
-coop sessions connect --controller https://controller.example --token-file /run/secrets/coop-token
+coop sessions connect --controller https://controller.example \
+  --token-file /run/secrets/coop-token
 ```
 
 This is the only command that starts a worker. It starts a private local service, the daemon, and a
 connector that sends requests to your controller, so you don't need to open an inbound TCP port.
-The worker has no JSON file or local policy YAML. Add `--state <path>` to choose where the worker
-stores its private data, and `--ca-file <path>` to trust a private TLS CA. Public HTTPS uses the
-system trust store.
+The worker has no JSON file or local policy YAML.
+
+| Option | What it does |
+| --- | --- |
+| `--controller <https-url>` | The controller to trust and connect to. |
+| `--token-file <path>` | The enrollment token. |
+| `--state <path>` | Where the worker stores its private data. The default is `~/.local/state/coop/sessions`. |
+| `--ca-file <path>` | Trusts a private TLS CA. Public HTTPS uses the system trust store. |
 
 The single-use token identifies the worker to the controller. co:op saves a renewable identity in
 the state directory, then removes the token file. To reconnect, use the same controller and state
 directory without `--token-file`. The saved identity works only with the original controller.
 
-The default state directory is `~/.local/state/coop/sessions`, whatever `XDG_STATE_HOME` says, so
-every co:op process on the machine finds the same worker. The daemon listens on the internal Unix
-socket at `<state>/control.sock`. Each connector starts its own daemon and refuses to reuse a
-running one, so stop the existing connection before reconnecting. To run several workers at once,
+The default state directory is the same whatever `XDG_STATE_HOME` says, so every co:op process on
+the machine finds the same worker. The daemon listens on the internal Unix socket at
+`<state>/control.sock`. Each connector starts its own daemon and refuses to reuse a running one, so
+stop the existing connection before reconnecting. To run several workers at once,
 give each a separate `--state` directory. Use a process supervisor to keep the worker running.
 Ctrl-C stops both the connector and the daemon it started.
 
@@ -145,10 +198,10 @@ Jobs use the worker's base image (`COOP_BASE_IMAGE`) unless the controller grant
 runtime. That grant can select a project Dockerfile and an isolated Compose test stack. The worker
 builds the toolchain from its private frozen source and gives Work and review the same image.
 Work reads its Compose definition from that same source. Relative mounts still point into the
-job workspace. A review can select its own candidate test stack.
-Filtered jobs use co:op's locked client image and refuse custom controller toolchains. An open-network
-job without a project runtime runs in an image with the tools the repository lists in
-`.tool-versions`, built once on the worker and reused.
+job workspace. A review can select its own candidate test stack. Filtered jobs use co:op's client
+image and refuse custom controller toolchains. An open-network job without a project runtime runs
+in an image with the tools the repository lists in `.tool-versions`, built once on the worker and
+reused.
 
 Before the worker accepts filtered jobs, run
 [`coop net setup`](networking.md#fleet-workers-and-docker-in-docker) as the worker's OS user, using
@@ -161,7 +214,8 @@ To check the local session service:
 
 ```bash
 coop sessions doctor
-coop sessions doctor --socket /var/lib/coop-sessions/control.sock --json
+coop sessions doctor --json \
+  --socket /var/lib/coop-sessions/control.sock
 ```
 
 The local socket and state are private to the worker's OS account. Never mount the socket into a
@@ -204,25 +258,36 @@ exactly one `domain` or `cidr`:
 
 ```json
 {"mode": "filtered", "export_destinations": false, "rules": [
-  {"to": {"cidr": "203.0.113.7/32"}, "protocol": "icmp", "types": ["8"]},
-  {"to": {"cidr": "203.0.113.7/32"}, "protocol": "tcp", "ports": [5432]},
-  {"to": {"domain": "example.com"}, "protocol": "tls", "ports": [443]}
+  {"to": {"cidr": "203.0.113.7/32"},
+   "protocol": "icmp", "types": ["8"]},
+  {"to": {"cidr": "203.0.113.7/32"},
+   "protocol": "tcp", "ports": [5432]},
+  {"to": {"domain": "example.com"},
+   "protocol": "tls", "ports": [443]}
 ]}
 ```
 
-A `domain` takes `protocol: "tls"` and its `ports`. A `cidr` takes `tcp` or `udp` with `ports`, or
-`icmp` with `types`. ICMP types are JSON strings. `"8"`, an echo request, is the one a filtered box
-supports. Don't list a `provider` selector: this release has no optional provider features, and
-each job target's own provider endpoints are allowed without a rule. A job that lists one is refused
-when it is created.
+| `to` | `protocol` | Also takes |
+| --- | --- | --- |
+| `domain` | `tls` | `ports` |
+| `cidr` | `tcp` or `udp` | `ports` |
+| `cidr` | `icmp` | `types`, as JSON strings. `"8"`, an echo request, is the one a filtered box supports. |
 
-co:op accepts the rules only in canonical form, so one job digest always means one set of rules.
-Write domains in lowercase and an address as a `cidr` (one IPv4 address is `/32`, and `ip` is never
-canonical). Sort ports and ICMP types, without repeats. List each rule once, ordered by the bytes of
-its compact JSON encoding, with keys in the order shown. A wrong rule is refused with
-`400 invalid_request`. The detail gives the rule's position and says what is wrong with it.
-For a rule out of canonical form it gives the rule's canonical spelling, the earlier rule it
-repeats, or the rule it belongs before.
+Don't list a `provider` selector: this release has no optional provider features, and each job
+target's own provider endpoints are allowed without a rule. A job that lists one is refused when it
+is created.
+
+co:op accepts the rules only in canonical form, so one job digest always means one set of rules:
+
+- Write domains in lowercase.
+- Write an address as a `cidr`. One IPv4 address is `/32`, and `ip` is never canonical.
+- Sort ports and ICMP types, without repeats.
+- List each rule once, ordered by the bytes of its compact JSON encoding, with keys in the order
+  shown.
+
+A wrong rule is refused with `400 invalid_request`. The detail gives the rule's position and says
+what is wrong with it. For a rule out of canonical form it gives the rule's canonical spelling, the
+earlier rule it repeats, or the rule it belongs before.
 
 ### Workspace storage
 
@@ -236,8 +301,11 @@ after the worker connects may have none. Use `measured_at` to see how old it is.
 {
   "version": 1,
   "measured_at": "2026-09-11T04:05:06Z",
-  "capacity_bytes": 536870912000, "free_bytes": 107374182400, "reserve_bytes": 26843545600,
-  "high_watermark_bytes": 510027366400, "low_watermark_bytes": 483183820800,
+  "capacity_bytes": 536870912000,
+  "free_bytes": 107374182400,
+  "reserve_bytes": 26843545600,
+  "high_watermark_bytes": 510027366400,
+  "low_watermark_bytes": 483183820800,
   "disposable_bytes": 8589934592,
   "protected_bytes": 21474836480,
   "unattributed_bytes": null,
@@ -296,11 +364,16 @@ connects.
       "plan": "pro", "auth": null, "note": null,
       "limits": [
         {"name": "5-hour", "used_percent": 82, "remaining": null,
-         "resets_at": "2026-11-21T03:00:00Z", "available": false, "note": null},
-        {"name": "Credits", "used_percent": null, "remaining": "unlimited",
-         "resets_at": null, "available": null, "note": null}
+         "resets_at": "2026-11-21T03:00:00Z", "available": false,
+         "note": null},
+        {"name": "Credits", "used_percent": null,
+         "remaining": "unlimited", "resets_at": null,
+         "available": null, "note": null}
       ],
-      "reset_credits": {"available": 2, "expires_at": ["2026-12-21T03:00:00Z"]}
+      "reset_credits": {
+        "available": 2,
+        "expires_at": ["2026-12-21T03:00:00Z"]
+      }
     }
   ]
 }
@@ -416,8 +489,10 @@ report the file as an unsupported registry entry. Stop the worker, then run thes
 OS user to delete the files and any folders left empty:
 
 ```bash
-find ~/.local/state/coop/executions/v1 -mindepth 2 -maxdepth 2 -type f -name .service-launch.lock -delete
-find ~/.local/state/coop/executions/v1 -mindepth 1 -maxdepth 1 -type d -empty -delete
+find ~/.local/state/coop/executions/v1 -mindepth 2 -maxdepth 2 \
+  -type f -name .service-launch.lock -delete
+find ~/.local/state/coop/executions/v1 -mindepth 1 -maxdepth 1 \
+  -type d -empty -delete
 ```
 
 ### Session inspection evidence
@@ -470,20 +545,48 @@ Idempotency-Key: <globally unique caller-owned key>
 - co:op decodes every body as exactly one JSON value and rejects unknown fields.
 - Prompts are limited to 256 KiB of valid UTF-8 without NUL.
 
-Through the connector, an `api_request` takes its `Idempotency-Key` from the command's
-`idempotency_key`, and the connector adds `Content-Type: application/json` and, to every mutation
-without a `Prefer` header, `Prefer: respond-async`. A create sent that way returns `202` with the
-operation alone. Its `headers` names must be lowercase, at most 16 of `content-type`, `accept`,
-`prefer`, `if-match`, `x-coop-expected-revision` and `x-coop-workspace-checkpoint`. An inline
-`body` is JSON of at most 256 KiB. A larger body travels separately, identified by `body_ref` with
-its `sha256` and `byte_size`.
+Through the connector, your controller sends the same requests as `api_request` commands. This one,
+from the [protocol fixture](../testdata/protocol/coop-worker-v2.json), submits a turn:
 
-Two reads come back filtered, so host paths stay on the worker. `GET /v1/sessions/{id}/events`
-returns each event as the connector narrates it: activity events carry the filtered payload
-described under [Activity events](#activity-events), and lifecycle events other than `network`
-carry none.
-`GET /v1/storage` returns only its `storage` object, the one the hello carries. The per-fork
-inventory stays on the worker.
+```json
+{
+  "command_id": "command:turn:2",
+  "worker_id": "worker-a",
+  "session_ref": "session-1",
+  "placement_generation": 1,
+  "lease_ref": "placement-lease:session-1:g1",
+  "lease_expires_at": "2026-08-29T12:01:01Z",
+  "kind": "api_request",
+  "command_version": 2,
+  "payload": {
+    "method": "POST",
+    "path": "/v1/sessions/coop-session-1/turns",
+    "body": {
+      "expected_revision": 2,
+      "prompt": "Continue the selected episode."
+    }
+  },
+  "idempotency_key": "responder:work:turn:turn-2:g1"
+}
+```
+
+The request takes its `Idempotency-Key` from the command's `idempotency_key`, and the connector
+adds `Content-Type: application/json` and, to every mutation without a `Prefer` header,
+`Prefer: respond-async`. A create sent that way returns `202` with the operation alone.
+
+| `payload` field | What it holds |
+| --- | --- |
+| `method`, `path` | The request's method and its `/v1/` path. |
+| `headers` | At most 16, with lowercase names from `content-type`, `accept`, `prefer`, `if-match`, `x-coop-expected-revision` and `x-coop-workspace-checkpoint`. |
+| `body` | An inline JSON body of at most 256 KiB. |
+| `body_ref` | A larger body, which travels separately, identified by its `sha256` and `byte_size`. |
+
+Two reads come back filtered, so host paths stay on the worker:
+
+| Read | What the controller gets |
+| --- | --- |
+| `GET /v1/sessions/{id}/events` | Each event as the connector narrates it. Activity events carry the filtered payload described under [Activity events](#activity-events), and lifecycle events other than `network` carry none. |
+| `GET /v1/storage` | Only its `storage` object, the one the hello carries. The per-fork inventory stays on the worker. |
 
 ### Idempotency keys
 
@@ -495,11 +598,19 @@ After a lost response, retry the same request with the same key. If an earlier r
 an operation ID, `GET /v1/operations/{operation_id}` reports its state, error code and resource
 ID.
 
+| `state` | Meaning |
+| --- | --- |
+| `reserved` | co:op saved the key but hasn't accepted the request. |
+| `running` | The action is in progress. |
+| `succeeded` | The action finished. `resource_type` and `resource_id` identify its resource. |
+| `failed` | The action failed with `error_code` and `error_detail`. |
+| `uncertain` | co:op can't tell whether the action took effect. See [Errors](#errors). |
+
 If the worker may have accepted a request but you didn't receive its response, look it up with
 `GET /v1/operations?key=<idempotency-key>`. Supply the exact idempotency key, within its size limit.
-The query accepts only one `key`. The response contains the public operation information and
-excludes the key, request hash, saved execution instructions, result body, stored request, private
-result, prompts, native provider IDs and host paths.
+The query accepts only one `key`. The response has the same shape. It leaves out the key, request
+hash, saved execution instructions, result body, stored request, private result, prompts, native
+provider IDs and host paths.
 
 ### Compacting old turn receipts
 
@@ -508,7 +619,8 @@ prompt or private execution settings. The daemon can still read older results th
 turn, and you can compact those during a planned maintenance window:
 
 ```bash
-coop sessions compact --state <state-root> --backup <new-backup.sqlite>
+coop sessions compact --state /var/lib/coop/sessions \
+  --backup /var/backups/coop/session-backup.sqlite
 ```
 
 The command locks the state directory so the daemon can't use it during maintenance. The backup
@@ -564,8 +676,10 @@ reached the worker.
 
 To create a session without keeping the HTTP request open, send `Prefer: respond-async` on
 `POST /v1/sessions`. co:op saves the request and returns `202 Accepted` with an `operation`
-that is still `running` or has already finished. Poll `GET /v1/operations/{operation_id}`
-until it succeeds with `resource_type: session`, then fetch the session it identifies.
+that is still `running` or has already finished.
+
+Poll `GET /v1/operations/{operation_id}` until it succeeds with `resource_type: session`, then
+fetch the session that its `resource_id` identifies.
 
 Creation continues in the daemon if the client disconnects. Retrying the identical request with
 the same key returns the same operation. Without the preference header, the request waits for
@@ -657,7 +771,7 @@ the exact schema bytes and their digest:
 ```json
 {
   "json_schema": {"type":"object","required":["answer"]},
-  "sha256": "<lowercase SHA-256 hex of the exact json_schema bytes>",
+  "sha256": "<SHA-256 of the exact json_schema bytes>",
   "require_semantic_validation": true
 }
 ```
@@ -709,10 +823,34 @@ use up one of those review attempts.
 | --- | --- | --- |
 | `GET` | `/healthz` | `{"healthy":true}` |
 | `GET` | `/readyz` | `{"ready":true}` after daemon startup |
-| `GET` | `/v1/capabilities` | `{"project_service_budget_versions":[1],"job_spec_versions":[2],"project_runtime_versions":[1],"job_preset_versions":[1],"controller_tools_versions":[1],"repository_freshness_receipt_versions":[2],"session_evidence_versions":[1],"review_commit_message_versions":[1],"existing_pr_publication_versions":[1],"checkpoint_upstream_versions":[1],"fast_target_versions":[1],"project_secrets_versions":[1]}`. Check these versions before choosing which protocol features to use. `service_relay_versions`, `fleet_workspace_input_versions` and `model_proxy_versions` appear only when this daemon supports them. |
+| `GET` | `/v1/capabilities` | The protocol versions this daemon supports, shown below. Check them before choosing which protocol features to use. |
 | `GET` | `/v1/capacity` | Current shared active and warm runtime slots. The connector forwards this measurement in the hello it sends with every poll. |
 | `GET` | `/v1/storage` | Disk use measured by this daemon: `storage` (the summary for a fleet controller), `budget`, `totals`, `roots`, `forks` and `problems` |
 | `GET` | `/v1/usage` | `{"usage": …}`: the allowance each account's provider last reported, read at most every five minutes (see [Account usage](#account-usage)) |
+
+`GET /v1/capabilities` returns:
+
+```json
+{
+  "project_service_budget_versions": [1],
+  "job_spec_versions": [2],
+  "project_runtime_versions": [1],
+  "job_preset_versions": [1],
+  "controller_tools_versions": [1],
+  "repository_freshness_receipt_versions": [2],
+  "project_secrets_versions": [1],
+  "session_evidence_versions": [1],
+  "review_commit_message_versions": [1],
+  "existing_pr_publication_versions": [1],
+  "checkpoint_upstream_versions": [1],
+  "fast_target_versions": [1]
+}
+```
+
+`service_relay_versions`, `fleet_workspace_input_versions` and `model_proxy_versions` appear only
+when this daemon supports them.
+
+#### Runtime slots
 
 On Docker workers, co:op reserves one quarter of the daemon CPU and RAM for other work and
 calculates the shared slot count from the remaining CPU budget (one slot per 250 millicores,
@@ -732,6 +870,8 @@ After a worker restart, an unused prepared read-only session may retain a warm-p
 whose owner cannot be checked here. co:op quarantines that session before admitting new work,
 preserves its files and receipt, and checks its exact runtime labels separately. Create a fresh
 session for new work. Quarantine retirement preserves the old workspace and history.
+
+#### Disk use
 
 `/v1/storage` measures the disk blocks allocated to files, not the file sizes that applications
 report. It reads file metadata without opening file contents, so it can count private session data
@@ -756,7 +896,8 @@ configuration, index and outputs, and a primary fork also keeps its own branch a
 base history its job approved. Private caches stay separate for each controller and workspace and
 for each repository binding.
 
-Only read-only jobs with a frozen source use immutable snapshots. Checkpoint and restore keep independent payloads.
+Only read-only jobs with a frozen source use immutable snapshots. Checkpoint and restore keep
+independent payloads.
 
 After a Docker-volume copy, a complete current snapshot receipt may record old inodes.
 A new session preserves that cache under `.cache-held-*` and rebuilds from its authorized
@@ -792,10 +933,19 @@ An incomplete measurement reports `totals.unknown` and sets `storage.unattribute
 co:op measures the full tree at most once per `budget.measure_seconds`, and `storage.measured_at`
 lets callers check how old the measurement is.
 
-`forks[]` lists each directory under a fork root, its category and the evidence for that category.
-Only `disposable` and `staged_discard` can be removed through the authorized cleanup process. For
-`active`, `grace`, `protected`, `control` and `unattributed`, the response explains why removal is
-refused.
+`forks[]` lists each directory under a fork root, its `category` and, in `reason`, the evidence
+for that category. Only `disposable` and `staged_discard` can be removed through the authorized cleanup
+process. For the others, `reason` explains why removal is refused.
+
+| `category` | The directory |
+| --- | --- |
+| `disposable` | belongs to a finished session, and its workspace is clean |
+| `staged_discard` | holds workspaces proven removable whose deletion hasn't finished |
+| `active` | belongs to a live session |
+| `grace` | belongs to a session that closed within the grace window |
+| `protected` | has to stay, for one of the reasons below |
+| `control` | holds co:op's own fork lifecycle, generation, reservation and execution records |
+| `unattributed` | has no co:op record identifying that fork instance |
 
 A directory is `protected` in any of these cases:
 
@@ -805,8 +955,8 @@ A directory is `protected` in any of these cases:
 - Its session is quarantined.
 - It holds uncommitted work.
 
-Without a co:op record identifying that fork instance, the directory is `unattributed`, and co:op
-reports it for inspection instead of guessing that it can be deleted.
+co:op reports an `unattributed` directory for inspection instead of guessing that it can be
+deleted.
 
 When disk space is too low, the daemon refuses new workspaces with `storage_unavailable` and
 explains the cause. Reads, cleanup and discard still work. co:op doesn't delete protected data
@@ -823,11 +973,29 @@ starts accepting them again only when use drops to `storage.low_watermark_bytes`
 must leave `storage.reserve_bytes` free. These checks don't limit how much data an already-running
 task writes in its workspace.
 
-Before reporting support for `job-setup:2`, `repository-freshness:2`, `session-evidence:1`,
-`controller-tools:1`, `project-runtime:1`, `job-preset:1`, `review-commit-message:1`,
-`existing-pr-publication:1`, `checkpoint-upstream:1` or `project-secrets:1`, the connector checks the running daemon's
-`GET /v1/capabilities` response for the matching version. If it can't verify a capability,
-it leaves it out of the next hello.
+#### Capabilities in the hello
+
+Before reporting support for a capability, the connector checks the running daemon's
+`GET /v1/capabilities` response for the matching version. The field must list exactly that one
+version. If the connector can't verify a capability, it leaves it out of the next hello.
+
+| Capability | `/v1/capabilities` field |
+| --- | --- |
+| `job-setup:2` | `job_spec_versions: [2]` |
+| `repository-freshness:2` | `repository_freshness_receipt_versions: [2]` |
+| `session-evidence:1` | `session_evidence_versions: [1]` |
+| `controller-tools:1` | `controller_tools_versions: [1]` |
+| `project-runtime:1` | `project_runtime_versions: [1]` |
+| `job-preset:1` | `job_preset_versions: [1]` |
+| `review-commit-message:1` | `review_commit_message_versions: [1]` |
+| `existing-pr-publication:1` | `existing_pr_publication_versions: [1]` |
+| `checkpoint-upstream:1` | `checkpoint_upstream_versions: [1]` |
+| `project-secrets:1` | `project_secrets_versions: [1]` |
+| `fast-target:1` | `fast_target_versions: [1]` |
+| `project-service-budget:1` | `project_service_budget_versions: [1]` |
+| `service-relay:1` | `service_relay_versions: [1]` |
+| `fleet-workspace-input:1` | `fleet_workspace_input_versions: [1]` |
+| `model-proxy:1` | `model_proxy_versions: [1]` |
 
 Worker protocol v2 reports supported features, runtime capacity and optional disk measurements.
 It doesn't distribute lists of policies or repositories. Each controller job specifies its own
@@ -839,13 +1007,13 @@ controller's reply.
 
 Your controller creates `create-session.json` with these fields:
 
-- `task`: your external task reference. co:op doesn't interpret its value.
-- `job`: a version-2 JobSpec.
-- `expected_job_digest`: the SHA-256 digest of the job's canonical representation.
-- `controller_tools` (optional): connects the session to your controller's authenticated tool
-  endpoint.
-- `secrets` (optional): the value of each secret the job's `secrets` field lists. See
-  [API secrets in remote sessions](#api-secrets-in-remote-sessions).
+| Field | What it holds |
+| --- | --- |
+| `task` | Your external task reference. co:op doesn't interpret its value. |
+| `job` | A version-2 JobSpec. |
+| `expected_job_digest` | The SHA-256 digest of the job's canonical representation. |
+| `controller_tools` | Optional. Connects the session to your controller's authenticated tool endpoint. |
+| `secrets` | Optional. The value of each secret the job's `secrets` field lists. See [API secrets in remote sessions](#api-secrets-in-remote-sessions). |
 
 co:op refuses a job that is missing a required field, has an unknown field or would change when
 co:op normalizes it. The error is `invalid_request`, and its detail describes the problem.
@@ -867,20 +1035,27 @@ not change its repository. A job that asks for `readonly` or `bare` mode is refu
 ```json
 {
   "environment": {"CI": "1"},
-  "check": {"argv": ["make", "test"], "environment": {"DATABASE_URL": "postgres://test-db/app"}},
-  "resources": {"cpu_millis": 2000, "memory_bytes": 4294967296, "pids": 512}
+  "check": {
+    "argv": ["make", "test"],
+    "environment": {"DATABASE_URL": "postgres://test-db/app"}
+  },
+  "resources": {
+    "cpu_millis": 2000,
+    "memory_bytes": 4294967296,
+    "pids": 512
+  }
 }
 ```
 
 These fields must be present even when the environment maps and check argv are empty.
 
 co:op passes the job's environment variables only to processes in the box. Review uses those
-variables plus `check.environment`, and the check's value wins when a name appears in both. Names
-must be valid shell identifiers. `COOP_*`, provider credential variables, model variables and
-adapter-owned variables are reserved.
+variables plus `check.environment`, and the check's value wins when a name appears in both. Use
+these variables for job settings, not for model or GitHub credentials:
 
-Values must be UTF-8, with no line breaks or leading or trailing whitespace. Use these variables
-for job settings, not for model or GitHub credentials.
+- Names must be valid shell identifiers. `COOP_*`, provider credential variables, model variables
+  and adapter-owned variables are reserved.
+- Values must be UTF-8, with no line breaks or leading or trailing whitespace.
 
 The check is a list of command arguments, passed directly to the process and never interpreted as
 a shell command. If you need shell syntax, run a shell explicitly. If both `check.argv` and the
@@ -896,6 +1071,17 @@ it can reach a new draft PR only if your controller grants that publication.
 Every job must set positive, finite CPU, memory and process limits. If a requested limit exceeds
 the worker's configured maximum, or the runtime can't enforce it, co:op refuses the job instead of
 silently lowering the value.
+
+The job's `limits` cap its turns, its queue and its patch pages:
+
+| Field | Meaning | Accepted range |
+| --- | --- | --- |
+| `max_turns` | Turns the session may run | 1 to 10,000 |
+| `max_queued_turns` | Turns that may wait in the queue | 1 to 1,000 |
+| `max_queued_bytes` | Prompt bytes that may wait in the queue | 1 byte to 64 MiB |
+| `turn_timeout_ms` | One turn's model timeout, in milliseconds | 1 to 86,400,000 (24 hours) |
+| `warm_idle_timeout_ms` | How long a warm session may stay idle. `0` starts a new process for each turn. See [Lifecycle](#lifecycle). | 0 to 3,600,000 (1 hour) |
+| `max_patch_bytes` | The largest `patch_limit` for a page of [changes](#changes), and the size limit of a review's patch preview | 1 byte to 1 MiB |
 
 co:op refuses retries that change the saved job. Task text and repository settings can't change
 what the worker is allowed to run. Your controller may use repository defaults, but it must choose
@@ -930,48 +1116,75 @@ A job can also include a version 1 `preset`. Its `name`, `lead_prompt` and order
 `mode`, `targets`, routing hints in `when`, and the contents of its `prompt`.
 Every target includes one explicit account. A read-only job can use consult or
 native roles. A delegate needs a writable job. The connector proves
-`job-preset:1` before a controller places one. To export a global preset with
-its current prompts and default accounts, run `coop presets NAME --export-job`.
+`job-preset:1` before a controller places one. To export a global preset, such as
+`~/.config/coop/presets/review/`, with its current prompts and default accounts:
+
+```bash
+coop presets review --export-job > review-preset.json
+```
+
 The output contains the job's `targets` and `preset` fields. Publish a new export
 when approving a changed preset. Admitted jobs keep their original contents.
 
-After each prompt, the worker records a `preset.peer` event for each configured role.
-Each event gives the role, its mode, its reported status and its failed attempt count.
-Consult and delegate wrappers report calls from that prompt, including unsuccessful attempts before a fallback.
-Statuses are `answered`, `failed`, `not_called` and `unknown`. Native roles and incomplete reports
-show `unknown`. The same worker process can handle several prompts, each with its own report.
+After each prompt, the worker records a `preset.peer` event for each configured role, with the
+role, its mode, its reported status and its failed attempt count.
 
-Work gets its own Compose project and default network, and services get finite job resource caps.
-At least one service must join the default network. Custom-only network topologies are refused
-before startup. Service aliases and additional project networks are preserved. Required setup
-failures stop the command. Host ports and globally named/external volumes are refused or
-removed from the job setup. Named data volumes survive ordinary turns on the same worker.
-Anonymous volumes and tmpfs are disposable. Final discard removes owned containers, networks and
-named volumes before deleting the workspace, using immutable labels even if project files changed.
-A replacement worker reconstructs test services. Checkpoints do not transfer database volumes.
-An open controller job exposes its service catalog at `GET /v1/sessions/{id}/services`.
-Each entry identifies the service name, declared numeric TCP `expose` ports, runtime state and
-current full container ID. A missing service has state `absent`. For a present container,
-`GET /v1/sessions/{id}/services/{name}/logs?container={id}&cursor={cursor}` returns retained
-stdout and stderr records. Omit the cursor on the first read. A cursor also permits polling at
-the end and becomes unusable if the logs rotate past it. The worker filters credential-shaped
-records before transport. Ryker stores pages as encrypted response bodies and applies its own
-secret redaction when displaying them.
+Consult and delegate wrappers report calls from that prompt, including unsuccessful attempts
+before a fallback. Statuses are `answered`, `failed`, `not_called` and `unknown`. Native roles and
+incomplete reports show `unknown`. The same worker process can handle several prompts, each with
+its own report.
 
-Workers advertising `service-relay:1` can open an outbound, placement-scoped connection on
-request. Ryker's operator command `scripts/compose.sh fleet-forward JOB_UUID SERVICE PORT`
-prints a private loopback HTTP URL. The worker needs the matching trusted helper image
-installed by `coop net setup`. Stopping the preview closes the local listener. A changed
-placement, revoked certificate, completed job or expired ten-minute grant closes the tunnel.
+#### Project services
+
+Work gets its own Compose project and default network, and services get finite job resource caps:
+
+- At least one service must join the default network. Custom-only network topologies are refused
+  before startup. Service aliases and additional project networks are preserved.
+- Required setup failures stop the command.
+- Host ports and globally named/external volumes are refused or removed from the job setup.
+- Named data volumes survive ordinary turns on the same worker. Anonymous volumes and tmpfs are
+  disposable.
+- Final discard removes owned containers, networks and named volumes before deleting the
+  workspace, using immutable labels even if project files changed.
+- A replacement worker reconstructs test services. Checkpoints do not transfer database volumes.
 
 A candidate's `review.compose` can replace the Work stack with a separate disposable review stack.
 
+An open controller job exposes its service catalog at `GET /v1/sessions/{id}/services`. Each entry
+identifies the service name, declared numeric TCP `expose` ports, runtime state and current full
+container ID. A missing service has state `absent`.
 
-co:op computes the job digest itself. It writes the job's JSON the way Go's `encoding/json`
-does: no extra whitespace, object keys in sorted order, and `&`, `<` and `>` inside strings
-escaped as `\u0026`, `\u003c` and `\u003e`. U+2028 and U+2029 become `\u2028` and `\u2029`. Tab,
-backspace and form feed become `\t`, `\b` and `\f`, and other control characters become lowercase
-`\u00xx`. The digest is the SHA-256 of those bytes, in lowercase hex. If it differs from
+For a present container,
+`GET /v1/sessions/{id}/services/{name}/logs?container={id}&cursor={cursor}` returns retained
+stdout and stderr records. Omit the cursor on the first read, and pass the last page's `cursor` to read on. A cursor also
+permits polling at the end and becomes unusable if the logs rotate past it. The worker filters
+credential-shaped records before transport. Ryker stores pages as encrypted response bodies and
+applies its own secret redaction when displaying them.
+
+Workers advertising `service-relay:1` can open an outbound, placement-scoped connection on
+request. Ryker's operator command prints a private loopback HTTP URL:
+
+```bash
+scripts/compose.sh fleet-forward <job-uuid> <service> <port>
+```
+
+The worker needs the matching trusted helper image installed by `coop net setup`. Stopping the
+preview closes the local listener. A changed placement, revoked certificate, completed job or
+expired ten-minute grant closes the tunnel.
+
+#### Job digest and version
+
+co:op computes the job digest itself. It writes the job's JSON the way Go's `encoding/json` does,
+with no extra whitespace and object keys in sorted order. Inside strings:
+
+| Character | Written as |
+| --- | --- |
+| `&`, `<`, `>` | `\u0026`, `\u003c`, `\u003e` |
+| U+2028, U+2029 | `\u2028`, `\u2029` |
+| Tab, backspace, form feed | `\t`, `\b`, `\f` |
+| Other control characters | Lowercase `\u00xx` |
+
+The digest is the SHA-256 of those bytes, in lowercase hex. If it differs from
 `expected_job_digest`, co:op refuses the session with `invalid_request`.
 
 To check your encoder, use the [digest test vectors](../testdata/protocol/job-digest-v2.json). Each
@@ -1016,10 +1229,24 @@ state, prompts and credentials.
 | Method | Path | Body/query |
 | --- | --- | --- |
 | `POST` | `/v1/sessions` | `task`, `job`, `expected_job_digest`, and optional `controller_tools` and `secrets` |
-| `GET` | `/v1/sessions?after=<session_id>&limit=100` | Oldest first. `limit` is `1..1000`. To read the next page, pass the last session ID you received as `after`. An empty page means you have seen every session. An unknown `after` is `400 invalid_request`. |
+| `GET` | `/v1/sessions?after=<session_id>&limit=100` | Oldest first. `limit` is `1..1000`. |
 | `GET` | `/v1/sessions/{session_id}` | none |
-| `POST` | `/v1/sessions/{session_id}/prepare` | `expected_revision`. The job must turn on warm execution. Returns the session. Prepare records no operation. A failure to start uses the code a failed turn would carry. Retry `503` `warm_limit_reached` (all warm slots busy), `rate_limited` or `acp_timeout` later. Fix the session for `409` `credential_projection_error` or `invalid_session_target`. `500` `acp_process_error` or `acp_protocol_error` means the agent process failed. `503` `session_cleanup_error` means a runtime is waiting for cleanup. |
-| `POST` | `/v1/sessions/{session_id}/workspace` | `expected_revision`, `task`. The session must be open, writable and unused. |
+| `POST` | `/v1/sessions/{session_id}/prepare` | `expected_revision`. The job must turn on warm execution. Returns the session. |
+| `POST` | `/v1/sessions/{session_id}/workspace` | `expected_revision`, `task`. The session must be open, writable and unused. See [Task binding](#task-binding). |
+
+To read the next page of sessions, pass the last session ID you received as `after`. An empty page
+means you have seen every session. An unknown `after` is `400 invalid_request`.
+
+Prepare starts the warm session's agent process before the first turn, and records no operation.
+A failure to start uses the code a failed turn would carry:
+
+| Answer | What to do |
+| --- | --- |
+| `503 warm_limit_reached` | All warm slots are busy. Retry later. |
+| `503 rate_limited`, `503 acp_timeout` | Retry later. |
+| `409 credential_projection_error`, `409 invalid_session_target` | Fix the session. |
+| `500 acp_process_error`, `500 acp_protocol_error` | The agent process failed. |
+| `503 session_cleanup_error` | A runtime is waiting for cleanup. |
 
 A session stored in `readonly` or `bare` mode is quarantined at startup and never runs. A new turn
 returns `invalid_session_state`. Retire its record as described under quarantine, or close and
@@ -1031,14 +1258,29 @@ discard it with a co:op build at or before commit 29133b0e.
 and binds the session to it. Send it before the first turn. The body holds `expected_revision`
 and a `task` object:
 
-- `offer_ref`: your stable reference for the approved task. It is 1 to 256 bytes of letters,
-  digits, `_`, `.`, `:` and `-`.
-- `title`: one line, up to 120 bytes.
-- `prompt`: up to 12,000 bytes.
-- `success_checks`: 1 to 20 distinct items, each up to 1,000 bytes.
-- `authority_limits`: up to 20 distinct items, each up to 500 bytes.
-- `instruction_ref` (optional): one reference, with the same rules as `offer_ref`.
-- `source_refs`: up to 20 distinct references, with the same rules as `offer_ref`.
+```json
+{
+  "expected_revision": 1,
+  "task": {
+    "offer_ref": "offer:checkout-idempotency",
+    "title": "Make POST /checkout idempotent",
+    "prompt": "A retried checkout request creates a second order.",
+    "success_checks": ["A retry returns the first order."],
+    "authority_limits": ["Don't change the public API."],
+    "source_refs": ["issue:482"]
+  }
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `offer_ref` | Your stable reference for the approved task: 1 to 256 bytes of letters, digits, `_`, `.`, `:` and `-`. |
+| `title` | One line, up to 120 bytes. |
+| `prompt` | Up to 12,000 bytes. |
+| `success_checks` | 1 to 20 distinct items, each up to 1,000 bytes. |
+| `authority_limits` | Up to 20 distinct items, each up to 500 bytes. |
+| `instruction_ref` | Optional. One reference, with the same rules as `offer_ref`. |
+| `source_refs` | Up to 20 distinct references, with the same rules as `offer_ref`. |
 
 Every string must be valid UTF-8, not blank and free of NUL. The encoded task is capped at
 64 KiB. co:op adds the task to the workspace's task queue as a to-do task, with one subtask per
@@ -1069,29 +1311,35 @@ Repeating the exact binding leaves the session unchanged.
 A credential found in newly exported content refuses capture with HTTP 409
 `invalid_session_state`, including on replay of the same operation key. The workspace remains
 intact and no checkpoint bundle is published. Correct the content before requesting a new capture.
-One case answers `503` instead, when the job's default branch couldn't be checked. The table
-under the v2 checkpoint description lists every answer.
+One case answers `503` instead, when the job's default branch couldn't be checked.
+[When capture finds a secret](#when-capture-finds-a-secret) lists every answer.
 
-Other workspace states you can fix also refuse with `409 invalid_session_state` and say why:
-unresolved Git conflicts, changed submodules, an untracked link or special file, too many or too
-large untracked files, a missing or changed bound task, or a restore that must finish first.
-Restore answers `400 invalid_request` for a malformed descriptor or bundle, or a bundle it must
-not apply (submodule changes, an unused LFS object, a file that would replace fork authority, a
-task offer other than the session's task). It also answers `400 invalid_request` when `Content-Length` is missing or differs from the descriptor's
-size, and `415` when the content type differs from the descriptor's. A worker fault stays
-`500 internal_error`.
+The other refusals of capture and restore:
 
-The bundle download answers `404 operation_not_found` when the operation isn't a finished
-checkpoint, and the same code with the detail `workspace checkpoint bundle is no longer stored`
-when cleanup has removed the bundle. Neither is worth a retry. A `500` means the worker couldn't
-read its own store, so retry that one.
+| Answer | When |
+| --- | --- |
+| `409 invalid_session_state` | A workspace state you can fix: unresolved Git conflicts, changed submodules, an untracked link or special file, too many or too large untracked files, a missing or changed bound task, or a restore that must finish first. The detail says which. |
+| `400 invalid_request` | Restore gets a malformed descriptor or bundle, or a bundle it must not apply: submodule changes, an unused LFS object, a file that would replace fork authority, or a task offer other than the session's task. |
+| `400 invalid_request` | Restore's `Content-Length` is missing or differs from the descriptor's size. |
+| `415` | Restore's content type differs from the descriptor's. |
+| `500 internal_error` | A worker fault. |
+
+The bundle download answers:
+
+| Answer | When | Retry |
+| --- | --- | --- |
+| `404 operation_not_found` | The operation isn't a finished checkpoint. | No |
+| `404 operation_not_found`, `workspace checkpoint bundle is no longer stored` | Cleanup has removed the bundle. | No |
+| `500` | The worker couldn't read its own store. | Yes |
+
+#### Capture and restore
 
 To capture a checkpoint, the session must be idle, writable and bound to a task. You can capture an
 open, exhausted or closed session, but not a discarded one. Capture keeps a closed session closed
 and can't restart model execution. To restore a checkpoint, create an unused replacement session
 with the same authorized base, and with the checkpoint's task offer (its bound task's `offer_ref`)
 as the create request's `task`. Both requests require an idempotency key. Restore uses
-the content type `application/vnd.coop.workspace-checkpoint.v2+tar`, and its Content-Length must
+the content type `application/vnd.coop.workspace-checkpoint.v2+tar`, and its `Content-Length` must
 match the descriptor.
 
 A v2 checkpoint streams Git objects with their types and verified LFS files. It includes new
@@ -1099,6 +1347,8 @@ commits, the final tracked tree, untracked files and task state. Restoring it re
 HEAD and working tree, but not the original split between staged and unstaged changes. The bundle
 holds files only, so restore recreates the four task-state folders of `.agent/tasks` itself.
 Other empty folders are not restored.
+
+#### When capture finds a secret
 
 A checkpoint leaves out Git objects the restoring worker can fetch from the job's
 authorized source. That always covers the session's base. When the work was rebased onto, or merged,
@@ -1161,6 +1411,8 @@ controller must still grant read access to the job's source. Restore the new che
 and after a restore `503`, retry with a new key on the same unused replacement session. If capture
 is refused again, the table above says why.
 
+#### Limits and interrupted restores
+
 Changed submodule commits need a separate authorized process to keep and verify their data, so
 checkpoints refuse them, including intermediate submodule changes that were later reverted.
 
@@ -1191,7 +1443,8 @@ Submit a turn:
 curl --unix-socket "$SOCKET" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: controller:turn:01J...' \
-  -d '{"expected_revision":1,"prompt":"Investigate the failing readiness check."}' \
+  -d '{"expected_revision":1,
+       "prompt":"Investigate the failing readiness check."}' \
   http://localhost/v1/sessions/remote_.../turns
 ```
 
@@ -1223,17 +1476,32 @@ and `session.target_rotated` event. For a completed turn, `assistant_message` is
 to show the user. co:op doesn't publish hidden reasoning, raw tool calls, raw ACP frames or box
 logs in that response.
 
-A completed turn's `stop_reason`, also in its `turn.completed` event, says why the agent stopped.
-`end_turn` is a finished answer. `max_tokens` (the agent ran out of output tokens),
-`max_turn_requests` (it hit its request limit) and `refusal` (it declined) still complete the turn
-with whatever reply the agent gave, so check the reason before you treat `assistant_message` as
-final. With semantic validation, the candidate carries the reason while it waits and keeps it when
-you accept it. A turn the agent ends with an error fails with `acp_agent_error`. `acp_cancelled`
-means the turn was really cancelled.
+A completed turn's `stop_reason`, also in its `turn.completed` event, says why the agent stopped:
 
-A completed turn includes `usage` when the adapter reports it. The fields are `input_tokens`,
-`cached_input_tokens`, `output_tokens`, `reasoning_tokens` and, when available, the provider's
-`cost_usd`. Check `cost_recorded` to distinguish a reported zero cost from a missing cost: it is
+| `stop_reason` | Meaning |
+| --- | --- |
+| `end_turn` | A finished answer. |
+| `max_tokens` | The agent ran out of output tokens. |
+| `max_turn_requests` | The agent hit its request limit. |
+| `refusal` | The agent declined. |
+
+The last three still complete the turn with whatever reply the agent gave, so check the reason
+before you treat `assistant_message` as final. With semantic validation, the candidate carries the
+reason while it waits and keeps it when you accept it. A turn the agent ends with an error fails
+with `acp_agent_error`. `acp_cancelled` means the turn was really cancelled.
+
+A completed turn includes `usage` when the adapter reports it:
+
+| Field | What it holds |
+| --- | --- |
+| `input_tokens` | fresh input tokens |
+| `cached_input_tokens` | cached input tokens |
+| `output_tokens` | output tokens |
+| `reasoning_tokens` | reasoning tokens |
+| `cost_usd` | the provider's cost, when available |
+| `cost_recorded` | `true` only when the provider reported a cost |
+
+Check `cost_recorded` to distinguish a reported zero cost from a missing cost: it is
 `true` only when the provider reported a cost, and it is left out otherwise. A `usage` object
 without `cost_recorded`, as Codex turns report it, means no cost was recorded, not a free turn.
 
@@ -1260,11 +1528,15 @@ co:op inspects text tool updates one frame at a time and then discards them, so 
 fail only because its tool updates add up to a large transcript. Separate limits still apply to
 assistant text, each incoming frame, the turn's duration and saved output artifacts.
 
-Only PNG, JPEG, WebP and GIF are accepted. A turn returns at most five images. Images from tool
-updates and files in the turn's directory share that limit, and a repeated image is kept once. A
-file in that directory without a `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` extension is ignored.
-co:op rejects symlinks, special files, mismatched content, a sixth image, a file over 8 MiB, or
-more than 8 MiB in total.
+Images follow these rules:
+
+- Only PNG, JPEG, WebP and GIF are accepted.
+- A turn returns at most five images. Images from tool updates and files in the turn's directory
+  share that limit, and a repeated image is kept once.
+- A file in that directory without a `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` extension is
+  ignored.
+- co:op rejects symlinks, special files, mismatched content, a sixth image, a file over 8 MiB, or
+  more than 8 MiB in total.
 
 co:op removes the temporary output directory before completing the turn, so generated charts don't
 become repository changes. The container sees the path `.coop-output/...`, but its files are
@@ -1293,14 +1565,17 @@ session. Save the last sequence you processed, and after a disconnect, request `
 to continue from that point.
 
 Events stored privately for the worker's owner include the identity, sequence, turn ID, type,
-version, timestamp and payload. Tool evidence has size limits but may include filesystem paths,
-arguments, results and diffs. Events describing tool starts and finishes, thoughts, progress, plans,
-permission decisions and sent prompts also carry `checkout_root`. The connector reads it to remove
-the checkout path before forwarding the event.
+version, timestamp and payload.
+
+Tool evidence has size limits but may include filesystem paths, arguments, results and diffs.
+Events describing tool starts and finishes, thoughts, progress, plans, permission decisions and
+sent prompts also carry `checkout_root`. The connector reads it to remove the checkout path before
+forwarding the event.
 
 The connector forwards a filtered version of activity events to the controller. It includes tool
 titles, inputs and results, plus the model's thoughts, progress and plan, with the session's host
-checkout path removed. Each field has a size limit:
+checkout path removed. The thought above reaches the controller as
+`The failing test is lib/a_test.go.` Each field has a size limit:
 
 | Field | Limit |
 | --- | --- |
@@ -1340,7 +1615,7 @@ session.target_rotated
 session.parked
 session.closed
 workspace.discarded
-network                 # one sealed filtered run's outcome: run_id, grouped denials, alerts
+network                 # a filtered run: run_id, denials, alerts
 ```
 
 co:op records a `network` event for blocked requests when a filtered run's network record is
@@ -1372,18 +1647,18 @@ Activity events describe what the model does during a turn. co:op records them b
 that ends the turn, so a client that stops polling at `turn.completed` has already received
 that turn's activity events:
 
-```text
-tool.started            # tool_call_id, title, kind, input, path_context
-tool.completed          # tool_call_id, title, kind, status, input, output, content, locations, terminal_exit, path_context
-model.plan              # entries
-model.thought           # text
-model.progress          # outward commentary text, not private reasoning
-permission.decided      # tool_call_id, title, outcome, option_id, option_kind
-activity.elided         # dropped, reason
-provider.backoff        # attempt, target, next_target, retry_after_seconds, reset_at, all_limited_until
-provider.alive          # frames, bytes, last_kind
-prompt.sent             # version, state, text_sha256, text_bytes, parts, blocks
-```
+| Event | Payload fields |
+| --- | --- |
+| `tool.started` | `tool_call_id`, `title`, `kind`, `input`, `path_context` |
+| `tool.completed` | `tool_call_id`, `title`, `kind`, `status`, `input`, `output`, `content`, `locations`, `terminal_exit`, `path_context` |
+| `model.plan` | `entries` |
+| `model.thought` | `text` |
+| `model.progress` | `text`: outward commentary, not private reasoning |
+| `permission.decided` | `tool_call_id`, `title`, `outcome`, `option_id`, `option_kind` |
+| `activity.elided` | `dropped`, `reason` |
+| `provider.backoff` | `attempt`, `target`, `next_target`, `retry_after_seconds`, `reset_at`, `all_limited_until` |
+| `provider.alive` | `frames`, `bytes`, `last_kind` |
+| `prompt.sent` | `version`, `state`, `text_sha256`, `text_bytes`, `parts`, `blocks` |
 
 When the provider reports it, `terminal_exit` contains the command's numeric `exit_code`, its
 termination `signal` or both. These fields are separate from the output, so truncating an output
@@ -1433,15 +1708,27 @@ needs a timeout for turns that go completely silent.
 
 `prompt.sent` records each prompt co:op sent to the model. `state` is `sent`, `failed` or
 `uncertain`, and `text_sha256` and `text_bytes` describe the whole text. `parts` splits that text
-in order: your prompt (`caller_prompt`) and output schema (`output_schema`) appear only as `sha256`
-and `bytes`, while the text co:op wrote around them is a `text` part, or `omitted` when it is too
-large. `blocks` lists the attached images and resources by `type`, `name`, `media_type`, `sha256`
-and `bytes`. Rebuild the text from your own prompt and compare digests to prove what the model got.
+in order, and each part's `kind` says what it holds:
+
+| `kind` | The part |
+| --- | --- |
+| `caller_prompt` | Your prompt, as `sha256` and `bytes` only. |
+| `output_schema` | Your output schema, as `sha256` and `bytes` only. |
+| `text` | Text co:op wrote around them, with `text`, `sha256` and `bytes`. |
+| `omitted` | Such text when it is too large, as `sha256` and `bytes` only. |
+
+`blocks` lists the attached images and resources by `type`, `name`, `media_type`, `sha256` and
+`bytes`. Rebuild the text from your own prompt and compare digests to prove what the model got.
 
 The connector forwards `prompt.sent` too, without `checkout_root`. It sends a `text` part that
-looks like a secret, contains the checkout path or is too large as `withheld`, with a `reason`. It
-leaves out `last_kind` from `provider.alive`, `option_id` from `permission.decided` and `reason`
-from `activity.elided`, which only the worker's own events route carries.
+looks like a secret, contains the checkout path or is too large as `withheld`, with a `reason`.
+These fields reach only the worker's own events route:
+
+| Event | Field the connector leaves out |
+| --- | --- |
+| `provider.alive` | `last_kind` |
+| `permission.decided` | `option_id` |
+| `activity.elided` | `reason` |
 
 A turn fails with `acp_quiet` if the model sends nothing for 15 minutes after its tools have
 answered. Only the model's text, thoughts, plans and tool calls count as output, and liveness events
@@ -1492,8 +1779,8 @@ curl --unix-socket "$SOCKET" \
 - the immutable `base_commit`, the current `fork_head` and `fork_tree`, and the current
   `parent_head`
 - the fixed `admitted_source_tree`, for a repository-backed session with a source binding
-- paths classified as committed, staged, unstaged, untracked or conflicted
-- ahead and behind counts, and base-to-head divergence counts
+- paths classified as `committed`, `staged`, `unstaged`, `untracked` or `conflicts`
+- ahead and behind counts, and base-to-head divergence counts, in `parent_divergence`
 - a page of the binary patch, with a size limit
 - `patch_digest`, the exact `patch_bytes`, `patch_offset`, `patch_next_offset` and `patch_has_more`
 
@@ -1507,12 +1794,19 @@ repository. Without a grant it fails with `503 repository_unavailable`, or
 `409 invalid_session_state` when the controller refuses the grant with `403`
 ([Errors](#errors)). A session without a source has no parent to fetch.
 
-To fetch the next patch page, call
-`GET /v1/sessions/{session_id}/changes?patch_offset=<next>&patch_limit=<bytes>`. `patch_limit`
-can't exceed the job's `max_patch_bytes`, and offsets can't exceed 1 GiB. Check `patch_digest` as
-you page through the result. If it changes, start again at offset zero so you don't combine pages
-from different patches. The `truncated` field is true whenever the response contains less than the
-complete patch.
+To fetch the next patch page, pass the last page's `patch_next_offset` as `patch_offset`, and a
+`patch_limit` in bytes:
+
+```bash
+curl --unix-socket "$SOCKET" --get \
+  --data patch_offset=65536 --data patch_limit=65536 \
+  http://localhost/v1/sessions/remote_.../changes
+```
+
+`patch_limit` can't exceed the job's `max_patch_bytes`, and offsets can't exceed 1 GiB. Check
+`patch_digest` as you page through the result. If it changes, start again at offset zero so you
+don't combine pages from different patches. `patch_has_more` says whether pages remain, and
+`truncated` is true whenever the response contains less than the complete patch.
 
 For an operator fleet verification job, request the unpaged changes with
 `verification_turn` and `candidate_sha256`. co:op checks that exact pending candidate
@@ -1530,10 +1824,12 @@ changes returns `409 invalid_session_state` with a detail that says the session 
 ### Network
 
 ```bash
-curl --unix-socket "$SOCKET" http://localhost/v1/sessions/remote_.../network
-curl --unix-socket "$SOCKET" http://localhost/v1/sessions/remote_.../network/connections
-curl --unix-socket "$SOCKET" http://localhost/v1/sessions/remote_.../network/explanations/<event_id>
-curl --unix-socket "$SOCKET" http://localhost/v1/sessions/remote_.../network/receipt
+session=http://localhost/v1/sessions/remote_...
+curl --unix-socket "$SOCKET" "$session/network"
+curl --unix-socket "$SOCKET" "$session/network/connections"
+curl --unix-socket "$SOCKET" \
+  "$session/network/explanations/<event_id>"
+curl --unix-socket "$SOCKET" "$session/network/receipt"
 ```
 
 These four endpoints only read data. They don't probe a gateway or approve, grant or expand
@@ -1586,7 +1882,8 @@ different destinations, rules or disclosure settings.
 ### Session evidence
 
 ```bash
-curl --unix-socket "$SOCKET" http://localhost/v1/sessions/remote_.../evidence
+curl --unix-socket "$SOCKET" \
+  http://localhost/v1/sessions/remote_.../evidence
 ```
 
 This endpoint returns a versioned, size-limited report for a controller's session-inspection page.
@@ -1656,7 +1953,8 @@ if your controller needs that history. If a bound task's folder is missing, the 
 curl --unix-socket "$SOCKET" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: controller:review:01J...' \
-  -d '{"expected_revision":12,"commit_message":"Add per-worker memory metrics"}' \
+  -d '{"expected_revision":12,
+       "commit_message":"Add per-worker memory metrics"}' \
   http://localhost/v1/sessions/remote_.../review
 ```
 
@@ -1678,13 +1976,24 @@ returns:
 
 - the creation base, source, parent and candidate commit and tree identities
 - the saved PR number, ref and head, when the session came from an existing PR
-- the rebase and check results, including the startup error text in `gate_error` if startup failed
+- the rebase result in `rebase`, `clean` or `conflict`, and the check result in `gate`
 - `gate_output`: the check command, its `exit_code` if it returned one, the number of saved output
   bytes and whether all output was kept (`complete` confirms it was, `incomplete` explains what is
   missing, and `lost` means no output was kept)
 - policy findings, with a size limit
 - a size-limited inline preview of the patch from the parent tree to the candidate tree
-- `patch_truncated`, `candidate_retained`, `publishable` and stable not-publishable reason codes
+- `patch_truncated`, `candidate_retained`, `publishable` and stable reason codes in
+  `not_publishable_reasons`
+
+| `gate` | The check |
+| --- | --- |
+| `passed` | passed |
+| `failed` | failed |
+| `none` | isn't configured |
+| `startup_error` | couldn't start. `gate_error` holds the startup error text. |
+| `not_run` | didn't run, as after a rebase conflict |
+
+#### How the check runs
 
 The saved job's `check.argv` is the only remote review command. The worker's `COOP_GATE`, the
 parent's `gate:` and candidate changes can't replace it. The first two still apply to ordinary
@@ -1698,7 +2007,7 @@ turns. It also applies the candidate's [`review:` settings](configuration.md#rev
 Where the job and `review.env` set the same variable, the job's value wins. Project defaults in
 `runtime.environment` apply below `review.env`. The check uses the
 same granted project toolchain or worker-configured image as the turns. Without a project runtime,
-it continues to use the worker-configured image, or locked filtered client image.
+it continues to use the worker-configured image, or co:op's client image for a filtered job.
 
 The check can create ignored build files in its temporary checkout. If it changes the reviewed
 source, the result can't be published. The worker also refuses to publish a review whose check
@@ -1733,16 +2042,23 @@ co:op scans the changes between the parent and candidate for secrets, including 
 Git objects and LFS files. If LFS attributes changed, it also scans the resulting LFS files. If any
 content can't be read, review fails, because co:op doesn't assume that unreadable content is safe.
 
-`publishable` tells you whether this exact candidate passed the requirements for publication.
-It doesn't grant permission to push or merge. It is false when there is:
+#### When a candidate can be published
 
-- a conflict
-- no configured check, or a check that failed
-- a startup failure
-- findings from policy checks
-- a changed parent or source
-- a remaining fork-worker record, even if its process has exited
-- no changes to publish
+`publishable` tells you whether this exact candidate passed the requirements for publication.
+It doesn't grant permission to push or merge. It is false when `not_publishable_reasons` lists any
+of these codes:
+
+| Reason | The candidate has |
+| --- | --- |
+| `rebase_conflict` | a conflict |
+| `gate_not_configured` | no configured check |
+| `gate_failed` | a check that failed |
+| `gate_startup_error` | a check that couldn't start |
+| `gate_modified_candidate` | a check that changed the reviewed source |
+| `policy_findings` | findings from policy checks |
+| `parent_moved`, `source_moved` | a changed parent or source |
+| `fork_owner_active` | a remaining fork-worker record, even if its process has exited |
+| `no_changes` | no changes to publish |
 
 `candidate_retained` tells you whether co:op saved the exact candidate, which it can do even if the
 check is missing or fails. Saving it doesn't authorize publication.
@@ -1771,7 +2087,12 @@ as printed, whether the gate passes or fails. Read the output page by page with
 a cursor:
 
 ```json
-{"output":"1 test, 1 failure\n…","next_cursor":"1048576","bytes":1843200,"complete":true}
+{
+  "output": "1 test, 1 failure\n…",
+  "next_cursor": "1048576",
+  "bytes": 1843200,
+  "complete": true
+}
 ```
 
 Each page contains at most 1 MiB of output and ends at a character boundary. Invalid UTF-8 bytes
@@ -1811,23 +2132,38 @@ while running. Use the operation key to check its state, then fetch
 If the worker refused the publish, a retry with the same key returns that saved error with its
 status again, as other mutations do. It never answers `202` for a publish that already failed.
 
-The result is one of:
+The result's `status` is one of:
 
-- `published`, with the exact commit, tree and PR result
-- `published_target_changed`, when the commit was pushed but the PR changed during the operation
-- `published_target_unverified`, when the commit was pushed but its PR view could not be confirmed
-- `conflict`, with the verified existing PR and its observed remote head
-- `refused`, with a stable error code
+| `status` | Meaning |
+| --- | --- |
+| `published` | The commit was pushed. The result has the exact commit, tree and PR result. |
+| `published_target_changed` | The commit was pushed, but the PR changed during the operation. |
+| `published_target_unverified` | The commit was pushed, but its PR view could not be confirmed. |
+| `conflict` | The result has the verified existing PR and its observed remote head. |
+| `refused` | The result has a stable `error_code`. |
 
 Treat any `error_code` you don't recognise on a `refused` publication as a final refusal: don't
 retry it, and publish to a new branch. Ignore fields you don't recognise in a publication result.
 Later versions may add codes and fields.
 
+#### Publication grants
+
 The worker requests fresh credentials from your authenticated controller at
 `POST /v1/coop-workers/jobs/{job_ref}/publication-grants`. The request identifies the session,
 job digest, review operation, original command key, repository and exact publication request.
 Your controller returns that same repository identity, a `token`, its `expires_at` time and
-the GitHub App's `actor_id`.
+the GitHub App's `actor_id`:
+
+```json
+{
+  "repository_ref": "repo:acme-app",
+  "github_repository": "acme/app",
+  "github_repository_id": 734512908,
+  "token": "ghs_...",
+  "expires_at": "2026-12-01T16:04:05Z",
+  "actor_id": 41898282
+}
+```
 
 Your controller decides whether publication is approved. co:op doesn't require a product-specific
 approval format. A `403` permanently refuses this operation. Temporary failures can be retried.
@@ -1836,19 +2172,26 @@ The worker sends Git and LFS data directly from the saved candidate to GitHub, a
 draft PR or updates the exact existing PR owned by the App. If a person has already marked that
 PR ready for review, co:op preserves that choice.
 
+#### When a publish is refused
+
 A first publish settles as `published` only with a GitHub App installation token and the `actor_id`
 of that App's bot user, because the worker accepts a PR it opened only when the bot is its author.
-A refusal in this mode doesn't always mean nothing was written. The worker looks for the PR
-first. When there is none, it pushes the branch and looks again before it opens one, because an
-earlier attempt may have opened it, so `publication_existing_pull_request_changed` can arrive
-after the push. The worker checks the PR GitHub returns after it opened the draft PR or updated
-its title and body, so `publication_pull_request_mismatch` can arrive after both writes. The
-branch and PR stay on GitHub. A personal token, or an `actor_id` that isn't the App's bot, gives
-exactly this result. A retry after a lost response that is refused before it sees the branch on
-GitHub reports `publication_push_outcome_unverified` instead, because an earlier attempt may have
-pushed (see below). Fix the grant, then check GitHub before you publish again: a later publish to the same
-branch is refused with `publication_existing_pull_request_changed` while an open PR the App doesn't
-own exists for it, so close that PR and publish to a new branch.
+A refusal in this mode doesn't always mean nothing was written. The worker:
+
+1. Looks for the PR.
+2. When there is none, pushes the branch and looks again before it opens one, because an earlier
+   attempt may have opened it. So `publication_existing_pull_request_changed` can arrive after the
+   push.
+3. Opens the draft PR or updates its title and body, then checks the PR GitHub returns. So
+   `publication_pull_request_mismatch` can arrive after both writes, and the branch and PR stay on
+   GitHub.
+
+A personal token, or an `actor_id` that isn't the App's bot, gives exactly this
+`publication_pull_request_mismatch` result. A retry after a lost response that is refused before it
+sees the branch on GitHub reports `publication_push_outcome_unverified` instead, because an earlier
+attempt may have pushed (see below). Fix the grant, then check GitHub before you publish again: a
+later publish to the same branch is refused with `publication_existing_pull_request_changed` while
+an open PR the App doesn't own exists for it, so close that PR and publish to a new branch.
 
 The worker never adopts, reopens or pushes to a branch whose PR someone else opened, even after
 that PR is closed. When every PR GitHub lists for the branch is closed and none is the App's own,
@@ -1863,21 +2206,25 @@ between, the refusal comes after the branch was pushed but never after a PR writ
 {
   "status": "refused",
   "error_code": "publication_branch_has_closed_pull_request",
-  "closed_pull_request": {"number": 3, "url": "https://github.com/example/repo/pull/3"}
+  "closed_pull_request": {
+    "number": 3,
+    "url": "https://github.com/example/repo/pull/3"
+  }
 }
 ```
 
 Publish to a new branch. A PR of the App's own that someone closed still refuses as
 `publication_existing_pull_request_changed`, so a publish never reopens what a person closed.
 
-To update an existing PR owned by a person, send `mode: "existing_pull_request"`, its exact
-number, branch, base branch and `expected_head`. This requires a review whose `parent_head`
-equals both that expected head and the job's selected commit, with a passed check and a publishable
-candidate. The worker proves the candidate
-descends from it, renews the controller grant after preparation, checks the PR again, and pushes
-with an explicit lease for that exact old commit. A newer or deleted branch is never overwritten.
-This mode never creates a PR or changes its title, body or draft state. `title` and `body` remain
-required bounded strings in the request but are unused in this mode.
+#### Update a person's PR
+
+To update an existing PR owned by a person, send `mode: "existing_pull_request"`, its exact number,
+branch, base branch and `expected_head`. This requires a review whose `parent_head` equals both that
+expected head and the job's selected commit, with a passed check and a publishable candidate. The
+worker proves the candidate descends from it, renews the controller grant after preparation, checks
+the PR again, and pushes with an explicit lease for that exact old commit. A newer or deleted branch
+is never overwritten. This mode never creates a PR or changes its title, body or draft state.
+`title` and `body` remain required bounded strings in the request but are unused in this mode.
 
 A confirmed push has a receipt even when the subsequent PR read fails or observes changed
 metadata. GitHub's PR view can lag a push by a few seconds, so the worker reads the PR again for
@@ -1888,18 +2235,25 @@ original branch, commit and PR identity. Its state is `changed_after_push` or
 available. A controller must report the warning and must not treat this as permission to resolve
 review threads or continue automatic edits.
 
+#### Lost responses and the publication journal
+
 In both modes the worker journals an attempted push before Git runs and retains confirmed results
 independently of command acknowledgements. A confirmed result replays without new credentials,
-even if the branch has changed since. If an earlier attempt has no confirmed result and a later one is
-refused before it sees the branch at the candidate (permission revoked, the branch changed, or a
+even if the branch has changed since. If an earlier attempt has no confirmed result and a later one
+is refused before it sees the branch at the candidate (permission revoked, the branch changed, or a
 PR the App doesn't own appeared), the terminal code is `publication_push_outcome_unverified`. A
-refusal found after the worker saw its branch at the candidate keeps its own code. The commit may already have been pushed. Check the
-frozen intent and GitHub history manually. Do not automatically retarget or start another fix.
+refusal found after the worker saw its branch at the candidate keeps its own code. The commit may
+already have been pushed. Check the frozen intent and GitHub history manually. Do not automatically
+retarget or start another fix.
 
 The journal is one small file per publish intent in the worker's `publication-results` folder. The
-service removes a file only when two things hold: the file was last written more than 30 days ago,
-and the publication operation with the intent's idempotency key has finished, as `succeeded` or
-`failed`. Operations are never deleted, and a finished one answers every later request with its key,
+service removes a file only when both of these hold:
+
+- The file was last written more than 30 days ago.
+- The publication operation with the intent's idempotency key has finished, as `succeeded` or
+  `failed`.
+
+Operations are never deleted, and a finished one answers every later request with its key,
 including a controller's redelivery, from its saved result without running the push again, so the
 file can no longer change an answer. The 30 days cover a state folder restored from an older copy.
 A file that belongs to a running or unknown operation stays. A file that co:op can't read and
@@ -1941,8 +2295,18 @@ The inode helps detect a replaced directory, but alone doesn't prove ownership.
 
 By default, co:op refuses to discard uncommitted or unmerged work. If your controller has separate
 permission to destroy that work, set `accept_dirty`, `accept_unmerged` or both when creating
-the plan. The plan itself still succeeds without them and reports `dirty` and `unmerged`. It is the
-discard that refuses.
+the plan:
+
+```json
+{
+  "expected_revision": 16,
+  "accept_dirty": true,
+  "accept_unmerged": true
+}
+```
+
+The plan itself still succeeds without them and reports `dirty` and `unmerged`. It is the discard
+that refuses.
 
 Execute that exact plan:
 
@@ -1959,23 +2323,16 @@ the current workspace with every recorded detail in the plan. If the plan is sta
 was replaced or work is running, nothing is deleted. Otherwise, co:op deletes the fork workspace and
 private ACP state, and saves a record that the session was discarded.
 
-A `plan_operation_id` that identifies some other kind of operation returns `400 invalid_request`. A
-plan that didn't finish, or that belongs to another session, returns `409 discard_plan_stale`: make
-a new plan. Neither attempted anything, so neither is `operation_uncertain`.
+A refused discard deletes nothing. None of these refusals attempted anything, so none is
+`operation_uncertain`:
 
-A discard while a publication of the session's review is still running returns
-`409 invalid_session_state`, `publication must finish before discarding its retained candidate`,
-and deletes nothing. A new plan doesn't help: wait until the publication finishes, then discard
-again under a new idempotency key. The same plan still works if the workspace hasn't changed.
-
-A discard refused because its plan no longer fits returns `409 discard_plan_stale`, deletes
-nothing, and you recover by making a new plan. The detail tells the cases apart:
-
-- If the workspace still matches the plan but the plan lacks the acknowledgement its work needs,
-  the detail gives the missing flag, for example `discard plan lacks accept_unmerged: ...`. Make a
-  new plan with that flag only if your controller may destroy that work.
-- If the workspace or session changed since the plan, the detail is
-  `discard plan no longer matches workspace state`. Inspect the session again before you plan.
+| Answer | Cause | What to do |
+| --- | --- | --- |
+| `400 invalid_request` | `plan_operation_id` identifies some other kind of operation. | Send the discard plan's operation ID. |
+| `409 discard_plan_stale` | The plan didn't finish, or belongs to another session. | Make a new plan. |
+| `409 discard_plan_stale`, `discard plan lacks ...` | The workspace still matches the plan, but the plan lacks the acknowledgement its work needs. The detail gives the missing flag, for example `discard plan lacks accept_unmerged: ...`. | Make a new plan with that flag, only if your controller may destroy that work. |
+| `409 discard_plan_stale`, `discard plan no longer matches workspace state` | The workspace or session changed since the plan. | Inspect the session again, then make a new plan. |
+| `409 invalid_session_state`, `publication must finish before discarding its retained candidate` | A publication of the session's review is still running. | Wait until the publication finishes, then discard again under a new idempotency key. A new plan doesn't help, and the same plan still works if the workspace hasn't changed. |
 
 At startup, the daemon blocks sessions whose workspace ownership it can't verify. This includes
 old session records without a store-owner binding, v1 reservations, and sessions whose fork record
@@ -2038,15 +2395,15 @@ to connect the client error, saved operation and supervisor log without opening 
 
 Common status mapping:
 
-| HTTP | Meaning |
-| --- | --- |
-| `400` | Invalid request, or a field exceeds its allowed limit |
-| `404` | Session, turn or operation not found |
-| `405` | `method_not_allowed`: the path exists but not for this method, such as a `GET` on a path that only takes `POST` |
-| `409` | Idempotency, operation fence, revision, state, queue, budget, resume, uncertainty or discard conflict |
-| `413` | Ordinary request body exceeds 128 KiB, or turn submission exceeds 12 MiB |
-| `500` | Internal failure. co:op leaves host paths and raw internal errors out of the response. |
-| `503` | The worker is not ready, or it temporarily can't verify or use the required repository, runtime, network or storage access |
+| HTTP | Meaning | Common codes |
+| --- | --- | --- |
+| `400` | Invalid request, or a field exceeds its allowed limit | `invalid_request` |
+| `404` | Session, turn or operation not found | `session_not_found`, `turn_not_found`, `operation_not_found` |
+| `405` | The path exists but not for this method, such as a `GET` on a path that only takes `POST` | `method_not_allowed` |
+| `409` | Idempotency, operation fence, revision, state, queue, budget, resume, uncertainty or discard conflict | `idempotency_conflict`, `operation_intent_conflict`, `operation_fenced`, `revision_conflict`, `invalid_session_state`, `queue_full`, `budget_exhausted`, `turn_not_runnable`, `native_session_conflict`, `operation_uncertain`, `discard_plan_stale`, `network_fingerprint_mismatch`, `credential_projection_error`, `invalid_session_target` |
+| `413` | Ordinary request body exceeds 128 KiB, or turn submission exceeds 12 MiB | `request_too_large` |
+| `500` | Internal failure. co:op leaves host paths and raw internal errors out of the response. | `internal_error`, `acp_process_error`, `acp_protocol_error`, `acp_quiet`, `acp_cancelled` |
+| `503` | The worker is not ready, or it temporarily can't verify or use the required repository, runtime, network or storage access | `not_ready`, `repository_unavailable`, `network_unavailable`, `storage_unavailable`, `session_cleanup_error`, `warm_limit_reached`, `rate_limited`, `acp_timeout` |
 
 `storage_unavailable` is a retryable `503`. The worker has reached its configured disk-space limits
 and won't create another workspace until space is freed. If `storage.refusal_reason` is
@@ -2130,8 +2487,14 @@ written as in `box.secrets`, and the job digest covers them. The create request'
 carries each value:
 
 ```json
-{"job": {"secrets": {"GH_TOKEN": ["GET https://api.github.com/repos/acme/app/**"]}},
- "secrets": {"GH_TOKEN": "ghp_..."}}
+{
+  "job": {
+    "secrets": {
+      "GH_TOKEN": ["GET https://api.github.com/repos/acme/app/**"]
+    }
+  },
+  "secrets": {"GH_TOKEN": "ghp_..."}
+}
 ```
 
 The worker refuses a create whose values don't match the job's secrets exactly, a line it can't
