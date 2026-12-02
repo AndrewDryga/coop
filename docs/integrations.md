@@ -36,13 +36,14 @@ coop login claude    # or codex / gemini / grok
   "agent_servers": {
     "coop": {
       "type": "custom",
-      "command": "coop",                                    // absolute path if Zed's PATH lacks ~/.local/bin
-      "args": ["acp"]                                       // no target: starts the first signed-in provider
+      "command": "coop",  // or the absolute path from step 1
+      "args": ["acp"]     // the first signed-in provider
     },
     "coop · second opinion": {
       "type": "custom",
       "command": "coop",
-      "args": ["acp", "claude:opus/xhigh", "--peer", "codex"] // a peer; the target sets the lead's model and effort
+      // Claude Opus leads, and Codex is a read-only peer
+      "args": ["acp", "claude:opus/xhigh", "--peer", "codex"]
     }
   }
 }
@@ -56,10 +57,36 @@ from step 1 as `command`.
 ### Pick the provider, model and account
 
 To choose the provider, model, reasoning effort and account a session starts on, add a target to
-`args` in the form `<agent>[:<model>][/<effort>][@<account>]`, such as
-`["acp", "claude:opus/xhigh@work"]`. A preset goes in the same place, as in `["acp", "frontier"]`.
+`args` in the form `<agent>[:<model>][/<effort>][@<account>]`. A preset goes in the same place:
+
+```jsonc
+{
+  "agent_servers": {
+    "coop · opus at work": {
+      "type": "custom",
+      "command": "coop",
+      "args": ["acp", "claude:opus/xhigh@work"]
+    },
+    "coop · frontier": {
+      "type": "custom",
+      "command": "coop",
+      "args": ["acp", "frontier"]
+    }
+  }
+}
+```
+
 Set the model, effort and account here, not in the editor's own defaults. The toolbar starts on
 the target's choices, and you can still change them during the thread.
+
+Options go in `args` after the target, like `"--peer", "codex"` in the setup example:
+
+| Option | What it does |
+| --- | --- |
+| `--peer <target>` | Starts a read-only peer agent. A peer takes no `@account`. Repeat it for more. |
+| `--egress <mode>` | Sets network access: `filtered` (the default), `open` or `offline`. |
+| `--allow-domain <host>` | Allows TLS to this exact host on port 443. Repeat it for more. |
+| `--egress-rules <path>` | Adds the network rules in this file. |
 
 Without a target, co:op checks Claude, Codex, Gemini and Grok in that order and starts the first
 signed-in provider on its default account. You can change the provider or choose a preset in the
@@ -80,7 +107,10 @@ If the editor must stay on your computer, set the custom agent's command to `ssh
     "coop · remote": {
       "type": "custom",
       "command": "ssh",
-      "args": ["-T", "dev@coop-host", "cd /srv/projects/my-repo && exec coop acp claude"]
+      "args": [
+        "-T", "dev@coop-host",
+        "cd /srv/projects/my-repo && exec coop acp claude"
+      ]
     }
   }
 }
@@ -111,10 +141,10 @@ those calls can reach, and co:op refuses an agent's requests for
 [files and terminals on your computer](#files-and-terminals-on-your-computer).
 
 co:op keeps an editor session's provider folder in
-`~/.config/coop/agents/<agent>/acp-homes/<repository-key>/home/`. Each repository has its own folder,
-shared by the provider's accounts, so you can switch accounts during a thread without losing the
-conversation or exposing another project's threads. `coop <agent>` and `coop loop` runs use
-separate homes.
+`~/.config/coop/agents/<agent>/acp-homes/<repository-key>/home/`. Each repository has its own
+folder, shared by the provider's accounts, so you can switch accounts during a thread without
+losing the conversation or exposing another project's threads. `coop <agent>` and `coop loop`
+runs use separate folders.
 
 ### The toolbar
 
@@ -166,13 +196,33 @@ starts. After you switch provider or account, the URLs reach the box the thread 
 
 ### Tracing a session
 
-To record a session's ACP traffic, run `touch ~/.config/coop/acp-debug` or set `COOP_ACP_TRACE=1`
-in the editor's agent environment. Each `coop acp` process then appends the traffic between the
-editor and the box to `~/.local/state/coop/acp-trace-<pid>.log`.
+To record a session's ACP traffic, create the `acp-debug` file:
 
-Creating the file also turns tracing on for `coop acp` processes that are already running, so you
-can use it after a problem appears. The trace contains prompts and file contents, so treat it as
-sensitive. See [Troubleshooting](https://coop.dryga.com/docs.html#troubleshooting).
+```bash
+touch ~/.config/coop/acp-debug   # turn tracing on
+rm ~/.config/coop/acp-debug      # new processes start without it
+```
+
+Or set `COOP_ACP_TRACE=1` in the custom agent's `env`:
+
+```jsonc
+{
+  "agent_servers": {
+    "coop": {
+      "type": "custom",
+      "command": "coop",
+      "args": ["acp"],
+      "env": { "COOP_ACP_TRACE": "1" }
+    }
+  }
+}
+```
+
+Each `coop acp` process then appends the traffic between the editor and the box to
+`~/.local/state/coop/acp-trace-<pid>.log`. Creating the file also turns tracing on for `coop acp`
+processes that are already running, so you can use it after a problem appears. The trace contains
+prompts and file contents, so treat it as sensitive. See
+[Troubleshooting](https://coop.dryga.com/docs.html#troubleshooting).
 
 ### Filtered networking
 
@@ -195,13 +245,32 @@ unsupported provider or preset, co:op refuses the session before launch.
 ### Forks
 
 To keep the agent's edits out of your checkout, run the editor session in a [fork](forks.md).
-Create the fork, as in `coop fork perf codex`, then set the custom agent's `args` to
-`["fork", "perf", "acp"]`. You review and merge the result on your computer without pushing the
-fork. Git-ignored files aren't copied into the fork, except those listed in
-`services.require_real_files`, but secrets already in Git history can remain.
+Create the fork first:
 
-The session starts the agent the fork was created with. To start another, add a target, as in
-`coop fork perf acp claude:opus`.
+```bash
+coop fork perf codex   # create the fork and start Codex
+```
+
+Then add a custom agent that opens it:
+
+```jsonc
+{
+  "agent_servers": {
+    "coop · perf fork": {
+      "type": "custom",
+      "command": "coop",
+      "args": ["fork", "perf", "acp"]
+    }
+  }
+}
+```
+
+You review and merge the result on your computer without pushing the fork. Git-ignored files
+aren't copied into the fork, except those listed in `services.require_real_files`, but secrets
+already in Git history can remain.
+
+The session starts the target the fork was created with, or the one it last switched to. To start
+another, add a target to `args`, as in `["fork", "perf", "acp", "claude:opus"]`.
 
 Add this custom agent with the parent project open in Zed, and co:op maps that directory to the
 fork inside the box. If the editor is open on an unrelated directory, co:op refuses the session.
@@ -214,10 +283,14 @@ preset and its current target, and co:op refuses a switch to another preset or t
 ### Services and custom images
 
 An editor session starts the project's services the way `coop up` does, so you don't need to run
-`coop up` first. With open networking, the session starts every service in `.agent/compose.yml`.
-With filtered networking, it starts the services your approved network rules allow, so add a rule
-for each service and run `coop approve`. Each session runs its own copy of the services and
-removes it, volumes and network included, when the session ends.
+`coop up` first:
+
+- With open networking, the session starts every service in `.agent/compose.yml`.
+- With filtered networking, it starts the services your approved network rules allow, so add a
+  rule for each service and run `coop approve`.
+
+Each session runs its own copy of the services and removes it, volumes and network included, when
+the session ends.
 
 A custom image must include the ACP adapters. An image built on co:op's box with
 `FROM ${COOP_BASE_IMAGE}`, as `coop init` sets up, already has them. On another base image, install
@@ -270,14 +343,17 @@ that box would have a network. The editor's log says what's wrong.
 
 ### Files and terminals on your computer
 
-ACP lets an agent ask the editor to work on your computer, outside the box. Requests such as
-`fs/read_text_file`, `fs/write_text_file` and `terminal/*` run through the editor, and a login
-button can run a command there.
+ACP lets an agent ask the editor to work on your computer, outside the box. Every editor session
+refuses these requests, whatever its network mode, and co:op doesn't tell the agent that the
+editor can handle them:
 
-Every editor session refuses these requests, whatever its network mode. co:op doesn't tell the
-agent that the editor can handle them, refuses any such request from the box and hides the login
-buttons. The agent can still ask you a question in the editor. An open session can also offer you
-a web link, and a filtered or offline session refuses any link the box chose.
+| The agent asks the editor to | In an editor session |
+| --- | --- |
+| read or write a file on your computer (`fs/read_text_file`, `fs/write_text_file`) | refused |
+| run a command in a terminal on your computer (`terminal/*`) | refused |
+| offer a login button, which can run a command there | hidden |
+| ask you a question | allowed |
+| offer you a web link | allowed in an open session. A filtered or offline session refuses any link the box chose. |
 
 The agent works on the project inside the box, so it reads what's saved on disk, not your unsaved
 edits.
@@ -302,12 +378,16 @@ format. Add your servers to it:
   "mcpServers": {
     "playwright": {
       "command": "npx",
-      "args": ["-y", "@playwright/mcp@latest", "--headless", "--no-sandbox"]
+      "args": [
+        "-y", "@playwright/mcp@latest", "--headless", "--no-sandbox"
+      ]
     },
     "github": {
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_replace_with_your_token" }
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_your_token"
+      }
     },
     "sentry": {
       "type": "http",
@@ -323,13 +403,18 @@ format. Add your servers to it:
 ### Where the file lives
 
 To use a file other than `~/.config/coop/agents/mcp.json`, set `COOP_MCP_FILE` to its absolute
-path. If no file exists at that path, co:op refuses to start the run.
+path:
+
+```bash
+export COOP_MCP_FILE="$HOME/.config/coop/agents/mcp-work.json"
+```
+
+If no file exists at that path, co:op refuses to start the run.
 
 Keep the file outside repositories, companion repositories and provider folders, including those
-of editor sessions.
-co:op mounts those directories in full, which would expose the file to the box, so co:op refuses a
-`COOP_MCP_FILE` in any of them before launch, even if the file is empty or doesn't exist yet. The
-file must also:
+of editor sessions. co:op mounts those directories in full, which would expose the file to the
+box, so co:op refuses a `COOP_MCP_FILE` in any of them before launch, even if the file is empty or
+doesn't exist yet. The file must also:
 
 - be a regular file, not a symlink or special file
 - be 4 MiB or smaller
@@ -340,9 +425,14 @@ the `COOP_MCP_FILE` file, even when another file is active or MCP is turned off.
 offline launch stops if one of these files exists but can't be read, or if the file or the target
 of its symlink is in a directory co:op mounts in full.
 
-The agents' own config files must follow the same file rules. co:op reads Gemini's `settings.json`
-on every Gemini launch, Codex's `config.toml` on every Codex launch, and Grok's config when the
-shared file is active. If the file breaks a rule or can't be read, co:op stops that launch.
+The agents' own config files must follow the same file rules. If one breaks a rule or can't be
+read, co:op stops that launch:
+
+| Agent's file | co:op reads it |
+| --- | --- |
+| Gemini's `settings.json` | on every Gemini launch |
+| Codex's `config.toml` | on every Codex launch |
+| Grok's `config.toml` | on a Grok launch when the shared file is active |
 
 ### How each agent gets them
 
@@ -381,14 +471,18 @@ turns `bearer_token_env_var` into an `Authorization` header. Codex reads it dire
 Every agent passes a command server's `env` block (`github` above) to that server unchanged. The
 values are literal strings, so `$VAR` is not expanded.
 
-Every agent also supports a remote server's `headers`. For Codex, a literal value becomes a static
-header, and a value that is exactly one `${VARIABLE}` becomes a reference to that variable, which
-keeps the secret out of the generated config. Codex can't combine text and a variable, as in
-`Bearer ${TOKEN}`, so use `bearer_token_env_var` for that form.
+Every agent also supports a remote server's `headers`. For Codex, the form of each value matters:
+
+| Header value | For Codex |
+| --- | --- |
+| literal text, as `"application/json"` | becomes a static header |
+| exactly one variable, as `"${SEARCH_API_KEY}"` | becomes a reference to that variable, which keeps the secret out of the generated config |
+| text and a variable, as `"Bearer ${TOKEN}"` | stops the launch. Use `bearer_token_env_var` for that form. |
 
 For Codex, Gemini and Grok, every variable in a header must be set. If one isn't, co:op stops the
 launch and reports the variable, so the agent never sends the literal `${…}` text to the server.
-co:op reads the value once at launch, and it stays fixed for the run.
+co:op reads the value once at launch, and it stays fixed for the run. A filtered run refuses any
+`${…}` reference in a header. See [Filtered runs](#filtered-runs).
 
 ### SSE servers
 
@@ -467,7 +561,8 @@ remote session. Start a worker, which connects out to the controller, on the con
 separate VM:
 
 ```bash
-coop sessions connect --controller https://controller.example --token-file /run/secrets/coop-token
+coop sessions connect --controller https://controller.example \
+  --token-file /run/secrets/coop-token
 ```
 
 The controller supplies jobs with fixed repositories, context, model targets, network settings
@@ -488,19 +583,38 @@ its containers are gone. Companion repositories are read-only snapshots of exact
 With a new grant limited to the repository, the worker can push the exact candidate that was
 reviewed and open a draft PR. The model never receives the GitHub credential.
 
-`coop sessions doctor --json` checks the service that `connect` started. Before you upgrade a
-worker, stop it and run `coop sessions check` with the new build. See
+The [worker API reference](session-api.md) has the full detail, and its
+[Connect](session-api.md#connect) section has the worker command.
+
+### Maintain a worker
+
+`coop sessions` has a command for each part of running a worker:
+
+| Command | What it does |
+| --- | --- |
+| `coop sessions connect` | Connects this machine to a controller and starts the local service. |
+| `coop sessions doctor` | Checks that the service `connect` started is ready. `--json` prints the result as JSON. |
+| `coop sessions check` | Shows whether this build can use the session data as it is. |
+| `coop sessions quiescence` | Shows queued and running work before a restart. |
+| `coop sessions compact` | Backs up session data and reduces its disk usage. |
+| `coop sessions fleet` | Runs a local fleet controller and submits jobs. |
+
+Before you upgrade a worker, stop it and run the check with the new build:
+
+```bash
+coop sessions check   # exits 0 if the data needs no change
+```
+
+The other exit codes, and what to do for each, are in
 [Upgrading a worker](session-api.md#upgrading-a-worker).
 
 If an old database has duplicate prompts in retry receipts, stop the worker and run:
 
 ```bash
-coop sessions compact --backup /safe/path/session-before-compact.sqlite
+coop sessions compact \
+  --backup "$HOME/session-before-compact.sqlite"
 ```
 
-Choose a new backup file outside the state root and treat it as sensitive. Compaction preserves
-the original turns and prompts. Follow the API's
+The backup must be a new file outside the state root, in a folder that already exists. Treat it as
+sensitive. Compaction preserves the original turns and prompts. Follow the API's
 [backup and recovery instructions](session-api.md#compacting-old-turn-receipts).
-
-The [worker API reference](session-api.md) has the full detail, and its
-[Connect](session-api.md#connect) section has the worker command.

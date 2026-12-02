@@ -129,6 +129,7 @@
 <li class="reference-subsection"><a href="#network-modes">Network modes</a></li>
 <li class="reference-subsection"><a href="#playwright">Playwright</a></li>
 <li><a href="#controllers-and-workers">Controllers and workers</a></li>
+<li class="reference-subsection"><a href="#maintain-a-worker">Maintain a worker</a></li>
 </ul></nav>
       </details>
       <article class="docs-main reference-content" aria-label="Reference">
@@ -163,13 +164,14 @@ agent panel, use Add Custom Agent, or edit <code>settings.json</code>:</li>
   &#34;agent_servers&#34;: {
     &#34;coop&#34;: {
       &#34;type&#34;: &#34;custom&#34;,
-      &#34;command&#34;: &#34;coop&#34;,                                    // absolute path if Zed&#39;s PATH lacks ~/.local/bin
-      &#34;args&#34;: [&#34;acp&#34;]                                       // no target: starts the first signed-in provider
+      &#34;command&#34;: &#34;coop&#34;,  // or the absolute path from step 1
+      &#34;args&#34;: [&#34;acp&#34;]     // the first signed-in provider
     },
     &#34;coop · second opinion&#34;: {
       &#34;type&#34;: &#34;custom&#34;,
       &#34;command&#34;: &#34;coop&#34;,
-      &#34;args&#34;: [&#34;acp&#34;, &#34;claude:opus/xhigh&#34;, &#34;--peer&#34;, &#34;codex&#34;] // a peer; the target sets the lead&#39;s model and effort
+      // Claude Opus leads, and Codex is a read-only peer
+      &#34;args&#34;: [&#34;acp&#34;, &#34;claude:opus/xhigh&#34;, &#34;--peer&#34;, &#34;codex&#34;]
     }
   }
 }
@@ -181,10 +183,51 @@ agent panel, use Add Custom Agent, or edit <code>settings.json</code>:</li>
 from step 1 as <code>command</code>.</p>
 <h3 id="pick-the-provider-model-and-account">Pick the provider, model and account</h3>
 <p>To choose the provider, model, reasoning effort and account a session starts on, add a target to
-<code>args</code> in the form <code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;]</code>, such as
-<code>[&#34;acp&#34;, &#34;claude:opus/xhigh@work&#34;]</code>. A preset goes in the same place, as in <code>[&#34;acp&#34;, &#34;frontier&#34;]</code>.
-Set the model, effort and account here, not in the editor&#39;s own defaults. The toolbar starts on
+<code>args</code> in the form <code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;]</code>. A preset goes in the same place:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Pick the provider, model and account code example" tabindex="0"><code class="language-jsonc">{
+  &#34;agent_servers&#34;: {
+    &#34;coop · opus at work&#34;: {
+      &#34;type&#34;: &#34;custom&#34;,
+      &#34;command&#34;: &#34;coop&#34;,
+      &#34;args&#34;: [&#34;acp&#34;, &#34;claude:opus/xhigh@work&#34;]
+    },
+    &#34;coop · frontier&#34;: {
+      &#34;type&#34;: &#34;custom&#34;,
+      &#34;command&#34;: &#34;coop&#34;,
+      &#34;args&#34;: [&#34;acp&#34;, &#34;frontier&#34;]
+    }
+  }
+}
+</code></pre></div>
+<p>Set the model, effort and account here, not in the editor&#39;s own defaults. The toolbar starts on
 the target&#39;s choices, and you can still change them during the thread.</p>
+<p>Options go in <code>args</code> after the target, like <code>&#34;--peer&#34;, &#34;codex&#34;</code> in the setup example:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Pick the provider, model and account table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Option</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--peer &lt;target&gt;</code></td>
+<td>Starts a read-only peer agent. A peer takes no <code>@account</code>. Repeat it for more.</td>
+</tr>
+<tr>
+<td><code>--egress &lt;mode&gt;</code></td>
+<td>Sets network access: <code>filtered</code> (the default), <code>open</code> or <code>offline</code>.</td>
+</tr>
+<tr>
+<td><code>--allow-domain &lt;host&gt;</code></td>
+<td>Allows TLS to this exact host on port 443. Repeat it for more.</td>
+</tr>
+<tr>
+<td><code>--egress-rules &lt;path&gt;</code></td>
+<td>Adds the network rules in this file.</td>
+</tr>
+</tbody>
+</table></div></div>
 <p>Without a target, co:op checks Claude, Codex, Gemini and Grok in that order and starts the first
 signed-in provider on its default account. You can change the provider or choose a preset in the
 toolbar. If no provider is signed in, run <code>coop login &lt;agent&gt;</code> and reconnect the editor.</p>
@@ -199,7 +242,10 @@ filesystem and absolute paths.</p>
     &#34;coop · remote&#34;: {
       &#34;type&#34;: &#34;custom&#34;,
       &#34;command&#34;: &#34;ssh&#34;,
-      &#34;args&#34;: [&#34;-T&#34;, &#34;dev@coop-host&#34;, &#34;cd /srv/projects/my-repo &amp;&amp; exec coop acp claude&#34;]
+      &#34;args&#34;: [
+        &#34;-T&#34;, &#34;dev@coop-host&#34;,
+        &#34;cd /srv/projects/my-repo &amp;&amp; exec coop acp claude&#34;
+      ]
     }
   }
 }
@@ -243,10 +289,10 @@ provider&#39;s settings say, and ignores the editor&#39;s permission <code>mode<
 those calls can reach, and co:op refuses an agent&#39;s requests for
 <a href="#files-and-terminals-on-your-computer">files and terminals on your computer</a>.</p>
 <p>co:op keeps an editor session&#39;s provider folder in
-<code>~/.config/coop/agents/&lt;agent&gt;/acp-homes/&lt;repository-key&gt;/home/</code>. Each repository has its own folder,
-shared by the provider&#39;s accounts, so you can switch accounts during a thread without losing the
-conversation or exposing another project&#39;s threads. <code>coop &lt;agent&gt;</code> and <code>coop loop</code> runs use
-separate homes.</p>
+<code>~/.config/coop/agents/&lt;agent&gt;/acp-homes/&lt;repository-key&gt;/home/</code>. Each repository has its own
+folder, shared by the provider&#39;s accounts, so you can switch accounts during a thread without
+losing the conversation or exposing another project&#39;s threads. <code>coop &lt;agent&gt;</code> and <code>coop loop</code>
+runs use separate folders.</p>
 <h3 id="the-toolbar">The toolbar</h3>
 <p>A plain session, started without a preset, shows the Preset, Provider and Account menus. co:op
 hides a menu with only one choice, such as Preset when you have no presets.</p>
@@ -283,12 +329,27 @@ received a message yet.</p>
 <p>The thread shows a stable <code>http://localhost:&lt;port&gt;</code> URL for each port and tells you when a server
 starts. After you switch provider or account, the URLs reach the box the thread is using.</p>
 <h3 id="tracing-a-session">Tracing a session</h3>
-<p>To record a session&#39;s ACP traffic, run <code>touch ~/.config/coop/acp-debug</code> or set <code>COOP_ACP_TRACE=1</code>
-in the editor&#39;s agent environment. Each <code>coop acp</code> process then appends the traffic between the
-editor and the box to <code>~/.local/state/coop/acp-trace-&lt;pid&gt;.log</code>.</p>
-<p>Creating the file also turns tracing on for <code>coop acp</code> processes that are already running, so you
-can use it after a problem appears. The trace contains prompts and file contents, so treat it as
-sensitive. See <a href="https://coop.dryga.com/docs.html#troubleshooting">Troubleshooting</a>.</p>
+<p>To record a session&#39;s ACP traffic, create the <code>acp-debug</code> file:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Tracing a session code example" tabindex="0"><code class="language-bash">touch ~/.config/coop/acp-debug   # turn tracing on
+rm ~/.config/coop/acp-debug      # new processes start without it
+</code></pre></div>
+<p>Or set <code>COOP_ACP_TRACE=1</code> in the custom agent&#39;s <code>env</code>:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Tracing a session code example" tabindex="0"><code class="language-jsonc">{
+  &#34;agent_servers&#34;: {
+    &#34;coop&#34;: {
+      &#34;type&#34;: &#34;custom&#34;,
+      &#34;command&#34;: &#34;coop&#34;,
+      &#34;args&#34;: [&#34;acp&#34;],
+      &#34;env&#34;: { &#34;COOP_ACP_TRACE&#34;: &#34;1&#34; }
+    }
+  }
+}
+</code></pre></div>
+<p>Each <code>coop acp</code> process then appends the traffic between the editor and the box to
+<code>~/.local/state/coop/acp-trace-&lt;pid&gt;.log</code>. Creating the file also turns tracing on for <code>coop acp</code>
+processes that are already running, so you can use it after a problem appears. The trace contains
+prompts and file contents, so treat it as sensitive. See
+<a href="https://coop.dryga.com/docs.html#troubleshooting">Troubleshooting</a>.</p>
 <h3 id="filtered-networking">Filtered networking</h3>
 <p>With <a href="networking.html">filtered networking</a>, the toolbar offers only the providers whose accounts
 work with it, and only the presets that can run in full under those network rules.</p>
@@ -324,12 +385,25 @@ keys and OAuth grants outside the box.</p>
 unsupported provider or preset, co:op refuses the session before launch.</p>
 <h3 id="forks">Forks</h3>
 <p>To keep the agent&#39;s edits out of your checkout, run the editor session in a <a href="forks.html">fork</a>.
-Create the fork, as in <code>coop fork perf codex</code>, then set the custom agent&#39;s <code>args</code> to
-<code>[&#34;fork&#34;, &#34;perf&#34;, &#34;acp&#34;]</code>. You review and merge the result on your computer without pushing the
-fork. Git-ignored files aren&#39;t copied into the fork, except those listed in
-<code>services.require_real_files</code>, but secrets already in Git history can remain.</p>
-<p>The session starts the agent the fork was created with. To start another, add a target, as in
-<code>coop fork perf acp claude:opus</code>.</p>
+Create the fork first:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Forks code example" tabindex="0"><code class="language-bash">coop fork perf codex   # create the fork and start Codex
+</code></pre></div>
+<p>Then add a custom agent that opens it:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Forks code example" tabindex="0"><code class="language-jsonc">{
+  &#34;agent_servers&#34;: {
+    &#34;coop · perf fork&#34;: {
+      &#34;type&#34;: &#34;custom&#34;,
+      &#34;command&#34;: &#34;coop&#34;,
+      &#34;args&#34;: [&#34;fork&#34;, &#34;perf&#34;, &#34;acp&#34;]
+    }
+  }
+}
+</code></pre></div>
+<p>You review and merge the result on your computer without pushing the fork. Git-ignored files
+aren&#39;t copied into the fork, except those listed in <code>services.require_real_files</code>, but secrets
+already in Git history can remain.</p>
+<p>The session starts the target the fork was created with, or the one it last switched to. To start
+another, add a target to <code>args</code>, as in <code>[&#34;fork&#34;, &#34;perf&#34;, &#34;acp&#34;, &#34;claude:opus&#34;]</code>.</p>
 <p>Add this custom agent with the parent project open in Zed, and co:op maps that directory to the
 fork inside the box. If the editor is open on an unrelated directory, co:op refuses the session.
 The fork, provider and account stay fixed, so co:op hides the Provider and Preset menus. You can
@@ -338,10 +412,14 @@ still use the model and effort choices the adapter offers.</p>
 preset and its current target, and co:op refuses a switch to another preset or to a plain session.</p>
 <h3 id="services-and-custom-images">Services and custom images</h3>
 <p>An editor session starts the project&#39;s services the way <code>coop up</code> does, so you don&#39;t need to run
-<code>coop up</code> first. With open networking, the session starts every service in <code>.agent/compose.yml</code>.
-With filtered networking, it starts the services your approved network rules allow, so add a rule
-for each service and run <code>coop approve</code>. Each session runs its own copy of the services and
-removes it, volumes and network included, when the session ends.</p>
+<code>coop up</code> first:</p>
+<ul>
+<li>With open networking, the session starts every service in <code>.agent/compose.yml</code>.</li>
+<li>With filtered networking, it starts the services your approved network rules allow, so add a
+rule for each service and run <code>coop approve</code>.</li>
+</ul>
+<p>Each session runs its own copy of the services and removes it, volumes and network included, when
+the session ends.</p>
 <p>A custom image must include the ACP adapters. An image built on co:op&#39;s box with
 <code>FROM ${COOP_BASE_IMAGE}</code>, as <code>coop init</code> sets up, already has them. On another base image, install
 them as shown in <a href="box.html#your-own-image-agentdockerfile">box.md</a>. For filtered runs, the image must
@@ -387,13 +465,39 @@ either, as happens when Docker has stopped, the session stops, and the agent log
 session started with <code>--egress offline</code> doesn&#39;t wait on a broken <code>.agent/project.yaml</code>, because
 that box would have a network. The editor&#39;s log says what&#39;s wrong.</p>
 <h3 id="files-and-terminals-on-your-computer">Files and terminals on your computer</h3>
-<p>ACP lets an agent ask the editor to work on your computer, outside the box. Requests such as
-<code>fs/read_text_file</code>, <code>fs/write_text_file</code> and <code>terminal/*</code> run through the editor, and a login
-button can run a command there.</p>
-<p>Every editor session refuses these requests, whatever its network mode. co:op doesn&#39;t tell the
-agent that the editor can handle them, refuses any such request from the box and hides the login
-buttons. The agent can still ask you a question in the editor. An open session can also offer you
-a web link, and a filtered or offline session refuses any link the box chose.</p>
+<p>ACP lets an agent ask the editor to work on your computer, outside the box. Every editor session
+refuses these requests, whatever its network mode, and co:op doesn&#39;t tell the agent that the
+editor can handle them:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Files and terminals on your computer table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">The agent asks the editor to</th>
+<th scope="col">In an editor session</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>read or write a file on your computer (<code>fs/read_<wbr/>text_<wbr/>file</code>, <code>fs/write_<wbr/>text_<wbr/>file</code>)</td>
+<td>refused</td>
+</tr>
+<tr>
+<td>run a command in a terminal on your computer (<code>terminal/*</code>)</td>
+<td>refused</td>
+</tr>
+<tr>
+<td>offer a login button, which can run a command there</td>
+<td>hidden</td>
+</tr>
+<tr>
+<td>ask you a question</td>
+<td>allowed</td>
+</tr>
+<tr>
+<td>offer you a web link</td>
+<td>allowed in an open session. A filtered or offline session refuses any link the box chose.</td>
+</tr>
+</tbody>
+</table></div></div>
 <p>The agent works on the project inside the box, so it reads what&#39;s saved on disk, not your unsaved
 edits.</p>
 <p>Zed loads an image in an agent&#39;s message without a click. A remote image would send a request to an
@@ -411,12 +515,16 @@ format. Add your servers to it:</p>
   &#34;mcpServers&#34;: {
     &#34;playwright&#34;: {
       &#34;command&#34;: &#34;npx&#34;,
-      &#34;args&#34;: [&#34;-y&#34;, &#34;@playwright/mcp@latest&#34;, &#34;--headless&#34;, &#34;--no-sandbox&#34;]
+      &#34;args&#34;: [
+        &#34;-y&#34;, &#34;@playwright/mcp@latest&#34;, &#34;--headless&#34;, &#34;--no-sandbox&#34;
+      ]
     },
     &#34;github&#34;: {
       &#34;command&#34;: &#34;npx&#34;,
       &#34;args&#34;: [&#34;-y&#34;, &#34;@modelcontextprotocol/server-github&#34;],
-      &#34;env&#34;: { &#34;GITHUB_PERSONAL_ACCESS_TOKEN&#34;: &#34;ghp_replace_with_your_token&#34; }
+      &#34;env&#34;: {
+        &#34;GITHUB_PERSONAL_ACCESS_TOKEN&#34;: &#34;ghp_your_token&#34;
+      }
     },
     &#34;sentry&#34;: {
       &#34;type&#34;: &#34;http&#34;,
@@ -429,12 +537,14 @@ format. Add your servers to it:</p>
 <p><code>playwright</code> and <code>github</code> are command servers that run in the box. <code>sentry</code> is a remote server.</p>
 <h3 id="where-the-file-lives">Where the file lives</h3>
 <p>To use a file other than <code>~/.config/coop/agents/mcp.json</code>, set <code>COOP_MCP_FILE</code> to its absolute
-path. If no file exists at that path, co:op refuses to start the run.</p>
+path:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Where the file lives code example" tabindex="0"><code class="language-bash">export COOP_MCP_FILE=&#34;$HOME/.config/coop/agents/mcp-work.json&#34;
+</code></pre></div>
+<p>If no file exists at that path, co:op refuses to start the run.</p>
 <p>Keep the file outside repositories, companion repositories and provider folders, including those
-of editor sessions.
-co:op mounts those directories in full, which would expose the file to the box, so co:op refuses a
-<code>COOP_MCP_FILE</code> in any of them before launch, even if the file is empty or doesn&#39;t exist yet. The
-file must also:</p>
+of editor sessions. co:op mounts those directories in full, which would expose the file to the
+box, so co:op refuses a <code>COOP_MCP_FILE</code> in any of them before launch, even if the file is empty or
+doesn&#39;t exist yet. The file must also:</p>
 <ul>
 <li>be a regular file, not a symlink or special file</li>
 <li>be 4 MiB or smaller</li>
@@ -444,9 +554,30 @@ file must also:</p>
 the <code>COOP_MCP_FILE</code> file, even when another file is active or MCP is turned off. A filtered or
 offline launch stops if one of these files exists but can&#39;t be read, or if the file or the target
 of its symlink is in a directory co:op mounts in full.</p>
-<p>The agents&#39; own config files must follow the same file rules. co:op reads Gemini&#39;s <code>settings.json</code>
-on every Gemini launch, Codex&#39;s <code>config.toml</code> on every Codex launch, and Grok&#39;s config when the
-shared file is active. If the file breaks a rule or can&#39;t be read, co:op stops that launch.</p>
+<p>The agents&#39; own config files must follow the same file rules. If one breaks a rule or can&#39;t be
+read, co:op stops that launch:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Where the file lives table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Agent&#39;s file</th>
+<th scope="col">co:op reads it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gemini&#39;s <code>settings.json</code></td>
+<td>on every Gemini launch</td>
+</tr>
+<tr>
+<td>Codex&#39;s <code>config.toml</code></td>
+<td>on every Codex launch</td>
+</tr>
+<tr>
+<td>Grok&#39;s <code>config.toml</code></td>
+<td>on a Grok launch when the shared file is active</td>
+</tr>
+</tbody>
+</table></div></div>
 <h3 id="how-each-agent-gets-them">How each agent gets them</h3>
 <p>At launch, co:op passes the shared servers to each agent in the agent&#39;s own format:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="How each agent gets them table"><table class="ref">
@@ -489,13 +620,33 @@ put the value in co:op&#39;s env file:</p>
 turns <code>bearer_token_env_var</code> into an <code>Authorization</code> header. Codex reads it directly.</p>
 <p>Every agent passes a command server&#39;s <code>env</code> block (<code>github</code> above) to that server unchanged. The
 values are literal strings, so <code>$VAR</code> is not expanded.</p>
-<p>Every agent also supports a remote server&#39;s <code>headers</code>. For Codex, a literal value becomes a static
-header, and a value that is exactly one <code>${VARIABLE}</code> becomes a reference to that variable, which
-keeps the secret out of the generated config. Codex can&#39;t combine text and a variable, as in
-<code>Bearer ${TOKEN}</code>, so use <code>bearer_token_env_var</code> for that form.</p>
+<p>Every agent also supports a remote server&#39;s <code>headers</code>. For Codex, the form of each value matters:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Tokens and headers table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Header value</th>
+<th scope="col">For Codex</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>literal text, as <code>&#34;application/json&#34;</code></td>
+<td>becomes a static header</td>
+</tr>
+<tr>
+<td>exactly one variable, as <code>&#34;${SEARCH_<wbr/>API_<wbr/>KEY}&#34;</code></td>
+<td>becomes a reference to that variable, which keeps the secret out of the generated config</td>
+</tr>
+<tr>
+<td>text and a variable, as <code>&#34;Bearer ${TOKEN}&#34;</code></td>
+<td>stops the launch. Use <code>bearer_<wbr/>token_<wbr/>env_<wbr/>var</code> for that form.</td>
+</tr>
+</tbody>
+</table></div></div>
 <p>For Codex, Gemini and Grok, every variable in a header must be set. If one isn&#39;t, co:op stops the
 launch and reports the variable, so the agent never sends the literal <code>${…}</code> text to the server.
-co:op reads the value once at launch, and it stays fixed for the run.</p>
+co:op reads the value once at launch, and it stays fixed for the run. A filtered run refuses any
+<code>${…}</code> reference in a header. See <a href="#filtered-runs">Filtered runs</a>.</p>
 <h3 id="sse-servers">SSE servers</h3>
 <p>The agents handle a legacy SSE server (<code>&#34;type&#34;: &#34;sse&#34;</code>) differently:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="SSE servers table"><table class="ref">
@@ -566,7 +717,8 @@ visit. If co:op blocks a download, review the destination it reports before you 
 <p>A controller is your platform that assigns jobs to co:op workers, and a worker runs each job as a
 remote session. Start a worker, which connects out to the controller, on the controller&#39;s VM or a
 separate VM:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Controllers and workers code example" tabindex="0"><code class="language-bash">coop sessions connect --controller https://controller.example --token-file /run/secrets/coop-token
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Controllers and workers code example" tabindex="0"><code class="language-bash">coop sessions connect --controller https://controller.example \
+  --token-file /run/secrets/coop-token
 </code></pre></div>
 <p>The controller supplies jobs with fixed repositories, context, model targets, network settings
 and execution limits. co:op authenticates the controller, fetches complete Git/LFS working trees
@@ -581,17 +733,56 @@ If cleanup fails, co:op retries in the background, so a parked session alone doe
 its containers are gone. Companion repositories are read-only snapshots of exact pinned versions.</p>
 <p>With a new grant limited to the repository, the worker can push the exact candidate that was
 reviewed and open a draft PR. The model never receives the GitHub credential.</p>
-<p><code>coop sessions doctor --json</code> checks the service that <code>connect</code> started. Before you upgrade a
-worker, stop it and run <code>coop sessions check</code> with the new build. See
-<a href="session-api.html#upgrading-a-worker">Upgrading a worker</a>.</p>
-<p>If an old database has duplicate prompts in retry receipts, stop the worker and run:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Controllers and workers code example" tabindex="0"><code class="language-bash">coop sessions compact --backup /safe/path/session-before-compact.sqlite
-</code></pre></div>
-<p>Choose a new backup file outside the state root and treat it as sensitive. Compaction preserves
-the original turns and prompts. Follow the API&#39;s
-<a href="session-api.html#compacting-old-turn-receipts">backup and recovery instructions</a>.</p>
 <p>The <a href="session-api.html">worker API reference</a> has the full detail, and its
 <a href="session-api.html#connect">Connect</a> section has the worker command.</p>
+<h3 id="maintain-a-worker">Maintain a worker</h3>
+<p><code>coop sessions</code> has a command for each part of running a worker:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Maintain a worker table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Command</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>coop sessions connect</code></td>
+<td>Connects this machine to a controller and starts the local service.</td>
+</tr>
+<tr>
+<td><code>coop sessions doctor</code></td>
+<td>Checks that the service <code>connect</code> started is ready. <code>--json</code> prints the result as JSON.</td>
+</tr>
+<tr>
+<td><code>coop sessions check</code></td>
+<td>Shows whether this build can use the session data as it is.</td>
+</tr>
+<tr>
+<td><code>coop sessions quiescence</code></td>
+<td>Shows queued and running work before a restart.</td>
+</tr>
+<tr>
+<td><code>coop sessions compact</code></td>
+<td>Backs up session data and reduces its disk usage.</td>
+</tr>
+<tr>
+<td><code>coop sessions fleet</code></td>
+<td>Runs a local fleet controller and submits jobs.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>Before you upgrade a worker, stop it and run the check with the new build:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Maintain a worker code example" tabindex="0"><code class="language-bash">coop sessions check   # exits 0 if the data needs no change
+</code></pre></div>
+<p>The other exit codes, and what to do for each, are in
+<a href="session-api.html#upgrading-a-worker">Upgrading a worker</a>.</p>
+<p>If an old database has duplicate prompts in retry receipts, stop the worker and run:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Maintain a worker code example" tabindex="0"><code class="language-bash">coop sessions compact \
+  --backup &#34;$HOME/session-before-compact.sqlite&#34;
+</code></pre></div>
+<p>The backup must be a new file outside the state root, in a folder that already exists. Treat it as
+sensitive. Compaction preserves the original turns and prompts. Follow the API&#39;s
+<a href="session-api.html#compacting-old-turn-receipts">backup and recovery instructions</a>.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="agents.html"><span>Previous</span>Accounts, models, presets</a><a class="docs-pager-next" href="usage-reports.html"><span>Next</span>Usage and billing</a></nav>
         <p class="reference-source"><a href="https://github.com/AndrewDryga/coop/blob/main/docs/integrations.md" target="_blank" rel="nofollow noopener">View this page on GitHub</a></p>
