@@ -68,9 +68,12 @@ Use “the sandbox” when introducing what co:op mounts on the homepage.
 Keep the homepage heading “Networking is restricted”. Describe filtered networking in one
 sentence, naming the destinations the reader approves first and the AI provider second.
 Use “scanner” for the tool that finds secrets and “scan” for a run of that tool.
+When describing Emisar approvals, say that the policy the reader sets determines what runs.
 
 ## Changelog
 
+- 2026-12-02 — checked the site templates for the Emisar approval wording. Only the homepage
+  described the three outcomes without naming the policy.
 - 2026-12-02 — checked the website templates, docs and README for “built-in scan”.
   Only the homepage used it to name the tool.
 - 2026-12-02 — applied the selected sentence. The previous wording appeared only in the
