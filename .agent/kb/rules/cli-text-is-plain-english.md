@@ -65,11 +65,13 @@ and outputs and to use simple English where it helps. This pass used version 3.1
 control the edit; editorial judgment is still needed, so there is no keyword-ban check.
 
 Use “the sandbox” when introducing what co:op mounts on the homepage.
-Keep the homepage heading “Networking is restricted”. Lead its body with the default block on outbound connections and the
-reader’s ability to allow services. Keep the details of provider access in the sandbox guide.
+Keep the homepage heading “Networking is restricted”. Describe filtered networking in one
+sentence, naming the destinations the reader approves first and the AI provider second.
 
 ## Changelog
 
+- 2026-12-02 — applied the selected sentence. The previous wording appeared only in the
+  homepage template and its generated page.
 - 2026-12-02 — restored the networking heading after a body copy edit changed it.
   The homepage template was the only source with the replacement heading.
 - 2026-12-02 — refocused the homepage card on restricted networking. Checked the four CLI
