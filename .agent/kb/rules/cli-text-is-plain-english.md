@@ -65,9 +65,13 @@ and outputs and to use simple English where it helps. This pass used version 3.1
 control the edit; editorial judgment is still needed, so there is no keyword-ban check.
 
 Use “the sandbox” when introducing what co:op mounts on the homepage.
+On the homepage, name the destinations filtered networking allows. Explain what the AI
+provider can receive in the sandbox guide, where readers choose which files to expose.
 
 ## Changelog
 
+- 2026-12-02 — shortened the networking card. Checked the site templates and confirmed the
+  sandbox guide already covers provider access beside the instructions for hiding files.
 - 2026-12-02 — updated the opening mount description. Checked both landing page templates.
   The other container references describe the runtime, its home directory or Compose services.
 - 2026-11-04 — the owner rejected that pass as over-explained, repetitive and twisted. The rule
