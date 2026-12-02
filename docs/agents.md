@@ -3,8 +3,16 @@
 co:op runs four coding agents: Claude Code, Codex CLI, Gemini CLI and Grok CLI. This page is the
 reference for their sign-in, accounts, models, peers, presets and instructions.
 
-A **target** is the agent with its model, reasoning effort and account, written like
-`claude:opus/xhigh@work`. Everything after the agent is optional.
+A **target** is the agent with its model, reasoning effort, fast mode and account, written like
+`claude:opus/xhigh@work`. Everything after the agent is optional:
+
+| Part | Example | What it sets |
+| --- | --- | --- |
+| `<agent>` | `claude` | the agent: `claude`, `codex`, `gemini` or `grok` |
+| `:<model>` | `:opus` | the [model](#picking-models) |
+| `/<effort>` | `/xhigh` | the [reasoning effort](#reasoning-effort) |
+| `+fast` | `+fast` | the provider's [fast mode](#fast-mode) |
+| `@<account>` | `@work` | the [account](#several-accounts-and-failover) |
 
 For short introductions, see
 [credentials](https://coop.dryga.com/docs.html#credentials),
@@ -38,11 +46,19 @@ co:op writes its defaults into a new provider folder once and doesn't overwrite 
 changes. A fork shares its parent repository's provider folders. Unrelated repositories never
 share one.
 
-To continue a session later, run the command co:op prints under **Resume this session with Coop**
-when an interactive agent exits. Run it from the same checkout. The command starts the agent in
-the box with the same history and account:
+### Resume a session
 
-```sh
+When an interactive agent exits, co:op prints the command that continues its session:
+
+```text
+Resume this session with Coop:
+  coop claude@work --resume 6f1d2b3c-4a5e-4f60-8a7b-9c0d1e2f3a4b
+```
+
+Run it from the same checkout. It starts the agent in the box with the same history and account.
+Each agent's command has this form:
+
+```bash
 coop claude@work --resume <id>
 coop codex@work resume <id>
 coop gemini@work --resume <id>
@@ -55,10 +71,13 @@ agent, or running another box on the same repository and account, can change sev
 
 ## What each run can see
 
-A box gets provider folders only for the agents its run uses: the lead (the agent you started),
-the peers you add with `--peer` and the providers of a preset's consult and delegate roles.
-`coop shell`, `coop run` and maintenance boxes get none. `coop login` runs with a provider folder
-for that one provider and no project mounted.
+A box gets provider folders only for the agents its run uses:
+
+| Run | Provider folders in the box |
+| --- | --- |
+| an agent, like `coop claude` | one for the lead (the agent you started), each peer you add with `--peer`, and each provider of a preset's consult and delegate roles |
+| `coop login` | one for that provider, with no project mounted |
+| `coop shell`, `coop run` and maintenance boxes | none |
 
 API keys and OAuth access and refresh tokens stay outside every box that runs an agent. Each run
 has a broker that adds the credentials to requests sent to the selected providers, and the host
@@ -88,14 +107,15 @@ co:op refuses the next launch and keeps the files so you can recover them. See
 
 ### Sign in
 
-Sign in with `coop login`:
+Sign in on the host with `coop login`. co:op keeps the credentials in storage on the host only.
+Each agent signs in its own way:
 
-```bash
-coop login claude     # interactive login; credentials stay in host-only storage
-coop login codex      # device-code login (the box has no browser for an OAuth redirect)
-coop login gemini     # hidden API-key prompt; stored outside the mounted Gemini home
-coop login grok       # device-code login, like Codex
-```
+| Command | How you sign in |
+| --- | --- |
+| `coop login claude` | Claude's interactive login |
+| `coop login codex` | a device code, because the box has no browser for an OAuth redirect |
+| `coop login gemini` | an API key, typed at a hidden prompt and stored outside the mounted Gemini home |
+| `coop login grok` | a device code, like Codex |
 
 `coop claude login` does the same as `coop login claude`, and `coop claude@work login` signs in
 to the `work` account.
@@ -136,7 +156,8 @@ co:op also refuses custom provider base URLs and credential types it doesn't sup
 
 `~/.config/coop/agents/env` holds API keys and other variables for every box:
 
-```sh
+```bash
+# ~/.config/coop/agents/env
 ANTHROPIC_API_KEY=sk-…
 OPENAI_API_KEY
 DATABASE_URL=postgres://db:5432/shop
@@ -164,10 +185,16 @@ the API keys in the env file or the accounts saved on the host.
 
 ### First run
 
-After you sign in, an agent starts without setup prompts. co:op answers them in the box: Claude's
-theme, folder-trust and bypass warnings, Codex's "trust this directory?", and Gemini's and Grok's
-folder trust. co:op marks the mounted repository as trusted because the box limits what the agent
-can reach.
+After you sign in, an agent starts without setup prompts. co:op answers them in the box:
+
+| Agent | Prompts co:op answers |
+| --- | --- |
+| Claude | the theme, and the folder-trust and bypass warnings |
+| Codex | "trust this directory?" |
+| Gemini | folder trust |
+| Grok | folder trust |
+
+co:op marks the mounted repository as trusted because the box limits what the agent can reach.
 
 ## Several accounts and failover
 
@@ -176,11 +203,36 @@ you signed in to. A plain interactive run doesn't switch. Label each account whe
 like `work` or `personal`:
 
 ```bash
-coop login claude@work        # a second account…
-coop login claude@personal    # …and a third
-coop credentials              # list them and which are signed in
-coop usage                    # limits and a 30-day API estimate
-coop usage codex@work         # include history and pricing details for one account
+coop login claude@work
+coop login claude@personal
+coop login codex@work
+```
+
+`coop credentials` lists each agent's accounts and its default, and says when an account needs a
+new sign-in:
+
+```text
+Accounts available to Coop
+
+Claude
+  work       refreshed 2 hours ago  default
+  personal   refreshed 3 days ago
+
+Codex
+  work       refreshed yesterday    default
+
+Gemini
+  No accounts. Sign in: coop login gemini
+
+Grok
+  No accounts. Sign in: coop login grok
+```
+
+`coop usage` shows each account's limits and a [30-day API estimate](usage-reports.md):
+
+```bash
+coop usage               # every account
+coop usage codex@work    # one account, with its history and prices
 ```
 
 ### Failover
@@ -222,15 +274,32 @@ queue and Git.
 ### Choose the default account
 
 A plain `coop claude` runs on the default account, and a loop tries it first. The first account
-you sign in to becomes the default, whatever its label. To change the default, run
-`coop credentials <agent> <account> default`:
+you sign in to becomes the default, whatever its label. co:op says so when that sign-in finishes:
+
+```text
+✓ Signed in to Claude as work
+✓ Claude will use work by default
+
+Start Claude:
+  coop claude
+```
+
+To change the default, run `coop credentials <agent> <account> default`. To make `coop claude`
+run on the personal account:
 
 ```bash
-coop credentials claude personal default  # `coop claude` now runs on the personal account
+coop credentials claude personal default
 ```
 
 To remove an account, run `coop credentials <agent> <account> rm`. This also deletes the
-account's saved history for every repository. Editor-session history is kept.
+account's saved history for every repository. Editor-session history is kept. co:op asks you to
+confirm first, and `--yes` skips the question:
+
+```bash
+coop credentials claude personal rm
+```
+
+To remove the default account, choose another default first, unless it is the last one.
 
 ## Picking models
 
@@ -238,30 +307,61 @@ To choose the model for a run, put it in the target after a colon. This works fo
 runs, loops, forks and editor sessions:
 
 ```bash
-coop claude:opus                                    # an interactive run on Opus
-coop claude:fable --peer codex --peer gemini        # sets the lead's model, not the peers'
-coop loop claude:haiku                              # a loop on a cheaper model
-coop fork risky claude:opus                         # a fork on Opus
-coop acp claude:sonnet                              # an editor session that starts on Sonnet
+coop claude:opus                  # an interactive run on Opus
+coop claude:fable --peer codex    # Fable for the lead, not the peer
+coop loop claude:haiku            # a loop on a cheaper model
+coop fork risky claude:opus       # a fork on Opus
+coop acp claude:sonnet            # an editor session on Sonnet
 ```
 
-`coop models` lists the models. A target can also set the reasoning effort, and a preset takes
-the target's place:
+`coop models` lists each agent's models, and the default `COOP_<AGENT>_MODEL` sets, if any. With
+`COOP_CLAUDE_MODEL=fable`, `coop models claude` prints:
+
+```text
+Claude
+  opus[1m] · fable · sonnet · haiku
+  Default for Claude runs: fable
+
+Start Claude with a model
+  → coop claude:fable
+
+Set models for presets and loops
+  → coop help models
+```
+
+A target can also set the reasoning effort, and a preset takes the target's place:
 
 ```bash
-coop models                        # each agent's models
-coop codex/high                    # the default model at high reasoning effort
-coop claude:opus/xhigh             # Opus at extra-high reasoning effort
-coop frontier                      # the lead and roles of the frontier preset
+coop claude:opus/xhigh    # Opus at extra-high reasoning effort
+coop frontier             # the frontier preset's lead and roles
 ```
 
-[`COOP_<AGENT>_MODEL`](configuration.md#environment-variables) sets an agent's default model, for
-example `COOP_CLAUDE_MODEL=fable`. To reuse a lead model with its roles, save them in a
-[preset](#presets). The account never sets the model.
+### Set a default model
+
+[`COOP_<AGENT>_MODEL`](configuration.md#environment-variables) sets an agent's default model, in
+your shell or in `coop.conf`:
+
+```bash
+# ~/.config/coop/coop.conf
+COOP_CLAUDE_MODEL=fable
+COOP_CODEX_MODEL=gpt-6-astra/high
+```
+
+To reuse a lead model with its roles, save them in a [preset](#presets). The account never sets
+the model.
 
 In a loop, [`.agent/loop.yaml`](loop.md) sets the model for each step: `work.agent` for the tasks
-and `signoff.agent` for the final review, which can use a stronger model. A fork takes its target
-or preset on its command: `coop fork <name> <target|preset> --loop`.
+and `signoff.agent` for the final review, which can use a stronger model:
+
+```yaml
+# .agent/loop.yaml
+work:
+  agent: [claude:sonnet/low]
+signoff:
+  agent: [claude:opus/xhigh]
+```
+
+A fork takes its target or preset on its command: `coop fork <name> <target|preset> --loop`.
 
 If several settings choose a model, the most specific wins:
 
@@ -274,8 +374,15 @@ If several settings choose a model, the most specific wins:
 ### Reasoning effort
 
 Reasoning effort goes after a slash, following the model or the agent:
-`coop codex:gpt-6-astra/high`, `coop codex/high`, `coop loop claude:opus/low`. The levels are
-`low`, `medium`, `high`, `xhigh` and `max`, and each provider supports its own subset.
+
+```bash
+coop codex:gpt-6-astra/high    # GPT-6 Astra at high effort
+coop codex/high                # the default model at high effort
+coop loop claude:opus/low      # a loop on Opus at low effort
+```
+
+The levels are `low`, `medium`, `high`, `xhigh` and `max`, and each provider supports its own
+subset.
 
 co:op checks the level before starting where the agent would otherwise ignore it: Claude takes
 only these five, and Gemini only `low` or `high`. Codex and Grok get the level as you wrote it.
@@ -296,16 +403,21 @@ a model it can't map. A thinking setting you saved for a model in your own Gemin
 precedence.
 
 Effort follows the same priority order as the model, and you set both in the same places: a
-target, `COOP_<AGENT>_MODEL` and a loop.yaml step's `agent:` all accept `model[/effort]`. For
-example, `signoff.agent: [claude:opus/xhigh]` runs the final review at `xhigh` while the work
-step stays at `low`.
+target, `COOP_<AGENT>_MODEL` and a loop.yaml step's `agent:` all accept `model[/effort]`. The
+[`loop.yaml` above](#set-a-default-model) runs the final review at `xhigh` while the work step
+stays at `low`.
 
 ### Fast mode
 
 Add `+fast` after the model and effort to run a target in its provider's fast mode:
-`coop codex:gpt-6.2-sol+fast`, `coop claude:opus/high+fast@work`. Fast mode answers about twice
-as fast and costs more. Codex's Fast tier uses more of the plan's allowance, and Claude's fast
-mode is billed at a higher rate.
+
+```bash
+coop codex:gpt-6.2-sol+fast
+coop claude:opus/high+fast@work
+```
+
+Fast mode answers about twice as fast and costs more. Codex's Fast tier uses more of the plan's
+allowance, and Claude's fast mode is billed at a higher rate.
 
 | Agent | How co:op turns it on |
 | --- | --- |
@@ -344,9 +456,13 @@ Repeat `--peer <target>` for each peer. Any of the four agents can be the lead o
 lead can ask several peers in parallel.
 
 A peer's target can set a model and effort but not an account, because a box uses one account
-for each provider. A peer of the lead's provider, as in
-`coop claude:opus@work --peer claude:haiku`, runs on the lead's account. Any other peer runs on
-its provider's default account.
+for each provider. A peer of the lead's provider runs on the lead's account. Any other peer runs
+on its provider's default account:
+
+```bash
+coop claude@work --peer claude:haiku   # Haiku, on the work account
+coop claude@work --peer codex/high     # on Codex's default account
+```
 
 A run has only the peers you add. co:op mounts each peer's provider folder writable, and the
 run's broker authenticates the peer's requests.
@@ -360,14 +476,14 @@ to add.
 The lead calls `coop-consult` with a peer's agent or a preset's consult role:
 
 ```bash
-coop-consult claude --fresh    "<prompt>"   # new read-only session; never edits
-coop-consult gemini --continue "<prompt>"   # a follow-up: send only what changed
-coop-consult critic --fresh    "<prompt>"   # a preset's consult role
+coop-consult claude --fresh "<prompt>"      # new read-only session
+coop-consult claude --continue "<prompt>"   # send only what changed
+coop-consult critic --fresh "<prompt>"      # a consult role
 ```
 
 Several roles can use the same provider, each with its own model and prompt. A peer sees none of
 the lead's conversation, so the lead writes a self-contained prompt and doesn't forward your
-message word for word.
+message word for word. Without a prompt argument, `coop-consult` reads the prompt from stdin.
 
 ### Continuity and fallback
 
@@ -380,12 +496,15 @@ can continue a session only after it returned a usable reply.
 If resuming fails, co:op reports the failure, discards the session ID and doesn't retry that
 target. The next `--continue` starts a new session from the last complete transcript.
 
-A consult role moves to its next fallback target after a confirmed rate limit, a permanent
-failure, or an ordinary failure that repeats on one retry. A failure is permanent when the target
-can't start, has an option or model its CLI rejects, or can't sign in. Inside `coop loop`, co:op
-then skips that target for the rest of the run. A timeout or output over a limit ends the call
-with an error, and co:op makes no paid attempt on another target. A follow-up uses the target
-that last succeeded.
+A consult role moves to its next fallback target after:
+
+- a confirmed rate limit
+- a permanent failure: the target can't start, has an option or model its CLI rejects, or can't
+  sign in. Inside `coop loop`, co:op then skips that target for the rest of the run.
+- an ordinary failure that repeats on one retry
+
+A timeout or output over a limit ends the call with an error, and co:op makes no paid attempt on
+another target. A follow-up uses the target that last succeeded.
 
 ### Limits
 
@@ -424,7 +543,7 @@ and combines the results. Subagents on cheaper models do the routine implementat
 from other providers give independent opinions:
 
 ```bash
-coop claude:claude-fable-5-2 --peer codex --peer gemini   # a Fable lead with two peers
+coop claude:claude-fable-5-2 --peer codex --peer gemini
 ```
 
 Define the subagents in `.claude/agents/`, with a larger model for reasoning and a cheaper one
@@ -439,9 +558,13 @@ in each working tree and limits provider access to the accounts selected for the
 For a high-stakes decision, we recommend telling the lead to ask a subagent and a peer the same
 question in parallel, and to compare the answers only after both finish.
 
-The same setup runs unattended with `coop loop claude:claude-fable-5-2 --peer codex --peer gemini`,
-and in a fork's loop with `coop fork <name> claude --loop --peer codex --peer gemini`. Each
-iteration gets the repo's subagents and the peers.
+The same setup runs unattended in a loop, or in a fork's loop. Each iteration gets the repo's
+subagents and the peers:
+
+```bash
+coop loop claude:claude-fable-5-2 --peer codex --peer gemini
+coop fork api claude --loop --peer codex --peer gemini
+```
 
 ## Presets
 
@@ -459,40 +582,50 @@ For example:
 
 ```yaml
 lead:
-  # One target, or a list of fallbacks tried in order. They can use different providers.
+  # One target, or fallbacks tried in order, from any providers.
   agent: [claude:claude-opus-5-5/xhigh, codex:gpt-6-astra/xhigh]
-  prompt: roles/lead.md           # optional Markdown, added to the generated instructions
+  prompt: roles/lead.md       # optional Markdown for the lead
 
 roles:
-  thinker:                              # reasoning and review, read-only
-    mode: consult                       # native would need every lead target to be claude
-    agent: claude:claude-fable-5-2/max  # the role's model and effort
+  thinker:                    # reasoning and review, read-only
+    mode: consult             # native needs every lead on claude
+    agent: claude:claude-fable-5-2/max
     when: [architecture, debugging, code-review, before-commit]
-    prompt: roles/thinker.md            # put in front of every question the lead asks
+    prompt: roles/thinker.md  # put before every question
 
-  critic:                          # a review from another provider, read-only
+  critic:                     # another provider's review, read-only
     mode: consult
     agent: [codex:gpt-6-astra/xhigh, grok:grok-4.5/high]
     when: [plan-review, security, tradeoffs]
 
-  fast:                           # routine edits on a cheaper model
+  fast:                       # routine edits on a cheaper model
     mode: delegate
     agent: [gemini:gemini-3.8-flash, codex:gpt-6-luna]
     when: [boilerplate, bulk-edits, test-scaffolding, repo-survey]
-    commit: never                 # the lead reviews the diff, runs the checks and commits
-    concurrent: never             # delegates run one at a time
+    commit: never             # the lead checks and commits
+    concurrent: never         # delegates run one at a time
 ```
 
 ### Run a preset
+
+`coop presets init` creates the starter preset, `frontier`, and its prompt files:
+
+```text
+✓ Created preset "frontier"
+
+Edit the preset template: .agent/presets/frontier/preset.yaml
+
+To run it, use:
+  coop frontier
+```
 
 Use a preset in place of an agent. A target in that position
 (`<agent>[:<model>][/<effort>][+fast][@<account>]`) runs that agent with no preset:
 
 ```bash
-coop presets init                # create the starter frontier preset and its prompt files
-coop frontier                    # an interactive run of its lead, with its roles
-coop loop frontier               # a loop: the lead switches targets at a usage limit
-coop acp frontier                # the same preset in an editor session
+coop frontier         # an interactive run of its lead and roles
+coop loop frontier    # a loop, with failover at a usage limit
+coop acp frontier     # the same preset in an editor session
 ```
 
 An interactive run uses only the first target of the lead's `agent:` list. A loop and an editor
@@ -508,15 +641,28 @@ co:op looks for a preset in two places, the repository first:
 A global preset such as `frontier` works in every repository, with no symlinks. If a repository
 has its own `frontier`, co:op uses only that copy and doesn't merge the two. The SOURCE column of
 `coop presets` says `project` or `global`. `coop presets init` writes to the repository, so
-create a global preset by writing its files in the global directory.
+create a global preset by writing its files in the global directory, or by moving a new preset
+there:
+
+```bash
+coop presets init review
+mkdir -p ~/.config/coop/presets
+mv .agent/presets/review ~/.config/coop/presets/
+```
 
 ### What co:op generates
 
 From the preset, co:op generates instructions that tell the lead which roles it has, when to use
-each and how to call it: a `coop-<role>` subagent for a native role,
-`coop-consult critic --fresh "…"` for a consult role, or a `coop-delegate fast <<'EOF' … EOF`
-heredoc for a delegate. If co:op can't create a required instruction file, helper or role prompt,
-it stops before starting the agent.
+each and how to call it:
+
+| Mode | How the lead calls the role |
+| --- | --- |
+| `native` | the `coop-<role>` subagent |
+| `consult` | `coop-consult critic --fresh "…"` |
+| `delegate` | a `coop-delegate fast <<'EOF' … EOF` heredoc |
+
+If co:op can't create a required instruction file, helper or role prompt, it stops before
+starting the agent.
 
 A native role runs inside the lead's session, so every target in the lead's list must use that
 role's provider. If one doesn't, co:op stops before launch and reports which role to change.
@@ -557,16 +703,34 @@ rest of the run. Before the next target runs, co:op checks that the working tree
 the attempt and that the attempt changed no Git history or files, including tracked, untracked,
 staged and ignored files. The only exception is co:op's own run record in `.agent/runs`.
 
-co:op limits each delegate attempt to a 96 KiB prompt, 1 MiB of output and 30 minutes. To change
-the time limit, set `COOP_DELEGATE_TIMEOUT` in `agents/env` to a whole number of seconds from `1`
-to `86400`. A delegate needs `flock`, `setsid` and `timeout`. The standard image includes them,
-and a custom image without them refuses to run the delegate.
+co:op limits each delegate attempt:
+
+| What | Cap |
+| --- | --- |
+| Prompt | 96 KiB |
+| Output | 1 MiB |
+| Time | 30 minutes. `COOP_DELEGATE_TIMEOUT` in `agents/env` sets it in whole seconds, from `1` to `86400` |
+
+```bash
+# ~/.config/coop/agents/env
+COOP_DELEGATE_TIMEOUT=3600
+```
+
+A delegate needs `flock`, `setsid` and `timeout`. The standard image includes them, and a custom
+image without them refuses to run the delegate.
 
 A delegate can't start another delegate, but it can still ask for read-only advice with
 `coop-consult`.
 
-If co:op refuses a delegate attempt, inspect the result with `git status --short`, `git diff`
-and `git diff --cached`, plus `git log` and `git reflog` if history changed.
+If co:op refuses a delegate attempt, inspect the result:
+
+```bash
+git status --short
+git diff
+git diff --cached
+git log       # if history changed
+git reflog    # if history changed
+```
 
 ## Instructions
 
@@ -577,13 +741,29 @@ points elsewhere.
 
 A repo that already had its own `AGENTS.md` keeps it, so the file lacks co:op's agent contract:
 the task queue, the gate and one commit per task. To add the contract, move your `AGENTS.md`
-aside, run `coop init` again, then copy your instructions into the new file.
+aside and run `coop init` again:
+
+```bash
+mv AGENTS.md AGENTS.old.md
+coop init
+```
+
+Then copy your instructions from `AGENTS.old.md` into the new `AGENTS.md`.
 
 ### Instructions that follow you
 
 Put instructions for all your repositories in `~/.config/coop/agents/INSTRUCTIONS.md`, and
-project-specific rules in that repo's `AGENTS.md`. In the box, each agent reads the shared file
-at its global instruction path:
+project-specific rules in that repo's `AGENTS.md`. For example, `INSTRUCTIONS.md` can hold your own
+conventions:
+
+```markdown
+## How I work
+
+- Write commit messages in the imperative mood.
+- Ask before you add a dependency.
+```
+
+In the box, each agent reads the shared file at its global instruction path:
 
 | Agent | Global instruction path |
 | --- | --- |
@@ -599,8 +779,12 @@ change every repository without such a file.
 ### Skills and the .agent/ folder
 
 `coop init` creates an agent directory (`.claude/`, `.codex/`, `.gemini/`, `.grok/`) only for
-each agent you're signed in to, on any account. To choose them, pass `--agents claude,codex` or
-`--agents all`.
+each agent you're signed in to, on any account. To choose them, pass `--agents`:
+
+```bash
+coop init --agents claude,codex
+coop init --agents all
+```
 
 You can delete an agent's directory from a repo that doesn't use it. If you later run that agent
 in a box, co:op copies the workflow skills from `.agent/skills` into `~/.<agent>/skills` in the
