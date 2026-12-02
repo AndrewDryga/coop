@@ -6,8 +6,15 @@ lists the settings you're most likely to change.
 
 ## Environment variables
 
-Set these in your shell or in [`coop.conf`](#coopconf). On/off settings take `1`/`true`/`yes`/`on`
-or `0`/`false`/`no`/`off` in any letter case, and co:op rejects any other value.
+Set these in your shell or in [`coop.conf`](#coopconf):
+
+```bash
+export COOP_CPUS=4            # every command in this shell
+COOP_MEMORY=16g coop claude   # one run
+```
+
+On/off settings take `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off` in any letter case, and co:op
+rejects any other value.
 
 ### Box and runtime
 
@@ -41,19 +48,32 @@ or `0`/`false`/`no`/`off` in any letter case, and co:op rejects any other value.
 - `offline` starts the box without a network (`--network none`). The box can't send the repo,
   secrets or credentials over the network, and installs and model API calls fail too.
 
-An `--egress` flag overrides `COOP_EGRESS`. Without that flag, `COOP_EGRESS=offline` always keeps a
-run offline. For `filtered` and `open`, a project's saved `coop approve` decision overrides
-`COOP_EGRESS`, and the run warns. A `box.egress` changed after that decision waits for
-`coop approve`, with or without `COOP_EGRESS`. `COOP_EGRESS` overrides `box.egress` in
-`.agent/project.yaml`, and the run and `coop net` warn when that allows more than the project asks
-for.
+A run takes its network mode from the first of these that is set:
 
-The resource and privilege limits (`COOP_PIDS`, `COOP_MEMORY`, `COOP_CPUS` and
-`COOP_NO_NEW_PRIVILEGES`) apply only on Docker. co:op skips them with Apple's `container` CLI.
+1. the `--egress` flag
+2. `COOP_EGRESS=offline`, which keeps the run offline even when the project has an approval
+3. the project's saved `coop approve` decision. When it overrides `COOP_EGRESS=filtered` or
+   `open`, the run warns.
+4. `COOP_EGRESS`. When it allows more than `box.egress` asks for, the run and `coop net` warn.
+5. `box.egress` in `.agent/project.yaml`
+6. the default, `filtered`
 
-On Docker, co:op also drops every Linux capability (`--cap-drop ALL`). Even when a repo's
-`.agent/Dockerfile` sets `USER root`, the box's processes hold no capabilities such as
-`CAP_DAC_OVERRIDE`, `CAP_NET_RAW` or `CAP_MKNOD`.
+A `box.egress` changed after the saved decision waits for `coop approve`, with or without
+`COOP_EGRESS`.
+
+The resource and privilege limits are Docker options. co:op skips them all with Apple's `container`
+CLI.
+
+| Docker option | Set by |
+|---|---|
+| `--pids-limit` | `COOP_PIDS`, `4096` by default |
+| `--memory` | `COOP_MEMORY` |
+| `--cpus` | `COOP_CPUS` |
+| `--security-opt no-new-privileges` | `COOP_NO_NEW_PRIVILEGES`, on by default |
+| `--cap-drop ALL` | always set |
+
+With every Linux capability dropped, even a box whose `.agent/Dockerfile` sets `USER root` runs
+processes that hold no capabilities such as `CAP_DAC_OVERRIDE`, `CAP_NET_RAW` or `CAP_MKNOD`.
 
 ### Agents and config
 
@@ -108,20 +128,36 @@ The `--preflight` flag turns on the same check for one run.
 
 ### Command-valued settings
 
-co:op splits `COOP_GATE`, `COOP_RUN_ARGS`, `COOP_EDITOR` and the `COOP_<AGENT>_CMD` overrides into
-arguments. Single and double quotes group text into one argument, and `\` escapes a character.
-co:op doesn't run these settings through a shell, so wildcard paths and `$VAR` values aren't
-expanded.
+co:op splits these settings into arguments:
 
-For example, `COOP_GATE='bash -lc "make check && make lint"'` produces three arguments, with the
-quoted text as one of them. A bare `&&`, `|` or `$VAR` is passed literally, so wrap commands that
-need those shell features in `bash -lc "…"`. `COOP_REVIEW_CMD` is the exception: co:op runs it
-through `sh -c`.
+- `COOP_GATE`, and `gate:` in `.agent/project.yaml`
+- `COOP_RUN_ARGS`
+- `COOP_EDITOR`
+- the `COOP_<AGENT>_CMD` overrides, such as `COOP_CLAUDE_CMD`
+
+Single and double quotes group text into one argument, and `\` escapes a character. co:op doesn't
+run these settings through a shell, so wildcard paths and `$VAR` values aren't expanded:
+
+| Setting | Arguments |
+|---|---|
+| `COOP_GATE='bash -lc "make check && make lint"'` | `bash`, `-lc`, `make check && make lint` |
+| `COOP_GATE='make check && make lint'` | `make`, `check`, `&&`, `make`, `lint` |
+
+A bare `&&`, `|` or `$VAR` is passed literally, so wrap commands that need those shell features in
+`bash -lc "…"`. `COOP_REVIEW_CMD` is the exception: co:op runs it through `sh -c`.
 
 ## coop.conf
 
-`~/.config/coop/coop.conf` takes the same settings as `KEY=VALUE` lines. The environment overrides
-the file.
+`~/.config/coop/coop.conf` takes the same settings as `KEY=VALUE` lines, and a line that starts
+with `#` is a comment. The environment overrides the file.
+
+```bash
+# ~/.config/coop/coop.conf
+COOP_MEMORY=8g
+COOP_CPUS=4
+COOP_CLAUDE_MODEL=opus/high
+COOP_CONSULT_TIMEOUT=600
+```
 
 The default file is optional, but a file you set with `COOP_CONF` must exist. If co:op can't read
 the file, the error shows the path. If a line is malformed, repeats a setting or holds a setting
@@ -129,9 +165,12 @@ co:op doesn't read, the error shows the path and line number. Setting the same v
 environment doesn't make a broken file pass. Every command except `coop version` stops until you
 fix the file.
 
-co:op reads `COOP_HOME`, `COOP_CONF`, `NO_COLOR`, `COOP_ACP_WARM`, `COOP_ACP_TRACE` and
-`COOP_SPINNER` only from the process environment, so you can't set them in `coop.conf`. The box
-reads `COOP_CONSULT_STREAM_LIMIT` and `COOP_DELEGATE_TIMEOUT`, so they belong in `agents/env`.
+Some settings can't go in `coop.conf`:
+
+| Setting | Where to set it |
+|---|---|
+| `COOP_HOME`, `COOP_CONF`, `NO_COLOR`, `COOP_ACP_WARM`, `COOP_ACP_TRACE`, `COOP_SPINNER` | the process environment, which is the only place co:op reads them |
+| `COOP_CONSULT_STREAM_LIMIT`, `COOP_DELEGATE_TIMEOUT` | `agents/env`, because the box reads them |
 
 ### What can sync
 
@@ -176,15 +215,47 @@ Reporting keys belong in host environment variables, not `coop.conf`, project fi
 |---|---|
 | `subprojects:` | A monorepo's members. See [monorepos](loop.md#monorepos). |
 | `serve:` | The dev server ports co:op publishes. See [the dev server in your browser](box.md#dev-servers-in-your-browser). |
-| `box:` | The box's settings: the [`dockerfile` and `compose` paths](box.md#your-own-image-agentdockerfile), [`env` defaults](box.md#box-only-environment-boxenv), `egress` and [`egress_rules:`](networking.md), [`secrets:`](secrets.md#api-secrets), [`ssh:`](#ssh-hosts-boxssh), `auto_up`, `network` and the resource limits `memory`, `cpus` and `pids`. `pids` can only lower the process limit. To raise or remove it, set `COOP_PIDS` yourself. |
+| `box:` | The box's settings. See [box settings](#box-settings-box). |
 | `services:` | `require_real_files:`, the hidden files your services need to read. Listing a file grants no access. See [secret files in services](box.md#secret-files-in-services). |
-| `gate:` | The check command that `coop fork merge` runs in the box. |
+| `gate:` | The check command that `coop fork merge` runs in the box. `COOP_GATE` overrides it. |
 | `gate_sources:` | The exact paths of project-specific files that define the gate. The loop always reviews changes to them. |
 | `review:` | Services and environment for review checks only. See [review checks](#review-checks). |
 | `context:` | The routes for [path-routed context](#path-routed-context). |
 
-`COOP_*` settings you set in your environment or `coop.conf` override `box:` and `gate:`. An agent
-in the box can edit this file, so the file can tighten security restrictions but can't relax them:
+### Box settings: box
+
+`box:` sets how the project's box runs for everyone who clones the project:
+
+```yaml
+# .agent/project.yaml
+box:
+  egress: filtered
+  memory: 8g
+  cpus: 4
+  pids: 1024        # lower than the default 4096
+  env:
+    MIX_ENV: test
+```
+
+Every key is optional. A `COOP_*` setting in your environment or `coop.conf` overrides the key on
+its row:
+
+| Key | What it sets | Overridden by |
+|---|---|---|
+| `dockerfile` | The box image's Dockerfile, `.agent/Dockerfile` by default. See [your own image](box.md#your-own-image-agentdockerfile). | none |
+| `compose` | The project services' Compose file, `.agent/compose.yml` by default. | none |
+| `env` | Literal environment defaults for the box. See [box-only environment](box.md#box-only-environment-boxenv). | none |
+| `egress` | The network mode. See [which setting wins](#box-and-runtime). | `COOP_EGRESS` |
+| `egress_rules` | What a filtered box may reach after `coop approve`. See [networking](networking.md). | none |
+| `secrets` | The requests each saved API secret may be used for. See [API secrets](secrets.md#api-secrets). | none |
+| `ssh` | The servers a run may sign in to. See [SSH hosts](#ssh-hosts-boxssh). | none |
+| `auto_up` | Whether co:op starts the project services. | `COOP_AUTO_UP` |
+| `network` | Whether an open box joins the project services' network. | `COOP_NETWORK` |
+| `memory`, `cpus` | The box's memory and CPU limits. | `COOP_MEMORY`, `COOP_CPUS` |
+| `pids` | The process limit, which this key can only lower. To raise or remove the limit, set `COOP_PIDS` yourself. | `COOP_PIDS` |
+
+An agent in the box can edit this file, so the file can tighten security restrictions but can't
+relax them:
 
 - `egress` can choose `filtered` or `offline` without approval.
 - `open` is a request that you approve with `coop approve`.
@@ -227,26 +298,37 @@ When a server changes its host key, set `host_key:` to the new fingerprint and r
 `review:` applies only to the check that `coop fork review --gate` or a controller review runs:
 
 ```yaml
+# .agent/project.yaml
 review:
-  compose: dev/review-compose.yml  # services the check needs, such as a test database
+  compose: dev/review-compose.yml  # services the check needs
   env:
     DATABASE_URL: postgres://postgres:test@db:5432/app_test
 ```
 
-`review.env` values are literal strings, set only in the check's box. Variables that start with `COOP_`
-are reserved. A controller review with open networking starts the services in `review.compose`
-before the check, then removes them and their volumes. `coop fork review --gate` doesn't start
-them.
+`review.env` values are literal strings, set only in the check's box. Variables that start with
+`COOP_` are reserved. A controller review with open networking starts the services in
+`review.compose` before the check, then removes them and their volumes. `coop fork review --gate`
+doesn't start them.
 
-`COOP_REVIEW_BASE` holds the commit the changes are compared against, so a check can look only at
-what changed, for example `git diff --name-only "$COOP_REVIEW_BASE"...HEAD`. co:op sets it for the
-project checks that `coop fork merge` and `coop fork review --gate` run, for controller reviews, and
-in a loop's task boxes. A task's box gets the commit the task started from, so a check still sees
-the task's changes once they are committed, including after a retry or after a review reopened the
-task. The box may also hold uncommitted work: `git diff --name-only "$COOP_REVIEW_BASE"` compares
-the base with the working tree, and `git ls-files --others --exclude-standard` lists new files.
-co:op sets `COOP_REVIEW=1` only for a review (`coop fork review --gate` or a controller review), so
-a script can tell a review from a merge check.
+co:op sets two variables a check can read:
+
+| Variable | Holds | Set for |
+|---|---|---|
+| `COOP_REVIEW_BASE` | The commit the changes are compared against. | The project checks that `coop fork merge` and `coop fork review --gate` run, controller reviews, and a loop's task boxes. |
+| `COOP_REVIEW` | `1` | Reviews only: `coop fork review --gate` and controller reviews, so a script can tell a review from a merge check. |
+
+A check can use `COOP_REVIEW_BASE` to look only at what changed:
+
+```bash
+git diff --name-only "$COOP_REVIEW_BASE"...HEAD
+git diff --name-only "$COOP_REVIEW_BASE"
+git ls-files --others --exclude-standard
+```
+
+The first command lists the committed changes. A task's box gets the commit the task started from,
+so a check still sees the task's changes once they are committed, including after a retry or after
+a review reopened the task. The box may also hold uncommitted work: the second command compares the
+base with the working tree, and the third lists new files.
 
 ## Path-routed context
 
@@ -258,16 +340,33 @@ complete `AGENTS.md`/`CLAUDE.md`, then adds documents whose configured path patt
 # .agent/project.yaml
 context:
   routes:
-    - paths: [portal/**, "**/*.ex"]   # * within a segment, ** across segments
-      include: [.agent/kb/portal.md]  # repo-relative docs to add when a path matches
+    - paths: [portal/**, "**/*.ex"]
+      include: [.agent/kb/portal.md]
 ```
 
+When a path matches a pattern in `paths`, co:op adds the repo-relative docs in `include`. In a
+pattern, `*` matches within a path segment and `**` across segments.
+
 ```bash
-coop context --changed            # scope = the paths git reports changed
-coop context --task <id>          # scope = a task's declared `paths:` frontmatter
-coop context portal/lib/user.ex   # scope = explicit repo-relative paths
-coop context --changed --json     # same, as data (files + the route that selected each)
-coop context --changed --rendered # the compiled content itself, canonical first
+coop context portal/lib/user.ex    # these paths
+coop context --changed             # the files Git reports changed
+coop context --task <id>           # a task's paths: frontmatter
+coop context --changed --rendered  # contents, shared files first
+coop context --changed --json      # the selection as JSON
+```
+
+With the route above, `coop context portal/lib/user.ex` prints:
+
+```text
+Instructions for portal/lib/user.ex
+
+  AGENTS.md
+    Shared agent instructions
+
+  .agent/kb/portal.md
+    Matches portal/**
+
+  2 files selected
 ```
 
 co:op takes the paths from your arguments, Git's changed files, the task's declared paths or the
@@ -301,13 +400,37 @@ final review pending. See [the loop's exit codes](loop.md#exit-codes), and
 ## JSON output
 
 Most commands that change state report success or failure through exit codes, not through
-`--json`. Read-only commands offer JSON for tools that need the current state. The two main views
-are:
+`--json`. Read-only commands offer JSON for tools that need the current state:
 
-- `coop tasks watch --json` prints one snapshot of the project's tasks and activity.
-- `coop fork ls --json` lists each workspace (`name`, `path`), its published URLs and each fork's
-  `status`. The URLs are in `serve`, keyed by box port, and `services`, keyed by
-  `<service>:<port>`, each present only when the workspace publishes one.
+| Command | Prints |
+|---|---|
+| `coop tasks watch --json` | One snapshot of the project's tasks and activity. |
+| `coop fork ls --json` | Each workspace (`name`, `path`), its published URLs and each fork's `status`. |
+| `coop context --json` | The selected files and the reason for each. |
+| `coop net runs`, `inspect`, `check`, `blocked` or `watch` with `--json` | That view's records. `watch` prints one record per update. |
+| `coop net export <run>` | A run's network record, always as JSON. |
+| `coop sessions doctor --json`, `coop sessions quiescence --json` | The session service's check, and its queued and running work. |
 
-`coop context`, the `coop net` views, `coop sessions doctor` and `coop sessions quiescence` also
-accept `--json`. `coop net export` always writes JSON.
+In `coop fork ls --json`, the URLs are in `serve`, keyed by box port, and `services`, keyed by
+`<service>:<port>`, each present only when the workspace publishes one.
+
+For the route in [path-routed context](#path-routed-context),
+`coop context portal/lib/user.ex --json` prints:
+
+```json
+{
+  "files": [
+    {
+      "file": "AGENTS.md",
+      "reason": "canonical"
+    },
+    {
+      "file": ".agent/kb/portal.md",
+      "reason": "route portal/** → portal/lib/user.ex"
+    }
+  ],
+  "scope": [
+    "portal/lib/user.ex"
+  ]
+}
+```

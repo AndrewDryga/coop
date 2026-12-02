@@ -114,6 +114,7 @@
 <li><a href="#coopconf">coop.conf</a></li>
 <li class="reference-subsection"><a href="#what-can-sync">What can sync</a></li>
 <li><a href="#project-settings-agentprojectyaml">Project settings: .agent/project.yaml</a></li>
+<li class="reference-subsection"><a href="#box-settings-box">Box settings: box</a></li>
 <li class="reference-subsection"><a href="#ssh-hosts-boxssh">SSH hosts: box.ssh</a></li>
 <li class="reference-subsection"><a href="#review-checks">Review checks</a></li>
 <li><a href="#path-routed-context">Path-routed context</a></li>
@@ -127,8 +128,12 @@
 committed <code>.agent/project.yaml</code>. The <a href="https://coop.dryga.com/docs.html#config">overview</a>
 lists the settings you&#39;re most likely to change.</p>
 </section><section class="doc-section reference-section" id="environment-variables"><h2>Environment variables</h2>
-<p>Set these in your shell or in <a href="#coopconf"><code>coop.conf</code></a>. On/off settings take <code>1</code>/<code>true</code>/<code>yes</code>/<code>on</code>
-or <code>0</code>/<code>false</code>/<code>no</code>/<code>off</code> in any letter case, and co:op rejects any other value.</p>
+<p>Set these in your shell or in <a href="#coopconf"><code>coop.conf</code></a>:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Environment variables code example" tabindex="0"><code class="language-bash">export COOP_CPUS=4            # every command in this shell
+COOP_MEMORY=16g coop claude   # one run
+</code></pre></div>
+<p>On/off settings take <code>1</code>/<code>true</code>/<code>yes</code>/<code>on</code> or <code>0</code>/<code>false</code>/<code>no</code>/<code>off</code> in any letter case, and co:op
+rejects any other value.</p>
 <h3 id="box-and-runtime">Box and runtime</h3>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Box and runtime table"><table class="ref ref-wide">
 <thead>
@@ -244,17 +249,52 @@ Filtered mode needs Docker.</li>
 <li><code>offline</code> starts the box without a network (<code>--network none</code>). The box can&#39;t send the repo,
 secrets or credentials over the network, and installs and model API calls fail too.</li>
 </ul>
-<p>An <code>--egress</code> flag overrides <code>COOP_EGRESS</code>. Without that flag, <code>COOP_EGRESS=offline</code> always keeps a
-run offline. For <code>filtered</code> and <code>open</code>, a project&#39;s saved <code>coop approve</code> decision overrides
-<code>COOP_EGRESS</code>, and the run warns. A <code>box.egress</code> changed after that decision waits for
-<code>coop approve</code>, with or without <code>COOP_EGRESS</code>. <code>COOP_EGRESS</code> overrides <code>box.egress</code> in
-<code>.agent/project.yaml</code>, and the run and <code>coop net</code> warn when that allows more than the project asks
-for.</p>
-<p>The resource and privilege limits (<code>COOP_PIDS</code>, <code>COOP_MEMORY</code>, <code>COOP_CPUS</code> and
-<code>COOP_NO_NEW_PRIVILEGES</code>) apply only on Docker. co:op skips them with Apple&#39;s <code>container</code> CLI.</p>
-<p>On Docker, co:op also drops every Linux capability (<code>--cap-drop ALL</code>). Even when a repo&#39;s
-<code>.agent/Dockerfile</code> sets <code>USER root</code>, the box&#39;s processes hold no capabilities such as
-<code>CAP_DAC_OVERRIDE</code>, <code>CAP_NET_RAW</code> or <code>CAP_MKNOD</code>.</p>
+<p>A run takes its network mode from the first of these that is set:</p>
+<ol>
+<li>the <code>--egress</code> flag</li>
+<li><code>COOP_EGRESS=offline</code>, which keeps the run offline even when the project has an approval</li>
+<li>the project&#39;s saved <code>coop approve</code> decision. When it overrides <code>COOP_EGRESS=filtered</code> or
+<code>open</code>, the run warns.</li>
+<li><code>COOP_EGRESS</code>. When it allows more than <code>box.egress</code> asks for, the run and <code>coop net</code> warn.</li>
+<li><code>box.egress</code> in <code>.agent/project.yaml</code></li>
+<li>the default, <code>filtered</code></li>
+</ol>
+<p>A <code>box.egress</code> changed after the saved decision waits for <code>coop approve</code>, with or without
+<code>COOP_EGRESS</code>.</p>
+<p>The resource and privilege limits are Docker options. co:op skips them all with Apple&#39;s <code>container</code>
+CLI.</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Box and runtime table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Docker option</th>
+<th scope="col">Set by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--pids-limit</code></td>
+<td><code>COOP_<wbr/>PIDS</code>, <code>4096</code> by default</td>
+</tr>
+<tr>
+<td><code>--memory</code></td>
+<td><code>COOP_<wbr/>MEMORY</code></td>
+</tr>
+<tr>
+<td><code>--cpus</code></td>
+<td><code>COOP_<wbr/>CPUS</code></td>
+</tr>
+<tr>
+<td><code>--security-opt no-new-privileges</code></td>
+<td><code>COOP_<wbr/>NO_<wbr/>NEW_<wbr/>PRIVILEGES</code>, on by default</td>
+</tr>
+<tr>
+<td><code>--cap-drop ALL</code></td>
+<td>always set</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>With every Linux capability dropped, even a box whose <code>.agent/Dockerfile</code> sets <code>USER root</code> runs
+processes that hold no capabilities such as <code>CAP_DAC_OVERRIDE</code>, <code>CAP_NET_RAW</code> or <code>CAP_MKNOD</code>.</p>
 <h3 id="agents-and-config">Agents and config</h3>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Agents and config table"><table class="ref ref-wide">
 <thead>
@@ -424,25 +464,68 @@ working, that answer is lost and needs a retry.</p>
 </table></div></div>
 <p>The <code>--preflight</code> flag turns on the same check for one run.</p>
 <h3 id="command-valued-settings">Command-valued settings</h3>
-<p>co:op splits <code>COOP_GATE</code>, <code>COOP_RUN_ARGS</code>, <code>COOP_EDITOR</code> and the <code>COOP_&lt;AGENT&gt;_CMD</code> overrides into
-arguments. Single and double quotes group text into one argument, and <code>\</code> escapes a character.
-co:op doesn&#39;t run these settings through a shell, so wildcard paths and <code>$VAR</code> values aren&#39;t
-expanded.</p>
-<p>For example, <code>COOP_GATE=&#39;bash -lc &#34;make check &amp;&amp; make lint&#34;&#39;</code> produces three arguments, with the
-quoted text as one of them. A bare <code>&amp;&amp;</code>, <code>|</code> or <code>$VAR</code> is passed literally, so wrap commands that
-need those shell features in <code>bash -lc &#34;…&#34;</code>. <code>COOP_REVIEW_CMD</code> is the exception: co:op runs it
-through <code>sh -c</code>.</p>
+<p>co:op splits these settings into arguments:</p>
+<ul>
+<li><code>COOP_GATE</code>, and <code>gate:</code> in <code>.agent/project.yaml</code></li>
+<li><code>COOP_RUN_ARGS</code></li>
+<li><code>COOP_EDITOR</code></li>
+<li>the <code>COOP_&lt;AGENT&gt;_CMD</code> overrides, such as <code>COOP_CLAUDE_CMD</code></li>
+</ul>
+<p>Single and double quotes group text into one argument, and <code>\</code> escapes a character. co:op doesn&#39;t
+run these settings through a shell, so wildcard paths and <code>$VAR</code> values aren&#39;t expanded:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Command-valued settings table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Setting</th>
+<th scope="col">Arguments</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>COOP_<wbr/>GATE=&#39;bash -lc &#34;make check &amp;&amp; make lint&#34;&#39;</code></td>
+<td><code>bash</code>, <code>-lc</code>, <code>make check &amp;&amp; make lint</code></td>
+</tr>
+<tr>
+<td><code>COOP_<wbr/>GATE=&#39;make check &amp;&amp; make lint&#39;</code></td>
+<td><code>make</code>, <code>check</code>, <code>&amp;&amp;</code>, <code>make</code>, <code>lint</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A bare <code>&amp;&amp;</code>, <code>|</code> or <code>$VAR</code> is passed literally, so wrap commands that need those shell features in
+<code>bash -lc &#34;…&#34;</code>. <code>COOP_REVIEW_CMD</code> is the exception: co:op runs it through <code>sh -c</code>.</p>
 </section><section class="doc-section reference-section" id="coopconf"><h2>coop.conf</h2>
-<p><code>~/.config/coop/coop.conf</code> takes the same settings as <code>KEY=VALUE</code> lines. The environment overrides
-the file.</p>
+<p><code>~/.config/coop/coop.conf</code> takes the same settings as <code>KEY=VALUE</code> lines, and a line that starts
+with <code>#</code> is a comment. The environment overrides the file.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="coop.conf code example" tabindex="0"><code class="language-bash"># ~/.config/coop/coop.conf
+COOP_MEMORY=8g
+COOP_CPUS=4
+COOP_CLAUDE_MODEL=opus/high
+COOP_CONSULT_TIMEOUT=600
+</code></pre></div>
 <p>The default file is optional, but a file you set with <code>COOP_CONF</code> must exist. If co:op can&#39;t read
 the file, the error shows the path. If a line is malformed, repeats a setting or holds a setting
 co:op doesn&#39;t read, the error shows the path and line number. Setting the same variable in the
 environment doesn&#39;t make a broken file pass. Every command except <code>coop version</code> stops until you
 fix the file.</p>
-<p>co:op reads <code>COOP_HOME</code>, <code>COOP_CONF</code>, <code>NO_COLOR</code>, <code>COOP_ACP_WARM</code>, <code>COOP_ACP_TRACE</code> and
-<code>COOP_SPINNER</code> only from the process environment, so you can&#39;t set them in <code>coop.conf</code>. The box
-reads <code>COOP_CONSULT_STREAM_LIMIT</code> and <code>COOP_DELEGATE_TIMEOUT</code>, so they belong in <code>agents/env</code>.</p>
+<p>Some settings can&#39;t go in <code>coop.conf</code>:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="coop.conf table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Setting</th>
+<th scope="col">Where to set it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>COOP_<wbr/>HOME</code>, <code>COOP_<wbr/>CONF</code>, <code>NO_<wbr/>COLOR</code>, <code>COOP_<wbr/>ACP_<wbr/>WARM</code>, <code>COOP_<wbr/>ACP_<wbr/>TRACE</code>, <code>COOP_<wbr/>SPINNER</code></td>
+<td>the process environment, which is the only place co:op reads them</td>
+</tr>
+<tr>
+<td><code>COOP_<wbr/>CONSULT_<wbr/>STREAM_<wbr/>LIMIT</code>, <code>COOP_<wbr/>DELEGATE_<wbr/>TIMEOUT</code></td>
+<td><code>agents/env</code>, because the box reads them</td>
+</tr>
+</tbody>
+</table></div></div>
 <h3 id="what-can-sync">What can sync</h3>
 <p><code>~/.config/coop</code> holds your settings and accounts, so you can sync it across machines with Dropbox
 or a similar service. If two machines refresh the same single-use sign-in, one of them can get
@@ -493,7 +576,7 @@ Reporting keys belong in host environment variables, not <code>coop.conf</code>,
 </tr>
 <tr>
 <td><code>box:</code></td>
-<td>The box&#39;s settings: the <a href="box.html#your-own-image-agentdockerfile"><code>dockerfile</code> and <code>compose</code> paths</a>, <a href="box.html#box-only-environment-boxenv"><code>env</code> defaults</a>, <code>egress</code> and <a href="networking.html"><code>egress_<wbr/>rules:</code></a>, <a href="secrets.html#api-secrets"><code>secrets:</code></a>, <a href="#ssh-hosts-boxssh"><code>ssh:</code></a>, <code>auto_<wbr/>up</code>, <code>network</code> and the resource limits <code>memory</code>, <code>cpus</code> and <code>pids</code>. <code>pids</code> can only lower the process limit. To raise or remove it, set <code>COOP_<wbr/>PIDS</code> yourself.</td>
+<td>The box&#39;s settings. See <a href="#box-settings-box">box settings</a>.</td>
 </tr>
 <tr>
 <td><code>services:</code></td>
@@ -501,7 +584,7 @@ Reporting keys belong in host environment variables, not <code>coop.conf</code>,
 </tr>
 <tr>
 <td><code>gate:</code></td>
-<td>The check command that <code>coop fork merge</code> runs in the box.</td>
+<td>The check command that <code>coop fork merge</code> runs in the box. <code>COOP_<wbr/>GATE</code> overrides it.</td>
 </tr>
 <tr>
 <td><code>gate_<wbr/>sources:</code></td>
@@ -517,8 +600,87 @@ Reporting keys belong in host environment variables, not <code>coop.conf</code>,
 </tr>
 </tbody>
 </table></div></div>
-<p><code>COOP_*</code> settings you set in your environment or <code>coop.conf</code> override <code>box:</code> and <code>gate:</code>. An agent
-in the box can edit this file, so the file can tighten security restrictions but can&#39;t relax them:</p>
+<h3 id="box-settings-box">Box settings: box</h3>
+<p><code>box:</code> sets how the project&#39;s box runs for everyone who clones the project:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Box settings: box code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/project.yaml
+box:
+  egress: filtered
+  memory: 8g
+  cpus: 4
+  pids: 1024        # lower than the default 4096
+  env:
+    MIX_ENV: test
+</code></pre></div>
+<p>Every key is optional. A <code>COOP_*</code> setting in your environment or <code>coop.conf</code> overrides the key on
+its row:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Box settings: box table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Key</th>
+<th scope="col">What it sets</th>
+<th scope="col">Overridden by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dockerfile</code></td>
+<td>The box image&#39;s Dockerfile, <code>.agent/Dockerfile</code> by default. See <a href="box.html#your-own-image-agentdockerfile">your own image</a>.</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>compose</code></td>
+<td>The project services&#39; Compose file, <code>.agent/compose.yml</code> by default.</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>env</code></td>
+<td>Literal environment defaults for the box. See <a href="box.html#box-only-environment-boxenv">box-only environment</a>.</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>egress</code></td>
+<td>The network mode. See <a href="#box-and-runtime">which setting wins</a>.</td>
+<td><code>COOP_<wbr/>EGRESS</code></td>
+</tr>
+<tr>
+<td><code>egress_<wbr/>rules</code></td>
+<td>What a filtered box may reach after <code>coop approve</code>. See <a href="networking.html">networking</a>.</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>secrets</code></td>
+<td>The requests each saved API secret may be used for. See <a href="secrets.html#api-secrets">API secrets</a>.</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>ssh</code></td>
+<td>The servers a run may sign in to. See <a href="#ssh-hosts-boxssh">SSH hosts</a>.</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>auto_<wbr/>up</code></td>
+<td>Whether co:op starts the project services.</td>
+<td><code>COOP_<wbr/>AUTO_<wbr/>UP</code></td>
+</tr>
+<tr>
+<td><code>network</code></td>
+<td>Whether an open box joins the project services&#39; network.</td>
+<td><code>COOP_<wbr/>NETWORK</code></td>
+</tr>
+<tr>
+<td><code>memory</code>, <code>cpus</code></td>
+<td>The box&#39;s memory and CPU limits.</td>
+<td><code>COOP_<wbr/>MEMORY</code>, <code>COOP_<wbr/>CPUS</code></td>
+</tr>
+<tr>
+<td><code>pids</code></td>
+<td>The process limit, which this key can only lower. To raise or remove the limit, set <code>COOP_<wbr/>PIDS</code> yourself.</td>
+<td><code>COOP_<wbr/>PIDS</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p>An agent in the box can edit this file, so the file can tighten security restrictions but can&#39;t
+relax them:</p>
 <ul>
 <li><code>egress</code> can choose <code>filtered</code> or <code>offline</code> without approval.</li>
 <li><code>open</code> is a request that you approve with <code>coop approve</code>.</li>
@@ -580,24 +742,47 @@ number, for example <code>.agent/project.yaml: box.ssh entry 2 host &#34;10.0.0.
 When a server changes its host key, set <code>host_key:</code> to the new fingerprint and run <code>coop approve</code>.</p>
 <h3 id="review-checks">Review checks</h3>
 <p><code>review:</code> applies only to the check that <code>coop fork review --gate</code> or a controller review runs:</p>
-<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Review checks code example" tabindex="0" data-copy-source=""><code class="language-yaml">review:
-  compose: dev/review-compose.yml  # services the check needs, such as a test database
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Review checks code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/project.yaml
+review:
+  compose: dev/review-compose.yml  # services the check needs
   env:
     DATABASE_URL: postgres://postgres:test@db:5432/app_test
 </code></pre></div>
-<p><code>review.env</code> values are literal strings, set only in the check&#39;s box. Variables that start with <code>COOP_</code>
-are reserved. A controller review with open networking starts the services in <code>review.compose</code>
-before the check, then removes them and their volumes. <code>coop fork review --gate</code> doesn&#39;t start
-them.</p>
-<p><code>COOP_REVIEW_BASE</code> holds the commit the changes are compared against, so a check can look only at
-what changed, for example <code>git diff --name-only &#34;$COOP_REVIEW_BASE&#34;...HEAD</code>. co:op sets it for the
-project checks that <code>coop fork merge</code> and <code>coop fork review --gate</code> run, for controller reviews, and
-in a loop&#39;s task boxes. A task&#39;s box gets the commit the task started from, so a check still sees
-the task&#39;s changes once they are committed, including after a retry or after a review reopened the
-task. The box may also hold uncommitted work: <code>git diff --name-only &#34;$COOP_REVIEW_BASE&#34;</code> compares
-the base with the working tree, and <code>git ls-files --others --exclude-standard</code> lists new files.
-co:op sets <code>COOP_REVIEW=1</code> only for a review (<code>coop fork review --gate</code> or a controller review), so
-a script can tell a review from a merge check.</p>
+<p><code>review.env</code> values are literal strings, set only in the check&#39;s box. Variables that start with
+<code>COOP_</code> are reserved. A controller review with open networking starts the services in
+<code>review.compose</code> before the check, then removes them and their volumes. <code>coop fork review --gate</code>
+doesn&#39;t start them.</p>
+<p>co:op sets two variables a check can read:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Review checks table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Variable</th>
+<th scope="col">Holds</th>
+<th scope="col">Set for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>COOP_<wbr/>REVIEW_<wbr/>BASE</code></td>
+<td>The commit the changes are compared against.</td>
+<td>The project checks that <code>coop fork merge</code> and <code>coop fork review --gate</code> run, controller reviews, and a loop&#39;s task boxes.</td>
+</tr>
+<tr>
+<td><code>COOP_<wbr/>REVIEW</code></td>
+<td><code>1</code></td>
+<td>Reviews only: <code>coop fork review --gate</code> and controller reviews, so a script can tell a review from a merge check.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A check can use <code>COOP_REVIEW_BASE</code> to look only at what changed:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Review checks code example" tabindex="0"><code class="language-bash">git diff --name-only &#34;$COOP_REVIEW_BASE&#34;...HEAD
+git diff --name-only &#34;$COOP_REVIEW_BASE&#34;
+git ls-files --others --exclude-standard
+</code></pre></div>
+<p>The first command lists the committed changes. A task&#39;s box gets the commit the task started from,
+so a check still sees the task&#39;s changes once they are committed, including after a retry or after
+a review reopened the task. The box may also hold uncommitted work: the second command compares the
+base with the working tree, and the third lists new files.</p>
 </section><section class="doc-section reference-section" id="path-routed-context"><h2>Path-routed context</h2>
 <p>Use <code>coop context</code> to give an agent the committed docs relevant to the files it&#39;s working on,
 without loading every rule and knowledge-base note for a small change. co:op always includes the
@@ -605,14 +790,27 @@ complete <code>AGENTS.md</code>/<code>CLAUDE.md</code>, then adds documents whos
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Path-routed context code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/project.yaml
 context:
   routes:
-    - paths: [portal/**, &#34;**/*.ex&#34;]   # * within a segment, ** across segments
-      include: [.agent/kb/portal.md]  # repo-relative docs to add when a path matches
+    - paths: [portal/**, &#34;**/*.ex&#34;]
+      include: [.agent/kb/portal.md]
 </code></pre></div>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Path-routed context code example" tabindex="0"><code class="language-bash">coop context --changed            # scope = the paths git reports changed
-coop context --task &lt;id&gt;          # scope = a task&#39;s declared `paths:` frontmatter
-coop context portal/lib/user.ex   # scope = explicit repo-relative paths
-coop context --changed --json     # same, as data (files + the route that selected each)
-coop context --changed --rendered # the compiled content itself, canonical first
+<p>When a path matches a pattern in <code>paths</code>, co:op adds the repo-relative docs in <code>include</code>. In a
+pattern, <code>*</code> matches within a path segment and <code>**</code> across segments.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Path-routed context code example" tabindex="0"><code class="language-bash">coop context portal/lib/user.ex    # these paths
+coop context --changed             # the files Git reports changed
+coop context --task &lt;id&gt;           # a task&#39;s paths: frontmatter
+coop context --changed --rendered  # contents, shared files first
+coop context --changed --json      # the selection as JSON
+</code></pre></div>
+<p>With the route above, <code>coop context portal/lib/user.ex</code> prints:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Path-routed context code example" tabindex="0"><code class="language-text">Instructions for portal/lib/user.ex
+
+  AGENTS.md
+    Shared agent instructions
+
+  .agent/kb/portal.md
+    Matches portal/**
+
+  2 files selected
 </code></pre></div>
 <p>co:op takes the paths from your arguments, Git&#39;s changed files, the task&#39;s declared paths or the
 current subproject, and never guesses them from a prompt. Paths are relative to the repository
@@ -664,16 +862,61 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 <a href="session-api.html#upgrading-a-worker">upgrading a worker</a> for <code>coop sessions check</code>.</p>
 </section><section class="doc-section reference-section" id="json-output"><h2>JSON output</h2>
 <p>Most commands that change state report success or failure through exit codes, not through
-<code>--json</code>. Read-only commands offer JSON for tools that need the current state. The two main views
-are:</p>
-<ul>
-<li><code>coop tasks watch --json</code> prints one snapshot of the project&#39;s tasks and activity.</li>
-<li><code>coop fork ls --json</code> lists each workspace (<code>name</code>, <code>path</code>), its published URLs and each fork&#39;s
-<code>status</code>. The URLs are in <code>serve</code>, keyed by box port, and <code>services</code>, keyed by
-<code>&lt;service&gt;:&lt;port&gt;</code>, each present only when the workspace publishes one.</li>
-</ul>
-<p><code>coop context</code>, the <code>coop net</code> views, <code>coop sessions doctor</code> and <code>coop sessions quiescence</code> also
-accept <code>--json</code>. <code>coop net export</code> always writes JSON.</p>
+<code>--json</code>. Read-only commands offer JSON for tools that need the current state:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="JSON output table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Command</th>
+<th scope="col">Prints</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>coop tasks watch --json</code></td>
+<td>One snapshot of the project&#39;s tasks and activity.</td>
+</tr>
+<tr>
+<td><code>coop fork ls --json</code></td>
+<td>Each workspace (<code>name</code>, <code>path</code>), its published URLs and each fork&#39;s <code>status</code>.</td>
+</tr>
+<tr>
+<td><code>coop context --json</code></td>
+<td>The selected files and the reason for each.</td>
+</tr>
+<tr>
+<td><code>coop net runs</code>, <code>inspect</code>, <code>check</code>, <code>blocked</code> or <code>watch</code> with <code>--json</code></td>
+<td>That view&#39;s records. <code>watch</code> prints one record per update.</td>
+</tr>
+<tr>
+<td><code>coop net export &lt;run&gt;</code></td>
+<td>A run&#39;s network record, always as JSON.</td>
+</tr>
+<tr>
+<td><code>coop sessions doctor --json</code>, <code>coop sessions quiescence --json</code></td>
+<td>The session service&#39;s check, and its queued and running work.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>In <code>coop fork ls --json</code>, the URLs are in <code>serve</code>, keyed by box port, and <code>services</code>, keyed by
+<code>&lt;service&gt;:&lt;port&gt;</code>, each present only when the workspace publishes one.</p>
+<p>For the route in <a href="#path-routed-context">path-routed context</a>,
+<code>coop context portal/lib/user.ex --json</code> prints:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="JSON output code example" tabindex="0" data-copy-source=""><code class="language-json">{
+  &#34;files&#34;: [
+    {
+      &#34;file&#34;: &#34;AGENTS.md&#34;,
+      &#34;reason&#34;: &#34;canonical&#34;
+    },
+    {
+      &#34;file&#34;: &#34;.agent/kb/portal.md&#34;,
+      &#34;reason&#34;: &#34;route portal/** → portal/lib/user.ex&#34;
+    }
+  ],
+  &#34;scope&#34;: [
+    &#34;portal/lib/user.ex&#34;
+  ]
+}
+</code></pre></div>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="cli.html"><span>Previous</span>Commands</a><a class="docs-pager-next" href="session-api.html"><span>Next</span>Worker API</a></nav>
         <p class="reference-source"><a href="https://github.com/AndrewDryga/coop/blob/main/docs/configuration.md" target="_blank" rel="nofollow noopener">View this page on GitHub</a></p>
