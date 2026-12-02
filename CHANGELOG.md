@@ -19,6 +19,12 @@
   write inside a hidden folder. With eBPF protection the box can't create anything inside a hidden
   folder, so that doesn't work either. The tool must write the file directly under its final
   name.
+- **The image scan accepts a known finding only through a dated waiver.** The scan of the images
+  Coop builds fails on any high or critical advisory that has a published fix. A waiver in Coop's
+  source can accept one advisory for one exact package version until a set date, and the scan
+  report still lists the finding. The only waiver covers the copy of tar that npm bundles
+  (CVE-2026-140252): the fix is in tar 8.0.0, which no npm release ships yet. It expires on
+  2026-12-31.
 
 ## 16.1.0
 

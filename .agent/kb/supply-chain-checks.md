@@ -2,8 +2,8 @@
 name: supply-chain-checks
 description: Lockfile auditing and final-image vulnerability coverage
 subsystem: development
-sources: [internal/box/image.go, internal/gatewayimage/Dockerfile, Makefile, .github/workflows/ci.yml, tools/imagevuln/main.go, tools/installtrivy/main.go, tools/installtrivy/checksums.txt, internal/box/base_candidate.go, internal/fsimage/Dockerfile, .agent/project.yaml, agent_config_test.go, .agent/Dockerfile, internal/box/locked_image.go]
-updated: 2026-12-01
+sources: [internal/box/image.go, internal/gatewayimage/Dockerfile, Makefile, .github/workflows/ci.yml, tools/imagevuln/main.go, tools/imagevuln/waivers.go, tools/installtrivy/main.go, tools/installtrivy/checksums.txt, internal/box/base_candidate.go, internal/fsimage/Dockerfile, .agent/project.yaml, agent_config_test.go, .agent/Dockerfile, internal/box/locked_image.go]
+updated: 2026-12-02
 ---
 
 `npm-audit` uses the embedded-client source lock without installation or lifecycle scripts. Its
@@ -20,6 +20,12 @@ fresh directory, including failed scans. The owner-selected policy blocks HIGH/C
 with a nonempty fixed version. Findings without published fixes remain in JSON and per-image
 counts. Trivy exits zero for findings; the report evaluator applies the policy after validating
 inventories. Scanner/build/database failures always fail, independently of finding counts.
+
+Trivy runs with an empty ignore file, so the only way to accept a fixable finding is an entry in
+`tools/imagevuln/waivers.go`: one advisory, package and installed version, each with a reason and an
+expiry date. A waived finding stays in the JSON report and is counted as waived in the image's line
+and `summary.json`. Past its date the finding counts as fixable again and the failure names the
+expired waiver; a passing run names any waiver that matched no finding, so it gets removed.
 
 Trivy's image mode disables lockfile analyzers: verify the installed `node-pkg` inventory and each
 direct client's exact package path/version; the separate npm audit covers the full cross-platform
@@ -47,6 +53,9 @@ Node24/Bookworm; the gateway retains its Envoy digest and installs exact patched
 from a dated snapshot. Updating one base image cannot patch the other image's OS packages.
 
 ## Changelog
+- 2026-12-02 — added expiring waivers (`tools/imagevuln/waivers.go`) after CVE-2026-140252 in npm's
+  bundled tar 7.5.22 failed the scan with no npm release shipping tar 8.0.0; the one waiver expires
+  2026-12-31. Checked by the package tests with a pinned clock.
 - 2026-12-01 — CI's image scan and the npm audit caught two new advisories: zlib CVE-2026-85091 (fixed in
   1:1.2.13.dfsg-1+deb12u1, on debian-security from 2026-11-29) and cross-spawn GHSA-ghv9-86vm-4v8m. The box
   install list now upgrades zlib1g, the filesystem helper's security snapshot moved to 20261130 with the

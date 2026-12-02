@@ -8,8 +8,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/testutil/teststate"
 )
@@ -211,7 +213,7 @@ func TestPolicyBlocksOnlyFixableSevereFindings(t *testing.T) {
 			}}
 			data, _ := json.Marshal(report)
 			counts, err := verifyReport(data, img)
-			if counts != tc.want || (err != nil) != tc.blocked {
+			if !reflect.DeepEqual(counts, tc.want) || (err != nil) != tc.blocked {
 				t.Fatalf("counts=%+v error=%v; want %+v blocked=%t", counts, err, tc.want, tc.blocked)
 			}
 		})
@@ -242,5 +244,94 @@ func TestPolicyReportsUnfixedFindingsOnPassingScans(t *testing.T) {
 		if r.Unfixed != 3 || r.Fixable != 0 || r.Error != "" {
 			t.Fatalf("inaccurate passing summary: %+v", r)
 		}
+	}
+}
+
+// pinWaivers swaps in one fixture waiver and a fixed clock, so these tests outlive the real list.
+func pinWaivers(t *testing.T, at string) {
+	t.Helper()
+	savedWaivers, savedNow := waivers, now
+	t.Cleanup(func() { waivers, now = savedWaivers, savedNow })
+	waivers = []waiver{{Advisory: "CVE-2026-140252", Package: "tar", Version: "7.5.22", Reason: "fixture", Expires: endOfDay("2026-12-31")}}
+	clock, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = func() time.Time { return clock }
+}
+
+func TestWaiverAcceptsOnlyItsExactFindingUntilExpiry(t *testing.T) {
+	img := image{"filesystem", "sha256:" + strings.Repeat("e", 64)}
+	for _, tc := range []struct {
+		name, at, advisory, pkg, version string
+		want                             findingCounts
+		failure                          string
+	}{
+		{"before expiry", "2026-12-31T23:59:59Z", "CVE-2026-140252", "tar", "7.5.22", findingCounts{Waived: 1}, ""},
+		{"after expiry", "2027-01-01T00:00:00Z", "CVE-2026-140252", "tar", "7.5.22", findingCounts{Fixable: 1}, "waiver for CVE-2026-140252 (tar 7.5.22) expired on 2026-12-31"},
+		{"newer version", "2026-12-02T00:00:00Z", "CVE-2026-140252", "tar", "7.5.23", findingCounts{Fixable: 1}, "1 fixable HIGH/CRITICAL findings (including CVE-2026-140252)"},
+		{"other package", "2026-12-02T00:00:00Z", "CVE-2026-140252", "minizlib", "7.5.22", findingCounts{Fixable: 1}, "including CVE-2026-140252"},
+		{"other advisory", "2026-12-02T00:00:00Z", "CVE-2026-140253", "tar", "7.5.22", findingCounts{Fixable: 1}, "including CVE-2026-140253"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pinWaivers(t, tc.at)
+			report := scanFixture(img)
+			report["Results"].([]any)[0].(map[string]any)["Vulnerabilities"] = []any{map[string]string{
+				"VulnerabilityID": tc.advisory, "PkgName": tc.pkg, "InstalledVersion": tc.version, "Severity": "HIGH", "FixedVersion": "8.0.0",
+			}}
+			data, _ := json.Marshal(report)
+			counts, err := verifyReport(data, img)
+			if counts.Fixable != tc.want.Fixable || counts.Waived != tc.want.Waived || counts.Unfixed != 0 || len(counts.waivedBy) != tc.want.Waived {
+				t.Fatalf("counts=%+v, want %+v", counts, tc.want)
+			}
+			if tc.failure == "" && err != nil || tc.failure != "" && (err == nil || !strings.Contains(err.Error(), tc.failure)) {
+				t.Fatalf("report error: %v, want %q", err, tc.failure)
+			}
+		})
+	}
+}
+
+func TestScanAllReportsWaivedFindingsAndUnusedWaivers(t *testing.T) {
+	pinWaivers(t, "2026-12-02T00:00:00Z")
+	builders := []builder{{"all", func(context.Context, *os.File) ([]image, error) {
+		return []image{{"filesystem", "fs"}, {"base", "base"}, {"clients", "clients"}, {"network", "network"}}, nil
+	}}}
+	scanRun := func(waived bool, scanErr error) (string, []result, error) {
+		t.Helper()
+		var output bytes.Buffer
+		dir := t.TempDir()
+		err := scanAll(context.Background(), dir, builders, func(_ context.Context, img image, _ string) (findingCounts, error) {
+			counts := findingCounts{Unfixed: 329}
+			if waived && img.Name == "base" {
+				counts.Waived, counts.waivedBy = 1, []*waiver{&waivers[0]}
+			}
+			if img.Name == "network" {
+				return counts, scanErr
+			}
+			return counts, nil
+		}, &output)
+		data, readErr := os.ReadFile(filepath.Join(dir, "summary.json"))
+		var results []result
+		if readErr != nil || json.Unmarshal(data, &results) != nil || len(results) != 4 {
+			t.Fatalf("summary: %s (%v)", data, readErr)
+		}
+		return output.String(), results, err
+	}
+	unused := "Waiver for CVE-2026-140252 (tar 7.5.22) matched no finding; remove it from tools/imagevuln/waivers.go.\n"
+
+	output, results, err := scanRun(true, nil)
+	if err != nil || !strings.Contains(output, "base: 0 fixable HIGH/CRITICAL findings; 1 waived until 2026-12-31 (CVE-2026-140252); 329 without a published fix (see report)\n") ||
+		!strings.Contains(output, "clients: 0 fixable HIGH/CRITICAL findings; 329 without a published fix (see report)\n") || strings.Contains(output, unused) {
+		t.Fatalf("waived finding misreported: error=%v output=%s", err, output)
+	}
+	if results[1].Waived != 1 || results[2].Waived != 0 || results[1].Fixable != 0 {
+		t.Fatalf("summary lost the waived count: %+v", results)
+	}
+
+	if output, _, err := scanRun(false, nil); err != nil || !strings.HasSuffix(output, unused) {
+		t.Fatalf("unused waiver not reported: error=%v output=%s", err, output)
+	}
+	if output, _, err := scanRun(false, errors.New("scan fixture failure")); err == nil || strings.Contains(output, unused) {
+		t.Fatalf("unused waiver reported on an incomplete run: error=%v output=%s", err, output)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -24,7 +25,10 @@ import (
 )
 
 type image struct{ Name, ID string }
-type findingCounts struct{ Fixable, Unfixed int }
+type findingCounts struct {
+	Fixable, Unfixed, Waived int
+	waivedBy                 []*waiver // the waiver behind each waived finding; summary.json keeps only the count
+}
 type result struct {
 	Name, ID, Report, Error string
 	findingCounts
@@ -124,7 +128,7 @@ func scanAll(ctx context.Context, dir string, builders []builder, scanImage func
 			if err != nil {
 				fmt.Fprintln(output, img.Name+": check failed; the following report counts may be incomplete")
 			}
-			fmt.Fprintf(output, "%s: %d fixable HIGH/CRITICAL findings; %d without a published fix (see report)\n", img.Name, counts.Fixable, counts.Unfixed)
+			fmt.Fprintf(output, "%s: %d fixable HIGH/CRITICAL findings%s; %d without a published fix (see report)\n", img.Name, counts.Fixable, waivedText(counts.waivedBy), counts.Unfixed)
 			r := result{Name: img.Name, ID: img.ID, Report: report, findingCounts: counts}
 			if err != nil {
 				r.Error = err.Error()
@@ -147,6 +151,7 @@ func scanAll(ctx context.Context, dir string, builders []builder, scanImage func
 		return errors.New("incomplete image scan")
 	}
 	fmt.Fprintln(output, "All four images passed the fixable HIGH/CRITICAL policy; findings without fixes remain in reports.")
+	reportUnusedWaivers(results, output)
 	return nil
 }
 
@@ -188,7 +193,7 @@ func verifyReport(data []byte, img image) (findingCounts, error) {
 		Results       []struct {
 			Class, Type, Target string
 			Packages            []struct{ Name, Version, FilePath string }
-			Vulnerabilities     []struct{ VulnerabilityID, Severity, FixedVersion string }
+			Vulnerabilities     []struct{ VulnerabilityID, PkgName, InstalledVersion, Severity, FixedVersion string }
 		}
 	}
 	if err := json.Unmarshal(data, &report); err != nil {
@@ -201,6 +206,8 @@ func verifyReport(data []byte, img image) (findingCounts, error) {
 	var goBinary bool
 	var findings []error
 	firstFinding := ""
+	var expired []*waiver
+	today := now()
 	installedNPM := make(map[string]string)
 	for _, r := range report.Results {
 		for _, p := range r.Packages {
@@ -224,6 +231,16 @@ func verifyReport(data []byte, img image) (findingCounts, error) {
 					counts.Unfixed++
 					continue
 				}
+				if w := waiverFor(v.VulnerabilityID, v.PkgName, v.InstalledVersion); w != nil {
+					if !today.After(w.Expires) {
+						counts.Waived++
+						counts.waivedBy = append(counts.waivedBy, w)
+						continue
+					}
+					if !slices.Contains(expired, w) {
+						expired = append(expired, w)
+					}
+				}
 				counts.Fixable++
 				if firstFinding == "" {
 					firstFinding = v.VulnerabilityID
@@ -233,6 +250,9 @@ func verifyReport(data []byte, img image) (findingCounts, error) {
 	}
 	if counts.Fixable > 0 {
 		findings = append(findings, fmt.Errorf("%d fixable HIGH/CRITICAL findings (including %s); see report", counts.Fixable, firstFinding))
+	}
+	for _, w := range expired {
+		findings = append(findings, fmt.Errorf("waiver for %s (%s %s) expired on %s", w.Advisory, w.Package, w.Version, w.Expires.Format(time.DateOnly)))
 	}
 	if len(osPackages) == 0 {
 		findings = append(findings, errors.New("scan has no OS package inventory"))
