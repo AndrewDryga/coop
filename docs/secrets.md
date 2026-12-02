@@ -15,13 +15,21 @@ out of the box in three ways:
 ## Hidden files
 
 A normal `coop run`, `coop loop` or `coop shell` mounts your whole working tree. co:op hides the
-files and folders on its built-in list, which includes `.env`, `*.tfvars`, `*.pem`, `*.key`,
-`id_rsa*`, `secrets/`, `.ssh`, dotfiles ending in `secrets` such as `.shell-secrets`, and config
-files such as `secrets.env`. The box can see that a hidden file exists, but can't read it.
+files and folders on its built-in list. The box can see that a hidden file exists, but can't read
+it. How the box treats common names:
 
-Source files and docs such as `secrets.go` and `secrets.md` stay readable. So do public
-certificate bundles such as `cacert.pem`, and templates ending in `.example`, `.sample` or
-`.template`, except key files such as `id_rsa.example`.
+| Files and folders | Example | In the box |
+|---|---|---|
+| `.env`, `.env.*` | `.env.production` | hidden |
+| `*.tfvars` | `infra/prod.tfvars` | hidden |
+| `*.pem`, `*.key`, `id_rsa*` | `certs/server.key` | hidden |
+| `secrets/`, `.ssh` | `secrets/stripe.json` | hidden |
+| dotfiles ending in `secrets` | `.shell-secrets` | hidden |
+| config files called `secrets` | `secrets.env`, `secrets.yml` | hidden |
+| source files and docs | `secrets.go`, `secrets.md` | readable |
+| public certificate bundles | `cacert.pem` | readable |
+| templates ending in `.example`, `.sample` or `.template` | `.env.example` | readable |
+| key files, even as templates | `id_rsa.example` | hidden |
 
 `.gitignore` doesn't hide files from the agent. A Git-ignored file such as `serviceAccount.json`
 stays readable in the box unless the built-in list or `.coopignore` hides it.
@@ -32,12 +40,14 @@ The built-in list can't know where your repo keeps its own secrets, such as live
 `config/stripe.live.json`. List those paths in a `.coopignore` file at the repo root, one pattern
 per line:
 
-```gitignore
-# a file name, hidden at any depth
+```text
+# every prod.yml, at any depth
 prod.yml
 # a path from the repo root
 config/stripe.live.json
-# a folder, hidden whole
+# the .yml files directly in config/
+config/*.yml
+# every vault folder, with its contents
 vault/
 ```
 
@@ -54,9 +64,16 @@ in your home folder and the folders that contain it, such as `/`. An agent that 
 therefore can't reveal `sub/secret.yml` to a new box started in `sub/`.
 
 To share rules across projects, put a `.coopignore` in a folder above them, such as
-`~/Projects/.coopignore`. Paths in that file start from its folder: `app/config/*.yml` hides
-`config/*.yml` in the `app` project. co:op ignores `~/.coopignore`, and a `.coopignore` in a
-folder that another user owns, such as `/tmp`.
+`~/Projects/.coopignore`. Paths in that file start from its folder:
+
+```text
+# ~/Projects/.coopignore
+# hides config/*.yml in the ~/Projects/app project
+app/config/*.yml
+```
+
+co:op ignores `~/.coopignore`, and a `.coopignore` in a folder that another user owns, such as
+`/tmp`.
 
 If a box moves a hidden file or folder to a path that no rule matches, such as a file hidden by
 `config/*.yml` after `mv config cfg`, later boxes and co:op's commands still hide it there. At its
@@ -85,8 +102,13 @@ needs SSH, allow it one server at a time.
 
 Say an agent should check logs on `deploy.example.com` as the `deploy` user.
 
-1. Make sure your key is in your SSH agent. `ssh-add -l` lists the keys it holds, and
-   `ssh-add ~/.ssh/id_ed25519` adds one.
+1. Make sure your key is in your SSH agent:
+
+   ```bash
+   ssh-add -l                  # the keys it holds
+   ssh-add ~/.ssh/id_ed25519   # add one
+   ```
+
 2. Add the server to `.agent/project.yaml`:
 
    ```yaml
@@ -100,30 +122,49 @@ Say an agent should check logs on `deploy.example.com` as the `deploy` user.
    host keys, which co:op reads from the server and compares with your `~/.ssh/known_hosts`.
 4. Start a run. `ssh` works in the box as usual:
 
-   ```sh
-   coop run -- ssh deploy@deploy.example.com 'tail -n 50 /var/log/app.log'
+   ```bash
+   coop run -- ssh deploy@deploy.example.com \
+     'tail -n 50 /var/log/app.log'
    ```
 
 After that, every run in this project can sign in to that server until you remove it from
 `box.ssh`. After any change to the list, runs don't start until you run `coop approve` again.
 
-For GitHub, add `- host: github.com` with `user: git`, and `git push` over SSH works in the box.
+For GitHub, add this entry, and `git push` over SSH works in the box:
+
+```yaml
+box:
+  ssh:
+    - host: github.com
+      user: git
+```
+
 Every field is in the [`box.ssh` reference](configuration.md#ssh-hosts-boxssh).
 
 To allow a server for one run without saving anything, pass `--ssh` to `coop run`, `coop shell` or
-an agent command, and confirm the server's host keys when the run starts:
+an agent command, and confirm the server's host keys when the run starts. Add `:<port>` for a port
+other than 22, and repeat the option for more servers:
 
-```sh
+```bash
 coop claude --ssh deploy.example.com
 ```
 
 #### How it works
 
 Your key never enters the box. The box gets an SSH agent run by co:op. That agent passes a sign-in
-to your own SSH agent only when the sign-in goes to an approved server, the server shows the host
-key that co:op recorded, and the user matches the entry's `user:`, if it has one. Everything else
-is refused: other servers, adding or removing keys, forwarding the agent with `ssh -A`, and
-signing anything that isn't a sign-in, so commits can't be SSH-signed in the box.
+to your own SSH agent only when:
+
+- the sign-in goes to an approved server
+- the server shows the host key that co:op recorded
+- the user matches the entry's `user:`, if it has one
+
+Everything else is refused:
+
+- other servers
+- adding or removing keys
+- forwarding the agent with `ssh -A`
+- signing anything that isn't a sign-in, so commits can't be SSH-signed in the box
+
 `coop net inspect` shows every sign-in and refusal, and `coop net blocked <host>` explains a
 refusal.
 
@@ -156,9 +197,27 @@ co:op hides whole files, so a token pasted into an ordinary file stays readable.
 to variables like `API_KEY` or `PASSWORD`. It reports each finding as `file:line` and exits 1 when
 it finds one, so it works before a run and in CI:
 
-```sh
+```bash
 coop secrets find
 coop secrets find --include-ignored  # also files Git ignores
+```
+
+The report never shows a value. In a project that hides `config/stripe.live.json` with
+`.coopignore`, the scan still reports the key in it:
+
+```text
+✗ 1 possible secret found
+
+  config/stripe.live.json:2
+    Stripe key
+    Hidden from the box, but Git would commit this file.
+
+Remove real secrets from files you intend to commit.
+If this is a false positive, add this entry to .coopsecretsignore
+and replace <reason> with an explanation:
+
+  # config/stripe.live.json — Stripe key
+  fp-v1:01e7bb5857e09cfa0f03f0785ddbaed4cd8c0c11945566069d0709fc0df27dd4 # <reason>
 ```
 
 - The default scan reads the files Git would commit, hidden ones included, because hiding a file
@@ -174,18 +233,37 @@ coop secrets find --include-ignored  # also files Git ignores
   also lists such files that Git ignores, like `.claude/settings.local.json`. Read them before you
   run anything. This list never changes the exit code.
 
-For a false positive you've reviewed, copy the entry the scan prints into `.coopsecretsignore` at
-the project root and replace `<reason>` with your reason:
+After a change to the `Makefile`, for example, the scan ends with:
 
 ```text
-# config/client.go — OpenAI API key
-fp-v1:b2758b3a796f81888b6f896f9c420ee855608fdcb828dfc2b83f736768171a6c # key from the SDK docs
+Review files that run commands
+  Makefile
+    Runs when you use make.
+
+  Read these changes before running your tools.
 ```
 
-The entry identifies that exact finding without storing the secret. Adding a line above the
-finding doesn't invalidate the entry, but changing the value or moving the file does. The entry
-applies only to this command: fork merges, checkpoint uploads and session redaction still check
-every finding.
+For a false positive you've reviewed, copy the entry the scan prints into `.coopsecretsignore` at
+the project root and replace `<reason>` with your reason. Here a test fixture holds an expired
+token:
+
+```text
+# test/fixtures/expired-session.json — JWT
+fp-v1:f144933b669bf2af2af27f0cb621255d178e6762edc3c6f6fa7216f88d0f3b8b # expired test token
+```
+
+The next scan passes:
+
+```text
+✓ No new possible secrets found
+  1 finding ignored by .coopsecretsignore.
+```
+
+An entry without a reason, or with `<reason>` left in, stops the scan with the line to fix. The
+entry identifies that exact finding without storing the secret. Adding a line above the finding
+doesn't invalidate the entry, but changing the value or moving the file does. The entry applies
+only to this command: fork merges, checkpoint uploads and session redaction still check every
+finding.
 
 ## API secrets
 
@@ -200,14 +278,26 @@ reveals only the fake value.
 Say your scripts read issues with `gh api`. Save the token once, followed by every host it may be
 sent to:
 
-```sh
+```bash
 coop secrets add GH_TOKEN api.github.com
 ```
 
-Type or paste the value at the prompt. co:op saves it in `~/.config/coop/secrets.json`, which no
-box can mount. A project can't add hosts to that list.
+Type or paste the value at the prompt:
 
-Then list the requests the token may be used for in `.agent/project.yaml`, and approve them:
+```text
+GH_TOKEN:
+✓ Saved GH_TOKEN for api.github.com
+
+List the requests it may be used for in .agent/project.yaml, then run coop approve:
+  box:
+    secrets:
+      GH_TOKEN:
+        - GET https://api.github.com/**
+```
+
+co:op saves the value in `~/.config/coop/secrets.json`, which no box can mount. A project can't
+add hosts to that list. The printed line allows every `GET` request to the API. Narrow it to the
+requests your scripts make, and approve them:
 
 ```yaml
 box:
@@ -216,21 +306,24 @@ box:
       - GET https://api.github.com/repos/acme/app/**
 ```
 
-```sh
+```bash
 coop approve
 ```
 
 Now `gh` works in the box as usual. It sends the fake value in its `Authorization` header, and
 co:op replaces that with the real token because the request matches the approved line:
 
-```sh
+```bash
 coop run -- gh api repos/acme/app/issues --jq '.[].title'
 ```
 
 The variable holds only the fake value:
 
-```console
-$ coop run -- sh -c 'echo $GH_TOKEN'
+```bash
+coop run -- sh -c 'echo $GH_TOKEN'
+```
+
+```text
 coop_decoy_GH_TOKEN_…
 ```
 
@@ -246,7 +339,7 @@ base) and run `coop build`.
 Git in the box can push to github.com with a saved token. Save the token for `github.com`, list
 the two requests a push makes, and run `coop approve`:
 
-```sh
+```bash
 coop secrets add GH_TOKEN github.com
 ```
 
@@ -270,17 +363,39 @@ secrets have them, Git gets no credential.
 
 ### Which requests a line allows
 
-Each line is a method and an `https` URL. `GET` also allows `HEAD`, and `ANY` allows every method.
-In the path, `*` matches one segment and `**` matches any number of segments. A line matches any
-query string. A host of `*.example.com` matches one label under `example.com`, as in network
-rules, and the secret must be saved for `*.example.com` too. For example,
-`ANY https://api.github.com/**` allows every GitHub API request. A project can list up to 16
-secrets, 64 lines per secret and 32 hosts in total.
+Each line is a method and an `https` URL. The method is `GET`, `HEAD`, `POST`, `PUT`, `PATCH`,
+`DELETE`, `OPTIONS` or `ANY`. A line matches any query string:
+
+| Line | Allows |
+|---|---|
+| `GET https://api.github.com/repos/acme/app` | `GET` and `HEAD` requests to that path |
+| `POST https://api.github.com/repos/acme/*/issues` | `POST` requests where `*` is one path segment, such as `web` |
+| `GET https://api.github.com/repos/acme/app/**` | `GET` and `HEAD` requests to that path and every path below it |
+| `ANY https://api.github.com/**` | every GitHub API request, with any method |
+| `GET https://*.example.com/**` | `GET` and `HEAD` requests to one label under `example.com`, such as `eu.example.com`, as in network rules. Save the secret for `*.example.com` too. |
+
+A project can list up to 16 secrets, 64 lines per secret and 32 hosts in total.
 
 `coop approve` records each secret's requests with the project's network approval. After you
 change the list, filtered and open runs don't start until you approve it again. Offline runs don't
 use secrets. A remote session gets its secrets from its controller. See
 [the session API](session-api.md#api-secrets-in-remote-sessions).
+
+### Change or delete a saved secret
+
+```bash
+coop secrets                               # names, hosts and use
+coop secrets add GH_TOKEN api.github.com   # a new value and hosts
+coop secrets rm GH_TOKEN
+```
+
+`coop secrets` shows each secret's hosts, never its value, and how runs on this machine used it:
+how many requests carried it, when the last one did, and how many requests co:op refused. Saving
+a name again replaces its value and hosts.
+
+`coop secrets rm` asks first, because co:op can't show or restore the value. Running boxes keep
+the value until they stop. A project that still lists the secret in `box.secrets` doesn't start
+until you save the secret again, or remove it from `box.secrets` and run `coop approve`.
 
 ### What happens to a request
 
@@ -301,8 +416,7 @@ certificate to the box's system certificate list and points Python's `requests` 
   a value can't come back in pieces.
 
 The fake value stays the same for one project on one machine, so a token your app saved in its
-development data keeps working. `coop secrets` shows how often runs on this machine used each
-secret, when they last used it, and how many requests were refused.
+development data keeps working.
 
 ### What it doesn't cover
 
@@ -349,6 +463,8 @@ real box. A launch doesn't test the protection, so run `coop doctor` after you u
 OrbStack. co:op builds the eBPF helper inside Docker, so you don't install any packages on the
 host.
 
+### What the box sees with eBPF protection
+
 With eBPF protection, the box can't read or change a secret, including through another letter
 case, an equivalent Unicode spelling, a symlink or an existing hardlink. Each attempt returns
 `Operation not permitted`. The box also can't connect to a Unix socket in a hidden folder, such as
@@ -361,20 +477,34 @@ empty read-only file instead. In a Git repository, only Git-ignored files do, be
 `git add -A` would commit a tracked or new file as empty. So add your secrets to `.gitignore`. The
 box can't delete or rename a folder that holds one of these files.
 
-`stat` works on the other hidden files, so `find` and tools that list a folder keep working.
-`stat` shows the file's real size, times, mode, owner and link count, and extended attributes read
-as empty. `readlink` fails on a hidden symlink. `stat` fails on a hidden folder and on everything
-inside it, and `ls -l` shows that folder's entry with an error. The
-[filesystem protection contract](#filesystem-protection-contract) says how eBPF protection treats
-files that you create or edit after the box starts.
+`stat` works on the other hidden files, so `find` and tools that list a folder keep working:
 
-For tools that scan the repository, co:op sets `COOP_BOX=1` inside the box. When it is set, skip
-paths that return a permission error (`EPERM` or `EACCES`) on metadata lookup, folder traversal or
-file reads, including a denied folder's subtree. Treat a denied path as unreadable, not as an
-empty file. Report the skipped paths, so the result shows which files were checked, and keep
-reporting other errors. A successful `stat`, or a path in the list of tracked files, doesn't mean
-the contents can be read. The box has no list of hidden paths, so handle the filesystem error
-instead of reproducing the hiding rules.
+| On a hidden path | Result |
+|---|---|
+| `stat` on a file | the file's real size, times, mode, owner and link count |
+| extended attributes of a file | read as empty |
+| `readlink` on a symlink | fails |
+| `stat` on a folder, or on anything inside it | fails |
+| `ls -l` in the folder's parent | shows the folder's entry with an error |
+
+The [filesystem protection contract](#filesystem-protection-contract) says how eBPF protection
+treats files that you create or edit after the box starts.
+
+### Tools that scan the project
+
+For tools that scan the repository, co:op sets `COOP_BOX=1` inside the box. When it is set:
+
+- Skip paths that return a permission error (`EPERM` or `EACCES`) on metadata lookup, folder
+  traversal or file reads, including a denied folder's subtree.
+- Treat a denied path as unreadable, not as an empty file.
+- Report the skipped paths, so the result shows which files were checked, and keep reporting other
+  errors.
+
+A successful `stat`, or a path in the list of tracked files, doesn't mean the contents can be read.
+The box has no list of hidden paths, so handle the filesystem error instead of reproducing the
+hiding rules.
+
+### What the box sees with mount protection
 
 With mount protection, `stat` on a secret shows the size and times of the empty file or folder,
 not the real ones. On a case-insensitive disk, co:op also mounts an empty file over every
@@ -387,6 +517,8 @@ until it restarts. A file created inside an already hidden folder is not, becaus
 only the empty folder. So create secrets before you start an agent, keep them in a hidden folder
 such as `secrets/`, or restart the agent after you add one. The box can't rename a hidden folder.
 It can rename a folder that holds a hidden file, and the file stays hidden at its new path.
+
+### When mount protection can't cover a filename
 
 A filename with more than 11 letters or a non-ASCII letter, or a project with too many spellings
 in total, exceeds what co:op can mount. The box or service could then read the file under another
@@ -441,15 +573,25 @@ helper exits, all access to the shared project files is denied until co:op remov
 service. On Linux the denial applies to the whole disk that holds the project, so the box usually
 can't run its own programs either.
 
-With the `systemd` driver, the helper talks to systemd over the system bus. Docker's default
-AppArmor profile blocks that, so on an AppArmor host such as Ubuntu the helper runs without
-AppArmor. Run `coop setup apparmor` once to run the helper under co:op's own profile. That profile
-has Docker's default rules, which deny mounts and writes to kernel settings, plus the two systemd
-calls that start and stop co:op's slices. Other system bus calls stay blocked. AppArmor can't
-check the arguments of those two calls, so the profile doesn't limit what the helper could do
-through systemd. The command installs the profile in `/etc/apparmor.d` through Docker, without
-sudo, and the profile loads on every boot. `coop doctor` suggests the command when it would help.
-
 Stopped service containers keep their protection for a later restart. After a VM reboot, co:op's
 guard runs before an image's start command and its healthchecks, and refuses to run image code
 under the old protection. Start the service through co:op to get new protection.
+
+### The helper on AppArmor hosts
+
+With the `systemd` driver, the helper talks to systemd over the system bus. Docker's default
+AppArmor profile blocks that, so on an AppArmor host such as Ubuntu the helper runs without
+AppArmor. To run the helper under co:op's own profile, run this once:
+
+```bash
+coop setup apparmor
+```
+
+`coop doctor` suggests the command when it would help, and again when an update changes the
+profile. The command installs the profile in `/etc/apparmor.d` through Docker, without sudo, and
+the profile loads on every boot.
+
+The profile has Docker's default rules, which deny mounts and writes to kernel settings, plus the
+two systemd calls that start and stop co:op's slices. Other system bus calls stay blocked. AppArmor
+can't check the arguments of those two calls, so the profile doesn't limit what the helper could
+do through systemd.
