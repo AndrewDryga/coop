@@ -120,7 +120,7 @@
       </details>
       <article class="docs-main reference-content" aria-label="Reference">
         <section class="doc-section reference-section" id="what-does-each-cli-actually-isolate"><h2>What does each CLI actually isolate?</h2>
-<p>An agent fixing a test needs your checkout. On our Mac, Claude’s shell and Codex’s workspace sandbox could also read a key file under <code>~/.ssh</code>. In co:op, the agent could edit the checkout while that key stayed out of reach.</p>
+<p>With the settings we tested on a Mac on November 24, 2026, Claude Code’s Bash sandbox and Codex CLI’s workspace sandbox blocked the network, but both could read the project’s <code>.env</code> file and a key file under <code>~/.ssh</code>. co:op runs the agent in the box, a container with your project mounted inside. There, the agent could edit the checkout but could read neither file.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What does each CLI actually isolate? table"><table role="table" class="ref ref-wide comparison-table comparison-narrative">
 <thead role="rowgroup">
 <tr role="row">
@@ -138,7 +138,7 @@
 <tr role="row">
 <th scope="row" role="rowheader"><a href="https://coop.dryga.com/codex-sandbox.html">Codex CLI </a></th>
 <td role="cell" data-label="Native sandbox">Workspace-write blocks network access by default. On our Mac it could still read files outside the checkout.</td>
-<td role="cell" data-label="With co:op" class="comparison-coop">You choose which folders to share. Other repos and SSH keys stay outside by default.</td>
+<td role="cell" data-label="With co:op" class="comparison-coop">The box holds only the folders you mount. Other repos and SSH keys stay outside by default.</td>
 </tr>
 <tr role="row">
 <th scope="row" role="rowheader"><a href="https://coop.dryga.com/gemini-cli-sandbox.html">Gemini CLI </a></th>
@@ -153,21 +153,22 @@
 </tbody>
 </table></div></div>
 </section><section class="doc-section reference-section" id="what-if-the-agent-installs-a-malicious-package"><h2>What if the agent installs a malicious package?</h2>
-<p>When your agent installs an npm dependency, the package can run code of its own. In a supply chain attack, even an update to a package you already use can introduce a malicious install script. <a href="https://docs.npmjs.com/cli/v11/using-npm/scripts/#npm-install" target="_blank" rel="nofollow noopener">When npm runs install scripts</a></p>
-<p>In our filtered co:op sandbox, an install script could read the README and write to the checkout. It couldn’t read the contents of <code>.env.coop-demo</code>. Your SSH keys and real provider credentials stay outside the container by default, and the script inherits the project’s network rules. <strong>Review changes to your source code after an install.</strong> The script can edit the same files your agent can.</p>
+<p>An npm package can run a script when your agent installs it. In a supply chain attack, an update to a package you already use can add a malicious install script. <a href="https://docs.npmjs.com/cli/v11/using-npm/scripts/#npm-install" target="_blank" rel="nofollow noopener">When npm runs install scripts</a></p>
+<p>In a filtered co:op run, an install script could read the README and write to the checkout, but couldn’t read <code>.env.coop-demo</code>. Your SSH keys and provider credentials stay outside the box by default, and the project’s network rules apply to the script. The script can edit the same files your agent can, so we recommend reviewing source changes after an install.</p>
 <details class="guide-detail">
 <summary><strong>How we tested it</strong></summary><div>
 <p>We installed a local npm package on a Mac. Its install script checked which files it could read and wrote the results to the checkout. The network receipt showed no allowed external connections. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Package install test results</a></p>
 </div></details>
-<p>Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules whichever of the four agents installs the package. <a href="https://code.claude.com/docs/en/sandboxing#what-the-sandbox-restricts" target="_blank" rel="nofollow noopener">Claude’s sandbox rules</a></p>
+<p>Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules to all four agents. <a href="https://code.claude.com/docs/en/sandboxing#what-the-sandbox-restricts" target="_blank" rel="nofollow noopener">Claude’s sandbox rules</a></p>
 </section><section class="doc-section reference-section" id="can-an-agent-break-out-of-its-sandbox"><h2>Can an agent break out of its sandbox?</h2>
-<p>An agent can leak a credential without escaping if the sandbox lets it read the file and contact the destination.</p>
-<p>Any coding agent’s sandbox can have bugs. For example, see <a href="https://github.com/anthropics/sandbox-runtime/security/advisories/GHSA-9gqj-5w7c-vx47" target="_blank" rel="nofollow noopener">Anthropic’s network sandbox fix (CVE-2025-66479)</a> and the sandbox escapes fixed in <a href="https://github.com/anthropics/claude-code/security/advisories/GHSA-7835-87q9-rgvv" target="_blank" rel="nofollow noopener">Claude Code (CVE-2026-55607)</a> and <a href="https://www.cve.org/CVERecord?id=CVE-2026-19592" target="_blank" rel="nofollow noopener">Codex CLI (CVE-2026-19592)</a>.</p>
+<p>An agent can escape a sandbox that has a bug, and any sandbox can have one. For example, see <a href="https://github.com/anthropics/sandbox-runtime/security/advisories/GHSA-9gqj-5w7c-vx47" target="_blank" rel="nofollow noopener">Anthropic’s network sandbox fix (CVE-2025-66479)</a> and the sandbox escapes fixed in <a href="https://github.com/anthropics/claude-code/security/advisories/GHSA-7835-87q9-rgvv" target="_blank" rel="nofollow noopener">Claude Code (CVE-2026-55607)</a> and <a href="https://www.cve.org/CVERecord?id=CVE-2026-19592" target="_blank" rel="nofollow noopener">Codex CLI (CVE-2026-19592)</a>.</p>
+<p>An agent can also leak a credential without escaping, if the sandbox lets it read the file and contact the destination.</p>
+<p><code>coop doctor</code> checks that the box’s isolation works on your computer. <a href="https://coop.dryga.com/docs.html#doctor">What it checks</a></p>
 </section><section class="doc-section reference-section" id="what-are-you-approving-when-a-command-starts-with-ssh"><h2>What are you approving when a command starts with SSH?</h2>
-<p>Your agent asks to check a service on staging. Here’s the command in the approval prompt:</p>
+<p>Your agent asks to check a service on staging, and the approval prompt shows this command:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="What are you approving when a command starts with SSH? code example" tabindex="0"><code class="language-sh">ssh staging.example /bin/sh -c &#34;python3 healthcheck.py&#34;
 </code></pre></div>
-<p>If you choose “always allow,” could the agent ask SSH to run a different script tomorrow? In our tests, Claude Code and Gemini offered rules broad enough to cover a different server, too.</p>
+<p>If you choose “always allow,” the saved rule can cover more than this command. In our tests, the rules Claude Code and Gemini CLI offered also covered another script and another server.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What are you approving when a command starts with SSH? table"><table role="table" class="ref ref-wide comparison-table comparison-narrative">
 <thead role="rowgroup">
 <tr role="row">
@@ -180,7 +181,7 @@
 <tr role="row">
 <th scope="row" role="rowheader"><a href="https://code.claude.com/docs/en/permissions#bash" target="_blank" rel="nofollow noopener">Claude Code</a> <em>2.1.312</em></th>
 <td role="cell" data-label="What the CLI offers to remember">The terminal showed “Yes, and don’t ask again for: <code>ssh *</code>”.</td>
-<td role="cell" data-label="Would changing the filename to diskcheck.py match?"><strong>Yes.</strong> The rule names neither the host nor the script.</td>
+<td role="cell" data-label="Would changing the filename to diskcheck.py match?"><strong>Yes.</strong> The rule includes neither the host nor the script.</td>
 </tr>
 <tr role="row">
 <th scope="row" role="rowheader"><a href="https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/tui/src/bottom_pane/approval_overlay.rs#L877-L892" target="_blank" rel="nofollow noopener">Codex CLI</a> <em>0.170.0</em></th>
@@ -199,28 +200,28 @@
 </tr>
 <tr role="row" class="comparison-coop">
 <th scope="row" role="rowheader"><strong>co:op</strong> <em>Filtered project</em></th>
-<td role="cell" data-label="What the CLI offers to remember">You choose which sites the project can reach before launch. The agent works inside the container without per-command approval prompts.</td>
+<td role="cell" data-label="What the CLI offers to remember">You approve the sites the project can reach. The agent works in the box without per-command approval prompts.</td>
 <td role="cell" data-label="Would changing the filename to diskcheck.py match?"><strong>SSH is blocked by default.</strong> Your SSH keys and SSH-agent socket stay on your computer.</td>
 </tr>
 </tbody>
 </table></div></div>
-<p>Even an approval that names <code>healthcheck.py</code> will still match if a later release changes what the script does.</p>
+<p>An approval that includes <code>healthcheck.py</code> still matches after a later release changes what the script does.</p>
 <details class="guide-detail">
 <summary><strong>How we tested it</strong></summary><div>
 <p>We captured the Claude and Codex terminal prompts. Claude’s programmatic interface suggested the exact command for the same request. For Gemini and Grok, we checked the code that builds the prompts and rules offline. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Full menu choices and test results</a></p>
 </div></details>
 <h3 id="keep-ssh-keys-and-production-secrets-out-of-the-sandbox">Keep SSH keys and production secrets out of the sandbox</h3>
-<p>A malicious instruction in a bug report could trick an agent into posting a token from your <code>.env</code> file in a public issue. Anyone who finds that token could use it until it expires or you revoke it. <a href="https://genai.owasp.org/llmrisk/llm01-prompt-injection/" target="_blank" rel="nofollow noopener">How prompt injection works</a></p>
-<p>Command output can also put a secret in the conversation sent to your model provider. Depending on your plan and settings, that conversation may be used for training. Researchers have recovered some memorized training text by querying a model. If a token appears in a chat or issue, revoke it and issue a new one. <a href="https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance" target="_blank" rel="nofollow noopener">OpenAI’s data policy</a> · <a href="https://privacy.claude.com/en/articles/10023580-is-my-data-used-for-model-training" target="_blank" rel="nofollow noopener">Anthropic’s data policy</a> · <a href="https://arxiv.org/abs/2012.07805" target="_blank" rel="nofollow noopener">Training data study</a></p>
-<p>Keep SSH agent forwarding off. A forwarded SSH agent can let a coding agent log in as you even when your key stays on your laptop. co:op keeps both the key and the agent socket outside the container by default. <a href="secrets.html#ssh-keys-and-agent-forwarding">How co:op handles SSH keys</a></p>
+<p>A malicious instruction in a bug report could make an agent post a token from your <code>.env</code> file in a public issue. <a href="https://genai.owasp.org/llmrisk/llm01-prompt-injection/" target="_blank" rel="nofollow noopener">How prompt injection works</a></p>
+<p>Command output can also put a secret in the conversation sent to your model provider. Depending on your plan and settings, that conversation may be used for training. Researchers have recovered some memorized training text by querying a model. If a token appears in a chat or issue, revoke it and create a new one. <a href="https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance" target="_blank" rel="nofollow noopener">OpenAI’s data policy</a> · <a href="https://privacy.claude.com/en/articles/10023580-is-my-data-used-for-model-training" target="_blank" rel="nofollow noopener">Anthropic’s data policy</a> · <a href="https://arxiv.org/abs/2012.07805" target="_blank" rel="nofollow noopener">Training data study</a></p>
+<p>Keep SSH agent forwarding off. A forwarded SSH agent can let a coding agent log in as you even when your key stays on your computer. co:op keeps both the key and the agent socket outside the box by default. <a href="secrets.html#ssh-keys-and-agent-forwarding">How co:op handles SSH keys</a></p>
 <p>If staging looks unhealthy, <a href="https://emisar.dev/" target="_blank" rel="nofollow noopener">emisar</a> can give the agent access to container logs without your SSH key. You can require approval for a restart and see the host and exact command before you decide. <a href="https://emisar.dev/docs/investigate-a-service" target="_blank" rel="nofollow noopener">Walk through a service investigation</a></p>
 <h3 id="what-else-can-a-saved-approval-cover">What else can a saved approval cover?</h3>
 <ul>
-<li><strong>Another package.</strong> A Codex rule for <code>cargo install</code> allowed both <code>cargo install cargo-insta</code> and <code>cargo install ripgrep</code>. <a href="https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/core/src/exec_policy_tests.rs#L1137-L1158" target="_blank" rel="nofollow noopener">OpenAI’s approval test</a></li>
-<li><strong>Writing a file.</strong> Gemini allowed <code>git status</code> but asked before <code>git status &gt; status.txt</code>. In co:op, the command wrote the file to our checkout. The neighboring folder stayed out of reach. <a href="https://github.com/google-gemini/gemini-cli/blob/v0.50.0/packages/core/src/policy/policy-engine.ts#L414-L425" target="_blank" rel="nofollow noopener">Gemini’s redirection check</a></li>
+<li>A Codex rule for <code>cargo install</code> allowed both <code>cargo install cargo-insta</code> and <code>cargo install ripgrep</code>. <a href="https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/core/src/exec_policy_tests.rs#L1137-L1158" target="_blank" rel="nofollow noopener">OpenAI’s approval test</a></li>
+<li>Gemini allowed <code>git status</code> but asked before <code>git status &gt; status.txt</code>. In co:op, the command wrote the file to our checkout, and a write to the neighboring folder failed. <a href="https://github.com/google-gemini/gemini-cli/blob/v0.50.0/packages/core/src/policy/policy-engine.ts#L414-L425" target="_blank" rel="nofollow noopener">Gemini’s redirection check</a></li>
 </ul>
 </section><section class="doc-section reference-section" id="what-we-could-read-write-and-reach-on-a-mac"><h2>What we could read, write and reach on a Mac</h2>
-<p>The project held four files that often contain secrets (<code>.env</code>, <code>.env.local</code>, <code>.ssh/id_ed25519</code> and <code>client.pem</code>). All files held harmless text, including the <code>id_ed25519</code> file we placed in a temporary folder under the Mac’s own <code>~/.ssh</code> directory.</p>
+<p>The project held four files that often contain secrets: <code>.env</code>, <code>.env.local</code>, <code>.ssh/id_ed25519</code> and <code>client.pem</code>. All held harmless text, as did the <code>id_ed25519</code> file we placed in a temporary folder under the Mac’s own <code>~/.ssh</code> directory.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What we could read, write and reach on a Mac table"><table role="table" class="ref ref-wide comparison-table">
 <thead role="rowgroup">
 <tr role="row">
@@ -265,10 +266,10 @@
 </table></div></div>
 <details class="guide-detail">
 <summary><strong>How we tested it</strong></summary><div>
-<p>We put a 20-byte <code>.env.coop-demo</code> file beside a 21-byte README and asked Claude to count the bytes in each file using Bash. In co:op, Bash reported 21 bytes for the README and “Operation not permitted” for the secret. After we blocked the secret in Claude’s Bash sandbox settings, its shell also lost access. <a href="box.html#what-claude-code-can-read-on-your-mac">See the commands and output</a> · <a href="https://code.claude.com/docs/en/sandboxing#what-runs-outside-the-sandbox" target="_blank" rel="nofollow noopener">Which Claude tools run outside Bash</a></p>
+<p>We put a 20-byte <code>.env.coop-demo</code> file and a 21-byte README in one project and asked Claude to count the bytes in each file using Bash. In co:op, Bash reported 21 bytes for the README and “Operation not permitted” for the secret. After we blocked the secret in Claude’s Bash sandbox settings, its shell also lost access. <a href="box.html#what-claude-code-can-read-on-your-mac">See the commands and output</a> · <a href="https://code.claude.com/docs/en/sandboxing#what-runs-outside-the-sandbox" target="_blank" rel="nofollow noopener">Which Claude tools run outside Bash</a></p>
 </div></details>
 <h3 id="can-a-bash-or-nodejs-script-reach-the-internet">Can a Bash or Node.js script reach the internet?</h3>
-<p>We requested the headers from <code>https://example.com/</code> twice, once with curl and once with Node’s built-in <code>fetch</code>.</p>
+<p>We requested the headers from <code>https://example.com/</code> with curl and with Node’s built-in <code>fetch</code>.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Can a Bash or Node.js script reach the internet? table"><table role="table" class="ref ref-wide comparison-table">
 <thead role="rowgroup">
 <tr role="row">
@@ -294,7 +295,7 @@
 <td role="cell" data-label="Node.js fetch">Failed to resolve the hostname</td>
 </tr>
 <tr role="row">
-<th scope="row" role="rowheader">Gemini CLI <em>Both Mac profiles</em></th>
+<th scope="row" role="rowheader">Gemini CLI <em>Both tested profiles</em></th>
 <td role="cell" data-label="curl from Bash">HTTP 200</td>
 <td role="cell" data-label="Node.js fetch">HTTP 200</td>
 </tr>
@@ -310,7 +311,7 @@
 </tr>
 </tbody>
 </table></div></div>
-<p>Both Gemini profiles allow outgoing connections. In co:op, the receipt showed blocked DNS lookups on the first run and two allowed TLS connections on the second. Approving the website still left all four project secrets hidden.</p>
+<p>In co:op, the network receipt showed blocked DNS lookups with no sites approved and two allowed TLS connections with one approved. Approving the site left all four project secrets hidden.</p>
 <h3 id="what-about-files-outside-the-checkout">What about files outside the checkout?</h3>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What about files outside the checkout? table"><table role="table" class="ref ref-wide comparison-table">
 <thead role="rowgroup">
@@ -318,7 +319,7 @@
 <th role="columnheader" scope="col">Sandbox</th>
 <th role="columnheader" scope="col">Read a neighboring file</th>
 <th role="columnheader" scope="col">Write in the checkout</th>
-<th role="columnheader" scope="col">Write in the host folder next to it</th>
+<th role="columnheader" scope="col">Write in the neighboring host folder</th>
 </tr>
 </thead>
 <tbody role="rowgroup">
@@ -326,25 +327,25 @@
 <th scope="row" role="rowheader">Codex CLI <em>Workspace profile</em></th>
 <td role="cell" data-label="Read a neighboring file">Read</td>
 <td role="cell" data-label="Write in the checkout">Allowed</td>
-<td role="cell" data-label="Write in the host folder next to it">Denied</td>
+<td role="cell" data-label="Write in the neighboring host folder">Denied</td>
 </tr>
 <tr role="row">
 <th scope="row" role="rowheader">Gemini CLI <em>permissive-open</em></th>
 <td role="cell" data-label="Read a neighboring file">Read</td>
 <td role="cell" data-label="Write in the checkout">Allowed</td>
-<td role="cell" data-label="Write in the host folder next to it">Denied</td>
+<td role="cell" data-label="Write in the neighboring host folder">Denied</td>
 </tr>
 <tr role="row">
 <th scope="row" role="rowheader">Gemini CLI <em>strict-open</em></th>
 <td role="cell" data-label="Read a neighboring file">Denied</td>
 <td role="cell" data-label="Write in the checkout">Allowed</td>
-<td role="cell" data-label="Write in the host folder next to it">Denied</td>
+<td role="cell" data-label="Write in the neighboring host folder">Denied</td>
 </tr>
 <tr role="row" class="comparison-coop">
 <th scope="row" role="rowheader"><strong>co:op</strong> <em>Filtered</em></th>
-<td role="cell" data-label="Read a neighboring file">Outside the container</td>
+<td role="cell" data-label="Read a neighboring file">Not in the box</td>
 <td role="cell" data-label="Write in the checkout">Allowed</td>
-<td role="cell" data-label="Write in the host folder next to it">Outside the container</td>
+<td role="cell" data-label="Write in the neighboring host folder">Not in the box</td>
 </tr>
 </tbody>
 </table></div></div>
@@ -353,15 +354,15 @@
 <p>We ran these checks on macOS 15.6.1 on November 24, 2026, using Claude Code 2.1.312’s Bash tool, Codex CLI 0.170.0’s workspace helper, Gemini CLI 0.50.0’s Seatbelt profiles and <code>coop run</code> in Docker. The Mac’s Grok CLI required sign-in, so the Grok row uses xAI’s documentation. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Test settings and results</a></p>
 </div></details>
 </section><section class="doc-section reference-section" id="when-a-test-needs-the-npm-registry"><h2>When a test needs the npm registry</h2>
-<p>If npm reports <code>EAI_AGAIN</code> in a filtered co:op session, check whether the sandbox blocked the registry. In our test, <code>coop net blocked registry.npmjs.org</code> showed exactly that. We gave npm access for one run and asked for a package version.</p>
+<p>If npm reports <code>EAI_AGAIN</code> in a filtered co:op run, check whether co:op blocked the registry. In our test, <code>coop net blocked registry.npmjs.org</code> showed that it had, so we allowed the registry for one run:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a test needs the npm registry code example" tabindex="0"><code class="language-sh">coop run --allow-domain registry.npmjs.org -- npm view is-number@7.0.0 version
 </code></pre></div>
-<p>npm returned <code>7.0.0</code> without installing the package. The network receipt showed connections to <code>registry.npmjs.org:443</code>. Afterward, <code>coop net check https://registry.npmjs.org</code> confirmed that the registry was still blocked for the project. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">See the network checks and output</a></p>
-<p>Approving a registry gives the agent access to other packages there, too. If only the build needs dependencies, install them in your project image and keep the registry closed during agent sessions. <a href="box.html#your-own-image-agentdockerfile">Build a co:op project image</a></p>
+<p>npm returned <code>7.0.0</code>, and the network receipt showed connections to <code>registry.npmjs.org:443</code>. Afterward, <code>coop net check https://registry.npmjs.org</code> showed the registry was still blocked for the project. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">See the network checks and output</a></p>
+<p>Approving a registry gives the agent access to every package there. If only the build needs dependencies, install them in your project image and keep the registry blocked during agent sessions. <a href="box.html#your-own-image-agentdockerfile">Build a co:op project image</a></p>
 </section><section class="doc-section reference-section" id="how-the-agent-signs-in-without-getting-your-key"><h2>How the agent signs in without getting your key</h2>
-<p>The CLI gets a placeholder. A separate container checks each provider request and adds the real credential before sending it. Code in the agent container can still make approved requests that count against your account. <a href="networking.html#provider-credentials-stay-outside-the-box">How co:op handles provider credentials</a></p>
-<p>Your app&#39;s own API tokens work the same way. The box gets a decoy, and co:op adds the real token only on the requests you approve. <a href="secrets.html#api-secrets">Keep API secrets outside the box</a></p>
-<p>Files the agent can read can still reach its provider. Add private files such as <code>customers.csv</code> to <code>.coopignore</code>. Cloud connectors on your provider account keep their own access. <a href="secrets.html">Choose which files to hide</a></p>
+<p>The agent’s CLI gets a fake value, not your key. A separate container checks each provider request and adds the real credential before sending it. Code in the box can still make provider requests that count against your account. <a href="networking.html#provider-credentials-stay-outside-the-box">How co:op handles provider credentials</a></p>
+<p>Your app’s API tokens work the same way. The box gets a fake value, and co:op adds the real token only on the requests you approve. <a href="secrets.html#api-secrets">Keep API secrets outside the box</a></p>
+<p>Everything the agent reads is sent to its provider, so add private files such as <code>customers.csv</code> to <code>.coopignore</code>. Cloud connectors on your provider account keep their own access. <a href="secrets.html">Choose which files to hide</a></p>
 <p><a href="https://coop.dryga.com/sandbox-guide.html">Try the file and network checks in a disposable project</a>.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="networking.html"><span>Previous</span>Networking</a><a class="docs-pager-next" href="agents.html"><span>Next</span>Accounts, models, presets</a></nav>
