@@ -67,9 +67,12 @@ control the edit; editorial judgment is still needed, so there is no keyword-ban
 Use “the sandbox” when introducing what co:op mounts on the homepage.
 Keep the homepage heading “Networking is restricted”. Describe filtered networking in one
 sentence, naming the destinations the reader approves first and the AI provider second.
+Use “scanner” for the tool that finds secrets and “scan” for a run of that tool.
 
 ## Changelog
 
+- 2026-12-02 — checked the website templates, docs and README for “built-in scan”.
+  Only the homepage used it to name the tool.
 - 2026-12-02 — applied the selected sentence. The previous wording appeared only in the
   homepage template and its generated page.
 - 2026-12-02 — restored the networking heading after a body copy edit changed it.
