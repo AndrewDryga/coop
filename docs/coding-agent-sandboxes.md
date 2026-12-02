@@ -35,7 +35,7 @@ An agent can also leak a credential without escaping, if the sandbox lets it rea
 
 Your agent asks to check a service on staging, and the approval prompt shows this command:
 
-```sh
+```bash
 ssh staging.example /bin/sh -c "python3 healthcheck.py"
 ```
 
@@ -116,13 +116,16 @@ In co:op, the network report showed blocked DNS lookups with no sites approved a
 
 ## When a test needs the npm registry
 
-If npm reports `EAI_AGAIN` in a filtered co:op run, check whether co:op blocked the registry. In our test, `coop net blocked registry.npmjs.org` showed that it had, so we allowed the registry for one run:
+If npm reports `EAI_AGAIN` in a filtered co:op run, check whether co:op blocked the registry, then allow it for one run:
 
-```sh
-coop run --allow-domain registry.npmjs.org -- npm view is-number@7.0.0 version
+```bash
+coop net blocked registry.npmjs.org
+coop run --allow-domain registry.npmjs.org -- \
+  npm view is-number@7.0.0 version
+coop net check https://registry.npmjs.org
 ```
 
-npm returned `7.0.0`, and the network report showed connections to `registry.npmjs.org:443`. Afterward, `coop net check https://registry.npmjs.org` showed the registry was still blocked for the project. [See the network checks and output](../examples/sandbox/2026-11-24-native-profiles.txt)
+In our test, `coop net blocked` showed that co:op had blocked the registry, and npm then returned `7.0.0`. The network report showed connections to `registry.npmjs.org:443`. Afterward, `coop net check` showed the registry was still blocked for the project. [See the network checks and output](../examples/sandbox/2026-11-24-native-profiles.txt)
 
 Approving a registry gives the agent access to every package there. If only the build needs dependencies, install them in your project image and keep the registry blocked during agent sessions. [Build a co:op project image](box.md#your-own-image-agentdockerfile)
 
@@ -132,6 +135,12 @@ The agent’s CLI gets a fake value, not your key. A separate container checks e
 
 Your app’s API tokens work the same way. The box gets a fake value, and co:op adds the real token only on the requests you approve. [Keep API secrets outside the box](secrets.md#api-secrets)
 
-Everything the agent reads is sent to its provider, so add private files such as `customers.csv` to `.coopignore`. Cloud connectors on your provider account keep their own access. [Choose which files to hide](secrets.md)
+Everything the agent reads is sent to its provider, so add private files such as `customers.csv` to `.coopignore` at the repo root:
+
+```text
+customers.csv
+```
+
+Cloud connectors on your provider account keep their own access. [Choose which files to hide](secrets.md)
 
 [Try the file and network checks in a disposable project](https://coop.dryga.com/sandbox-guide.html).

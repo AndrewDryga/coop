@@ -166,7 +166,7 @@
 <p><code>coop doctor</code> checks that the box’s isolation works on your computer. <a href="https://coop.dryga.com/docs.html#doctor">What it checks</a></p>
 </section><section class="doc-section reference-section" id="what-are-you-approving-when-a-command-starts-with-ssh"><h2>What are you approving when a command starts with SSH?</h2>
 <p>Your agent asks to check a service on staging, and the approval prompt shows this command:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="What are you approving when a command starts with SSH? code example" tabindex="0"><code class="language-sh">ssh staging.example /bin/sh -c &#34;python3 healthcheck.py&#34;
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="What are you approving when a command starts with SSH? code example" tabindex="0"><code class="language-bash">ssh staging.example /bin/sh -c &#34;python3 healthcheck.py&#34;
 </code></pre></div>
 <p>If you choose “always allow,” the saved rule can cover more than this command. In our tests, the rules Claude Code and Gemini CLI offered also covered another script and another server.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What are you approving when a command starts with SSH? table"><table role="table" class="ref ref-wide comparison-table comparison-narrative">
@@ -354,15 +354,21 @@
 <p>We ran these checks on macOS 15.6.1 on November 24, 2026, using Claude Code 2.1.312’s Bash tool, Codex CLI 0.170.0’s workspace helper, Gemini CLI 0.50.0’s Seatbelt profiles and <code>coop run</code> in Docker. The Mac’s Grok CLI required sign-in, so the Grok row uses xAI’s documentation. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Test settings and results</a></p>
 </div></details>
 </section><section class="doc-section reference-section" id="when-a-test-needs-the-npm-registry"><h2>When a test needs the npm registry</h2>
-<p>If npm reports <code>EAI_AGAIN</code> in a filtered co:op run, check whether co:op blocked the registry. In our test, <code>coop net blocked registry.npmjs.org</code> showed that it had, so we allowed the registry for one run:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a test needs the npm registry code example" tabindex="0"><code class="language-sh">coop run --allow-domain registry.npmjs.org -- npm view is-number@7.0.0 version
+<p>If npm reports <code>EAI_AGAIN</code> in a filtered co:op run, check whether co:op blocked the registry, then allow it for one run:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a test needs the npm registry code example" tabindex="0"><code class="language-bash">coop net blocked registry.npmjs.org
+coop run --allow-domain registry.npmjs.org -- \
+  npm view is-number@7.0.0 version
+coop net check https://registry.npmjs.org
 </code></pre></div>
-<p>npm returned <code>7.0.0</code>, and the network report showed connections to <code>registry.npmjs.org:443</code>. Afterward, <code>coop net check https://registry.npmjs.org</code> showed the registry was still blocked for the project. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">See the network checks and output</a></p>
+<p>In our test, <code>coop net blocked</code> showed that co:op had blocked the registry, and npm then returned <code>7.0.0</code>. The network report showed connections to <code>registry.npmjs.org:443</code>. Afterward, <code>coop net check</code> showed the registry was still blocked for the project. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">See the network checks and output</a></p>
 <p>Approving a registry gives the agent access to every package there. If only the build needs dependencies, install them in your project image and keep the registry blocked during agent sessions. <a href="box.html#your-own-image-agentdockerfile">Build a co:op project image</a></p>
 </section><section class="doc-section reference-section" id="how-the-agent-signs-in-without-getting-your-key"><h2>How the agent signs in without getting your key</h2>
 <p>The agent’s CLI gets a fake value, not your key. A separate container checks each provider request and adds the real credential before sending it. Code in the box can still make provider requests that count against your account. <a href="networking.html#provider-credentials-stay-outside-the-box">How co:op handles provider credentials</a></p>
 <p>Your app’s API tokens work the same way. The box gets a fake value, and co:op adds the real token only on the requests you approve. <a href="secrets.html#api-secrets">Keep API secrets outside the box</a></p>
-<p>Everything the agent reads is sent to its provider, so add private files such as <code>customers.csv</code> to <code>.coopignore</code>. Cloud connectors on your provider account keep their own access. <a href="secrets.html">Choose which files to hide</a></p>
+<p>Everything the agent reads is sent to its provider, so add private files such as <code>customers.csv</code> to <code>.coopignore</code> at the repo root:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="How the agent signs in without getting your key code example" tabindex="0"><code class="language-text">customers.csv
+</code></pre></div>
+<p>Cloud connectors on your provider account keep their own access. <a href="secrets.html">Choose which files to hide</a></p>
 <p><a href="https://coop.dryga.com/sandbox-guide.html">Try the file and network checks in a disposable project</a>.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="networking.html"><span>Previous</span>Networking</a><a class="docs-pager-next" href="agents.html"><span>Next</span>Accounts, models, presets</a></nav>
