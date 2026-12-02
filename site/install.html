@@ -119,13 +119,14 @@
 downloads one static binary:</p>
 <div class="reference-code-frame code-file" data-copy-kind="install"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0" data-copy-source=""><code class="language-copy-install">curl -fsSL https://coop.dryga.com/install.sh | sh
 </code></pre></div>
-<p>The script puts <code>coop</code> in <code>~/.local/bin</code>. It needs <code>curl</code>, <code>tar</code>, and <code>sha256sum</code> or <code>shasum</code>. If it
-finds Docker, it also builds the box image and runs <code>coop doctor</code> to test the box. If you install
-Docker later, run those two steps yourself:</p>
+<p>The script puts <code>coop</code> in <code>~/.local/bin</code>. It needs <code>curl</code>, <code>tar</code>, and <code>sha256sum</code> or <code>shasum</code>. If
+it finds Docker, it also builds the box image and runs <code>coop doctor</code> to test the box. If you
+install Docker later, run those two steps yourself:</p>
 <div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0" data-copy-source=""><code class="language-copy">coop build --egress open &amp;&amp; coop doctor
 </code></pre></div>
-<p>To change what the script does, set these before <code>sh</code>, as in
-<code>curl -fsSL https://coop.dryga.com/install.sh | COOP_NO_BUILD=1 sh</code>:</p>
+<p>To change what the script does, set these variables before <code>sh</code>:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">curl -fsSL https://coop.dryga.com/install.sh | COOP_NO_BUILD=1 sh
+</code></pre></div>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Overview table"><table class="ref">
 <thead>
 <tr>
@@ -136,7 +137,7 @@ Docker later, run those two steps yourself:</p>
 <tbody>
 <tr>
 <td><code>COOP_<wbr/>VERSION</code></td>
-<td>Install this release tag instead of the latest one.</td>
+<td>Install this release tag, such as <code>v12.1.0</code>, instead of the latest one. The <code>v</code> is optional.</td>
 </tr>
 <tr>
 <td><code>COOP_<wbr/>BIN_<wbr/>DIR</code></td>
@@ -151,73 +152,107 @@ Docker later, run those two steps yourself:</p>
 </section><section class="doc-section reference-section" id="container-runtimes"><h2>Container runtimes</h2>
 <p>Running an agent needs Docker. The broker that keeps provider credentials outside the box works
 only there. Apple <a href="https://github.com/apple/container" target="_blank" rel="nofollow noopener">container</a> on macOS 26+ can run commands
-with open networking and no credentials, so it cannot run an agent.
-If both are installed, co:op uses Docker while Docker is running and Apple container otherwise. Set
-<code>COOP_RUNTIME=docker</code> to always use Docker.</p>
+with open networking and no credentials, so it cannot run an agent. If both are installed, co:op
+uses Docker while Docker is running and Apple container otherwise. Set <code>COOP_RUNTIME=docker</code> to
+always use Docker.</p>
 <p>On a Linux host with SELinux, such as Fedora or RHEL, co:op starts its containers with SELinux
 labels turned off (<code>label=disable</code>), so a box can read your project without relabeling your files.
-Capabilities, seccomp, the box&#39;s user, mounts and filesystem protection still confine it, but SELinux
-no longer separates boxes from the host or from each other. A Compose
-service you start yourself keeps your compose file&#39;s own settings.</p>
+Capabilities, seccomp, the box&#39;s user, mounts and filesystem protection still confine it, but
+SELinux no longer separates boxes from the host or from each other. A Compose service you start
+yourself keeps your compose file&#39;s own settings.</p>
 </section><section class="doc-section reference-section" id="build-from-source"><h2>Build from source</h2>
-<div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Build from source code example" tabindex="0" data-copy-source=""><code class="language-copy">git clone https://github.com/AndrewDryga/coop &amp;&amp; cd coop &amp;&amp; make install
+<div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Build from source code example" tabindex="0" data-copy-source=""><code class="language-copy">git clone https://github.com/AndrewDryga/coop &amp;&amp; \
+  cd coop &amp;&amp; make install
 </code></pre></div>
+<p><code>make install</code> needs Go and puts <code>coop</code> in <code>~/.local/bin</code>, like the installer. Then build the box
+image and test it, as above.</p>
 </section><section class="doc-section reference-section" id="update"><h2>Update</h2>
 <p><code>coop update</code> installs the newest release, then rebuilds the box image for this project&#39;s network
-mode.
-<a href="migrating.html">Upgrading</a> lists what to change when a new version needs it.</p>
+mode. Add at most one of these options:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Update table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Option</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--check</code></td>
+<td>Reports available updates and local build records, and changes nothing.</td>
+</tr>
+<tr>
+<td><code>--self-only</code></td>
+<td>Updates only the binary. Needs no container runtime.</td>
+</tr>
+<tr>
+<td><code>--box-only</code></td>
+<td>Prepares only this project&#39;s box image.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>Once a day, co:op checks for a newer release and tells you in the terminal when there is one. Set
+<code>COOP_NO_UPDATE_CHECK=1</code> to turn that check off. <a href="migrating.html">Upgrading</a> lists what to change
+when a new version needs it.</p>
 <p><code>coop update</code> and <code>install.sh</code> check a release the same way, described in
 <a href="#verifying-a-download">Verifying a download</a>. Without cosign, the signature is not checked.</p>
 </section><section class="doc-section reference-section" id="verifying-a-download"><h2>Verifying a download</h2>
 <p><code>install.sh</code> comes from the <code>main</code> branch, served by GitHub Pages at coop.dryga.com. You can also
 fetch it from <code>https://raw.githubusercontent.com/AndrewDryga/coop/main/install.sh</code>.</p>
-<p>The script checks the archive against the release&#39;s <code>checksums.txt</code> with <code>sha256sum</code> or <code>shasum</code>, and
-stops if the file or the tool is missing. If <a href="https://github.com/sigstore/cosign" target="_blank" rel="nofollow noopener">cosign</a> is
-installed, it also verifies the release signature, which proves <code>checksums.txt</code> came from the release
-workflow for that tag, and stops if the signature is missing or does not match.</p>
-<p>To verify a release yourself before you run anything, download the release files. Set <code>VER</code> to a tag from the
-<a href="https://github.com/AndrewDryga/coop/releases" target="_blank" rel="nofollow noopener">releases page</a>. The Mac example is for Apple silicon
-and the Linux one for Intel or AMD. Switch <code>arm64</code> and <code>amd64</code> to match your machine:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><div data-terminal-outputs=""><div id="platform-example-1-macos" data-output-platform="macOS"><p class="terminal-platform">macOS</p><pre class="code" role="region" aria-label="Verifying a download code example" tabindex="0"><code class="language-sh">VER=vX.Y.Z
+<p>The script checks the archive against the release&#39;s <code>checksums.txt</code> with <code>sha256sum</code> or <code>shasum</code>,
+and stops if the file or the tool is missing. If <a href="https://github.com/sigstore/cosign" target="_blank" rel="nofollow noopener">cosign</a> is
+installed, it also verifies the release signature, which proves <code>checksums.txt</code> came from the
+release workflow for that tag, and stops if the signature is missing or does not match.</p>
+<p>To verify a release yourself before you run anything, download the release files. Set <code>VER</code> to a
+tag from the <a href="https://github.com/AndrewDryga/coop/releases" target="_blank" rel="nofollow noopener">releases page</a>. The Mac example is for
+Apple silicon and the Linux one for Intel or AMD. Switch <code>arm64</code> and <code>amd64</code> to match your machine:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><div data-terminal-outputs=""><div id="platform-example-1-macos" data-output-platform="macOS"><p class="terminal-platform">macOS</p><pre class="code" role="region" aria-label="Verifying a download code example" tabindex="0"><code class="language-bash">VER=vX.Y.Z
 ASSET=&#34;coop_${VER#v}_darwin_arm64.tar.gz&#34;
-base=&#34;https://github.com/AndrewDryga/coop/releases/download/$VER&#34;
+repo=https://github.com/AndrewDryga/coop
+base=&#34;$repo/releases/download/$VER&#34;
 curl -fsSLO &#34;$base/$ASSET&#34;
 curl -fsSLO &#34;$base/checksums.txt&#34;
 curl -fsSLO &#34;$base/checksums.txt.bundle&#34;
 
-# 1. checksums.txt is signed by the release workflow (keyless Sigstore):
+# 1. the release workflow signed checksums.txt (keyless Sigstore):
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.bundle \
-  --certificate-identity &#34;https://github.com/AndrewDryga/coop/.github/workflows/release.yml@refs/tags/$VER&#34; \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  --certificate-identity \
+    &#34;$repo/.github/workflows/release.yml@refs/tags/$VER&#34; \
+  --certificate-oidc-issuer \
+    https://token.actions.githubusercontent.com
 
 # 2. the archive matches the now-trusted checksum:
-awk -v f=&#34;$ASSET&#34; &#39;$2==f{print $1&#34;  &#34;f}&#39; checksums.txt | shasum -a 256 -c -
-</code></pre></div><div id="platform-example-1-linux" data-output-platform="Linux"><p class="terminal-platform">Linux</p><pre class="code" role="region" aria-label="Verifying a download code example" tabindex="0"><code class="language-sh">VER=vX.Y.Z
+awk -v f=&#34;$ASSET&#34; &#39;$2==f{print $1&#34;  &#34;f}&#39; checksums.txt \
+  | shasum -a 256 -c -
+</code></pre></div><div id="platform-example-1-linux" data-output-platform="Linux"><p class="terminal-platform">Linux</p><pre class="code" role="region" aria-label="Verifying a download code example" tabindex="0"><code class="language-bash">VER=vX.Y.Z
 ASSET=&#34;coop_${VER#v}_linux_amd64.tar.gz&#34;
-base=&#34;https://github.com/AndrewDryga/coop/releases/download/$VER&#34;
+repo=https://github.com/AndrewDryga/coop
+base=&#34;$repo/releases/download/$VER&#34;
 curl -fsSLO &#34;$base/$ASSET&#34;
 curl -fsSLO &#34;$base/checksums.txt&#34;
 curl -fsSLO &#34;$base/checksums.txt.bundle&#34;
 
-# 1. checksums.txt is signed by the release workflow (keyless Sigstore):
+# 1. the release workflow signed checksums.txt (keyless Sigstore):
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.bundle \
-  --certificate-identity &#34;https://github.com/AndrewDryga/coop/.github/workflows/release.yml@refs/tags/$VER&#34; \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  --certificate-identity \
+    &#34;$repo/.github/workflows/release.yml@refs/tags/$VER&#34; \
+  --certificate-oidc-issuer \
+    https://token.actions.githubusercontent.com
 
 # 2. the archive matches the now-trusted checksum:
-awk -v f=&#34;$ASSET&#34; &#39;$2==f{print $1&#34;  &#34;f}&#39; checksums.txt | sha256sum -c -
+awk -v f=&#34;$ASSET&#34; &#39;$2==f{print $1&#34;  &#34;f}&#39; checksums.txt \
+  | sha256sum -c -
 </code></pre></div></div></div>
 
 </section><section class="doc-section reference-section" id="uninstall"><h2>Uninstall</h2>
 <p>Quit editor sessions, loops and other <code>coop</code> commands first. Then, in each project:</p>
-<ul>
-<li>Merge or save any fork you still need. <code>coop fork ls</code> lists them. Their folders are in
-<code>&lt;project&gt;-forks/</code>, in the same parent folder as the project.</li>
-<li>If the project has services, run <code>coop down</code>. Add <code>--delete-volumes</code> to also delete their data,
-such as a database.</li>
-</ul>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Uninstall code example" tabindex="0"><code class="language-bash">coop fork ls   # forks to merge or save first
+coop down      # stop its services, if any
+</code></pre></div>
+<p>Add <code>--delete-volumes</code> to <code>coop down</code> to also delete their data, such as a database.</p>
+<p>Fork folders are in <code>&lt;project&gt;-forks/</code>, in the same parent folder as the project.</p>
 <p>Remove co:op&#39;s containers, images and volumes from Docker. The volumes hold caches and any service
 data <code>coop down</code> kept, in volumes named <code>coop-&lt;project&gt;-&lt;id&gt;_&lt;name&gt;</code>. Each <code>ls</code> shows what the next
 command removes, so check it first:</p>
@@ -225,7 +260,8 @@ command removes, so check it first:</p>
 docker rm -f $(docker ps -aq --filter label=coop)
 
 docker image ls --filter reference=&#39;coop-*&#39;
-docker image rm $(docker image ls --filter reference=&#39;coop-*&#39; --format &#39;{{.Repository}}:{{.Tag}}&#39;)
+docker image rm $(docker image ls --filter reference=&#39;coop-*&#39; \
+  --format &#39;{{.Repository}}:{{.Tag}}&#39;)
 
 docker volume ls --filter name=^coop-
 docker volume rm $(docker volume ls -q --filter name=^coop-)
@@ -234,20 +270,22 @@ docker volume rm $(docker volume ls -q --filter name=^coop-)
 <p>Remove the binary and this machine&#39;s records: run history, network approvals and editor sessions.
 Use your <code>COOP_BIN_DIR</code> if you installed elsewhere, or <code>command -v coop</code> to find the binary.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Uninstall code example" tabindex="0"><code class="language-bash">rm -f ~/.local/bin/coop
-rm -rf ~/.local/state/coop &#34;${XDG_STATE_HOME:-$HOME/.local/state}/coop&#34;
+rm -rf ~/.local/state/coop \
+  &#34;${XDG_STATE_HOME:-$HOME/.local/state}/coop&#34;
 </code></pre></div>
 <p>In each project you approved, delete the hidden approval file. Without the records above, a later
 install refuses to run there until it is gone:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Uninstall code example" tabindex="0"><code class="language-bash">rm -f .coop-network-approval
 </code></pre></div>
-<p>The last step deletes your settings and every account you signed in to with <code>coop login</code>, along with
-the API keys in <code>agents/env</code>, your presets and MCP servers. If the folder syncs through Dropbox or
-another service, it disappears from your other machines too. Copy anything you want to keep, then:</p>
+<p>The last step deletes your settings and every account you signed in to with <code>coop login</code>, along
+with the API keys in <code>agents/env</code>, your presets and MCP servers. If the folder syncs through
+Dropbox or another service, it disappears from your other machines too. Copy anything you want to
+keep, then:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Uninstall code example" tabindex="0"><code class="language-bash">rm -rf &#34;${COOP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/coop}&#34;
 </code></pre></div>
 <p>Your projects keep their <code>.agent/</code> folder and the instruction files <code>coop init</code> added, which are
-yours to keep or delete. Also remove any <code>coop completion</code> line from your shell startup file and any
-editor setting that runs <code>coop acp</code>.</p>
+yours to keep or delete. Also remove any <code>coop completion</code> line from your shell startup file and
+any editor setting that runs <code>coop acp</code>.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="docs.html"><span>Previous</span>Overview</a><a class="docs-pager-next" href="sandbox-guide.html"><span>Next</span>First sandbox run</a></nav>
         <p class="reference-source"><a href="https://github.com/AndrewDryga/coop/blob/main/docs/install.md" target="_blank" rel="nofollow noopener">View this page on GitHub</a></p>

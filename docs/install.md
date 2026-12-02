@@ -7,20 +7,23 @@ downloads one static binary:
 curl -fsSL https://coop.dryga.com/install.sh | sh
 ```
 
-The script puts `coop` in `~/.local/bin`. It needs `curl`, `tar`, and `sha256sum` or `shasum`. If it
-finds Docker, it also builds the box image and runs `coop doctor` to test the box. If you install
-Docker later, run those two steps yourself:
+The script puts `coop` in `~/.local/bin`. It needs `curl`, `tar`, and `sha256sum` or `shasum`. If
+it finds Docker, it also builds the box image and runs `coop doctor` to test the box. If you
+install Docker later, run those two steps yourself:
 
 ```bash copy
 coop build --egress open && coop doctor
 ```
 
-To change what the script does, set these before `sh`, as in
-`curl -fsSL https://coop.dryga.com/install.sh | COOP_NO_BUILD=1 sh`:
+To change what the script does, set these variables before `sh`:
+
+```bash
+curl -fsSL https://coop.dryga.com/install.sh | COOP_NO_BUILD=1 sh
+```
 
 | Variable | What it does |
 | --- | --- |
-| `COOP_VERSION` | Install this release tag instead of the latest one. |
+| `COOP_VERSION` | Install this release tag, such as `v12.1.0`, instead of the latest one. The `v` is optional. |
 | `COOP_BIN_DIR` | Install into this folder instead of `~/.local/bin`. |
 | `COOP_NO_BUILD=1` | Skip building the box image. |
 
@@ -28,27 +31,40 @@ To change what the script does, set these before `sh`, as in
 
 Running an agent needs Docker. The broker that keeps provider credentials outside the box works
 only there. Apple [container](https://github.com/apple/container) on macOS 26+ can run commands
-with open networking and no credentials, so it cannot run an agent.
-If both are installed, co:op uses Docker while Docker is running and Apple container otherwise. Set
-`COOP_RUNTIME=docker` to always use Docker.
+with open networking and no credentials, so it cannot run an agent. If both are installed, co:op
+uses Docker while Docker is running and Apple container otherwise. Set `COOP_RUNTIME=docker` to
+always use Docker.
 
 On a Linux host with SELinux, such as Fedora or RHEL, co:op starts its containers with SELinux
 labels turned off (`label=disable`), so a box can read your project without relabeling your files.
-Capabilities, seccomp, the box's user, mounts and filesystem protection still confine it, but SELinux
-no longer separates boxes from the host or from each other. A Compose
-service you start yourself keeps your compose file's own settings.
+Capabilities, seccomp, the box's user, mounts and filesystem protection still confine it, but
+SELinux no longer separates boxes from the host or from each other. A Compose service you start
+yourself keeps your compose file's own settings.
 
 ## Build from source
 
 ```bash copy
-git clone https://github.com/AndrewDryga/coop && cd coop && make install
+git clone https://github.com/AndrewDryga/coop && \
+  cd coop && make install
 ```
+
+`make install` needs Go and puts `coop` in `~/.local/bin`, like the installer. Then build the box
+image and test it, as above.
 
 ## Update
 
 `coop update` installs the newest release, then rebuilds the box image for this project's network
-mode.
-[Upgrading](../MIGRATING.md) lists what to change when a new version needs it.
+mode. Add at most one of these options:
+
+| Option | What it does |
+| --- | --- |
+| `--check` | Reports available updates and local build records, and changes nothing. |
+| `--self-only` | Updates only the binary. Needs no container runtime. |
+| `--box-only` | Prepares only this project's box image. |
+
+Once a day, co:op checks for a newer release and tells you in the terminal when there is one. Set
+`COOP_NO_UPDATE_CHECK=1` to turn that check off. [Upgrading](../MIGRATING.md) lists what to change
+when a new version needs it.
 
 `coop update` and `install.sh` check a release the same way, described in
 [Verifying a download](#verifying-a-download). Without cosign, the signature is not checked.
@@ -58,59 +74,71 @@ mode.
 `install.sh` comes from the `main` branch, served by GitHub Pages at coop.dryga.com. You can also
 fetch it from `https://raw.githubusercontent.com/AndrewDryga/coop/main/install.sh`.
 
-The script checks the archive against the release's `checksums.txt` with `sha256sum` or `shasum`, and
-stops if the file or the tool is missing. If [cosign](https://github.com/sigstore/cosign) is
-installed, it also verifies the release signature, which proves `checksums.txt` came from the release
-workflow for that tag, and stops if the signature is missing or does not match.
+The script checks the archive against the release's `checksums.txt` with `sha256sum` or `shasum`,
+and stops if the file or the tool is missing. If [cosign](https://github.com/sigstore/cosign) is
+installed, it also verifies the release signature, which proves `checksums.txt` came from the
+release workflow for that tag, and stops if the signature is missing or does not match.
 
-To verify a release yourself before you run anything, download the release files. Set `VER` to a tag from the
-[releases page](https://github.com/AndrewDryga/coop/releases). The Mac example is for Apple silicon
-and the Linux one for Intel or AMD. Switch `arm64` and `amd64` to match your machine:
+To verify a release yourself before you run anything, download the release files. Set `VER` to a
+tag from the [releases page](https://github.com/AndrewDryga/coop/releases). The Mac example is for
+Apple silicon and the Linux one for Intel or AMD. Switch `arm64` and `amd64` to match your machine:
 
-```sh macos
+```bash macos
 VER=vX.Y.Z
 ASSET="coop_${VER#v}_darwin_arm64.tar.gz"
-base="https://github.com/AndrewDryga/coop/releases/download/$VER"
+repo=https://github.com/AndrewDryga/coop
+base="$repo/releases/download/$VER"
 curl -fsSLO "$base/$ASSET"
 curl -fsSLO "$base/checksums.txt"
 curl -fsSLO "$base/checksums.txt.bundle"
 
-# 1. checksums.txt is signed by the release workflow (keyless Sigstore):
+# 1. the release workflow signed checksums.txt (keyless Sigstore):
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.bundle \
-  --certificate-identity "https://github.com/AndrewDryga/coop/.github/workflows/release.yml@refs/tags/$VER" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  --certificate-identity \
+    "$repo/.github/workflows/release.yml@refs/tags/$VER" \
+  --certificate-oidc-issuer \
+    https://token.actions.githubusercontent.com
 
 # 2. the archive matches the now-trusted checksum:
-awk -v f="$ASSET" '$2==f{print $1"  "f}' checksums.txt | shasum -a 256 -c -
+awk -v f="$ASSET" '$2==f{print $1"  "f}' checksums.txt \
+  | shasum -a 256 -c -
 ```
 
-```sh linux
+```bash linux
 VER=vX.Y.Z
 ASSET="coop_${VER#v}_linux_amd64.tar.gz"
-base="https://github.com/AndrewDryga/coop/releases/download/$VER"
+repo=https://github.com/AndrewDryga/coop
+base="$repo/releases/download/$VER"
 curl -fsSLO "$base/$ASSET"
 curl -fsSLO "$base/checksums.txt"
 curl -fsSLO "$base/checksums.txt.bundle"
 
-# 1. checksums.txt is signed by the release workflow (keyless Sigstore):
+# 1. the release workflow signed checksums.txt (keyless Sigstore):
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.bundle \
-  --certificate-identity "https://github.com/AndrewDryga/coop/.github/workflows/release.yml@refs/tags/$VER" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  --certificate-identity \
+    "$repo/.github/workflows/release.yml@refs/tags/$VER" \
+  --certificate-oidc-issuer \
+    https://token.actions.githubusercontent.com
 
 # 2. the archive matches the now-trusted checksum:
-awk -v f="$ASSET" '$2==f{print $1"  "f}' checksums.txt | sha256sum -c -
+awk -v f="$ASSET" '$2==f{print $1"  "f}' checksums.txt \
+  | sha256sum -c -
 ```
 
 ## Uninstall
 
 Quit editor sessions, loops and other `coop` commands first. Then, in each project:
 
-- Merge or save any fork you still need. `coop fork ls` lists them. Their folders are in
-  `<project>-forks/`, in the same parent folder as the project.
-- If the project has services, run `coop down`. Add `--delete-volumes` to also delete their data,
-  such as a database.
+```bash
+coop fork ls   # forks to merge or save first
+coop down      # stop its services, if any
+```
+
+Add `--delete-volumes` to `coop down` to also delete their data, such as a database.
+
+Fork folders are in `<project>-forks/`, in the same parent folder as the project.
 
 Remove co:op's containers, images and volumes from Docker. The volumes hold caches and any service
 data `coop down` kept, in volumes named `coop-<project>-<id>_<name>`. Each `ls` shows what the next
@@ -121,7 +149,8 @@ docker ps -a --filter label=coop
 docker rm -f $(docker ps -aq --filter label=coop)
 
 docker image ls --filter reference='coop-*'
-docker image rm $(docker image ls --filter reference='coop-*' --format '{{.Repository}}:{{.Tag}}')
+docker image rm $(docker image ls --filter reference='coop-*' \
+  --format '{{.Repository}}:{{.Tag}}')
 
 docker volume ls --filter name=^coop-
 docker volume rm $(docker volume ls -q --filter name=^coop-)
@@ -134,7 +163,8 @@ Use your `COOP_BIN_DIR` if you installed elsewhere, or `command -v coop` to find
 
 ```bash
 rm -f ~/.local/bin/coop
-rm -rf ~/.local/state/coop "${XDG_STATE_HOME:-$HOME/.local/state}/coop"
+rm -rf ~/.local/state/coop \
+  "${XDG_STATE_HOME:-$HOME/.local/state}/coop"
 ```
 
 In each project you approved, delete the hidden approval file. Without the records above, a later
@@ -144,14 +174,15 @@ install refuses to run there until it is gone:
 rm -f .coop-network-approval
 ```
 
-The last step deletes your settings and every account you signed in to with `coop login`, along with
-the API keys in `agents/env`, your presets and MCP servers. If the folder syncs through Dropbox or
-another service, it disappears from your other machines too. Copy anything you want to keep, then:
+The last step deletes your settings and every account you signed in to with `coop login`, along
+with the API keys in `agents/env`, your presets and MCP servers. If the folder syncs through
+Dropbox or another service, it disappears from your other machines too. Copy anything you want to
+keep, then:
 
 ```bash
 rm -rf "${COOP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/coop}"
 ```
 
 Your projects keep their `.agent/` folder and the instruction files `coop init` added, which are
-yours to keep or delete. Also remove any `coop completion` line from your shell startup file and any
-editor setting that runs `coop acp`.
+yours to keep or delete. Also remove any `coop completion` line from your shell startup file and
+any editor setting that runs `coop acp`.
