@@ -77,18 +77,29 @@ commit, and shared instructions and skills for the
 [agents you're signed in to](https://coop.dryga.com/agents.html#instructions). That is why you sign
 in first.
 
-Every agent starts with its permission prompts off: `--dangerously-skip-permissions` for Claude
-Code, `--dangerously-bypass-approvals-and-sandbox` for Codex, `--yolo` for Gemini CLI and
-`--permission-mode bypassPermissions` for Grok. That's on purpose. The box limits what the agent
-can reach, so you don't have to approve every command.
+Every agent starts with its permission prompts off. That's on purpose: the box limits what the
+agent can reach, so you don't have to approve every command.
+
+| Agent | Flag co:op starts it with |
+|---|---|
+| Claude Code | `--dangerously-skip-permissions` |
+| Codex CLI | `--dangerously-bypass-approvals-and-sandbox` |
+| Gemini CLI | `--yolo` |
+| Grok CLI | `--permission-mode bypassPermissions` |
 
 The agent edits your checkout directly, at the same path it has on your computer, so you and your
 editor see its changes as it makes them.
 
-Arguments after `coop claude` go to Claude Code: `coop claude --continue` resumes its last session
-in the box, and `coop claude -p "…"` runs one prompt and exits. co:op handles its own options,
-such as `--help`, `--peer` and `--egress`, and a leading `help` or `login`. Put `--` before one of
-them to pass it to the agent, as in `coop claude -- --help`.
+Arguments after `coop claude` go to Claude Code:
+
+```bash
+coop claude --continue                # resume its last session
+coop claude -p "Fix the failing test" # run one prompt and exit
+coop claude -- --help                 # Claude Code's own help
+```
+
+co:op handles its own options, such as `--help`, `--peer` and `--egress`, and a leading `help` or
+`login`. Put `--` before one of them to pass it to the agent.
 
 Other ways into the box:
 
