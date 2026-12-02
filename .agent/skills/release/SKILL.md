@@ -15,10 +15,13 @@ local and reversible; after it, the artifacts are public. Don't poke at the Make
 each time — this is the contract; follow it.
 
 ## 1. Pre-flight — is there anything real to ship?
-- On `main`, clean tree, not behind `origin/main` (the only ahead commits should be your own
-  release prep). Broad free gate green for the executable candidate: `make check`.
-  A later changelog-only finalization/reopening uses the actual notes/docs checks; do not repeat
-  unchanged local broad proof. The exact-tag release workflow still runs all free CI checks.
+- Land the work first: commit it on `main`, push, and wait for that commit's CI run to pass
+  (`gh run list --branch main`). If it fails, fix, push and wait again. CI runs the same
+  Make-owned checks as `make check`, plus the image scan that `make check` lacks. Finalize only
+  on top of a green, pushed commit, so a red run never leaves a finalize commit or a tag to undo.
+- On `main`, clean tree, level with `origin/main`. The finalize and reopen commits change only
+  notes and docs, so they need only the checks in step 3; the exact-tag release workflow runs
+  all free CI checks again.
 - The gate is free and deterministic. Live-provider suites run on demand and are not release
   permission; do not request a waiver or run paid models to finalize a version.
 - Run the address check in `.agent/kb/release-qualification.md`: every help link and update
