@@ -1,0 +1,73 @@
+---
+name: docs-one-word-per-thing
+description: one term for each thing across the README, docs, help text and messages; the table of terms to use and the words they replace
+scope: docs
+sources: [README.md, docs, MIGRATING.md, CONTRIBUTING.md, internal/cli/help.go, site/docs.html]
+check: none
+updated: 2026-12-01
+---
+
+# Use one word for each thing, on every page
+
+A reader who meets "decoy" on one page and "fake value" on the next has to work out that they are
+the same thing, and a careful reader stops trusting both pages. Take the term from this table,
+define it where a page first uses it, and use it the same way after that.
+
+| Use | Not |
+|---|---|
+| co:op (prose), Coop (CLI output and quoted messages) | Co:op, COOP |
+| the box | the sandbox container, the VM |
+| target, written `<agent>[:<model>][/<effort>][+fast][@<account>]` | spec, selector, agent string, `provider[:model]` |
+| account (the sign-in you label `work` or `personal`) | profile |
+| credentials (the keys and tokens co:op keeps for an account) | secrets (those are the project's), auth material |
+| provider folder (an agent's settings, memory and history for one repo) | agent home |
+| provider broker (adds an account's credentials outside the box) | credential broker |
+| co:op's client image (the fixed image a filtered run is built on) | locked image, client base, pinned base |
+| preset; lead; role (native, consult, delegate) | team file, recipe |
+| failover; fallback list | rotation, automatic rotation |
+| peer (`--peer`) | second-opinion agent |
+| task; task queue; subtask | ticket, job (jobs are for remote sessions) |
+| loop; step (a section of `.agent/loop.yaml`); final review | stage; signoff (except the `signoff` key) |
+| loop recipe (the `.agent/loop.yaml` an evaluation tests) | loop config file |
+| worker (the agent on one task, or a remote session's machine) | used without saying which |
+| fork; isolated fork | clone (except to define a fork), worktree |
+| filtered, open, offline (network modes) | restricted, sandboxed network |
+| final record (of a run's network); network report (what `coop net inspect` prints) | receipt |
+| fake value | decoy, stand-in, placeholder token |
+| Git-ignored | gitignored, untracked (a different thing) |
+| editor session | ACP server, IDE session |
+| remote session; worker; controller | agent server |
+| project services | sidecars, supporting services |
+| MCP servers | MCPs, tools servers |
+| unattended | on its own, headless |
+| the context window | context, memory (memory means the agent's memory files) |
+| dry run | preview (the review API's patch preview keeps its name) |
+| 95% range | bound, confidence interval |
+| the overview (`site/docs.html`); a guide (the first-run pages) | "the guide" for the overview |
+
+**Why:** on 2026-12-01 the owner read `site/docs.html` line by line and stopped at each second word
+for one thing. About `claude:opus/xhigh`: "We should define a term how we call things like this and
+use it consistently" (it is a target). About "decoy", after two earlier corrections: the box gets a
+fake value. The docs pass that followed found the same thing under five labels on one page (the
+client image) and four notations for a target.
+
+**How to apply:**
+- Before you write a new word for something, grep the docs and `internal/cli/help.go` for what it
+  is already called.
+- The docs use the word the CLI prints. When the table and a CLI message differ, change the message
+  (queue a task) and do not document two words.
+- Another tool's own term stays: Docker's "named volume", a Git worktree, an AppArmor or Seatbelt
+  profile, an evaluation's runtime profile, a JSON field or config key such as `signoff`.
+- A new term goes into this table in the same commit that introduces it.
+
+## Changelog
+- 2026-12-01 — created from the owner's pass over `site/docs.html` and the docs pass after it (task
+  `2026-12-01-polish-every-docs-page-to-the-owner-s-standard`). Swept README.md, docs/*.md,
+  MIGRATING.md, CONTRIBUTING.md and `internal/cli/help.go` for every word in the right-hand column
+  and fixed each hit, then had an independent reviewer read all pages against each other, which
+  found eight more mixed terms (fixed in 2213e9c5). Left: `site/docs.html`'s `.agent/` table and the
+  `loop.yaml` template say "stages"; the main menu's approved text says "steps". CLI messages still
+  say "decoy" and "restricted networking", queued as
+  `2026-12-01-use-the-docs-terms-in-cli-messages-fake-value-an`. Frozen headings keep old words
+  where other pages link to their anchors ("Isolated-write forks", two MIGRATING headings with
+  "by name").
