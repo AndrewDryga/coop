@@ -106,6 +106,10 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
+<li><a href="#what-a-new-fork-gets">What a new fork gets</a></li>
+<li><a href="#run-the-task-queue-in-a-fork">Run the task queue in a fork</a></li>
+<li class="reference-subsection"><a href="#when-a-forks-task-needs-your-decision">When a fork&#39;s task needs your decision</a></li>
+<li class="reference-subsection"><a href="#merge-each-task-as-it-passes-review">Merge each task as it passes review</a></li>
 <li><a href="#isolated-write-forks">Isolated-write forks</a></li>
 <li class="reference-subsection"><a href="#what-an-isolated-fork-copies">What an isolated fork copies</a></li>
 <li class="reference-subsection"><a href="#storage-you-share-with-the-fork">Storage you share with the fork</a></li>
@@ -113,8 +117,18 @@
 <li class="reference-subsection"><a href="#merging-an-isolated-fork">Merging an isolated fork</a></li>
 <li class="reference-subsection"><a href="#when-a-merge-is-interrupted">When a merge is interrupted</a></li>
 <li><a href="#re-entry-resumes-the-session">Re-entry resumes the session</a></li>
+<li class="reference-subsection"><a href="#delete-or-recreate-a-fork">Delete or recreate a fork</a></li>
 <li><a href="#review">Review</a></li>
 <li><a href="#land-it">Land it</a></li>
+<li class="reference-subsection"><a href="#run-your-checks-before-a-merge">Run your checks before a merge</a></li>
+<li class="reference-subsection"><a href="#what-stops-a-merge">What stops a merge</a></li>
+<li class="reference-subsection"><a href="#how-a-merge-completes-a-forks-tasks">How a merge completes a fork&#39;s tasks</a></li>
+<li class="reference-subsection"><a href="#when-forks-conflict">When forks conflict</a></li>
+<li class="reference-subsection"><a href="#a-fork-with-merge-commits">A fork with merge commits</a></li>
+<li class="reference-subsection"><a href="#when-the-merge-doesnt-match-the-review">When the merge doesn&#39;t match the review</a></li>
+<li class="reference-subsection"><a href="#when-an-isolated-fork-conflicts">When an isolated fork conflicts</a></li>
+<li class="reference-subsection"><a href="#shallow-checkouts">Shallow checkouts</a></li>
+<li class="reference-subsection"><a href="#copy-a-forks-commit-yourself">Copy a fork&#39;s commit yourself</a></li>
 </ul></nav>
       </details>
       <article class="docs-main reference-content" aria-label="Reference">
@@ -125,77 +139,172 @@ decide whether to merge them.</p>
 reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted
 and Git-ignored files aren&#39;t copied into it. Secrets already in Git history are.</p>
 <p>Open a fork, let the agent work, review its changes, then merge them:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop fork perf codex     # create the fork in ../&lt;repo&gt;-forks/perf and run codex there
-coop fork perf           # reopen it and continue codex&#39;s last session
-coop fork ls             # each fork&#39;s branch, changes, state and last activity
-coop fork review perf    # a summary of the changes, then the diff
-coop fork merge perf     # rebase its commits onto your branch
-coop fork rm perf        # or delete the fork and its work
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop fork perf codex   # create ../&lt;repo&gt;-forks/perf and run codex
+coop fork perf         # reopen it and continue codex&#39;s last session
+coop fork ls           # state, branch, changes and last activity
+coop fork review perf  # a summary of the changes, then the diff
+coop fork merge perf   # rebase its commits onto your branch
+coop fork rm perf      # or delete the fork and its work
 </code></pre></div>
-<p><code>coop fork &lt;name&gt; &lt;target&gt;</code> creates a fork, and <code>coop fork &lt;name&gt;</code> reopens it. The target can be an
-agent, as in <code>coop fork perf codex</code>, or include the model and account, as in
-<code>coop fork perf codex:gpt-6-astra@work</code>. With a preset, as in <code>coop fork perf frontier</code>, the
-preset&#39;s lead runs the fork. The <a href="https://coop.dryga.com/docs.html#forks">overview</a> has a short
+<p><code>coop fork &lt;name&gt; &lt;target&gt;</code> creates a fork, and <code>coop fork &lt;name&gt;</code> reopens it. The target is an
+agent, or an agent with a model and account. With a preset, the preset&#39;s lead runs the fork:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop fork perf codex                   # an agent
+coop fork perf codex:gpt-6-astra@work  # a model and an account
+coop fork perf frontier                # a preset
+</code></pre></div>
+<p>The network options (<code>--egress</code>, <code>--allow-domain</code>, <code>--egress-rules</code>) work as for any run. See
+<a href="networking.html">networking</a>. The <a href="https://coop.dryga.com/docs.html#forks">overview</a> has a short
 introduction to the workflow.</p>
 <p>An ordinary fork keeps the agent&#39;s edits out of your checkout while it works, but you still need to
 trust what it writes. Git can share object files between the fork and your repo, and Git or editor
 settings the agent writes can run code when you open the fork on your computer. Use
 <a href="#isolated-write-forks"><code>--isolated</code></a> to give the fork its own Git storage and to have co:op check
 its commits before they enter your checkout.</p>
+</section><section class="doc-section reference-section" id="what-a-new-fork-gets"><h2>What a new fork gets</h2>
 <p>A new fork inherits your Git identity, signing-key setting and global Git ignore file. co:op also
 copies the existing files listed under
 <a href="box.html#secret-files-in-services"><code>services.require_real_files</code></a>, and the regular files that Compose
 binds from the same directories, such as a generated key&#39;s certificate. The copies are independent.
 Reopening the fork leaves them unchanged, and co:op keeps a file the fork already has.</p>
-<p>A new fork also gets a copy of your project&#39;s approvals: network, service, project-build and
-<code>coop approve --case-exposure</code> file approvals. The copies have the same approved inputs and
-restrictions, so co:op can build the fork&#39;s own image from unchanged approved files without asking
-again. An approved service volume that is external or has its own <code>name:</code> is the same Docker volume
-in the fork and in your project.</p>
-<p>New network rules, a changed Compose file or changed build files need approval in the fork. For new
-network access, run <code>COOP_REPO=&lt;fork folder&gt; coop approve</code> from the project. For new build files,
-run <code>COOP_REPO=&lt;fork folder&gt; coop build --egress filtered</code>. Approvals you give your project later
-don&#39;t reach an existing fork. Recreating the fork with <code>--fresh</code> copies your project&#39;s approvals
-again.</p>
+<p>A new fork also gets a copy of your project&#39;s approvals:</p>
+<ul>
+<li>network approvals</li>
+<li>service approvals</li>
+<li>project-build approvals</li>
+<li>file approvals from <code>coop approve --case-exposure</code></li>
+</ul>
+<p>The copies have the same approved inputs and restrictions, so co:op can build the fork&#39;s own image
+from unchanged approved files without asking again. An approved service volume that is external or
+has its own <code>name:</code> is the same Docker volume in the fork and in your project.</p>
+<p>New network rules, a changed Compose file or changed build files need approval in the fork.
+Approvals you give your project later don&#39;t reach an existing fork. Approve the changes from the
+project, with <code>COOP_REPO</code> set to the fork&#39;s folder:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="What a new fork gets code example" tabindex="0"><code class="language-bash"># new network access
+COOP_REPO=&#34;$(coop fork path perf)&#34; coop approve
+
+# new build files
+COOP_REPO=&#34;$(coop fork path perf)&#34; coop build --egress filtered
+</code></pre></div>
+<p>Recreating the fork with <code>--fresh</code> copies your project&#39;s approvals again.</p>
 <p>co:op refuses to copy approvals when your project&#39;s identity or its stored approval records are
 invalid. A network approval you withdrew at a fork&#39;s path stays withdrawn, even if you recreate that
 fork. Run <code>coop approve</code> in the fork to grant access again. Removing a fork removes the fork&#39;s
 approvals and keeps your project&#39;s.</p>
+</section><section class="doc-section reference-section" id="run-the-task-queue-in-a-fork"><h2>Run the task queue in a fork</h2>
 <p>With <code>--loop</code>, a fork works through your task queue unattended:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop fork api codex --loop -d   # work the task queue in the background
-coop fork logs api -f           # follow its log
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run the task queue in a fork code example" tabindex="0"><code class="language-bash">coop fork api codex --loop -d  # work the queue in the background
+coop fork logs api -f          # follow its log
 </code></pre></div>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Run the task queue in a fork table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Option</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--loop</code></td>
+<td>Works through the project&#39;s task queue.</td>
+</tr>
+<tr>
+<td><code>-d</code>, <code>--detach</code></td>
+<td>Runs the loop in the background. It implies <code>--loop</code>.</td>
+</tr>
+<tr>
+<td><code>--stop-after-review</code></td>
+<td>Stops once a task passes review. See <a href="#merge-each-task-as-it-passes-review">Merge each task as it passes review</a>.</td>
+</tr>
+<tr>
+<td><code>-t</code>, <code>--tasks &lt;path&gt;</code></td>
+<td>Chooses a task queue, even one outside the project. Repeat it for more.</td>
+</tr>
+<tr>
+<td><code>--peer &lt;target&gt;</code></td>
+<td>Starts a read-only peer the agent can ask. The target has no <code>@account</code>. Repeat it for more.</td>
+</tr>
+</tbody>
+</table></div></div>
 <p><a href="loop.html">The loop</a> explains how iterations work. <a href="loop.html#parallel-forks">Parallel forks</a> shows how
-to run several forks at once.</p>
-<p><code>coop fork ls</code> shows a loop that co:op refused, or that failed, as &#34;stopped&#34;, with the reason on the
-next line. A fork whose box must wait for other boxes before it can start its project services shows
-as &#34;waiting to start services&#34;, followed by those boxes.</p>
+to run several forks at once and how <code>--tasks</code> chooses a queue.</p>
+<p><code>coop fork ls</code> shows each fork&#39;s state and last activity, then its agent, branch, tasks and changes:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Run the task queue in a fork code example" tabindex="0"><code class="language-text">Forks
+
+  api · ready to merge · updated 4 minutes ago
+    Agent: codex
+    Branch: api
+    Tasks: 1 ready to merge
+    Changes: +88 −6
+
+Review a fork: coop fork review &lt;name&gt;
+</code></pre></div>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Run the task queue in a fork table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">State</th>
+<th scope="col">What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>background loop running</code></td>
+<td>A loop started with <code>-d</code> is working on a task. Follow it with <code>coop fork logs &lt;name&gt; -f</code>.</td>
+</tr>
+<tr>
+<td><code>waiting to start services</code></td>
+<td>Its box must wait for other boxes before it can start its project services. Those boxes are on the next line.</td>
+</tr>
+<tr>
+<td><code>stopped</code></td>
+<td>co:op refused the loop, or the loop failed. The reason is on the next line.</td>
+</tr>
+<tr>
+<td><code>idle</code></td>
+<td>Nothing runs. A loop that found no task to take, because the queue is empty or other agents hold the remaining tasks, says so on the next line and in its log (<code>coop fork logs</code>).</td>
+</tr>
+<tr>
+<td><code>ready to merge</code></td>
+<td>The reviewed work can merge.</td>
+</tr>
+<tr>
+<td><code>conflicts with your branch</code>, <code>changed after review</code></td>
+<td>The reviewed work can&#39;t merge as it is. See <a href="#land-it">Land it</a>.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A loop that stops prints a <code>Continue:</code> line with the exact command that started it, including its
+agent and options. <code>coop fork &lt;name&gt; --loop</code> also resumes the loop, with the fork&#39;s saved target.
+<code>coop tasks watch</code> shows the project&#39;s tasks and every box, including when the status of the process
+that controls a fork loop is stale or unknown.</p>
+<h3 id="when-a-forks-task-needs-your-decision">When a fork&#39;s task needs your decision</h3>
 <p>When a task needs your decision, it waits in <code>coop tasks decisions</code> while the fork continues with
-its other tasks. The fork stops only when nothing else is left. Answer from the project with
-<code>coop tasks unblock &lt;id&gt; &#34;&lt;answer&gt;&#34;</code> or <code>coop tasks decisions -i</code>. A running fork takes the task
-again on its next pass. Resume a stopped fork with <code>coop fork &lt;name&gt; --loop -d</code>.</p>
-<p>An answer you write into <code>decision.md</code> yourself still needs <code>coop tasks unblock &lt;id&gt;</code> to return the
-task to the queue. <code>unblock</code> also finds a task in a queue you gave the fork with <code>--tasks</code>. When you
-run <code>unblock</code> in the fork&#39;s folder, it answers the task in the project.</p>
+its other tasks. The fork stops only when nothing else is left. Answer from the project:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a fork&#39;s task needs your decision code example" tabindex="0"><code class="language-bash">coop tasks decisions -i  # each waiting question in turn
+coop tasks unblock stripe-signatures &#34;B — reject unsigned events.&#34;
+coop fork api --loop -d  # resume a stopped fork
+</code></pre></div>
+<p>A running fork takes the task again on its next pass. An answer you write into <code>decision.md</code>
+yourself still needs <code>coop tasks unblock &lt;id&gt;</code> to return the task to the queue. <code>unblock</code> also finds
+a task in a queue you gave the fork with <code>--tasks</code>. When you run <code>unblock</code> in the fork&#39;s folder, it
+answers the task in the project.</p>
+<h3 id="merge-each-task-as-it-passes-review">Merge each task as it passes review</h3>
 <p>A fork loop makes its reviewed work ready to merge only when it has no other task to take. To merge
 each task as soon as its review passes, add <code>--stop-after-review</code>. The fork then stops before it
-takes another task, and <code>coop fork ls</code> shows it as &#34;ready to merge&#34;. Merge it, let the merge delete
+takes another task, and <code>coop fork ls</code> shows it as <code>ready to merge</code>. Merge it, let the merge delete
 the fork, then run the same command again for the next task:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop fork api codex -d --stop-after-review  # stops once a task passes review
-coop fork merge api --yes                   # merges the reviewed work and deletes the fork
-coop fork api codex -d --stop-after-review  # a new fork takes the next task
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Merge each task as it passes review code example" tabindex="0"><code class="language-bash">coop fork api codex -d --stop-after-review  # stops, ready to merge
+coop fork merge api --yes                   # merge, then delete it
+coop fork api codex -d --stop-after-review  # a new fork, next task
 </code></pre></div>
 <p>If you stop a loop during its final review, run <code>coop fork &lt;name&gt; --loop</code> again to finish the
 review. Until the review ends, the fork takes no new task and <code>coop fork merge</code> refuses to merge it.</p>
 <p>A fork you keep after merging takes no new task. Its files stay so you can read them, and co:op
-refuses to run a loop in it. Recreate the fork with <code>--fresh</code>, or use a new fork. A loop that finds
-no task to take, because the queue is empty or other agents hold the remaining tasks, says so in its
-log (<code>coop fork logs</code>) and under the idle fork in <code>coop fork ls</code>.</p>
+refuses to run a loop in it. Recreate the fork with <code>--fresh</code>, or use a new fork.</p>
 </section><section class="doc-section reference-section" id="isolated-write-forks"><h2>Isolated-write forks</h2>
 <p>Use an isolated fork for work you don&#39;t trust yet. co:op checks every commit of an isolated fork
 before it enters your checkout. Create one with <code>--isolated</code>:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Isolated-write forks code example" tabindex="0"><code class="language-bash">coop fork research codex --isolated
-coop fork research                 # reopens the fork, still isolated
+coop fork research                 # reopen it, still isolated
 coop fork review research --stat
 coop fork merge research --yes
 </code></pre></div>
@@ -279,23 +388,37 @@ again.</p>
 <p>Once co:op starts changing your checkout, it records each step in a journal, and an interruption can
 leave the checkout partly updated. Keep the exact reviewed changes and the journal, then run
 <code>coop fork merge &lt;name&gt;</code> again. co:op can resume only if the checkout exactly matches its original
-clean state or the complete merged state recorded for that merge. If co:op finds unrelated edits, a
-partly updated checkout, a changed branch or an <code>index.lock</code> it can&#39;t account for, recovery stops so
-you can resolve the mismatch. Never reset, stash, delete a lock you can&#39;t identify, or remove and
-recreate the fork to get past this check.</p>
+clean state or the complete merged state recorded for that merge. Recovery stops so you can resolve
+the mismatch when co:op finds:</p>
+<ul>
+<li>unrelated edits</li>
+<li>a partly updated checkout</li>
+<li>a changed branch</li>
+<li>an <code>index.lock</code> it can&#39;t account for</li>
+</ul>
+<p>Never reset, stash, delete a lock you can&#39;t identify, or remove and recreate the fork to get past
+this check.</p>
 </section><section class="doc-section reference-section" id="re-entry-resumes-the-session"><h2>Re-entry resumes the session</h2>
-<p>A fork saves the target you created it with: agent, model, effort and account. After
-<code>coop fork perf codex:gpt-6-astra@work</code>, <code>coop fork perf</code> reopens the fork with that model on that
-account, and so does a loop you resume with <code>coop fork perf --loop -d</code>. co:op never replaces them
-with another agent, model or account. To switch, pass a target, and the fork saves the new one. If
-the saved account was removed, co:op refuses to start the fork with that target. <code>coop fork ls</code>
+<p>A fork saves the target you created it with: agent, model, effort and account. co:op never replaces
+them with another agent, model or account. To switch, pass a target, and the fork saves the new one:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Re-entry resumes the session code example" tabindex="0"><code class="language-bash">coop fork perf codex:gpt-6-astra@work  # saves this target
+coop fork perf                         # the same model and account
+coop fork perf --loop -d               # a loop with them too
+coop fork perf claude                  # switches, saves claude
+</code></pre></div>
+<p>If the saved account was removed, co:op refuses to start the fork with that target. <code>coop fork ls</code>
 shows each fork&#39;s agent.</p>
-<p>A fork made from a preset (<code>coop fork perf frontier</code>) saves the preset the same way.
-<code>coop fork perf</code> and <code>coop fork perf --loop -d</code> run the preset again with its lead&#39;s model and
-account, its roles and its fallback models. If the preset no longer loads, co:op refuses to start
-the fork. <code>coop fork perf acp</code> runs the preset in your editor the way <code>coop acp frontier</code> does,
-including the fallback models when the lead reaches a usage limit. The editor session stays on that
-preset. To run another agent in the editor, pass a target, as in <code>coop fork perf acp claude</code>.</p>
+<p>A fork made from a preset saves the preset the same way. Reopening the fork, or resuming its loop,
+runs the preset again with its lead&#39;s model and account, its roles and its fallback models:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Re-entry resumes the session code example" tabindex="0"><code class="language-bash">coop fork perf frontier    # saves the preset
+coop fork perf --loop -d   # the preset again, as a loop
+coop fork perf acp         # the preset in your editor
+coop fork perf acp claude  # another agent in your editor
+</code></pre></div>
+<p>If the preset no longer loads, co:op refuses to start the fork. <code>coop fork perf acp</code> runs the preset
+in your editor the way <code>coop acp frontier</code> does, including the fallback models when the lead
+reaches a usage limit. The editor session stays on that preset. To run another agent in the editor,
+pass a target.</p>
 <p>Reopening a fork also resumes its last conversation. co:op saves a session ID for each fork, agent
 and account in the fork&#39;s Git-ignored <code>.coop/</code> folder, and uses the ID to resume that exact session.</p>
 <p>If the saved ID is missing or the agent no longer has that session, co:op starts a new session.
@@ -315,6 +438,10 @@ and working directory while co:op starts a new fork session.</p>
 </thead>
 <tbody>
 <tr>
+<td><code>-c</code>, <code>--continue</code></td>
+<td>Continues the last session. Reopening a fork does this without the flag.</td>
+</tr>
+<tr>
 <td><code>--new</code></td>
 <td>Starts a new session for the fork&#39;s agent and account. The fork&#39;s files stay.</td>
 </tr>
@@ -324,8 +451,14 @@ and working directory while co:op starts a new fork session.</p>
 </tr>
 </tbody>
 </table></div></div>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Re-entry resumes the session code example" tabindex="0"><code class="language-bash">coop fork perf --new    # a new conversation, the same files
+coop fork perf --fresh  # a new fork from your current branch
+</code></pre></div>
+<h3 id="delete-or-recreate-a-fork">Delete or recreate a fork</h3>
 <p><code>coop fork rm</code> and <code>--fresh</code> also delete the fork&#39;s service containers and Docker volumes with their
-data. On both, <code>--force</code> can:</p>
+data. Both refuse while the fork still holds assigned tasks, a merge candidate, proposed tasks or
+unfinished cleanup, and the worker API&#39;s session discard refuses too. <code>rm</code> and <code>--fresh</code> continue
+only with <code>--force</code>, which can:</p>
 <ul>
 <li>stop the fork&#39;s background loop</li>
 <li>discard unmerged commits and uncommitted changes</li>
@@ -333,17 +466,24 @@ data. On both, <code>--force</code> can:</p>
 <li>discard the reviewed changes that wait to merge</li>
 <li>discard tasks the fork proposed that are not in the project&#39;s queue yet</li>
 </ul>
-<p>Blocked tasks stay blocked, and proposed tasks already added to the project&#39;s queue stay there. A
-returned or blocked task has its subtasks unticked, because the work they recorded is deleted with
-the fork. The task&#39;s <code>log.md</code> lists the unticked subtasks, and a returned task&#39;s <code>state.md</code> no
-longer describes the discarded work as done. Check <code>coop fork ls</code> and <code>coop fork review</code> before you
-discard a fork. On <code>coop fork merge</code>, <code>--force</code> has a different effect, which <a href="#land-it">Land it</a>
-explains.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Delete or recreate a fork code example" tabindex="0"><code class="language-bash">coop fork rm perf               # asks before it deletes
+coop fork rm perf --force       # also discards its work
+coop fork perf --fresh --force  # the same, then a new fork
+</code></pre></div>
+<p><code>--yes</code> skips the confirmation. Blocked tasks stay blocked, and proposed tasks already added to the
+project&#39;s queue stay there. A returned or blocked task has its subtasks unticked, because the work
+they recorded is deleted with the fork. The task&#39;s <code>log.md</code> lists the unticked subtasks, and a
+returned task&#39;s <code>state.md</code> no longer describes the discarded work as done. Check <code>coop fork ls</code> and
+<code>coop fork review</code> before you discard a fork. On <code>coop fork merge</code>, <code>--force</code> has a different
+effect, which <a href="#land-it">Land it</a> explains.</p>
 <p>co:op keeps each project&#39;s fork records in its private state until you delete the forks, so a
-repository you delete without <code>coop fork rm</code> leaves its records. To remove them, run
-<code>coop fork rm --gone</code> at a terminal, from any folder. The command lists the repositories that no
-longer exist, then asks before it removes their records and any record folders that hold only unused
-lock files. <code>--yes</code> skips the question, but the command still needs a terminal.</p>
+repository you delete without <code>coop fork rm</code> leaves its records. To remove them, run this at a
+terminal, from any folder:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Delete or recreate a fork code example" tabindex="0"><code class="language-bash">coop fork rm --gone
+</code></pre></div>
+<p>The command lists the repositories that no longer exist, then asks before it removes their records
+and any record folders that hold only unused lock files. <code>--yes</code> skips the question, but the command
+still needs a terminal.</p>
 <p>A repository counts as gone only when it and its forks folder are missing, while the folder that
 held the repository still holds other files and is on the same disk as the folder above it. co:op
 keeps the records of every other repository: one on a disk that isn&#39;t connected, one whose whole
@@ -392,22 +532,26 @@ merged. To include them, open the fork, commit the work you want, then review ag
 <tbody>
 <tr>
 <td><code>--stat</code></td>
-<td>prints the summary and skips the diff</td>
+<td>Prints the summary and skips the diff.</td>
 </tr>
 <tr>
 <td><code>--tool</code></td>
-<td>opens each changed file in your GUI difftool</td>
+<td>Opens each changed file in your GUI difftool.</td>
 </tr>
 <tr>
 <td><code>--open</code></td>
-<td>opens the fork in your editor. For an isolated fork, the editor gets a private copy of the committed files.</td>
+<td>Opens the fork in your editor. For an isolated fork, the editor gets a private copy of the committed files.</td>
 </tr>
 <tr>
 <td><code>--gate</code></td>
-<td>rebases a temporary copy of the fork onto your branch, then runs your <code>gate:</code> command in a box on that copy. The command may write Git-ignored build output. The check fails if the command changes HEAD, changes a tracked file or adds a file that Git doesn&#39;t ignore.</td>
+<td>Rebases a temporary copy of the fork onto your branch, then runs your <code>gate:</code> command in a box on that copy. The command may write Git-ignored build output. The check fails if the command changes HEAD, changes a tracked file or adds a file that Git doesn&#39;t ignore.</td>
 </tr>
 </tbody>
 </table></div></div>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Review code example" tabindex="0"><code class="language-bash">coop fork review api --stat --gate  # the summary and your checks
+coop fork review api --tool         # each file in your difftool
+coop fork review api --open         # the fork in your editor
+</code></pre></div>
 <p><code>--gate</code> exits 0 when the checks pass, or after a clean rebase when no <code>gate:</code> command is set, and
 exits 1 when the checks fail or the rebase conflicts. Your repo&#39;s and the fork&#39;s refs, branches and
 files stay unchanged, and co:op always removes the temporary copy. You can combine <code>--gate</code> with
@@ -423,9 +567,9 @@ including files it <code>[include]</code>s.</li>
 <li><code>$VISUAL</code> or <code>$EDITOR</code></li>
 </ol>
 <p>If both <code>code</code> and <code>zed</code> are installed, step 3 picks <code>code</code>. To choose the editor yourself, set one
-of the first two:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Review code example" tabindex="0"><code class="language-bash">git config --global core.editor &#34;zed --wait&#34; # your Git editor, which git commit uses too
-export COOP_EDITOR=&#34;zed&#34;                     # read only by co:op, overrides core.editor
+of the first two. <code>git commit</code> uses <code>core.editor</code> too:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Review code example" tabindex="0"><code class="language-bash">git config --global core.editor &#34;zed --wait&#34;  # git commit too
+export COOP_EDITOR=zed                        # co:op only
 </code></pre></div>
 <p>co:op runs the editor command as written, so with <code>core.editor = &#34;zed --wait&#34;</code> your terminal waits
 until you close the window. To get the terminal back at once, set <code>COOP_EDITOR</code> without <code>--wait</code>, as
@@ -435,21 +579,44 @@ in <code>COOP_EDITOR=zed</code>.</p>
 diff. Register a tool once:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Review code example" tabindex="0"><code class="language-bash"># VS Code
 git config --global diff.tool vscode
-git config --global difftool.vscode.cmd &#39;code --wait --diff &#34;$LOCAL&#34; &#34;$REMOTE&#34;&#39;
+git config --global difftool.vscode.cmd \
+  &#39;code --wait --diff &#34;$LOCAL&#34; &#34;$REMOTE&#34;&#39;
 
 # Zed
 git config --global diff.tool zed
-git config --global difftool.zed.cmd &#39;zed --wait --diff &#34;$LOCAL&#34; &#34;$REMOTE&#34;&#39;
+git config --global difftool.zed.cmd \
+  &#39;zed --wait --diff &#34;$LOCAL&#34; &#34;$REMOTE&#34;&#39;
 </code></pre></div>
 <p>JetBrains, Meld, Beyond Compare, vimdiff and others work the same way. <code>git difftool --tool-help</code>
 lists the tools Git already knows.</p>
 <p>To review with a TUI or a script of your own, set <code>COOP_REVIEW_CMD</code>:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Review code example" tabindex="0"><code class="language-bash">export COOP_REVIEW_CMD=&#39;cd &#34;$COOP_FORK_PATH&#34; &amp;&amp; lazygit&#39;
 </code></pre></div>
-<p>co:op runs the command with <code>sh -c</code> and sets <code>$COOP_FORK_PATH</code>, <code>$COOP_FORK_NAME</code> and
-<code>$COOP_REVIEW_REF</code> in its environment. For an ordinary fork, the working directory is your repo.
-With <code>--gate</code>, the working directory is the temporary copy, and co:op removes the copy when the
-command exits.</p>
+<p>co:op runs the command with <code>sh -c</code> and sets these variables in its environment:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Review table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Variable</th>
+<th scope="col">Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>COOP_<wbr/>FORK_<wbr/>PATH</code></td>
+<td>the fork&#39;s folder</td>
+</tr>
+<tr>
+<td><code>COOP_<wbr/>FORK_<wbr/>NAME</code></td>
+<td>the fork&#39;s name, such as <code>api</code></td>
+</tr>
+<tr>
+<td><code>COOP_<wbr/>REVIEW_<wbr/>REF</code></td>
+<td>the Git ref that holds the fork&#39;s commits, for comparisons such as <code>HEAD...$COOP_<wbr/>REVIEW_<wbr/>REF</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p>For an ordinary fork, the working directory is your repo. With <code>--gate</code>, the working directory is
+the temporary copy, and co:op removes the copy when the command exits.</p>
 <p>For an isolated fork, the working directory is a private copy of your repo&#39;s commit, so
 <code>HEAD...$COOP_REVIEW_REF</code> still works for comparisons. <code>$COOP_FORK_PATH</code> points to a separate copy
 of the fork&#39;s committed changes. Neither path is your checkout or the agent&#39;s files. Remove both
@@ -458,11 +625,19 @@ copies when the review tool has finished, even if it returned control to your te
 <p><code>coop fork merge &lt;name&gt;</code> rebases the fork&#39;s commits onto your current branch, then moves the branch
 forward to include them, with no merge commit. The rebase runs on your computer. If you sign commits
 (<code>commit.gpgsign=true</code> in your global Git config), co:op signs the merged commits with your key,
-although the box created them unsigned. Afterwards, run <code>git push</code> yourself.</p>
+although the box created them unsigned. Afterwards, run <code>git push</code> yourself:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Land it code example" tabindex="0"><code class="language-bash">coop fork merge api
+git push
+</code></pre></div>
+<h3 id="run-your-checks-before-a-merge">Run your checks before a merge</h3>
 <p>To run your checks before every merge, set <code>gate:</code> in
-<a href="configuration.html#project-settings-agentprojectyaml"><code>.agent/project.yaml</code></a>, for example
-<code>gate: make check</code>. <code>COOP_GATE=&#34;make check&#34;</code> overrides it on your computer. The command runs in the
-box on the rebased files. If it fails, nothing is merged and your branch stays unchanged.</p>
+<a href="configuration.html#project-settings-agentprojectyaml"><code>.agent/project.yaml</code></a>:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Run your checks before a merge code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/project.yaml
+gate: make check
+</code></pre></div>
+<p><code>COOP_GATE=&#34;make check&#34;</code> overrides it on your computer. The command runs in the box on the rebased
+files. If it fails, nothing is merged and your branch stays unchanged.</p>
+<h3 id="what-stops-a-merge">What stops a merge</h3>
 <p>The merge also stops when the fork&#39;s changes include something risky. Review the finding, then merge
 with <code>--force</code> if you accept it. co:op flags:</p>
 <ul>
@@ -483,7 +658,7 @@ agent settings, a Compose file, a Dockerfile or CI config</li>
 have uncommitted changes to tracked files when you merge. An untracked file stops the merge only
 when the fork adds a file at the same path.</p>
 <p>A merge never deletes a fork that still has uncommitted changes.</p>
-<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Land it table"><table class="ref">
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What stops a merge table"><table class="ref">
 <thead>
 <tr>
 <th scope="col">Flag</th>
@@ -501,28 +676,38 @@ when the fork adds a file at the same path.</p>
 </tr>
 <tr>
 <td><code>--all</code></td>
-<td>Merges all forks one after another. See <a href="loop.html#parallel-forks">parallel forks</a>.</td>
+<td>Merges eligible forks one at a time. One question confirms every merge and deletion. See <a href="loop.html#parallel-forks">parallel forks</a>.</td>
 </tr>
 </tbody>
 </table></div></div>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="What stops a merge code example" tabindex="0"><code class="language-bash">coop fork merge api --force  # merge despite the flagged files
+coop fork merge --all        # every eligible fork, one at a time
+</code></pre></div>
+<h3 id="how-a-merge-completes-a-forks-tasks">How a merge completes a fork&#39;s tasks</h3>
 <p>When a fork runs a loop, the merge also completes the fork&#39;s tasks. co:op assigns each task from the
 selected task queues to one fork and copies only that task into the fork, never the whole queue. The
 agent works on the copy, including its state, artifacts and reviews. In your queue, the task stays
 in progress until you merge the fork.</p>
 <p>An assignment belongs to one fork generation, which lasts until you remove or recreate the fork.
-After the final review and signing, co:op records one merge candidate for that generation: the exact
-HEAD commit, file tree and completed task assignments. Before the merge, co:op checks the candidate
-again, rebases it and runs your <code>gate:</code> command. Then co:op updates your branch and completes only
-the tasks recorded in the candidate. A journal lets co:op resume these steps after an interruption.
-A <code>Coop-Task</code> trailer helps with consistency checks and search, but a trailer alone never completes
-a task.</p>
+After a stop or a crash, the same fork generation can resume its assigned tasks. After the final
+review and signing, co:op records one merge candidate for that generation: the exact HEAD commit,
+file tree and completed task assignments. Before the merge, co:op checks the candidate again,
+rebases it and runs your <code>gate:</code> command. Then co:op updates your branch and completes only the
+tasks recorded in the candidate. A journal lets co:op resume these steps after an interruption. A
+<code>Coop-Task</code> trailer helps with consistency checks and search, but a trailer alone never completes a
+task.</p>
+<p>If the final review of a candidate finds a gap, co:op returns the affected tasks to work in the same
+fork, then reviews the complete candidate again. Missing handoff records can be repaired without
+another code commit. If the same finding comes back after a repair that changed no commits, or co:op
+can&#39;t safely authorize a task&#39;s rework, the task waits for your decision with the finding recorded.</p>
+<h3 id="when-forks-conflict">When forks conflict</h3>
 <p>Forks that work in parallel often change the same files, so after you merge one, the next fork&#39;s
 reviewed commits can conflict with your branch. Then nothing is merged, and co:op prints the
 conflicting files and the next step:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Land it code example" tabindex="0"><code class="language-sh">coop fork &lt;name&gt; --loop     # the agent rebases the fork onto your branch
-coop fork merge &lt;name&gt;      # after the rebased work passes its review
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When forks conflict code example" tabindex="0"><code class="language-bash">coop fork &lt;name&gt; --loop  # the agent rebases onto your branch
+coop fork merge &lt;name&gt;   # after the rebased work passes review
 </code></pre></div>
-<p>Until then, <code>coop fork ls</code> shows the fork as &#34;conflicts with your branch&#34;. The loop runs one pass in
+<p>Until then, <code>coop fork ls</code> shows the fork as <code>conflicts with your branch</code>. The loop runs one pass in
 which the agent rebases the fork&#39;s branch onto the commit your branch is at when the pass starts.
 The agent keeps every commit message with its <code>Coop-Task</code> trailer, resolves the conflict, then runs
 your <code>gate:</code> command and <code>git diff --check</code> on the result. co:op then checks that every task still
@@ -545,6 +730,7 @@ returns its tasks to the queue, and decide there what the tasks still need. If t
 because it dropped them, co:op lists the missing changes. Go back to the reviewed commit with the
 command co:op prints, then run the loop again. Instead of a rebase, you can also change your branch
 until the reviewed commits apply, then merge again.</p>
+<h3 id="a-fork-with-merge-commits">A fork with merge commits</h3>
 <p>co:op reviews and merges only a linear history: a straight line of commits with no merge commit. A
 merge puts the fork&#39;s commits one by one on top of your branch, so a merge commit among them could
 bring back a change that the diff the review read does not show. A fork&#39;s loop therefore refuses to
@@ -552,22 +738,26 @@ review commits that include a merge commit, and prints the <code>git rebase</cod
 linear. <code>coop fork ls</code> shows the same reason, and <code>coop fork merge</code> refuses an ordinary fork whose
 reviewed commits include one. No agent runs for this rebase. After you run it, the fork&#39;s loop
 checks and reviews the result like any other rebase of yours.</p>
+<h3 id="when-the-merge-doesnt-match-the-review">When the merge doesn&#39;t match the review</h3>
 <p>A merge also checks that it merges exactly what was reviewed. When your branch has moved, the
 rebased commits must make the same line changes as the reviewed commits. If they don&#39;t, for example
 because your branch already has part of the change, the fork needs the same rebase and review as
-after a conflict, and <code>coop fork ls</code> shows it as &#34;changed after review&#34;.</p>
+after a conflict, and <code>coop fork ls</code> shows it as <code>changed after review</code>.</p>
 <p>A rebase skips a commit whose change your branch&#39;s history already has. Git ignores whitespace in
 that comparison, so the commit is also skipped when your file differs from the fork&#39;s only in
 whitespace. If the skipped commit is the one a task&#39;s <code>Coop-Task</code> trailer binds, the task would have
 no commit left, and no rebase or review can restore it. The merge then stops, even when the rest of
 the change would merge exactly as reviewed, and the loop runs no agent for it. If a conflict came
-first, the loop&#39;s rebase pass finds the skipped commit, and the loop stops the same way.</p>
-<p>You then have two options. Discard the fork&#39;s work with <code>coop fork rm &lt;name&gt; --force</code>, which returns
-its tasks to the queue. Or remove the commit with that change from your branch&#39;s history and merge
-again. Reverting the commit is not enough, because a rebase skips a commit whose change appears
-anywhere in your branch&#39;s history since the fork started, even if a later commit undid it. Once a
-merge passes this check, the refusal is cleared, even if your <code>gate:</code> command then fails.</p>
-<p>A fork whose branch changed after its final review also shows as &#34;changed after review&#34;, and
+first, the loop&#39;s rebase pass finds the skipped commit, and the loop stops the same way. You then
+have two options:</p>
+<ul>
+<li>discard the fork&#39;s work with <code>coop fork rm &lt;name&gt; --force</code>, which returns its tasks to the queue</li>
+<li>remove the commit with that change from your branch&#39;s history and merge again. Reverting the
+commit is not enough, because a rebase skips a commit whose change appears anywhere in your
+branch&#39;s history since the fork started, even if a later commit undid it.</li>
+</ul>
+<p>Once a merge passes this check, the refusal is cleared, even if your <code>gate:</code> command then fails.</p>
+<p>A fork whose branch changed after its final review also shows as <code>changed after review</code>, and
 <code>coop fork merge</code> refuses it. New commits on top of the reviewed commit need another review, which
 the fork&#39;s loop runs. Any other branch that no longer contains the reviewed commit, such as one you
 rewrote yourself while no conflict was waiting for a rebase, can neither merge nor be reviewed
@@ -575,9 +765,10 @@ again. Reset the fork&#39;s branch to the reviewed commit, which the refusal sho
 fork&#39;s work with <code>coop fork rm &lt;name&gt; --force</code>. If a rebase of yours is still in progress in the
 fork, the reset command co:op prints aborts that rebase first, and you lose any conflict resolution
 you have not committed.</p>
+<h3 id="when-an-isolated-fork-conflicts">When an isolated fork conflicts</h3>
 <p>The agent&#39;s rebase works for ordinary forks only. co:op copies none of your branch&#39;s later commits
 into an isolated fork, so its agent cannot rebase the fork onto your branch. When an isolated fork&#39;s
-reviewed commits conflict with your branch, <code>coop fork ls</code> shows &#34;conflicts with your branch&#34; and
+reviewed commits conflict with your branch, <code>coop fork ls</code> shows <code>conflicts with your branch</code> and
 <code>coop fork &lt;name&gt; --loop</code> refuses to run. You have two options:</p>
 <ul>
 <li>change your branch until the fork&#39;s commits apply, then merge again</li>
@@ -587,7 +778,7 @@ current branch</li>
 <p>The same two options apply when the reviewed commits apply but would not merge exactly the reviewed
 change, for example because your branch already has part of the change, or the change of a task&#39;s
 commit. As for an ordinary fork, reverting that change is not enough, and the commit must be removed
-from your branch&#39;s history. <code>coop fork ls</code> then shows &#34;changed after review&#34;. Both states last only
+from your branch&#39;s history. <code>coop fork ls</code> then shows <code>changed after review</code>. Both states last only
 while your branch is at the commit where the merge found the problem. Once you change the branch,
 <code>coop fork ls</code> shows the fork as ready again, and the next merge runs the check again.</p>
 <p>If co:op cannot tell which of an isolated fork&#39;s commits your branch already has, for example
@@ -596,36 +787,32 @@ because you rewrote your branch and it no longer has the commit the fork started
 cherry-pick an isolated fork&#39;s commits into your checkout, because that skips the checks co:op runs
 on them. Don&#39;t redo untrusted work in an ordinary fork either, because an ordinary fork shares Git
 storage with your checkout.</p>
+<h3 id="shallow-checkouts">Shallow checkouts</h3>
 <p>A shallow checkout needs its full history before its forks can run a loop or merge. co:op reads a
 fork&#39;s whole history to check its work, and a shallow clone lacks the oldest commits. co:op still
 creates a fork from a shallow checkout, with a warning, but refuses its loop and its merge.
-<code>coop fork ls</code> shows a reviewed ordinary fork as &#34;changed after review&#34;.</p>
-<p>Fetch the full history into your checkout with <code>git fetch --unshallow</code>. For an ordinary fork, then
-fetch it into the fork with <code>git -C &lt;fork folder&gt; fetch --unshallow</code>. If the fork is still shallow
-after that, your checkout&#39;s <code>origin</code> lacks the full history too, so start a new fork from a full
-clone. An isolated fork has no <code>origin</code> to fetch from, so start a new isolated fork once your
-checkout has the full history. Never delete <code>.git/shallow</code> or a line of it. The file marks where the
-history was cut, and Git cannot read the history without it.</p>
-<p>A loop that stops prints a <code>Continue:</code> line with the exact command that started it, including its
-agent and options. <code>coop fork &lt;name&gt; --loop</code> also resumes the loop, with the fork&#39;s saved target.</p>
+<code>coop fork ls</code> shows a reviewed ordinary fork as <code>changed after review</code>.</p>
+<p>Fetch the full history into your checkout first. For an ordinary fork, fetch it into the fork too:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Shallow checkouts code example" tabindex="0"><code class="language-bash">git fetch --unshallow                             # your checkout
+git -C &#34;$(coop fork path api)&#34; fetch --unshallow  # an ordinary fork
+</code></pre></div>
+<p>If the fork is still shallow after that, your checkout&#39;s <code>origin</code> lacks the full history too, so
+start a new fork from a full clone. An isolated fork has no <code>origin</code> to fetch from, so start a new
+isolated fork once your checkout has the full history. Never delete <code>.git/shallow</code> or a line of it.
+The file marks where the history was cut, and Git cannot read the history without it.</p>
+<h3 id="copy-a-forks-commit-yourself">Copy a fork&#39;s commit yourself</h3>
 <p>If a fork can&#39;t produce a merge candidate, for example because its box keeps failing a check that
-your project passes, you can copy its commit to your branch yourself, such as with
-<code>git cherry-pick</code>. Then run <code>coop tasks done &lt;id&gt; --from-fork</code> in a terminal. The command needs
-exactly one commit on your branch with that task&#39;s <code>Coop-Task</code> trailer, and a stopped fork with no
-candidate in review or waiting to merge. If your branch already had that commit when the fork took
-the task, such as a loop&#39;s commit whose completion was refused, your branch must also have every
-commit the fork made since then. co:op adds the tasks the fork proposed to your queue, completes the
-task with a note in its log, and releases the fork&#39;s assignment without deleting the fork. A later
-merge of the fork skips each commit you copied unchanged.</p>
-<p>If the final review of a candidate finds a gap, co:op returns the affected tasks to work in the same
-fork, then reviews the complete candidate again. Missing handoff records can be repaired without
-another code commit. If the same finding comes back after a repair that changed no commits, or co:op
-can&#39;t safely authorize a task&#39;s rework, the task waits for your decision with the finding recorded.</p>
-<p>After a stop or a crash, the same fork generation can resume its assigned tasks. <code>coop fork rm</code>,
-<code>--fresh</code> and the worker API&#39;s session discard refuse while the fork still holds assigned tasks, a
-merge candidate, proposed tasks or unfinished cleanup. <code>rm</code> and <code>--fresh</code> continue only with
-<code>--force</code>. <code>coop tasks watch</code> shows the project&#39;s tasks and every box, including when the status of
-the process that controls a fork loop is stale or unknown.</p>
+your project passes, you can copy its commit to your branch yourself, then complete its task in a
+terminal:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Copy a fork&#39;s commit yourself code example" tabindex="0"><code class="language-bash">git cherry-pick &lt;commit&gt;
+coop tasks done stripe-signatures --from-fork
+</code></pre></div>
+<p><code>--from-fork</code> needs exactly one commit on your branch with that task&#39;s <code>Coop-Task</code> trailer, and a
+stopped fork with no candidate in review or waiting to merge. If your branch already had that commit
+when the fork took the task, such as a loop&#39;s commit whose completion was refused, your branch must
+also have every commit the fork made since then. co:op adds the tasks the fork proposed to your
+queue, completes the task with a note in its log, and releases the fork&#39;s assignment without
+deleting the fork. A later merge of the fork skips each commit you copied unchanged.</p>
 </section>
         <nav class="docs-pager" aria-label="Previous and next pages"><a class="docs-pager-previous" href="loop.html"><span>Previous</span>Task queues and loops</a><a class="docs-pager-next" href="evals.html"><span>Next</span>Evaluations</a></nav>
         <p class="reference-source"><a href="https://github.com/AndrewDryga/coop/blob/main/docs/forks.md" target="_blank" rel="nofollow noopener">View this page on GitHub</a></p>
