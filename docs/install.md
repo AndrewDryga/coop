@@ -53,7 +53,7 @@ mode.
 `coop update` and `install.sh` check a release the same way. Both always check the archive against
 the release's `checksums.txt`. When [cosign](https://github.com/sigstore/cosign) is installed, both
 also verify the release signature and stop if it is missing or does not match. Without cosign, the
-signature is not checked. To check it by hand, see [Verifying a download](#verifying-a-download).
+signature is not checked. To check it yourself, see [Verifying a download](#verifying-a-download).
 
 ## Verifying a download
 
@@ -65,7 +65,7 @@ stops if the file or the tool is missing. If [cosign](https://github.com/sigstor
 installed, it also verifies the release signature, which proves `checksums.txt` came from the release
 workflow for that tag.
 
-To verify by hand before you run anything, download the release files. Set `VER` to a tag from the
+To verify a release yourself before you run anything, download the release files. Set `VER` to a tag from the
 [releases page](https://github.com/AndrewDryga/coop/releases). The Mac example is for Apple silicon
 and the Linux one for Intel or AMD. Switch `arm64` and `amd64` to match your machine:
 
@@ -129,7 +129,7 @@ docker volume ls --filter name=^coop-
 docker volume rm $(docker volume ls -q --filter name=^coop-)
 ```
 
-Removing an image by name keeps it if another tag still uses it.
+Removing an image by its tag keeps the image if another tag still uses it.
 
 Remove the binary and this machine's records: run history, network approvals and editor sessions.
 Use your `COOP_BIN_DIR` if you installed elsewhere, or `command -v coop` to find the binary.

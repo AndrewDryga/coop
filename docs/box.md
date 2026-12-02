@@ -4,7 +4,7 @@ The box is the container your agent runs in. co:op mounts your project into the 
 path it has on your computer, and does not mount your home folder or SSH keys. Networking is
 filtered by default, inside or outside a co:op project, so the box reaches only the agent's
 provider and the destinations you approved. Add `--egress open` for unrestricted access or
-`--egress offline` for none. See [restricted networking](networking.md#network-modes). For an
+`--egress offline` for none. See [network modes](networking.md#network-modes). For an
 overview, see [the sandbox](https://coop.dryga.com/docs.html#sandbox), [hiding
 secrets](https://coop.dryga.com/docs.html#secrets) and [toolchain and
 services](https://coop.dryga.com/docs.html#toolchain).
@@ -127,7 +127,7 @@ To build the box from another Dockerfile in the repo, or to take project service
 A project build runs the Dockerfile with ordinary Docker networking. The restrictions on the
 running box do not apply during the build, and `--egress` selects which image to build without
 filtering build traffic. An agent can edit the Dockerfile and the files it copies, so a filtered
-launch uses only an image built from files you approved. See [restricted networking](networking.md)
+launch uses only an image built from files you approved. See [filtered networking](networking.md)
 for the image checks and the limits of build protection.
 
 With filtered networking, the default, review the Dockerfile and the files it copies, then run
@@ -579,7 +579,7 @@ links on stderr.
   on), because a server on the container's localhost isn't reachable through the mapping.
 - Ports bind to your localhost only, never the LAN.
 - Publishing needs networking: `filtered` (the default), which publishes the port on the run's
-  gateway, or `open`. See [restricted networking](networking.md).
+  gateway, or `open`. See [filtered networking](networking.md).
 - co:op skips a host port that is already in use. `COOP_SERVE_URL_<port>` still holds the
   workspace's assigned URL.
 - An editor session takes a port only while a server in its box listens on it, so a server on

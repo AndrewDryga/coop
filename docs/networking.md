@@ -1,4 +1,4 @@
-# Restricted networking: what is supported
+# Filtered networking: what is supported
 
 By default, a box uses filtered networking: it can reach its agent's AI provider and the
 destinations you approved, and other connections are blocked. A box with no agent, started with
@@ -693,7 +693,9 @@ endpoints aren't shown as access the project requested, because co:op allows the
 agent needs.
 
 An approval applies to the file's exact network mode, its rules and the reviewed definition of
-every service a `service:` rule lists. Before saving approval, `coop approve` checks that the
+every service a `service:` rule lists. The same approval records the file's
+[`box.secrets`](secrets.md#api-secrets) lines and [`box.ssh`](configuration.md#ssh-hosts-boxssh)
+servers. Before saving approval, `coop approve` checks that the
 runtime can enforce the rules, as it does at launch. The command refuses unsupported rules, such as
 an IPv6 destination, rules that clash, such as raw TCP on a port a TLS rule lists, and a `serve`
 port the gateway takes, so they can't be approved and then fail at every launch.

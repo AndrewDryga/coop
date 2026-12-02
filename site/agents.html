@@ -7,13 +7,13 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0e1014">
   <title>Agents, accounts and presets · co:op</title>
-  <meta name="description" content="Choose the provider, account and model for a co:op session. Save your usual settings as a preset or give teammates their own instructions.">
+  <meta name="description" content="Choose the agent, account and model for a co:op session. Save a lead agent and its helper roles as a preset you start with one command.">
   <link rel="canonical" href="https://coop.dryga.com/agents.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="co:op">
   <meta property="og:url" content="https://coop.dryga.com/agents.html">
   <meta property="og:title" content="Agents, accounts and presets">
-  <meta property="og:description" content="Choose the provider, account and model for a co:op session. Save your usual settings as a preset or give teammates their own instructions.">
+  <meta property="og:description" content="Choose the agent, account and model for a co:op session. Save a lead agent and its helper roles as a preset you start with one command.">
   <meta property="og:image" content="https://coop.dryga.com/assets/img/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -99,7 +99,7 @@
       <div class="guide-intro">
         <p class="guide-eyebrow"><a href="docs.html">Documentation</a> / Agents</p>
         <h1>Agents, accounts and presets</h1>
-        <p class="guide-lead">Choose the provider, account and model for a co:op session. Save your usual settings as a preset or give teammates their own instructions.</p>
+        <p class="guide-lead">Choose the agent, account and model for a co:op session. Save a lead agent and its helper roles as a preset you start with one command.</p>
       </div>
     </header>
     <div class="docs guide-body">
@@ -360,7 +360,7 @@ limited, the session waits for the first reset. A session on an account you chos
 <p>co:op tracks limits for each model and account pair, so <code>claude:opus@personal</code> stays usable while
 <code>claude:opus@work</code> waits for its reset.</p>
 <p>To fall back to another model or provider, list the targets in a preset&#39;s lead <code>agent:</code>, in the
-order to try them. co:op&#39;s help calls this list a ladder. For example, run
+order to try them. co:op&#39;s messages call this list a ladder. For example, run
 <code>coop presets init my-ladder</code>, then edit that preset&#39;s lead:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Failover code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/presets/my-ladder/preset.yaml (lead excerpt)
 lead:

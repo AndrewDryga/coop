@@ -795,7 +795,7 @@ roles:
             </tr>
             <tr>
               <td><code>go</code> or <code>gofmt</code>: "No version is set for command go"</td>
-              <td>The box installs toolchains from <code>.tool-versions</code> with asdf. Add the <code>golang</code> version there. A filtered box installs it only at build time, so run <code>coop build</code> after. <code>COOP_NO_ASDF=1</code> turns this off.</td>
+              <td>The project's image has no Go version set. Add the <code>golang</code> version to <code>.tool-versions</code>. If the project has no <code>.agent/Dockerfile</code>, run <code>coop init --stack asdf</code> to write one that installs it. Then run <code>coop build</code>.</td>
             </tr>
             <tr>
               <td>A pinned tool is installed but "not found" in a login shell</td>

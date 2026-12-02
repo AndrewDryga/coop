@@ -201,7 +201,7 @@ co:op tracks limits for each model and account pair, so `claude:opus@personal` s
 `claude:opus@work` waits for its reset.
 
 To fall back to another model or provider, list the targets in a preset's lead `agent:`, in the
-order to try them. co:op's help calls this list a ladder. For example, run
+order to try them. co:op's messages call this list a ladder. For example, run
 `coop presets init my-ladder`, then edit that preset's lead:
 
 ```yaml

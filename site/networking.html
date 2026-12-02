@@ -6,13 +6,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0e1014">
-  <title>Restricted networking: what is supported · co:op</title>
+  <title>Filtered networking: what is supported · co:op</title>
   <meta name="description" content="Choose which sites your coding agent can reach. Check a network rule before starting a session and see which connections co:op blocked.">
   <link rel="canonical" href="https://coop.dryga.com/networking.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="co:op">
   <meta property="og:url" content="https://coop.dryga.com/networking.html">
-  <meta property="og:title" content="Restricted networking: what is supported">
+  <meta property="og:title" content="Filtered networking: what is supported">
   <meta property="og:description" content="Choose which sites your coding agent can reach. Check a network rule before starting a session and see which connections co:op blocked.">
   <meta property="og:image" content="https://coop.dryga.com/assets/img/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -98,7 +98,7 @@
     <header class="guide-hero">
       <div class="guide-intro">
         <p class="guide-eyebrow"><a href="docs.html">Documentation</a> / Sandbox</p>
-        <h1>Restricted networking: what is supported</h1>
+        <h1>Filtered networking: what is supported</h1>
         <p class="guide-lead">Choose which sites your coding agent can reach. Check a network rule before starting a session and see which connections co:op blocked.</p>
       </div>
     </header>
@@ -922,7 +922,9 @@ answer <code>y</code> to <code>Approve this access for new runs and running edit
 endpoints aren&#39;t shown as access the project requested, because co:op allows the endpoints each
 agent needs.</p>
 <p>An approval applies to the file&#39;s exact network mode, its rules and the reviewed definition of
-every service a <code>service:</code> rule lists. Before saving approval, <code>coop approve</code> checks that the
+every service a <code>service:</code> rule lists. The same approval records the file&#39;s
+<a href="secrets.html#api-secrets"><code>box.secrets</code></a> lines and <a href="configuration.html#ssh-hosts-boxssh"><code>box.ssh</code></a>
+servers. Before saving approval, <code>coop approve</code> checks that the
 runtime can enforce the rules, as it does at launch. The command refuses unsupported rules, such as
 an IPv6 destination, rules that clash, such as raw TCP on a port a TLS rule lists, and a <code>serve</code>
 port the gateway takes, so they can&#39;t be approved and then fail at every launch.</p>

@@ -7,13 +7,13 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0e1014">
   <title>The box · co:op</title>
-  <meta name="description" content="Control visible files, prepare a project image, and run databases and development servers beside your agent.">
+  <meta name="description" content="Control visible files, prepare a project image, and run databases and development servers for your agent.">
   <link rel="canonical" href="https://coop.dryga.com/box.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="co:op">
   <meta property="og:url" content="https://coop.dryga.com/box.html">
   <meta property="og:title" content="The box">
-  <meta property="og:description" content="Control visible files, prepare a project image, and run databases and development servers beside your agent.">
+  <meta property="og:description" content="Control visible files, prepare a project image, and run databases and development servers for your agent.">
   <meta property="og:image" content="https://coop.dryga.com/assets/img/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -99,7 +99,7 @@
       <div class="guide-intro">
         <p class="guide-eyebrow"><a href="docs.html">Documentation</a> / Sandbox</p>
         <h1>The box</h1>
-        <p class="guide-lead">Control visible files, prepare a project image, and run databases and development servers beside your agent.</p>
+        <p class="guide-lead">Control visible files, prepare a project image, and run databases and development servers for your agent.</p>
       </div>
     </header>
     <div class="docs guide-body">
@@ -136,7 +136,7 @@
 path it has on your computer, and does not mount your home folder or SSH keys. Networking is
 filtered by default, inside or outside a co:op project, so the box reaches only the agent&#39;s
 provider and the destinations you approved. Add <code>--egress open</code> for unrestricted access or
-<code>--egress offline</code> for none. See <a href="networking.html#network-modes">restricted networking</a>. For an
+<code>--egress offline</code> for none. See <a href="networking.html#network-modes">network modes</a>. For an
 overview, see <a href="https://coop.dryga.com/docs.html#sandbox">the sandbox</a>, <a href="https://coop.dryga.com/docs.html#secrets">hiding
 secrets</a> and <a href="https://coop.dryga.com/docs.html#toolchain">toolchain and
 services</a>.</p>
@@ -241,7 +241,7 @@ ignore files a build reads: <code>.dockerignore</code> and the Dockerfile&#39;s 
 <p>A project build runs the Dockerfile with ordinary Docker networking. The restrictions on the
 running box do not apply during the build, and <code>--egress</code> selects which image to build without
 filtering build traffic. An agent can edit the Dockerfile and the files it copies, so a filtered
-launch uses only an image built from files you approved. See <a href="networking.html">restricted networking</a>
+launch uses only an image built from files you approved. See <a href="networking.html">filtered networking</a>
 for the image checks and the limits of build protection.</p>
 <p>With filtered networking, the default, review the Dockerfile and the files it copies, then run
 <code>coop build</code> on the host. The build approves those files for this project, Docker daemon and build
@@ -634,7 +634,7 @@ links on stderr.</p>
 on), because a server on the container&#39;s localhost isn&#39;t reachable through the mapping.</li>
 <li>Ports bind to your localhost only, never the LAN.</li>
 <li>Publishing needs networking: <code>filtered</code> (the default), which publishes the port on the run&#39;s
-gateway, or <code>open</code>. See <a href="networking.html">restricted networking</a>.</li>
+gateway, or <code>open</code>. See <a href="networking.html">filtered networking</a>.</li>
 <li>co:op skips a host port that is already in use. <code>COOP_SERVE_URL_&lt;port&gt;</code> still holds the
 workspace&#39;s assigned URL.</li>
 <li>An editor session takes a port only while a server in its box listens on it, so a server on

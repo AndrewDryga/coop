@@ -169,7 +169,7 @@ mode.
 <p><code>coop update</code> and <code>install.sh</code> check a release the same way. Both always check the archive against
 the release&#39;s <code>checksums.txt</code>. When <a href="https://github.com/sigstore/cosign" target="_blank" rel="nofollow noopener">cosign</a> is installed, both
 also verify the release signature and stop if it is missing or does not match. Without cosign, the
-signature is not checked. To check it by hand, see <a href="#verifying-a-download">Verifying a download</a>.</p>
+signature is not checked. To check it yourself, see <a href="#verifying-a-download">Verifying a download</a>.</p>
 </section><section class="doc-section reference-section" id="verifying-a-download"><h2>Verifying a download</h2>
 <p><code>install.sh</code> comes from the <code>main</code> branch, served by GitHub Pages at coop.dryga.com. You can also
 fetch it from <code>https://raw.githubusercontent.com/AndrewDryga/coop/main/install.sh</code>.</p>
@@ -177,7 +177,7 @@ fetch it from <code>https://raw.githubusercontent.com/AndrewDryga/coop/main/inst
 stops if the file or the tool is missing. If <a href="https://github.com/sigstore/cosign" target="_blank" rel="nofollow noopener">cosign</a> is
 installed, it also verifies the release signature, which proves <code>checksums.txt</code> came from the release
 workflow for that tag.</p>
-<p>To verify by hand before you run anything, download the release files. Set <code>VER</code> to a tag from the
+<p>To verify a release yourself before you run anything, download the release files. Set <code>VER</code> to a tag from the
 <a href="https://github.com/AndrewDryga/coop/releases" target="_blank" rel="nofollow noopener">releases page</a>. The Mac example is for Apple silicon
 and the Linux one for Intel or AMD. Switch <code>arm64</code> and <code>amd64</code> to match your machine:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><div data-terminal-outputs=""><div id="platform-example-1-macos" data-output-platform="macOS"><p class="terminal-platform">macOS</p><pre class="code" role="region" aria-label="Verifying a download code example" tabindex="0"><code class="language-sh">VER=vX.Y.Z
@@ -232,7 +232,7 @@ docker image rm $(docker image ls --filter reference=&#39;coop-*&#39; --format &
 docker volume ls --filter name=^coop-
 docker volume rm $(docker volume ls -q --filter name=^coop-)
 </code></pre></div>
-<p>Removing an image by name keeps it if another tag still uses it.</p>
+<p>Removing an image by its tag keeps the image if another tag still uses it.</p>
 <p>Remove the binary and this machine&#39;s records: run history, network approvals and editor sessions.
 Use your <code>COOP_BIN_DIR</code> if you installed elsewhere, or <code>command -v coop</code> to find the binary.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Uninstall code example" tabindex="0"><code class="language-bash">rm -f ~/.local/bin/coop
