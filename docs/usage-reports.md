@@ -5,6 +5,12 @@ would cost at standard API prices. The estimate, shown as `≈$.../30d`, isn't w
 the API spend your provider reports,
 [connect an API billing source](#connect-an-api-billing-source).
 
+```bash
+coop usage                   # every account
+coop usage codex             # Codex's accounts only
+coop usage codex@personal    # one account's limits and history
+```
+
 The estimate is based on agent sessions on this computer, including ones on a subscription. It
 leaves out what you use in the provider's website or apps, or on other computers. co:op reads its
 own session histories and each agent CLI's history in these folders:
@@ -23,13 +29,18 @@ A deleted history or a model with no known price leaves a gap. co:op marks an es
 as `partial`, and never counts missing or unpriced history as zero. The turn summaries co:op saves
 have no prices, so the totals leave them out.
 
-co:op assigns a request to an account only when it finds the request in exactly one co:op account.
-A request found only in a CLI's own history appears as `Unassigned local usage`, because your
-current sign-in can't show which account made an old request. Shared editor session histories
-appear as `Unassigned editor usage`. A request found in two accounts stays unassigned. Provider
-subtotals and the total count unassigned history once.
+co:op assigns a request to an account only when it finds the request in exactly one co:op account:
 
-`coop usage codex@personal` shows all of one account's limits and the history its estimate reads.
+| Where co:op finds the request | Where it appears |
+|---|---|
+| in exactly one co:op account | under that account |
+| in two accounts | unassigned |
+| only in a CLI's own history | `Unassigned local usage` |
+| in a shared editor session history | `Unassigned editor usage` |
+
+A request found only in a CLI's own history stays unassigned, because your current sign-in can't
+show which account made an old request. Provider subtotals and the total count unassigned history
+once.
 
 co:op caches the token records it parses under `usage-cache` in `~/.local/state/coop`, so later
 checks read only the changed files. The cache holds no conversation text. A finished check of every
@@ -53,10 +64,13 @@ amount can include other applications and devices in that organization or team. 
 personal subscriptions or ChatGPT or Claude web activity. co:op calls no billing API until you add
 a source.
 
-To add one, create `~/.config/coop/usage-reports.json`, or
-`$XDG_CONFIG_HOME/coop/usage-reports.json` if you set the XDG config home. The file must be a
-regular file, not a symlink, and can define one source per provider. `name` labels the source and
-doesn't select a co:op account.
+To add one, create `usage-reports.json` in co:op's settings folder:
+
+- `$COOP_HOME/` if you set `COOP_HOME`
+- `$XDG_CONFIG_HOME/coop/` if you set the XDG config home
+- `~/.config/coop/` otherwise
+
+The file must be a regular file, not a symlink:
 
 ```json
 {
@@ -82,11 +96,31 @@ doesn't select a co:op account.
 }
 ```
 
-Set the environment variables listed as `key_env` in the shell where you run co:op. Don't put the
-keys in this JSON file, your project or `agents/env`, which co:op passes into the box. Reporting
-keys can have broader permissions than model API keys, so grant only the access needed for reports.
-co:op keeps these keys out of provider folders and the box, and its error messages include neither the
-key nor the provider's response body.
+The file can define one source per provider:
+
+| Key | Providers | What it sets |
+|---|---|---|
+| `provider` | all | `codex`, `claude`, `grok` or `gemini` |
+| `name` | all | a label for the source. It doesn't select a co:op account. |
+| `key_env` | `codex`, `claude`, `grok` | the host environment variable that holds the reporting key |
+| `organization` | `codex` | the OpenAI organization ID |
+| `team` | `grok` | the xAI team ID |
+
+Gemini takes other keys, described in [Google billing exports](#google-billing-exports).
+
+Set the environment variables listed as `key_env` in the shell where you run co:op:
+
+```bash
+export COOP_REPORT_OPENAI_KEY=…
+export COOP_REPORT_CLAUDE_KEY=…
+export COOP_REPORT_XAI_KEY=…
+coop usage
+```
+
+Don't put the keys in this JSON file, your project or `agents/env`, which co:op passes into the
+box. Reporting keys can have broader permissions than model API keys, so grant only the access
+needed for reports. co:op keeps these keys out of provider folders and the box, and its error
+messages include neither the key nor the provider's response body.
 
 - OpenAI: use an organization Admin API key. `organization` selects the organization sent to the
   [Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs).
@@ -108,6 +142,8 @@ query jobs in the selected project. If the configured email isn't signed in, run
 short-lived access token through `gcloud auth print-access-token <email> --quiet`, and doesn't copy
 a Google refresh credential.
 
+Add the Gemini source to the same `reports` list:
+
 ```json
 {
   "reports": [
@@ -115,7 +151,7 @@ a Google refresh credential.
       "provider": "gemini",
       "name": "work",
       "project": "my-gemini-project",
-      "billing_table": "billing-project.billing.gcp_billing_export_v1_example",
+      "billing_table": "finops.billing.gcp_billing_export",
       "sku_ids": ["your-gemini-api-sku-id"],
       "location": "US",
       "gcloud_account": "billing@example.com",
@@ -125,18 +161,25 @@ a Google refresh credential.
 }
 ```
 
-`billing_table` is the export table, written as `project.dataset.table`. In your billing export,
-find the exact SKU IDs for the Gemini or Vertex API charges you want to report, and replace the
-example SKU list with those IDs.
+| Key | What it sets |
+|---|---|
+| `project` | the project whose charges co:op reports, and where it runs the query |
+| `billing_table` | the export table, written as `project.dataset.table` |
+| `sku_ids` | the SKU IDs of the charges to report, up to 100 |
+| `location` | the BigQuery location the query runs in, such as `US` |
+| `gcloud_account` | the `gcloud` account email that runs the query |
+| `maximum_bytes_billed` | the most data one query can bill you for, in bytes, up to 1 GiB |
+
+In your billing export, find the exact SKU IDs for the Gemini or Vertex API charges you want to
+report, and replace the example SKU list with those IDs.
 
 co:op uses a fixed query with your chosen project and SKU IDs as parameters. The query includes
 their billing credits and accepts only USD billing. It doesn't include unrelated Vertex AI or cloud
 services. If the query is incomplete, no rows match or the currency is unsupported, co:op shows the
 report as unavailable, not as zero.
 
-A query can cost money, even though co:op requests cached results. Set `maximum_bytes_billed` to
-limit how much data one query can bill you for. The largest limit co:op allows is 1 GiB. Google
-rejects a query that exceeds the limit without charging for it.
+A query can cost money, even though co:op requests cached results. Google rejects a query that
+exceeds `maximum_bytes_billed` without charging for it.
 
 The report stays `partial`, because the export may lack some usage or older records, and your SKU
 list may leave out charges.
@@ -151,10 +194,13 @@ still report requests late or revise costs. Each report covers 30 completed UTC 
 the end date, while the estimates use a rolling 30-day window. `Checked` shows when co:op fetched
 the report.
 
-co:op marks reports with excluded usage or missing data as `partial`. Denied access, a malformed or
-truncated report and an unsupported currency show the source as unavailable, never as zero. A
-failed source stays visible and makes the `Reported API spend` subtotal `partial` too. If no source
-returns a usable report, co:op shows no subtotal.
+| A source shows | When |
+|---|---|
+| `partial` | the report has excluded usage or missing data |
+| `unavailable`, never zero | access is denied, the report is malformed or truncated, or the currency is unsupported |
+
+A failed source stays visible and makes the `Reported API spend` subtotal `partial` too. If no
+source returns a usable report, co:op shows no subtotal.
 
 A provider command such as `coop usage codex` shows only that provider's report. An account command
 such as `coop usage codex@personal` doesn't request an organization report or assign its bill to
