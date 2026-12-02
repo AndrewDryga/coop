@@ -75,7 +75,7 @@ func (a *app) evalList(args []string) (int, error) {
 	for _, s := range starters {
 		fmt.Printf("  %-24s %s\n", s.ID, s.Summary)
 	}
-	fmt.Println("\nPreview core:  coop eval run core codex --timeout 35m --dry-run")
+	fmt.Println("\nDry run:  coop eval run core codex --timeout 35m --dry-run")
 	fmt.Println("Compare presets with the queue suite; see 'coop help eval run'.")
 	return 0, nil
 }
@@ -95,7 +95,7 @@ func (a *app) evalRuns(args []string) (int, error) {
 	}
 	if len(ids) == 0 {
 		fmt.Println("No eval runs recorded yet.")
-		fmt.Println("Preview your first: coop eval run core codex --timeout 35m --dry-run")
+		fmt.Println("Dry run: coop eval run core codex --timeout 35m --dry-run")
 		return 0, nil
 	}
 	fmt.Println("Recorded runs (newest first):")
@@ -736,7 +736,7 @@ func (a *app) evalInit(args []string) (int, error) {
 		return 1, err
 	}
 	fmt.Printf("Wrote a starter suite to %s\n", dir)
-	fmt.Printf("Preview it: coop eval run %s codex --timeout 12m --dry-run\n", shellWord(manifest))
+	fmt.Printf("Dry run: coop eval run %s codex --timeout 12m --dry-run\n", shellWord(manifest))
 	fmt.Println("Edit suite.yaml and its fixture/verifier, then remove --dry-run to execute.")
 	return 0, nil
 }
@@ -876,7 +876,7 @@ func renderEvalPlan(p *eval.Plan, frozen []eval.FrozenConfig) {
 			printEvalText("  ", fmt.Sprintf("%s: %s, candidate %s, verifier %s; 1 CPU / 2 GiB / 128 PIDs", eval.ProfileProtocol, r.Workdir,
 				evalDuration(time.Duration(r.AgentTimeout)), evalDuration(time.Duration(r.VerifierTimeout))))
 			fmt.Println("  Storage: declared 10 GiB; quota unenforced and usage unmeasured.")
-			fmt.Println("  Image/platform unresolved until execution; preview workload fingerprint is provisional.")
+			fmt.Println("  Image/platform unresolved until execution; dry-run workload fingerprint is provisional.")
 		}
 	}
 	fmt.Println()

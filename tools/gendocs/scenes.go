@@ -543,7 +543,7 @@ var evalInspectScene = `<figure class="window" aria-label="coop eval inspect sho
 // renderEvalComparison): this is the command's real output for these two seeded runs. The bound is
 // internal/eval/compare.go's, ±sqrt(ln 40 / 9) around +2/9.
 var evalCompareScene = `<figure class="window" aria-label="coop eval compare shows two runs of the core suite side by side: ` +
-	`the pass rate rose from six of nine to eight of nine, with a 95% bound that still includes zero, then a table with the ` +
+	`the pass rate rose from six of nine to eight of nine, with a 95% range that still includes zero, then a table with the ` +
 	`change for each case">` + windowBar("coop eval compare") +
 	term(atShop("coop eval compare "+evalBefore+" "+evalAfter),
 		termLine{"", "Comparison: core"},

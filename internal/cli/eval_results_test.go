@@ -136,7 +136,7 @@ func TestEvalInspectionEmptyMissingAndUnreadable(t *testing.T) {
 		}
 	}
 	// Both refusals use the shared block, with the next command on its own row.
-	if _, err := a.cmdEval([]string{"inspect"}); asUsage(err) == nil || !strings.Contains(err.Error(), "No eval runs recorded yet — Preview one: coop eval run core codex") {
+	if _, err := a.cmdEval([]string{"inspect"}); asUsage(err) == nil || !strings.Contains(err.Error(), "No eval runs recorded yet — Dry run: coop eval run core codex") {
 		t.Errorf("no runs = %v, want the shared refusal block", err)
 	}
 	if _, err := a.cmdEval([]string{"inspect", "missing"}); asUsage(err) == nil || err.Error() != `No eval run "missing" — Recorded runs: coop eval runs` {

@@ -146,7 +146,7 @@
 <li><a href="#coop-context-show-the-instructions-relevant-to-your-work">coop context</a></li>
 <li><a href="#coop-loop-let-agents-work-through-your-task-queue">coop loop</a></li>
 <li><a href="#coop-eval-check-whether-a-model-preset-or-loop-change-helped">coop eval</a></li>
-<li><a href="#coop-eval-run-preview-or-run-a-repeatable-evaluation">coop eval run</a></li>
+<li><a href="#coop-eval-run-plan-or-run-a-repeatable-evaluation">coop eval run</a></li>
 <li><a href="#coop-eval-runs-find-recorded-evaluation-results">coop eval runs</a></li>
 <li><a href="#coop-eval-inspect-understand-a-run-and-its-failures">coop eval inspect</a></li>
 <li><a href="#coop-eval-compare-compare-before-and-after-without-another-paid-run">coop eval compare</a></li>
@@ -475,7 +475,7 @@ EXAMPLES
 ACCOUNTS
   Without @account, signs in to the agent&#39;s default account.
   Use a name such as @work to keep a separate login.
-  An agent&#39;s first account becomes its default, named or not.
+  An agent&#39;s first account becomes its default, with or without @account.
 
 Show accounts:  coop credentials
 Start an agent: coop claude</code></pre></div></section><section class="doc-section reference-section" id="coop-credentials-show-and-manage-your-agent-accounts"><h2>coop credentials: show and manage your agent accounts</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop credentials: show and manage your agent accounts code example" tabindex="0"><code>Usage:
@@ -596,8 +596,8 @@ EXAMPLES
   coop usage codex@work
 
 PROVIDER REPORTS
-  To see your provider&#39;s own API spend beside the estimate, add a billing
-  source for it to ~/.config/coop/usage-reports.json. Coop reads no billing API
+  To see the API spend your provider reports, add a billing source for it
+  to ~/.config/coop/usage-reports.json. Coop reads no billing API
   until you do. Keep reporting keys in host environment variables, never in
   that file, the project or agents/env.
 
@@ -623,7 +623,7 @@ EXAMPLES
 Learn how presets work: coop help presets</code></pre></div></section><section class="doc-section reference-section" id="coop-presets-configure-multiple-models-and-providers-to-work-together"><h2>coop presets: configure multiple models and providers to work together</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop presets: configure multiple models and providers to work together code example" tabindex="0"><code>Usage:
   coop presets                      list presets
   coop presets &lt;name&gt;               show a preset
-  coop presets &lt;name&gt; --export-job  export a global recipe for a controller
+  coop presets &lt;name&gt; --export-job  export a global preset for a controller
   coop presets init [&lt;name&gt;]        create a preset (default: frontier)
   coop help &lt;name&gt;                  explain a preset
 
@@ -656,15 +656,15 @@ HOW TO DEFINE A PRESET
     mode:    controls how a role works
                native    runs inside the lead agent&#39;s session
                consult   provides read-only advice from another agent
-               delegate  edits files for the lead, one at a time; never commits
+               delegate  edits files for the lead, one at a time, never commits
 
     when:    tells the lead when to use a role
 
     prompt:  adds custom instructions to Coop&#39;s generated instructions for the
              lead or role
 
-    Every lead in the preset must use a native role&#39;s provider; otherwise
-    Coop stops before it starts and names the role to change.
+    Every lead in the preset must use a native role&#39;s provider. Otherwise
+    Coop stops before it starts and shows the role to change.
 
   Where presets live:
     Project  .agent/presets/&lt;name&gt;/preset.yaml
@@ -729,8 +729,8 @@ FOR AI AGENTS
 
 PROJECTS
   Coop includes queues listed in .agent/project.yaml.
-  Use --tasks &lt;path&gt; to select a queue; repeat it to include several.
-  A queue must be inside the project; only a fork loop takes one outside it.
+  Use --tasks &lt;path&gt; to select a queue. Repeat it to include several.
+  A queue must be inside the project. Only a fork loop takes one outside it.
   With subprojects, coop tasks add uses the subproject you run it in.
   Elsewhere, choose one with --project &lt;name&gt;.
 
@@ -805,7 +805,7 @@ EXAMPLES
   coop tasks claim login-retries
   coop tasks claim login-retries --as codex --pid 812
 
-Hand it back: coop tasks release &lt;id&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-release-return-a-task-to-the-queue-for-another-agent"><h2>coop tasks release: return a task to the queue for another agent</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks release: return a task to the queue for another agent code example" tabindex="0"><code>Usage: coop tasks release &lt;id&gt; [--tasks &lt;path&gt;]...
+Release it: coop tasks release &lt;id&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-release-return-a-task-to-the-queue-for-another-agent"><h2>coop tasks release: return a task to the queue for another agent</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks release: return a task to the queue for another agent code example" tabindex="0"><code>Usage: coop tasks release &lt;id&gt; [--tasks &lt;path&gt;]...
 
   Before releasing, update state.md with the work completed, checks run and
   anything another agent needs to continue.
@@ -862,8 +862,8 @@ EXAMPLES
 
 Questions waiting for you: coop tasks decisions -i</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-park-set-a-todo-or-blocked-task-aside-in-the-backlog"><h2>coop tasks park: set a todo or blocked task aside in the backlog</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks park: set a todo or blocked task aside in the backlog code example" tabindex="0"><code>Usage: coop tasks park &lt;id&gt; [&#34;&lt;reason&gt;&#34;] [--tasks &lt;path&gt;]...
 
-  Moves the task to the backlog with its folder and log, so nothing picks it
-  up or returns it to todo on its own. Your reason is saved in the task&#39;s log.
+  Moves the task to the backlog with its folder and log, so no loop or agent
+  takes it or returns it to todo. Your reason is saved in the task&#39;s log.
   A blocked task&#39;s decision is left unanswered and moves with it, so it
   stays open. Release a task in progress before you park it.
   coop backlog promote brings it back, blocked while its decision is open.
@@ -888,16 +888,16 @@ OPTIONS
   The task&#39;s instructions, progress and saved evidence stay in the archive.
 
   Follow-up commits may carry the task&#39;s trailer too. Coop closes it and
-  names them in its log, unless a loop is running in the checkout or a final
+  lists them in its log, unless a loop is running in the checkout or a final
   review waits on the task itself. A final review that waits on an earlier
-  task does not hold the close back. Coop names that task, and its review
+  task does not hold the close back. Coop prints that task, and its review
   can still reopen it.
 
   --force is for a person at a terminal who has checked the work. Coop leaves
   the checklist as it is and notes what was open in the task&#39;s log.
   It also closes a task with several commits carrying its trailer while a
   final review waits on it, for example when the commits are already
-  published. The log names them, and a later review cannot reopen the task.
+  published. The log lists them, and a later review cannot reopen the task.
   The close still waits for a running loop to end.
   Agents never use it.
 
@@ -937,9 +937,9 @@ EXAMPLES
   coop tasks unblock login-retries &#34;Return to sign-in after the first failure.&#34;</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-lint-check-task-files-for-missing-or-inconsistent-information"><h2>coop tasks lint: check task files for missing or inconsistent information</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks lint: check task files for missing or inconsistent information code example" tabindex="0"><code>Usage: coop tasks lint [--tasks &lt;path&gt;]...
 
   Checks the task folders, frontmatter, required sections, decisions and waits.
-  It also names tasks that still hold the template&#39;s &lt;…&gt; text. The loop still
+  It also lists tasks that still hold the template&#39;s &lt;…&gt; text. The loop still
   works such a task: its agent fills the text in first. A finished task is
-  named when its state.md keeps template text.
+  listed when its state.md keeps template text.
   Returns a nonzero exit status when it finds a problem.
 
 EXAMPLES
@@ -1051,8 +1051,8 @@ CONFIGURE ROUTES: .agent/project.yaml
 HOW IT WORKS
   A fresh agent works on each task, then a final review checks the work and
   can reopen tasks. Coop continues until it passes or needs your decision.
-  Tasks run in folder order; priority: high or priority: low in a task.md&#39;s
-  frontmatter moves it ahead or back.
+  Tasks run in folder order. Setting priority: high or priority: low in a
+  task.md&#39;s frontmatter moves the task ahead or back.
 
 OPTIONS
   --tasks &lt;path&gt;         choose a task queue; repeat for more queues
@@ -1073,7 +1073,7 @@ OPTIONS
 
   --max-tasks pauses before the final review. The limit must be positive.
   --review-only still works the tasks that review reopens. Its exit status
-  covers that review alone, not the tasks left in the queue.
+  reports that review alone, not the tasks left in the queue.
   --debug-on-fail opens a shell only when running in a terminal.
 
 EXAMPLES
@@ -1109,12 +1109,12 @@ CONFIGURE STEPS: .agent/loop.yaml
     verify     enabled, agent, prompt, writes
 
   agent: accepts a list of targets or presets. See coop help models.
-  writes: tasks keeps reviews read-only; repo lets reviewers edit source files.
+  writes: tasks keeps reviews read-only, and repo lets reviewers edit source.
   mcp: false disables MCP servers for every step.
 
 NETWORK ACCESS
-  The run&#39;s approved access covers its work and review agents for the entire
-  loop. See coop help net for rules and approvals.
+  The run&#39;s approved access applies to its work and review agents for the
+  whole loop. See coop help net for rules and approvals.
 
 EXIT STATUS
   0    review and enabled final checks passed, or the task limit was reached
@@ -1127,11 +1127,11 @@ EXIT STATUS
   130  interrupted before the final verdict</code></pre></div></section><section class="doc-section reference-section" id="coop-eval-check-whether-a-model-preset-or-loop-change-helped"><h2>coop eval: check whether a model, preset or loop change helped</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop eval: check whether a model, preset or loop change helped code example" tabindex="0"><code>Usage: coop eval &lt;command&gt;
 
   Run repeatable tasks, grade the work independently, then compare before and
-  after. Real runs use your provider account and may spend credits. A preview
+  after. Real runs use your provider account and may spend credits. A dry run
   spends none.
 
 TRY IT
-  1. Preview three small coding tasks; nothing launches:
+  1. Plan three small coding tasks with a dry run. Nothing starts:
      coop eval run core codex --timeout 35m --dry-run
   2. Run them with your signed-in account and built Coop box:
      coop eval run core codex --timeout 35m
@@ -1146,7 +1146,7 @@ RUN AND COMPARE
 
   Change your model, preset, loop recipe or Coop build, run the same suite
   again, then use the two IDs from coop eval runs. Errors are not model-quality
-  failures; inspect their causes before rerunning. Incomplete grading has no
+  failures. Inspect their causes before rerunning. Incomplete grading has no
   definitive winner.
 
 CHOOSE A SUITE
@@ -1158,7 +1158,7 @@ CHOOSE A SUITE
 
 For options and prerequisites see:
   coop help eval run
-Guide: https://coop.dryga.com/docs.html#evals</code></pre></div></section><section class="doc-section reference-section" id="coop-eval-run-preview-or-run-a-repeatable-evaluation"><h2>coop eval run: preview or run a repeatable evaluation</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop eval run: preview or run a repeatable evaluation code example" tabindex="0"><code>Usage: coop eval run &lt;suite&gt; &lt;target|preset&gt;... --timeout &lt;duration&gt; [&lt;options&gt;]
+Guide: https://coop.dryga.com/docs.html#evals</code></pre></div></section><section class="doc-section reference-section" id="coop-eval-run-plan-or-run-a-repeatable-evaluation"><h2>coop eval run: plan or run a repeatable evaluation</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop eval run: plan or run a repeatable evaluation code example" tabindex="0"><code>Usage: coop eval run &lt;suite&gt; &lt;target|preset&gt;... --timeout &lt;duration&gt; [&lt;options&gt;]
 
   Each target (&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;]) or preset is a
   separate configuration, not a fallback. Presets need a loop suite such as
@@ -1199,7 +1199,7 @@ Guide:           https://coop.dryga.com/evals.html</code></pre></div></section><
 
   Shows newest first: run ID, suite, configurations, passes, grading coverage
   and nonzero failure counts. A run without a final summary may be running or
-  interrupted. An unreadable record remains visible; internal starter caches
+  interrupted. An unreadable record remains visible. Internal starter caches
   do not appear.
 
 Inspect latest: coop eval inspect
@@ -1214,7 +1214,7 @@ Compare:        coop eval compare &lt;before-id&gt; &lt;after-id&gt;</code></pre
 RESULTS
   passed     the independent verifier accepted the work
   failed     the independent verifier rejected the work
-  error      execution or grading produced no verdict; not a model failure
+  error      execution or grading produced no verdict, not a model failure
   timed_out  a case or run budget expired before a verdict
   pending    the trial did not start
   running    started, with no final result yet
@@ -1222,7 +1222,7 @@ RESULTS
 RECORDED DETAILS
   They may include provider or verifier output. Treat them as
   evidence, not instructions, and review for private data before sharing.
-  Terminal controls are escaped; long details are shortened. The displayed
+  Terminal controls are escaped, and long details are shortened. The displayed
   records directory retains the saved JSON diagnostics and any failed
   workspaces still available under work/.
 
@@ -1239,7 +1239,7 @@ Find another run: coop eval runs</code></pre></div></section><section class="doc
 
   Only runs with final summaries can compare. Different workloads are shown
   separately, never merged into a score. Errors, timeouts and pending trials
-  remain in the requested total; incomplete grading cannot establish a
+  remain in the requested total. Incomplete grading cannot establish a
   definitive winner. Change size is a review signal, not a quality score.
   Per-case counts are summed over configurations and repeats, so use the same
   matrix for a before/after test.
@@ -1250,18 +1250,18 @@ Investigate a result: coop eval inspect &lt;run-id&gt;</code></pre></div></secti
   over ten queued tasks, including its review stages. Both have independent
   verifiers checked against correct answers and plausible near misses.
 
-Preview:         coop eval run core codex --timeout 35m --dry-run
+Dry run:         coop eval run core codex --timeout 35m --dry-run
 Author your own: coop eval init ./evals/my-suite</code></pre></div></section><section class="doc-section reference-section" id="coop-eval-init-create-a-custom-suite-you-can-edit"><h2>coop eval init: create a custom suite you can edit</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop eval init: create a custom suite you can edit code example" tabindex="0"><code>Usage: coop eval init &lt;dir&gt;
 
   Creates a working single-agent example, a commented loop example in
   suite.yaml, and a sample verifier: verifiers/greeting/README.md and
-  verifiers/greeting/verify.sh. Use a new directory; existing files are never
+  verifiers/greeting/verify.sh. Use a new directory. Existing files are never
   overwritten. Edit suite.yaml, the visible files and the separate hidden
   verifier. Keep the verifier outside the candidate&#39;s files, fixture, tasks
   and Git history.
 
-  The verifier README explains grading and exit codes. A preview does not run
-  or check your verifier; test it against good answers and near misses.
+  The verifier README explains grading and exit codes. A dry run does not run
+  or check your verifier. Test it against good answers and near misses.
 
 EXAMPLES
   coop eval init ./evals/my-suite
@@ -1329,10 +1329,10 @@ OPTIONS
   --egress-rules &lt;path&gt;  add the network rules in this file
 
   Without a target, Coop starts the target the fork was made with or last
-  switched to; choose another model or effort in your editor. A fork made
-  from a preset runs that preset, with its roles and ladder.
+  switched to. Choose another model or effort in your editor. A fork made
+  from a preset runs that preset, with its roles and fallback models.
 
-  Open the parent project in your editor; Coop maps it to the fork. The fork,
+  Open the parent project in your editor. Coop maps it to the fork. The fork,
   provider and account stay fixed, or the preset does.
 
 EXAMPLES
@@ -1359,14 +1359,14 @@ OPTIONS
 
   Shows commits, the agent&#39;s task notes and changes that need your attention.
   Counts and diffs include committed changes only. Uncommitted fork work gets
-  a warning; open the fork, commit intended files, then review again.
+  a warning. Open the fork, commit intended files, then review again.
   --gate leaves the fork and your working tree unchanged. It cannot be used
   with --open.
 
   Coop reviews an isolated fork&#39;s saved private commits even when your main
-  checkout has uncommitted changes. --open and COOP_REVIEW_CMD use a saved
-  private preview, separate from the agent&#39;s workspace.
-  Preview edits are never merged. Coop prints the preview folders; delete
+  checkout has uncommitted changes. --open and COOP_REVIEW_CMD use a private
+  copy of the committed files, separate from the agent&#39;s workspace.
+  Edits to the copy are never merged. Coop prints the copy&#39;s folders. Delete
   them when you finish.
 
 EXAMPLES
@@ -1393,7 +1393,7 @@ OPTIONS
   cannot identify, or recreate or remove the fork.
 
   After merging, Coop asks before deleting a clean fork. With --all, one prompt
-  covers the batch and removal. Forks with uncommitted work are kept.
+  confirms every merge and deletion. Forks with uncommitted work are kept.
   Removing a fork also removes its service containers and Docker volumes.
 
 EXAMPLES
@@ -1410,16 +1410,16 @@ OPTIONS
   Deleting a fork removes its files and local session data, plus its service
   containers and Docker volumes.
   Assigned tasks return to the project queue. Proposed tasks that have not been
-  imported are discarded; tasks already imported into the project are kept.
+  imported are discarded. Tasks already imported into the project are kept.
 
   Coop keeps each project&#39;s fork records until you delete its forks. With
   --gone, run from anywhere at a terminal (--yes does not replace a person), it
   lists the repositories that no longer exist and asks before removing their
   records and any empty record folders. A repository counts as gone only when
   it and its forks folder are missing but the folder that held it still holds
-  other files and is on the same disk as the folder above it; any other
+  other files and is on the same disk as the folder above it. Any other
   repository keeps its records. A repository you moved loses them. Records
-  that name no repository, such as those of a fork that never took a task,
+  with no repository in them, such as those of a fork that never took a task,
   stay too: Coop cannot tell whose they are.
 
 EXAMPLES
@@ -1438,7 +1438,7 @@ OPTIONS
   -f, --follow  keep showing new output
 
   Without a name, includes all forks and labels each line with its fork name.
-  Press Ctrl-C to leave the log view; the loop keeps running.
+  Press Ctrl-C to leave the log view. The loop keeps running.
 
 EXAMPLES
   coop fork logs myfork
@@ -1454,7 +1454,7 @@ EXAMPLES
   coop fork open myfork</code></pre></div></section><section class="doc-section reference-section" id="coop-up-start-this-projects-services"><h2>coop up: start this project&#39;s services</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop up: start this project&#39;s services code example" tabindex="0"><code>Usage:
   coop up
 
-  Starts the services in .agent/compose.yml, or the file box.compose names in
+  Starts the services in .agent/compose.yml, or the file set as box.compose in
   .agent/project.yaml, and waits until they are ready. Agents reach each
   service by its Compose name. Running it again is safe. Requires Docker with
   Compose support.
@@ -1465,7 +1465,7 @@ APPROVALS
   Declining a volume or a changed image stops startup. Declining a first
   secret-file approval starts the services with the file hidden.
   Automatic, filtered and non-terminal starts refuse such volumes even after
-  approval. An approval covers this checkout&#39;s exact Compose file and the
+  approval. An approval applies to this checkout&#39;s exact Compose file and the
   service&#39;s local image, so any change asks again.
 
 Add services:  coop init --services
@@ -1480,7 +1480,7 @@ OPTIONS
   --delete-volumes  also permanently delete service volumes and their data
   -y, --yes         skip the volume-deletion confirmation
 
-  Coop names the volumes before asking; press Enter to cancel.
+  Coop lists the volumes before asking. Press Enter to cancel.
   Without a terminal, deletion requires --yes.
   External volumes and files mounted from the project are kept.
 
@@ -1494,7 +1494,7 @@ Start again: coop up</code></pre></div></section><section class="doc-section ref
   task access, credential isolation, settings permissions, and fork handoff.
 
   Uses this project&#39;s ordinary built image, or the shared image if available.
-  If neither exists, uses Alpine and names the checks it cannot perform.
+  If neither exists, uses Alpine and lists the checks it cannot perform.
   Run coop build --egress open, then coop doctor to test the Coop image.
   Filtered images are separate and are verified when a filtered run starts.
 
@@ -1515,8 +1515,8 @@ OPTIONS
   --case-exposure  additionally review file exposure with mount protection
 
   Use it only when a launch refuses hidden files that stay readable under
-  another letter case. Approval covers those paths and their future contents
-  for agents and services; new paths need approval again.
+  another letter case. Approval applies to those paths and their future
+  contents for agents and services. New paths need approval again.
   Runs with eBPF protection keep those files hidden without this approval.
 
   Running boxes keep the rules they started with. A running editor session
@@ -1612,7 +1612,7 @@ OPTIONS
   Shows a rule you can copy when the record proves the remote address and port.
   A host:port, such as example.com:8443, shows only blocks on that port.
   A blocked DNS lookup records no port, so it shows TLS on the port you
-  named, or on 443, as the likely fix.
+  gave, or on 443, as the likely fix.
   An exact event ID can replace the host when --run is supplied.
 
 EXAMPLES
@@ -1679,8 +1679,8 @@ COMMANDS
   add &lt;NAME&gt; &lt;host&gt;...  save a secret for the hosts it may be sent to
   rm &lt;NAME&gt;             delete a saved secret
 
-  A box gets a decoy under a saved secret&#39;s name. Coop puts the real value in
-  place of the decoy only on requests that box.secrets lists in
+  In the box, a saved secret&#39;s environment variable holds a fake value. Coop
+  replaces it with the real value only on requests that box.secrets lists in
   .agent/project.yaml and that you approved with coop approve.
 
 EXAMPLES
@@ -1691,7 +1691,7 @@ EXAMPLES
 Command options: coop help secrets &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-find-check-project-files-for-exposed-secrets"><h2>coop secrets find: check project files for exposed secrets</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets find: check project files for exposed secrets code example" tabindex="0"><code>Usage: coop secrets find [--include-ignored]
 
   Checks tracked and untracked files, plus Coop&#39;s task files and notes.
-  Possible secrets are reported by file and line; their values stay hidden.
+  Possible secrets are reported by file and line. Their values stay hidden.
   Returns a nonzero status if possible secrets remain or the scan cannot finish.
 
 OPTIONS
@@ -1709,7 +1709,7 @@ FALSE POSITIVES
 
   Shows each secret&#39;s name, the hosts it may be sent to and how runs on this
   machine used it: how many requests carried it, when the last one did, and
-  any refused decoy. Never its value.
+  any request Coop refused. Never its value.
 
 EXAMPLES
   coop secrets ls</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-add-save-a-secret-for-the-hosts-it-may-be-sent-to"><h2>coop secrets add: save a secret for the hosts it may be sent to</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets add: save a secret for the hosts it may be sent to code example" tabindex="0"><code>Usage: coop secrets add &lt;NAME&gt; &lt;host&gt;...
@@ -1719,7 +1719,7 @@ EXAMPLES
   Saving a name again replaces its value and hosts.
 
   The hosts are a limit the project cannot widen: box.secrets can use the
-  secret only on requests to them. *.example.com covers one label under
+  secret only on requests to them. *.example.com matches one label under
   example.com. Secrets are kept in Coop&#39;s config folder, which no box reads.
 
   To use it, list its requests under box.secrets in .agent/project.yaml,
@@ -1754,7 +1754,7 @@ HOW IT WORKS
   Signing changes the IDs of the first unsigned commit and the commits
   after it. It never rewrites a commit the upstream already has, and it
   preserves the committed files and your working changes. It stops at a
-  merge among the commits it would rewrite; a signed merge below them
+  merge among the commits it would rewrite. A signed merge below them
   stays as it is.
 
   Coop uses your host&#39;s Git signing settings.
@@ -1768,12 +1768,12 @@ AUTOMATIC SIGNING
 
 COOP SETS UP
   - Shared instructions and skills for all your AI agents.
-  - A file-based task system. Agents can pick up work, save progress, and hand
+  - A file-based task system. Agents can claim work, save progress, and pass
     it to another agent or session.
   - Commit checks. Coop verifies formatting for the languages it detects or
     you choose.
   - Project settings for sandboxed runs, including filtered internet access.
-  - An optional starter Docker Compose file for supporting services; you can
+  - An optional starter Docker Compose file for project services. You can
     extend it with anything else your project needs.
 
 OPTIONS
@@ -1800,7 +1800,7 @@ OPTIONS
                    default: this project&#39;s network mode
 
   Running this approves the build files for filtered launches. If only Coop&#39;s
-  image changed, those same files rebuild by themselves; if you change them,
+  image changed, those same files rebuild without asking. If you change them,
   build again. The build itself uses ordinary networking in every mode: review
   the Dockerfile and the files it copies first. New runs use the rebuilt image,
   and editor sessions on the replaced image restart.
@@ -1812,7 +1812,7 @@ Guide:         https://coop.dryga.com/box.html#builds-and-network-modes</code></
   Updates the Coop binary when a newer release is available, then prepares
   the image for this project&#39;s effective network mode using the installed
   version&#39;s image definitions. Filtered projects rebuild the files you
-  approved with coop build; new or changed build files wait for coop build.
+  approved with coop build. New or changed build files wait for coop build.
   Open and offline images refresh base-image components. Agent CLIs and
   editor adapters remain pinned. Downloaded releases are checked before
   replacing the binary. Project builds use ordinary networking. From your
@@ -1828,7 +1828,7 @@ OPTIONS
 
 HOW IT WORKS
   Development builds and binaries newer than the latest release are kept.
-  A binary that cannot be replaced is an error; update it with the tool
+  A binary that cannot be replaced is an error. Update it with the tool
   that installed it. The box rebuild can still finish independently.
 
   New runs use the rebuilt image. Supervised editor sessions that run the
@@ -1910,8 +1910,8 @@ PROJECT BOX
   which shows where Coop saved them and gives a code that builds exactly
   those files. Unapproved network access needs coop approve, and a broken
   .agent/project.yaml needs fixing. A box that exits as it starts, or does
-  not answer within a minute, is tried again every 30 seconds; the agent log
-  says why.
+  not answer within a minute, is tried again every 30 seconds. The agent
+  log says why.
 
 TROUBLESHOOTING
   Set COOP_ACP_TRACE=1 in your editor&#39;s agent environment to record a trace.
@@ -1942,7 +1942,7 @@ CONNECT THIS MACHINE
     --token-file /path/to/token
 
   The controller supplies each session&#39;s code, context, and execution settings.
-  Leave this command running; it starts the local service automatically.
+  Leave this command running. It starts the local service automatically.
 
 Command options: coop help sessions &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-sessions-doctor-check-the-local-session-service"><h2>coop sessions doctor: check the local session service</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sessions doctor: check the local session service code example" tabindex="0"><code>Usage:
   coop sessions doctor [&lt;options&gt;]
@@ -2037,7 +2037,8 @@ RUNNING
 
   Leave this command running. Connection failures are retried automatically.
   Press Ctrl-C to disconnect and stop the local service it started.
-  On restart, use the same controller and state directory; omit --token-file.</code></pre></div></section><section class="doc-section reference-section" id="coop-sessions-fleet-manage-a-local-worker-fleet"><h2>coop sessions fleet: manage a local worker fleet</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sessions fleet: manage a local worker fleet code example" tabindex="0"><code>Usage:
+  On restart, use the same controller and state directory, and omit
+  --token-file.</code></pre></div></section><section class="doc-section reference-section" id="coop-sessions-fleet-manage-a-local-worker-fleet"><h2>coop sessions fleet: manage a local worker fleet</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sessions fleet: manage a local worker fleet code example" tabindex="0"><code>Usage:
   coop sessions fleet serve &lt;state-dir&gt; &lt;listen&gt; &lt;tls-cert&gt; &lt;tls-key&gt;
     [&lt;github-app.json&gt;]
   coop sessions fleet invite &lt;state-dir&gt; &lt;worker&gt; &lt;pool&gt; [--slots-only]

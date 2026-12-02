@@ -33,7 +33,7 @@ func (a *app) evalInspect(args []string) (int, error) {
 		}
 		if len(ids) == 0 {
 			return 1, ui.CommandFailed("No eval runs recorded yet", "",
-				[2]string{"Preview one:", "coop eval run core codex --timeout 35m --dry-run"})
+				[2]string{"Dry run:", "coop eval run core codex --timeout 35m --dry-run"})
 		}
 		id = ids[0]
 	}

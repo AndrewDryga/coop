@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Evaluation hints say "Dry run".** The hint lines of `coop eval`, `coop eval runs`,
+  `coop eval inspect` and `coop eval init` start with `Dry run:`, where they said `Preview…:`.
+  Update any script that matched them. The help pages now use the same words as the docs: a
+  "dry run" of an evaluation, and a "fake value" in place of a saved secret.
+
 ## 16.1.0
 
 - **Evaluation results in tables.** `coop eval run`, `coop eval inspect` and `coop eval compare`
