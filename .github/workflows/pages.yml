@@ -58,7 +58,9 @@ jobs:
       # actions/upload-pages-artifact is a composite that nests a tag-pinned
       # actions/upload-artifact, which this repo's "every action SHA-pinned" policy
       # rejects. Replicate it inline: its exact tar, then a SHA-pinned upload-artifact.
-      # The artifact MUST be named "github-pages" so deploy-pages picks it up.
+      # deploy-pages takes the artifact by name. The name carries the attempt number, so a re-run
+      # never finds the artifact an earlier attempt of the same run left behind: with one shared
+      # name it found two and refused.
       # Copied at deploy time, never committed under site/, so the published installer can't drift
       # from the one in the repo (tools/gendocs/site_test.go checks both).
       - name: Publish install.sh with the site
@@ -77,10 +79,17 @@ jobs:
       - if: steps.newest.outputs.deploy == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: github-pages
+          name: github-pages-${{ github.run_attempt }}
           path: ${{ runner.temp }}/artifact.tar
           retention-days: 1
           if-no-files-found: error
+      # GitHub can list a new artifact a few seconds after the upload step ends. deploy-pages asks at
+      # once and fails on "Found 0 artifact(s)", which happened on two pushes in a row on 2026-12-01.
+      - name: Wait for GitHub to list the artifact
+        if: steps.newest.outputs.deploy == 'true'
+        run: sleep 20
       - id: deploy
         if: steps.newest.outputs.deploy == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
