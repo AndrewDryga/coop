@@ -49,10 +49,10 @@ type filteredDaemonFixture struct {
 	earlyGuardEnd, failStartupPersistence  bool
 	notAttempted, refused                  string // roles whose create was never sent, or Docker refused
 	transientProbes, successfulProbes      int
-	execs                                  []string  // the coop-net verb of every ExecRead, in order
-	observationLost                        bool      // `coop-net watch` passes its probe but prints no snapshot
-	dockerSlowUntil                        time.Time // Docker leaves every watch probe unanswered until then
-	watchExit                              int       // a watch exec fails at once with this exit status
+	execs                                  []string // the coop-net verb of every ExecRead, in order
+	observationLost                        bool     // `coop-net watch` passes its probe but prints no snapshot
+	watchTimeouts                          int      // number of watch calls Docker leaves unanswered (-1 for all)
+	watchExit                              int      // a watch exec fails at once with this exit status
 	stopGrace                              map[string]int
 	probeRecovered                         chan struct{}
 	attached                               chan struct{}
@@ -603,17 +603,18 @@ func (d *filteredDaemonFixture) observation(terminal bool) []byte {
 	return append(data, '\n')
 }
 func (d *filteredDaemonFixture) ExecRead(ctx context.Context, _ runtime.DockerRef, _ int, command ...string) ([]byte, error) {
-	if command[len(command)-1] == "watch" && time.Now().Before(d.dockerSlowUntil) {
-		d.mu.Lock()
-		d.execs = append(d.execs, "watch")
+	d.mu.Lock()
+	verb := command[len(command)-1]
+	d.execs = append(d.execs, verb)
+	if verb == "watch" && d.watchTimeouts != 0 {
+		if d.watchTimeouts > 0 {
+			d.watchTimeouts--
+		}
 		d.mu.Unlock()
 		<-ctx.Done() // a loaded daemon answers after the probe gave up
 		return nil, ctx.Err()
 	}
-	d.mu.Lock()
 	defer d.mu.Unlock()
-	verb := command[len(command)-1]
-	d.execs = append(d.execs, verb)
 	if verb == "watch" && d.watchExit != 0 {
 		// A real exit status, as a Docker client passes an exec's through.
 		return nil, exec.Command("sh", "-c", fmt.Sprintf("exit %d", d.watchExit)).Run()

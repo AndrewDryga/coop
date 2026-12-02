@@ -105,12 +105,12 @@ func (d *filteredDaemonFixture) watchExecs() int {
 }
 
 // A loaded host once left Docker unable to answer the probe for about 20 s, and three missed checks
-// ended a working agent mid-turn. A Docker that times out on every probe for a while (30 s on the
-// real clock; scaled down here) leaves the work running, however many checks it misses.
+// ended a working agent mid-turn. Time out more probes than that limit before allowing recovery.
 func TestFilteredSlowDockerDoesNotEndHealthyWork(t *testing.T) {
+	const missedProbes = gatewayProbeFailureLimit + 2
 	fastGatewayWatch(t, 5*time.Second)
 	f, d := filteredFixture(t)
-	d.holdAgent, d.dockerSlowUntil = true, time.Now().Add(300*time.Millisecond)
+	d.holdAgent, d.watchTimeouts = true, missedProbes
 	d.probeRecovered = make(chan struct{}, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -118,12 +118,12 @@ func TestFilteredSlowDockerDoesNotEndHealthyWork(t *testing.T) {
 	go func() { _, err := f.launch(ctx, RunSpec{}, nil, nil, io.Discard, io.Discard); done <- err }()
 	select {
 	case <-d.probeRecovered:
-		if n := d.watchExecs(); n <= gatewayProbeFailureLimit+1 {
-			t.Fatalf("only %d probes ran; Docker's slow spell never outlasted the limit", n)
-		}
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatal("cancellation was lost", err)
+		}
+		if n := d.watchExecs(); n <= missedProbes {
+			t.Fatalf("only %d probes ran, want %d timeouts followed by recovery", n, missedProbes)
 		}
 	case err := <-done:
 		t.Fatal("a slow Docker ended healthy work", err)
@@ -162,7 +162,7 @@ func TestFilteredReportedProbeFailureEndsRunAfterThreeChecks(t *testing.T) {
 func TestFilteredDockerPatienceEndsRun(t *testing.T) {
 	fastGatewayWatch(t, 200*time.Millisecond)
 	f, d := filteredFixture(t)
-	d.holdAgent, d.dockerSlowUntil = true, time.Now().Add(time.Hour)
+	d.holdAgent, d.watchTimeouts = true, -1
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	start := time.Now()
