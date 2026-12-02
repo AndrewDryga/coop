@@ -3,28 +3,54 @@
 The box is the container your agent runs in. co:op mounts your project into the box at the same
 path it has on your computer, and does not mount your home folder or SSH keys. Networking is
 filtered by default, inside or outside a co:op project, so the box reaches only the agent's
-provider and the destinations you approved. Add `--egress open` for unrestricted access or
-`--egress offline` for none. See [network modes](networking.md#network-modes). For an
-overview, see [the sandbox](https://coop.dryga.com/docs.html#sandbox), [hiding
+provider and the destinations you approved:
+
+```bash
+coop claude                   # filtered, the default
+coop claude --egress open     # unrestricted access
+coop shell --egress offline   # no network
+```
+
+See [network modes](networking.md#network-modes). For an overview, see [the
+sandbox](https://coop.dryga.com/docs.html#sandbox), [hiding
 secrets](https://coop.dryga.com/docs.html#secrets) and [toolchain and
 services](https://coop.dryga.com/docs.html#toolchain).
 
+## The project's cache volume
+
 Each project has its own `~/.cache` volume, which keeps downloads between runs, so one project's
 box cannot change the modules another project's box uses. A fork shares its project's cache, and a
-project's isolated forks share a separate one. List these volumes with
-`docker volume ls --filter name=coop-cache-`, and remove one with `docker volume rm` when you no
-longer need the project. Claude's MCP logs in `~/.cache/claude-cli-nodejs` are not in the volume:
-each run starts with an empty log folder.
+project's isolated forks share a separate one. Claude's MCP logs in `~/.cache/claude-cli-nodejs`
+are not in the volume: each run starts with an empty log folder.
+
+List these volumes, and remove one when you no longer need the project:
+
+```bash
+docker volume ls --filter name=coop-cache-
+docker volume rm <volume>
+```
+
+## Piped input and terminals
 
 `coop run` and `coop shell` pass piped or redirected input to the command. As with `docker run -i`
 or `ssh`, the box reads that input as soon as it starts, even if the command never reads it. In a
-shell `while read` loop, give each `coop run` its own input, as in
-`coop run -- make test < /dev/null`, or `coop run` takes the lines meant for the loop.
+shell `while read` loop, give each `coop run` its own input, or `coop run` takes the lines meant
+for the loop:
+
+```bash
+while read -r pkg; do
+  coop run -- go test "$pkg" < /dev/null
+done < packages.txt
+```
 
 An agent session, such as `coop claude`, a preset or `coop fork <name> <target>`, needs a terminal
-and doesn't read piped input. Without a terminal, co:op refuses to start the box. Run one prompt
-with `coop claude -p "…"`, or work through a fork's tasks in the background with
-`coop fork <name> <target> -d`.
+and doesn't read piped input. Without a terminal, co:op refuses to start the box. Run one prompt,
+or let a fork work through its tasks in the background:
+
+```bash
+coop claude -p "Fix the failing test"  # one prompt, then exit
+coop fork docs claude -d               # tasks in the background
+```
 
 ## Hiding secrets
 
@@ -43,16 +69,18 @@ but cannot protect the commands you run yourself.
 For Git storage that is independent of your checkout, with committed changes checked before they
 enter it, use [`coop fork <name> <target> --isolated`](forks.md#isolated-write-forks).
 
-co:op's Git commands don't follow a pointer in `.git` that leads to another repository, because
-the agent can write one. They still follow the pointers Git creates for linked worktrees and
-submodules, which co:op can check from both ends. co:op refuses to run Git in a repository that
-keeps its Git folder elsewhere (`git init --separate-git-dir`) or links its `objects`, `refs` or
-`packed-refs` to another place.
+What co:op's Git commands do depends on where the repository keeps its Git data:
 
-Shared clones (`git clone --shared` or `--reference`) keep working. Their
-`objects/info/alternates` file lets Git read another repository's objects, but only objects whose
-hash is already known. co:op runs these checks before each of its Git commands, so an agent that is
-still running can change a pointer between two commands.
+| Repository | co:op's Git commands |
+|---|---|
+| `.git` is a pointer to another repository | don't follow it, because the agent can write one |
+| a linked worktree or a submodule | follow the pointers Git creates, which co:op can check from both ends |
+| a shared clone (`git clone --shared` or `--reference`) | keep working. Its `objects/info/alternates` file lets Git read another repository's objects, but only objects whose hash is already known. |
+| the Git folder is elsewhere (`git init --separate-git-dir`) | refuse to run |
+| `objects`, `refs` or `packed-refs` link to another place | refuse to run |
+
+co:op runs these checks before each of its Git commands, so an agent that is still running can
+change a pointer between two commands.
 
 ## Toolchain: .tool-versions
 
@@ -79,12 +107,14 @@ setup. A run builds the tools into an image for the project when that image is m
 
 ```bash
 cd ~/code/phoenix-app       # has a .tool-versions
-coop claude --egress open   # builds elixir/erlang/node/… into the project's image, then runs the agent
+coop claude --egress open   # builds the tools, then starts Claude
 ```
 
-Filtered and offline runs never build that image. A filtered run, the default, uses co:op's client
-image, which has the agent CLIs but not your tools. An offline run uses the image once `coop build --egress open` has built
-it.
+Filtered and offline runs never build that image:
+
+- A filtered run, the default, uses co:op's client image, which has the agent CLIs but not your
+  tools.
+- An offline run uses the image once `coop build --egress open` has built it.
 
 The image is co:op's box plus the versions the file lists, installed with asdf. Every box of the
 project uses it, and no box can change it. The first build of a new toolchain can be slow (Erlang
@@ -98,8 +128,8 @@ A repository with an `.agent/Dockerfile` gets its own image, and every `coop`, `
 `coop fork` and `coop acp` run in that repo uses it.
 
 ```bash
-coop init --stack asdf # writes an asdf .agent/Dockerfile (from .tool-versions)
-coop build             # builds the image for this project's network mode
+coop init --stack asdf  # an .agent/Dockerfile from .tool-versions
+coop build              # the image for the project's network mode
 ```
 
 The generated Dockerfile installs the exact versions in `.tool-versions`, so keep the versions
@@ -107,8 +137,19 @@ there and don't repeat them in the Dockerfile. For a different setup, write an `
 that meets [the box contract](#the-box-contract).
 
 When the box needs a new system package, add it to the Dockerfile's `apt-get install` step. The
-generated file has that step, or a comment that marks where it goes. After you change
-`.agent/Dockerfile` or `.tool-versions`, run `coop build`.
+generated file has that step, or a comment that marks where it goes. For a `.tool-versions` that lists
+`terraform`, the generated step with `postgresql-client` added:
+
+```dockerfile
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      gnupg postgresql-client \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+USER node
+```
+
+After you change `.agent/Dockerfile` or `.tool-versions`, run `coop build`.
 
 The Dockerfile must be a regular file inside the repo, not a symlink. The same applies to the
 ignore files a build reads: `.dockerignore` and the Dockerfile's own, such as
@@ -116,6 +157,12 @@ ignore files a build reads: `.dockerignore` and the Dockerfile's own, such as
 
 To build the box from another Dockerfile in the repo, or to take project services from your own
 `docker-compose.yml`, set the paths, relative to the repository, in `.agent/project.yaml`:
+
+```yaml
+box:
+  dockerfile: docker/agent.Dockerfile
+  compose: docker-compose.yml
+```
 
 | Key | Default |
 | --- | --- |
@@ -132,9 +179,16 @@ for the image checks and the limits of build protection.
 
 With filtered networking, the default, review the Dockerfile and the files it copies, then run
 `coop build` on the host. The build approves those files for this project, Docker daemon and build
-settings. Plain `coop build` follows the project's network mode, so it builds the filtered image
-unless the project or `COOP_EGRESS` sets open or offline. `coop build --egress filtered` builds the
-filtered image whatever the project's mode.
+settings.
+
+```bash
+coop build                    # for the project's network mode
+coop build --egress filtered  # filtered, whatever the mode
+coop build --egress open      # the image open and offline runs use
+```
+
+Plain `coop build` builds the filtered image unless the project or `COOP_EGRESS` sets open or
+offline.
 
 If only co:op's client image changed, or the image is missing, the next launch rebuilds the approved
 files without asking. If the files changed, co:op waits for a new build:
@@ -203,20 +257,29 @@ contract:
 ```dockerfile
 FROM <your-language-base>
 RUN <install your toolchain> \
- && npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.171.0 @google/gemini-cli@0.71.1 \
-      @agentclientprotocol/claude-agent-acp@0.111.0 @agentclientprotocol/codex-acp@2.11.0 \
- && curl -fsSL "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.92-linux-$(uname -m).gz" \
-      | gunzip > /usr/local/bin/grok && chmod 755 /usr/local/bin/grok \
+ && npm install -g @anthropic-ai/claude-code@2.1.331 \
+      @openai/codex@0.171.0 @google/gemini-cli@0.71.1 \
+      @agentclientprotocol/claude-agent-acp@0.111.0 \
+      @agentclientprotocol/codex-acp@2.11.0 \
+ && url=https://storage.googleapis.com/grok-build-public-artifacts \
+ && curl -fsSL "$url/cli/grok-1.0.92-linux-$(uname -m).gz" \
+      | gunzip > /usr/local/bin/grok \
+ && chmod 755 /usr/local/bin/grok \
  && git config --system --add safe.directory '*'
 ARG COOP_BOX_UID=1000
 ARG COOP_BOX_GID=1000
 RUN if id -u node >/dev/null 2>&1; then \
-      if ! getent group "$COOP_BOX_GID" >/dev/null; then groupmod -g "$COOP_BOX_GID" "$(id -gn node)"; fi \
+      if ! getent group "$COOP_BOX_GID" >/dev/null; then \
+        groupmod -g "$COOP_BOX_GID" "$(id -gn node)"; \
+      fi \
    && usermod -u "$COOP_BOX_UID" -g "$COOP_BOX_GID" node \
    && chown -R "$COOP_BOX_UID:$COOP_BOX_GID" /home/node; \
     else \
-      if ! getent group "$COOP_BOX_GID" >/dev/null; then groupadd -g "$COOP_BOX_GID" node; fi \
-   && useradd -m -u "$COOP_BOX_UID" -g "$COOP_BOX_GID" -s /bin/bash node; \
+      if ! getent group "$COOP_BOX_GID" >/dev/null; then \
+        groupadd -g "$COOP_BOX_GID" node; \
+      fi \
+   && useradd -m -u "$COOP_BOX_UID" -g "$COOP_BOX_GID" \
+        -s /bin/bash node; \
     fi
 USER node
 ```
@@ -244,8 +307,11 @@ Start from co:op's image to keep its client setup and add your own toolchain. `c
 selects the base image, builds it if needed and passes it to your Dockerfile:
 
 ```dockerfile
-ARG COOP_BASE_IMAGE=coop-box   # coop build overrides this with the resolved base
-FROM ${COOP_BASE_IMAGE}        # agent CLIs + ACP adapters, asdf, browser libs, non-root node — all inherited
+# coop build overrides this with the resolved base.
+ARG COOP_BASE_IMAGE=coop-box
+# Inherits the agent CLIs, ACP adapters, asdf, browser libraries
+# and the non-root node user.
+FROM ${COOP_BASE_IMAGE}
 USER root
 RUN <install your toolchain>
 USER node
@@ -256,12 +322,18 @@ prints. After an upgrade, the next launch builds the new base if needed. A plain
 this file needs that tag passed in: `--build-arg COOP_BASE_IMAGE=coop-box:<definition>`.
 `docker image ls coop-box` lists the tags.
 
-A build also removes old images that co:op built: its definition-tagged `coop-box`,
-`coop-clients`, `coop-network` and `coop-toolchain` images, plus `<project>-filtered` images when
-you build the project's box. co:op removes an image only when no run has used it for 14 days and no
-container references it. Every launch records the image it used, so an older co:op version you
-still run keeps its base. co:op leaves alone every other tag in those repositories, a
-`<project>-filtered` image without co:op's label, and your own `COOP_BASE_IMAGE`.
+A build also removes old images that co:op built, once no run has used them for 14 days and no
+container references them:
+
+- its definition-tagged `coop-box`, `coop-clients`, `coop-network` and `coop-toolchain` images
+- `<project>-filtered` images, when you build the project's box
+
+Every launch records the image it used, so an older co:op version you still run keeps its base.
+co:op leaves alone:
+
+- every other tag in those repositories
+- a `<project>-filtered` image without co:op's label
+- your own `COOP_BASE_IMAGE`
 
 ### Reusing a devcontainer
 
@@ -269,14 +341,20 @@ If a repo already has a `.devcontainer/`, reuse its image as your base and add t
 top:
 
 ```dockerfile
-FROM your-devcontainer-image          # the team's source of truth for the env
-RUN npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.171.0 @google/gemini-cli@0.71.1 \
-      @agentclientprotocol/claude-agent-acp@0.111.0 @agentclientprotocol/codex-acp@2.11.0 \
- && curl -fsSL "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.92-linux-$(uname -m).gz" \
-      | gunzip > /usr/local/bin/grok && chmod 755 /usr/local/bin/grok \
+# The team's source of truth for the environment.
+FROM your-devcontainer-image
+RUN npm install -g @anthropic-ai/claude-code@2.1.331 \
+      @openai/codex@0.171.0 @google/gemini-cli@0.71.1 \
+      @agentclientprotocol/claude-agent-acp@0.111.0 \
+      @agentclientprotocol/codex-acp@2.11.0 \
+ && url=https://storage.googleapis.com/grok-build-public-artifacts \
+ && curl -fsSL "$url/cli/grok-1.0.92-linux-$(uname -m).gz" \
+      | gunzip > /usr/local/bin/grok \
+ && chmod 755 /usr/local/bin/grok \
  && git config --system --add safe.directory '*'
 USER <the devcontainer's non-root user>
-# If that user's home isn't /home/node, run with COOP_HOME_IN_BOX=/home/<user>.
+# If that user's home isn't /home/node,
+# run with COOP_HOME_IN_BOX=/home/<user>.
 ```
 
 Reusing the image gives the agent your team's tools, and the box still limits what the agent can
@@ -320,44 +398,76 @@ filtered networking, `coop init` also adds a network rule for each service to
 `.agent/project.yaml`. Run `coop approve` once so the box can reach them.
 
 ```bash
-coop up                      # starts the configured Compose services, waits until ready
-coop claude                  # the box reaches each service by its Compose name
-coop down                    # stop services; stored data is kept
-coop down --delete-volumes   # stop them and permanently delete their volumes (asks first)
-coop init --services         # add another service to a project that already has some
+coop init --services postgres,redis  # writes .agent/compose.yml
+coop approve                         # filtered boxes may reach them
+coop up                              # starts them and waits
+coop claude                          # reaches db:5432 and redis:6379
+coop down                            # stops them, keeps their data
+coop down --delete-volumes           # also deletes their data (asks)
+coop init --services                 # adds another service later
+```
+
+`coop init --services postgres` writes this to `.agent/compose.yml`, after a few comment lines:
+
+```yaml
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: dev-password
+      POSTGRES_DB: app_dev
+    volumes: ["pgdata:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+volumes:
+  pgdata:
 ```
 
 By default, an open or filtered box starts the project's services when it launches. An open box
 starts all of them and joins their private network. A filtered box starts the services its
-approved rules allow, and reaches each one only through its rule. Connect with a URL such as
-`DATABASE_URL=postgres://postgres:dev-password@db:5432/app_dev`. Set it under
-[`box.env`](#box-only-environment-boxenv) or in `agents/env`.
+approved rules allow, and reaches each one only through its rule. Set the URL your app connects
+with under [`box.env`](#box-only-environment-boxenv) or in `agents/env`:
+
+```yaml
+# .agent/project.yaml
+box:
+  env:
+    DATABASE_URL: postgres://postgres:dev-password@db:5432/app_dev
+```
 
 The agent can change or delete anything in a service it can reach, so keep only development data
 in these databases.
 
 ### Development and loop stacks
 
-`coop up` and a box you launch directly use the development stack, which keeps the same Compose
-project and data between runs. A loop run and an editor session each get their own Compose
-project, network, volumes and published ports, so several stacks can run in one checkout without
-sharing service data or ports. They all mount the same source files, so an edit is visible in each
-stack.
+Which copy of the services a box uses depends on how you start it:
 
-A loop keeps its stack for the entire run, across task and provider retries, and removes it when
-the run ends. If a loop or `coop run` is killed while its box runs, co:op removes the box and the
-run's services within seconds. An editor session's box is removed when the process that runs it
-dies. The session's services stay until the next `coop acp`, loop or `coop down` in that checkout,
-and so does anything else left behind, such as the services of a loop killed between tasks. That
-cleanup never removes the services of a session that is still running.
+| Started by | Stack | Removed |
+|---|---|---|
+| `coop up`, or a box you launch directly | the development stack, which keeps the same Compose project and data between runs | by `coop down`, which keeps the data |
+| a loop run | its own Compose project, network, volumes and published ports, kept across task and provider retries | when the run ends |
+| an editor session | its own Compose project, network, volumes and published ports | when the session ends. If its process is killed, the next `coop acp`, loop or `coop down` in that checkout removes them. |
+
+Several stacks can run in one checkout without sharing service data or ports. They all mount the
+same source files, so an edit is visible in each stack.
+
+If a loop or `coop run` is killed while its box runs, co:op removes the box and the run's services
+within seconds. An editor session's box is removed when the process that runs it dies. The next
+`coop acp`, loop or `coop down` in that checkout also removes anything else left behind, such as
+the services of a loop killed between tasks. That cleanup never removes the services of a session
+that is still running.
 
 Services need Docker Engine 26 or later, and a filtered box starts them only on Docker Engine 28
-or later. Docker mounts each project folder that a service binds
-through a volume bound to the checkout, and checks the path every time it starts the container, so
-a folder replaced by a link that leads out of the checkout fails to mount. Boxes in one checkout
-and `coop up` don't wait for each other to start services: a start waits only for another start of
-the same stack. Where co:op's [filesystem protection](secrets.md#filesystem-protection-contract)
-can't run, a service start still waits until the other boxes in the checkout have stopped.
+or later. Docker mounts each project folder that a service binds through a volume bound to the
+checkout, and checks the path every time it starts the container, so a folder replaced by a link
+that leads out of the checkout fails to mount. Boxes in one checkout and `coop up` don't wait for
+each other to start services: a start waits only for another start of the same stack. Where
+co:op's [filesystem protection](secrets.md#filesystem-protection-contract) can't run, a service
+start still waits until the other boxes in the checkout have stopped.
 
 ### Starting and stopping
 
@@ -374,10 +484,14 @@ run `coop up` again. If `coop up` can't read the service list from Compose, it s
 a service exits or fails its healthcheck, `coop up` reports the service and the last lines it
 printed.
 
-`coop down --delete-volumes` lists the volumes it would delete, then asks before it permanently
-deletes anything. The default answer is No, and `-y`/`--yes` confirms without a prompt. Without a
-terminal, the command deletes nothing unless you pass `--yes`. It never deletes an
-`external: true` volume or a project file mounted from the host.
+To delete the services' data too:
+
+| Command | What it does |
+|---|---|
+| `coop down --delete-volumes` | Lists the volumes it would delete, then asks before it permanently deletes anything. The default answer is No. |
+| `coop down --delete-volumes --yes` | Deletes them without a prompt. `-y` is the short form. Without a terminal, the command deletes nothing unless you pass `--yes`. |
+
+Neither deletes an `external: true` volume or a project file mounted from the host.
 
 The next `coop up` or box launch applies changes to the Compose file, including stopping services
 you removed. `coop down` stops those services too. co:op derives each workspace's Compose project
@@ -388,9 +502,21 @@ removes the project's containers by their Compose project label.
 ### Volumes from outside the project
 
 A volume marked `external: true`, or one that sets its own `name:`, may hold another project's
-data, so a service gets one only after you approve it for this repository. Run `coop up` in a
-terminal. The review shows the Docker volume, which services use it and whether they can write to
-it, the selected Docker daemon and, for an existing plain local volume, where it stores the data.
+data, so a service gets one only after you approve it for this repository:
+
+```yaml
+services:
+  db:
+    image: postgres:18
+    volumes: ["shared-pgdata:/var/lib/postgresql"]
+volumes:
+  shared-pgdata:
+    external: true
+```
+
+Run `coop up` in a terminal. The review shows the Docker volume, which services use it and whether
+they can write to it, the selected Docker daemon and, for an existing plain local volume, where it
+stores the data.
 
 - Only plain local volumes are supported. co:op refuses a volume backed by a bind mount, driver
   options or a plugin. Mount an explicit repository path instead.
@@ -411,9 +537,23 @@ the repo, of one of its directories, or of a hidden file such as `.env`, `*.key`
 path does not expose the hidden contents to the service.
 
 If a service needs a hidden file, such as a generated development TLS key for Keycloak, mount that
-single file read-only with `:ro` or `read_only: true`. Then run `coop up` in a terminal to review
-and approve it. Hidden directories stay hidden, and so do files that a writable mount can also
-reach. Use named volumes for data the service needs to change.
+single file read-only with `:ro` or `read_only: true`:
+
+```yaml
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak
+    volumes:
+      - type: bind
+        source: ../dev/keycloak/certs/generated/tls.key
+        target: /opt/keycloak/conf/tls.key
+        read_only: true
+```
+
+Compose reads a relative `source` from the Compose file's folder, so `../` leads from `.agent/` to
+the repository. Then run `coop up` in a terminal to review and approve the file. Hidden directories
+stay hidden, and so do files that a writable mount can also reach. Use named volumes for data the
+service needs to change.
 
 The approval is tied to:
 
@@ -453,7 +593,7 @@ a service fails to start:
 # .agent/project.yaml — committed with the repo
 services:
   require_real_files:
-    - dev/keycloak/certs/generated/tls.key  # a generated dev TLS key Keycloak reads
+    - dev/keycloak/certs/generated/tls.key  # Keycloak's dev TLS key
 ```
 
 The list does not grant access, because an agent can edit it. You still approve the files, on
@@ -476,9 +616,9 @@ the app that runs in the box. With open networking, give the service an `expose:
 services:
   keycloak:
     image: quay.io/keycloak/keycloak
-    expose: ["8443"]                     # coop publishes this to a stable, per-workspace localhost port
+    expose: ["8443"]               # published on a stable host port
     labels:
-      coop.service.scheme: https         # scheme for COOP_SERVICE_*_URL
+      coop.service.scheme: https   # the scheme of its URL
 ```
 
 co:op assigns a stable host port for each development workspace or loop run, so concurrent stacks
@@ -488,35 +628,41 @@ without `host.docker.internal` or broader network access. The box's command star
 `localhost` ports accept connections. If one is still closed after about five seconds, the box
 reports the service on stderr and starts the command anyway.
 
-The box receives `COOP_SERVICE_KEYCLOAK_URL=https://localhost:<port>`. Host tools can read every
-workspace's service URLs from the `services` field of `coop fork ls --json`, keyed by
-`<service>:<port>`.
+The box receives the service's URL in one variable. In the variable, the service is written in
+capitals, with every character that is not a letter or digit turned into `_`, so `auth-db` becomes
+`COOP_SERVICE_AUTH_DB_URL`. co:op refuses a Compose file where two services with `expose` ports
+would share a variable, such as `auth-db` and `auth.db`. For Keycloak:
 
-The scheme comes from the `coop.service.scheme` label. Without the label, a `postgres` image gets
-`postgres://`, a `redis` image gets `redis://` and any other image gets `http://`. co:op never
-wraps a service's traffic in TLS, so set `https` only for a service that serves TLS.
+| Network mode | `COOP_SERVICE_KEYCLOAK_URL` |
+|---|---|
+| open | `https://localhost:<port>` |
+| filtered | `https://keycloak:8443` |
 
-A service gets one variable. When the service exposes several ports, such as a database and its
-admin page, the variable holds the first port listed, and the box still reaches every port. To put
-another port in the variable, add a second label:
+Host tools can read every workspace's service URLs from the `services` field of
+`coop fork ls --json`, keyed by `<service>:<port>`.
+
+Two labels set the URL:
+
+| Label | What it does |
+|---|---|
+| `coop.service.scheme` | Sets the scheme. Without it, a `postgres` image gets `postgres://`, a `redis` image gets `redis://` and any other image gets `http://`. |
+| `coop.service.port` | Sets the port, which must be one of the service's `expose` ports. Without it, the variable holds the first port listed. |
+
+co:op never wraps a service's traffic in TLS, so set `https` only for a service that serves TLS. A
+service that exposes several ports, such as a database and its admin page, still gets one variable,
+and the box still reaches every port. To put the admin page's port in the variable:
 
 ```yaml
     expose: ["5432", "8080"]
     labels:
-      coop.service.port: "8080"          # COOP_SERVICE_*_URL uses this port
+      coop.service.port: "8080"   # the port in its URL
 ```
 
-The label's value must be one of the service's `expose` ports. In the variable, the service is
-written in capitals, with every character that is not a letter or digit turned into `_`, so
-`auth-db` becomes `COOP_SERVICE_AUTH_DB_URL`. co:op refuses a Compose file where two services with
-`expose` ports would share a variable, such as `auth-db` and `auth.db`.
-
 A filtered box can't use the host's URL. It reaches a service only through its approved rule, as
-`<service>:<port>`, so the box receives `COOP_SERVICE_KEYCLOAK_URL=https://keycloak:8443`, with the
-same scheme. The variable holds the first `expose` port the rule allows, or the
-`coop.service.port` port. When the rule doesn't allow the labelled port, the box gets no variable
-for the service. The services a filtered box starts run on a private network with no host port, so
-use open networking for a service your host browser must reach too.
+`<service>:<port>`, with the same scheme. The variable holds the first `expose` port the rule
+allows, or the `coop.service.port` port. When the rule doesn't allow the labelled port, the box
+gets no variable for the service. The services a filtered box starts run on a private network with
+no host port, so use open networking for a service your host browser must reach too.
 
 ### What a Compose file may do
 
@@ -566,15 +712,21 @@ dev server listens on in `.agent/project.yaml`:
 
 ```yaml
 serve:
-  ports: [5173]        # what the server binds INSIDE the box
+  ports: [3000]   # the port the dev server listens on in the box
 ```
 
 Each box for the repo, such as `coop acp` or `coop run`, maps these ports to stable host ports
 derived from the repo's path. The URL stays the same between launches and differs between
 projects, so one Zed agent definition works for all of them. The box gets each URL in
-`COOP_SERVE_URL_<port>`. When an editor thread starts, co:op posts a browser link for each port and
-for the [project services](#project-services) the session starts. Terminal runs print the port
-links on stderr.
+`COOP_SERVE_URL_<port>`, such as `COOP_SERVE_URL_3000=http://localhost:42076`. When an editor
+thread starts, co:op posts a browser link for each port and for the
+[project services](#project-services) the session starts. Terminal runs print the port links on
+stderr:
+
+```text
+Available on this host
+  http://localhost:42076 → box port 3000
+```
 
 - The dev server must bind `0.0.0.0` inside the box (`vite --host`, `next dev -H 0.0.0.0` and so
   on), because a server on the container's localhost isn't reachable through the mapping.
@@ -594,9 +746,10 @@ links on stderr.
 ## Keeping the box current
 
 ```bash
-coop update              # self-update coop, then prepare this project's box image
-coop update --self-only  # just upgrade the coop binary
-coop update --box-only   # just prepare this project's box image
+coop update              # the binary, then the project's box image
+coop update --self-only  # only the coop binary
+coop update --box-only   # only this project's box image
+coop update --check      # report updates and builds, change nothing
 ```
 
 `coop update` prepares the image for the project's network mode, using the definitions of the
