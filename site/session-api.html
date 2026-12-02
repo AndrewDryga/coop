@@ -172,8 +172,10 @@ coop sessions fleet invite &#34;$state&#34; vm-b build &gt; vm-b.token
 The command prints the job reference. The pool name selects eligible workers. Each target must
 select its account explicitly, for example <code>claude:sonnet@work</code>. A GitHub App can supply source
 access. The standalone controller waits for a worker reporting all selected model accounts as
-signed in. You can copy a signed-in account between Coop installations with the offline transfer described in <code>coop help credentials transfer</code>. For controller-managed credentials, enroll the workers in Ryker and use its local
-<code>scripts/compose.sh fleet-submit</code> command. Ryker authorizes model requests on the controller.</p>
+signed in. You can copy a signed-in account between co:op installations with the offline transfer
+described in <code>coop help credentials transfer</code>. For controller-managed credentials, enroll the
+workers in Ryker and use its local <code>scripts/compose.sh fleet-submit</code> command. Ryker authorizes
+model requests on the controller.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run your own controller code example" tabindex="0"><code class="language-bash">coop sessions fleet workers &#34;$state&#34;
 coop sessions fleet submit &#34;$state&#34; build job.json prompt.txt
 coop sessions fleet status &#34;$state&#34; job-1
@@ -189,14 +191,14 @@ provider account the same name on all workers. Use <code>limit-account &#34;$sta
 Fresh exhausted usage windows can defer placements until their reset. Each fallback and preset
 account holds a permit for the job&#39;s lifetime.</p>
 <p>Docker workers measure the daemon&#39;s CPU and memory. The worker holds back one quarter for the host.
-For Compose jobs set <code>runtime.max_services</code> to the number of sidecars the job may start. The
-controller reserves the per-container limits for the agent and each allowed sidecar. A normal
+For Compose jobs set <code>runtime.max_services</code> to the number of services the job may start. The
+controller reserves the per-container limits for the agent and each allowed service. A normal
 invitation waits for a machine report before offering jobs. An operator can explicitly admit a
 slot-only worker with <code>invite &lt;state-dir&gt; &lt;worker&gt; &lt;pool&gt; --slots-only</code>. That mode uses the
 worker&#39;s slot report for placement and accepts jobs without a Compose stack.</p>
 <p>For private GitHub sources, pass a final configuration file to <code>serve</code> with numeric <code>app_id</code>,
 numeric <code>installation_id</code>, and <code>private_key_file</code> pointing to a private PEM file on the controller.
-The App needs read access to repository contents. Each source grant names a repository from the
+The App needs read access to repository contents. Each source grant identifies a repository from the
 assigned job and carries a single-repository installation token. Without an App, source access
 uses anonymous GitHub reads.</p>
 <p><code>drain</code> stops new placements on a worker while it finishes assigned jobs. <code>resume</code> enables
@@ -214,11 +216,11 @@ relative to that clone. For example,</p>
 </code></pre></div>
 <p>The controller authenticates the archive and holds it encrypted. The first assigned
 worker verifies it against the job and managed commit before it can start a turn.
-Coop includes tracked working changes and unpublished commits, and rejects hidden
+co:op includes tracked working changes and unpublished commits, and rejects hidden
 files, unresolved conflicts, dirty submodules, and changes to the approved project setup.
 Subsequent recovery uses the worker&#39;s last saved checkpoint.</p>
 <p>Use an existing output directory and a clone that contains the job&#39;s base commit, any upstream commit the worker rebased onto, and the pinned objects for initialized submodules. The wrapper
-streams the saved workspace to <code>coop sessions fleet checkout</code>. Coop validates the checkpoint
+streams the saved workspace to <code>coop sessions fleet checkout</code>. co:op validates the checkpoint
 and its task identity, reconstructs the Git objects, and prints the path of a fresh checkout.
 You can inspect the recovered commits and any tracked or untracked edits there. The source
 clone keeps its working tree and index, including edits made while the worker was running.</p>
@@ -269,7 +271,7 @@ coop sessions doctor --socket /var/lib/coop-sessions/control.sock --json
 </code></pre></div>
 <p>The local socket and state are private to the worker&#39;s OS account. Never mount the socket into a
 model&#39;s box or expose it through an unauthenticated proxy. Connecting out to a controller doesn&#39;t
-by itself prove that the controller can be trusted, so co:op verifies the TLS connection before it
+prove that the controller can be trusted, so co:op verifies the TLS connection before it
 sends an enrollment token or accepts work.</p>
 </section><section class="doc-section reference-section" id="session-authority"><h2>Session authority</h2>
 <p>Your controller supplies one job, which sets the session&#39;s source, model targets, repository access,
@@ -295,7 +297,7 @@ incomplete tree.</p>
 <h3 id="job-network-rules">Job network rules</h3>
 <p>A job&#39;s <code>egress.mode</code> is <code>open</code>, <code>none</code> or <code>filtered</code>. Only a filtered job may list <code>egress.rules</code>,
 and only a filtered job may set <code>export_destinations</code>. The rules are the ones
-<a href="networking.html#supported-today"><code>coop net</code></a> enforces, written as JSON. Each rule&#39;s <code>to</code> names
+<a href="networking.html#supported-today"><code>coop net</code></a> enforces, written as JSON. Each rule&#39;s <code>to</code> holds
 exactly one <code>domain</code> or <code>cidr</code>:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="Job network rules code example" tabindex="0" data-copy-source=""><code class="language-json">{&#34;mode&#34;: &#34;filtered&#34;, &#34;export_destinations&#34;: false, &#34;rules&#34;: [
   {&#34;to&#34;: {&#34;cidr&#34;: &#34;203.0.113.7/32&#34;}, &#34;protocol&#34;: &#34;icmp&#34;, &#34;types&#34;: [&#34;8&#34;]},
@@ -304,7 +306,7 @@ exactly one <code>domain</code> or <code>cidr</code>:</p>
 ]}
 </code></pre></div>
 <p>A <code>domain</code> takes <code>protocol: &#34;tls&#34;</code> and its <code>ports</code>. A <code>cidr</code> takes <code>tcp</code> or <code>udp</code> with <code>ports</code>, or
-<code>icmp</code> with <code>types</code>. ICMP types are JSON strings; <code>&#34;8&#34;</code>, an echo request, is the one a filtered box
+<code>icmp</code> with <code>types</code>. ICMP types are JSON strings. <code>&#34;8&#34;</code>, an echo request, is the one a filtered box
 supports. Don&#39;t list a <code>provider</code> selector: this release has no optional provider features, and
 each job target&#39;s own provider endpoints are allowed without a rule. A job that lists one is refused
 when it is created.</p>
@@ -312,7 +314,7 @@ when it is created.</p>
 Write domains in lowercase and an address as a <code>cidr</code> (one IPv4 address is <code>/32</code>, and <code>ip</code> is never
 canonical). Sort ports and ICMP types, without repeats. List each rule once, ordered by the bytes of
 its compact JSON encoding, with keys in the order shown. A wrong rule is refused with
-<code>400 invalid_request</code>. The detail names the rule by its position and says what is wrong with it.
+<code>400 invalid_request</code>. The detail gives the rule&#39;s position and says what is wrong with it.
 For a rule out of canonical form it gives the rule&#39;s canonical spelling, the earlier rule it
 repeats, or the rule it belongs before.</p>
 <h3 id="workspace-storage">Workspace storage</h3>
@@ -391,14 +393,14 @@ connects.</p>
 <li>Every key is present, and <code>null</code> means unknown, never zero.</li>
 <li><code>sign_in</code> is <code>signed_in</code>, <code>not_signed_in</code> or <code>sign_in_again</code>.</li>
 <li><code>checked_at</code> is when the provider last answered, and <code>plan</code>, <code>auth</code>, <code>note</code>, <code>limits</code> and
-<code>reset_credits</code> come from that answer; all are empty until a read succeeds. <code>attempted_at</code> is the
+<code>reset_credits</code> come from that answer. All are empty until a read succeeds. <code>attempted_at</code> is the
 latest read. When it failed, <code>error</code> is <code>sign_in_refused</code> or <code>unavailable</code> and the last answer
 stays, so compare <code>checked_at</code> with <code>attempted_at</code> to tell figures going stale.</li>
-<li><code>used_percent</code> is the share of the window used, as the provider reports it; it can pass 100.
+<li><code>used_percent</code> is the share of the window used, as the provider reports it. It can pass 100.
 <code>remaining</code> is the provider&#39;s own amount, such as a credit balance. <code>available</code> is the provider&#39;s
 word on whether the window can be spent now. A window&#39;s <code>name</code> is the provider&#39;s own, such as
 <code>5-hour</code>, <code>Weekly</code> or a model&#39;s name.</li>
-<li><code>auth</code> names a sign-in with no provider limits to report, such as <code>API key</code>.</li>
+<li><code>auth</code> describes a sign-in with no provider limits to report, such as <code>API key</code>.</li>
 </ul>
 <h3 id="restart-and-recovery">Restart and recovery</h3>
 <p>Stop the connector with <code>SIGINT</code> or <code>SIGTERM</code>. Across restarts, keep the identity file, the entire
@@ -436,14 +438,14 @@ procedure. Don&#39;t delete the identity or journal as a routine reconnect fix.<
 and its index. A cleanly stopped service leaves neither, and the command reads its database as
 it is, so it also tells you whether a stopped worker still has queued turns.</li>
 <li>It never migrates session data. When you inspect the data from a new container image, mount the
-data read-only. That also stops SQLite from creating sidecar files if the service stops during the
-inspection.</li>
+data read-only. That also stops SQLite from creating <code>-wal</code> and <code>-shm</code> files if the service stops
+during the inspection.</li>
 <li>Zero counts mean no queued or running work remains. Still shut the service down gracefully so it
 can finish its runtime cleanup.</li>
 <li>Create and discard operations in the uncertain state stay unresolved and don&#39;t count as running
 work. An uncertain candidate acceptance also stops counting when its intact saved request matches
 a cancelled candidate in a discarded, parked session with no active or queued turns. Its receipt
-stays unresolved; missing or conflicting evidence keeps it counted.</li>
+stays unresolved. Missing or conflicting evidence keeps it counted.</li>
 </ul>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Restart and recovery table"><table class="ref">
 <thead>
@@ -474,7 +476,7 @@ stays unresolved; missing or conflicting evidence keeps it counted.</li>
 <h3 id="upgrading-a-worker">Upgrading a worker</h3>
 <p>A new co:op build may need to convert the worker&#39;s session data when it first opens it, and the
 previous build can&#39;t read that data afterwards. Each build can perform only one upgrade step. If
-the data is older than schema 26, the build stops and names the build that converts it first.
+the data is older than schema 26, the build stops and says which build converts it first.
 Before replacing the worker, check its data with the new build:</p>
 <ol>
 <li>
@@ -513,7 +515,7 @@ own user.</p>
 <tr>
 <td><code>4</code></td>
 <td>The data is too old for this build to convert, or was written by a newer build</td>
-<td>Restart the old build. If the data is too old, first upgrade through a build that uses the session schema named in the message, or start fresh with a new <code>--state</code> directory.</td>
+<td>Restart the old build. If the data is too old, first upgrade through a build that uses the session schema given in the message, or start fresh with a new <code>--state</code> directory.</td>
 </tr>
 <tr>
 <td><code>1</code></td>
@@ -583,13 +585,13 @@ them in portions across turns. Their contents are never appended wholesale to th
 without a <code>Prefer</code> header, <code>Prefer: respond-async</code>. A create sent that way returns <code>202</code> with the
 operation alone. Its <code>headers</code> names must be lowercase, at most 16 of <code>content-type</code>, <code>accept</code>,
 <code>prefer</code>, <code>if-match</code>, <code>x-coop-expected-revision</code> and <code>x-coop-workspace-checkpoint</code>. An inline
-<code>body</code> is JSON of at most 256 KiB. A larger body travels separately, named by <code>body_ref</code> with its
-<code>sha256</code> and <code>byte_size</code>.</p>
+<code>body</code> is JSON of at most 256 KiB. A larger body travels separately, identified by <code>body_ref</code> with
+its <code>sha256</code> and <code>byte_size</code>.</p>
 <p>Two reads come back filtered, so host paths stay on the worker. <code>GET /v1/sessions/{id}/events</code>
 returns each event as the connector narrates it: activity events carry the filtered payload
 described under <a href="#activity-events">Activity events</a>, and lifecycle events other than <code>network</code>
 carry none.
-<code>GET /v1/storage</code> returns only its <code>storage</code> object, the one the hello carries; the per-fork
+<code>GET /v1/storage</code> returns only its <code>storage</code> object, the one the hello carries. The per-fork
 inventory stays on the worker.</p>
 <h3 id="idempotency-keys">Idempotency keys</h3>
 <p>Choose one key for each action and keep using that key when you retry it. If the method, key and
@@ -619,14 +621,14 @@ you&#39;ve verified both the compacted database and its normal backups.</p>
 <p>To restore:</p>
 <ol>
 <li>Stop the daemon.</li>
-<li>Move <code>session.sqlite</code> and both possible <code>-wal</code> and <code>-shm</code> sidecars aside together.</li>
+<li>Move <code>session.sqlite</code> and both possible <code>-wal</code> and <code>-shm</code> files aside together.</li>
 <li>Install the backup as an owner-only <code>session.sqlite</code>.</li>
 <li>Restart.</li>
 <li>Verify with <code>coop sessions doctor</code> before deleting the files you moved aside.</li>
 </ol>
 <h3 id="fencing-an-uncertain-mutation">Fencing an uncertain mutation</h3>
 <p>Your controller may withdraw permission for a session create or turn submission after saving the
-request, without knowing whether the worker received it. Don&#39;t resend the request just to find out
+request, without knowing whether the worker received it. Don&#39;t resend the request to find out
 what to stop, because that could start work you no longer want. Fence it instead. A fence blocks
 the request unless the worker has already accepted it.</p>
 <p>Call <code>POST /v1/operations/fence</code> with the original request&#39;s idempotency key and an envelope
@@ -705,7 +707,7 @@ idle-runtime cleanup every minute without interfering with an active turn. A tur
 successfully stays successful if cleanup fails, and the background cleaner retries and logs the
 error. A turn that failed only at cleanup fails with <code>session_cleanup_error</code>. If the turn had
 already failed, its <code>error_code</code> and <code>error_detail</code> describe that first failure, and the cleanup
-failure appears only in the daemon log next to it.</p>
+failure appears only in the daemon log, with the first failure.</p>
 <p>A clean stop (SIGTERM) ends a running turn&#39;s process and box the same way, but leaves the turn
 itself for the next start to settle, as after a crash. On restart:</p>
 <ul>
@@ -805,10 +807,10 @@ use up one of those review attempts.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>On Docker workers, Coop reserves one quarter of the daemon CPU and RAM for other work and
+<p>On Docker workers, co:op reserves one quarter of the daemon CPU and RAM for other work and
 calculates the shared slot count from the remaining CPU budget (one slot per 250 millicores,
 with at least one slot). Each active or warm session reserves its requested CPU and memory,
-including approved sidecars. Workers without a machine report use four shared slots. The
+including approved services. Workers without a machine report use four shared slots. The
 session, turn and workspace counts all describe the same pool. Time
 spent waiting in the queue doesn&#39;t count toward a turn&#39;s model timeout. If cleanup fails, the
 process keeps its slot until cleanup succeeds. At startup, the worker reports busy with zero free
@@ -820,7 +822,7 @@ read data or clean up existing work.</p>
 <p>After a worker restart, an unused prepared read-only session may retain a warm-process receipt
 whose owner cannot be checked here. co:op quarantines that session before admitting new work,
 preserves its files and receipt, and checks its exact runtime labels separately. Create a fresh
-session for new work; quarantine retirement preserves the old workspace and history.</p>
+session for new work. Quarantine retirement preserves the old workspace and history.</p>
 <p><code>/v1/storage</code> measures the disk blocks allocated to files, not the file sizes that applications
 report. It reads file metadata without opening file contents, so it can count private session data
 without reading the credentials in it.</p>
@@ -841,14 +843,14 @@ configuration, index and outputs, and a primary fork also keeps its own branch a
 base history its job approved. Private caches stay separate for each controller and workspace and
 for each repository binding.</p>
 <p>Only read-only jobs with a frozen source use immutable snapshots. Checkpoint and restore keep independent payloads.</p>
-<p>After a Docker-volume copy, a complete current snapshot receipt may name old inodes.
+<p>After a Docker-volume copy, a complete current snapshot receipt may record old inodes.
 A new session preserves that cache under <code>.cache-held-*</code> and rebuilds from its authorized
 frozen source. It never rewrites the old receipt or changes existing session projections.
 Held bytes remain counted as protected storage. The upgrade check reports copied caches
-as rebuildable and held copies as preserved; malformed or unsupported receipts still refuse.</p>
-<p>Existing read-only primary workspaces whose current receipt names a copied inode are
+as rebuildable and held copies as preserved. Malformed or unsupported receipts still refuse.</p>
+<p>Existing read-only primary workspaces whose current receipt records a copied inode are
 quarantined at startup. Their files and completed-turn history stay intact. Explicit quarantine
-retirement removes only session custody; it neither repairs ownership nor proves runtime cleanup.</p>
+retirement removes only session custody. It neither repairs ownership nor proves runtime cleanup.</p>
 <p>A missing, damaged or newer ownership receipt stops co:op from reusing the shared data, and an
 unsupported receipt also prevents destructive cleanup. Local fork commands and other writable mounts
 can&#39;t take over a read-only primary whose creation was interrupted. The normal authorized discard
@@ -912,11 +914,11 @@ controller&#39;s reply.</p>
 <li><code>expected_job_digest</code>: the SHA-256 digest of the job&#39;s canonical representation.</li>
 <li><code>controller_tools</code> (optional): connects the session to your controller&#39;s authenticated tool
 endpoint.</li>
-<li><code>secrets</code> (optional): the value of each secret the job&#39;s <code>secrets</code> field names. See
+<li><code>secrets</code> (optional): the value of each secret the job&#39;s <code>secrets</code> field lists. See
 <a href="#api-secrets-in-remote-sessions">API secrets in remote sessions</a>.</li>
 </ul>
 <p>co:op refuses a job that is missing a required field, has an unknown field or would change when
-co:op normalizes it. The error is <code>invalid_request</code>, and its detail names the problem.</p>
+co:op normalizes it. The error is <code>invalid_request</code>, and its detail describes the problem.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Sessions code example" tabindex="0"><code class="language-bash">curl --unix-socket &#34;$SOCKET&#34; \
   -H &#39;Content-Type: application/json&#39; \
   -H &#39;Idempotency-Key: controller:create:01J...&#39; \
@@ -987,7 +989,7 @@ separate source selector.</p>
 }
 </code></pre></div>
 <p>These are canonical repository-relative paths resolved by the controller at the frozen source.
-An empty Dockerfile uses the shared image; an empty Compose path starts no services. Retained jobs
+An empty Dockerfile uses the shared image. An empty Compose path starts no services. Retained jobs
 without this field keep their exact authority and digest. Send runtime-bearing jobs only to workers
 advertising <code>project-runtime:1</code>, proven by <code>project_runtime_versions: [1]</code> on the local daemon.
 The runtime&#39;s <code>environment</code> holds frozen project defaults, with a 64 KiB limit measured as escaped
@@ -995,29 +997,29 @@ JSON. Candidate <code>review.env</code> overrides those defaults. The job&#39;s 
 <code>check.environment</code> remain controller authority and override candidate values.</p>
 <p>A job target may end its model and effort with <code>+fast</code> (<code>codex:gpt-6.2-sol/medium+fast@default</code>) to
 run in the provider&#39;s fast mode. Send one only to a worker advertising <code>fast-target:1</code>, proven by
-<code>fast_target_versions: [1]</code> on the local daemon; an older worker refuses the target.</p>
+<code>fast_target_versions: [1]</code> on the local daemon. An older worker refuses the target.</p>
 <p>A job can also include a version 1 <code>preset</code>. Its <code>name</code>, <code>lead_prompt</code> and ordered
 <code>roles</code> are frozen alongside the job&#39;s lead <code>targets</code>. Each role carries <code>name</code>,
 <code>mode</code>, <code>targets</code>, routing hints in <code>when</code>, and the contents of its <code>prompt</code>.
-Every target names one explicit account. A read-only job can use consult or
+Every target includes one explicit account. A read-only job can use consult or
 native roles. A delegate needs a writable job. The connector proves
-<code>job-preset:1</code> before a controller places one. To export a global recipe with
+<code>job-preset:1</code> before a controller places one. To export a global preset with
 its current prompts and default accounts, run <code>coop presets NAME --export-job</code>.
 The output contains the job&#39;s <code>targets</code> and <code>preset</code> fields. Publish a new export
-when approving a changed recipe. Admitted jobs keep their original contents.</p>
+when approving a changed preset. Admitted jobs keep their original contents.</p>
 <p>After each prompt, the worker records a <code>preset.peer</code> event for each configured role.
-Each event names the role, its mode, its reported status and its failed attempt count.
+Each event gives the role, its mode, its reported status and its failed attempt count.
 Consult and delegate wrappers report calls from that prompt, including unsuccessful attempts before a fallback.
 Statuses are <code>answered</code>, <code>failed</code>, <code>not_called</code> and <code>unknown</code>. Native roles and incomplete reports
 show <code>unknown</code>. The same worker process can handle several prompts, each with its own report.</p>
 <p>Work gets its own Compose project and default network, and services get finite job resource caps.
-At least one service must join the default network; custom-only network topologies are refused
+At least one service must join the default network. Custom-only network topologies are refused
 before startup. Service aliases and additional project networks are preserved. Required setup
 failures stop the command. Host ports and globally named/external volumes are refused or
-removed from the job setup. Named data volumes survive ordinary turns on the same worker;
-anonymous volumes and tmpfs are disposable. Final discard removes owned containers, networks and
+removed from the job setup. Named data volumes survive ordinary turns on the same worker.
+Anonymous volumes and tmpfs are disposable. Final discard removes owned containers, networks and
 named volumes before deleting the workspace, using immutable labels even if project files changed.
-A replacement worker reconstructs test services; checkpoints do not transfer database volumes.
+A replacement worker reconstructs test services. Checkpoints do not transfer database volumes.
 An open controller job exposes its service catalog at <code>GET /v1/sessions/{id}/services</code>.
 Each entry identifies the service name, declared numeric TCP <code>expose</code> ports, runtime state and
 current full container ID. A missing service has state <code>absent</code>. For a present container,
@@ -1055,7 +1057,7 @@ or GitHub token in this document.</p>
 then downloads Git and LFS data directly from GitHub and verifies the complete working tree.
 Repository files such as <code>.gitmodules</code> and <code>.lfsconfig</code> can&#39;t redirect those authenticated requests.
 The job fails if history or LFS files are missing, submodule commit references don&#39;t match, or
-there isn&#39;t enough disk space. When GitHub answers that a commit or ref the job names doesn&#39;t
+there isn&#39;t enough disk space. When GitHub answers that a commit or ref the job refers to doesn&#39;t
 exist, the worker tries 3 times in all, with a fresh grant each time, because a commit pushed a
 moment ago can be missing for a short while. Then the create command fails with <code>invalid_command</code>
 and the detail &#34;private Coop API request was rejected before it was sent: a commit or ref the job
@@ -1087,7 +1089,7 @@ state, prompts and credentials.</p>
 <tr>
 <td><code>GET</code></td>
 <td><code>/v1/sessions?after=&lt;session_<wbr/>id&gt;&amp;limit=100</code></td>
-<td>Oldest first. <code>limit</code> is <code>1..1000</code>. To read the next page, pass the last session ID you received as <code>after</code>; an empty page means you have seen every session. An unknown <code>after</code> is <code>400 invalid_<wbr/>request</code>.</td>
+<td>Oldest first. <code>limit</code> is <code>1..1000</code>. To read the next page, pass the last session ID you received as <code>after</code>. An empty page means you have seen every session. An unknown <code>after</code> is <code>400 invalid_<wbr/>request</code>.</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -1097,7 +1099,7 @@ state, prompts and credentials.</p>
 <tr>
 <td><code>POST</code></td>
 <td><code>/v1/sessions/{session_<wbr/>id}/prepare</code></td>
-<td><code>expected_<wbr/>revision</code>. The job must turn on warm execution. Returns the session; prepare records no operation. A failure to start uses the code a failed turn would carry: retry <code>503</code> <code>warm_<wbr/>limit_<wbr/>reached</code> (all warm slots busy), <code>rate_<wbr/>limited</code> or <code>acp_<wbr/>timeout</code> later; fix the session for <code>409</code> <code>credential_<wbr/>projection_<wbr/>error</code> or <code>invalid_<wbr/>session_<wbr/>target</code>; <code>500</code> <code>acp_<wbr/>process_<wbr/>error</code> or <code>acp_<wbr/>protocol_<wbr/>error</code> means the agent process failed; <code>503</code> <code>session_<wbr/>cleanup_<wbr/>error</code> means a runtime is waiting for cleanup.</td>
+<td><code>expected_<wbr/>revision</code>. The job must turn on warm execution. Returns the session. Prepare records no operation. A failure to start uses the code a failed turn would carry. Retry <code>503</code> <code>warm_<wbr/>limit_<wbr/>reached</code> (all warm slots busy), <code>rate_<wbr/>limited</code> or <code>acp_<wbr/>timeout</code> later. Fix the session for <code>409</code> <code>credential_<wbr/>projection_<wbr/>error</code> or <code>invalid_<wbr/>session_<wbr/>target</code>. <code>500</code> <code>acp_<wbr/>process_<wbr/>error</code> or <code>acp_<wbr/>protocol_<wbr/>error</code> means the agent process failed. <code>503</code> <code>session_<wbr/>cleanup_<wbr/>error</code> means a runtime is waiting for cleanup.</td>
 </tr>
 <tr>
 <td><code>POST</code></td>
@@ -1106,7 +1108,7 @@ state, prompts and credentials.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>A session stored in <code>readonly</code> or <code>bare</code> mode is quarantined at startup and never runs; a new turn
+<p>A session stored in <code>readonly</code> or <code>bare</code> mode is quarantined at startup and never runs. A new turn
 returns <code>invalid_session_state</code>. Retire its record as described under quarantine, or close and
 discard it with a co:op build at or before commit 29133b0e.</p>
 <h4 id="task-binding">Task binding</h4>
@@ -1166,8 +1168,8 @@ Repeating the exact binding leaves the session unchanged.</p>
 </table></div></div>
 <p>A credential found in newly exported content refuses capture with HTTP 409
 <code>invalid_session_state</code>, including on replay of the same operation key. The workspace remains
-intact and no checkpoint bundle is published; correct the content before requesting a new capture.
-One case answers <code>503</code> instead, when the job&#39;s default branch couldn&#39;t be checked; the table
+intact and no checkpoint bundle is published. Correct the content before requesting a new capture.
+One case answers <code>503</code> instead, when the job&#39;s default branch couldn&#39;t be checked. The table
 under the v2 checkpoint description lists every answer.</p>
 <p>Other workspace states you can fix also refuse with <code>409 invalid_session_state</code> and say why:
 unresolved Git conflicts, changed submodules, an untracked link or special file, too many or too
@@ -1193,20 +1195,20 @@ commits, the final tracked tree, untracked files and task state. Restoring it re
 HEAD and working tree, but not the original split between staged and unstaged changes. The bundle
 holds files only, so restore recreates the four task-state folders of <code>.agent/tasks</code> itself.
 Other empty folders are not restored.</p>
-<p>A checkpoint leaves out Git objects the restoring worker can fetch on its own from the job&#39;s
+<p>A checkpoint leaves out Git objects the restoring worker can fetch from the job&#39;s
 authorized source. That always covers the session&#39;s base. When the work was rebased onto, or merged,
 a newer commit of the job&#39;s default branch, it can cover that commit&#39;s history too. Capture looks
 for such a commit only after the export finds a credential. It then refreshes the job&#39;s source
 through the controller&#39;s grant, as review does, and uses the newest commit the work shares with
 the default branch. Refs, remotes and config in the workspace never count, because the agent can
 write them. Every object that still travels is scanned again, so a credential the task added
-refuses capture even if a later commit removed it. The bundle manifest names the commit as
+refuses capture even if a later commit removed it. The bundle manifest records the commit as
 <code>upstream_revision</code>.</p>
 <p>Only the default branch counts. History from another branch, from a pull request or pinned commit
 past the session&#39;s base, and every LFS file, upstream ones included, travels and is scanned. The
 refusal says which case it met, never what matched and never a file path. A Git match can be a
 commit message, a file name, or a file that many paths or commits share, so there is often no one
-path to name. A path is also text the agent chose, and a file named after a token would put that
+path to report. A path is also text the agent chose, and a file named after a token would put that
 token in the answer. To find the match, run your own secret scan over the commits past the base,
 their messages included, and over the untracked files:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Workspace checkpoints table"><table class="ref">
@@ -1242,8 +1244,8 @@ their messages included, and over the untracked files:</p>
 <p>LFS files stay in the checkpoint even when they come from the upstream commit. The worker&#39;s
 refresh downloads LFS content only for the job&#39;s selected commit and the current default head, not
 for every commit between the base and the upstream, so a restoring worker can&#39;t yet fetch and
-verify those files on its own. Leaving them out would also change what a worker advertising <code>checkpoint-upstream:1</code> must
-be able to restore.</p>
+verify those files from the job&#39;s source. Leaving them out would also change what a worker
+advertising <code>checkpoint-upstream:1</code> must be able to restore.</p>
 <p>Restore refreshes the replacement session&#39;s source the same way and requires that exact commit to
 be in the default branch&#39;s history. Every refusal comes before any file changes:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Workspace checkpoints table"><table class="ref">
@@ -1260,7 +1262,7 @@ be in the default branch&#39;s history. Every refusal comes before any file chan
 </tr>
 <tr>
 <td><code>409 invalid_<wbr/>session_<wbr/>state</code>, <code>... which the job&#39;s default branch no longer holds ...</code></td>
-<td>The refresh worked, and the default branch no longer contains the commit, for example after a force-push. The refused key keeps this answer, and the replacement session stays unused. Retrying won&#39;t help while the branch lacks the commit. If the branch gets the commit back (a force-push undone, or a refresh that read a default head from just before a push), retry with a new idempotency key on the same session.</td>
+<td>The refresh worked, and the default branch no longer contains the commit, for example after a force-push. The refused key keeps this answer, and the replacement session stays unused. Retrying won&#39;t help while the branch lacks the commit. If the branch gets the commit back (a force-push undone, or a refresh that read a default head from before a push), retry with a new idempotency key on the same session.</td>
 </tr>
 <tr>
 <td><code>409 invalid_<wbr/>session_<wbr/>state</code>, <code>... the controller refuses read access ...</code> or <code>... has no job authority</code></td>
@@ -1271,11 +1273,11 @@ be in the default branch&#39;s history. Every refusal comes before any file chan
 <p>A restore that resumes after a crash already proved the commit before it started changing files,
 so it checks only the worker&#39;s own copy and doesn&#39;t need the network again. If that copy lost the
 commit, it answers <code>503 repository_unavailable</code>.</p>
-<p>A worker that can restore a bundle naming <code>upstream_revision</code> advertises <code>checkpoint-upstream:1</code>.
+<p>A worker that can restore a bundle with <code>upstream_revision</code> advertises <code>checkpoint-upstream:1</code>.
 Restore such a checkpoint only on such a worker. The manifest is the bundle&#39;s first member, so a
 controller can read the field there, or it can place every restore on a worker with the
 capability. A checkpoint from v15.0.0 has no <code>upstream_revision</code> and restores as before. A worker
-older than this change, v15.0.0 included, can&#39;t restore a bundle that names one. It reads the
+older than this change, v15.0.0 included, can&#39;t restore a bundle that has one. It reads the
 unknown field as a malformed manifest, answers <code>500 internal_error</code> and changes no file. Retrying
 there won&#39;t help.</p>
 <p>To recover a retained workspace whose capture was refused only because of credentials already in
@@ -1358,7 +1360,7 @@ confirm cleanup, the API returns <code>503 session_cleanup_error</code>. The can
 <p>That failed operation is finished: retrying its idempotency key returns the same failure. After
 the background cleaner or an operator fixes cleanup, fetch the current candidate and submit your
 decision with a new idempotency key.</p>
-<p>A turn&#39;s <code>controller_tools</code> replaces the session&#39;s tool endpoint for that turn only; without it
+<p>A turn&#39;s <code>controller_tools</code> replaces the session&#39;s tool endpoint for that turn only. Without it
 the turn uses the session&#39;s. Sessions and turns report the binding they used as
 <code>controller_tools_digest</code>, never its token.</p>
 <p>The public turn response excludes the prompt, idempotency data, <code>min_target_index</code> and
@@ -1371,7 +1373,7 @@ logs in that response.</p>
 <code>max_turn_requests</code> (it hit its request limit) and <code>refusal</code> (it declined) still complete the turn
 with whatever reply the agent gave, so check the reason before you treat <code>assistant_message</code> as
 final. With semantic validation, the candidate carries the reason while it waits and keeps it when
-you accept it. A turn the agent ends with an error fails with <code>acp_agent_error</code>; <code>acp_cancelled</code>
+you accept it. A turn the agent ends with an error fails with <code>acp_agent_error</code>. <code>acp_cancelled</code>
 means the turn was really cancelled.</p>
 <p>A completed turn includes <code>usage</code> when the adapter reports it. The fields are <code>input_tokens</code>,
 <code>cached_input_tokens</code>, <code>output_tokens</code>, <code>reasoning_tokens</code> and, when available, the provider&#39;s
@@ -1389,13 +1391,13 @@ turn&#39;s <code>.coop-output/&lt;turn_id&gt;</code> directory. Each record has 
 media type, a SHA-256 digest and the exact byte count, but not the image itself. Download it
 through the raw endpoint, which returns the saved file with matching <code>Content-Type</code>,
 <code>Content-Length</code> and <code>ETag</code> headers. The saved file can&#39;t change. An artifact ID the turn doesn&#39;t
-have answers <code>404 turn_not_found</code> with the detail <code>output artifact not found</code>; a missing turn
+have answers <code>404 turn_not_found</code> with the detail <code>output artifact not found</code>. A missing turn
 keeps the detail <code>turn not found</code>.</p>
 <p>co:op captures image blocks and embedded image resources from ACP tool updates in output order,
 naming them <code>generated-1.&lt;ext&gt;</code>, <code>generated-2.&lt;ext&gt;</code> and so on. Image bytes don&#39;t count toward
 the text transcript limit.</p>
 <p>co:op inspects text tool updates one frame at a time and then discards them, so a long turn doesn&#39;t
-fail just because its tool updates add up to a large transcript. Separate limits still apply to
+fail only because its tool updates add up to a large transcript. Separate limits still apply to
 assistant text, each incoming frame, the turn&#39;s duration and saved output artifacts.</p>
 <p>Only PNG, JPEG, WebP and GIF are accepted. A turn returns at most five images. Images from tool
 updates and files in the turn&#39;s directory share that limit, and a repeated image is kept once. A
@@ -1412,7 +1414,7 @@ is still running, and removes the box. The cancel request waits about 15 seconds
 cleanup, in both network modes, and answers with the <code>cancelled</code> turn once the cleanup is proven.
 The wait is capped because a connected worker sends its write requests one at a time, so other
 sessions&#39; requests to the same worker wait behind a cancel. A cleanup still running when the wait
-ends, or a process that could not be stopped, answers <code>operation_uncertain</code>; read the turn later,
+ends, or a process that could not be stopped, answers <code>operation_uncertain</code>. Read the turn later,
 since the operation settles once the cleanup finishes. This doesn&#39;t undo actions already taken in
 external systems.</p>
 <h3 id="events">Events</h3>
@@ -1491,7 +1493,7 @@ for every turn. In the payload:</p>
 <ul>
 <li>Destinations are grouped and capped, with an <code>omitted_destinations</code> count.</li>
 <li>Alerts are capped.</li>
-<li><code>evidence_id</code> names the saved event that <code>coop net blocked</code> can open.</li>
+<li><code>evidence_id</code> identifies the saved event that <code>coop net blocked</code> can open.</li>
 </ul>
 <p>The event follows the same disclosure rules as the network routes. A destination appears only when
 the session job set <code>egress.export_destinations: true</code>.</p>
@@ -1563,9 +1565,9 @@ and <code>bytes</code>, while the text co:op wrote around them is a <code>text</
 large. <code>blocks</code> lists the attached images and resources by <code>type</code>, <code>name</code>, <code>media_type</code>, <code>sha256</code>
 and <code>bytes</code>. Rebuild the text from your own prompt and compare digests to prove what the model got.</p>
 <p>The connector forwards <code>prompt.sent</code> too, without <code>checkout_root</code>. It sends a <code>text</code> part that
-looks like a secret, names the checkout path or is too large as <code>withheld</code>, with a <code>reason</code>. It leaves out <code>last_kind</code> from <code>provider.alive</code>, <code>option_id</code>
-from <code>permission.decided</code> and <code>reason</code> from <code>activity.elided</code>, which only the worker&#39;s own events
-route carries.</p>
+looks like a secret, contains the checkout path or is too large as <code>withheld</code>, with a <code>reason</code>. It
+leaves out <code>last_kind</code> from <code>provider.alive</code>, <code>option_id</code> from <code>permission.decided</code> and <code>reason</code>
+from <code>activity.elided</code>, which only the worker&#39;s own events route carries.</p>
 <p>A turn fails with <code>acp_quiet</code> if the model sends nothing for 15 minutes after its tools have
 answered. Only the model&#39;s text, thoughts, plans and tool calls count as output, and liveness events
 don&#39;t. This timeout doesn&#39;t apply before the first tool finishes or while a tool is running. The
@@ -1623,7 +1625,7 @@ you page through the result. If it changes, start again at offset zero so you do
 from different patches. The <code>truncated</code> field is true whenever the response contains less than the
 complete patch.</p>
 <p>For an operator fleet verification job, request the unpaged changes with
-<code>verification_turn</code> and <code>candidate_sha256</code>. Coop checks that exact pending candidate
+<code>verification_turn</code> and <code>candidate_sha256</code>. co:op checks that exact pending candidate
 and finishes runtime cleanup before computing <code>working_source_digest</code>. The digest
 covers HEAD, the index, the tracked working tree and unignored untracked files.
 The bound task&#39;s generated artifacts travel in its checkpoint. Other untracked
@@ -1756,7 +1758,7 @@ can&#39;t change. If the host can&#39;t read the network registry, those setting
 affected sections report that they couldn&#39;t be read. Before its first run, a filtered session
 reports <code>no_run</code> and a <code>provisional</code> receipt with <code>run_count</code> <code>0</code>, not an empty activity counter.
 A session&#39;s run records are kept for as long as the session, so an old session&#39;s evidence and its
-final receipt stay as they were; only runs that belong to no session expire after 90 days.</p>
+final receipt stay as they were. Only runs that belong to no session expire after 90 days.</p>
 <p>Counters are unsigned decimal strings so JavaScript clients can preserve values above 2^53
 without rounding them. A <code>null</code> counter means the metric was not measured, never that it was
 <code>0</code>.</p>
@@ -1842,7 +1844,7 @@ it continues to use the worker-configured image, or locked filtered client image
 source, the result can&#39;t be published. The worker also refuses to publish a review whose check
 failed. A review with no configured check, or with a check that couldn&#39;t start, reports
 <code>publishable: false</code>, but the worker still publishes it as a new draft PR when your controller
-grants that; this lets a person approve sharing a draft that was never checked. Updating an
+grants that. This lets a person approve sharing a draft that was never checked. Updating an
 existing PR always needs a passed check.</p>
 <p>When your controller authorizes publication, the change may edit CI workflows. Running repository
 checks is part of the authorized task and doesn&#39;t need a separate human approval. The scan still
@@ -1936,8 +1938,8 @@ status again, as other mutations do. It never answers <code>202</code> for a pub
 <li><code>refused</code>, with a stable error code</li>
 </ul>
 <p>Treat any <code>error_code</code> you don&#39;t recognise on a <code>refused</code> publication as a final refusal: don&#39;t
-retry it, and publish to a new branch. Ignore fields you don&#39;t recognise in a publication result;
-later versions may add codes and fields.</p>
+retry it, and publish to a new branch. Ignore fields you don&#39;t recognise in a publication result.
+Later versions may add codes and fields.</p>
 <p>The worker requests fresh credentials from your authenticated controller at
 <code>POST /v1/coop-workers/jobs/{job_ref}/publication-grants</code>. The request identifies the session,
 job digest, review operation, original command key, repository and exact publication request.
@@ -1963,11 +1965,11 @@ branch is refused with <code>publication_existing_pull_request_changed</code> wh
 own exists for it, so close that PR and publish to a new branch.</p>
 <p>The worker never adopts, reopens or pushes to a branch whose PR someone else opened, even after
 that PR is closed. When every PR GitHub lists for the branch is closed and none is the App&#39;s own,
-the publish is refused with <code>publication_branch_has_closed_pull_request</code>, and the result names the
+the publish is refused with <code>publication_branch_has_closed_pull_request</code>, and the result gives the
 newest of them. The worker looks before it pushes, so this refusal normally comes before anything
 is written. It looks again after the push, before it opens a PR, so when such a PR appears in
 between, the refusal comes after the branch was pushed but never after a PR write. Only the first
-100 PRs for the branch are read; when there are that many, the refusal is
+100 PRs for the branch are read. When there are that many, the refusal is
 <code>publication_existing_pull_request_changed</code> instead, since an open PR could be among the rest:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="Publish a reviewed candidate code example" tabindex="0" data-copy-source=""><code class="language-json">{
   &#34;status&#34;: &#34;refused&#34;,
@@ -1983,11 +1985,11 @@ equals both that expected head and the job&#39;s selected commit, with a passed 
 candidate. The worker proves the candidate
 descends from it, renews the controller grant after preparation, checks the PR again, and pushes
 with an explicit lease for that exact old commit. A newer or deleted branch is never overwritten.
-This mode never creates a PR or changes its title, body or draft state; <code>title</code> and <code>body</code> remain
+This mode never creates a PR or changes its title, body or draft state. <code>title</code> and <code>body</code> remain
 required bounded strings in the request but are unused in this mode.</p>
 <p>A confirmed push has a receipt even when the subsequent PR read fails or observes changed
 metadata. GitHub&#39;s PR view can lag a push by a few seconds, so the worker reads the PR again for
-up to 15 seconds before it reports <code>published_target_unverified</code>; it reports <code>published</code> only
+up to 15 seconds before it reports <code>published_target_unverified</code>. It reports <code>published</code> only
 after it sees the pushed commit on the PR. These results carry <code>target_observation</code> alongside the
 original branch, commit and PR identity. Its state is <code>changed_after_push</code> or
 <code>unverified_after_push</code>, with the bounded observed refs, repository IDs, head and PR state when
@@ -1999,7 +2001,7 @@ even if the branch has changed since. If an earlier attempt has no confirmed res
 refused before it sees the branch at the candidate (permission revoked, the branch changed, or a
 PR the App doesn&#39;t own appeared), the terminal code is <code>publication_push_outcome_unverified</code>. A
 refusal found after the worker saw its branch at the candidate keeps its own code. The commit may already have been pushed. Check the
-frozen intent and GitHub history manually; do not automatically retarget or start another fix.</p>
+frozen intent and GitHub history manually. Do not automatically retarget or start another fix.</p>
 <p>The journal is one small file per publish intent in the worker&#39;s <code>publication-results</code> folder. The
 service removes a file only when two things hold: the file was last written more than 30 days ago,
 and the publication operation with the intent&#39;s idempotency key has finished, as <code>succeeded</code> or
@@ -2031,10 +2033,10 @@ what gets published.</p>
 </code></pre></div>
 <p>The discard plan records the session revision, the specific fork instance and its reservation,
 and the workspace&#39;s inode, branch, head, status digest and running, dirty and unmerged states.
-The inode helps detect a replaced directory, but doesn&#39;t prove ownership on its own.</p>
+The inode helps detect a replaced directory, but alone doesn&#39;t prove ownership.</p>
 <p>By default, co:op refuses to discard uncommitted or unmerged work. If your controller has separate
 permission to destroy that work, set <code>accept_dirty</code>, <code>accept_unmerged</code> or both when creating
-the plan. The plan itself still succeeds without them and reports <code>dirty</code> and <code>unmerged</code>; it is the
+the plan. The plan itself still succeeds without them and reports <code>dirty</code> and <code>unmerged</code>. It is the
 discard that refuses.</p>
 <p>Execute that exact plan:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Close and discard code example" tabindex="0"><code class="language-bash">curl --unix-socket &#34;$SOCKET&#34; \
@@ -2043,13 +2045,13 @@ discard that refuses.</p>
   -d &#39;{&#34;plan_operation_id&#34;:&#34;op_...&#34;}&#39; \
   http://localhost/v1/sessions/remote_.../discard
 </code></pre></div>
-<p>Discard first checks that the plan belongs to the session named in the request path, then compares
+<p>Discard first checks that the plan belongs to the session in the request path, then compares
 the current workspace with every recorded detail in the plan. If the plan is stale, the workspace
 was replaced or work is running, nothing is deleted. Otherwise, co:op deletes the fork workspace and
 private ACP state, and saves a record that the session was discarded.</p>
-<p>A <code>plan_operation_id</code> that names some other kind of operation returns <code>400 invalid_request</code>. A plan
-that didn&#39;t finish, or that belongs to another session, returns <code>409 discard_plan_stale</code>: make a new
-plan. Neither attempted anything, so neither is <code>operation_uncertain</code>.</p>
+<p>A <code>plan_operation_id</code> that identifies some other kind of operation returns <code>400 invalid_request</code>. A
+plan that didn&#39;t finish, or that belongs to another session, returns <code>409 discard_plan_stale</code>: make
+a new plan. Neither attempted anything, so neither is <code>operation_uncertain</code>.</p>
 <p>A discard while a publication of the session&#39;s review is still running returns
 <code>409 invalid_session_state</code>, <code>publication must finish before discarding its retained candidate</code>,
 and deletes nothing. A new plan doesn&#39;t help: wait until the publication finishes, then discard
@@ -2058,7 +2060,7 @@ again under a new idempotency key. The same plan still works if the workspace ha
 nothing, and you recover by making a new plan. The detail tells the cases apart:</p>
 <ul>
 <li>If the workspace still matches the plan but the plan lacks the acknowledgement its work needs,
-the detail names the missing flag, for example <code>discard plan lacks accept_unmerged: ...</code>. Make a
+the detail gives the missing flag, for example <code>discard plan lacks accept_unmerged: ...</code>. Make a
 new plan with that flag only if your controller may destroy that work.</li>
 <li>If the workspace or session changed since the plan, the detail is
 <code>discard plan no longer matches workspace state</code>. Inspect the session again before you plan.</li>
@@ -2067,7 +2069,7 @@ new plan with that flag only if your controller may destroy that work.</li>
 old session records without a store-owner binding, v1 reservations, and sessions whose fork record
 or workspace is missing. It also blocks a stored session this build no longer reads: one with no
 saved job, no execution or network mode, or one created in the removed <code>readonly</code> or <code>bare</code> mode.
-The log names the session. These sessions are quarantined: you can&#39;t create or apply a discard
+The log identifies the session. These sessions are quarantined: you can&#39;t create or apply a discard
 plan for them because co:op can&#39;t prove it owns the workspace. You can retire the session record
 instead:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Close and discard code example" tabindex="0"><code class="language-bash">curl --unix-socket &#34;$SOCKET&#34; \
@@ -2080,7 +2082,7 @@ instead:</p>
 <ul>
 <li>Queued turns are marked exhausted.</li>
 <li>A turn that was active when the daemon lost ownership remains in history without changes.</li>
-<li>The workspace, fork reservation, sidecar services and provider&#39;s ACP history are kept.</li>
+<li>The workspace, fork reservation, project services and provider&#39;s ACP history are kept.</li>
 </ul>
 <p>A session that isn&#39;t quarantined is refused with <code>invalid_session_state</code>. The exception is a
 retry after a lost response: a session this endpoint already retired, at exactly the next revision,
@@ -2154,7 +2156,7 @@ and won&#39;t create another workspace until space is freed. If <code>storage.re
 <code>protected_storage_exceeds_budget</code>, you must reduce the protected data itself before the worker can
 accept new workspaces. Read <code>/v1/storage</code> to see what is using space and why it is kept. Place the
 session on another worker or free storage through the appropriate cleanup process. Don&#39;t retry in a
-tight loop or delete protected workspaces just to meet the limit.</p>
+tight loop or delete protected workspaces to meet the limit.</p>
 <p><code>network_unavailable</code> is a <code>503</code>. The worker can&#39;t enforce, or verify that it can enforce,
 the session&#39;s saved network permissions. Check its container runtime and network setup. The
 worker stops execution instead of falling back to open networking. Don&#39;t change a saved job to
@@ -2290,13 +2292,14 @@ carries each value:</p>
  &#34;secrets&#34;: {&#34;GH_TOKEN&#34;: &#34;ghp_...&#34;}}
 </code></pre></div>
 <p>The worker refuses a create whose values don&#39;t match the job&#39;s secrets exactly, a line it can&#39;t
-enforce, or an offline job; a run also refuses a line on a host its own agent signs in to. The
+enforce, or an offline job. A run also refuses a line on a host its own agent signs in to. The
 worker keeps the values in one owner-only file in the session&#39;s private folder, and the session
 database records only their digest. It gives them only to the session&#39;s broker, so the box gets a
-decoy and a response never carries a value. The connector keeps each command, this create included,
-in its owner-only journal until your controller acknowledges it. The repository&#39;s <code>box.secrets</code> and
-the worker&#39;s own <code>coop secrets</code> play no part. Send <code>secrets</code> only to a worker that reports <code>project-secrets:1</code>.
-<code>coop sessions fleet</code> refuses a job with secrets, since it keeps every command it sends.</p>
+fake value and a response never carries a value. The connector keeps each command, this create
+included, in its owner-only journal until your controller acknowledges it. The repository&#39;s
+<code>box.secrets</code> and the worker&#39;s own <code>coop secrets</code> play no part. Send <code>secrets</code> only to a worker that
+reports <code>project-secrets:1</code>. <code>coop sessions fleet</code> refuses a job with secrets, since it keeps every
+command it sends.</p>
 <p>The repository&#39;s <code>box.ssh</code> doesn&#39;t apply to a remote session either: the worker holds no SSH agent
 of yours. Push over HTTPS with a secret instead, as in
 <a href="secrets.html#push-over-https">Push over HTTPS</a>.</p>
