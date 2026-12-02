@@ -389,11 +389,18 @@ func TestAnUnreadablePendingReviewIsAProblemNotAFailure(t *testing.T) {
 	}
 }
 
-// The listing asks whether a loop is running without leaving a lock behind.
+// The listing asks whether a loop is running without leaving a lock behind. The test keeps its own
+// lease registry: a run lock is named after the folder's device and inode, ext4 gives a new temp
+// folder the inode of one another test just deleted, and that test's lock file would then already be
+// in the shared registry.
 func TestLoopRunningProbeCreatesNoLock(t *testing.T) {
+	t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
 	checkout := t.TempDir()
 	neverLocked := func() bool {
-		_, err := lockLoopRun(checkout, false, syscall.LOCK_SH|syscall.LOCK_NB)
+		file, err := lockLoopRun(checkout, false, syscall.LOCK_SH|syscall.LOCK_NB)
+		if err == nil {
+			_ = unlockLeaseFile(file)
+		}
 		return errors.Is(err, os.ErrNotExist)
 	}
 	if loopRunning(checkout) || !neverLocked() {
