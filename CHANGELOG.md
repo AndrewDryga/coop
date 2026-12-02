@@ -11,7 +11,7 @@
 - **Messages say "filtered networking".** Errors about the filtered mode said "restricted
   networking", and `coop net setup` printed `Setting up restricted networking using Docker …`. They
   now use the mode's name. Four Docker errors that also come from project services, builds and the
-  credential broker no longer name a mode, as in `Coop needs a local Docker runtime for this`.
+  credential broker no longer name a mode, as in `a local Docker runtime is required`.
   `coop secrets add` refuses a pasted fake value with `… holds the fake value Coop gives the box,
   not the secret`. Update any script that matched the old text.
 - **Saving a new secret from inside the box: write it under its final name.** The 14.0.0 notes

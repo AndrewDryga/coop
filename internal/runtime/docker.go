@@ -69,7 +69,7 @@ func InspectDocker(ctx context.Context, rt Runtime) (*Docker, error) {
 
 func bindDocker(ctx context.Context, rt Runtime, endpoint, expectedID string, launchAllowed bool) (*Docker, error) {
 	if rt.kind() != runtimeDocker || ctx == nil {
-		return nil, errors.New("Coop needs a local Docker runtime for this")
+		return nil, errors.New("a local Docker runtime is required")
 	}
 	binary, err := exec.LookPath(rt.Name)
 	if err != nil {
@@ -87,7 +87,7 @@ func bindDocker(ctx context.Context, rt Runtime, endpoint, expectedID string, la
 		}
 	}
 	if !validDockerEndpoint(endpoint) {
-		return nil, errors.New("Coop needs an absolute local unix:// Docker endpoint")
+		return nil, errors.New("an absolute local unix:// Docker endpoint is required")
 	}
 	pluginConfig := ""
 	for _, item := range env {
@@ -115,11 +115,11 @@ func bindDocker(ctx context.Context, rt Runtime, endpoint, expectedID string, la
 		return nil, errors.New("Docker daemon identity changed; runtime custody remains pending")
 	}
 	if d.launchAllowed && (info.OSType != "linux" || !slices.Contains([]string{"aarch64", "arm64", "amd64", "x86_64"}, info.Architecture)) {
-		return nil, errors.New("Coop's network isolation needs Docker running Linux on amd64 or arm64")
+		return nil, errors.New("network isolation needs Docker running Linux on amd64 or arm64")
 	}
 	for _, option := range info.SecurityOptions {
 		if d.launchAllowed && (strings.Contains(option, "rootless") || strings.Contains(option, "userns")) {
-			return nil, errors.New("Coop's network isolation does not work with rootless or user-namespace-remapped Docker")
+			return nil, errors.New("network isolation does not work with rootless or user-namespace-remapped Docker")
 		}
 	}
 	// Docker otherwise injects proxy URLs from the mutable host CLI config into
