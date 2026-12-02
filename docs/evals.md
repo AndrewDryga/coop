@@ -24,32 +24,64 @@ any model credits, check that the broken version fails and the known fix passes.
 
 Create a starter suite:
 
-```sh
+```bash
 coop eval init ./evals/my-suite
 ```
 
-Copy the broken code and sample input into `files/greeting/` in the new suite. In `suite.yaml`,
-replace the sample instruction with the bug report. Put the regression check in
-`verifiers/greeting/verify.sh`. The agent receives the files and the instruction, and never the
-verifier.
+The new `suite.yaml` has one case. Without its comments:
+
+```yaml
+version: 1
+name: my-suite
+runner: agent
+
+cases:
+  - id: greeting
+    instruction: "Create greeting.txt containing exactly: hello"
+    files: ./files/greeting
+    verifier: ./verifiers/greeting
+    timeout: 10m
+```
+
+Copy the broken code and sample input into `files/greeting/`, and replace the `instruction` with
+the bug report. Put the regression check in `verifiers/greeting/verify.sh`. A verifier exits `0`
+when the work passes and `1` when it doesn't. For the sample case:
+
+```bash
+#!/bin/sh
+test -f greeting.txt || exit 1
+test "$(cat greeting.txt)" = "hello" || exit 1
+```
+
+The agent receives the files and the instruction, and never the verifier.
 
 To compare Claude Code and Codex, start with a dry run of the same case for both:
 
-```sh
-coop eval run ./evals/my-suite/suite.yaml claude codex --repeat 3 --timeout 1h --dry-run
+```bash
+coop eval run ./evals/my-suite/suite.yaml \
+  claude codex --repeat 3 --timeout 1h --dry-run
 ```
 
-For one case, that's six trials. The dry run prints the plan and starts nothing. To run it, sign
-in to both providers, write the model you use into each target, as in `claude:opus`, and remove
-`--dry-run`. Then read the result with `coop eval inspect`. If both agents fix the bug every time,
-try the next bug your team has fixed before you switch agents.
+For one case, that's six trials. The dry run prints the plan and starts nothing. For the real run,
+sign in to both providers, add a model to each target and remove `--dry-run`:
+
+```bash
+coop login claude
+coop login codex
+coop eval run ./evals/my-suite/suite.yaml \
+  claude:opus codex:gpt-6.1-sol --repeat 3 --timeout 1h
+coop eval inspect
+```
+
+If both agents fix the bug every time, try the next bug your team has fixed before you switch
+agents.
 
 ## Try it
 
 1. Start with a dry run of the built-in `core` suite. It starts no container, calls no provider
    and spends nothing:
 
-   ```sh
+   ```bash
    coop eval run core codex --timeout 35m --dry-run
    ```
 
@@ -60,16 +92,22 @@ try the next bug your team has fixed before you switch agents.
    image is missing, run `coop build --egress open` from a folder without a project Dockerfile.
    The build may download dependencies. Then run:
 
-   ```sh
+   ```bash
    coop eval run core codex --timeout 35m
    coop eval inspect
    ```
 
 3. Change one thing, such as the model, preset, loop recipe or co:op version, and run the same
-   suite again. Find the run IDs with `coop eval runs`, then compare them with
-   `coop eval compare <before-id> <after-id>`. The first ID is the baseline, even if that run is
-   the newer one. `inspect` and `compare` print a short configuration fingerprint with each target
-   or preset. That fingerprint changes when the preset, the loop recipe or the co:op build changes.
+   suite again. Find the run IDs, then compare them:
+
+   ```bash
+   coop eval runs
+   coop eval compare <before-id> <after-id>
+   ```
+
+   The first ID is the baseline, even if that run is the newer one. `inspect` and `compare` print
+   a short configuration fingerprint with each target or preset. That fingerprint changes when the
+   preset, the loop recipe or the co:op build changes.
 
 `coop help eval run` lists every option, including these:
 
@@ -104,8 +142,9 @@ Each target or preset after the suite is a separate configuration, not a fallbac
 a loop suite such as `queue`. `core` and other single-agent suites accept targets only. This dry
 run plans two configurations:
 
-```sh
-coop eval run core codex:gpt-6.1-sol codex:gpt-6.1-sol/xhigh --timeout 70m --dry-run
+```bash
+coop eval run core codex:gpt-6.1-sol codex:gpt-6.1-sol/xhigh \
+  --timeout 70m --dry-run
 ```
 
 ## Runtime profiles for custom agent cases
@@ -127,14 +166,22 @@ preparation. The verifier runs in `/app` too, so it reads the agent's work from 
 directory, not `/workspace`. Loop suites don't support runtime profiles.
 
 Keep the profile outside the suite and outside co:op's evaluation records
-(`~/.local/state/coop/eval` by default). The profile must contain no `.git`, symlinks or special
-files. Its project Dockerfile defaults to `.agent/Dockerfile` and must be based on co:op's client
-image. The profile can't add project environment variables, services, published ports or extra
-network access.
+(`~/.local/state/coop/eval` by default). The profile:
 
-Review the files used to build the profile, then run `coop build --egress filtered` in the
-profile folder before you start the evaluation. An evaluation never builds a profile. The build
-uses ordinary Docker networking, not the filtered network the agent gets.
+- must contain no `.git`, symlinks or special files
+- has a project Dockerfile, `.agent/Dockerfile` by default, that must be based on co:op's client
+  image
+- can't add project environment variables, services, published ports or extra network access
+
+Review the files used to build the profile, then build it before you start the evaluation:
+
+```bash
+cd /absolute/path/to/clean-profile
+coop build --egress filtered
+```
+
+An evaluation never builds a profile. The build uses ordinary Docker networking, not the filtered
+network the agent gets.
 
 Profile cases always use the `coop-adapted-offline-profile-v1` protocol, which fixes these
 settings:
@@ -207,11 +254,19 @@ Otherwise `compare` prints each run's results separately and says why. `compare`
 run's trials against its saved plan. A trial with no record counts as pending. If a trial is
 recorded twice or isn't in the plan, `compare` refuses the run.
 
-In the `Pass rate, after − before` block, `Change` is the second run's pass rate minus the
-first's, in percentage points. `compare` reports `Change` and its `95% range` only when every
-trial in both runs passed or failed. `Pairs graded` shows how many did, with the number of cases
-and repeats. The `Per case` table has a figure for a case only when every repeat of that case has
-a grade in both runs.
+For three cases with three repeats, the `Pass rate, after − before` block reads:
+
+```text
+Pass rate, after − before
+  Change         +22.2 percentage points
+  95% range      -41.8 to +86.2 percentage points
+  Pairs graded   9/9 (3 cases × 3 repeats)
+```
+
+`Change` is the second run's pass rate minus the first's, in percentage points. `compare` reports
+`Change` and its `95% range` only when every trial in both runs passed or failed. `Pairs graded`
+shows how many did, with the number of cases and repeats. The `Per case` table has a figure for a
+case only when every repeat of that case has a grade in both runs.
 
 The 95% range applies only to the cases you ran and assumes that trials are independent. The
 range is the change plus or minus `sqrt(log(40)/(cases*repeats))`, a conservative figure from

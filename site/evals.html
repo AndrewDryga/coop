@@ -135,25 +135,48 @@ parses, the rows left after a failed import, or the result of retrying a request
 any model credits, check that the broken version fails and the known fix passes.</p>
 </section><section class="doc-section reference-section" id="try-a-bug-from-your-own-project"><h2>Try a bug from your own project</h2>
 <p>Create a starter suite:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try a bug from your own project code example" tabindex="0"><code class="language-sh">coop eval init ./evals/my-suite
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try a bug from your own project code example" tabindex="0"><code class="language-bash">coop eval init ./evals/my-suite
 </code></pre></div>
-<p>Copy the broken code and sample input into <code>files/greeting/</code> in the new suite. In <code>suite.yaml</code>,
-replace the sample instruction with the bug report. Put the regression check in
-<code>verifiers/greeting/verify.sh</code>. The agent receives the files and the instruction, and never the
-verifier.</p>
+<p>The new <code>suite.yaml</code> has one case. Without its comments:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Try a bug from your own project code example" tabindex="0" data-copy-source=""><code class="language-yaml">version: 1
+name: my-suite
+runner: agent
+
+cases:
+  - id: greeting
+    instruction: &#34;Create greeting.txt containing exactly: hello&#34;
+    files: ./files/greeting
+    verifier: ./verifiers/greeting
+    timeout: 10m
+</code></pre></div>
+<p>Copy the broken code and sample input into <code>files/greeting/</code>, and replace the <code>instruction</code> with
+the bug report. Put the regression check in <code>verifiers/greeting/verify.sh</code>. A verifier exits <code>0</code>
+when the work passes and <code>1</code> when it doesn&#39;t. For the sample case:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try a bug from your own project code example" tabindex="0"><code class="language-bash">#!/bin/sh
+test -f greeting.txt || exit 1
+test &#34;$(cat greeting.txt)&#34; = &#34;hello&#34; || exit 1
+</code></pre></div>
+<p>The agent receives the files and the instruction, and never the verifier.</p>
 <p>To compare Claude Code and Codex, start with a dry run of the same case for both:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try a bug from your own project code example" tabindex="0"><code class="language-sh">coop eval run ./evals/my-suite/suite.yaml claude codex --repeat 3 --timeout 1h --dry-run
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try a bug from your own project code example" tabindex="0"><code class="language-bash">coop eval run ./evals/my-suite/suite.yaml \
+  claude codex --repeat 3 --timeout 1h --dry-run
 </code></pre></div>
-<p>For one case, that&#39;s six trials. The dry run prints the plan and starts nothing. To run it, sign
-in to both providers, write the model you use into each target, as in <code>claude:opus</code>, and remove
-<code>--dry-run</code>. Then read the result with <code>coop eval inspect</code>. If both agents fix the bug every time,
-try the next bug your team has fixed before you switch agents.</p>
+<p>For one case, that&#39;s six trials. The dry run prints the plan and starts nothing. For the real run,
+sign in to both providers, add a model to each target and remove <code>--dry-run</code>:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try a bug from your own project code example" tabindex="0"><code class="language-bash">coop login claude
+coop login codex
+coop eval run ./evals/my-suite/suite.yaml \
+  claude:opus codex:gpt-6.1-sol --repeat 3 --timeout 1h
+coop eval inspect
+</code></pre></div>
+<p>If both agents fix the bug every time, try the next bug your team has fixed before you switch
+agents.</p>
 </section><section class="doc-section reference-section" id="try-it"><h2>Try it</h2>
 <ol>
 <li>
 <p>Start with a dry run of the built-in <code>core</code> suite. It starts no container, calls no provider
 and spends nothing:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try it code example" tabindex="0"><code class="language-sh">coop eval run core codex --timeout 35m --dry-run
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try it code example" tabindex="0"><code class="language-bash">coop eval run core codex --timeout 35m --dry-run
 </code></pre></div>
 <p>A dry run checks the plan, not whether your credentials, runtime or image are ready.</p>
 </li>
@@ -162,16 +185,19 @@ and spends nothing:</p>
 You also need a working container runtime and the box image for your co:op version. If the
 image is missing, run <code>coop build --egress open</code> from a folder without a project Dockerfile.
 The build may download dependencies. Then run:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try it code example" tabindex="0"><code class="language-sh">coop eval run core codex --timeout 35m
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try it code example" tabindex="0"><code class="language-bash">coop eval run core codex --timeout 35m
 coop eval inspect
 </code></pre></div>
 </li>
 <li>
 <p>Change one thing, such as the model, preset, loop recipe or co:op version, and run the same
-suite again. Find the run IDs with <code>coop eval runs</code>, then compare them with
-<code>coop eval compare &lt;before-id&gt; &lt;after-id&gt;</code>. The first ID is the baseline, even if that run is
-the newer one. <code>inspect</code> and <code>compare</code> print a short configuration fingerprint with each target
-or preset. That fingerprint changes when the preset, the loop recipe or the co:op build changes.</p>
+suite again. Find the run IDs, then compare them:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Try it code example" tabindex="0"><code class="language-bash">coop eval runs
+coop eval compare &lt;before-id&gt; &lt;after-id&gt;
+</code></pre></div>
+<p>The first ID is the baseline, even if that run is the newer one. <code>inspect</code> and <code>compare</code> print
+a short configuration fingerprint with each target or preset. That fingerprint changes when the
+preset, the loop recipe or the co:op build changes.</p>
 </li>
 </ol>
 <p><code>coop help eval run</code> lists every option, including these:</p>
@@ -219,7 +245,8 @@ three loop cases, for shell, Python and Node. It isn&#39;t an official benchmark
 <p>Each target or preset after the suite is a separate configuration, not a fallback. Presets need
 a loop suite such as <code>queue</code>. <code>core</code> and other single-agent suites accept targets only. This dry
 run plans two configurations:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Choose what to evaluate code example" tabindex="0"><code class="language-sh">coop eval run core codex:gpt-6.1-sol codex:gpt-6.1-sol/xhigh --timeout 70m --dry-run
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Choose what to evaluate code example" tabindex="0"><code class="language-bash">coop eval run core codex:gpt-6.1-sol codex:gpt-6.1-sol/xhigh \
+  --timeout 70m --dry-run
 </code></pre></div>
 </section><section class="doc-section reference-section" id="runtime-profiles-for-custom-agent-cases"><h2>Runtime profiles for custom agent cases</h2>
 <p>For an agent case that needs its own tools, use a runtime profile: a folder with a project
@@ -235,13 +262,19 @@ case:</p>
 preparation. The verifier runs in <code>/app</code> too, so it reads the agent&#39;s work from its working
 directory, not <code>/workspace</code>. Loop suites don&#39;t support runtime profiles.</p>
 <p>Keep the profile outside the suite and outside co:op&#39;s evaluation records
-(<code>~/.local/state/coop/eval</code> by default). The profile must contain no <code>.git</code>, symlinks or special
-files. Its project Dockerfile defaults to <code>.agent/Dockerfile</code> and must be based on co:op&#39;s client
-image. The profile can&#39;t add project environment variables, services, published ports or extra
-network access.</p>
-<p>Review the files used to build the profile, then run <code>coop build --egress filtered</code> in the
-profile folder before you start the evaluation. An evaluation never builds a profile. The build
-uses ordinary Docker networking, not the filtered network the agent gets.</p>
+(<code>~/.local/state/coop/eval</code> by default). The profile:</p>
+<ul>
+<li>must contain no <code>.git</code>, symlinks or special files</li>
+<li>has a project Dockerfile, <code>.agent/Dockerfile</code> by default, that must be based on co:op&#39;s client
+image</li>
+<li>can&#39;t add project environment variables, services, published ports or extra network access</li>
+</ul>
+<p>Review the files used to build the profile, then build it before you start the evaluation:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Runtime profiles for custom agent cases code example" tabindex="0"><code class="language-bash">cd /absolute/path/to/clean-profile
+coop build --egress filtered
+</code></pre></div>
+<p>An evaluation never builds a profile. The build uses ordinary Docker networking, not the filtered
+network the agent gets.</p>
 <p>Profile cases always use the <code>coop-adapted-offline-profile-v1</code> protocol, which fixes these
 settings:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Runtime profiles for custom agent cases table"><table class="ref">
@@ -344,11 +377,16 @@ case&#39;s inputs, verifier or timeout change.</li>
 <p>Otherwise <code>compare</code> prints each run&#39;s results separately and says why. <code>compare</code> also checks each
 run&#39;s trials against its saved plan. A trial with no record counts as pending. If a trial is
 recorded twice or isn&#39;t in the plan, <code>compare</code> refuses the run.</p>
-<p>In the <code>Pass rate, after − before</code> block, <code>Change</code> is the second run&#39;s pass rate minus the
-first&#39;s, in percentage points. <code>compare</code> reports <code>Change</code> and its <code>95% range</code> only when every
-trial in both runs passed or failed. <code>Pairs graded</code> shows how many did, with the number of cases
-and repeats. The <code>Per case</code> table has a figure for a case only when every repeat of that case has
-a grade in both runs.</p>
+<p>For three cases with three repeats, the <code>Pass rate, after − before</code> block reads:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Compare two runs code example" tabindex="0"><code class="language-text">Pass rate, after − before
+  Change         +22.2 percentage points
+  95% range      -41.8 to +86.2 percentage points
+  Pairs graded   9/9 (3 cases × 3 repeats)
+</code></pre></div>
+<p><code>Change</code> is the second run&#39;s pass rate minus the first&#39;s, in percentage points. <code>compare</code> reports
+<code>Change</code> and its <code>95% range</code> only when every trial in both runs passed or failed. <code>Pairs graded</code>
+shows how many did, with the number of cases and repeats. The <code>Per case</code> table has a figure for a
+case only when every repeat of that case has a grade in both runs.</p>
 <p>The 95% range applies only to the cases you ran and assumes that trials are independent. The
 range is the change plus or minus <code>sqrt(log(40)/(cases*repeats))</code>, a conservative figure from
 Hoeffding&#39;s inequality, kept between −100 and +100 percentage points. With three cases and three
