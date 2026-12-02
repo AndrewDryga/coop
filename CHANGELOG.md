@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+## 16.2.0
 
 - **The launch says how long setup took and how long the session ran.** An interactive run now
   prints `Starting Claude Code · setup took 5s`, counted from the moment you ran the command, so a
@@ -12,23 +10,23 @@
   `coop eval inspect` and `coop eval init` start with `Dry run:`, where they said `Preview…:`.
   Update any script that matched them. The help pages now use the same words as the docs: a
   "dry run" of an evaluation, and a "fake value" in place of a saved secret.
+
 - **Messages say "filtered networking".** Errors about the filtered mode said "restricted
   networking", and `coop net setup` printed `Setting up restricted networking using Docker …`. They
   now use the mode's name. Four Docker errors that also come from project services, builds and the
   credential broker no longer name a mode, as in `a local Docker runtime is required`.
   `coop secrets add` refuses a pasted fake value with `… holds the fake value Coop gives the box,
   not the secret`. Update any script that matched the old text.
+
 - **Saving a new secret from inside the box: write it under its final name.** The 14.0.0 notes
   said a tool in the box that writes a temporary file and renames it onto a secret's name must
   write inside a hidden folder. With eBPF protection the box can't create anything inside a hidden
   folder, so that doesn't work either. The tool must write the file directly under its final
   name.
-- **The image scan accepts a known finding only through a dated waiver.** The scan of the images
-  Coop builds fails on any high or critical advisory that has a published fix. A waiver in Coop's
-  source can accept one advisory for one exact package version until a set date, and the scan
-  report still lists the finding. The only waiver covers the copy of tar that npm bundles
-  (CVE-2026-140252): the fix is in tar 8.0.0, which no npm release ships yet. It expires on
-  2026-12-31.
+
+- **Known issue: npm in the box bundles an affected tar.** npm 12.2.3, which the box images
+  install, bundles tar 7.5.22, which is affected by CVE-2026-140252. The fix is in tar 8.0.0, and
+  no npm release ships it yet.
 
 ## 16.1.0
 

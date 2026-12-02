@@ -2,18 +2,26 @@
      release skill rewrites this file in each finalize commit, and the release workflow publishes
      its section as is (tools/releasenotes). CHANGELOG.md keeps every change. -->
 
-## 16.1.0
+## 16.2.0
 
-**Evaluation results in tables.** `coop eval run`, `coop eval inspect` and `coop eval compare` now
-print aligned tables in place of dense sentence lines. `compare` shows the two runs side by side,
-with a row for each case and its change. Failed counts are red, and trials without a verdict are
-yellow.
+**Setup and session times.** An interactive run says how long setup took when the agent starts,
+as in `Starting Claude Code · setup took 5s`. The time counts from the moment you ran the command,
+so a rebuild of the box counts too. When the agent exits, the run says how long the session ran:
+`Stopping Claude Code · ran for 1h 12m`.
 
-**Faster repeat jobs on workers.** A worker that has staged one revision of a repository reuses the
-unchanged files for the next one. On filesystems that support copy-on-write, a job's workspace can
-start from a private clone of those files.
+**Messages use the docs' words.** Errors and hints say "filtered networking", "fake value" and
+"dry run", the same terms the docs use.
 
-**Before you upgrade.** The evaluation commands print the same figures in a new layout, without the
-sentences that explained them. If a script reads their output as text, update it.
+**Docs with examples.** Each page of the [docs](https://coop.dryga.com/docs.html) shows the
+commands, settings and output for the features it covers, and lists flags and settings in tables.
 
-[Full changelog](https://github.com/AndrewDryga/coop/compare/v16.0.0...v16.1.0)
+**Before you upgrade.** Some output lines changed. The `coop eval` hints start with `Dry run:`,
+errors about the filtered mode and `coop net setup` say "filtered networking", and four Docker
+errors no longer name a mode. If a script matches these lines, update it. A tool in the box that
+saves a new secret file must write it under its final name: with eBPF protection, it can't create
+a file inside a hidden folder.
+
+**Known issue.** npm in the box images bundles tar 7.5.22, which is affected by CVE-2026-140252. No
+npm release ships the fixed tar 8.0.0 yet.
+
+[Full changelog](https://github.com/AndrewDryga/coop/compare/v16.1.0...v16.2.0)
