@@ -229,7 +229,7 @@
         <h2>Hiding secrets</h2>
         <p class="section-lead">Your model account, your app's API tokens, your SSH keys and your signing key never enter the box. Your repo does, and repos hold secrets of their own: <code>.env</code> files, private keys, live API tokens. By default, co:op hides common secret files from the agent. You can list more for it to hide, and <code>coop secrets find</code> helps you find them.</p>
         <h3>Secret files</h3>
-        <p>In the box, each secret file shows up as an empty read-only file, and each secret folder as an empty read-only folder. The built-in list includes <code>.env</code>, <code>*.pem</code>, <code>*.tfvars</code>, <code>secrets/</code>, <code>.ssh</code> and other common secret files. The agent can see that these files exist, but can't read or change what's in them. Templates ending in <code>.example</code>, <code>.sample</code> or <code>.template</code> stay visible, so the agent can still learn how your configuration works.</p>
+        <p>In the box, a secret file or folder is either empty and read-only, or refuses access with <code>Operation not permitted</code>, depending on <a href="secrets.html#how-hiding-works">how co:op hides files</a> on your system. The built-in list includes <code>.env</code>, <code>*.pem</code>, <code>*.tfvars</code>, <code>secrets/</code>, <code>.ssh</code> and other common secret files. The agent can see that these files exist, but can't read or change what's in them. Templates ending in <code>.example</code>, <code>.sample</code> or <code>.template</code> stay visible, so the agent can still learn how your configuration works.</p>
         <p>The built-in list can't know where <em>your</em> repo keeps its own secrets, like live keys in <code>config/stripe.live.json</code>. List those in a <code>.coopignore</code> file at the repo root, one pattern per line, and co:op hides them the same way:</p>
         <div class="code-file">
           <p class="code-file-name">.coopignore</p>
@@ -449,10 +449,10 @@ roles:
         </div>
         <div class="why">
           <span class="why-label">What co:op generates from it</span>
-          <p>co:op adds the roles to the lead’s instructions, after your own, in the box’s global <code>CLAUDE.md</code>, <code>AGENTS.md</code> or <code>GEMINI.md</code>. The agent loads that file into its system prompt, so it knows which roles it has, when to use each one and how to call it. co:op also sets up <code>coop-consult</code>, <code>coop-delegate</code> and the native subagents inside the box. None of this changes your repo.</p>
+          <p>co:op adds the roles to the lead’s instructions, before your own, in the box’s global <code>CLAUDE.md</code>, <code>AGENTS.md</code> or <code>GEMINI.md</code>. The agent loads that file into its system prompt, so it knows which roles it has, when to use each one and how to call it. co:op also sets up <code>coop-consult</code>, <code>coop-delegate</code> and the native subagents inside the box. None of this changes your repo.</p>
           <p>If a role’s model fails, co:op tries the next one in the role’s list and skips providers you haven’t signed in to. A delegate switches only if it hasn’t changed any files yet.</p>
         </div>
-        <p id="peers">For a one-off second opinion, you don't need a preset. Add <code>--peer</code> to any run, loop, fork or editor session. co:op adds the peer to the lead’s instructions the same way, and the lead consults it like a consult role:</p>
+        <p id="peers">For a one-off second opinion, you don't need a preset. Add <code>--peer</code> to an interactive run, a loop, a fork that runs a loop or an editor session. co:op adds the peer to the lead’s instructions the same way, and the lead consults it like a consult role:</p>
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> claude --peer codex --peer gemini</code><span class="cmd-note"># two models to ask</span></li>
           <li><code data-copy-source><span class="k">coop</span> acp claude --peer codex</code><span class="cmd-note"># from an editor</span></li>
@@ -638,7 +638,7 @@ roles:
           <li>At a usage limit, co:op moves to your next signed-in account and sends your prompt again, or waits for the nearest reset if every account is at its limit.</li>
           <li>When the box restarts, after <code>coop build</code>, <code>coop update</code> or running out of memory, your editor stays connected.</li>
         </ul>
-        <p class="callout callout-warn">The agent’s permission prompts stay off, just as in a terminal run. ACP also lets it ask your editor to read files, write files or run commands on your computer. A filtered session refuses these requests. An open or offline session forwards them, and the editor controls their permissions. Read the <a href="integrations.html#files-and-terminals-on-your-computer">ACP security note</a> before you connect an editor.</p>
+        <p class="callout">The agent’s permission prompts stay off, just as in a terminal run. ACP lets an agent ask the editor to read files, write files or run commands on your computer. co:op refuses those requests in every editor session, so the agent stays in the box. See <a href="integrations.html#files-and-terminals-on-your-computer">files and terminals on your computer</a>.</p>
         <p>An editor session starts your project’s <a href="#toolchain">services</a> the way <code>coop up</code> does, so you don’t need to run it first. To open the box’s dev server in your browser, list its port under <code>serve:</code> in <code>.agent/project.yaml</code> and bind the server to <code>0.0.0.0</code>.</p>
         <p class="doc-more"><a href="integrations.html">Editors and MCP<span class="go" aria-hidden="true">→</span></a></p>
       </section>
