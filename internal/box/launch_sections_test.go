@@ -50,6 +50,7 @@ func grant(id, domain string, origins ...egress.Origin) egress.Grant {
 // the agent start as bold, unprefixed sections — the filtered rows name every allowance before
 // claiming the rest is blocked, and no `coop:` prefix appears before the agent's output.
 func TestLaunchSectionsNarrateAFilteredInteractiveLaunch(t *testing.T) {
+	pinLaunchClock(t)
 	spec := RunSpec{Agent: "codex", Cmd: []string{"codex"}}
 	policy := egress.Snapshot{Mode: egress.Filtered,
 		Dependencies: []egress.Dependency{{Provider: "codex"}},
@@ -77,7 +78,7 @@ func TestLaunchSectionsNarrateAFilteredInteractiveLaunch(t *testing.T) {
 		"  ✓ Applied 1 network rule for this run only\n" +
 		"  ✓ 2 configured MCP services allowed\n" +
 		"  ✓ Everything else blocked\n" +
-		"\nStarting Codex\n"
+		"\nStarting Codex · setup took 0s\n"
 	if got != want {
 		t.Fatalf("launch narrated:\n%q\nwant:\n%q", got, want)
 	}
@@ -405,6 +406,7 @@ func TestExplainedMarksOnlyANamedInterruption(t *testing.T) {
 // signal, whatever the stop broke on the way. A failure nobody caused, one that cleanup could not
 // undo and a batch run's errors keep their message and the launch's own status.
 func TestEndedSaysOnlyThatAStoppedLaunchNeverStarted(t *testing.T) {
+	pinLaunchClock(t)
 	ctrlC, term, hangup := &hostInterrupt{sig: os.Interrupt}, &hostInterrupt{sig: syscall.SIGTERM}, &hostInterrupt{sig: syscall.SIGHUP}
 	raw := errors.New("Docker file copy requires one bounded regular file") // what a call the stop killed says
 	cleanup := errors.New("filesystem custody retained at /state/coop-fs-1")
@@ -440,7 +442,7 @@ func TestEndedSaysOnlyThatAStoppedLaunchNeverStarted(t *testing.T) {
 				s.starting()
 				status, got = s.ended(test.started, test.interrupt, test.teardownErr, -1, test.result)
 			})
-			output = strings.TrimPrefix(output, "Starting sleep\n")
+			output = strings.TrimPrefix(output, "Starting sleep · setup took 0s\n")
 			if want, contains := strings.CutPrefix(test.wantOutput, "~"); contains && !strings.Contains(output, want) || !contains && output != want {
 				t.Errorf("printed %q, want %q", output, test.wantOutput)
 			}
@@ -483,12 +485,13 @@ func TestLaunchStoppingImmediatelyPrecedesCleanup(t *testing.T) {
 // A command run with an agent's account that is not the agent, such as the loop's debug shell, is
 // started and stopped under its own name, with its guidance right above its prompt.
 func TestLaunchSubjectNamesACommandThatIsNotTheAgent(t *testing.T) {
+	pinLaunchClock(t)
 	got := captureStderr(t, func() {
 		s := newLaunchSections(RunSpec{Agent: "claude", Cmd: []string{"/bin/bash"}, Subject: "bash", StartingNotice: "Exit the shell to retry."})
 		s.starting()
 		s.stopping()
 	})
-	if want := "Starting bash\nExit the shell to retry.\n\nStopping bash\n"; got != want {
+	if want := "Starting bash · setup took 0s\nExit the shell to retry.\n\nStopping bash · ran for 0s\n"; got != want {
 		t.Fatalf("shell launch = %q, want %q", got, want)
 	}
 }
@@ -637,6 +640,7 @@ func TestLoopServiceDetailsWrapBeforeStyling(t *testing.T) {
 }
 
 func TestLoginStartingNoticeRunOrdering(t *testing.T) {
+	pinLaunchClock(t)
 	shim := filepath.Join(t.TempDir(), "rt")
 	if err := os.WriteFile(shim, []byte("#!/bin/sh\ncase \"$1\" in run) printf 'PROVIDER OUTPUT\\n' >&2 ;; esac\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -649,7 +653,7 @@ func TestLoginStartingNoticeRunOrdering(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("Run = %d, %v", code, err)
 	}
-	want := "Protecting secrets\n  ✓ No secret paths to hide\n" + mountProtectionLine + "\nConfiguring network access\n  ⚠ Unrestricted: nothing is blocked\n\nStarting Grok\nFollow Grok's sign-in instructions below\nPROVIDER OUTPUT\n\nThe Coop box has stopped: main process exited with status 0.\n"
+	want := "Protecting secrets\n  ✓ No secret paths to hide\n" + mountProtectionLine + "\nConfiguring network access\n  ⚠ Unrestricted: nothing is blocked\n\nStarting Grok · setup took 0s\nFollow Grok's sign-in instructions below\nPROVIDER OUTPUT\n\nThe Coop box has stopped: main process exited with status 0.\n"
 	if got != want {
 		t.Fatalf("login launch = %q, want %q", got, want)
 	}
@@ -659,6 +663,7 @@ func TestLoginStartingNoticeRunOrdering(t *testing.T) {
 // progress and marks the error reported, so the dispatcher's fallback line cannot repeat it. A
 // cancellation and an already-reported error pass through untouched.
 func TestLaunchFailureIsRenderedOnceAndMarkedReported(t *testing.T) {
+	pinLaunchClock(t)
 	s := newLaunchSections(RunSpec{Agent: "claude"})
 	// Before any section opened there is nothing to nest under: a refusal by name passes through
 	// for the dispatcher's plain ✗ line, exactly like a usage error.
@@ -675,7 +680,7 @@ func TestLaunchFailureIsRenderedOnceAndMarkedReported(t *testing.T) {
 		s.starting()
 		err = s.failed(errors.New("network gateway did not become ready; no agent started"))
 	})
-	want := "Starting Claude Code\n  ✗ Could not start Claude Code\n\n        network gateway did not become ready; no agent started\n"
+	want := "Starting Claude Code · setup took 0s\n  ✗ Could not start Claude Code\n\n        network gateway did not become ready; no agent started\n"
 	if got != want {
 		t.Fatalf("failure rendered %q, want %q", got, want)
 	}
@@ -987,6 +992,7 @@ func TestInlineRunResultIsTheStandaloneProjection(t *testing.T) {
 // truthful stop line with the status the box's main process exited with — and a batch run of
 // the same command prints none of it.
 func TestRunNarratesAnInteractiveOpenLaunchAndItsStop(t *testing.T) {
+	pinLaunchClock(t)
 	repo := t.TempDir()
 	recorder := filepath.Join(t.TempDir(), "runtime-args")
 	shim := filepath.Join(t.TempDir(), "rt")
@@ -1005,7 +1011,7 @@ func TestRunNarratesAnInteractiveOpenLaunchAndItsStop(t *testing.T) {
 	// This fake Docker cannot run kernel protection, so the launch says what mount protection leaves out.
 	want := "Protecting secrets\n  ✓ No secret paths to hide\n" + mountProtectionLine +
 		"\nConfiguring network access\n  ⚠ Unrestricted: nothing is blocked\n" +
-		"\nStarting sh\n" +
+		"\nStarting sh · setup took 0s\n" +
 		"\nThe Coop box has stopped: main process exited with status 3.\n"
 	if got != want {
 		t.Fatalf("interactive open run narrated:\n%q\nwant:\n%q", got, want)
@@ -1021,7 +1027,7 @@ func TestRunNarratesAnInteractiveOpenLaunchAndItsStop(t *testing.T) {
 	if code != -1 || !errors.Is(err, ui.ErrReported) {
 		t.Fatalf("Run = %d, %v; want -1 and a reported error", code, err)
 	}
-	if !strings.Contains(got, "\nStarting sh\n  ✗ Could not start sh\n\n        ") || strings.Contains(got, "has stopped") {
+	if !strings.Contains(got, "\nStarting sh · setup took 0s\n  ✗ Could not start sh\n\n        ") || strings.Contains(got, "has stopped") {
 		t.Fatalf("a client that never started narrated:\n%q", got)
 	}
 	// An image with something to say opens the narration with its own section — a caution, not a
@@ -1041,6 +1047,7 @@ func TestRunNarratesAnInteractiveOpenLaunchAndItsStop(t *testing.T) {
 // the box's main process exited with. On a host with kernel filesystem protection, where coop removes
 // these boxes itself, neither printed it (retireFilesystem); this is the shim-run side of that.
 func TestRunNarratesAnInteractiveOfflineLaunchAndItsStop(t *testing.T) {
+	pinLaunchClock(t)
 	shim := filepath.Join(t.TempDir(), "rt")
 	if err := os.WriteFile(shim, []byte("#!/bin/sh\ncase \"$1\" in run) exit 3 ;; esac\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -1060,7 +1067,7 @@ func TestRunNarratesAnInteractiveOfflineLaunchAndItsStop(t *testing.T) {
 			}
 			want := "Protecting secrets\n  ✓ No secret paths to hide\n" + mountProtectionLine +
 				"\nConfiguring network access\n  " + test.network + "\n" +
-				"\nStarting sh\n" +
+				"\nStarting sh · setup took 0s\n" +
 				"\nThe Coop box has stopped: main process exited with status 3.\n"
 			if got != want {
 				t.Fatalf("interactive %s run narrated:\n%q\nwant:\n%q", test.egress, got, want)
@@ -1204,5 +1211,51 @@ func TestLaunchNamesEachProjectSecret(t *testing.T) {
 	got = captureStderr(t, func() { newLaunchSections(spec).internet(&config.Config{Egress: "open"}, spec, nil, nil) })
 	if !strings.HasSuffix(got, "  ✓ GH_TOKEN used only on its 2 approved requests\n") {
 		t.Errorf("open: rendered %q", got)
+	}
+}
+
+// pinLaunchClock stops the narration's clock, so every duration it prints is 0s and a test can
+// compare the whole output.
+func pinLaunchClock(t *testing.T) {
+	t.Helper()
+	prior := launchNow
+	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	launchNow = func() time.Time { return at }
+	t.Cleanup(func() { launchNow = prior })
+}
+
+// The Starting line says how long setup took, counted from the command when it passes its start,
+// and the Stopping line says how long the session ran.
+func TestLaunchTimesSetupAndSession(t *testing.T) {
+	prior := launchNow
+	t.Cleanup(func() { launchNow = prior })
+	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	launchNow = func() time.Time { return at }
+	for _, test := range []struct {
+		name    string
+		command time.Time
+		setup   time.Duration
+		session time.Duration
+		want    string
+	}{
+		{"from the launch", time.Time{}, 6 * time.Second, 72*time.Minute + 5*time.Second,
+			"Starting Claude Code · setup took 6s\n\nStopping Claude Code · ran for 1h 12m\n"},
+		{"from the command", at.Add(-84 * time.Second), 6 * time.Second, 42 * time.Second,
+			"Starting Claude Code · setup took 1m 30s\n\nStopping Claude Code · ran for 42s\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := at
+			launchNow = func() time.Time { return now }
+			got := captureStderr(t, func() {
+				s := newLaunchSections(RunSpec{Agent: "claude", CommandStarted: test.command})
+				now = now.Add(test.setup)
+				s.starting()
+				now = now.Add(test.session)
+				s.stopping()
+			})
+			if got != test.want {
+				t.Fatalf("launch timing = %q, want %q", got, test.want)
+			}
+		})
 	}
 }

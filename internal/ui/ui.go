@@ -256,6 +256,30 @@ func Ago(t time.Time) string {
 	}
 }
 
+// Duration is an elapsed time the way a person reads it: "6s", "2m 10s", "1h 12m". From an hour on,
+// seconds are noise and are left out.
+func Duration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	if d < time.Hour {
+		d = d.Round(time.Second)
+		m, s := int(d/time.Minute), int(d%time.Minute/time.Second)
+		switch {
+		case m == 0:
+			return fmt.Sprintf("%ds", s)
+		case s == 0:
+			return fmt.Sprintf("%dm", m)
+		}
+		return fmt.Sprintf("%dm %ds", m, s)
+	}
+	d = d.Round(time.Minute)
+	if h, m := int(d/time.Hour), int(d%time.Hour/time.Minute); m != 0 {
+		return fmt.Sprintf("%dh %dm", h, m)
+	}
+	return fmt.Sprintf("%dh", int(d/time.Hour))
+}
+
 // DayAndTime is t as a date and a clock time for a moment a person plans around, such as when a
 // task can start: "Tue Dec 1 at 08:08 CST", with the year when it is not now's. It reads in now's
 // zone, so a command passes time.Now() and a test a fixed one. The zone is named because the

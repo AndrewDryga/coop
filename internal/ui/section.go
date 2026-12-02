@@ -25,6 +25,16 @@ func Heading(title string) {
 	emit(fmt.Sprintf("%s%s%s\n", cBold, title, cReset))
 }
 
+// SectionAside is Section with a plain fact after the bold title, such as how long the step took:
+// "Starting Claude Code · setup took 6s". HeadingAside is the same for the first section.
+func SectionAside(title, aside string) {
+	emit(fmt.Sprintf("\n%s%s%s · %s\n", cBold, title, cReset, aside))
+}
+
+func HeadingAside(title, aside string) {
+	emit(fmt.Sprintf("%s%s%s · %s\n", cBold, title, cReset, aside))
+}
+
 // Pass prints a section result that succeeded: an indented green ✓ and the plain result text.
 // Only the mark is colored — the sentence stays in the normal foreground.
 func Pass(format string, a ...any) {

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/acpctl"
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -51,6 +52,7 @@ func resolveVersion() string {
 }
 
 type app struct {
+	started             time.Time // when this command started, for the Starting line's setup time
 	cfg                 *config.Config
 	rt                  runtime.Runtime
 	rtSet               bool                                         // whether rt has been detected yet (ensureRuntime is lazy — see below)
@@ -121,6 +123,7 @@ func (a *app) ensureRuntimeContext(ctx context.Context) error {
 
 // Main is the process entry point. It returns the exit code to pass to os.Exit.
 func Main(argv []string) int {
+	started := time.Now() // an interactive launch's Starting line counts from here
 	if len(argv) > 0 && argv[0] == box.LifelineCommand {
 		return box.RunLifeline(argv[1:]) // a launch's own helper: it reads no settings
 	}
@@ -191,7 +194,7 @@ func Main(argv []string) int {
 	// families work with no container runtime installed. See dispatch and resolveLaunchImage. The
 	// daily temp sweep waits for a box launch too, which keeps the process alive to finish it (see
 	// startTempReap); a detached worker reaches one only after it has proved its reservation.
-	a := &app{cfg: cfg, argv: argv, tempReapPending: true}
+	a := &app{cfg: cfg, argv: argv, tempReapPending: true, started: started}
 	return reportExit(a.dispatch(argv))
 }
 

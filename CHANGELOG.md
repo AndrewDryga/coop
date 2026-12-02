@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **The launch says how long setup took and how long the session ran.** An interactive run now
+  prints `Starting Claude Code · setup took 5s`, counted from the moment you ran the command, so a
+  rebuild of the box counts. When the agent exits it prints `Stopping Claude Code · ran for 1h 12m`.
+
 - **Evaluation hints say "Dry run".** The hint lines of `coop eval`, `coop eval runs`,
   `coop eval inspect` and `coop eval init` start with `Dry run:`, where they said `Preview…:`.
   Update any script that matched them. The help pages now use the same words as the docs: a

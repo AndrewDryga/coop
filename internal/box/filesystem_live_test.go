@@ -473,6 +473,7 @@ print('hidden sockets denied')`}})
 // run ends as a filtered one does: the cleanup it begins at once, then the stop line once the
 // removal is confirmed. It ended at "Starting sh" before, with nothing to say the box had stopped.
 func TestFilesystemBoxRunNamesItsStopRuntime(t *testing.T) {
+	pinLaunchClock(t)
 	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires an explicit installed client image and local Docker")
@@ -493,7 +494,7 @@ func TestFilesystemBoxRunNamesItsStopRuntime(t *testing.T) {
 			if code != 3 || runErr != nil {
 				t.Fatalf("run code %d: %v\n%s\n%s", code, runErr, narration, output.String())
 			}
-			if want := "\nStarting sh\n\nStopping sh\n\nThe Coop box has stopped: main process exited with status 3.\n"; !strings.HasSuffix(narration, want) {
+			if want := "\nStarting sh · setup took 0s\n\nStopping sh · ran for 0s\n\nThe Coop box has stopped: main process exited with status 3.\n"; !strings.HasSuffix(narration, want) {
 				t.Fatalf("the run narrated %q, want it to end with %q", narration, want)
 			}
 		})
@@ -505,6 +506,7 @@ func TestFilesystemBoxRunNamesItsStopRuntime(t *testing.T) {
 // same teardown as a normal exit. It used to kill coop where it stood, and the box's owner
 // container kept running until the next launch in that project swept it.
 func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
+	pinLaunchClock(t)
 	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires an explicit installed client image and local Docker")
@@ -574,7 +576,7 @@ func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
 			if code != 128+int(test.signal) {
 				t.Errorf("run code %d (%v), want %d, the status of a command that signal ended\n%s", code, runErr, 128+int(test.signal), narration)
 			}
-			if want := "\nStopping sleep\n\nThe Coop box has stopped: " + test.reason + ".\n"; !strings.HasSuffix(narration, want) {
+			if want := "\nStopping sleep · ran for 0s\n\nThe Coop box has stopped: " + test.reason + ".\n"; !strings.HasSuffix(narration, want) {
 				t.Errorf("the run narrated %q, want it to end with %q", narration, want)
 			}
 			if left := containers(); len(left) != 0 {

@@ -268,6 +268,10 @@ type RunSpec struct {
 	// command run with an agent's account that is not the agent, such as the loop's debug shell.
 	// It is presentation only, like StartingNotice.
 	Subject string `json:"-"`
+	// CommandStarted is when the command that asked for this launch started. The Starting line says
+	// how long the launch took from it, so work the command did before Run, such as rebuilding
+	// Coop's box, counts. Zero counts from the launch itself. Presentation only.
+	CommandStarted time.Time `json:"-"`
 
 	// ConsultLead names the lead agent of a consult-capable run: it gets a
 	// light, optional "second opinion" directive merged into its instruction file,

@@ -450,7 +450,8 @@ var claudeRunScene = `<figure class="window" aria-label="coop claude hides two s
 	term(atShopCopy("coop claude"), termLine{"strong", "Protecting secrets"}, termLine{"", "  " + okMark + " 2 secret paths hidden from the box"},
 		blank, termLine{"strong", "Connecting account"}, termLine{"", "  " + okMark + " Claude (default) · Signed in"},
 		blank, termLine{"strong", "Configuring network access"}, termLine{"", "  " + okMark + " Anthropic endpoints allowed"},
-		termLine{"", "  " + okMark + " Everything else blocked"}, blank, termLine{"strong", "Starting Claude Code"}) +
+		termLine{"", "  " + okMark + " Everything else blocked"}, blank,
+		termLine{"", `<span class="strong">Starting Claude Code</span> · setup took 5s`}) +
 	"</figure>"
 
 // What `coop credentials` lists with two Claude accounts and one Codex account (internal/cli/profiles.go):

@@ -384,7 +384,7 @@ var terminalSources = map[string]terminalSource{
 	"claude": {goFiles: []string{"internal/box/launch_sections.go"}, examples: []string{"Claude Code"}, shapes: []lineShape{
 		shape("Protecting secrets"), shape("{} hidden from the box", "hidden from the box", `"secret path"`),
 		shape("Connecting account"), shape("{} · Signed in", `"Signed in"`), shape("Configuring network access"),
-		shape("{} endpoints allowed"), shape("Everything else blocked"), shape("Starting {}", `"Starting "`)}},
+		shape("{} endpoints allowed"), shape("Everything else blocked"), shape("Starting {} · setup took {}", `"Starting "`, `"setup took "`)}},
 	"credentials": {goFiles: []string{"internal/cli/profiles.go"}, examples: []string{"Claude", "Codex", "Gemini", "Grok"},
 		shapes: []lineShape{shape("Accounts available to Coop"),
 			shape("{}   refreshed {}  default", `"refreshed "`, `pal.Dim("default")`), shape("{}   refreshed {}", `"refreshed "`),

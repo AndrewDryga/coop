@@ -131,6 +131,9 @@ func (a *app) runBox(spec box.RunSpec) (int, error) {
 			noteSettledFilteredRuns(settled)
 		}
 	}
+	if spec.CommandStarted.IsZero() {
+		spec.CommandStarted = a.started
+	}
 	return box.Run(a.cfg, a.rt, spec)
 }
 

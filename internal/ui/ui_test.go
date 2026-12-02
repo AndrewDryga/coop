@@ -163,3 +163,22 @@ func TestPaletteLink(t *testing.T) {
 		t.Errorf("Link(empty uri) = %q, want plain %q", got, "id")
 	}
 }
+
+func TestDurationReadsAsElapsedTime(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		0:                                    "0s",
+		400 * time.Millisecond:               "0s",
+		6*time.Second + 600*time.Millisecond: "7s",
+		90 * time.Second:                     "1m 30s",
+		2 * time.Minute:                      "2m",
+		59*time.Minute + 59*time.Second:      "59m 59s",
+		time.Hour:                            "1h",
+		72*time.Minute + 5*time.Second:       "1h 12m",
+		26*time.Hour + 29*time.Second:        "26h",
+		-time.Second:                         "0s",
+	} {
+		if got := Duration(d); got != want {
+			t.Errorf("Duration(%s) = %q, want %q", d, got, want)
+		}
+	}
+}

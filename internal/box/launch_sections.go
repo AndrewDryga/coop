@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -33,6 +34,8 @@ func (spec RunSpec) interactive() bool { return !spec.Batch && !spec.Quiet && !s
 // launchSections is the narration of one interactive launch or batch loop attempt. subject is what
 // the last section starts — the agent's product name, or the command a raw run was given.
 type launchSections struct {
+	begun         time.Time // when the launch, or the command that asked for it, started
+	started       time.Time // when the Starting line was printed; zero until then
 	on            bool
 	interactive   bool
 	loop          bool
@@ -45,10 +48,17 @@ type launchSections struct {
 	secretsOpened bool
 }
 
+// launchNow is the narration's clock; tests replace it to pin the durations it prints.
+var launchNow = time.Now
+
 func newLaunchSections(spec RunSpec) *launchSections {
 	interactive := spec.interactive()
+	begun := spec.CommandStarted
+	if begun.IsZero() {
+		begun = launchNow()
+	}
 	return &launchSections{
-		on: interactive || spec.LoopPresentation, interactive: interactive,
+		begun: begun, on: interactive || spec.LoopPresentation, interactive: interactive,
 		loop: spec.LoopPresentation, agent: spec.AgentCommand,
 		subject: launchSubject(spec), notice: spec.StartingNotice,
 	}
@@ -517,7 +527,14 @@ func (s *launchSections) starting() {
 		}
 		return
 	}
-	s.section("Starting " + s.subject)
+	s.started = launchNow()
+	title, aside := "Starting "+s.subject, "setup took "+ui.Duration(s.started.Sub(s.begun))
+	if s.opened {
+		ui.SectionAside(title, aside)
+	} else {
+		ui.HeadingAside(title, aside)
+		s.opened = true
+	}
 	if s.notice != "" {
 		ui.Note("%s", s.notice)
 	}
@@ -551,8 +568,12 @@ func (s *launchSections) stopped(reason string) {
 // stopping announces cleanup as soon as the provider exits. A Ctrl-C handled
 // inside the provider never reaches this point; stopped still requires proof.
 func (s *launchSections) stopping() {
-	if s.interactive {
+	switch {
+	case !s.interactive:
+	case s.started.IsZero():
 		ui.Note("\nStopping %s", s.subject)
+	default:
+		ui.Note("\nStopping %s · ran for %s", s.subject, ui.Duration(launchNow().Sub(s.started)))
 	}
 }
 
