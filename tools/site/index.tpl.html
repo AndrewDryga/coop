@@ -218,7 +218,7 @@
           <div class="feature-copy">
             <h3>Project services</h3>
             <p>Run Postgres, Redis and other supported Compose services beside the box, each in its own container.</p>
-            <p>In filtered mode, approved services use a private network with no direct internet access. Secret files stay hidden unless you approve access.</p>
+            <p class="evidence"><strong>6.5 s</strong> <span>to start the box with Postgres and Redis beside it, once their images are pulled, <a href="https://github.com/AndrewDryga/coop/blob/main/tools/servicesbench/main.go">we measured</a>.</span></p>
           </div>
           {{services}}
         </li>
@@ -226,7 +226,7 @@
           <div class="feature-copy">
             <h3>Integrations</h3>
             <p>Steer the sandboxed agent from Zed, or any editor that speaks ACP, with account rotation built in.</p>
-            <p>Or connect co:op workers to your own platform, which hands out the jobs. Models never see your GitHub credentials.</p>
+            <p>Or connect co:op workers to your own platform, which hands out the jobs.</p>
             <p class="evidence"><strong>65%</strong> <span>of agent sessions in Zed over the last 30 days ran an outside agent like Claude or Codex over ACP, <a href="https://zed.dev/agent-metrics">Zed's metrics show</a>.</span></p>
           </div>
           {{integrations}}

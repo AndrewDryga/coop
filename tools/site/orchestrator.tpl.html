@@ -108,9 +108,9 @@
         <h2 id="safe-title">Safe to leave running</h2>
         <ul class="night-safe-list" role="list">
           <li>{{check}}<span>The sandbox mounts only your project.</span></li>
-          <li>{{check}}<span>The sandbox hides secrets like <code>.env</code> values, private keys and files in <code>secrets/</code>.</span></li>
+          <li>{{check}}<span><code>.env</code> values, private keys, API keys and files you choose are hidden.</span></li>
           <li>{{check}}<span>Filtered networking allows only approved destinations and your AI provider.</span></li>
-          <li>{{check}}<span>You keep your Git credentials and decide what to push.</span></li>
+          <li>{{check}}<span>Your host Git credentials stay outside the sandbox.</span></li>
         </ul>
         <p class="evidence"><strong>42%</strong> <span>of reported coding-agent file mishaps reached outside the project, into system files, personal files and secrets, <a href="https://arxiv.org/abs/2604.13536">a 2026 study found</a>.</span></p>
         <p class="more"><a href="./">How the sandbox works<span class="go" aria-hidden="true">→</span></a></p>
@@ -127,7 +127,6 @@
           <div class="feature-copy">
             <h3>Project services</h3>
             <p>Run Postgres, Redis and other supported Compose services beside the box, each in its own container.</p>
-            <p>In filtered mode, approved services use a private network with no direct internet access. Secret files stay hidden unless you approve access.</p>
             <p class="evidence"><strong>6.5 s</strong> <span>to start the box with Postgres and Redis beside it, once their images are pulled, <a href="https://github.com/AndrewDryga/coop/blob/main/tools/servicesbench/main.go">we measured</a>.</span></p>
           </div>
           {{services}}
@@ -153,8 +152,9 @@
         <li class="feature-row">
           <div class="feature-copy">
             <h3>Integrations</h3>
-            <p>Use Zed’s agent panel to plan work and add tasks to the queue.</p>
-            <p>Any editor that speaks ACP works too, with account rotation built in.</p>
+            <p>Steer the sandboxed agent from Zed, or any editor that speaks ACP, with account rotation built in.</p>
+            <p>Or connect co:op workers to your own platform, which hands out the jobs.</p>
+            <p class="evidence"><strong>65%</strong> <span>of agent sessions in Zed over the last 30 days ran an outside agent like Claude or Codex over ACP, <a href="https://zed.dev/agent-metrics">Zed's metrics show</a>.</span></p>
           </div>
           {{integrations}}
         </li>
@@ -190,7 +190,7 @@
         <div class="product-copy">
           <img class="product-logo" src="assets/img/ryker-logo.svg" width="950" height="330" alt="Ryker">
           <h2 id="ryker-title">An AI teammate in Slack and GitHub.</h2>
-          <p>Work with Ryker like another teammate in Slack and GitHub. It’s on 24/7—investigating alerts as they come in, finding root causes, proposing fixes, and taking on the coding tasks you give it.</p>
+          <p>Work with Ryker like another teammate in Slack and GitHub. It’s on 24/7 — investigating alerts as they come in, finding root causes, proposing fixes, reviewing your PRs, and taking on the coding tasks you give it.</p>
           <a class="button product-link" href="https://ryker.emisar.dev">Explore Ryker<span class="go" aria-hidden="true">→</span></a>
         </div>
         <figure class="product-visual slack-preview" aria-label="Example Slack alert thread in on-call">

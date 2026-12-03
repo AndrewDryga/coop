@@ -108,9 +108,9 @@
         <h2 id="safe-title">Safe to leave running</h2>
         <ul class="night-safe-list" role="list">
           <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>The sandbox mounts only your project.</span></li>
-          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>The sandbox hides secrets like <code>.env</code> values, private keys and files in <code>secrets/</code>.</span></li>
+          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><code>.env</code> values, private keys, API keys and files you choose are hidden.</span></li>
           <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Filtered networking allows only approved destinations and your AI provider.</span></li>
-          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>You keep your Git credentials and decide what to push.</span></li>
+          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Your host Git credentials stay outside the sandbox.</span></li>
         </ul>
         <p class="evidence"><strong>42%</strong> <span>of reported coding-agent file mishaps reached outside the project, into system files, personal files and secrets, <a href="https://arxiv.org/abs/2604.13536" target="_blank" rel="nofollow noopener">a 2026 study found</a>.</span></p>
         <p class="more"><a href="./">How the sandbox works<span class="go" aria-hidden="true">→</span></a></p>
@@ -127,7 +127,6 @@
           <div class="feature-copy">
             <h3>Project services</h3>
             <p>Run Postgres, Redis and other supported Compose services beside the box, each in its own container.</p>
-            <p>In filtered mode, approved services use a private network with no direct internet access. Secret files stay hidden unless you approve access.</p>
             <p class="evidence"><strong>6.5 s</strong> <span>to start the box with Postgres and Redis beside it, once their images are pulled, <a href="https://github.com/AndrewDryga/coop/blob/main/tools/servicesbench/main.go" target="_blank" rel="nofollow noopener">we measured</a>.</span></p>
           </div>
           <figure class="scene-card services" data-scene="services" aria-label="coop up starts a database and Redis beside the sandbox, each in its own container, on a private network with no direct internet"><p class="card-title"><span class="prompt">$ </span>coop up</p><div class="svc-map"><span class="net-tag">Private network</span><div class="svc-box"><svg class="wall" aria-hidden="true"><rect x="0" y="0" width="100%" height="100%" rx="10" pathLength="1"/></svg><span class="zone-tag">Sandbox</span><p class="svc-agent"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#mark-claude"/></svg>Claude Code</p><p class="svc-project">shop/</p></div><ul class="svc-list" role="list"><li class="svc" data-svc="db"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7" ry="2.5"/><path d="M5 6.5v11c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-11M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg><span class="svc-name">db</span><span class="svc-dot"></span></li><li class="svc" data-svc="redis"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5l8 4-8 4-8-4z"/><path d="M4 12.5l8 4 8-4M4 16.5l8 4 8-4"/></svg><span class="svc-name">redis</span><span class="svc-dot"></span></li></ul></div></figure>
@@ -153,8 +152,9 @@
         <li class="feature-row">
           <div class="feature-copy">
             <h3>Integrations</h3>
-            <p>Use Zed’s agent panel to plan work and add tasks to the queue.</p>
-            <p>Any editor that speaks ACP works too, with account rotation built in.</p>
+            <p>Steer the sandboxed agent from Zed, or any editor that speaks ACP, with account rotation built in.</p>
+            <p>Or connect co:op workers to your own platform, which hands out the jobs.</p>
+            <p class="evidence"><strong>65%</strong> <span>of agent sessions in Zed over the last 30 days ran an outside agent like Claude or Codex over ACP, <a href="https://zed.dev/agent-metrics" target="_blank" rel="nofollow noopener">Zed’s metrics show</a>.</span></p>
           </div>
           <figure class="zed"><img class="zed-shot" src="assets/img/zed-coop.png" width="589" height="347" alt="Zed's agent panel running co:op, its provider menu open on Claude Code, Codex, Gemini CLI and Grok, beside menus for the preset, account, model and effort"></figure>
         </li>
@@ -190,7 +190,7 @@
         <div class="product-copy">
           <img class="product-logo" src="assets/img/ryker-logo.svg" width="950" height="330" alt="Ryker">
           <h2 id="ryker-title">An AI teammate in Slack and GitHub.</h2>
-          <p>Work with Ryker like another teammate in Slack and GitHub. It’s on 24/7—investigating alerts as they come in, finding root causes, proposing fixes, and taking on the coding tasks you give it.</p>
+          <p>Work with Ryker like another teammate in Slack and GitHub. It’s on 24/7 — investigating alerts as they come in, finding root causes, proposing fixes, reviewing your PRs, and taking on the coding tasks you give it.</p>
           <a class="button product-link" href="https://ryker.emisar.dev" target="_blank" rel="nofollow noopener">Explore Ryker<span class="go" aria-hidden="true">→</span></a>
         </div>
         <figure class="product-visual slack-preview" aria-label="Example Slack alert thread in on-call">
