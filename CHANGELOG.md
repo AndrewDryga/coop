@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 16.2.1
 
 - **Updated clients in every box.** Boxes now ship Claude Code 2.1.335, Codex 0.172.0,
