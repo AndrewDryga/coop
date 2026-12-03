@@ -106,6 +106,7 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
+<li><a href="#remotely-control-coop-from-your-phone">Remotely control co:op from your phone</a></li>
 <li><a href="#zed-and-other-acp-editors">Zed and other ACP editors</a></li>
 <li class="reference-subsection"><a href="#set-up-zed">Set up Zed</a></li>
 <li class="reference-subsection"><a href="#pick-the-provider-model-and-account">Pick the provider, model and account</a></li>
@@ -139,6 +140,17 @@ co:op as a worker for a controller. For a shorter introduction, see the overview
 <a href="https://coop.dryga.com/docs.html#editors">Editors</a>,
 <a href="https://coop.dryga.com/docs.html#mcp-remote">MCP servers</a> and
 <a href="https://coop.dryga.com/docs.html#remote-sessions">Remote sessions</a> sections.</p>
+</section><section class="doc-section reference-section" id="remotely-control-coop-from-your-phone"><h2>Remotely control co:op from your phone</h2>
+<p>Install <a href="https://onlytty.com/" target="_blank" rel="nofollow noopener">OnlyTTY</a> on the computer where you run co:op:</p>
+<div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Remotely control co:op from your phone code example" tabindex="0" data-copy-source=""><code class="language-copy">curl -fsSL https://onlytty.com/install.sh | sh
+</code></pre></div>
+<p>From your project directory, start the agent through OnlyTTY:</p>
+<div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Remotely control co:op from your phone code example" tabindex="0" data-copy-source=""><code class="language-copy">onlytty -- coop claude
+</code></pre></div>
+<p>Scan the QR code with your phone, then tap <strong>Take control</strong> to type. The agent runs in its usual
+sandbox while OnlyTTY shares the terminal from your computer. Anyone with the full link can
+control the session. To share a watch-only session, start it with <code>onlytty --control view-only -- coop claude</code>.
+Sharing ends when the command exits.</p>
 </section><section class="doc-section reference-section" id="zed-and-other-acp-editors"><h2>Zed and other ACP editors</h2>
 <p>co:op serves an agent to your editor over <a href="https://agentclientprotocol.com" target="_blank" rel="nofollow noopener">ACP</a>, the Agent Client
 Protocol. You send prompts from the agent panel of Zed or another ACP editor, and the agent runs in

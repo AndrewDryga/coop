@@ -6,6 +6,25 @@ co:op as a worker for a controller. For a shorter introduction, see the overview
 [MCP servers](https://coop.dryga.com/docs.html#mcp-remote) and
 [Remote sessions](https://coop.dryga.com/docs.html#remote-sessions) sections.
 
+## Remotely control co:op from your phone
+
+Install [OnlyTTY](https://onlytty.com/) on the computer where you run co:op:
+
+```bash copy
+curl -fsSL https://onlytty.com/install.sh | sh
+```
+
+From your project directory, start the agent through OnlyTTY:
+
+```bash copy
+onlytty -- coop claude
+```
+
+Scan the QR code with your phone, then tap **Take control** to type. The agent runs in its usual
+sandbox while OnlyTTY shares the terminal from your computer. Anyone with the full link can
+control the session. To share a watch-only session, start it with `onlytty --control view-only -- coop claude`.
+Sharing ends when the command exits.
+
 ## Zed and other ACP editors
 
 co:op serves an agent to your editor over [ACP](https://agentclientprotocol.com), the Agent Client
