@@ -49,15 +49,15 @@ RUN printf 'export PATH="/opt/coop/bin:/home/node/.asdf/shims:$PATH"\n' > /etc/p
 # Debian copy. agent_config_test.go holds the version and digests equal.
 RUN arch="$(uname -m)" \
  && case "$arch" in \
-      x86_64) sum=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6 ;; \
-      aarch64) sum=68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc ;; \
+      x86_64) sum=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e ;; \
+      aarch64) sum=67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed ;; \
       *) echo "no reviewed ShellCheck for $arch" >&2; exit 1 ;; \
     esac \
- && curl --fail --silent --show-error --location --proto '=https' --output /tmp/shellcheck.tar.gz "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.$arch.tar.gz" \
+ && curl --fail --silent --show-error --location --proto '=https' --output /tmp/shellcheck.tar.gz "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.$arch.tar.gz" \
  && printf '%s  %s\n' "$sum" /tmp/shellcheck.tar.gz | sha256sum -c - \
- && tar -C /tmp -xzf /tmp/shellcheck.tar.gz shellcheck-v0.11.0/shellcheck \
- && install -m 0755 /tmp/shellcheck-v0.11.0/shellcheck /usr/local/bin/shellcheck \
- && rm -rf /tmp/shellcheck.tar.gz /tmp/shellcheck-v0.11.0
+ && tar -C /tmp -xzf /tmp/shellcheck.tar.gz shellcheck-v0.12.0/shellcheck \
+ && install -m 0755 /tmp/shellcheck-v0.12.0/shellcheck /usr/local/bin/shellcheck \
+ && rm -rf /tmp/shellcheck.tar.gz /tmp/shellcheck-v0.12.0
 USER node
 
 WORKDIR /workspace

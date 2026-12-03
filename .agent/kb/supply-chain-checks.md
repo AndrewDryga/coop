@@ -3,7 +3,7 @@ name: supply-chain-checks
 description: Lockfile auditing and final-image vulnerability coverage
 subsystem: development
 sources: [internal/box/image.go, internal/gatewayimage/Dockerfile, Makefile, .github/workflows/ci.yml, tools/imagevuln/main.go, tools/imagevuln/waivers.go, tools/installtrivy/main.go, tools/installtrivy/checksums.txt, internal/box/base_candidate.go, internal/fsimage/Dockerfile, .agent/project.yaml, agent_config_test.go, .agent/Dockerfile, internal/box/locked_image.go]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 `npm-audit` uses the embedded-client source lock without installation or lifecycle scripts. Its
@@ -53,6 +53,7 @@ Node24/Bookworm; the gateway retains its Envoy digest and installs exact patched
 from a dated snapshot. Updating one base image cannot patch the other image's OS packages.
 
 ## Changelog
+- 2026-12-03 — CVE-2026-140230 and CVE-2026-140231 affect the same npm-bundled tar 7.5.22, taking the list to 19 through December 31. Replacing it with tar 8.1.1 breaks ordinary npm pack, ci and diff operations.
 - 2026-12-02 — the scanner's database gained fixed versions for 16 more advisories in the same tar
   7.5.22 (CVE-2026-140234 to CVE-2026-140251; fixes in tar 7.5.24, 8.0.0 and 8.0.2), and they
   failed image-vuln. The waiver list now covers all 17, built by `npmTar` with one expiry, and an

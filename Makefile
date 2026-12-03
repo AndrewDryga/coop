@@ -20,8 +20,8 @@ STATICCHECK_VERSION := $(shell awk '$$1 == "honnef.co/go/tools" {print $$2}' $(S
 STATICCHECK_XTOOLS_VERSION := $(shell awk '$$1 == "golang.org/x/tools" {print $$2}' $(STATICCHECK_MODFILE))
 GOVULNCHECK_VERSION := v1.10.0
 NPM_VERSION := 12.2.3
-TRIVY_VERSION := 0.76.2
-SHELLCHECK_VERSION := 0.11.0
+TRIVY_VERSION := 0.77.0
+SHELLCHECK_VERSION := 0.12.0
 
 build: ## Build the coop binary to ./coop
 	@go build -trimpath -ldflags "$(LDFLAGS)" -o coop .
@@ -431,7 +431,7 @@ acp-e2e: ## Real ACP adapter e2e (isolated binary; needs a configured runtime, b
 	@COOP_ACP_LIVE_REQUIRE_ALL=1 go test -timeout 30m -tags acpe2e -run 'Test(LiveProviderConformance|LiveCrossProviderCarry|ForeignSessionLoadRejectsUnknownID|PresetOwnsSelectorState|CodexTargetRolloutTruth|FrontierStoredTargetTruth)$$' -count=1 -v ./internal/acpproxy/
 
 review-writes-e2e: ## Review mount-isolation e2e (needs Docker; pulls a small test image once)
-	@docker image inspect alpine:3.24.2 >/dev/null 2>&1 || docker pull alpine:3.24.2
+	@docker image inspect alpine:3.24.4 >/dev/null 2>&1 || docker pull alpine:3.24.4
 	@go test -tags reviewwritee2e -run '^TestReviewWritesDockerRuntime$$' -count=1 -v ./internal/box/
 
 native-roles-e2e: ## Offline role discovery for Codex/Gemini/Grok; Claude validates explicit role files (needs locked image)

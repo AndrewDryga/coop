@@ -3,7 +3,7 @@ package agent
 import "testing"
 
 func TestCodexPluginDiscoveryRoutesKeepExactQueriesAndAccount(t *testing.T) {
-	// Captured offline from pinned Codex 0.171.0 through a local TLS proxy with a synthetic
+	// Captured offline from pinned Codex 0.172.0 through a local TLS proxy with a synthetic
 	// credential while the app-server ran plugin/list.
 	const tooling = "/backend-api/ps/plugins/tooling-state/turtle"
 	const suggested = "/backend-api/ps/plugins/suggested/codex"

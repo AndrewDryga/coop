@@ -75,7 +75,7 @@ func TestAnUnreadableCoopignoreStopsWhatTheBoxSees(t *testing.T) {
 					}
 				}
 				compose := filepath.Join(repo, "compose.yml")
-				body := fmt.Sprintf("services:\n  probe:\n    image: alpine:3.24.2\n    user: \"%d:%d\"\n    mem_limit: 128m\n    cpus: 1\n    volumes:\n      - \"./src:/src\"\n",
+				body := fmt.Sprintf("services:\n  probe:\n    image: alpine:3.24.4\n    user: \"%d:%d\"\n    mem_limit: 128m\n    cpus: 1\n    volumes:\n      - \"./src:/src\"\n",
 					os.Getuid(), os.Getgid())
 				if err := os.WriteFile(compose, []byte(body), 0o644); err != nil {
 					t.Fatal(err)
@@ -157,7 +157,7 @@ func TestAnUnreadableCoopignoreStopsTheBoxPastWhatTheRulesHide(t *testing.T) {
 		}
 	}
 	compose := filepath.Join(repo, "compose.yml")
-	body := fmt.Sprintf("services:\n  probe:\n    image: alpine:3.24.2\n    user: \"%d:%d\"\n    mem_limit: 128m\n    cpus: 1\n    volumes:\n      - \"./config:/config\"\n",
+	body := fmt.Sprintf("services:\n  probe:\n    image: alpine:3.24.4\n    user: \"%d:%d\"\n    mem_limit: 128m\n    cpus: 1\n    volumes:\n      - \"./config:/config\"\n",
 		os.Getuid(), os.Getgid())
 	if err := os.WriteFile(compose, []byte(body), 0o644); err != nil {
 		t.Fatal(err)

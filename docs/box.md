@@ -257,12 +257,12 @@ contract:
 ```dockerfile
 FROM <your-language-base>
 RUN <install your toolchain> \
- && npm install -g @anthropic-ai/claude-code@2.1.331 \
-      @openai/codex@0.171.0 @google/gemini-cli@0.71.1 \
-      @agentclientprotocol/claude-agent-acp@0.111.0 \
-      @agentclientprotocol/codex-acp@2.11.0 \
+ && npm install -g @anthropic-ai/claude-code@2.1.335 \
+      @openai/codex@0.172.0 @google/gemini-cli@0.72.0 \
+      @agentclientprotocol/claude-agent-acp@0.114.0 \
+      @agentclientprotocol/codex-acp@2.13.0 \
  && url=https://storage.googleapis.com/grok-build-public-artifacts \
- && curl -fsSL "$url/cli/grok-1.0.92-linux-$(uname -m).gz" \
+ && curl -fsSL "$url/cli/grok-1.0.100-linux-$(uname -m).gz" \
       | gunzip > /usr/local/bin/grok \
  && chmod 755 /usr/local/bin/grok \
  && git config --system --add safe.directory '*'
@@ -343,12 +343,12 @@ top:
 ```dockerfile
 # The team's source of truth for the environment.
 FROM your-devcontainer-image
-RUN npm install -g @anthropic-ai/claude-code@2.1.331 \
-      @openai/codex@0.171.0 @google/gemini-cli@0.71.1 \
-      @agentclientprotocol/claude-agent-acp@0.111.0 \
-      @agentclientprotocol/codex-acp@2.11.0 \
+RUN npm install -g @anthropic-ai/claude-code@2.1.335 \
+      @openai/codex@0.172.0 @google/gemini-cli@0.72.0 \
+      @agentclientprotocol/claude-agent-acp@0.114.0 \
+      @agentclientprotocol/codex-acp@2.13.0 \
  && url=https://storage.googleapis.com/grok-build-public-artifacts \
- && curl -fsSL "$url/cli/grok-1.0.92-linux-$(uname -m).gz" \
+ && curl -fsSL "$url/cli/grok-1.0.100-linux-$(uname -m).gz" \
       | gunzip > /usr/local/bin/grok \
  && chmod 755 /usr/local/bin/grok \
  && git config --system --add safe.directory '*'

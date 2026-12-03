@@ -1,4 +1,4 @@
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS build
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o /out/coop-net ./cmd/coop-net
@@ -8,15 +8,16 @@ USER root
 # Pin the complete added package closure; inherited libc/GMP/tinfo/CA versions
 # come from the digest-pinned base. Missing versions fail the build, never float.
 # Some of these come from jammy-updates, which keeps only each package's newest
-# version, so the next nftables or iptables update would break a pin against the
-# live archive. The pins install from a dated snapshot that never changes instead;
-# snapshot.ubuntu.com intends to keep at least two years, so move the date, with
-# the pins, before 2028-11. Its ubuntu path serves every architecture.
+# version. Only the dated snapshot serves indexes. The official archives can
+# serve .deb files first, which apt verifies against the signed snapshot index.
 RUN snapshot=https://snapshot.ubuntu.com/ubuntu/20261109T000000Z \
- && echo "deb $snapshot jammy main" > /etc/apt/sources.list \
- && echo "deb $snapshot jammy-updates main" >> /etc/apt/sources.list \
- && apt-get update \
- && apt-get install -y --no-install-recommends \
+ && printf '%s\t%s\n' \
+      https://archive.ubuntu.com/ubuntu/ 'priority:1 arch:amd64 type:deb' \
+      https://ports.ubuntu.com/ubuntu-ports/ 'priority:1 arch:arm64 type:deb' \
+      "$snapshot/" 'priority:2' > /etc/apt/gateway-mirrors \
+ && printf 'deb mirror+file:/etc/apt/gateway-mirrors %s main\n' jammy jammy-updates > /etc/apt/sources.list \
+ && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
+ && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
       apt=2.4.15ubuntu0.1 libapt-pkg6.0=2.4.15ubuntu0.1 \
       openssl=3.0.2-0ubuntu1.30 libssl3=3.0.2-0ubuntu1.30 \
       nftables=1.0.2-1ubuntu3.1 libnftables1=1.0.2-1ubuntu3.1 \

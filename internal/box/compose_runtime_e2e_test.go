@@ -148,7 +148,7 @@ func TestRuntimeComposeLogicalOwnersShareSourceButNotServices(t *testing.T) {
 	}
 	repo, source := writeCompose(t, `services:
   probe:
-    image: alpine:3.24.2
+    image: alpine:3.24.4
     command: ["sh", "-c", "sleep 300"]
     expose: ["8080"]
     volumes:
@@ -214,7 +214,7 @@ func TestRuntimeComposeReapOrphanServicesRemovesAKilledRunsProject(t *testing.T)
 	repo, source := writeCompose(t, "")
 	body := `services:
   probe:
-    image: alpine:3.24.2
+    image: alpine:3.24.4
     command: ["sh", "-c", "sleep 300"]
     labels:
       - coop=service
@@ -292,7 +292,7 @@ func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
 	for range 2 {
 		repo, source := writeCompose(t, `services:
   probe:
-    image: alpine:3.24.2
+    image: alpine:3.24.4
     command: ["sh", "-c", "sleep 300"]
 `)
 		args, cleanup, _, err := snapshotComposeArgs(repo, source, false)

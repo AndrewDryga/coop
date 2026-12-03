@@ -4,6 +4,19 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Updated clients in every box.** Boxes now ship Claude Code 2.1.335, Codex 0.172.0,
+  Gemini CLI 0.72.0 and Grok 1.0.100. Editor sessions use Claude ACP 0.114.0 and
+  Codex ACP 2.13.0. The first launch after upgrading rebuilds the box image.
+
+- **More reliable filtered network setup.** The gateway can fetch Ubuntu packages from official
+  mirrors when the snapshot service cannot deliver them. The signed snapshot still determines
+  each package's version and checksum.
+
+- **Known issue with npm in the box.** npm 12.2.3 still bundles tar 7.5.22, which has 19 known
+  high-severity advisories. Two additional advisories (CVE-2026-140230 and CVE-2026-140231)
+  describe memory exhaustion while handling untrusted archives. The earlier archive-extraction
+  risks also remain. No published npm release bundles the fixes.
+
 ## 16.2.0
 
 - **The launch says how long setup took and how long the session ran.** An interactive run now

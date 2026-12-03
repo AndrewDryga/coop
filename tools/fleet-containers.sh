@@ -42,7 +42,7 @@ for id in a b; do
 done
 for _ in {1..60}; do
   if [[ $(docker inspect -f '{{.State.Running}}' "$first" "$second" | sort -u) != true ]]; then break; fi
-  if docker exec "$cid" /bin/coop sessions fleet workers /controller | grep -c '"online":true' | grep -qx 2; then
+  if online=$(docker exec "$cid" /bin/coop sessions fleet workers /controller | grep -c '"online":true') && [[ $online == 2 ]]; then
     echo 'Two Linux workers enrolled and polled the controller.'
     docker exec "$cid" /bin/coop sessions fleet submit /controller pool /job /prompt
     # Each fixture has an empty account inventory. After both workers poll,

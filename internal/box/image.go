@@ -93,7 +93,7 @@ func npmInstall() string {
 // fetches the newest. Bump pinnedNodeImage when you intentionally move the stable
 // base (e.g. after a `coop update` proves a newer node works).
 const (
-	pinnedNodeImage   = "node:24-bookworm-slim@sha256:190bcf5115694c9d3c4d654a1aa88177d77600a06d67972fd7bf4cf224f7692c" // node 24 (slim)
+	pinnedNodeImage   = "node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f" // node 24 (slim)
 	floatingNodeImage = "node:24-bookworm-slim"
 )
 

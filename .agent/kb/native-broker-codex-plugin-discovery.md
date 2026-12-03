@@ -3,10 +3,10 @@ name: native-broker-codex-plugin-discovery
 description: Exact Codex startup plugin reads and an offline capture that needs no credential file
 subsystem: agent
 sources: [internal/agent/codex.go, internal/agent/codex_plugin_test.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json]
-updated: 2026-11-28
+updated: 2026-12-03
 ---
 
-Codex 0.171.0's plugin discovery sends `GET /backend-api/ps/plugins/tooling-state/turtle`
+Codex 0.172.0's plugin discovery sends `GET /backend-api/ps/plugins/tooling-state/turtle`
 without a query and `GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false`.
 Both carry `Authorization: Bearer …` and `Chatgpt-Account-Id`. `codexBrokerRoutes` admits these
 literal reads for the ChatGPT family, alongside the earlier `scope=GLOBAL` suggestion read.
@@ -23,5 +23,6 @@ answer requests locally, and never forward the synthetic capture upstream. The c
 request shapes, not production responses or a successful filtered run.
 
 ## Changelog
+- 2026-12-03 — recaptured both request paths and selected-account headers from Codex 0.172.0 offline.
 - 2026-11-28 — captured both reads on 0.171.0 with an ephemeral synthetic login; pinned exact
   routes, selected-account headers and rejected method/query/path variants in agent and gateway tests.
