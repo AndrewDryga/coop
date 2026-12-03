@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+## 16.2.1
 
 - **Updated clients in every box.** Boxes now ship Claude Code 2.1.335, Codex 0.172.0,
   Gemini CLI 0.72.0 and Grok 1.0.100. Editor sessions use Claude ACP 0.114.0 and
