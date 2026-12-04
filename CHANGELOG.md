@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 16.2.2
 
 - **Semantic repairs keep the caller's corrections across retries.** The model receives the full
