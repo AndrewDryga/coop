@@ -23,15 +23,37 @@ func TestAStartThatFallsBackFromKernelProtectionWaitsForTheBoxes(t *testing.T) {
 	repo := testComposeRepo(t)
 	recorder := filepath.Join(t.TempDir(), "calls")
 	release := holdLaunchLock(t, repo)
+	// Preflight can hold the project lock for a while. Probe the join only
+	// after fallback has released it and is waiting on the workspace.
+	waiting := make(chan struct{})
+	spec := RunSpec{OnServiceLaunchWait: func(active bool) {
+		if active {
+			close(waiting)
+		}
+	}}
+	rt := recorderRuntime(t, recorder)
 	done := make(chan error, 1)
+	finished := make(chan struct{})
 	go func() {
-		_, err := startAutomaticTestServices(recorderRuntime(t, recorder), repo, filepath.Join(repo, ".agent", "compose.yml"), io.Discard, io.Discard)
+		defer close(finished)
+		ctx, unlock, err := beginServiceStart(t.Context(), rt, repo, ComposeProject(repo), spec, nil)
+		if err == nil {
+			defer unlock()
+			_, err = startServicesFileContext(ctx, rt, repo, filepath.Join(repo, ".agent", "compose.yml"),
+				"", "", nil, io.Discard, io.Discard, false, true, nil, nil)
+		}
 		done <- err
 	}()
+	t.Cleanup(func() {
+		release()
+		<-finished
+	})
 	select {
 	case err := <-done:
 		t.Fatalf("a start that fell back went ahead beside a running box: %v", err)
-	case <-time.After(300 * time.Millisecond):
+	case <-waiting:
+	case <-time.After(15 * time.Second):
+		t.Fatal("service start never reported waiting for the workspace")
 	}
 	if calls, _ := os.ReadFile(recorder); strings.Contains(string(calls), " up ") {
 		t.Fatalf("Compose ran before the box stopped:\n%s", calls)
