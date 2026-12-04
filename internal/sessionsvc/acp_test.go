@@ -509,6 +509,32 @@ func TestSemanticRepairCarriesAValidGeneratedArtifactAcrossTheSameTurn(t *testin
 				second.OutputArtifacts[0].ID != artifact.ID {
 				t.Fatalf("repaired semantic image candidate = %+v, want carried artifact %s", second, artifact.ID)
 			}
+			if tc.rateLimited {
+				prompts := sentPromptTexts(t, fixture.childLog)
+				last := prompts[len(prompts)-1]
+				for _, want := range []string{leased.Prompt, first.Candidate.Message, leasedAgain.ValidationError, leased.OutputContract.SHA256} {
+					if !strings.Contains(last, want) {
+						t.Fatalf("fresh provider did not receive %q", want)
+					}
+				}
+				records := promptSentRecords(t, fixture.store, fixture.session.ID)
+				var record sentPromptRecord
+				if err := json.Unmarshal(records[len(records)-1], &record); err != nil {
+					t.Fatal(err)
+				}
+				omitted := false
+				for _, part := range record.Parts {
+					if strings.Contains(part.Text, first.Candidate.Message) {
+						t.Fatal("prompt record published rejected answer")
+					}
+					if part.Kind == "omitted" && part.SHA256 == first.Candidate.SHA256 {
+						omitted = true
+					}
+				}
+				if !omitted {
+					t.Fatal("prompt record lost the rejected answer digest")
+				}
+			}
 			stored, err := fixture.store.GetOutputArtifact(ctx, fixture.session.ID, leased.ID, artifact.ID)
 			if err != nil || fmt.Sprintf("%x", sha256.Sum256(stored.Data)) != artifact.SHA256 {
 				t.Fatalf("repaired image bytes do not match candidate one: %v", err)
@@ -4658,5 +4684,57 @@ func TestConfigureSessionTargetSkipsRefusedOptionalSetting(t *testing.T) {
 	}
 	if err := configureSessionTarget(optional, "s", request("model", refusal)); err == nil {
 		t.Fatal("a refused required setting was ignored")
+	}
+}
+
+func TestUnsentSemanticFailoverRecoversWithCompleteContext(t *testing.T) {
+	f := newSessionACPFixture(t, "valid-contract")
+	f.signIn(t, "claude", "backup")
+	ctx := contextWithTurnDeadline(t)
+	leased := f.submitSemanticContract(t, "return the original task")
+	first, err := f.runner.Run(ctx, f.session, leased)
+	if err != nil || first.Candidate == nil {
+		t.Fatalf("first candidate: %v, %v", first.Candidate, err)
+	}
+	_, err = f.store.RejectTurnCandidate(ctx, session.RejectTurnCandidateRequest{
+		SessionID: f.session.ID, TurnID: leased.ID,
+		CandidateSHA256: first.Candidate.SHA256, Violations: []string{"correct the reply"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := f.store.LeaseNextTurn(ctx, f.session.ID)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	_, _, err = f.store.RotateTurnTarget(ctx, f.session.ID, lease.ID, "codex@work", "claude@backup", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.store.BindNativeSession(ctx, f.session.ID, "empty-fallback-native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.store.ReconcileInterruptedTurns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	bound, err := f.store.GetSession(ctx, f.session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err = f.store.LeaseNextTurn(ctx, f.session.ID)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	if !lease.StartedAt.Equal(leased.StartedAt) || lease.SendState != session.SendStateNone {
+		t.Fatalf("recovered repair lost its first start or delivery state: %v %v", lease.StartedAt, lease.SendState)
+	}
+	if _, err = f.runner.Run(ctx, bound, lease); err != nil {
+		t.Fatal(err)
+	}
+	texts := sentPromptTexts(t, f.childLog)
+	last := texts[len(texts)-1]
+	if !strings.Contains(last, leased.Prompt) || !strings.Contains(last, first.Candidate.Message) || !strings.Contains(last, "correct the reply") {
+		t.Fatalf("recovered fallback got original=%v candidate=%v feedback=%v", strings.Contains(last, leased.Prompt), strings.Contains(last, first.Candidate.Message), strings.Contains(last, "correct the reply"))
 	}
 }

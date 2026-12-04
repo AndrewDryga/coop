@@ -804,7 +804,9 @@ violation is capped at 4 KiB, and so is the combined list.
 
 An acceptance must not include violations. co:op copies the stored candidate into
 `assistant_message` and returns a saved `validation_receipt`. A rejection asks the model to try
-again in the same provider session, as part of the same turn.
+again in the same provider session, as part of the same turn. If a rate limit moves the repair to
+a different provider, co:op sends the original task, the prior answer when available, and the
+caller’s corrections with the schema.
 
 If the response is lost, send the same decision again. Once a decision has taken effect, repeating
 the same verdict for the same digest returns the settled turn, with the same idempotency key or a

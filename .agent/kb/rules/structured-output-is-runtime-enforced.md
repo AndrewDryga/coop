@@ -4,7 +4,7 @@ description: "a structured-output schema is durable execution control, validated
 scope: architecture
 sources: [internal/session/output_contract.go, internal/session/store.go, internal/session/operation_result.go, internal/sessionsvc/acp.go, internal/sessionsvc/service.go, internal/sessionsvc/http.go, docs/session-api.md]
 check: "go test ./internal/sessionsvc -run 'TestStructuredResponsesDoNotRequireRedundantModelToolValidation|TestPublicTurnHidesItsCandidateAfterValidation|TestInvalidStructuredResultIsRepairedBeforeTheTurnCompletes|TestRepeatedInvalidStructuredResultNeverCompletes|TestSchemaValidSemanticResultWaitsForCallerAcceptance|TestRejectedSemanticResultRepromptsTheSameNativeTurn|TestSchemaRepairDoesNotSpendASemanticCandidateAttempt|TestSessionTurnRunnerPublishesSemanticCandidateWhenCleanupFails|TestSessionServiceStartupReapsAwaitingValidationRuntimeWithoutChangingCandidate|TestSessionServiceCandidateDecisionsReapRuntimeBeforeTransition|TestSessionServiceAwaitingCancelRequiresFreshKeyAfterCleanupFailure|TestSessionServiceDoesNotRestartRejectedCandidateWhenRuntimeReapFails'"
-updated: 2026-11-04
+updated: 2026-12-04
 ---
 
 # Enforce structured output at the runtime completion boundary
@@ -42,6 +42,7 @@ receipt only after exact runtime cleanup succeeds; reject and cancel use the sam
 durable transition never erases the last cleanup signal.
 
 ## Changelog
+- 2026-12-04 — A fresh provider receives the task, prior candidate when available, and complete semantic feedback after failover. The prior answer remains private repair input.
 - 2026-12-04 — the ACP repair prompt preserves the full bounded caller feedback. The schema-error preview had silently cut later semantic corrections before they reached the model.
 - 2026-11-04 — `check:` follows the rename of TestPublicTurnHidesItsCandidateAfterValidation.
 - 2026-10-14 — retired a copied receipt-filter test after the session-owned encoder/replay

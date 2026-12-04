@@ -795,6 +795,9 @@ func TestRejectedSemanticCandidateRequeuesTheSameLogicalTurn(t *testing.T) {
 	if err != nil || !ok || leasedAgain.ID != admitted.ID || leasedAgain.ValidationAttempt != 1 {
 		t.Fatalf("re-leased semantic turn = %+v, ok=%v, err=%v", leasedAgain, ok, err)
 	}
+	if leasedAgain.RejectedCandidate != message || leasedAgain.Candidate != nil {
+		t.Fatal("rejected answer is unavailable for private repair or still exposed as a candidate")
+	}
 	if len(leasedAgain.Artifacts) != 1 || !bytes.Equal(leasedAgain.Artifacts[0].Data, input) {
 		t.Fatal("repair lease lost input bytes")
 	}

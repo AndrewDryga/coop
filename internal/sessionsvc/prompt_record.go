@@ -95,7 +95,7 @@ func promptRecordPayload(
 		"state":       state,
 		"text_sha256": sha256Hex(text),
 		"text_bytes":  len(text),
-		"parts":       promptRecordParts(text, leased.Prompt, leased.OutputContract),
+		"parts":       promptRecordParts(text, leased),
 		"blocks":      promptRecordBlocks(leased.Artifacts, content),
 	}
 	if checkoutRoot != "" {
@@ -107,14 +107,19 @@ func promptRecordPayload(
 // promptRecordParts splits the text into the caller's prompt where it opens
 // the text, each copy of the output schema inside a <json-schema> element, and
 // the text between them, in order. Their concatenation is the text.
-func promptRecordParts(text, prompt string, contract *session.OutputContract) []promptRecordPart {
+func promptRecordParts(text string, turn session.Turn) []promptRecordPart {
 	parts := []promptRecordPart{}
 	rest := text
-	if prompt != "" && strings.HasPrefix(rest, prompt) {
+	if prompt := turn.Prompt; prompt != "" && strings.HasPrefix(rest, prompt) {
 		parts = append(parts, promptRecordDigest("caller_prompt", prompt))
 		rest = rest[len(prompt):]
+		if candidate := turn.RejectedCandidate; candidate != "" && strings.HasPrefix(rest, rejectedCandidateIntro+candidate) {
+			parts = appendPromptRecordText(parts, rejectedCandidateIntro)
+			parts = append(parts, promptRecordDigest("omitted", candidate))
+			rest = rest[len(rejectedCandidateIntro)+len(candidate):]
+		}
 	}
-	if contract != nil && len(contract.JSONSchema) > 0 {
+	if contract := turn.OutputContract; contract != nil && len(contract.JSONSchema) > 0 {
 		schema := string(contract.JSONSchema)
 		element := "<json-schema>" + schema + "</json-schema>"
 		for {

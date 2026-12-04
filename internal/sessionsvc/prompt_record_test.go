@@ -65,7 +65,7 @@ func TestEverySentPromptIsRecordedSoTheCallerCanRebuildItExactly(t *testing.T) {
 // kept by digest and size rather than shipped as a copy of the prompt.
 func TestPromptRecordKeepsAnUnexpectedlyLargeTextByDigestOnly(t *testing.T) {
 	text := strings.Repeat("caller text ", 4_000) + "\n\n<coop-output>note</coop-output>"
-	parts := promptRecordParts(text, "a prompt the text does not start with", nil)
+	parts := promptRecordParts(text, session.Turn{Prompt: "a prompt the text does not start with"})
 	if len(parts) != 1 || parts[0].Kind != "omitted" || parts[0].Text != "" ||
 		parts[0].SHA256 != sha256Hex(text) || parts[0].Bytes != len(text) {
 		t.Fatalf("parts = %+v", parts)

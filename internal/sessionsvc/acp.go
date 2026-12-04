@@ -611,16 +611,9 @@ func (r *sessionTurnRunner) Run(ctx context.Context, bound session.Session, leas
 	// had inspected any candidate at all.
 	schemaAttempt := 0
 	semanticAttempt := leased.ValidationAttempt + 1
-	prompt := leased.Prompt
-	checkpointSend := true
-	if leased.OutputContract != nil {
-		prompt = sessionOutputContractInitialPrompt(leased.Prompt, leased.OutputContract)
-	}
-	if semanticResume {
-		prompt = sessionOutputContractSemanticRepairPrompt(
-			leased.OutputContract, semanticAttempt, leased.ValidationError,
-		)
-		checkpointSend = false
+	checkpointSend := leased.SendState == session.SendStateNone
+	prompt := sessionTurnDeliveryPrompt(leased, checkpointSend || bound.NativeSessionID == "")
+	if leased.ValidationAttempt > 0 {
 		outputArtifacts = leased.OutputArtifacts
 	}
 
@@ -792,14 +785,9 @@ func (r *sessionTurnRunner) Run(ctx context.Context, bound session.Session, leas
 			return result, runErr
 		}
 		execution = nil
-		// Rotation rewinds the durable send checkpoint. A new provider cannot
-		// repair against another provider's native transcript, so regenerate from
-		// the admitted prompt and exact contract instead of sending only the last
-		// correction request.
-		prompt = leased.Prompt
-		if leased.OutputContract != nil {
-			prompt = sessionOutputContractInitialPrompt(leased.Prompt, leased.OutputContract)
-		}
+		// Rotation rewinds delivery. Cross-provider repair also needs the context
+		// that the old provider kept in its native transcript.
+		prompt = sessionTurnDeliveryPrompt(leased, true)
 		checkpointSend = true
 	}
 	protocolComplete = true
@@ -833,6 +821,24 @@ func addSessionUsage(total, candidate session.Usage) session.Usage {
 	total.OutputTokens += candidate.OutputTokens
 	total.ReasoningTokens += candidate.ReasoningTokens
 	return total
+}
+
+const rejectedCandidateIntro = "\n\nPreviously rejected JSON answer:\n"
+
+func sessionTurnDeliveryPrompt(turn session.Turn, fullDelivery bool) string {
+	if turn.ValidationAttempt == 0 || turn.OutputContract == nil || !turn.OutputContract.RequireSemanticValidation {
+		return sessionOutputContractInitialPrompt(turn.Prompt, turn.OutputContract)
+	}
+	correction := sessionOutputContractSemanticRepairPrompt(turn.OutputContract, turn.ValidationAttempt+1, turn.ValidationError)
+	if !fullDelivery {
+		return correction
+	}
+	context := turn.Prompt
+	// Turns rejected by older versions retain feedback but lack the rejected bytes.
+	if turn.RejectedCandidate != "" {
+		context += rejectedCandidateIntro + turn.RejectedCandidate
+	}
+	return context + "\n\n" + correction
 }
 
 func sessionOutputContractInitialPrompt(prompt string, contract *session.OutputContract) string {

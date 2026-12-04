@@ -673,12 +673,14 @@ type Turn struct {
 	// OutputContract is durable execution control data. It is deliberately not
 	// serialized in public turn results; callers already hold the schema, while
 	// exposing it would turn every poll into a large response.
-	OutputContract    *OutputContract `json:"-"`
-	Candidate         *TurnCandidate  `json:"candidate,omitempty"`
-	CandidateSHA256   string          `json:"-"`
-	ValidationAttempt int             `json:"validation_attempt,omitempty"`
-	ValidationError   string          `json:"validation_error,omitempty"`
-	ValidationReceipt string          `json:"validation_receipt,omitempty"`
+	OutputContract *OutputContract `json:"-"`
+	Candidate      *TurnCandidate  `json:"candidate,omitempty"`
+	// RejectedCandidate is private repair input when failover loses the native transcript.
+	RejectedCandidate string `json:"-"`
+	CandidateSHA256   string `json:"-"`
+	ValidationAttempt int    `json:"validation_attempt,omitempty"`
+	ValidationError   string `json:"validation_error,omitempty"`
+	ValidationReceipt string `json:"validation_receipt,omitempty"`
 	// RuntimeRunID is the exact host runtime that last executed this turn. It is
 	// internal cleanup authority, not part of the remote API. The runner clears
 	// it only after that runtime and its private state have been reaped, so a

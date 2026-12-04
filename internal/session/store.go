@@ -1877,7 +1877,7 @@ func (s *Store) LeaseNextTurn(ctx context.Context, sessionID string) (Turn, bool
 	}
 	now := s.now()
 	nextState, nextSend, nextActivity := TurnStarting, SendStateNone, ActivityStarting
-	if turn.OutputContract != nil && turn.OutputContract.RequireSemanticValidation && turn.ValidationAttempt > 0 {
+	if turn.OutputContract != nil && turn.OutputContract.RequireSemanticValidation && turn.ValidationAttempt > 0 && turn.SendState == SendStateSent {
 		nextState, nextSend, nextActivity = TurnRunning, SendStateSent, ActivityRunning
 	}
 	// A semantic repair belongs to the same logical turn. Keep its first start
@@ -2370,11 +2370,17 @@ func (s *Store) ReconcileInterruptedTurns(ctx context.Context, excludedSessionID
 	for i := range turns {
 		turn := &turns[i]
 		if turn.SendState == SendStateNone {
-			if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, started_at = NULL, finished_at = NULL, stop_reason = '', error_code = '', error_detail = '' WHERE id = ?`, string(TurnQueued), turn.ID); err != nil {
+			// An undelivered rotation still belongs to an already-started repair.
+			var startedAt any
+			if turn.ValidationAttempt > 0 {
+				startedAt = turn.StartedAt.UnixNano()
+			} else {
+				turn.StartedAt = time.Time{}
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, started_at = ?, finished_at = NULL, stop_reason = '', error_code = '', error_detail = '' WHERE id = ?`, string(TurnQueued), startedAt, turn.ID); err != nil {
 				return nil, fmt.Errorf("requeue interrupted turn: %w", err)
 			}
 			turn.State = TurnQueued
-			turn.StartedAt = time.Time{}
 			turn.FinishedAt = time.Time{}
 			turn.StopReason = ""
 			turn.ErrorCode = ""
@@ -2383,7 +2389,7 @@ func (s *Store) ReconcileInterruptedTurns(ctx context.Context, excludedSessionID
 			requeuedBytes[turn.SessionID] += len(turn.Prompt)
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, finished_at = ?, stop_reason = ?, error_code = ?, error_detail = ? WHERE id = ?`, string(TurnInterrupted), now.UnixNano(), string(StopInterrupted), string(CodeTurnInterrupted), detail, turn.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, finished_at = ?, stop_reason = ?, candidate_message = '', error_code = ?, error_detail = ? WHERE id = ?`, string(TurnInterrupted), now.UnixNano(), string(StopInterrupted), string(CodeTurnInterrupted), detail, turn.ID); err != nil {
 			return nil, fmt.Errorf("interrupt turn: %w", err)
 		}
 		if _, err := s.appendEventTx(ctx, tx, turn.SessionID, turn.ID, EventTurnInterrupted, 1, mustJSON(map[string]any{
@@ -2394,6 +2400,7 @@ func (s *Store) ReconcileInterruptedTurns(ctx context.Context, excludedSessionID
 		if err := deleteTurnArtifacts(ctx, tx, turn.ID); err != nil {
 			return nil, err
 		}
+		turn.RejectedCandidate = ""
 		turn.State = TurnInterrupted
 		turn.FinishedAt = now
 		turn.StopReason = StopInterrupted
@@ -2591,6 +2598,8 @@ func scanTurn(row rowScanner) (Turn, error) {
 		turn.CandidateSHA256 = candidateSHA256
 		if TurnState(state) == TurnAwaitingValidation {
 			turn.Candidate = &TurnCandidate{Message: candidateMessage, SHA256: candidateSHA256, Attempt: turn.ValidationAttempt}
+		} else if validationError != "" && !isTerminal(TurnState(state)) {
+			turn.RejectedCandidate = candidateMessage
 		}
 	}
 	turn.ValidationError = validationError
@@ -2680,10 +2689,11 @@ func (s *Store) cancelTurn(ctx context.Context, key string, req CancelTurnReques
 	}
 	previousState := turn.State
 	now := s.now()
+	turn.Candidate, turn.RejectedCandidate = nil, ""
 	turn.State = TurnCancelled
 	turn.FinishedAt = now
 	turn.StopReason = StopCancelled
-	if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, finished_at = ?, stop_reason = ? WHERE id = ?`, string(turn.State), now.UnixNano(), string(turn.StopReason), turn.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, finished_at = ?, stop_reason = ?, candidate_message = '' WHERE id = ?`, string(turn.State), now.UnixNano(), string(turn.StopReason), turn.ID); err != nil {
 		return Turn{}, fmt.Errorf("cancel turn: %w", err)
 	}
 	if err := s.recordTurnUsageTx(ctx, tx, req.SessionID, &turn, req.Usage, req.CumulativeCostUSD, req.CostRecorded); err != nil {
@@ -2797,6 +2807,7 @@ func (s *Store) StageTurnCandidate(ctx context.Context, req StageTurnCandidateRe
 	}
 	turn.State = TurnAwaitingValidation
 	turn.StopReason = stagedStop
+	turn.RejectedCandidate, turn.ValidationError = "", ""
 	turn.Candidate = &TurnCandidate{Message: req.Message, SHA256: req.SHA256, Attempt: req.Attempt}
 	turn.CandidateSHA256 = req.SHA256
 	turn.ValidationAttempt = req.Attempt
@@ -2961,8 +2972,8 @@ func (s *Store) RejectTurnCandidate(ctx context.Context, req RejectTurnCandidate
 			return Turn{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, send_state = ?,
-			candidate_message = '', validation_error = ?, validation_receipt = '' WHERE id = ?`,
-			string(TurnQueued), string(SendStateNone), detail, turn.ID); err != nil {
+			validation_error = ?, validation_receipt = '' WHERE id = ?`,
+			string(TurnQueued), string(SendStateSent), detail, turn.ID); err != nil {
 			return Turn{}, fmt.Errorf("requeue rejected semantic turn: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET active_turn_id = '', activity = ?,
@@ -2970,7 +2981,9 @@ func (s *Store) RejectTurnCandidate(ctx context.Context, req RejectTurnCandidate
 			string(ActivityParked), len(turn.Prompt), now.UnixNano(), sess.ID); err != nil {
 			return Turn{}, fmt.Errorf("requeue rejected semantic session: %w", err)
 		}
-		turn.State, turn.SendState = TurnQueued, SendStateNone
+		// Preserve delivery to this transcript. A rotation resets send_state and
+		// crash recovery must then replay the full repair on its unsent lease.
+		turn.State, turn.SendState = TurnQueued, SendStateSent
 	}
 	if err := tx.Commit(); err != nil {
 		return Turn{}, fmt.Errorf("commit semantic candidate rejection: %w", err)
@@ -3202,12 +3215,13 @@ func (s *Store) FailTurn(ctx context.Context, req FailTurnRequest) (Turn, error)
 		return Turn{}, &Error{Code: CodeTurnNotRunnable, Detail: "turn is not the active starting or running turn"}
 	}
 	now := s.now()
+	turn.RejectedCandidate = ""
 	turn.State = TurnFailed
 	turn.FinishedAt = now
 	turn.StopReason = StopError
 	turn.ErrorCode = req.ErrorCode
 	turn.ErrorDetail = req.ErrorDetail
-	if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, finished_at = ?, stop_reason = ?, error_code = ?, error_detail = ? WHERE id = ?`, string(turn.State), now.UnixNano(), string(turn.StopReason), string(turn.ErrorCode), turn.ErrorDetail, turn.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, finished_at = ?, stop_reason = ?, candidate_message = '', error_code = ?, error_detail = ? WHERE id = ?`, string(turn.State), now.UnixNano(), string(turn.StopReason), string(turn.ErrorCode), turn.ErrorDetail, turn.ID); err != nil {
 		return Turn{}, fmt.Errorf("fail turn: %w", err)
 	}
 	if err := s.recordTurnUsageTx(ctx, tx, req.SessionID, &turn, req.Usage, req.CumulativeCostUSD, req.CostRecorded); err != nil {
@@ -3504,7 +3518,7 @@ func (s *Store) exhaustQueuedTx(ctx context.Context, tx *sql.Tx, sessionID strin
 		return fmt.Errorf("read queued turns for budget: %w", err)
 	}
 	for _, item := range queuedTurns {
-		if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, finished_at = ?, stop_reason = ?, error_code = ?, error_detail = ? WHERE id = ?`, string(TurnBudgetExhausted), now.UnixNano(), string(StopBudget), string(CodeBudgetExhausted), "budget exhausted", item.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, finished_at = ?, stop_reason = ?, candidate_message = '', error_code = ?, error_detail = ? WHERE id = ?`, string(TurnBudgetExhausted), now.UnixNano(), string(StopBudget), string(CodeBudgetExhausted), "budget exhausted", item.id); err != nil {
 			return fmt.Errorf("terminalize queued turn: %w", err)
 		}
 		if _, err := s.appendEventTx(ctx, tx, sessionID, item.id, EventTurnFailed, 1, mustJSON(map[string]any{"error_code": string(CodeBudgetExhausted), "ordinal": item.ordinal})); err != nil {
