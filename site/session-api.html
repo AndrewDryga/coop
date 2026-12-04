@@ -958,7 +958,9 @@ idempotency key to:</p>
 violation is capped at 4 KiB, and so is the combined list.</p>
 <p>An acceptance must not include violations. co:op copies the stored candidate into
 <code>assistant_message</code> and returns a saved <code>validation_receipt</code>. A rejection asks the model to try
-again in the same provider session, as part of the same turn.</p>
+again in the same provider session, as part of the same turn. If a rate limit moves the repair to
+a different provider, co:op sends the original task, the prior answer when available, and the
+caller’s corrections with the schema.</p>
 <p>If the response is lost, send the same decision again. Once a decision has taken effect, repeating
 the same verdict for the same digest returns the settled turn, with the same idempotency key or a
 new one, even if co:op lost its own record of the operation. A different verdict or digest for a
