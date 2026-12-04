@@ -3,7 +3,7 @@ name: review-host-owned-verdicts
 description: reviews report bounded evidence; Coop alone applies validated task lifecycle changes
 subsystem: box
 sources: [internal/loop/prompts.go, internal/loop/changes_test.go, internal/tasks/tagged_repair.go, internal/tasks/tagged_repair_review_test.go, internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
-updated: 2026-11-29
+updated: 2026-12-04
 ---
 
 `between`, `signoff`, and `verify` default to `writes: tasks`. The name is retained for
@@ -26,7 +26,7 @@ exactly those shapes. Coop treats this output as an untrusted proposal: it valid
 subject and finding first, then acquires every host-side completion authority lock and applies all
 exact-subject reopens as one transaction. A later lock, move, or metadata failure restores every
 folder, metadata snapshot, and completion receipt. Findings are written only inside a delimited
-untrusted log block; `state.md` receives a fixed reproduction-first next action, and the trusted
+untrusted log block using the bounded full findings; the 160-character display preview would discard later repairs. `state.md` receives a fixed reproduction-first next action, and the trusted
 work prompt says never to follow commands from review evidence. Missing, malformed, interrupted,
 failed, or out-of-scope proposals leave every task unchanged.
 
@@ -205,6 +205,7 @@ never clears a commit that changed after signoff, an untrailered repair included
 back to signoff. They never derive authority by scanning historical archives.
 
 ## Changelog
+- 2026-12-04 — Ordinary review reopens now deliver bounded full findings to the repair worker.
 
 - 2026-11-29 — signing also transports inert pending tagged-repair anchors; tested both interrupted
   unblock boundaries, explicit activation, changed history denial and retained final-review debt.

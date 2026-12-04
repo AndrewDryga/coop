@@ -343,7 +343,8 @@ func TestApplyReviewVerdictIsHostOwnedAndFailClosed(t *testing.T) {
 	t.Run("fail reopens exact subject with evidence", func(t *testing.T) {
 		repo, root, taskByID := reviewVerdictFixture(t, "task-a")
 		task := taskByID["task-a"]
-		output := "AUDIT EVIDENCE — task-a — gate: make check — findings: missing denial-path test\n" +
+		finding := strings.Repeat("Missing a retry after the datastore write. ", 5) + "Also missing the denial-path test."
+		output := "AUDIT EVIDENCE — task-a — gate: make check — findings: " + finding + "\n" +
 			"REVIEW COMPLETE — FAIL — reopened: task-a"
 		reopened, err := applyReviewVerdictInRepo(repo, []string{root}, []string{task.ID}, output)
 		if err != nil || !slices.Equal(reopened, []string{task.ID}) {
@@ -356,7 +357,7 @@ func TestApplyReviewVerdictIsHostOwnedAndFailClosed(t *testing.T) {
 		log, _ := os.ReadFile(filepath.Join(dir, "log.md"))
 		state, _ := os.ReadFile(filepath.Join(dir, "state.md"))
 		if !strings.Contains(string(log), "BEGIN UNTRUSTED REVIEW EVIDENCE") ||
-			!strings.Contains(string(log), "missing denial-path test") ||
+			!strings.Contains(string(log), finding) ||
 			!strings.Contains(string(log), "END UNTRUSTED REVIEW EVIDENCE") {
 			t.Errorf("log missing delimited review evidence:\n%s", log)
 		}
@@ -364,7 +365,7 @@ func TestApplyReviewVerdictIsHostOwnedAndFailClosed(t *testing.T) {
 			!strings.Contains(string(state), "**Next action:** independently reproduce the recorded review finding, then fix only verified issues") {
 			t.Fatalf("host resume state is incomplete:\n%s", state)
 		}
-		if strings.Contains(string(state), "missing denial-path test") {
+		if strings.Contains(string(state), finding) {
 			t.Fatalf("reviewer-controlled finding entered authoritative state:\n%s", state)
 		}
 	})

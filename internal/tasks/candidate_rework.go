@@ -157,7 +157,7 @@ func ReworkForkCandidate(repo string, identity forkspace.Identity, candidateID s
 	}
 	rework := &forkCandidateRework{CandidateID: candidateID, Head: head}
 	for _, finding := range findings {
-		finding.Gate, finding.Finding = recordableFinding(finding.Gate), recordableFinding(finding.Finding)
+		finding.Gate, finding.Finding = RecordableReviewFinding(finding.Gate), RecordableReviewFinding(finding.Finding)
 		var assignment *ForkCandidateAssignment
 		for i := range assignments {
 			if assignments[i].Index.Task.Ref.ID == finding.TaskID {
@@ -199,9 +199,9 @@ func ReworkForkCandidate(repo string, identity forkspace.Identity, candidateID s
 	return replayForkCandidateReworkLocked(repo, manifest)
 }
 
-// recordableFinding keeps reviewer text journalable: a stray control character or an outsized line
+// RecordableReviewFinding keeps reviewer text journalable: a stray control character or an outsized line
 // must not make the rework intent unwritable, which would strand the fork on the same review again.
-func recordableFinding(text string) string {
+func RecordableReviewFinding(text string) string {
 	text = markHidden(strings.Join(strings.Fields(text), " "))
 	if len(text) > TaskBlockLimit {
 		text = strings.ToValidUTF8(text[:TaskBlockLimit-len("…")], "") + "…"

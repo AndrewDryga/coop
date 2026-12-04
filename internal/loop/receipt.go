@@ -354,7 +354,7 @@ func applyReviewVerdictInRepo(repo string, hosts, subjects []string, output stri
 		note := fmt.Sprintf(
 			"review: fail — BEGIN UNTRUSTED REVIEW EVIDENCE — gate: %s — findings: %s — END UNTRUSTED REVIEW EVIDENCE",
 			encodeUntrustedReviewField(observation.gate),
-			encodeUntrustedReviewField(observation.findings),
+			encodeUntrustedReviewField(tasks.RecordableReviewFinding(observation.fullFindings)),
 		)
 		move := tasks.TrustedTaskMove{
 			Root: task.Root, Task: task.Item, NewState: tasks.StateInProgress, Reopen: reopen,
