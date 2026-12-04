@@ -1,8 +1,20 @@
 # Changelog
 
-## Unreleased
+## 16.2.2
 
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Semantic repairs keep the caller's corrections across retries.** The model receives the full
+  feedback list. If a rate limit moves the repair to another provider, Coop also sends the original
+  task and the rejected answer when available. A restart before delivery keeps that context and the
+  turn's original start time. The validation API accepts the full documented 4 KiB of feedback.
+
+- **Escalated turns keep their attachments and can use every eligible fallback.** Coop delivers
+  input files and images after target changes and retains previously generated files through
+  failed or text-only repair attempts. A repair resumes the provider that produced its candidate,
+  while a rate-limited turn can still try a healthy target at or above the requested minimum.
+
+- **Review repairs receive the complete findings and gate results.** Reopened tasks and fork
+  repairs carry the failing checks and actionable findings. Long valid PASS explanations are
+  checked in full, so truncation no longer triggers a format correction.
 
 ## 16.2.1
 

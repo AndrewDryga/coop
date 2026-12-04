@@ -2,12 +2,12 @@
      release skill rewrites this file in each finalize commit, and the release workflow publishes
      its section as is (tools/releasenotes). CHANGELOG.md keeps every change. -->
 
-## 16.2.1
+## 16.2.2
 
-**Updated clients.** Coop boxes now run Claude Code 2.1.335, Codex 0.172.0, Gemini CLI 0.72.0 and Grok 1.0.100. Editor sessions use Claude ACP 0.114.0 and Codex ACP 2.13.0. The first launch after upgrading rebuilds the box image.
+**More reliable session retries.** When a provider hits a rate limit, the next provider gets the context it needs to continue the repair. Coop preserves caller corrections, input attachments, and generated files. Escalated turns try healthy providers at or above the requested minimum.
 
-**More reliable network setup.** If the Ubuntu snapshot service cannot deliver a package, the filtered gateway can fetch the same package from an official Ubuntu mirror. Its version and checksum still come from the signed snapshot.
+**Complete review handoffs.** Reopened tasks retain the full findings and failing checks, and long valid PASS reports no longer trigger another correction round.
 
-**Known issue.** npm 12.2.3 in the box images bundles tar 7.5.22. It has 19 known high-severity advisories, including archive-extraction risks and two additional memory-exhaustion issues (CVE-2026-140230 and CVE-2026-140231). Handling an untrusted archive can exhaust the npm process's memory. No published npm release bundles the fixes.
+**Known issue.** The bundled npm 12.2.3 still uses tar 7.5.22. Its known archive-extraction and memory-exhaustion issues remain when handling untrusted archives.
 
-[Full changelog](https://github.com/AndrewDryga/coop/compare/v16.2.0...v16.2.1)
+[Full changelog](https://github.com/AndrewDryga/coop/compare/v16.2.1...v16.2.2)
