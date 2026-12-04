@@ -412,10 +412,14 @@ func TestRejectedSemanticResultRepromptsTheSameNativeTurn(t *testing.T) {
 	if first.Candidate == nil || first.Candidate.Attempt != 1 {
 		t.Fatalf("first candidate = %+v", first)
 	}
+	// Ryker can send multiple valid caller corrections. The format-error preview
+	// limit used to discard the later ones before the model ever saw them.
+	firstViolation := "Review the evidence for this outcome. " + strings.Repeat("Keep the verified claim. ", 14)
+	const nextViolation = "Keep the open follow-up in outcome.record_refs."
 	if _, err := fixture.store.RejectTurnCandidate(context.Background(), session.RejectTurnCandidateRequest{
 		SessionID: fixture.session.ID, TurnID: leased.ID,
 		CandidateSHA256: first.Candidate.SHA256,
-		Violations:      []string{"completion.status contradicts current evidence"},
+		Violations:      []string{firstViolation, nextViolation},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -437,6 +441,10 @@ func TestRejectedSemanticResultRepromptsTheSameNativeTurn(t *testing.T) {
 	methods := readSessionACPLog(t, fixture.childLog)
 	if got := countStrings(methods, "session/prompt"); got != 2 || countStrings(methods, "session/load") != 1 {
 		t.Fatalf("semantic repair did not resume the native session: methods=%v", methods)
+	}
+	wire := readFile(t, fixture.childLog)
+	if !strings.Contains(wire, strings.TrimSpace(firstViolation)) || !strings.Contains(wire, nextViolation) {
+		t.Fatal("semantic repair did not send all of the caller's corrections")
 	}
 }
 

@@ -20,8 +20,9 @@ return structured output. Host validation is mandatory; model-side tool work is 
 and adds avoidable latency. Preserve tools needed for the actual task, exact schema/digest guidance,
 and bounded correction feedback in both initial and repair prompts.
 Explicitly distinguish redundant JSON Schema checks from mandatory caller-owned semantic
-tools. Semantic repairs keep the logical turn's first start timestamp; per-attempt start
-events remain the detailed timeline, never reclassify execution as queue wait.
+tools. Send the full bounded list of caller corrections on a semantic retry. The shorter
+schema-error preview is for schema repair. Semantic repairs keep the logical turn's first start
+timestamp. Per-attempt start events remain the detailed timeline, never reclassify execution as queue wait.
 
 **Why:** Responder gave models its result schema and asked them to self-check, but malformed JSON
 still completed in Coop and consumed Responder correction rounds. The operator's correction was:
@@ -41,6 +42,7 @@ receipt only after exact runtime cleanup succeeds; reject and cancel use the sam
 durable transition never erases the last cleanup signal.
 
 ## Changelog
+- 2026-12-04 — the ACP repair prompt preserves the full bounded caller feedback. The schema-error preview had silently cut later semantic corrections before they reached the model.
 - 2026-11-04 — `check:` follows the rename of TestPublicTurnHidesItsCandidateAfterValidation.
 - 2026-10-14 — retired a copied receipt-filter test after the session-owned encoder/replay
   keeper failed a real filter mutation and passed restoration. This rule's service check

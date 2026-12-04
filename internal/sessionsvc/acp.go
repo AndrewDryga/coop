@@ -643,8 +643,8 @@ func (r *sessionTurnRunner) Run(ctx context.Context, bound session.Session, leas
 		prompt = sessionOutputContractInitialPrompt(leased.Prompt, leased.OutputContract)
 	}
 	if semanticResume {
-		prompt = sessionOutputContractRepairPrompt(
-			leased.OutputContract, semanticAttempt, errors.New(leased.ValidationError),
+		prompt = sessionOutputContractSemanticRepairPrompt(
+			leased.OutputContract, semanticAttempt, leased.ValidationError,
 		)
 		checkpointSend = false
 		outputArtifacts = leased.OutputArtifacts
@@ -881,8 +881,26 @@ Do not write files or call tools merely to check JSON Schema conformance. Caller
 
 func sessionOutputContractRepairPrompt(contract *session.OutputContract, attempt int, validationErr error) string {
 	detail := sessionACPBoundedDetail("validation failed", validationErr.Error())
+	return sessionOutputContractCorrectionPrompt(contract, attempt, detail)
+}
+
+func sessionOutputContractSemanticRepairPrompt(contract *session.OutputContract, attempt int, feedback string) string {
+	// The session store bounds and validates the complete caller feedback. Keep
+	// each correction, including those beyond the schema-error preview limit.
+	feedback = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' {
+			return ' '
+		}
+		return r
+	}, feedback)
+	detail := "The previous answer matched the JSON schema. The caller found these problems with the answer.\n" + feedback
+	return sessionOutputContractCorrectionPrompt(contract, attempt, detail)
+}
+
+func sessionOutputContractCorrectionPrompt(contract *session.OutputContract, attempt int, detail string) string {
 	return fmt.Sprintf(`Your previous final response was rejected by output contract %s.
 %s
+Apply the corrections above. Preserve the parts of the answer that still satisfy the task.
 Return exactly one JSON value. Do not include explanation or Markdown.
 Coop validates the final bytes and returns any validation errors for correction.
 Do not write files or call tools merely to check JSON Schema conformance. Caller-required semantic validation tools remain mandatory; complete those checks before returning the exact approved candidate. Use other tools when the task itself requires them.
