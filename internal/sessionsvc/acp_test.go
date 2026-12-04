@@ -449,42 +449,59 @@ func TestRejectedSemanticResultRepromptsTheSameNativeTurn(t *testing.T) {
 }
 
 func TestSemanticRepairCarriesAValidGeneratedArtifactAcrossTheSameTurn(t *testing.T) {
-	// A real image request generated valid bytes on its first candidate. The
-	// semantic correction only changed the host-issued reference, so deleting
-	// the bytes during rejection made the repaired candidate impossible to
-	// accept without regenerating the image.
-	fixture := newSessionACPFixture(t, "semantic-tool-image-output")
-	leased := fixture.submitSemanticContract(t, "return the result with its generated image")
-	first, err := fixture.runner.Run(contextWithTurnDeadline(t), fixture.session, leased)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Candidate == nil || len(first.OutputArtifacts) != 1 {
-		t.Fatalf("first semantic image candidate = %+v", first)
-	}
-	artifact := first.OutputArtifacts[0]
-	if _, err := fixture.store.RejectTurnCandidate(context.Background(), session.RejectTurnCandidateRequest{
-		SessionID: fixture.session.ID, TurnID: leased.ID,
-		CandidateSHA256: first.Candidate.SHA256,
-		Violations:      []string{"replace the filename with the host-issued artifact reference"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	leasedAgain, ok, err := fixture.store.LeaseNextTurn(context.Background(), fixture.session.ID)
-	if err != nil || !ok {
-		t.Fatalf("semantic image repair lease = %+v, ok=%v, err=%v", leasedAgain, ok, err)
-	}
-	fixture.session, err = fixture.store.GetSession(context.Background(), fixture.session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := fixture.runner.Run(contextWithTurnDeadline(t), fixture.session, leasedAgain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if second.Candidate == nil || len(second.OutputArtifacts) != 1 ||
-		second.OutputArtifacts[0].ID != artifact.ID {
-		t.Fatalf("repaired semantic image candidate = %+v, want carried artifact %s", second, artifact.ID)
+	for _, tc := range []struct {
+		name        string
+		rateLimited bool
+	}{
+		{"same provider", false},
+		{"fallback provider", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newSessionACPFixture(t, "semantic-tool-image-output")
+			fixture.signIn(t, "claude", "backup")
+			ctx := ladderContext(t, contextWithTurnDeadline(t), "codex@work", "claude@backup")
+			leased := fixture.submitSemanticContract(t, "return the result with its generated image")
+			first, err := fixture.runner.Run(ctx, fixture.session, leased)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first.Candidate == nil || len(first.OutputArtifacts) != 1 {
+				t.Fatalf("first semantic image candidate = %+v", first)
+			}
+			artifact := first.OutputArtifacts[0]
+			if _, err := fixture.store.RejectTurnCandidate(context.Background(), session.RejectTurnCandidateRequest{
+				SessionID: fixture.session.ID, TurnID: leased.ID,
+				CandidateSHA256: first.Candidate.SHA256,
+				Violations:      []string{"replace the filename with the host-issued artifact reference"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			leasedAgain, ok, err := fixture.store.LeaseNextTurn(context.Background(), fixture.session.ID)
+			if err != nil || !ok {
+				t.Fatalf("semantic image repair lease = %+v, ok=%v, err=%v", leasedAgain, ok, err)
+			}
+			fixture.session, err = fixture.store.GetSession(context.Background(), fixture.session.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.rateLimited {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(fixture.childLog), "limit-next-prompt"), []byte("1"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			second, err := fixture.runner.Run(ctx, fixture.session, leasedAgain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if second.Candidate == nil || len(second.OutputArtifacts) != 1 ||
+				second.OutputArtifacts[0].ID != artifact.ID {
+				t.Fatalf("repaired semantic image candidate = %+v, want carried artifact %s", second, artifact.ID)
+			}
+			stored, err := fixture.store.GetOutputArtifact(ctx, fixture.session.ID, leased.ID, artifact.ID)
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(stored.Data)) != artifact.SHA256 {
+				t.Fatalf("repaired image bytes do not match candidate one: %v", err)
+			}
+		})
 	}
 }
 
@@ -4065,6 +4082,12 @@ func TestSessionACPChildHelper(t *testing.T) {
 					}}},
 				}})
 			case "invalid-contract-once", "invalid-contract-always", "valid-contract", "valid-contract-with-commentary", "semantic-tool-image-output", "schema-repair-tool-image-output":
+				if scenario == "semantic-tool-image-output" && os.Remove(filepath.Join(filepath.Dir(logPath), "limit-next-prompt")) == nil {
+					send(map[string]any{"jsonrpc": "2.0", "id": frame.ID, "error": map[string]any{
+						"code": -32000, "message": fmt.Sprintf("Claude AI usage limit reached|%d", time.Now().Add(time.Hour).Unix()),
+					}})
+					continue
+				}
 				message := `{"reply":"valid"}`
 				if scenario == "invalid-contract-once" {
 					marker := os.Getenv("COOP_TEST_SESSION_CONTRACT_MARKER")

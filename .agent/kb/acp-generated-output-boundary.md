@@ -3,7 +3,7 @@ name: acp-generated-output-boundary
 description: Discarded tool streams bypass transcript bytes while durable outputs remain bounded.
 subsystem: acp
 sources: [internal/sessionsvc/acp.go, internal/sessionsvc/output.go, internal/session/store.go, internal/sessionsvc/http.go]
-updated: 2026-09-06
+updated: 2026-12-04
 ---
 
 ACP image chunks can be several megabytes of base64. Counting those bytes as ordinary transcript
@@ -39,6 +39,7 @@ still malformed and fails closed. Decided 2026-09-06 (task
 `2026-09-05-decide-how-a-warning-severity-typed-acp-failure`) after reading the extension source.
 
 ## Changelog
+- 2026-12-04 — Prior generated images survive rate limits and text-only retries; only a successful attempt with new artifacts replaces them.
 - 2026-09-06 — added the typed-provider-failure section: warning severity is ignored, error is terminal, unknown fails closed.
 - 2026-08-09 — sources repointed: the sessions service moved out of `internal/cli/session_*.go` into `internal/sessionsvc/`; the facts here are unchanged (a move-only extraction).
 - 2026-08-02 — stopped cumulative discarded text tool updates from aborting long valid turns.
