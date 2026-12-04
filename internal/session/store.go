@@ -1834,6 +1834,16 @@ func (s *Store) replayTurn(op Operation) (Turn, error) {
 	return DecodeTurnOperationResult(op.Result)
 }
 
+// Leases returned at admission and at target rotation carry executable artifact bytes.
+func loadLeasedArtifacts(ctx context.Context, tx *sql.Tx, turn *Turn) error {
+	var err error
+	turn.Artifacts, err = loadTurnArtifacts(ctx, tx, turn.ID)
+	if err == nil && turn.OutputContract != nil && turn.OutputContract.RequireSemanticValidation && turn.ValidationAttempt > 0 {
+		turn.OutputArtifacts, err = readOutputArtifacts(ctx, tx, turn.ID)
+	}
+	return err
+}
+
 func (s *Store) LeaseNextTurn(ctx context.Context, sessionID string) (Turn, bool, error) {
 	if sessionID == "" {
 		return Turn{}, false, &Error{Code: CodeInvalidRequest, Detail: "session id is required"}
@@ -1862,15 +1872,8 @@ func (s *Store) LeaseNextTurn(ctx context.Context, sessionID string) (Turn, bool
 	if err != nil {
 		return Turn{}, false, fmt.Errorf("find queued turn: %w", err)
 	}
-	turn.Artifacts, err = loadTurnArtifacts(ctx, tx, turn.ID)
-	if err != nil {
+	if err := loadLeasedArtifacts(ctx, tx, &turn); err != nil {
 		return Turn{}, false, err
-	}
-	if turn.OutputContract != nil && turn.OutputContract.RequireSemanticValidation && turn.ValidationAttempt > 0 {
-		turn.OutputArtifacts, err = readOutputArtifacts(ctx, tx, turn.ID)
-		if err != nil {
-			return Turn{}, false, err
-		}
 	}
 	now := s.now()
 	nextState, nextSend, nextActivity := TurnStarting, SendStateNone, ActivityStarting
@@ -2276,6 +2279,9 @@ func (s *Store) RotateTurnTarget(ctx context.Context, sessionID, turnID, from, t
 	}
 	if sess.ActiveTurnID != turn.ID || (turn.State != TurnStarting && turn.State != TurnRunning) {
 		return Session{}, Turn{}, &Error{Code: CodeTurnNotRunnable, Detail: "turn is not the session's in-flight turn"}
+	}
+	if err := loadLeasedArtifacts(ctx, tx, &turn); err != nil {
+		return Session{}, Turn{}, err
 	}
 	now := s.now()
 	native := sess.NativeSessionID

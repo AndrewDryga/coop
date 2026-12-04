@@ -1754,9 +1754,15 @@ func TestTurnStateToolsSurviveEveryTargetRotation(t *testing.T) {
 				Endpoint: "https://responder.example/v1/state-tools/mcp",
 				Token:    strings.Repeat("a", 48),
 			}
+			const note = "inspection notes"
+			const image = "\x89PNG\r\n\x1a\nimage"
 			turn := fixture.submitRequest(t, session.SubmitTurnRequest{
 				Prompt: "read available automations", ControllerTools: binding,
 				MinTargetIndex: test.floor, RewindTarget: test.rewind,
+				Artifacts: []session.InputArtifact{
+					{Name: "notes.txt", MediaType: "text/plain", SHA256: sha256Hex(note), Data: []byte(note)},
+					{Name: "image.png", MediaType: "image/png", SHA256: sha256Hex(image), Data: []byte(image)},
+				},
 			})
 			ctx := ladderContext(t, contextWithTurnDeadline(t), targets...)
 			ctx = context.WithValue(ctx, sessionWarmIdleTimeoutContextKey{}, time.Minute)
@@ -1764,6 +1770,11 @@ func TestTurnStateToolsSurviveEveryTargetRotation(t *testing.T) {
 			result, err := fixture.runner.Run(ctx, fixture.session, turn)
 			if err != nil || result.State != session.TurnCompleted {
 				t.Fatalf("rotated turn failed: state=%s, err=%v", result.State, err)
+			}
+			wire := readFile(t, fixture.childLog)
+			sends := strings.Count(wire, `"method":"session/prompt"`)
+			if sends == 0 || strings.Count(wire, "attached-file name=") != sends || strings.Count(wire, base64.StdEncoding.EncodeToString([]byte(image))) != sends {
+				t.Fatal("a rotated prompt lost the text attachment or image")
 			}
 			projectedEnv := readFile(t, filepath.Join(fixture.private, "env"))
 			if !strings.Contains(projectedEnv, mcp.ControllerToolsTokenEnv+"="+binding.Token+"\n") {
