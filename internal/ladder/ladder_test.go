@@ -88,13 +88,13 @@ func TestRotationSelectionSkipsFutureLimitAndClearsExpired(t *testing.T) {
 	now := time.Unix(1000, 0)
 	r := rts("a", "b", "c")
 	r.limited["claude@a"] = now.Add(time.Hour)
-	if sleep, _ := r.selectTarget(1, now); sleep != 0 || r.Active().String() != "claude@b" {
+	if sleep, _ := r.selectTarget(1, now, 0); sleep != 0 || r.Active().String() != "claude@b" {
 		t.Fatalf("future-limited a: sleep=%v active=%q, want 0 + b", sleep, r.Active())
 	}
 
 	r = rts("a", "b", "c")
 	r.limited["claude@a"] = now.Add(-time.Second)
-	if sleep, _ := r.selectTarget(1, now); sleep != 0 || r.Active().String() != "claude@a" {
+	if sleep, _ := r.selectTarget(1, now, 0); sleep != 0 || r.Active().String() != "claude@a" {
 		t.Fatalf("expired a: sleep=%v active=%q, want 0 + a", sleep, r.Active())
 	}
 	if len(r.limited) != 0 {
@@ -309,5 +309,19 @@ func TestRotationAuthFailedTargetsAreCopies(t *testing.T) {
 	}
 	if got := r.Members(); !slices.Equal(got, []string{"claude@work", "claude@personal"}) {
 		t.Errorf("mutating a returned AuthFailedTargets() rewrote the ladder: %v", got)
+	}
+}
+
+func TestFloorWrapAndEarliestEligibleReset(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := rts("first", "middle", "last")
+	r.SetLimits(map[string]time.Time{"claude@first": now.Add(time.Minute)})
+	r.Focus("claude@last")
+	if wait, _ := r.OnLimitAtOrAbove(now.Add(time.Hour), 1, now, 1); wait != 0 || r.Active().String() != "claude@middle" {
+		t.Fatalf("wrap selected %s, wait %v", r.Active(), wait)
+	}
+	earliest := now.Add(30 * time.Minute)
+	if wait, until := r.OnLimitAtOrAbove(earliest, 1, now, 1); wait <= 0 || !until.Equal(earliest) {
+		t.Fatalf("eligible cooldown wait=%v until=%v, want %v", wait, until, earliest)
 	}
 }

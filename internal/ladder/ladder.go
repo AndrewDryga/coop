@@ -158,23 +158,29 @@ func (r *Rotation) SetLimits(limited map[string]time.Time) {
 // the next iteration — 0 when another target is free now — and, when sleeping, the time
 // it's waiting until.
 func (r *Rotation) OnLimit(resetAt time.Time, attempt int, now time.Time) (sleep time.Duration, until time.Time) {
+	return r.OnLimitAtOrAbove(resetAt, attempt, now, 0)
+}
+
+// OnLimitAtOrAbove rotates among eligible rungs and waits only for their resets.
+// The caller has validated floor as a ladder index and started at or above it.
+func (r *Rotation) OnLimitAtOrAbove(resetAt time.Time, attempt int, now time.Time, floor int) (sleep time.Duration, until time.Time) {
 	if !resetAt.After(now) {
 		// A stale reset is no more informative than no reset. Drop it so repeated stale hints use
 		// the normal bounded backoff instead of pinning every attempt to the minimum wait.
 		resetAt = now.Add(LimitWait(LimitHint{Limited: true}, attempt, now))
 	}
 	r.limited[r.targets[r.idx].String()] = resetAt
-	return r.selectTarget(attempt, now)
+	return r.selectTarget(attempt, now, floor)
 }
 
 // selectTarget keeps the current rung when it is usable, otherwise advances to the first
 // usable rung in rotation order. If every rung is still cooling, it parks on the soonest
 // reset and returns the bounded wait. Expired marks are discarded as part of selection.
-func (r *Rotation) selectTarget(attempt int, now time.Time) (sleep time.Duration, until time.Time) {
+func (r *Rotation) selectTarget(attempt int, now time.Time, floor int) (sleep time.Duration, until time.Time) {
 	r.ClearExpired(now)
 	n := len(r.targets)
 	for i := 0; i < n; i++ {
-		if cand := (r.idx + i) % n; r.free(cand) {
+		if cand := (r.idx + i) % n; cand >= floor && r.free(cand) {
 			r.idx = cand
 			return 0, time.Time{}
 		}
@@ -183,7 +189,7 @@ func (r *Rotation) selectTarget(attempt int, now time.Time) (sleep time.Duration
 	// they have no reset to wait for, and switching to one would just fail again immediately.
 	earliest := -1
 	for i := range r.targets {
-		if !r.live(i) {
+		if i < floor || !r.live(i) {
 			continue
 		}
 		if earliest < 0 || r.limited[r.targets[i].String()].Before(r.limited[r.targets[earliest].String()]) {

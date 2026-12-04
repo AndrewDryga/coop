@@ -285,24 +285,6 @@ func (r *sessionTurnRunner) startAtLadderBeginning(
 	return nil
 }
 
-// sessionFloorLimitedUntil is the soonest cooldown to expire among the rungs a floored turn may
-// still use. Reaching it means every one of them is cooling — the ladder wraps below the floor
-// only when none is free — and the rung just marked is itself at or above the floor with a
-// freshly written reset, so the minimum is always a real time.
-func sessionFloorLimitedUntil(rot *ladder.Rotation, floor int) time.Time {
-	var soonest time.Time
-	for _, member := range rot.Members()[floor:] {
-		until := rot.LimitedUntil(member)
-		if until.IsZero() {
-			continue
-		}
-		if soonest.IsZero() || until.Before(soonest) {
-			soonest = until
-		}
-	}
-	return soonest
-}
-
 // rotateOnLimit moves the session onto another rung after the active one was rate limited, and
 // reports whether the turn should be retried. Only a proven rate limit rotates: an expired or
 // revoked credential looks like a failure, not a limit, and must surface so a human fixes it
@@ -324,7 +306,7 @@ func (r *sessionTurnRunner) rotateOnLimit(
 	*backoffs++
 	now := time.Now()
 	marked := rot.Active().String()
-	sleep, until := rot.OnLimit(failure.resetAt, 0, now)
+	sleep, until := rot.OnLimitAtOrAbove(failure.resetAt, 0, now, floor)
 	// Read the cooldown back off the rung the ladder just marked rather than reusing the
 	// provider's claim: a limit with no reset, or one already in the past, is normalized into the
 	// ladder's own bounded backoff, and the client timing its next poll needs the wait that
@@ -339,23 +321,14 @@ func (r *sessionTurnRunner) rotateOnLimit(
 		// deadline before failing anyway. Hand back the soonest reset so it can time that retry.
 		backoff.allLimitedUntil = until
 		r.narrateProviderBackoff(ctx, bound.ID, leased.ID, backoff)
+		scope := "in the policy ladder"
+		if floor > 0 {
+			scope = fmt.Sprintf("at or above policy ladder rung %d", floor)
+		}
 		return false, acpFailure(sessionACPRateLimited,
-			"every target in the policy ladder is rate limited until "+until.UTC().Format(time.RFC3339))
+			fmt.Sprintf("every target %s is rate limited until %s", scope, until.UTC().Format(time.RFC3339)))
 	}
 	next := rot.Active()
-	// The ladder rotates in a circle, so an exhausted top wraps back onto the rung a floored turn
-	// was told to start above. Delivering there would answer from the model the escalation existed
-	// to replace, and would reach the client looking exactly like an honored escalation. For this
-	// turn that wrap is "nothing free": fail on the code the client already retries against, and
-	// hand back the soonest reset among the rungs it may still use.
-	if floor > 0 && sessionLadderIndex(rot.Members(), next.String()) < floor {
-		backoff.allLimitedUntil = sessionFloorLimitedUntil(rot, floor)
-		r.narrateProviderBackoff(ctx, bound.ID, leased.ID, backoff)
-		return false, acpFailure(sessionACPRateLimited, fmt.Sprintf(
-			"every target at or above policy ladder rung %d is rate limited until %s",
-			floor, backoff.allLimitedUntil.UTC().Format(time.RFC3339),
-		))
-	}
 	current, err := agents.ParseTarget(bound.Target)
 	if err != nil {
 		return false, acpFailure(sessionACPInvalidTarget, "session target is unparseable")

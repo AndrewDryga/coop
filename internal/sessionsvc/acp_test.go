@@ -1552,6 +1552,21 @@ func TestAnEscalatedTurnStillRotatesUpwardWhenItsRungIsLimited(t *testing.T) {
 	}
 }
 
+func TestEscalatedTurnCanWrapToItsFloor(t *testing.T) {
+	f := newSessionACPFixture(t, "rate-limited-once", "codex@third")
+	f.signIn(t, "codex", "middle")
+	t.Setenv("COOP_TEST_SESSION_LIMIT_MARKER", filepath.Join(t.TempDir(), "limit"))
+	leased := f.submitFromRung(t, "review on an eligible target", 1)
+	ctx := ladderContext(t, contextWithTurnDeadline(t), "codex@first", "codex@middle", "codex@third")
+	if _, err := f.runner.Run(ctx, f.session, leased); err != nil {
+		t.Fatal(err)
+	}
+	backoffs := sessionBackoffPayloads(t, f)
+	if len(backoffs) != 1 || backoffs[0]["next_target"] != "codex@middle" {
+		t.Fatalf("wrap after limit: %v", backoffs)
+	}
+}
+
 // The floor is a floor, not a hint. When every rung at or above it is cooling the
 // turn FAILS on the code a client retries against, because answering from the rung
 // the caller escalated past is the outcome the parameter exists to prevent — and
