@@ -430,3 +430,30 @@ func TestQuiescenceUncertainRejectValidationRemainsBusy(t *testing.T) {
 	fixture := newQuiescentValidationFixture(t, "reject", OperationUncertain)
 	assertFixtureBusy(t, fixture)
 }
+
+func TestSemanticFeedbackByteLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		violations []string
+		valid      bool
+	}{
+		{"single exact", []string{strings.Repeat("x", 4096)}, true},
+		{"single over", []string{strings.Repeat("x", 4097)}, false},
+		{"joined exact", []string{strings.Repeat("x", 4094), "y"}, true},
+		{"joined over", []string{strings.Repeat("x", 4095), "y"}, false},
+		{"blank", []string{" "}, false},
+		{"too many", strings.Fields(strings.Repeat("x ", 21)), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newQuiescenceCandidate(t)
+			turn, err := f.store.RejectTurnCandidate(context.Background(), RejectTurnCandidateRequest{SessionID: f.session.ID, TurnID: f.turn.ID, CandidateSHA256: f.digest, Violations: tc.violations})
+			if tc.valid {
+				if err != nil || turn.State != TurnQueued || turn.ValidationError != strings.Join(tc.violations, "\n") {
+					t.Fatalf("rejection state=%s, stored %d bytes, err=%v", turn.State, len(turn.ValidationError), err)
+				}
+			} else if CodeOf(err) != CodeInvalidRequest {
+				t.Fatalf("rejection err=%v, want invalid_request", err)
+			}
+		})
+	}
+}

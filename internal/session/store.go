@@ -2856,13 +2856,14 @@ func (s *Store) RejectTurnCandidate(ctx context.Context, req RejectTurnCandidate
 		return Turn{}, &Error{Code: CodeInvalidRequest, Detail: "semantic rejection is outside bounds"}
 	}
 	violations := make([]string, 0, len(req.Violations))
-	total := 0
+	// The stored detail has one newline between adjacent violations.
+	total := len(req.Violations) - 1
 	for _, violation := range req.Violations {
 		violation = strings.TrimSpace(strings.ToValidUTF8(violation, "�"))
-		if violation == "" || len(violation) > MaxErrorDetailBytes || total > MaxErrorDetailBytes-len(violation)-1 {
+		if violation == "" || len(violation) > MaxErrorDetailBytes || total > MaxErrorDetailBytes-len(violation) {
 			return Turn{}, &Error{Code: CodeInvalidRequest, Detail: "semantic violation is outside bounds"}
 		}
-		total += len(violation) + 1
+		total += len(violation)
 		violations = append(violations, violation)
 	}
 	detail := strings.Join(violations, "\n")
