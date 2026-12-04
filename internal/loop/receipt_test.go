@@ -130,7 +130,7 @@ func TestMissingEvidenceNamesTheRuleAndTheTasks(t *testing.T) {
 
 func TestCandidateReviewVerdictRequiresExactAllSubjectEvidence(t *testing.T) {
 	pass := "AUDIT EVIDENCE — alpha — gate: go test ./... — findings: none\n" +
-		"AUDIT EVIDENCE — beta — gate: go test ./... — findings: none (green)\n" +
+		"AUDIT EVIDENCE — beta — gate: go test ./... — findings: none (" + strings.Repeat("all checks passed ", 10) + ")\n" +
 		"REVIEW COMPLETE — PASS — reopened: none\n"
 	if findings, err := candidateReviewVerdict([]string{"alpha", "beta"}, pass); err != nil || len(findings) != 0 {
 		t.Fatalf("candidate pass = %v, %v", findings, err)
@@ -329,7 +329,7 @@ func TestApplyReviewVerdictIsHostOwnedAndFailClosed(t *testing.T) {
 	t.Run("pass with annotated none applies cleanly", func(t *testing.T) {
 		root := t.TempDir()
 		task := taskForLease(t, root, stateDone, "task-a")
-		output := "AUDIT EVIDENCE — task-a — gate: make check — findings: none (empty verification commit carries correct trailer, no scope creep)\n" +
+		output := "AUDIT EVIDENCE — task-a — gate: make check — findings: none (" + strings.Repeat("all checks passed ", 10) + ")\n" +
 			"REVIEW COMPLETE — PASS — reopened: none"
 		reopened, err := applyReviewVerdictInRepo("", []string{root}, []string{task.ID}, output)
 		if err != nil || len(reopened) != 0 {

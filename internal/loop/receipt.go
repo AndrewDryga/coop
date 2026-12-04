@@ -323,7 +323,7 @@ func applyReviewVerdictInRepo(repo string, hosts, subjects []string, output stri
 		if !exists {
 			return nil, fmt.Errorf("%w: %w: review subject %s has no structured audit record", errReviewVerdict, errReviewVerdictMalformed, id)
 		}
-		hasFinding := !auditFindingsNone(observation.findings)
+		hasFinding := !auditFindingsNone(observation.fullFindings)
 		if reopenSet[id] != hasFinding {
 			return nil, fmt.Errorf("%w: %w: review subject %s findings disagree with the terminal receipt", errReviewVerdict, errReviewVerdictMalformed, id)
 		}
@@ -453,7 +453,7 @@ func candidateReviewVerdict(subjects []string, output string) ([]string, error) 
 		if !exists {
 			return nil, fmt.Errorf("%w: %w: candidate review subject %s has no structured audit record", errReviewVerdict, errReviewVerdictMalformed, id)
 		}
-		if reopenSet[id] != !auditFindingsNone(observation.findings) {
+		if reopenSet[id] != !auditFindingsNone(observation.fullFindings) {
 			return nil, fmt.Errorf("%w: %w: candidate review subject %s findings disagree with the terminal receipt", errReviewVerdict, errReviewVerdictMalformed, id)
 		}
 	}
