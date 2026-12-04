@@ -452,15 +452,29 @@ func TestSemanticRepairCarriesAValidGeneratedArtifactAcrossTheSameTurn(t *testin
 	for _, tc := range []struct {
 		name        string
 		rateLimited bool
+		rewind      bool
 	}{
-		{"same provider", false},
-		{"fallback provider", true},
+		{"same provider", false, false},
+		{"fallback provider", true, false},
+		{"rewound turn repaired on its fallback", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newSessionACPFixture(t, "semantic-tool-image-output")
 			fixture.signIn(t, "claude", "backup")
 			ctx := ladderContext(t, contextWithTurnDeadline(t), "codex@work", "claude@backup")
-			leased := fixture.submitSemanticContract(t, "return the result with its generated image")
+			limitNextPrompt := func() {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(filepath.Dir(fixture.childLog), "limit-next-prompt"), []byte("1"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.rewind {
+				limitNextPrompt()
+			}
+			leased := fixture.submitRequest(t, session.SubmitTurnRequest{
+				Prompt:         "return the result with its generated image",
+				OutputContract: semanticTestContract(), RewindTarget: tc.rewind,
+			})
 			first, err := fixture.runner.Run(ctx, fixture.session, leased)
 			if err != nil {
 				t.Fatal(err)
@@ -485,15 +499,13 @@ func TestSemanticRepairCarriesAValidGeneratedArtifactAcrossTheSameTurn(t *testin
 				t.Fatal(err)
 			}
 			if tc.rateLimited {
-				if err := os.WriteFile(filepath.Join(filepath.Dir(fixture.childLog), "limit-next-prompt"), []byte("1"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				limitNextPrompt()
 			}
 			second, err := fixture.runner.Run(ctx, fixture.session, leasedAgain)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if second.Candidate == nil || len(second.OutputArtifacts) != 1 ||
+			if second.Candidate == nil || second.Candidate.Attempt != 2 || len(second.OutputArtifacts) != 1 ||
 				second.OutputArtifacts[0].ID != artifact.ID {
 				t.Fatalf("repaired semantic image candidate = %+v, want carried artifact %s", second, artifact.ID)
 			}
@@ -3615,15 +3627,13 @@ func (f *sessionACPFixture) submitContract(t *testing.T, prompt string) session.
 }
 
 func (f *sessionACPFixture) submitSemanticContract(t *testing.T, prompt string) session.Turn {
+	return f.submitRequest(t, session.SubmitTurnRequest{Prompt: prompt, OutputContract: semanticTestContract()})
+}
+
+func semanticTestContract() *session.OutputContract {
 	schema := json.RawMessage(`{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}`)
 	digest := sha256.Sum256(schema)
-	return f.submitRequest(t, session.SubmitTurnRequest{
-		Prompt: prompt,
-		OutputContract: &session.OutputContract{
-			JSONSchema: schema, SHA256: hex.EncodeToString(digest[:]),
-			RequireSemanticValidation: true,
-		},
-	})
+	return &session.OutputContract{JSONSchema: schema, SHA256: hex.EncodeToString(digest[:]), RequireSemanticValidation: true}
 }
 
 // submitFromRung admits a turn the caller requires to be delivered no lower than

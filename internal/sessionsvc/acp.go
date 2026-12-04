@@ -255,7 +255,8 @@ func (r *sessionTurnRunner) startAtLadderBeginning(
 	ctx context.Context, bound *session.Session, leased *session.Turn,
 	rungs []agents.Target, rot *ladder.Rotation,
 ) error {
-	if !leased.RewindTarget {
+	// A semantic repair resumes the provider that produced the candidate.
+	if !leased.RewindTarget || leased.ValidationAttempt > 0 {
 		return nil
 	}
 	if len(rungs) == 0 {
