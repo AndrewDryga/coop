@@ -767,7 +767,7 @@ func (c *Control) runCandidateReviewVerdict(ctx context.Context, repo, img strin
 			findings := &CandidateReviewFindings{}
 			for _, id := range run.reopened {
 				findings.Tasks = append(findings.Tasks, tasks.ForkCandidateFinding{
-					TaskID: id, Gate: evidence[id].gate, Finding: evidence[id].fullFindings,
+					TaskID: id, Gate: evidence[id].gate, Finding: evidence[id].findings,
 				})
 			}
 			err = findings

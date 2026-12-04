@@ -323,7 +323,7 @@ func applyReviewVerdictInRepo(repo string, hosts, subjects []string, output stri
 		if !exists {
 			return nil, fmt.Errorf("%w: %w: review subject %s has no structured audit record", errReviewVerdict, errReviewVerdictMalformed, id)
 		}
-		hasFinding := !auditFindingsNone(observation.fullFindings)
+		hasFinding := !auditFindingsNone(observation.findings)
 		if reopenSet[id] != hasFinding {
 			return nil, fmt.Errorf("%w: %w: review subject %s findings disagree with the terminal receipt", errReviewVerdict, errReviewVerdictMalformed, id)
 		}
@@ -346,15 +346,15 @@ func applyReviewVerdictInRepo(repo string, hosts, subjects []string, output stri
 	for _, task := range reopenTasks {
 		task := task
 		observation := evidence[task.Item.ID]
-		record, pending, err := tasks.PrepareReviewReopen(repo, task.Root, task.Item.ID, observation.fullFindings)
+		record, pending, err := tasks.PrepareReviewReopen(repo, task.Root, task.Item.ID, observation.findings)
 		if err != nil {
 			return nil, fmt.Errorf("host authorize review reopen for task %s: %w", task.Item.ID, err)
 		}
 		reopen := &record
 		note := fmt.Sprintf(
 			"review: fail — BEGIN UNTRUSTED REVIEW EVIDENCE — gate: %s — findings: %s — END UNTRUSTED REVIEW EVIDENCE",
-			encodeUntrustedReviewField(observation.gate),
-			encodeUntrustedReviewField(tasks.RecordableReviewFinding(observation.fullFindings)),
+			encodeUntrustedReviewField(tasks.RecordableReviewFinding(observation.gate)),
+			encodeUntrustedReviewField(tasks.RecordableReviewFinding(observation.findings)),
 		)
 		move := tasks.TrustedTaskMove{
 			Root: task.Root, Task: task.Item, NewState: tasks.StateInProgress, Reopen: reopen,
@@ -453,7 +453,7 @@ func candidateReviewVerdict(subjects []string, output string) ([]string, error) 
 		if !exists {
 			return nil, fmt.Errorf("%w: %w: candidate review subject %s has no structured audit record", errReviewVerdict, errReviewVerdictMalformed, id)
 		}
-		if reopenSet[id] != !auditFindingsNone(observation.fullFindings) {
+		if reopenSet[id] != !auditFindingsNone(observation.findings) {
 			return nil, fmt.Errorf("%w: %w: candidate review subject %s findings disagree with the terminal receipt", errReviewVerdict, errReviewVerdictMalformed, id)
 		}
 	}
