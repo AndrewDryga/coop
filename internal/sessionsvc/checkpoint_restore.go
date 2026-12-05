@@ -308,6 +308,9 @@ func validatePortableRepository(ctx context.Context, repository, base, head, tre
 	}
 	for _, args := range checks {
 		output, truncated, err := runSessionCompanionGitContext(ctx, repository, 4096, args...)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil || truncated || len(output) != 0 {
 			return errors.New("checkpoint repository object closure is invalid")
 		}
@@ -319,6 +322,9 @@ func validatePortableRepository(ctx context.Context, repository, base, head, tre
 	seen := filepath.Join(repository, ".git", "checkpoint-seen")
 	err = visitCheckpointTrees(ctx, repository, base, head, tree, func(commit string) error {
 		links, err := forkspace.Gitlinks(ctx, repository, commit)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil || !maps.Equal(wantLinks, links) {
 			return &session.Error{Code: session.CodeInvalidRequest, Detail: "checkpoint contains submodule changes without separate custody"}
 		}

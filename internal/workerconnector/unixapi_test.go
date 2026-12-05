@@ -50,6 +50,64 @@ func TestUnixAPIKeepsTheSessionControllerPrivateAndBounded(t *testing.T) {
 	}
 }
 
+// A signed restore spent every attempt at the ordinary one-minute header deadline.
+func TestSignedRestoreCanVerifyBeyondTheOrdinaryHeaderDeadline(t *testing.T) {
+	socket := unixSocketPath(t)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ordinaryTimeout = 50 * time.Millisecond
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	const restorePath = "/v1/sessions/session-1/workspace/restore"
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != restorePath {
+			<-r.Context().Done()
+			return
+		}
+		close(entered)
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	})}
+	go server.Serve(listener)
+	t.Cleanup(func() { _ = server.Close() })
+	api, err := NewUnixAPI(socket, ordinaryTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		response, err := api.Forward(ctx, Request{Method: http.MethodPost, Path: restorePath, IdempotencyKey: "restore-1"}, nil)
+		if err == nil {
+			err = response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				err = fmt.Errorf("restore status = %d", response.StatusCode)
+			}
+		}
+		result <- err
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("restore never reached the private API")
+	}
+	_, err = api.Forward(ctx, Request{Method: http.MethodGet, Path: "/v1/sessions/session-1"}, nil)
+	var timeout net.Error
+	if !errors.As(err, &timeout) || !timeout.Timeout() || ctx.Err() != nil {
+		t.Fatalf("ordinary request should hit its own header deadline, got %v", err)
+	}
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatalf("slow signed restore lost its response: %v", err)
+	}
+}
+
 func TestUnixAPIReadsTheBoundedPublicSessionEventPage(t *testing.T) {
 	now := time.Date(2026, 9, 4, 18, 0, 0, 0, time.UTC)
 	socket := unixSocketPath(t)

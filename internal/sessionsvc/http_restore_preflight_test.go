@@ -2,8 +2,10 @@ package sessionsvc
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +18,15 @@ import (
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
+
+func TestInterruptedObjectVerificationIsStillARetryableRestore(t *testing.T) {
+	// A connector disconnect during verification used to burn a restore attempt as invalid Git data.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := validatePortableRepository(ctx, t.TempDir(), "base", "head", "tree", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted verification must retain cancellation, got %v", err)
+	}
+}
 
 func TestSessionHTTPRestoreChecksBinaryMutationPreflight(t *testing.T) {
 	service, _ := newHTTPTestSessionService(t)

@@ -29,7 +29,8 @@ const (
 )
 
 type UnixAPI struct {
-	client *http.Client
+	client        *http.Client
+	checkpointAPI *http.Client
 }
 
 func (a *UnixAPI) ListEvents(ctx context.Context, sessionID string, after int64, limit int) ([]workerproto.SessionEvent, error) {
@@ -85,6 +86,9 @@ func (a *UnixAPI) ListEvents(ctx context.Context, sessionID string, after int64,
 // answering one request. A daemon request that waits longer, such as a cancel, is never seen.
 const LocalAPITimeout = time.Minute
 
+// Checkpoint requests verify and scan a bounded Git bundle before sending response headers.
+const localCheckpointTimeout = 5 * time.Minute
+
 func NewUnixAPI(socket string, timeout time.Duration) (*UnixAPI, error) {
 	if socket == "" || !filepath.IsAbs(socket) || strings.ContainsRune(socket, 0) {
 		return nil, errors.New("private Coop API socket must be an absolute path")
@@ -100,7 +104,13 @@ func NewUnixAPI(socket string, timeout time.Duration) (*UnixAPI, error) {
 		DisableCompression:    true,
 		ResponseHeaderTimeout: timeout,
 	}
-	return &UnixAPI{client: &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	checkpointTransport := transport.Clone()
+	checkpointTransport.ResponseHeaderTimeout = localCheckpointTimeout
+	checkpointAPI := *client
+	checkpointAPI.Transport = checkpointTransport
+	checkpointAPI.Timeout = 0
+	return &UnixAPI{client: client, checkpointAPI: &checkpointAPI}, nil
 }
 
 // ErrRequestRejected marks a private request the connector refused before sending anything: the
@@ -135,9 +145,21 @@ func (a *UnixAPI) Forward(ctx context.Context, request Request, body io.Reader) 
 			httpRequest.Header.Set("Prefer", "respond-async")
 		}
 	}
+	if request.Method == http.MethodPost && workspaceRestorePath(httpRequest.URL.Path) {
+		return a.checkpointAPI.Do(httpRequest)
+	}
 	client := *a.client
 	client.Timeout = 0
 	return client.Do(httpRequest)
+}
+
+func workspaceRestorePath(path string) bool {
+	path, ok := strings.CutPrefix(path, "/v1/sessions/")
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(path, "/workspace/restore")
+	return ok && id != "" && !strings.Contains(id, "/")
 }
 
 func (a *UnixAPI) Do(ctx context.Context, request Request) (json.RawMessage, error) {
