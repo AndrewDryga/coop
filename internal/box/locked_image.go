@@ -121,6 +121,11 @@ func lockedClientParts(closure agents.ClientClosure) baseImageParts {
 			continue
 		}
 		native[artifact.Destination] = true
+		if artifact.Member != "" {
+			// Only the named member leaves the archive, and only after the digest matched.
+			install += fmt.Sprintf(" \\\n && mkdir -p /opt/coop/clients/native /tmp/coop-client-x \\\n && curl --fail --silent --show-error --proto '=https' --output /tmp/coop-client.tgz '%s' \\\n && printf '%%s  %%s\\n' '%s' /tmp/coop-client.tgz | sha256sum -c - \\\n && tar -xzf /tmp/coop-client.tgz -C /tmp/coop-client-x --no-same-owner --no-same-permissions -- '%s' \\\n && install -m 0755 '/tmp/coop-client-x/%s' '%s' \\\n && rm -rf /tmp/coop-client.tgz /tmp/coop-client-x", artifact.URL, artifact.SHA256, artifact.Member, artifact.Member, artifact.Destination)
+			continue
+		}
 		install += fmt.Sprintf(" \\\n && mkdir -p /opt/coop/clients/native \\\n && curl --fail --silent --show-error --proto '=https' --output /tmp/coop-client.gz '%s' \\\n && printf '%%s  %%s\\n' '%s' /tmp/coop-client.gz | sha256sum -c - \\\n && gzip -dc /tmp/coop-client.gz > '%s.tmp' \\\n && install -m 0755 '%s.tmp' '%s' \\\n && rm -f /tmp/coop-client.gz '%s.tmp'", artifact.URL, artifact.SHA256, artifact.Destination, artifact.Destination, artifact.Destination, artifact.Destination)
 	}
 	// npm ci still creates normal executable links while ignoring every lifecycle hook; none may be

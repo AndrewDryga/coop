@@ -3,12 +3,14 @@ name: provider-client-qualification
 description: locked clients, conformance rows, on-demand live suites and the client bump procedure
 subsystem: agent
 sources: [internal/agent/locked_clients.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json, internal/agent/locked-clients/package-lock.json, internal/box/locked_image.go, internal/box/image.go, internal/box/gitenv.go, Makefile, internal/cli/provider_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/acpproxy/e2e_test.go, internal/box/credential_broker_test.go, internal/box/locked_client_fixture_e2e_test.go, internal/box/skills_runtime_e2e_test.go, internal/box/native_roles_runtime_e2e_test.go, internal/box/mcp_runtime_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/credentials.go, internal/acpctl/network.go, internal/acpctl/control.go, internal/acpctl/visible_selects.go, internal/box/mcp_broker_test.go, internal/ladder/limit_test.go, internal/cli/scripted_skills_process_e2e_test.go, internal/cli/scripted_mcp_process_e2e_test.go, internal/box/testdata/mcpprobe/main.go]
-updated: 2026-12-03
+updated: 2026-12-05
 ---
 
 **One manifest.** `locked-clients/package.json` + `package-lock.json` (embedded) and each adapter's
 `LockedClients` (npm packages, or a native artifact with its SHA-256) are the only client
-declaration. `lockedClientParts` renders the one client layer both images install — the base
+declaration. A native artifact is a plain `.gz` binary or one named `Member` of a `.tar.gz`; its
+URL must equal the provider's entry in `nativeArtifactPath` for the platform, and the image
+extracts only that member, after `sha256sum -c`. `lockedClientParts` renders the one client layer both images install — the base
 (`baseImageDefinition`) and the filtered client image (`lockedImageDefinition`) — so ordinary,
 filtered, login, loop, preset, consult/delegate and ACP boxes run the same bytes. Launchers live in
 `agents.LauncherDir` (`/opt/coop/bin`), first on PATH, so an asdf shim cannot shadow a client; they
@@ -245,6 +247,9 @@ executable or world-writable modes, retaining their paths/types and exact semant
 reflog and index checks.
 
 ## Changelog
+- 2026-12-05 — native artifacts may be a `.tar.gz` member (`LockedNativeArtifact.Member`) for the
+  Antigravity CLI; URL validation moved into the per-provider `nativeArtifactPath`. Grok's install is
+  unchanged. The rendered tar steps were run under GNU tar 1.34 in coop-box against the real archive.
 - 2026-12-03 — recaptured broker and MCP requests offline from the updated Linux arm64 clients. Codex 0.172.0 serves both the CLI and codex-acp 2.13.0, which requires the 0.172 series. Its CLI also sends DELETE to close an MCP session. Claude ACP 0.114.0 runs SDK 0.3.333. Grok 1.0.100 retains the native turn and MCP request shapes.
 - 2026-11-24 — Claude ACP 0.111.0 (SDK 0.3.331) and Codex ACP 2.11.0 keep the pinned
   ACP v1 startup and MCP request contracts in the locked image. A synthetic managed policy

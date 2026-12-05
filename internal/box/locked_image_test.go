@@ -3,11 +3,16 @@ package box
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	hostruntime "runtime"
 	"strings"
@@ -149,4 +154,94 @@ func TestBaseDockerfilePreservesShellLongestSuffixRemoval(t *testing.T) {
 		return
 	}
 	t.Fatal("forwarder parser missing")
+}
+
+// A native client shipped inside a .tar.gz is installed by extracting only its named member, after
+// the archive's digest matched; a plain .gz client keeps the decompress-and-install steps. The
+// rendered steps run here against real archives, with the download replaced by a local copy.
+func TestLockedNativeTarMemberIsVerifiedThenExtractedAlone(t *testing.T) {
+	for _, tool := range []string{"tar", "sha256sum", "install"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not installed")
+		}
+	}
+	dir := t.TempDir()
+	payload := []byte("#!/bin/sh\necho member\n")
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	for _, f := range []struct {
+		name string
+		body []byte
+	}{{"antigravity", payload}, {"extra", []byte("not installed")}} {
+		if err := tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o4755, Size: int64(len(f.body)), Uid: 4242}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(f.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(archive.Bytes())
+	destination := filepath.Join(dir, "native", "agy")
+	closure := agents.ClientClosure{Files: map[string][]byte{}, Clients: []agents.LockedClient{{Binary: "agy", Exec: []string{destination},
+		NativeArtifact: &agents.LockedNativeArtifact{URL: "https://storage.googleapis.com/vendor/cli.tar.gz", SHA256: hex.EncodeToString(sum[:]), Destination: destination, Member: "antigravity"}}}}
+	install := lockedClientParts(closure).install
+	verify, extract := strings.Index(install, "sha256sum -c -"), strings.Index(install, "tar -xzf")
+	if verify < 0 || extract < verify || strings.Contains(install, "gzip -dc") {
+		t.Fatalf("the member must be extracted only after the digest check:\n%s", install)
+	}
+	if !strings.Contains(install, "--no-same-owner --no-same-permissions -- 'antigravity' \\\n") {
+		t.Fatalf("tar must extract the named member alone:\n%s", install)
+	}
+	run := func(archiveBytes []byte) error {
+		// Keep only the native steps, with paths moved under the test folder and curl copying a local file.
+		steps := install[strings.Index(install, "&& mkdir -p /opt/coop/clients/native"):]
+		src := filepath.Join(dir, "src.tgz")
+		if err := os.WriteFile(src, archiveBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script := strings.NewReplacer("/opt/coop/clients/native", filepath.Join(dir, "native"), "/tmp/coop-client", filepath.Join(dir, "coop-client"),
+			"curl --fail --silent --show-error --proto '=https' --output", "cp '"+src+"'").Replace(strings.TrimPrefix(steps, "&& "))
+		script = strings.Replace(script, "'https://storage.googleapis.com/vendor/cli.tar.gz'", "", 1)
+		cmd := exec.Command("sh", "-c", "set -e; "+script)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		return nil
+	}
+	if err := run(archive.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(destination)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("installed member = %q, %v", got, err)
+	}
+	if info, err := os.Stat(destination); err != nil || info.Mode().Perm() != 0o755 || info.Mode()&os.ModeSetuid != 0 {
+		t.Fatalf("installed mode = %v, %v", info.Mode(), err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, "native")); len(entries) != 1 {
+		t.Fatalf("only the member may be installed: %v", entries)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "coop-client-x")); !os.IsNotExist(err) {
+		t.Fatalf("the extraction folder must be removed: %v", err)
+	}
+	// A changed archive fails the digest check and installs nothing new.
+	if err := os.Remove(destination); err != nil {
+		t.Fatal(err)
+	}
+	tampered := append([]byte(nil), archive.Bytes()...)
+	tampered[len(tampered)/2] ^= 0xff
+	if err := run(tampered); err == nil {
+		t.Fatal("a tampered archive passed the digest check")
+	}
+	if _, err := os.Stat(destination); !os.IsNotExist(err) {
+		t.Fatalf("a tampered archive installed a binary: %v", err)
+	}
 }

@@ -78,7 +78,7 @@ func TestLockedClientsAreCompletePinnedAndFresh(t *testing.T) {
 }
 
 func TestLockedClosureRejectsMutableOrInconsistentInputs(t *testing.T) {
-	for _, change := range []string{"floating-root", "lock-root-drift", "missing-root", "missing-integrity", "untrusted-registry", "git-url", "link", "bad-path", "bad-exec", "bad-env", "duplicate-binary", "duplicate-variant", "conflicting-shared-binary", "conflicting-shared-package", "bad-native-digest", "bad-native-url", "wrong-native-platform", "clobber-node", "missing-native-lock"} {
+	for _, change := range []string{"floating-root", "lock-root-drift", "missing-root", "missing-integrity", "untrusted-registry", "git-url", "link", "bad-path", "bad-exec", "bad-env", "duplicate-binary", "duplicate-variant", "conflicting-shared-binary", "conflicting-shared-package", "bad-native-digest", "bad-native-url", "wrong-native-platform", "native-member-on-gz", "native-tar-without-member", "clobber-node", "missing-native-lock"} {
 		t.Run(change, func(t *testing.T) {
 			c, err := LockedClientClosure(ClientPlatform{"linux", "arm64", "glibc"})
 			if err != nil {
@@ -126,6 +126,10 @@ func TestLockedClosureRejectsMutableOrInconsistentInputs(t *testing.T) {
 				c.Clients[len(c.Clients)-1].NativeArtifact.URL = "https://example.com/grok.gz"
 			case "wrong-native-platform":
 				c.Clients[len(c.Clients)-1].NativeArtifact.URL = strings.ReplaceAll(c.Clients[len(c.Clients)-1].NativeArtifact.URL, "aarch64", "x86_64")
+			case "native-member-on-gz":
+				c.Clients[len(c.Clients)-1].NativeArtifact.Member = "grok"
+			case "native-tar-without-member":
+				c.Clients[len(c.Clients)-1].NativeArtifact.URL = strings.TrimSuffix(c.Clients[len(c.Clients)-1].NativeArtifact.URL, ".gz") + ".tar.gz"
 			case "clobber-node":
 				c.Clients[0].Binary = "node"
 			case "missing-native-lock":

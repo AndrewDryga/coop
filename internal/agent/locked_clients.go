@@ -55,9 +55,10 @@ type LockedExecutable struct{ Path, Version string }
 
 // LockedNativeArtifact is the non-npm arm of the same closed client supply chain.
 // The adapter owns an immutable vendor URL and Coop owns the expected digest; the
-// image verifies the downloaded bytes before decompressing or executing them.
+// image verifies the downloaded bytes before decompressing or executing them. A
+// plain .gz is the binary itself; a .tar.gz names the one Member the image extracts.
 type LockedNativeArtifact struct {
-	URL, SHA256, Destination string
+	URL, SHA256, Destination, Member string
 }
 
 func (c LockedClient) Launcher() string { return LauncherDir + "/" + c.Binary }
@@ -292,16 +293,32 @@ func validateClientClosure(platform ClientPlatform, files map[string][]byte, cli
 	return nil
 }
 
+// nativeArtifactPath is the one vendor object each provider's native client may come from on a
+// platform, and the archive member that is the binary ("" for a plain .gz): a swapped
+// architecture, another release or another file is refused even when its digest matches.
+func nativeArtifactPath(client LockedClient, platform ClientPlatform) (wantPath, member string) {
+	switch client.Provider {
+	case "grok":
+		arch := "aarch64"
+		if platform.Architecture == "amd64" {
+			arch = "x86_64"
+		}
+		return "/grok-build-public-artifacts/cli/grok-" + client.Version + "-linux-" + arch + ".gz", ""
+	}
+	return "", ""
+}
+
 func validLockedNativeArtifact(artifact LockedNativeArtifact, client LockedClient, platform ClientPlatform) bool {
 	u, err := url.Parse(artifact.URL)
-	arch := "aarch64"
-	if platform.Architecture == "amd64" {
-		arch = "x86_64"
-	}
-	wantPath := "/grok-build-public-artifacts/cli/grok-" + client.Version + "-linux-" + arch + ".gz"
+	wantPath, member := nativeArtifactPath(client, platform)
 	if err != nil || u.Scheme != "https" || u.Host != "storage.googleapis.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		u.Path != wantPath ||
+		wantPath == "" || u.Path != wantPath || artifact.Member != member ||
 		strings.Trim(u.Path, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_.-") != "" {
+		return false
+	}
+	// The member is one plain file name, extracted from a .tar.gz; a bare .gz is the binary itself.
+	if tarred := strings.HasSuffix(u.Path, ".tar.gz"); tarred != (member != "") || !strings.HasSuffix(u.Path, ".gz") ||
+		member != "" && (strings.Trim(member, ".") == "" || strings.Trim(member, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "") {
 		return false
 	}
 	if len(artifact.SHA256) != sha256.Size*2 {
