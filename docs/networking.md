@@ -228,7 +228,7 @@ Each agent gets access to the provider endpoints its client needs:
 | --- | --- |
 | `coop claude` | `api.anthropic.com`, `platform.claude.com` (the OAuth refresh) and `mcp-proxy.anthropic.com` (the claude.ai connectors a login has on by default) |
 | `coop codex` | `chatgpt.com` and `auth.openai.com`. An API-key account uses `api.openai.com` |
-| `coop antigravity` | `daily-cloudcode-pa.googleapis.com` and `www.googleapis.com`. A Gemini API key uses `generativelanguage.googleapis.com` |
+| `coop antigravity` | `daily-cloudcode-pa.googleapis.com`, `www.googleapis.com` and `oauth2.googleapis.com` (sign-in). A Gemini API key uses `generativelanguage.googleapis.com` |
 | `coop grok` | `cli-chat-proxy.grok.com`, `code.grok.com` and `auth.x.ai` (the OAuth refresh) |
 
 `coop net check api.anthropic.com` shows which agent's provider access allows a host:

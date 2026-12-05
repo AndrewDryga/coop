@@ -820,7 +820,7 @@ func TestAntigravityNetworkFamilies(t *testing.T) {
 			t.Errorf("marker %v: NetworkAuthSelection = %+v, %v; want %+v", marker, got, err, want)
 		}
 	}
-	for mode, hosts := range map[string][]string{"api-key": {"generativelanguage.googleapis.com"}, "access-file": {"daily-cloudcode-pa.googleapis.com", "www.googleapis.com"}, "": {"daily-cloudcode-pa.googleapis.com", "www.googleapis.com"}} {
+	for mode, hosts := range map[string][]string{"api-key": {"generativelanguage.googleapis.com"}, "access-file": {"daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com"}, "": {"daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com"}} {
 		bundle, err := a.NetworkBundle(NetworkBundleInput{Client: egress.ClientCLI, AuthMode: mode})
 		if err != nil {
 			t.Fatalf("%q: %v", mode, err)
@@ -833,7 +833,7 @@ func TestAntigravityNetworkFamilies(t *testing.T) {
 			t.Errorf("%q bundle hosts = %v, want %v", mode, got, hosts)
 		}
 		for _, host := range got {
-			if strings.Contains(host, "auto-updater") || host == "play.googleapis.com" || host == "oauth2.googleapis.com" {
+			if strings.Contains(host, "auto-updater") || host == "play.googleapis.com" {
 				t.Errorf("%q bundle admits %s", mode, host)
 			}
 		}

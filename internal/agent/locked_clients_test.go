@@ -251,7 +251,7 @@ func TestProviderBundlesCarryFunctionNotChatter(t *testing.T) {
 	}
 	// agy's sign-in reaches Code Assist and Google's user info; its API key, the Gemini API alone. Its
 	// download host, update host and telemetry intake are refused either way.
-	for mode, want := range map[string][]string{"": {"daily-cloudcode-pa.googleapis.com", "www.googleapis.com"}, "api-key": {"generativelanguage.googleapis.com"}} {
+	for mode, want := range map[string][]string{"": {"daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com"}, "api-key": {"generativelanguage.googleapis.com"}} {
 		antigravity, err := antigravityAgent{}.NetworkBundle(NetworkBundleInput{Client: egress.ClientCLI, AuthMode: mode})
 		if err != nil {
 			t.Fatal(err)

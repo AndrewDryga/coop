@@ -350,14 +350,15 @@ func antigravitySessionIDs(home, cwd string) []string {
 }
 
 // NetworkBundle: the hosts agy calls with the selected credential, by family — the Gemini API for a
-// key, Code Assist and Google's user info for a sign-in (captured through a logging broker). The
-// sign-in's renewal stays on the host, and agy's update host is never listed.
+// key; Code Assist and Google's user info for a sign-in (captured through a logging broker), plus
+// Google's token endpoint, where coop login's box exchanges the pasted code. A run's box holds no
+// refresh token, so renewal stays on the host. agy's update host is never listed.
 func (a antigravityAgent) NetworkBundle(input NetworkBundleInput) (egress.Bundle, error) {
 	sources := []string{"https://storage.googleapis.com" + antigravityArtifactPath(antigravityVersion, "linux-arm", "cli_linux_arm64")}
 	if input.AuthMode == "api-key" {
 		return directNetworkBundle(a.Name(), "api-key", input, []string{"generativelanguage.googleapis.com"}, sources)
 	}
-	return directNetworkBundle(a.Name(), "access-file", input, []string{antigravityCodeAssist, "www.googleapis.com"}, sources)
+	return directNetworkBundle(a.Name(), "access-file", input, []string{antigravityCodeAssist, "oauth2.googleapis.com", "www.googleapis.com"}, sources)
 }
 
 // NetworkAuthSelection: a signed-in account is served through its token file; otherwise the
