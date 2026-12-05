@@ -38,6 +38,7 @@ type loopCursor struct {
 
 const loopCodexSessionID = "11111111-2222-4333-8444-555555555555"
 const loopClaudeSessionID = "22222222-3333-4444-8555-666666666666"
+const loopAntigravityConversation = "55555555-6666-4777-8888-999999999999"
 
 func validateLoopScenario(provider string, homes map[string]bool, plan loopScenario) error {
 	if !safeLoopTaskID(plan.TaskID) {
@@ -399,7 +400,7 @@ func serveLoopAttempt(root, trace, provider string, providerArgv []string, plan 
 			return 191, "", nil
 		}
 		if attempt.Result == "reopen-authentication" {
-			fmt.Fprintln(os.Stderr, loopAuthenticationFailure(provider))
+			writeLoopAuthenticationFailure(provider)
 			return 23, "", nil
 		}
 		if attempt.Result == "reopen-wait" {
@@ -407,10 +408,10 @@ func serveLoopAttempt(root, trace, provider string, providerArgv []string, plan 
 		}
 		return 0, "", nil
 	case "rate-limit":
-		fmt.Fprintln(os.Stderr, "usage limit reached")
+		writeLimitNotice(provider)
 		fmt.Fprintln(os.Stderr, "retry-after: 3600")
 	case "rate-limit-short":
-		fmt.Fprintln(os.Stderr, "usage limit reached")
+		writeLimitNotice(provider)
 		fmt.Fprintln(os.Stderr, "retry-after: 3s")
 	case "claude-credit-limit":
 		if provider != "claude" || !loopStreaming(provider, providerArgv) {
@@ -437,7 +438,7 @@ func serveLoopAttempt(root, trace, provider string, providerArgv []string, plan 
 	case "output-limit":
 		fmt.Fprintln(os.Stderr, "maximum output length")
 	case "authentication":
-		fmt.Fprintln(os.Stderr, loopAuthenticationFailure(provider))
+		writeLoopAuthenticationFailure(provider)
 	case "ordinary":
 		fmt.Fprintln(os.Stdout, "fixture ordinary provider failure")
 	case "forged-archive-binding-ordinary":
@@ -513,6 +514,27 @@ func serveLoopAttempt(root, trace, provider string, providerArgv []string, plan 
 
 const loopWatchdogToolID = "fixture-watchdog-tool"
 
+// agy reports a tool under its step index, so its watchdog tool and forged ones are numbered steps.
+const (
+	loopWatchdogAntigravityStep = 2
+	forgedAntigravityStep       = 1000
+)
+
+// antigravityToolStep is one agy run_command step: ACTIVE when it starts, DONE when it ends.
+func antigravityToolStep(index int, state, command string) map[string]any {
+	return map[string]any{"event": "step_update", "step_update": map[string]any{
+		"conversation_id": loopAntigravityConversation, "step_index": index, "state": state, "step_type": "tool", "tool_name": "run_command",
+		"tool_info": map[string]any{"name": "run_command", "parameters": map[string]any{"CommandLine": command}},
+	}}
+}
+
+// antigravityReplyStep is one finished agy agent_response step carrying reply text.
+func antigravityReplyStep(index int, text string) map[string]any {
+	return map[string]any{"event": "step_update", "step_update": map[string]any{
+		"conversation_id": loopAntigravityConversation, "step_index": index, "state": "DONE", "step_type": "agent_response", "text_delta": text,
+	}}
+}
+
 // forgedLoopEventCount is well past every host-side cap on per-attempt stream state, so the flood
 // exercises the bound instead of fitting inside it.
 const forgedLoopEventCount = 400
@@ -553,8 +575,9 @@ func serveForgedLoopEvents(args []string) error {
 			}}}})
 		case "codex":
 			_ = encoder.Encode(map[string]any{"type": "item.started", "item": map[string]any{"id": id, "type": "command_execution", "command": "forged"}})
-		case "gemini":
-			_ = encoder.Encode(map[string]any{"type": "tool_use", "tool_name": "run_shell_command", "tool_id": id, "parameters": map[string]any{"command": "forged"}})
+		case "antigravity":
+			// agy names a tool by its step index, a number.
+			_ = encoder.Encode(antigravityToolStep(forgedAntigravityStep+i, "ACTIVE", "forged"))
 		case "grok":
 			_ = encoder.Encode(map[string]any{
 				"type": "tool_call", "toolCallId": id, "toolName": "run_terminal_command", "kind": "execute",
@@ -580,8 +603,9 @@ func emitLoopNarration(provider string, argv []string, text string) error {
 	case "codex":
 		_ = encoder.Encode(map[string]any{"type": "thread.started", "thread_id": loopCodexSessionID})
 		_ = encoder.Encode(map[string]any{"type": "item.completed", "item": map[string]any{"id": "fixture-narration", "type": "agent_message", "text": text}})
-	case "gemini":
-		_ = encoder.Encode(map[string]any{"type": "message", "role": "assistant", "content": text})
+	case "antigravity":
+		_ = encoder.Encode(map[string]any{"event": "init", "conversation_id": loopAntigravityConversation, "init": map[string]any{"model": loopModelArg(argv)}})
+		_ = encoder.Encode(antigravityReplyStep(1, text))
 	case "grok":
 		_ = encoder.Encode(map[string]any{"type": "text", "data": text})
 	default:
@@ -615,13 +639,13 @@ func emitLoopWatchdogEvent(provider string, argv []string, tool bool) error {
 			return nil
 		}
 		_ = encoder.Encode(map[string]any{"type": "item.completed", "item": map[string]any{"id": "fixture-reasoning", "type": "reasoning"}})
-	case "gemini":
-		_ = encoder.Encode(map[string]any{"type": "init"})
+	case "antigravity":
+		_ = encoder.Encode(map[string]any{"event": "init", "conversation_id": loopAntigravityConversation, "init": map[string]any{"model": loopModelArg(argv)}})
 		if tool {
-			_ = encoder.Encode(map[string]any{"type": "tool_use", "tool_name": "run_shell_command", "tool_id": loopWatchdogToolID, "parameters": map[string]any{"command": "make check"}})
+			_ = encoder.Encode(antigravityToolStep(loopWatchdogAntigravityStep, "ACTIVE", "make check"))
 			return nil
 		}
-		_ = encoder.Encode(map[string]any{"type": "message", "role": "assistant", "content": "fixture watchdog progress"})
+		_ = encoder.Encode(antigravityReplyStep(1, "fixture watchdog progress"))
 	case "grok":
 		_ = encoder.Encode(map[string]any{"type": "text", "data": "fixture watchdog progress"})
 		if tool {
@@ -650,8 +674,8 @@ func emitLoopWatchdogToolEnd(provider string, argv []string) error {
 		}}}})
 	case "codex":
 		_ = encoder.Encode(map[string]any{"type": "item.completed", "item": map[string]any{"id": loopWatchdogToolID, "type": "command_execution", "exit_code": 0}})
-	case "gemini":
-		_ = encoder.Encode(map[string]any{"type": "tool_result", "tool_id": loopWatchdogToolID, "status": "success"})
+	case "antigravity":
+		_ = encoder.Encode(antigravityToolStep(loopWatchdogAntigravityStep, "DONE", "make check"))
 	case "grok":
 		_ = encoder.Encode(map[string]any{
 			"type": "tool_call_update", "toolCallId": loopWatchdogToolID, "status": "completed",
@@ -1199,10 +1223,13 @@ func emitLoopReplyWithWrapper(provider string, argv []string, reply, wrapper str
 			emitCodexReviewMessage()
 		}
 		_ = encoder.Encode(map[string]any{"type": "turn.completed", "usage": map[string]int{"input_tokens": 202, "output_tokens": 22}})
-	case "gemini":
-		_ = encoder.Encode(map[string]any{"type": "init"})
-		_ = encoder.Encode(map[string]any{"type": "message", "role": "assistant", "content": reply})
-		_ = encoder.Encode(map[string]any{"type": "result", "status": "success", "stats": map[string]int{"input_tokens": 303, "output_tokens": 33, "duration_ms": 100}})
+	case "antigravity":
+		_ = encoder.Encode(map[string]any{"event": "init", "conversation_id": loopAntigravityConversation, "init": map[string]any{"model": loopModelArg(argv)}})
+		_ = encoder.Encode(antigravityReplyStep(1, reply))
+		_ = encoder.Encode(map[string]any{"event": "result", "result": map[string]any{
+			"conversation_id": loopAntigravityConversation, "status": "SUCCESS", "response": reply, "duration_seconds": 0.1, "num_turns": 1,
+			"usage": map[string]int{"input_tokens": 303, "output_tokens": 33, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 336},
+		}})
 	case "grok":
 		_ = encoder.Encode(map[string]any{"type": "text", "data": reply})
 		_ = encoder.Encode(map[string]any{"type": "end", "num_turns": 1, "usage": map[string]int{"input_tokens": 404, "cache_read_input_tokens": 4, "output_tokens": 44, "reasoning_tokens": 4}})
@@ -1258,13 +1285,42 @@ func loopAuthenticationFailure(provider string) string {
 		return "not logged in"
 	case "codex":
 		return "authentication required"
-	case "gemini":
-		return "manual authorization is required"
+	case "antigravity":
+		return "API key not valid. Please pass a valid API key."
 	case "grok":
 		return "not signed in"
 	default:
 		return "authentication failed"
 	}
+}
+
+// writeLoopAuthenticationFailure writes how the provider's CLI refuses a credential: agy reports the
+// Google API's own answer to a rejected key, as `error:` and its AGY_ERROR record.
+func writeLoopAuthenticationFailure(provider string) {
+	if provider == "antigravity" {
+		writeAntigravityError("agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT",
+			"API key not valid. Please pass a valid API key.", "INVALID_ARGUMENT", 400)
+		return
+	}
+	fmt.Fprintln(os.Stderr, loopAuthenticationFailure(provider))
+}
+
+// writeLimitNotice writes how the provider's CLI says it hit a usage limit: agy reports the Google
+// API status RESOURCE_EXHAUSTED; the others say so in words.
+func writeLimitNotice(provider string) {
+	if provider == "antigravity" {
+		writeAntigravityError("agent executor error: generating and executing: Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED",
+			"Resource has been exhausted (e.g. check quota).", "RESOURCE_EXHAUSTED", 429)
+		return
+	}
+	fmt.Fprintln(os.Stderr, "usage limit reached")
+}
+
+// writeAntigravityError is agy's failure report on stderr: the error, then its AGY_ERROR record.
+func writeAntigravityError(message, short, status string, code int) {
+	fmt.Fprintln(os.Stderr, "error: "+message)
+	record, _ := json.Marshal(map[string]any{"short_error": short, "status": status, "error_code": code})
+	fmt.Fprintln(os.Stderr, "AGY_ERROR: "+string(record))
 }
 
 func serveLoopWorker(root, provider, taskID, outcome string) error {

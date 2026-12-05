@@ -46,7 +46,7 @@ func TestModelProbeAdmissionPreservesPolicyAndIsolation(t *testing.T) {
 			hostMode, hostChose := cfg.Egress, cfg.Explicit("COOP_EGRESS")
 			cfg.SetActiveProfile("claude", "selected")
 			a := &app{cfg: cfg, rt: runtime.Runtime{Name: "must-not-execute"}, rtSet: true,
-				acpPeers: []agents.Target{{Provider: "gemini"}}, acpCapture: &box.CapturedEgress{Fingerprint: "must-not-borrow"}}
+				acpPeers: []agents.Target{{Provider: "antigravity"}}, acpCapture: &box.CapturedEgress{Fingerprint: "must-not-borrow"}}
 			var wg sync.WaitGroup
 			for range 2 {
 				wg.Go(func() {
@@ -196,7 +196,7 @@ func TestModelProbeFilteredChildCarriesOnlySelectedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(out)
-	if !strings.HasPrefix(text, "filtered\nclaude@selected\n") || !strings.Contains(text, `"claude":{"account":"selected","default":"default"}`) || !strings.Contains(text, `"session_id":"acp-catalog-scope"`) || strings.Contains(text, "gemini") {
+	if !strings.HasPrefix(text, "filtered\nclaude@selected\n") || !strings.Contains(text, `"claude":{"account":"selected","default":"default"}`) || !strings.Contains(text, `"session_id":"acp-catalog-scope"`) || strings.Contains(text, "antigravity") {
 		t.Fatalf("child scope = %s", out)
 	}
 	other := agents.Target{Provider: "claude", Accounts: []string{"sibling"}}

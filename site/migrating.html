@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -56,7 +56,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -106,6 +106,7 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
+<li><a href="#unreleased-antigravity-cli-replaces-gemini-cli">Unreleased: Antigravity CLI replaces Gemini CLI</a></li>
 <li><a href="#v1600-coop-check-secrets-is-coop-secrets-find">v16.0.0: coop check-secrets is coop secrets find</a></li>
 <li><a href="#v1530-stricter-targets-and-closes-a-new-worker-hello-field-refused-git-links">v15.3.0: stricter targets and closes, a new worker hello field, refused Git links</a></li>
 <li><a href="#v1520-new-session-api-answers-checkpoint-bundles-and-fork-requests">v15.2.0: new session API answers, checkpoint bundles and fork requests</a></li>
@@ -140,6 +141,92 @@
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
 <p>Upgrade notes for v7 and earlier are in the v12.1.0 copy of this file:
 <code>git show v12.1.0:MIGRATING.md</code>.</p>
+</section><section class="doc-section reference-section" id="unreleased-antigravity-cli-replaces-gemini-cli"><h2>Unreleased: Antigravity CLI replaces Gemini CLI</h2>
+<p>co:op no longer runs Gemini CLI. The <code>gemini</code> agent is gone, and the new <code>antigravity</code> agent runs
+Google&#39;s Antigravity CLI (<code>agy</code>). co:op reads nothing that names <code>gemini</code>: its accounts, presets,
+<code>loop.yaml</code> steps, settings and options stop working, and no message points to the new name.</p>
+<ul>
+<li>
+<p><strong>Sign in again.</strong> Run <code>coop login antigravity</code>. It prints a Google link: open it, approve, and
+paste the code back. Add more accounts the same way, like <code>coop login antigravity@work</code>.</p>
+</li>
+<li>
+<p><strong>Or use an API key.</strong> Put <code>GEMINI_API_KEY</code> in <code>~/.config/coop/agents/env</code>. <code>coop login</code> no
+longer asks for a key.</p>
+</li>
+<li>
+<p><strong>Remove <code>GOOGLE_API_KEY</code> from the env file.</strong> Antigravity reads only <code>GEMINI_API_KEY</code>, and co:op
+now passes <code>GOOGLE_API_KEY</code> to every box like any other variable. Vertex AI and Gemini Enterprise
+accounts aren&#39;t supported.</p>
+</li>
+<li>
+<p><strong>Rename <code>gemini</code> to <code>antigravity</code></strong> wherever you name the agent. Gemini model names keep their
+spelling, but Antigravity offers the models your account has: a free Google sign-in offers
+<code>gemini-4-hydrogen</code> alone. Run <code>coop models antigravity</code> to see yours.</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Unreleased: Antigravity CLI replaces Gemini CLI table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Where</th>
+<th scope="col">Before</th>
+<th scope="col">After</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>targets and <code>--peer</code></td>
+<td><code>gemini:gemini-3.8-flash@work</code></td>
+<td><code>antigravity:gemini-4-hydrogen@work</code></td>
+</tr>
+<tr>
+<td>presets and <code>loop.yaml</code></td>
+<td><code>agent: [gemini:gemini-3.8-flash]</code></td>
+<td><code>agent: [antigravity:gemini-4-hydrogen]</code></td>
+</tr>
+<tr>
+<td>editor agent settings</td>
+<td><code>[&#34;acp&#34;, &#34;gemini&#34;]</code></td>
+<td><code>[&#34;acp&#34;, &#34;antigravity&#34;]</code></td>
+</tr>
+<tr>
+<td><code>coop.conf</code> and the environment</td>
+<td><code>COOP_<wbr/>GEMINI_<wbr/>MODEL</code>, <code>COOP_<wbr/>GEMINI_<wbr/>CMD</code></td>
+<td><code>COOP_<wbr/>ANTIGRAVITY_<wbr/>MODEL</code>, <code>COOP_<wbr/>ANTIGRAVITY_<wbr/>CMD</code></td>
+</tr>
+<tr>
+<td>usage reports</td>
+<td><code>&#34;provider&#34;: &#34;gemini&#34;</code></td>
+<td><code>&#34;provider&#34;: &#34;antigravity&#34;</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A <code>coop.conf</code> that still sets <code>COOP_GEMINI_MODEL</code> or <code>COOP_GEMINI_CMD</code> stops every command with
+<code>Unknown setting</code>, so rename or delete those lines first.</p>
+</li>
+<li>
+<p><strong>Effort is Antigravity&#39;s own.</strong> A target&#39;s <code>/&lt;effort&gt;</code> becomes <code>agy --effort</code>, and Antigravity
+refuses a level that the model family lacks before it sends a request. Gemini&#39;s <code>low</code> and <code>high</code>
+thinking settings are gone.</p>
+</li>
+<li>
+<p><strong>A plain <code>coop acp</code> may start Antigravity.</strong> Without a target, editor sessions now try providers
+in Antigravity, Claude, Codex, Grok order. To keep Claude, name it: <code>[&#34;acp&#34;, &#34;claude&#34;]</code>.</p>
+</li>
+<li>
+<p><strong>Old Gemini data stays where it is.</strong> co:op doesn&#39;t read, change or delete
+<code>~/.config/coop/agents/gemini/</code>, and Gemini CLI conversations can&#39;t be resumed. Delete the folder
+when you no longer need it.</p>
+</li>
+<li>
+<p><strong>Repositories.</strong> <code>coop init</code> now links <code>.agents/skills</code> for Antigravity and no longer creates
+<code>GEMINI.md</code>, because Antigravity reads <code>AGENTS.md</code> itself. Delete the <code>GEMINI.md</code> link and the
+<code>.gemini/skills</code> link that an older <code>coop init</code> made, then run <code>coop init --agents antigravity</code>.</p>
+</li>
+<li>
+<p><strong>Doctor checks.</strong> <code>credential.gemini_home</code> is now <code>credential.antigravity_home</code>.
+<code>credential.peer_alias</code>, which checked <code>GOOGLE_API_KEY</code>, is replaced by
+<code>credential.antigravity_env</code>, which checks <code>GEMINI_API_KEY</code>.</p>
+</li>
+</ul>
 </section><section class="doc-section reference-section" id="v1600-coop-check-secrets-is-coop-secrets-find"><h2>v16.0.0: <code>coop check-secrets</code> is <code>coop secrets find</code></h2>
 <ul>
 <li><strong><code>coop check-secrets</code> is now <code>coop secrets find</code>.</strong> Its option and exit codes are the same.

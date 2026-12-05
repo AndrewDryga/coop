@@ -1231,7 +1231,7 @@ func TestAssembleArgsMinimal(t *testing.T) {
 	mounts := []Mount{{Kind: Bind, Source: "/repo", Target: "/workspace"}}
 	t.Setenv("TZ", "America/Merida") // pin hostTimezone so the exact-args check is machine-independent
 
-	// A plain `coop claude` mounts only its own credential home — never the Codex/Gemini ones.
+	// A plain `coop claude` mounts only its own credential home — never the Codex/Antigravity ones.
 	got := assembleArgs(cfg, true, spec, mounts, "/tmp/decoy", "/tmp/decoydir", "/workspace", ttyNone, false, nil, nil, nil, nil, nil, "", "")
 	want := []string{
 		"run", "--rm", "--init",
@@ -1244,7 +1244,6 @@ func TestAssembleArgsMinimal(t *testing.T) {
 		"-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"-e", "DISABLE_UPDATES=1",
 		"-e", "CODEX_SQLITE_HOME=/home/node/.codex-state", // every agent's BoxEnv is exported (inert here)
-		"-e", "GEMINI_TELEMETRY_ENABLED=false",
 		"-e", "GROK_TELEMETRY_ENABLED=false",
 		"-e", "GROK_FOLDER_TRUST=0",
 		"-e", "GROK_DISABLE_AUTOUPDATER=1",
@@ -1273,7 +1272,7 @@ func TestAssembleArgsFullLaunchGolden(t *testing.T) {
 	spec := RunSpec{Image: "coop-box", Repo: "/repo", Cmd: []string{"claude"}, Agent: "claude", Homes: true, Cache: true, Network: true, Serve: true, RunID: "run-1", SuperviseDescendants: true, ExtraArgs: []string{"-e", "X=1"}, claudeMCPFile: cfg.MCPFile, cacheVolume: "coop-cache-repo-12345678"}
 	mounts := []Mount{{Kind: Bind, Source: "/repo", Target: "/workspace"}, {Kind: Decoy, Target: "/workspace/.env"}}
 	got := assembleArgs(cfg, true, spec, mounts, "/d", "/dd", "/workspace", ttyInteractive, true,
-		[]extraMount{{"/tmp/g", "/home/node/.gemini/settings.json"}}, []extraMount{{"/tmp/c", "/home/node/.claude/CLAUDE.md"}},
+		[]extraMount{{"/tmp/g", "/home/node/.gemini/config/mcp_config.json"}}, []extraMount{{"/tmp/c", "/home/node/.claude/CLAUDE.md"}},
 		[]extraMount{{"/tmp/gc", "/home/node/.gitconfig"}}, []extraMount{{"/tmp/i", "/home/node/.codex/AGENTS.md"}},
 		[]extraMount{{"/tmp/s", "/home/node/.claude/skills"}}, "coop-repo_default", filepath.Join(dir, "env"), "--cap-drop", "ALL")
 	want := []string{
@@ -1291,7 +1290,6 @@ func TestAssembleArgsFullLaunchGolden(t *testing.T) {
 		"-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"-e", "DISABLE_UPDATES=1",
 		"-e", "CODEX_SQLITE_HOME=/home/node/.codex-state",
-		"-e", "GEMINI_TELEMETRY_ENABLED=false",
 		"-e", "GROK_TELEMETRY_ENABLED=false",
 		"-e", "GROK_FOLDER_TRUST=0",
 		"-e", "GROK_DISABLE_AUTOUPDATER=1",
@@ -1300,7 +1298,7 @@ func TestAssembleArgsFullLaunchGolden(t *testing.T) {
 		"-v", "/tmp/c:/home/node/.claude/CLAUDE.md:ro",
 		"-v", "/tmp/gc:/home/node/.gitconfig:ro",
 		"-v", cfg.MCPFile + ":/home/node/.mcp.json:ro",
-		"-v", "/tmp/g:/home/node/.gemini/settings.json:ro",
+		"-v", "/tmp/g:/home/node/.gemini/config/mcp_config.json:ro",
 		"--env-file", filepath.Join(dir, "env"),
 		"-e", "X=1",
 		"-e", "COOP_CONFIG_PUBLICATION=",
@@ -1435,7 +1433,7 @@ func TestAssembleArgsWiresHomesEnvInstructionsMCP(t *testing.T) {
 		Egress:    "open", // production default; required for the services-net join below
 	}
 	spec := RunSpec{Image: "i", Repo: "/r", Agent: "claude", Homes: true, Network: true, Cache: true, claudeMCPFile: filepath.Join(dir, "claude-mcp.json"), cacheVolume: "coop-cache-r-12345678"}
-	mcpMounts := []extraMount{{"/tmp/g", "/home/node/.gemini/settings.json"}}
+	mcpMounts := []extraMount{{"/tmp/g", "/home/node/.gemini/config/mcp_config.json"}}
 	gitMounts := []extraMount{{"/tmp/gc", "/home/node/.gitconfig"}}
 	instructionMounts := []extraMount{{filepath.Join(dir, "INSTRUCTIONS.md"), "/home/node/.claude/CLAUDE.md"}}
 
@@ -1452,14 +1450,13 @@ func TestAssembleArgsWiresHomesEnvInstructionsMCP(t *testing.T) {
 	mustContain("-e", "CLAUDE_CONFIG_DIR=/home/node/.claude")
 	mustContain("-e", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0")
 	mustContain("-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "DISABLE_UPDATES=1")
-	mustContain("-e", "GEMINI_TELEMETRY_ENABLED=false")
 	mustContain("-e", "GROK_TELEMETRY_ENABLED=false")
 	mustContain("-e", "GROK_FOLDER_TRUST=0")
 	mustContain("-e", "GROK_DISABLE_AUTOUPDATER=1")
 	mustContain("--env-file", filepath.Join(dir, "env"))
 	mustContain("-v", filepath.Join(dir, "INSTRUCTIONS.md")+":/home/node/.claude/CLAUDE.md:ro")
 	mustContain("-v", spec.claudeMCPFile+":/home/node/.mcp.json:ro")
-	mustContain("-v", "/tmp/g:/home/node/.gemini/settings.json:ro")
+	mustContain("-v", "/tmp/g:/home/node/.gemini/config/mcp_config.json:ro")
 	mustContain("-v", "/tmp/gc:/home/node/.gitconfig:ro")
 	mustContain("--network", "coop-r_default")
 	mustContain("-v", "coop-cache-r-12345678:/home/node/.cache")
@@ -1647,101 +1644,6 @@ func TestRunRejectsAlternateNativeMCPBeforeHomeMutation(t *testing.T) {
 	}
 }
 
-func TestRunRejectsUnsafeGeminiSettingsWithoutSharedMCP(t *testing.T) {
-	tests := []struct {
-		name string
-		make func(*testing.T, string) func(*testing.T)
-		want string
-	}{
-		{
-			name: "outside-root symlink",
-			make: func(t *testing.T, path string) func(*testing.T) {
-				target := filepath.Join(t.TempDir(), "outside-settings.json")
-				body := []byte(`{"theme":"dark"}`)
-				if err := os.WriteFile(target, body, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatal(err)
-				}
-				return func(t *testing.T) {
-					info, err := os.Lstat(path)
-					if err != nil || info.Mode()&os.ModeSymlink == 0 {
-						t.Fatalf("denied Gemini symlink changed = (%v, %v)", info, err)
-					}
-					if after, err := os.ReadFile(target); err != nil || !slices.Equal(after, body) {
-						t.Fatalf("denied Gemini symlink target changed = (%q, %v)", after, err)
-					}
-				}
-			},
-			want: "symbolic link",
-		},
-		{
-			name: "fifo",
-			make: func(t *testing.T, path string) func(*testing.T) {
-				if err := syscall.Mkfifo(path, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				return func(t *testing.T) {
-					info, err := os.Lstat(path)
-					if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-						t.Fatalf("denied Gemini FIFO changed = (%v, %v)", info, err)
-					}
-				}
-			},
-			want: "not a regular file",
-		},
-		{
-			name: "oversized",
-			make: func(t *testing.T, path string) func(*testing.T) {
-				file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := file.Truncate((4 << 20) + 1); err != nil {
-					file.Close()
-					t.Fatal(err)
-				}
-				if err := file.Close(); err != nil {
-					t.Fatal(err)
-				}
-				return func(t *testing.T) {
-					info, err := os.Stat(path)
-					if err != nil || info.Size() != (4<<20)+1 {
-						t.Fatalf("denied oversized Gemini settings changed = (%v, %v)", info, err)
-					}
-				}
-			},
-			want: "exceeds the 4194304-byte limit",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
-			repo := t.TempDir()
-			home := scopedFixtureHome(t, cfg, "gemini", repo, false)
-			settings := filepath.Join(home, "settings.json")
-			if err := os.Remove(settings); err != nil && !os.IsNotExist(err) {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(filepath.Dir(settings), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			verify := tc.make(t, settings)
-			recorder := filepath.Join(t.TempDir(), "runtime-args")
-			spec := RunSpec{Image: "i", Repo: repo, Cmd: []string{"gemini"}, Agent: "gemini", AgentCommand: true, Homes: true, Batch: true, Quiet: true}
-			code, err := Run(cfg, recorderRuntime(t, recorder), spec)
-			if code != -1 || err == nil || !strings.Contains(err.Error(), "assemble MCP config for gemini") || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Run = (%d, %v), want unsafe Gemini settings refusal containing %q", code, err, tc.want)
-			}
-			if _, statErr := os.Stat(recorder); !errors.Is(statErr, os.ErrNotExist) {
-				t.Fatalf("unsafe Gemini settings reached runtime; recorder error = %v", statErr)
-			}
-			verify(t)
-		})
-	}
-}
-
 // Without shared MCP the codex overlay still exists — it carries the managed-client defaults —
 // but it leaves the profile's own servers alone in any spelling, and it is the one place a broken
 // native config is refused, before the launch.
@@ -1839,7 +1741,7 @@ func TestRunUsesOneValidatedMCPSnapshotAfterSourceMutation(t *testing.T) {
 	spec := RunSpec{
 		Image: "i", Repo: t.TempDir(), Cmd: claude.Interactive(cfg), Agent: "claude",
 		AgentCommand: true, Homes: true, Batch: true, Quiet: true,
-		Peers: []agents.Target{{Provider: "codex"}, {Provider: "gemini"}, {Provider: "grok"}},
+		Peers: []agents.Target{{Provider: "codex"}, {Provider: "antigravity"}, {Provider: "grok"}},
 	}
 	artifacts := defaultCompositionArtifactOps()
 	var paths, written []string
@@ -2522,7 +2424,9 @@ func TestResolvePathTrace(t *testing.T) {
 	}
 }
 
-func TestRunMountsGeminiSettingsForGeminiScope(t *testing.T) {
+// agy's MCP config is mounted only when there is a shared MCP file to project, for the lead and for
+// a peer alike; without one the box keeps the account's own config.
+func TestRunMountsAntigravityMCPConfigOnlyWithSharedMCP(t *testing.T) {
 	cases := []struct {
 		name        string
 		agent       string
@@ -2532,9 +2436,10 @@ func TestRunMountsGeminiSettingsForGeminiScope(t *testing.T) {
 		wantMounts  int
 		wantMount   string
 	}{
-		{"gemini without MCP", "gemini", "", nil, "", 1, ""},
-		{"gemini peer without MCP", "claude", "claude", []agents.Target{{Provider: "gemini"}}, "", 1, ""},
-		{"gemini with MCP has one merged mount", "gemini", "", nil, `{"mcpServers":{"x":{"command":"true"}}}`, 1, ""},
+		{"antigravity without MCP", "antigravity", "", nil, "", 0, ""},
+		{"antigravity peer without MCP", "claude", "claude", []agents.Target{{Provider: "antigravity"}}, "", 0, ""},
+		{"antigravity with MCP has one mount", "antigravity", "", nil, `{"mcpServers":{"x":{"command":"true"}}}`, 1, ""},
+		{"antigravity peer with MCP has one mount", "claude", "claude", []agents.Target{{Provider: "antigravity"}}, `{"mcpServers":{"x":{"command":"true"}}}`, 1, ""},
 		{"claude without MCP", "claude", "", nil, "", 0, ""},
 		// codex's overlay is always on too: it carries the managed-client defaults.
 		{"codex without MCP", "codex", "", nil, "", 0, ":/home/node/.codex/config.toml:ro"},
@@ -2575,9 +2480,9 @@ func TestRunMountsGeminiSettingsForGeminiScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			const mountTarget = ":/home/node/.gemini/settings.json:ro"
+			const mountTarget = ":/home/node/.gemini/config/mcp_config.json:ro"
 			if got := strings.Count(string(args), mountTarget); got != c.wantMounts {
-				t.Errorf("gemini settings mounts = %d, want %d in:\n%s", got, c.wantMounts, args)
+				t.Errorf("antigravity MCP config mounts = %d, want %d in:\n%s", got, c.wantMounts, args)
 			}
 			if c.wantMount != "" && strings.Count(string(args), c.wantMount) != 1 {
 				t.Errorf("the always-on overlay %q must be mounted exactly once in:\n%s", c.wantMount, args)
@@ -2741,7 +2646,7 @@ func TestAssembleArgsMountsInstructions(t *testing.T) {
 	}
 	instructionMounts := []extraMount{
 		{"/tmp/claude-ins", "/home/node/.claude/CLAUDE.md"},
-		{"/tmp/gemini-ins", "/home/node/.gemini/GEMINI.md"},
+		{"/tmp/antigravity-ins", "/home/node/.gemini/AGENTS.md"},
 	}
 	got := assembleArgs(cfg, true, RunSpec{Image: "i", Repo: "/r", Homes: true, Agent: "codex", ConsultLead: "codex"}, mounts,
 		"/d", "/dd", "/workspace", ttyStdinOnly, false, nil, consultMounts, nil, instructionMounts, nil, "", "")
@@ -2750,7 +2655,7 @@ func TestAssembleArgsMountsInstructions(t *testing.T) {
 		{"-v", "/tmp/consult:/home/node/.codex/AGENTS.md:ro"},
 		{"-v", "/tmp/coop-consult:" + consult.ConsultWrapperPath + ":ro"},
 		{"-v", "/tmp/claude-ins:/home/node/.claude/CLAUDE.md:ro"},
-		{"-v", "/tmp/gemini-ins:/home/node/.gemini/GEMINI.md:ro"},
+		{"-v", "/tmp/antigravity-ins:/home/node/.gemini/AGENTS.md:ro"},
 	} {
 		if !containsSeq(got, want) {
 			t.Errorf("assembleArgs missing instruction mount %v", want)
@@ -2890,26 +2795,25 @@ func TestModelEnvArgs(t *testing.T) {
 // An effort an agent cannot express stops the box before anything is projected — the scoped
 // agent's own, an explicit peer's, and a preset role rung's alike, each as the box would resolve it.
 func TestCheckEffortsChecksOnlyTheModelSettingsTheBoxReads(t *testing.T) {
-	t.Setenv("COOP_CLAUDE_MODEL", "opus")
-	t.Setenv("COOP_GEMINI_MODEL", "gemini-2.5-pro/xhigh") // stale: Gemini takes low or high
+	t.Setenv("COOP_CLAUDE_MODEL", "opus/bogus") // Claude takes low, medium, high, xhigh or max
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node"}
-	claude := RunSpec{Homes: true, Agent: "claude"}
-	if err := checkEfforts(cfg, claude); err != nil {
-		t.Fatalf("a bad COOP_GEMINI_MODEL stopped a claude box: %v", err)
+	codex := RunSpec{Homes: true, Agent: "codex"}
+	if err := checkEfforts(cfg, codex); err != nil {
+		t.Fatalf("a bad COOP_CLAUDE_MODEL stopped a codex box: %v", err)
 	}
-	geminiPeer := func(model, effort string) RunSpec {
-		return RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude",
-			Peers: []agents.Target{{Provider: "gemini", Model: model, Effort: effort}}}
+	claudePeer := func(model, effort string) RunSpec {
+		return RunSpec{Homes: true, Agent: "codex", ConsultLead: "codex",
+			Peers: []agents.Target{{Provider: "claude", Model: model, Effort: effort}}}
 	}
-	if err := checkEfforts(cfg, geminiPeer("gemini-2.5-pro", "high")); err != nil {
-		t.Fatalf("a gemini peer naming its model and effort read the setting: %v", err)
+	if err := checkEfforts(cfg, claudePeer("opus", "high")); err != nil {
+		t.Fatalf("a claude peer naming its model and effort read the setting: %v", err)
 	}
 	var failure *config.Failure
-	if err := checkEfforts(cfg, geminiPeer("gemini-2.5-pro", "")); !errors.As(err, &failure) || !strings.Contains(err.Error(), "COOP_GEMINI_MODEL") {
-		t.Fatalf("a gemini peer falling back to the bad setting = %v, want refused naming it", err)
+	if err := checkEfforts(cfg, claudePeer("opus", "")); !errors.As(err, &failure) || !strings.Contains(err.Error(), "COOP_CLAUDE_MODEL") {
+		t.Fatalf("a claude peer falling back to the bad setting = %v, want refused naming it", err)
 	}
 
-	t.Setenv("COOP_CLAUDE_MODEL", "opus/bogus")
+	claude := RunSpec{Homes: true, Agent: "claude"}
 	err := checkEfforts(cfg, claude)
 	if !errors.As(err, &failure) || failure.Headline != "Invalid value for COOP_CLAUDE_MODEL" ||
 		failure.Where != "Set in the environment." || !strings.Contains(failure.Problem, `not "bogus"`) ||
@@ -2929,45 +2833,44 @@ func TestCheckEffortsChecksOnlyTheModelSettingsTheBoxReads(t *testing.T) {
 
 func TestCheckEffortsRefusesWhatTheBoxCannotCarry(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node"}
-	lead := RunSpec{Homes: true, Agent: "gemini"}
-	cfg.SetActiveEffort("gemini", "low")
+	lead := RunSpec{Homes: true, Agent: "claude"}
+	cfg.SetActiveEffort("claude", "low")
 	if err := checkEfforts(cfg, lead); err != nil {
-		t.Fatalf("gemini at low was refused: %v", err)
+		t.Fatalf("claude at low was refused: %v", err)
 	}
-	cfg.SetActiveEffort("gemini", "medium") // an effort that reached the config without a parser
-	if err := checkEfforts(cfg, lead); err == nil || !strings.Contains(err.Error(), "low or high") {
-		t.Fatalf("gemini at medium = %v, want refused naming low or high", err)
-	}
-	cfg.SetActiveEffort("gemini", "")
-	peer := RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude",
-		Peers: []agents.Target{{Provider: "gemini", Model: "gemini-9", Effort: "high"}}}
-	if err := checkEfforts(cfg, peer); err == nil || !strings.Contains(err.Error(), "gemini-9") {
-		t.Fatalf("explicit peer on an unmapped model = %v, want refused", err)
-	}
-	role := RunSpec{Homes: true, Agent: "gemini", Preset: &preset.Preset{Roles: []preset.Role{
-		{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "gemini", Model: "gemini-9", Effort: "high"}}},
-	}}}
-	if err := checkEfforts(cfg, role); err == nil || !strings.Contains(err.Error(), "gemini-9") {
-		t.Fatalf("role rung on an unmapped model = %v, want refused", err)
-	}
-	// An agent that passes the level on to be judged is not second-guessed here; Claude, which
-	// would quietly run at its default instead, is.
-	cfg.SetActiveEffort("codex", "whatever")
-	if err := checkEfforts(cfg, RunSpec{Homes: true, Agent: "codex"}); err != nil {
-		t.Fatalf("codex effort was judged by coop: %v", err)
-	}
-	cfg.SetActiveEffort("claude", "whatever")
-	if err := checkEfforts(cfg, RunSpec{Homes: true, Agent: "claude"}); err == nil || !strings.Contains(err.Error(), "xhigh, or max") {
+	cfg.SetActiveEffort("claude", "whatever") // an effort that reached the config without a parser
+	if err := checkEfforts(cfg, lead); err == nil || !strings.Contains(err.Error(), "xhigh, or max") {
 		t.Fatalf("claude effort whatever = %v, want refused naming the levels", err)
 	}
 	cfg.SetActiveEffort("claude", "")
+	peer := RunSpec{Homes: true, Agent: "codex", ConsultLead: "codex",
+		Peers: []agents.Target{{Provider: "claude", Model: "opus", Effort: "bogus"}}}
+	if err := checkEfforts(cfg, peer); err == nil || !strings.Contains(err.Error(), `not "bogus"`) {
+		t.Fatalf("explicit peer at an effort it cannot take = %v, want refused", err)
+	}
+	role := RunSpec{Homes: true, Agent: "claude", Preset: &preset.Preset{Roles: []preset.Role{
+		{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "claude", Model: "sonnet", Effort: "bogus"}}},
+	}}}
+	if err := checkEfforts(cfg, role); err == nil || !strings.Contains(err.Error(), `not "bogus"`) {
+		t.Fatalf("role rung at an effort it cannot take = %v, want refused", err)
+	}
+	// An agent that passes the level on to be judged is not second-guessed here — Codex, and
+	// Antigravity, whose agy refuses a level its model family lacks before it sends anything.
+	// Claude, which would quietly run at its default instead, is.
+	for _, agent := range []string{"codex", "antigravity"} {
+		cfg.SetActiveEffort(agent, "whatever")
+		if err := checkEfforts(cfg, RunSpec{Homes: true, Agent: agent}); err != nil {
+			t.Fatalf("%s effort was judged by coop: %v", agent, err)
+		}
+		cfg.SetActiveEffort(agent, "")
+	}
 
 	recorder := filepath.Join(t.TempDir(), "runtime.log")
-	cfg.SetActiveEffort("gemini", "medium")
+	cfg.SetActiveEffort("claude", "whatever")
 	code, err := runWithCompositionArtifacts(cfg, recorderRuntime(t, recorder), RunSpec{
-		Image: "i", Repo: t.TempDir(), Agent: "gemini", Cmd: []string{"gemini"}, Homes: true, Quiet: true, Batch: true,
+		Image: "i", Repo: t.TempDir(), Agent: "claude", Cmd: []string{"claude"}, Homes: true, Quiet: true, Batch: true,
 	}, defaultCompositionArtifactOps())
-	if code != -1 || err == nil || !strings.Contains(err.Error(), "low or high") {
+	if code != -1 || err == nil || !strings.Contains(err.Error(), "xhigh, or max") {
 		t.Fatalf("box with an inexpressible effort = %d, %v", code, err)
 	}
 	if _, err := os.Stat(recorder); !errors.Is(err, os.ErrNotExist) {
@@ -3497,11 +3400,12 @@ func TestRunActiveMCPDoesNotInspectOutOfScopeAdapterConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{ConfigDir: configDir, HomeInBox: "/home/node", MCPFile: mcpFile, MCPInBox: "/home/node/.mcp.json", Egress: "none"}
-	settings := filepath.Join(cfg.AgentDir("gemini"), "settings.json")
+	// Codex's adapter merges into its account's own config.toml, so a malformed one stops a Codex box.
+	settings := filepath.Join(cfg.AgentDir("codex"), "config.toml")
 	if err := os.MkdirAll(filepath.Dir(settings), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settings, []byte("{malformed"), 0o600); err != nil {
+	if err := os.WriteFile(settings, []byte("[malformed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	claude, _ := agents.Get("claude")
@@ -3511,7 +3415,7 @@ func TestRunActiveMCPDoesNotInspectOutOfScopeAdapterConfig(t *testing.T) {
 		Homes: true, Batch: true, Quiet: true,
 	}
 	if code, err := Run(cfg, recorderRuntime(t, recorder), spec); err != nil || code != 0 {
-		t.Fatalf("Run = (%d, %v), want scoped Claude run to ignore Gemini config", code, err)
+		t.Fatalf("Run = (%d, %v), want scoped Claude run to ignore Codex config", code, err)
 	}
 }
 
@@ -3804,9 +3708,9 @@ func TestAssembleArgsUsesCompleteNativeHomeForACP(t *testing.T) {
 		for _, supervisor := range []string{"", "abc123"} {
 			cfg := &config.Config{HomeInBox: "/home/node", ConfigDir: t.TempDir()}
 			repo := t.TempDir()
-			home := scopedFixtureHome(t, cfg, "gemini", repo, acp)
-			cfg = cfg.WithNativeHomes(map[string]string{"gemini": home})
-			args := assembleArgs(cfg, true, RunSpec{Image: "i", Repo: repo, Agent: "gemini", Homes: true, SupervisorID: supervisor, ShareACPSessions: acp}, nil, "/d", "/dd", "/workspace", ttyNone, false, nil, nil, nil, nil, nil, "", "")
+			home := scopedFixtureHome(t, cfg, "antigravity", repo, acp)
+			cfg = cfg.WithNativeHomes(map[string]string{"antigravity": home})
+			args := assembleArgs(cfg, true, RunSpec{Image: "i", Repo: repo, Agent: "antigravity", Homes: true, SupervisorID: supervisor, ShareACPSessions: acp}, nil, "/d", "/dd", "/workspace", ttyNone, false, nil, nil, nil, nil, nil, "", "")
 			if !containsSeq(args, []string{"--mount", networkMount("bind", home, "/home/node/.gemini", false)}) {
 				t.Fatal("complete home not mounted", args)
 			}
@@ -3832,25 +3736,91 @@ func TestRunPreparesSharedSessionsOnlyWhenRequested(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
 			recorder := filepath.Join(t.TempDir(), "runtime-args")
 			spec := RunSpec{
-				Image: "i", Repo: t.TempDir(), Cmd: []string{"true"}, Agent: "gemini",
+				Image: "i", Repo: t.TempDir(), Cmd: []string{"true"}, Agent: "antigravity",
 				Homes: true, Batch: true, Quiet: true, SupervisorID: tc.supervisor,
 				ShareACPSessions: tc.share,
 			}
 			if code, err := Run(cfg, recorderRuntime(t, recorder), spec); err != nil || code != 0 {
 				t.Fatalf("Run = %d, %v; want 0, nil", code, err)
 			}
-			home, err := NativeHomePath(cfg, "gemini", "default", spec.Repo, tc.share)
+			home, err := NativeHomePath(cfg, "antigravity", "default", spec.Repo, tc.share)
 			if err != nil || !dirExists(home) {
 				t.Fatal("selected complete home missing", err)
 			}
-			other, err := NativeHomePath(cfg, "gemini", "default", spec.Repo, !tc.share)
+			other, err := NativeHomePath(cfg, "antigravity", "default", spec.Repo, !tc.share)
 			if err != nil || dirExists(other) {
 				t.Fatal("unselected history scope created", err)
 			}
-			if dirExists(filepath.Join(cfg.ConfigDir, "gemini", "acp-sessions")) {
+			if dirExists(filepath.Join(cfg.ConfigDir, "antigravity", "acp-sessions")) {
 				t.Fatal("retired global ACP store created")
 			}
 
+		})
+	}
+}
+
+// agy keeps its whole home in ~/.gemini, so a box mounts Antigravity's account home, its global
+// instructions (AGENTS.md) and its synthesized skills there, as the lead and as a peer alike —
+// never under a ~/.antigravity folder agy would not read.
+func TestRunMountsAntigravityHomeInstructionsAndSkillsUnderDotGemini(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		spec RunSpec
+	}{
+		{"lead", RunSpec{Agent: "antigravity"}},
+		{"peer", RunSpec{Agent: "claude", ConsultLead: "claude", Peers: []agents.Target{{Provider: "antigravity"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+			writeCopyFixture(t, filepath.Join(cfg.ConfigDir, "INSTRUCTIONS.md"), "USER RULES FIXTURE")
+			repo := t.TempDir()
+			writeCopyFixture(t, filepath.Join(repo, ".agent", "skills", "probe", "SKILL.md"), "---\nname: probe\n---\n")
+			spec := tc.spec
+			spec.Image, spec.Repo, spec.Cmd, spec.Homes, spec.Batch, spec.Quiet = "i", repo, []string{"true"}, true, true, true
+			artifacts := defaultCompositionArtifactOps()
+			written := map[string]string{}
+			originalWrite := artifacts.writeFile
+			artifacts.writeFile = func(parent, content string) (string, error) {
+				path, err := originalWrite(parent, content)
+				if err == nil {
+					written[path] = content
+				}
+				return path, err
+			}
+			recorder := filepath.Join(t.TempDir(), "runtime-args")
+			if code, err := runWithCompositionArtifacts(cfg, dockerRecorder(t, recorder), spec, artifacts); err != nil || code != 0 {
+				t.Fatalf("Run = %d, %v; want 0, nil", code, err)
+			}
+			args := recordedRun(t, recorder)
+			home, err := NativeHomePath(cfg, "antigravity", "default", repo, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !containsSeq(args, []string{"--mount", networkMount("bind", home, "/home/node/.gemini", false)}) {
+				t.Errorf("Antigravity's home is not mounted at ~/.gemini:\n%q", args)
+			}
+			instructions, skills := false, false
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] != "-v" {
+					continue
+				}
+				source, target, _ := strings.Cut(args[i+1], ":")
+				switch target {
+				case "/home/node/.gemini/AGENTS.md:ro":
+					instructions = strings.Contains(written[source], "USER RULES FIXTURE")
+				case "/home/node/.gemini/skills":
+					skills = true
+				}
+			}
+			if !instructions {
+				t.Errorf("Antigravity's instructions are not mounted at ~/.gemini/AGENTS.md:\n%q", args)
+			}
+			if !skills {
+				t.Errorf("Antigravity's skills are not mounted at ~/.gemini/skills:\n%q", args)
+			}
+			if strings.Contains(strings.Join(args, " "), "/home/node/.antigravity") {
+				t.Errorf("a mount went to ~/.antigravity, which agy never reads:\n%q", args)
+			}
 		})
 	}
 }
@@ -3862,7 +3832,7 @@ func frontierPreset() *preset.Preset {
 		Name: "frontier", LeadTargets: []agents.Target{{Provider: "claude", Model: "claude-fable-5"}},
 		Roles: []preset.Role{
 			{Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "codex", Model: "gpt-5.5"}}},
-			{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "gemini", Model: "gemini-3.5-flash"}}},
+			{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "antigravity", Model: "gemini-3.8-flash"}}},
 			{Name: "thinker", Mode: preset.ModeNative, Targets: []agents.Target{{Provider: "claude", Model: "claude-opus-4-8"}}, Subagent: "deep-reasoner"},
 		},
 	}
@@ -3898,7 +3868,7 @@ func TestLeadInstructionMountPreset(t *testing.T) {
 
 	// A delegate-only preset wires no consult (nothing read-only to call).
 	delegateOnly := &preset.Preset{Name: "d", LeadTargets: []agents.Target{{Provider: "claude"}},
-		Roles: []preset.Role{{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "gemini"}}}}}
+		Roles: []preset.Role{{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "antigravity"}}}}}
 	if _, _, wired, _, err := leadInstructionMount(cfg, "claude", delegateOnly, nil, "", false); err != nil {
 		t.Fatal(err)
 	} else if wired {
@@ -3926,14 +3896,14 @@ func TestLeadInstructionMountPreset(t *testing.T) {
 func TestCredentialScopePreset(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
 	// All three authed with a saved sign-in.
-	for _, agent := range []string{"claude", "codex", "gemini"} {
+	for _, agent := range []string{"claude", "codex", "antigravity"} {
 		seedCanonicalFixture(t, cfg, agent, "default")
 	}
 
 	p := frontierPreset()
 	scope := credentialScope(cfg, RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude", Preset: p})
-	if !slices.Equal(scope, []string{"claude", "codex", "gemini"}) {
-		t.Errorf("preset scope = %v, want [claude codex gemini] (lead + consult + delegate)", scope)
+	if !slices.Equal(scope, []string{"claude", "codex", "antigravity"}) {
+		t.Errorf("preset scope = %v, want [claude codex antigravity] (lead + consult + delegate)", scope)
 	}
 
 	// A consult-role-only preset must not drag in agents with no role (no blanket widening).
@@ -3941,7 +3911,7 @@ func TestCredentialScopePreset(t *testing.T) {
 		Roles: []preset.Role{{Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "codex"}}}}}
 	scope = credentialScope(cfg, RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude", Preset: oneRole})
 	if !slices.Equal(scope, []string{"claude", "codex"}) {
-		t.Errorf("one-role preset scope = %v, want [claude codex] — gemini has no role", scope)
+		t.Errorf("one-role preset scope = %v, want [claude codex] — antigravity has no role", scope)
 	}
 
 	// Every fallback provider joins the scope before the box starts; mounting only the
@@ -3949,11 +3919,11 @@ func TestCredentialScopePreset(t *testing.T) {
 	ladderRole := &preset.Preset{Name: "fallback", LeadTargets: []agents.Target{{Provider: "claude"}},
 		Roles: []preset.Role{{Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{
 			{Provider: "codex", Model: "gpt-5.6-sol"},
-			{Provider: "gemini", Model: "gemini-3.5-flash"},
+			{Provider: "antigravity", Model: "gemini-3.8-flash"},
 		}}}}
 	scope = credentialScope(cfg, RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude", Preset: ladderRole})
-	if !slices.Equal(scope, []string{"claude", "codex", "gemini"}) {
-		t.Errorf("fallback role scope = %v, want every rung [claude codex gemini]", scope)
+	if !slices.Equal(scope, []string{"claude", "codex", "antigravity"}) {
+		t.Errorf("fallback role scope = %v, want every rung [claude codex antigravity]", scope)
 	}
 }
 
@@ -3991,7 +3961,7 @@ func TestGeneratedSubagentFiles(t *testing.T) {
 	p := &preset.Preset{Roles: []preset.Role{
 		{Name: "thinker", Mode: preset.ModeNative, Targets: []agents.Target{{Provider: "claude", Model: "claude-opus-4-8"}}, When: []string{"architecture"}},
 		{Name: "critic", Mode: preset.ModeNative, Targets: []agents.Target{{Provider: "claude"}}, Subagent: "deep-reasoner"},
-		{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "gemini"}}},
+		{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "antigravity"}}},
 	}}
 	claude, _ := agents.Get("claude")
 	support := claude.NativeSubagents()
@@ -4070,7 +4040,8 @@ func TestPresetRoleMountsKeepTheUsersOwnAgents(t *testing.T) {
 			support := ag.NativeSubagents()
 			generated, _ := support.Render(agents.NativeSubagent{Name: "coop-thinker"})
 			cfg := &config.Config{HomeInBox: "/home/node", ConfigDir: t.TempDir()}
-			own := filepath.Join(cfg.AgentDir(provider), strings.TrimPrefix(support.HomeDir, "."+provider+"/"))
+			// The lead's own definitions sit in its home at the adapter's subagent folder.
+			own := filepath.Join(cfg.AgentDir(provider), strings.TrimPrefix(support.HomeDir, agents.HomeDir(provider)+"/"))
 			secret := filepath.Join(t.TempDir(), "host-secret")
 			for path, body := range map[string]string{
 				filepath.Join(own, "user-helper.md"): "the user's helper",
@@ -4199,7 +4170,7 @@ func TestPresetRoleMountsExportsFallbackTargets(t *testing.T) {
 			{Provider: "grok", Model: "grok-4.5", Effort: "high"},
 		}},
 		{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{
-			{Provider: "gemini", Model: "gemini-3.5-flash"},
+			{Provider: "antigravity", Model: "gemini-3.8-flash"},
 			{Provider: "codex", Model: "gpt-5.4-mini"},
 		}},
 	}}
@@ -4217,7 +4188,7 @@ func TestPresetRoleMountsExportsFallbackTargets(t *testing.T) {
 	}()
 	for _, want := range [][]string{
 		{"-e", "COOP_CONSULT_CRITIC_TARGETS=codex:gpt-5.6-sol/xhigh grok:grok-4.5/high"},
-		{"-e", "COOP_DELEGATE_FAST_TARGETS=gemini:gemini-3.5-flash codex:gpt-5.4-mini"},
+		{"-e", "COOP_DELEGATE_FAST_TARGETS=antigravity:gemini-3.8-flash codex:gpt-5.4-mini"},
 	} {
 		if !containsSeq(args, want) {
 			t.Errorf("role mount args missing %v: %v", want, args)
@@ -4318,7 +4289,7 @@ func TestSynthSkillsMounts(t *testing.T) {
 	// Each synthesized mount is a copy the test must remove, or copyParent fails it.
 	synth := func() ([]extraMount, error) {
 		t.Helper()
-		mounts, temps, err := synthSkillsMounts(repo, "/home/node", copies, []string{"claude", "codex", "gemini", "grok"})
+		mounts, temps, err := synthSkillsMounts(repo, "/home/node", copies, []string{"antigravity", "claude", "codex", "grok"})
 		for _, temp := range temps {
 			t.Cleanup(func() { _ = os.RemoveAll(temp) })
 		}
@@ -4338,22 +4309,36 @@ func TestSynthSkillsMounts(t *testing.T) {
 	for _, m := range got {
 		boxPaths[m.box] = true
 	}
-	for _, want := range []string{"/home/node/.claude/skills", "/home/node/.codex/skills", "/home/node/.gemini/skills", "/home/node/.grok/skills"} {
+	// Antigravity's client keeps its home in ~/.gemini, so its user-level skills go there.
+	for _, want := range []string{"/home/node/.gemini/skills", "/home/node/.claude/skills", "/home/node/.codex/skills", "/home/node/.grok/skills"} {
 		if !boxPaths[want] {
 			t.Errorf("%s should be synthesized for a skills-capable agent: %v", want, got)
 		}
 	}
+	// A .gemini/skills folder is no project skills dir of Antigravity's (it reads .agents/), so it
+	// does not stop the synthesis.
+	mkdir(".gemini/skills")
+	if got, err = synth(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(got, func(m extraMount) bool { return m.box == "/home/node/.gemini/skills" }) {
+		t.Errorf("a repo .gemini/skills suppressed Antigravity's synthesis: %v", got)
+	}
 	// The repo's OWN skills dir wins — no synthesis for that agent (project beats user).
 	mkdir(".claude/skills")
 	mkdir(".grok/skills")
+	mkdir(".agents/skills")
 	got, err = synth()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range got {
-		if m.box == "/home/node/.claude/skills" || m.box == "/home/node/.grok/skills" {
+		if m.box == "/home/node/.claude/skills" || m.box == "/home/node/.grok/skills" || m.box == "/home/node/.gemini/skills" {
 			t.Errorf("repo has its own skills dir → must not synthesize a user-level one: %v", got)
 		}
+	}
+	if len(got) != 1 || got[0].box != "/home/node/.codex/skills" {
+		t.Errorf("only Codex lacks a project skills dir, got %v", got)
 	}
 }
 
@@ -4390,12 +4375,12 @@ func TestSynthSkillsMountsFallsBackToClaudeSource(t *testing.T) {
 	}
 
 	writeSkill(".claude/skills", "claude-only")
-	mounts, temps, err := synthSkillsMounts(repo, "/home/node", copies, []string{"claude", "codex", "gemini"})
+	mounts, temps, err := synthSkillsMounts(repo, "/home/node", copies, []string{"claude", "codex", "antigravity"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, agent := range []string{"codex", "gemini"} {
-		skills := findMount(mounts, "/home/node/."+agent+"/skills")
+	for agent, boxPath := range map[string]string{"codex": "/home/node/.codex/skills", "antigravity": "/home/node/.gemini/skills"} {
+		skills := findMount(mounts, boxPath)
 		if skills == "" {
 			t.Fatalf("%s skills were not synthesized from .claude/skills: %v", agent, mounts)
 		}
@@ -4483,7 +4468,7 @@ func TestSynthHomeFallbackMounts(t *testing.T) {
 	t.Run("non-Claude scope skips synthesis", func(t *testing.T) {
 		repo := t.TempDir()
 		writeSource(t, repo)
-		if got, dirs, err := synthHomeFallbackMounts(repo, home, copies, []string{"codex", "gemini"}); err != nil || got != nil || dirs != nil {
+		if got, dirs, err := synthHomeFallbackMounts(repo, home, copies, []string{"codex", "antigravity"}); err != nil || got != nil || dirs != nil {
 			t.Fatalf("non-Claude run synthesized mounts=%v dirs=%v", got, dirs)
 		}
 	})

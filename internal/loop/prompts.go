@@ -18,14 +18,14 @@ const loopCheckScript = `[ "$#" -ge 3 ] || exit 2; cd "$1" && mkdir -p "$2" || e
 
 // LoopWorkPrompt and loopSignoffPrompt name the queue dir(s) the iteration works as ABSOLUTE
 // in-box paths (the box's working dir is repo, bind-mounted at its real path). A relative
-// ".agent/tasks" resolves fine for claude/codex (cwd-relative), but gemini's read_file rejects
-// a relative path — so the queues (and AGENTS.md) are named absolute for every agent. With
+// ".agent/tasks" resolves fine for claude/codex (cwd-relative), but agy's read_file takes only an
+// absolute path — so the queues (and AGENTS.md) are named absolute for every agent. With
 // loopSignoffPrompt spans every queue because a signoff reviews the whole run. LoopWorkPrompt does
 // NOT: its iteration owns exactly one assigned task, so it names that task's own folder and queue
 // root. Listing every queue there told the agent to survey work it is then forbidden to touch —
 // contradicting the one-task-per-run rule, and paid on every task in a monorepo.
 // The contract is REFERENCED, not re-read: every agent auto-loads its instruction file (the
-// CLAUDE.md→AGENTS.md symlink / AGENTS.md / GEMINI.md), so an unconditional "Read AGENTS.md" made
+// CLAUDE.md→AGENTS.md symlink / AGENTS.md), so an unconditional "Read AGENTS.md" made
 // each iteration re-read ~2K tokens already in its context and burn a tool turn doing it — the
 // conditional keeps the fallback for a repo where the auto-load didn't happen.
 // Task state changes go through the `coop-tasks` MCP tools the box is given (internal/taskmcp) —

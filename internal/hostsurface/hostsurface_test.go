@@ -24,6 +24,7 @@ func TestClassifyNamesTheActionThatRunsIt(t *testing.T) {
 		".codex/config.toml":                 "agent configuration",
 		".gemini/settings.json":              "agent configuration",
 		".grok/hooks/stop.sh":                "agent configuration",
+		".agents/mcp_config.json":            "agent configuration",
 		"sub/.grok/skills/deploy/SKILL.md":   "agent configuration",
 		".agent/skills/sweep/queue-guard.sh": "uses the skill",
 		".agent/compose.yml":                 "Starts containers",

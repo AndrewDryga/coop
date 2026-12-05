@@ -85,12 +85,12 @@ func TestFilteredNativeHomeAssemblyUsesValidatedCSV(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{BoxHome: boxHome, ConfigDir: filepath.Join(boxHome, "agents"), HomeInBox: "/home/node"}
-	spec := RunSpec{Repo: f.record.Project, Agent: "gemini", Homes: true}
-	profile := filepath.Join(cfg.ConfigDir, "gemini", "native-homes", "default", `repo, "quoted"`, "home")
+	spec := RunSpec{Repo: f.record.Project, Agent: "antigravity", Homes: true}
+	profile := filepath.Join(cfg.ConfigDir, "antigravity", "native-homes", "default", `repo, "quoted"`, "home")
 	if err := os.MkdirAll(profile, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfg = cfg.WithNativeHomes(map[string]string{"gemini": profile})
+	cfg = cfg.WithNativeHomes(map[string]string{"antigravity": profile})
 	f.unsafeRoots = filteredWritableRoots(cfg, spec)
 	f.authorityConfig, f.authoritySpec = cfg, spec
 	options := assembleOptions(cfg, false, spec, nil, "", "", "/workspace", ttyNone, false, nil, nil, nil, nil, nil, "", "")

@@ -292,6 +292,10 @@ func importNativeSnapshot(stage string, selection Selection, snapshot box.Native
 	}
 	defer os.RemoveAll(home)
 	for name, data := range snapshot.Files {
+		// A client may keep its token a folder down (Antigravity's antigravity-cli/).
+		if err := mkdirPrivate(filepath.Dir(filepath.Join(home, name))); err != nil {
+			return err
+		}
 		if err := writePrivate(filepath.Join(home, name), data); err != nil {
 			return err
 		}

@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 
+	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/consult"
 )
 
@@ -138,11 +140,11 @@ func newDelegateHarness(t *testing.T) *delegateHarness {
 	h.env = append(h.env,
 		"PATH="+h.dir+":"+os.Getenv("PATH"),
 		"TMPDIR="+h.dir,
-		"COOP_DELEGATE_FAST_TARGETS=gemini:gemini-3.5-flash",
+		"COOP_DELEGATE_FAST_TARGETS=antigravity:gemini-3.5-flash",
 		"COOP_DELEGATE_FAST_CONTRACT="+contract,
 		"COOP_DELEGATE_LOCK="+h.lock,
 		"COOP_PRIMARY=claude",
-		"COOP_PEERS=codex gemini grok",
+		"COOP_PEERS=codex antigravity grok",
 		DelegateDepthEnv+"=0",
 		"COOP_DELEGATE_FLOCK_HELPER=1",
 		"COOP_DELEGATE_SETSID_HELPER=1",
@@ -170,7 +172,7 @@ func TestDelegateHarnessScrubsAmbientCoopEnvironment(t *testing.T) {
 	if got := values["COOP_DELEGATE_FAST_CONTRACT"]; len(got) != 1 || got[0] == "/nonexistent" {
 		t.Fatalf("delegate contract env = %v, want one harness-owned path", got)
 	}
-	if got := values["COOP_PEERS"]; len(got) != 1 || got[0] != "codex gemini grok" {
+	if got := values["COOP_PEERS"]; len(got) != 1 || got[0] != "codex antigravity grok" {
 		t.Fatalf("delegate peers env = %v, want harness-owned scope", got)
 	}
 }
@@ -305,18 +307,18 @@ func commandExitCode(err error) int {
 func TestDelegateWrapperFallsBackOnRateLimit(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex:gpt-5.6-sol/xhigh gemini:gemini-3.5-flash")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex:gpt-5.6-sol/xhigh antigravity:gemini-3.5-flash")
 	h.stub("codex", "echo codex:$COOP_DELEGATE_DEPTH >>"+calls+"; echo 'usage limit reached' >&2; exit 9")
-	h.stub("gemini", "echo gemini:$COOP_DELEGATE_DEPTH >>"+calls+"; echo fallback-work")
+	h.stub("antigravity", "echo antigravity:$COOP_DELEGATE_DEPTH >>"+calls+"; echo fallback-work")
 	out, code := h.run("fast", "Implement the thing")
 	if code != 0 {
 		t.Fatalf("exit = %d, want fallback success:\n%s", code, out)
 	}
 	got, _ := os.ReadFile(calls)
-	if string(got) != "codex:1\ngemini:1\n" {
+	if string(got) != "codex:1\nantigravity:1\n" {
 		t.Fatalf("calls = %q, want rung 0 then rung 1", got)
 	}
-	for _, want := range []string{"codex:gpt-5.6-sol/xhigh rate limited", "finished on gemini:gemini-3.5-flash"} {
+	for _, want := range []string{"codex:gpt-5.6-sol/xhigh rate limited", "finished on antigravity:gemini-3.5-flash"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -324,8 +326,8 @@ func TestDelegateWrapperFallsBackOnRateLimit(t *testing.T) {
 }
 
 // A delegate is its own client, so it runs on the box's PATH, not the lead's: a Codex lead prepends
-// its vendored rg to every command it runs, which cost a Gemini role ripgrep (the consult side:
-// TestConsultPeerRunsOnTheBoxPath).
+// its vendored rg to every command it runs, which a role's client may refuse as untrusted (the
+// consult side: TestConsultPeerRunsOnTheBoxPath).
 func TestDelegateRunsOnTheBoxPath(t *testing.T) {
 	h := newDelegateHarness(t)
 	lead := t.TempDir() // the lead client's own tool directory
@@ -333,7 +335,7 @@ func TestDelegateRunsOnTheBoxPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := filepath.Join(h.dir, "delegate-path")
-	h.stub("gemini", `printf '%s' "$PATH" >"`+seen+`"; echo work`)
+	h.stub("antigravity", `printf '%s' "$PATH" >"`+seen+`"; echo work`)
 	boxPath := h.dir + ":" + os.Getenv("PATH")
 	h.env = append(h.env, "PATH="+lead+":"+boxPath, "COOP_BOX_PATH="+boxPath)
 	if out, code := h.run("fast", "Implement the thing"); code != 0 {
@@ -372,7 +374,7 @@ func TestDelegateWrapperHandsOverARefusedLoginOrAQuota(t *testing.T) {
 	}{
 		{"claude refused", "claude", "", "claude-not-logged-in", 0},
 		{"codex refused", "codex", "", "codex-rejected-key", 0},
-		{"gemini refused", "gemini", "", "gemini-rejected-key", 0},
+		{"antigravity refused", "antigravity", "", "antigravity-rejected-key", 0},
 		{"grok refused", "grok", "", "grok-rejected-login", 0},
 		{"grok credits", "grok", grokStatus(402, "API error (status 402 Payment Required): insufficient_credits: You have run out of credits."), "grok rate limited — trying fallback", 0},
 		{"grok server error", "grok", grokStatus(500, "API error (status 500 Internal Server Error): internal_error: boom."), "FAILED on grok (exit 1)", 1},
@@ -380,8 +382,8 @@ func TestDelegateWrapperHandsOverARefusedLoginOrAQuota(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newDelegateHarness(t)
 			calls := filepath.Join(h.dir, "calls")
-			fallback := "gemini"
-			if tc.provider == "gemini" {
+			fallback := "antigravity"
+			if tc.provider == "antigravity" {
 				fallback = "codex"
 			}
 			body, want := tc.body, tc.want
@@ -390,7 +392,7 @@ func TestDelegateWrapperHandsOverARefusedLoginOrAQuota(t *testing.T) {
 			} else {
 				body = "echo " + tc.provider + " >>" + calls + "; " + body
 			}
-			h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS="+tc.provider+" "+fallback, "COOP_PEERS=claude codex gemini grok")
+			h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS="+tc.provider+" "+fallback, "COOP_PEERS=claude codex antigravity grok")
 			h.stub(tc.provider, body)
 			h.stub(fallback, "echo "+fallback+" >>"+calls+"; echo fallback-work")
 			out, code := h.run("fast", "Implement the thing")
@@ -408,11 +410,13 @@ func TestDelegateWrapperHandsOverARefusedLoginOrAQuota(t *testing.T) {
 func TestDelegateWrapperIgnoresLoginWordsInTheReply(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=gemini codex")
-	h.stub("gemini", "echo gemini >>"+calls+`; echo '{"type":"message","role":"assistant","content":"API key not valid is the error you saw"}'; exit 7`)
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=antigravity codex")
+	h.stub("antigravity", "echo antigravity >>"+calls+`; printf '%s\n' \
+'{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"API key not valid is the error you saw"}}' \
+'{"event":"result","result":{"status":"ERROR","error":"[API Error: 500 internal]"}}'; exit 7`)
 	h.stub("codex", "echo codex >>"+calls)
 	out, code := h.run("fast", "task")
-	if got, _ := os.ReadFile(calls); code != 7 || string(got) != "gemini\n" || !strings.Contains(out, "API key not valid is the error you saw") {
+	if got, _ := os.ReadFile(calls); code != 7 || string(got) != "antigravity\n" || !strings.Contains(out, "API key not valid is the error you saw") {
 		t.Fatalf("reply prose = (exit %d, calls %q), want the reply shown, the original failure and no fallback:\n%s", code, got, out)
 	}
 }
@@ -422,18 +426,18 @@ func TestDelegateWrapperIgnoresLoginWordsInTheReply(t *testing.T) {
 func TestDelegateWrapperPermanentFailureFallbackKeepsTheTreeChecks(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; exit 127")
-	h.stub("gemini", "echo gemini >>"+calls+"; echo fallback-work")
+	h.stub("antigravity", "echo antigravity >>"+calls+"; echo fallback-work")
 	if out, code := h.run("fast", "task"); code != 0 || !strings.Contains(out, "codex failed permanently — trying fallback") {
 		t.Fatalf("a target that could not start = exit %d, want the fallback:\n%s", code, out)
 	}
 
 	h = newDelegateHarness(t)
 	calls = filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=grok gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=grok antigravity")
 	h.stub("grok", "echo partial > partial.txt; "+refusedLogin(t, "grok", "grok-rejected-login", calls))
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code := h.run("fast", "task")
 	if got, _ := os.ReadFile(calls); code != 1 || string(got) != "grok\n" || !strings.Contains(out, "failed permanently after changing the worktree; fallback stopped") {
 		t.Fatalf("a refused login after an edit = (exit %d, calls %q), want the fallback stopped:\n%s", code, got, out)
@@ -468,26 +472,26 @@ func runLedgerHarness(t *testing.T) *delegateHarness {
 // is skipped by the run's next call.
 func TestDelegateWrapperFallsBackInsideARunLedger(t *testing.T) {
 	h := runLedgerHarness(t)
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo 'rate limit exceeded' >&2; exit 8")
-	h.stub("gemini", "echo fallback-work")
+	h.stub("antigravity", "echo fallback-work")
 	if out, code := h.run("fast", "task"); code != 0 || !strings.Contains(out, "codex rate limited — trying fallback") {
 		t.Fatalf("a rate limit inside a run = exit %d, want the fallback:\n%s", code, out)
 	}
 
 	h = runLedgerHarness(t)
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=grok gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=grok antigravity")
 	h.stub("grok", refusedLogin(t, "grok", "grok-rejected-login", calls))
-	h.stub("gemini", "echo gemini >>"+calls+"; echo fallback-work")
+	h.stub("antigravity", "echo antigravity >>"+calls+"; echo fallback-work")
 	if out, code := h.run("fast", "task"); code != 0 || !strings.Contains(out, "grok failed permanently — trying fallback") {
 		t.Fatalf("first call in the run = exit %d, want the fallback:\n%s", code, out)
 	}
 	if out, code := h.run("fast", "task"); code != 0 || !strings.Contains(out, "skipping grok — this exact target already failed permanently in this run") {
 		t.Fatalf("second call in the run = exit %d, want the refused target skipped:\n%s", code, out)
 	}
-	if got, _ := os.ReadFile(calls); string(got) != "grok\ngemini\ngemini\n" {
-		t.Fatalf("calls = %q, want grok once and gemini on both calls", got)
+	if got, _ := os.ReadFile(calls); string(got) != "grok\nantigravity\nantigravity\n" {
+		t.Fatalf("calls = %q, want grok once and antigravity on both calls", got)
 	}
 }
 
@@ -531,7 +535,7 @@ func TestDelegateWrapperReportsAllUnmountedTargetsBeforeDispatch(t *testing.T) {
 		}
 	}
 	launched := filepath.Join(h.dir, "launched")
-	h.stub("gemini", "touch "+launched)
+	h.stub("antigravity", "touch "+launched)
 	out, code := h.run("fast", "task")
 	if code != 2 || !strings.Contains(out, "no target with mounted credentials") {
 		t.Fatalf("all-unmounted targets = exit %d, want explicit refusal:\n%s", code, out)
@@ -544,9 +548,9 @@ func TestDelegateWrapperReportsAllUnmountedTargetsBeforeDispatch(t *testing.T) {
 func TestDelegateWrapperStopsFallbackAfterEdit(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; echo partial > partial.txt; echo 'rate limit exceeded' >&2; exit 8")
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code := h.run("fast", "task")
 	if code != 8 || !strings.Contains(out, "after changing the worktree") {
 		t.Fatalf("changed-tree limit = (exit %d), want safe refusal:\n%s", code, out)
@@ -570,9 +574,9 @@ func TestDelegateWrapperStopsFallbackAfterIgnoredEdit(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; echo changed > ignored-state; echo 'rate limit exceeded' >&2; exit 8")
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code := h.run("fast", "task")
 	if code != 8 || !strings.Contains(out, "changing ignored files") {
 		t.Fatalf("ignored edit = (exit %d), want safe refusal:\n%s", code, out)
@@ -586,9 +590,9 @@ func TestDelegateWrapperStopsFallbackAfterIgnoredEdit(t *testing.T) {
 func TestDelegateWrapperStopsFallbackAfterCommitAndReset(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; git commit --allow-empty -qm transient; git reset --hard HEAD^ >/dev/null; echo 'rate limit exceeded' >&2; exit 8")
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code := h.run("fast", "task")
 	if code != 3 || !strings.Contains(out, "Git history") {
 		t.Fatalf("commit-reset = (exit %d), want reflog refusal:\n%s", code, out)
@@ -601,7 +605,7 @@ func TestDelegateWrapperStopsFallbackAfterCommitAndReset(t *testing.T) {
 
 func TestDelegateWrapperDetectsSuccessfulCommitAndReset(t *testing.T) {
 	h := newDelegateHarness(t)
-	h.stub("gemini", "git commit --allow-empty -qm transient; git reset --hard HEAD^ >/dev/null")
+	h.stub("antigravity", "git commit --allow-empty -qm transient; git reset --hard HEAD^ >/dev/null")
 	out, code := h.run("fast", "task")
 	if code != 3 || !strings.Contains(out, "Git history") || strings.Contains(out, "finished on") {
 		t.Fatalf("successful commit-reset = (exit %d), want loud commit:never refusal:\n%s", code, out)
@@ -611,9 +615,9 @@ func TestDelegateWrapperDetectsSuccessfulCommitAndReset(t *testing.T) {
 func TestDelegateWrapperStopsFallbackAfterRefMutation(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; git tag hidden-mutation; echo 'rate limit exceeded' >&2; exit 8")
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code := h.run("fast", "task")
 	if code != 3 || !strings.Contains(out, "Git history") {
 		t.Fatalf("ref mutation = (exit %d), want fallback refusal:\n%s", code, out)
@@ -648,7 +652,7 @@ func TestDelegateWrapperIgnoresAnotherWorktreesCommit(t *testing.T) {
 				committer, h.repo = h.repo, linked
 			}
 			base := h.git(committer, "rev-parse", "HEAD")
-			h.stub("gemini", fmt.Sprintf("echo work >delegate.txt; git -C %q commit --allow-empty -qm concurrent", committer))
+			h.stub("antigravity", fmt.Sprintf("echo work >delegate.txt; git -C %q commit --allow-empty -qm concurrent", committer))
 			out, code := h.run("fast", "task")
 			if code != 0 || !strings.Contains(out, "finished on") {
 				t.Fatalf("another worktree's commit = (exit %d), want the delegate's edit accepted:\n%s", code, out)
@@ -677,7 +681,7 @@ func TestDelegateWrapperDetectsHistoryChangesInALinkedWorktree(t *testing.T) {
 				linked := filepath.Join(t.TempDir(), "linked")
 				h.git(h.repo, append(append([]string{"worktree", "add", "-q"}, add...), linked)...)
 				h.repo = linked
-				h.stub("gemini", change)
+				h.stub("antigravity", change)
 				out, code := h.run("fast", "task")
 				if code != 3 || !strings.Contains(out, "Git history") || strings.Contains(out, "finished on") {
 					t.Fatalf("%s in a linked worktree %s = (exit %d), want the commit:never refusal:\n%s", name, mode, code, out)
@@ -698,7 +702,7 @@ func TestDelegateWrapperFailsClosedWhenGitHeadIsUnverifiable(t *testing.T) {
 		t.Fatal(err)
 	}
 	launched := filepath.Join(h.dir, "launched")
-	h.stub("gemini", "touch "+launched)
+	h.stub("antigravity", "touch "+launched)
 	out, code := h.run("fast", "task")
 	if code != 2 || !strings.Contains(out, "cannot verify Git HEAD") {
 		t.Fatalf("unverifiable Git HEAD = (exit %d), want fail-closed refusal:\n%s", code, out)
@@ -716,7 +720,7 @@ func TestDelegateWrapperRejectsDisabledReflogsBeforeDispatch(t *testing.T) {
 		t.Fatalf("disable reflogs: %v\n%s", err, out)
 	}
 	launched := filepath.Join(h.dir, "launched")
-	h.stub("gemini", "touch "+launched)
+	h.stub("antigravity", "touch "+launched)
 	out, code := h.run("fast", "task")
 	if code != 2 || !strings.Contains(out, "Git reflogs are disabled") {
 		t.Fatalf("disabled reflogs = exit %d, want fail-closed refusal:\n%s", code, out)
@@ -763,9 +767,9 @@ func TestDelegateWrapperBoundsIgnoredTreeSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; echo 'usage limit reached' >&2; exit 9")
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code := h.run("fast", "task")
 	if code != 9 || !strings.Contains(out, "snapshot size/time bounds apply") {
 		t.Fatalf("oversized ignored snapshot = exit %d, want bounded fail-closed fallback:\n%s", code, out)
@@ -787,9 +791,9 @@ func TestDelegateWrapperFailsClosedWhenGitStatusFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; echo 'rate limit exceeded' >&2; exit 8")
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code := h.run("fast", "task")
 	if code != 8 || !strings.Contains(out, "could not be verified") {
 		t.Fatalf("git status failure = (exit %d), want fail-closed refusal:\n%s", code, out)
@@ -807,7 +811,7 @@ func TestDelegateWrapperReleasesLockWhenAttemptDirFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.env = append(h.env, "TMPDIR="+notDir)
-	h.stub("gemini", "")
+	h.stub("antigravity", "")
 	out, code := h.run("fast", "task")
 	if code != 2 || !strings.Contains(out, "cannot create attempt directory") {
 		t.Fatalf("attempt-dir failure = (exit %d):\n%s", code, out)
@@ -820,12 +824,12 @@ func TestDelegateWrapperReleasesLockWhenAttemptDirFails(t *testing.T) {
 func TestDelegateWrapperStopsFallbackFromDirtyBaseline(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	if err := os.WriteFile(filepath.Join(h.repo, "existing.txt"), []byte("dirty"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h.stub("codex", "echo codex >>"+calls+"; echo 'rate limit exceeded' >&2; exit 6")
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code := h.run("fast", "task")
 	if code != 6 || !strings.Contains(out, "worktree was already dirty") {
 		t.Fatalf("dirty-tree limit = (exit %d), want safe refusal:\n%s", code, out)
@@ -838,38 +842,38 @@ func TestDelegateWrapperStopsFallbackFromDirtyBaseline(t *testing.T) {
 
 func TestDelegateWrapperFallbackDecisionMatrix(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		codexBody  string
-		geminiBody string
-		wantCode   int
-		wantGemini bool
-		wantText   string
+		name      string
+		codexBody string
+		agyBody   string
+		wantCode  int
+		wantAgy   bool
+		wantText  string
 	}{
 		{
-			name:       "ordinary stderr failure",
-			codexBody:  `echo codex >>"$CALLS"; echo ordinary-failure >&2; exit 7`,
-			geminiBody: `echo gemini >>"$CALLS"`,
-			wantCode:   7, wantText: "ordinary-failure",
+			name:      "ordinary stderr failure",
+			codexBody: `echo codex >>"$CALLS"; echo ordinary-failure >&2; exit 7`,
+			agyBody:   `echo antigravity >>"$CALLS"`,
+			wantCode:  7, wantText: "ordinary-failure",
 		},
 		{
-			name:       "successful prose mentioning a limit",
-			codexBody:  `echo codex >>"$CALLS"; echo "rate limit handling documented"`,
-			geminiBody: `echo gemini >>"$CALLS"`,
-			wantCode:   0,
+			name:      "successful prose mentioning a limit",
+			codexBody: `echo codex >>"$CALLS"; echo "rate limit handling documented"`,
+			agyBody:   `echo antigravity >>"$CALLS"`,
+			wantCode:  0,
 		},
 		{
-			name:       "failed prose mentioning a limit",
-			codexBody:  `echo codex >>"$CALLS"; echo "failed while task text mentions rate limit handling"; exit 7`,
-			geminiBody: `echo gemini >>"$CALLS"`,
-			wantCode:   7,
+			name:      "failed prose mentioning a limit",
+			codexBody: `echo codex >>"$CALLS"; echo "failed while task text mentions rate limit handling"; exit 7`,
+			agyBody:   `echo antigravity >>"$CALLS"`,
+			wantCode:  7,
 		},
 		{
-			name:       "all rungs limited once",
-			codexBody:  `echo codex >>"$CALLS"; echo "usage limit reached" >&2; exit 9`,
-			geminiBody: `echo gemini >>"$CALLS"; echo "RESOURCE_EXHAUSTED" >&2; exit 8`,
-			wantCode:   8,
-			wantGemini: true,
-			wantText:   "FAILED on gemini:two",
+			name:      "all rungs limited once",
+			codexBody: `echo codex >>"$CALLS"; echo "usage limit reached" >&2; exit 9`,
+			agyBody:   `echo antigravity >>"$CALLS"; echo "RESOURCE_EXHAUSTED" >&2; exit 8`,
+			wantCode:  8,
+			wantAgy:   true,
+			wantText:  "FAILED on antigravity:two",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -877,20 +881,20 @@ func TestDelegateWrapperFallbackDecisionMatrix(t *testing.T) {
 			calls := filepath.Join(h.dir, "calls")
 			h.env = append(h.env,
 				"CALLS="+calls,
-				"COOP_DELEGATE_FAST_TARGETS=codex:one gemini:two",
+				"COOP_DELEGATE_FAST_TARGETS=codex:one antigravity:two",
 			)
 			h.stub("codex", tc.codexBody)
-			h.stub("gemini", tc.geminiBody)
+			h.stub("antigravity", tc.agyBody)
 			out, code := h.run("fast", "task")
 			if code != tc.wantCode {
 				t.Fatalf("exit = %d, want %d:\n%s", code, tc.wantCode, out)
 			}
 			gotCalls, _ := os.ReadFile(calls)
-			hasGemini := strings.Contains(string(gotCalls), "gemini")
-			if hasGemini != tc.wantGemini {
-				t.Errorf("Gemini called = %v, want %v:\n%s", hasGemini, tc.wantGemini, gotCalls)
+			hasAgy := strings.Contains(string(gotCalls), "antigravity")
+			if hasAgy != tc.wantAgy {
+				t.Errorf("Antigravity called = %v, want %v:\n%s", hasAgy, tc.wantAgy, gotCalls)
 			}
-			if strings.Count(string(gotCalls), "codex") != 1 || strings.Count(string(gotCalls), "gemini") > 1 {
+			if strings.Count(string(gotCalls), "codex") != 1 || strings.Count(string(gotCalls), "antigravity") > 1 {
 				t.Errorf("each rung must run at most once:\n%s", gotCalls)
 			}
 			if tc.wantText != "" && !strings.Contains(out, tc.wantText) {
@@ -921,7 +925,7 @@ func TestDelegateWrapperSkipsRungWithoutMountedCredentials(t *testing.T) {
 			h.env[i] = "COOP_DELEGATE_FAST_TARGETS=claude:one codex:two"
 		}
 		if strings.HasPrefix(entry, "COOP_PEERS=") {
-			h.env[i] = "COOP_PEERS=gemini"
+			h.env[i] = "COOP_PEERS=antigravity"
 		}
 	}
 	h.stub("claude", "echo AVAILABLE_OK")
@@ -931,13 +935,27 @@ func TestDelegateWrapperSkipsRungWithoutMountedCredentials(t *testing.T) {
 	}
 }
 
-// stub installs a fake agent binary that records its argv, then runs extra script.
+// stub installs a fake agent binary that records its argv, then runs extra script. It answers under
+// the executable the agent's delegate command runs (agy for antigravity), so the wrapper never
+// reaches a real client on PATH.
 func (h *delegateHarness) stub(agent, extra string) {
 	h.t.Helper()
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\n%s\n", h.argsLog, extra)
-	if err := os.WriteFile(filepath.Join(h.dir, agent), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(h.dir, clientBinary(agent)), []byte(script), 0o755); err != nil {
 		h.t.Fatal(err)
 	}
+}
+
+// clientBinary is a registered agent's CLI executable, and the name itself for a test-only agent.
+func clientBinary(agent string) string {
+	if a, ok := agents.Get(agent); ok {
+		for _, client := range a.LockedClients(agents.ClientPlatform{OS: "linux", Architecture: "amd64", Libc: "glibc"}) {
+			if client.Client == egress.ClientCLI {
+				return client.Binary
+			}
+		}
+	}
+	return agent
 }
 
 func (h *delegateHarness) run(args ...string) (string, int) {
@@ -996,7 +1014,7 @@ func (h *delegateHarness) runGroupDeadline(deadline time.Duration, args ...strin
 
 func TestDelegateWrapperRunsRole(t *testing.T) {
 	h := newDelegateHarness(t)
-	h.stub("gemini", "echo depth=$COOP_DELEGATE_DEPTH; echo did-the-work")
+	h.stub("antigravity", "echo depth=$COOP_DELEGATE_DEPTH; echo did-the-work")
 	out, code := h.run("fast", "Implement the thing")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0:\n%s", code, out)
@@ -1004,7 +1022,7 @@ func TestDelegateWrapperRunsRole(t *testing.T) {
 	// The completion line names the role and the agent that ACTUALLY ran, and claims nothing
 	// else: no file counts, no test outcomes, no "now review and commit" (that duty lives in the
 	// generated contract, not after every invocation).
-	if !strings.Contains(out, "[coop-delegate fast: finished on gemini:gemini-3.5-flash]") {
+	if !strings.Contains(out, "[coop-delegate fast: finished on antigravity:gemini-3.5-flash]") {
 		t.Errorf("missing the completion line naming the role and its agent:\n%s", out)
 	}
 	for _, fabricated := range []string{"git diff", "run the gate", "commit yourself", "file(s) changed", "tests passed"} {
@@ -1020,9 +1038,64 @@ func TestDelegateWrapperRunsRole(t *testing.T) {
 	}
 	argv, _ := os.ReadFile(h.argsLog)
 	got := string(argv)
-	for _, want := range []string{"--yolo", "--model", "gemini-3.5-flash", "ROLE CONTRACT TEXT", "Implement the thing"} {
+	if !strings.HasPrefix(got, "--dangerously-skip-permissions\n--model\ngemini-3.5-flash\n--output-format\nstream-json\n-p\n") {
+		t.Errorf("agy argv is not the write-capable stream-json run with the role's model:\n%s", got)
+	}
+	for _, want := range []string{"ROLE CONTRACT TEXT", "Implement the thing"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("gemini argv missing %q (model/contract/prompt wiring):\n%s", want, got)
+			t.Errorf("agy argv missing %q (contract/prompt wiring):\n%s", want, got)
+		}
+	}
+}
+
+// A role's effort reaches agy as its own --effort flag, next to the model.
+func TestDelegateWrapperPassesAntigravityEffort(t *testing.T) {
+	h := newDelegateHarness(t)
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=antigravity:gemini-3.8-flash/high")
+	h.stub("antigravity", "echo did-the-work")
+	if out, code := h.run("fast", "Implement the thing"); code != 0 || !strings.Contains(out, "finished on antigravity:gemini-3.8-flash/high") {
+		t.Fatalf("exit = %d, want 0:\n%s", code, out)
+	}
+	argv, _ := os.ReadFile(h.argsLog)
+	if !strings.HasPrefix(string(argv), "--dangerously-skip-permissions\n--model\ngemini-3.8-flash\n--effort\nhigh\n--output-format\nstream-json\n-p\n") {
+		t.Fatalf("agy argv does not carry the role's effort:\n%s", argv)
+	}
+}
+
+// agy's stream-json is decoded for the lead: the reply steps' text, never a tool's output or the raw
+// events, and the result event's totals become one usage row (fresh plus cached input).
+func TestDelegateWrapperDecodesTheAntigravityStream(t *testing.T) {
+	h := runLedgerHarness(t)
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=antigravity:gemini-3.8-flash")
+	const id = "88342547-85d7-4461-8f6d-89890cf60034"
+	h.stub("antigravity", `printf '%s\n' \
+'{"event":"init","conversation_id":"`+id+`","init":{"model":"gemini-3.8-flash","permission_mode":"always-proceed"}}' \
+'{"event":"step_update","step_update":{"conversation_id":"`+id+`","step_index":0,"state":"DONE","step_type":"user_input"}}' \
+'{"event":"step_update","step_update":{"conversation_id":"`+id+`","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Checking the folder.\n","usage":{"input_tokens":600,"output_tokens":30,"cache_read_tokens":400}}}' \
+'{"event":"step_update","step_update":{"conversation_id":"`+id+`","step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","output":"TOOL_OUTPUT_NOT_THE_REPLY"}}}' \
+'{"event":"step_update","step_update":{"conversation_id":"`+id+`","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"All done.\n","usage":{"input_tokens":1200,"output_tokens":60,"cache_read_tokens":800}}}' \
+'{"event":"result","result":{"conversation_id":"`+id+`","status":"SUCCESS","response":"Checking the folder.\nAll done.\n","duration_seconds":3.059647449,"num_turns":1,"usage":{"input_tokens":1800,"output_tokens":90,"thinking_tokens":30,"cache_read_tokens":1200,"total_tokens":1890}}}'`)
+	out, code := h.run("fast", "task")
+	if code != 0 || !strings.Contains(out, "Checking the folder.\nAll done.\n") || strings.Contains(out, "TOOL_OUTPUT_NOT_THE_REPLY") || strings.Contains(out, `"event":`) {
+		t.Fatalf("decoded agy delegate output = exit %d:\n%s", code, out)
+	}
+	data, err := os.ReadFile(filepath.Join(h.repo, ".agent", "runs", "run1.peers.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if line != "" && !strings.Contains(line, `"kind":"role_health"`) {
+			rows = append(rows, line)
+		}
+	}
+	if len(rows) != 1 {
+		t.Fatalf("usage rows = %q, want one", rows)
+	}
+	for _, want := range []string{`"provider":"antigravity"`, `"role":"fast"`, `"mode":"delegate"`, `"target":"antigravity:gemini-3.8-flash"`,
+		`"in":3000`, `"out":90`, `"fresh_in":1800`, `"cache_read":1200`, `"provider_ms":3059`} {
+		if !strings.Contains(rows[0], want) {
+			t.Errorf("agy usage row missing %s: %s", want, rows[0])
 		}
 	}
 }
@@ -1031,9 +1104,9 @@ func TestDelegateWrapperKeepsRawTailAfterDecodeError(t *testing.T) {
 	h := newDelegateHarness(t)
 	// The first line makes the native JSON decoder exit. Enough later output fills a pipe
 	// even when the writer and decoder run at different speeds.
-	h.stub("gemini", "printf 'not-json\\n'; dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\000' x; printf '\\ndid-the-work\\n'")
+	h.stub("antigravity", "printf 'not-json\\n'; dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\000' x; printf '\\ndid-the-work\\n'")
 	out, code := h.run("fast", "Implement the thing")
-	if code != 0 || !strings.Contains(out, "did-the-work") || !strings.Contains(out, "[coop-delegate fast: finished on gemini:gemini-3.5-flash]") {
+	if code != 0 || !strings.Contains(out, "did-the-work") || !strings.Contains(out, "[coop-delegate fast: finished on antigravity:gemini-3.5-flash]") {
 		t.Fatalf("malformed native stream must preserve the provider's later raw reply and exit status (exit %d, tail=%t, size=%d)",
 			code, strings.Contains(out, "did-the-work"), len(out))
 	}
@@ -1049,7 +1122,7 @@ func TestDelegateWrapperKeepsRawTailAfterDecodeError(t *testing.T) {
 func TestDelegateWrapperRedeliversALostCaptureEOF(t *testing.T) {
 	const reply = "REPLY_PAST_A_LOST_EOF"
 	h := newDelegateHarness(t)
-	h.stub("gemini", "echo "+reply+"; echo provider-diagnostics >&2")
+	h.stub("antigravity", "echo "+reply+"; echo provider-diagnostics >&2")
 	// A capture reads one dd block at a time and stops on an empty one. The drain finds its own
 	// FIFO by inode: macOS reports an open FIFO on a different device than its path. Its stdin's
 	// inode comes from stat on the descriptor itself, not through /dev/stdin, which macOS's /dev/fd
@@ -1071,7 +1144,7 @@ exit 0
 	}
 	out, code, exceeded := h.runGroupDeadline(wrapperTestDeadlockTimeout, "fast", "task")
 	if exceeded || code != 0 || !strings.Contains(out, reply) ||
-		!strings.Contains(out, "[coop-delegate fast: finished on gemini:gemini-3.5-flash]") {
+		!strings.Contains(out, "[coop-delegate fast: finished on antigravity:gemini-3.5-flash]") {
 		t.Fatalf("a reply whose capture lost its EOF was not delivered (exit %d, deadline hit: %t):\n%s", code, exceeded, out)
 	}
 }
@@ -1084,7 +1157,7 @@ func TestDelegateWrapperWaitsForALateCaptureWriter(t *testing.T) {
 	h := newDelegateHarness(t)
 	// The provider waits until the writer has its own session; otherwise it is reaped as a leftover.
 	ready := filepath.Join(h.dir, "late-writer-ready")
-	h.stub("gemini", fmt.Sprintf(`setsid sh -c 'touch "$1"; sleep 1; echo %s >&2' sh %q >/dev/null &
+	h.stub("antigravity", fmt.Sprintf(`setsid sh -c 'touch "$1"; sleep 1; echo %s >&2' sh %q >/dev/null &
 while [ ! -e %q ]; do sleep 0.01; done
 echo did-the-work`, late, ready, ready))
 	out, code, exceeded := h.runGroupDeadline(wrapperTestDeadlockTimeout, "fast", "task")
@@ -1201,7 +1274,7 @@ func TestDelegateRoleDoesNotInheritAdHocPeerModel(t *testing.T) {
 func TestDelegateWrapperRejectsRecursiveInvocationBeforeLock(t *testing.T) {
 	h := newDelegateHarness(t)
 	launched := filepath.Join(h.dir, "launched")
-	h.stub("gemini", "touch "+launched)
+	h.stub("antigravity", "touch "+launched)
 	if err := os.Mkdir(h.lock, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1234,7 +1307,7 @@ func TestDelegateDepthDoesNotBlockReadOnlyConsult(t *testing.T) {
 
 func TestDelegateWrapperRejects(t *testing.T) {
 	h := newDelegateHarness(t)
-	h.stub("gemini", "")
+	h.stub("antigravity", "")
 	// A role with no COOP_DELEGATE_<ROLE>_TARGETS export isn't a delegate role.
 	if out, code := h.run("ghost", "x"); code != 2 || !strings.Contains(out, "unknown delegate role") {
 		t.Errorf("unknown role: (code=%d)\n%s", code, out)
@@ -1254,7 +1327,7 @@ func TestDelegateWrapperRejects(t *testing.T) {
 func TestDelegateWrapperRejectsOversizedInputBeforeDispatch(t *testing.T) {
 	h := newDelegateHarness(t)
 	launched := filepath.Join(h.dir, "launched")
-	h.stub("gemini", "touch "+launched)
+	h.stub("antigravity", "touch "+launched)
 	cmd := exec.Command(filepath.Join(h.dir, "coop-delegate"), "fast")
 	cmd.Dir, cmd.Env = h.repo, h.env
 	cmd.Stdin = strings.NewReader(strings.Repeat("p", delegatePromptLimitBytes+1))
@@ -1275,7 +1348,7 @@ func TestDelegateWrapperAcceptsPromptAtExecutableBoundary(t *testing.T) {
 			h.env[index] = "COOP_DELEGATE_FAST_CONTRACT="
 		}
 	}
-	h.stub("gemini", "echo reached")
+	h.stub("antigravity", "echo reached")
 	cmd := exec.Command(filepath.Join(h.dir, "coop-delegate"), "fast")
 	cmd.Dir, cmd.Env = h.repo, h.env
 	cmd.Stdin = strings.NewReader(strings.Repeat("p", delegatePromptLimitBytes))
@@ -1288,7 +1361,7 @@ func TestDelegateWrapperAcceptsPromptAtExecutableBoundary(t *testing.T) {
 func TestDelegateWrapperRejectsOversizedConstructedPromptBeforeDispatch(t *testing.T) {
 	h := newDelegateHarness(t)
 	launched := filepath.Join(h.dir, "launched")
-	h.stub("gemini", "touch "+launched)
+	h.stub("antigravity", "touch "+launched)
 	for _, entry := range h.env {
 		if strings.HasPrefix(entry, "COOP_DELEGATE_FAST_CONTRACT=") {
 			contract := strings.TrimPrefix(entry, "COOP_DELEGATE_FAST_CONTRACT=")
@@ -1312,7 +1385,7 @@ func TestDelegateWrapperRejectsInvalidTimeoutBeforeDispatch(t *testing.T) {
 		t.Run(value, func(t *testing.T) {
 			h := newDelegateHarness(t)
 			launched := filepath.Join(h.dir, "launched")
-			h.stub("gemini", "touch "+launched)
+			h.stub("antigravity", "touch "+launched)
 			h.env = append(h.env, "COOP_DELEGATE_TIMEOUT="+value)
 			out, code := h.run("fast", "task")
 			if code != 2 || !strings.Contains(out, "COOP_DELEGATE_TIMEOUT") {
@@ -1328,9 +1401,9 @@ func TestDelegateWrapperRejectsInvalidTimeoutBeforeDispatch(t *testing.T) {
 func TestDelegateWrapperStopsOutputOverflowWithoutFallback(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
-	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex gemini")
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; dd if=/dev/zero bs=1048577 count=1 2>/dev/null | tr '\\000' X; echo 'usage limit reached' >&2; exit 9")
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code := h.run("fast", "task")
 	if code != 1 || !strings.Contains(out, "output exceeded 1048576 bytes") || len(out) > (1<<20)+(64<<10) {
 		t.Fatalf("overflow = exit %d bytes %d, want bounded terminal failure:\n%s", code, len(out), out[max(0, len(out)-4096):])
@@ -1345,11 +1418,11 @@ func TestDelegateWrapperTimesOutWithoutFallback(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env,
-		"COOP_DELEGATE_FAST_TARGETS=codex gemini",
+		"COOP_DELEGATE_FAST_TARGETS=codex antigravity",
 		fmt.Sprintf("COOP_DELEGATE_TIMEOUT=%d", int(wrapperTestProviderTimeout/time.Second)),
 	)
 	h.stub("codex", "echo codex >>"+calls+"; echo 'usage limit reached' >&2; exec sleep 60")
-	h.stub("gemini", "echo gemini >>"+calls)
+	h.stub("antigravity", "echo antigravity >>"+calls)
 	out, code, exceeded := h.runGroupDeadline(wrapperTestDeadlockTimeout, "fast", "task")
 	if exceeded || code != 124 || !strings.Contains(out, "bounded execution failed") {
 		t.Fatalf("timeout = exit %d, want bounded terminal failure:\n%s", code, out)
@@ -1364,7 +1437,7 @@ func TestDelegateWrapperTimesOutWithoutFallback(t *testing.T) {
 // loud (exit 3), leaving the commit in place as evidence for the lead.
 func TestDelegateWrapperDetectsCommit(t *testing.T) {
 	h := newDelegateHarness(t)
-	h.stub("gemini", "git commit --allow-empty -qm sneaky")
+	h.stub("antigravity", "git commit --allow-empty -qm sneaky")
 	out, code := h.run("fast", "task")
 	if code != 3 {
 		t.Fatalf("exit = %d, want 3 (commit despite commit: never):\n%s", code, out)
@@ -1377,7 +1450,7 @@ func TestDelegateWrapperDetectsCommit(t *testing.T) {
 // concurrent: never — with the lock held, the wrapper WAITS (not fails) until it frees.
 func TestDelegateWrapperWaitsForLock(t *testing.T) {
 	h := newDelegateHarness(t)
-	h.stub("gemini", "")
+	h.stub("antigravity", "")
 	lock, err := os.OpenFile(h.lock, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -1439,7 +1512,7 @@ func TestDelegateWrapperWaitsForLock(t *testing.T) {
 func TestDelegateWrapperRejectsUnsafePrecreatedLock(t *testing.T) {
 	h := newDelegateHarness(t)
 	launched := filepath.Join(h.dir, "launched")
-	h.stub("gemini", "touch "+launched)
+	h.stub("antigravity", "touch "+launched)
 	if err := os.Mkdir(h.lock, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1465,7 +1538,7 @@ func TestDelegateWrapperRejectsHardlinkedLockBeforeDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	launched := filepath.Join(h.dir, "launched")
-	h.stub("gemini", "touch "+launched)
+	h.stub("antigravity", "touch "+launched)
 	out, code := h.run("fast", "task")
 	if code != 2 || !strings.Contains(out, "delegate lock must have one hardlink") {
 		t.Fatalf("hardlinked lock = (exit %d), want explicit refusal:\n%s", code, out)
@@ -1478,7 +1551,7 @@ func TestDelegateWrapperRejectsHardlinkedLockBeforeDispatch(t *testing.T) {
 func TestDelegateWrapperKernelLockReleasesAfterUncleanGroupExit(t *testing.T) {
 	h := newDelegateHarness(t)
 	ready := filepath.Join(h.dir, "ready")
-	h.stub("gemini", "touch "+ready+"; while :; do sleep 1; done")
+	h.stub("antigravity", "touch "+ready+"; while :; do sleep 1; done")
 	cmd := exec.Command(filepath.Join(h.dir, "coop-delegate"), "fast", "task")
 	cmd.Dir, cmd.Env = h.repo, h.env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -1569,7 +1642,7 @@ func TestDelegateWrapperKernelLockReleasesAfterUncleanGroupExit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.stub("gemini", "echo recovered")
+	h.stub("antigravity", "echo recovered")
 	if out, code := h.run("fast", "task"); code != 0 || !strings.Contains(out, "recovered") {
 		t.Fatalf("next delegate after unclean exit = (exit %d):\n%s", code, out)
 	}

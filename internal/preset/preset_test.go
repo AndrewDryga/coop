@@ -55,7 +55,7 @@ roles:
 
   fast:
     mode: delegate
-    agent: gemini:gemini-3.5-flash
+    agent: antigravity:gemini-3.5-flash
     when: [boilerplate, bulk-edits]
     commit: never
     concurrent: never
@@ -89,14 +89,14 @@ func TestLoadFrontier(t *testing.T) {
 	if len(p.ConsultRoles()) == 0 || len(p.Delegates()) == 0 {
 		t.Error("frontier has a consult and a delegate role")
 	}
-	if got := p.RunnableRoleAgents(); len(got) != 2 || got[0] != "codex" || got[1] != "gemini" {
+	if got := p.RunnableRoleAgents(); len(got) != 2 || got[0] != "codex" || got[1] != "antigravity" {
 		t.Errorf("RunnableRoleAgents = %v (native thinker must not add claude)", got)
 	}
 	th := p.Roles[0]
 	if th.Subagent != "deep-reasoner" || th.PromptText != "THINKER EXTRA" {
 		t.Errorf("thinker = %+v", th)
 	}
-	if d := p.Delegates(); len(d) != 1 || d[0].Name != "fast" || d[0].Primary().Provider != "gemini" {
+	if d := p.Delegates(); len(d) != 1 || d[0].Name != "fast" || d[0].Primary().Provider != "antigravity" {
 		t.Errorf("Delegates = %+v", d)
 	}
 }
@@ -130,7 +130,7 @@ func TestLoadValidation(t *testing.T) {
 		{"role model unknown", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: codex, model: opus}}", nil, "could not read this file as YAML"},
 		{"empty role ladder", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: []}}", nil, "has an empty agent list"},
 		{"native role ladder rejected", "lead: {agent: claude}\nroles: {r: {mode: native, agent: [claude:sonnet, claude:opus]}}", nil, "Native subagents have no fallback"},
-		{"role ladder map entry rejected", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: [codex, {p: gemini}]}}", nil, "agent[1] must be a target"},
+		{"role ladder map entry rejected", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: [codex, {p: antigravity}]}}", nil, "agent[1] must be a target"},
 		{"role agent map rejected", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: {p: codex}}}", nil, "not a map"},
 		{"role account rejected", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: codex@work}}", nil, "default account"},
 		{"role credentials unknown", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: codex, credentials: [work]}}", nil, "could not read this file as YAML"},
@@ -138,17 +138,17 @@ func TestLoadValidation(t *testing.T) {
 			"r is a native codex subagent, but claude can lead this preset too, and a claude session cannot run a codex subagent. Make r mode: consult (it advises) or delegate (it edits files), or lead only with codex."},
 		{"native under a fallback lead of another provider", "lead: {agent: [claude, codex]}\nroles: {r: {mode: native, agent: claude}}", nil,
 			"r is a native claude subagent, but codex can lead this preset too"},
-		{"native effort the format cannot carry", "lead: {agent: gemini}\nroles: {r: {mode: native, agent: gemini:gemini-3.5-flash/high}}", nil,
+		{"native effort the format cannot carry", "lead: {agent: antigravity}\nroles: {r: {mode: native, agent: antigravity:gemini-3.5-flash/high}}", nil,
 			"cannot set its own effort. Drop /high from its agent"},
 		{"native effort the client would drop", "lead: {agent: grok}\nroles: {r: {mode: native, agent: grok:grok-4.5/minimal}}", nil,
 			`a Grok subagent's effort is low, medium, high, xhigh or max, not "minimal"`},
 		{"subagent on consult", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: codex, subagent: x}}", nil, "only applies to mode: native"},
-		{"commit allow rejected", "lead: {agent: claude}\nroles: {r: {mode: delegate, agent: gemini, commit: allow}}", nil, `Only "never" is supported`},
-		{"concurrent group rejected", "lead: {agent: claude}\nroles: {r: {mode: delegate, agent: gemini, concurrent: \"group:a\"}}", nil, `Only "never" is supported`},
+		{"commit allow rejected", "lead: {agent: claude}\nroles: {r: {mode: delegate, agent: antigravity, commit: allow}}", nil, `Only "never" is supported`},
+		{"concurrent group rejected", "lead: {agent: claude}\nroles: {r: {mode: delegate, agent: antigravity, concurrent: \"group:a\"}}", nil, `Only "never" is supported`},
 		{"commit on consult", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: codex, commit: never}}", nil, "only apply to mode: delegate"},
 		{"bad role name", "lead: {agent: claude}\nroles: {Fast Role: {mode: consult, agent: codex}}", nil, "Role name"},
 		{"unknown field", "lead: {agent: claude, sidekick: yes}", nil, "could not read this file as YAML"},
-		{"unknown role key named plainly", "lead: {agent: claude}\nroles: {r: {mode: delegate, agent: gemini, permissions: rw}}", nil, `line 2: unknown setting "permissions"`},
+		{"unknown role key named plainly", "lead: {agent: claude}\nroles: {r: {mode: delegate, agent: antigravity, permissions: rw}}", nil, `line 2: unknown setting "permissions"`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -170,7 +170,7 @@ lead: {agent: claude}
 roles:
   critic:
     mode: consult
-    agent: [codex:gpt-5.6-sol/xhigh, grok:grok-4.5/high, gemini]
+    agent: [codex:gpt-5.6-sol/xhigh, grok:grok-4.5/high, antigravity]
 `, nil)
 	p, err := Load(repo, "", "ladder")
 	if err != nil {
@@ -180,7 +180,7 @@ roles:
 		t.Fatalf("roles = %+v, want one", p.Roles)
 	}
 	r := p.Roles[0]
-	want := []string{"codex:gpt-5.6-sol/xhigh", "grok:grok-4.5/high", "gemini"}
+	want := []string{"codex:gpt-5.6-sol/xhigh", "grok:grok-4.5/high", "antigravity"}
 	if len(r.Targets) != len(want) {
 		t.Fatalf("role targets = %v, want %v", r.Targets, want)
 	}
@@ -192,7 +192,7 @@ roles:
 	if primary := r.Primary(); primary.Provider != "codex" || primary.Model != "gpt-5.6-sol" || primary.Effort != "xhigh" {
 		t.Errorf("primary target = %s, want first target", primary.String())
 	}
-	if got := p.RunnableRoleAgents(); !slices.Equal(got, []string{"codex", "grok", "gemini"}) {
+	if got := p.RunnableRoleAgents(); !slices.Equal(got, []string{"codex", "grok", "antigravity"}) {
 		t.Errorf("RunnableRoleAgents = %v, want every fallback provider", got)
 	}
 }
@@ -330,7 +330,7 @@ func TestScaffold(t *testing.T) {
 	wantRoles := map[string]struct{ agent, model, effort string }{
 		"thinker": {"claude", "claude-fable-5-2", "max"},
 		"critic":  {"codex", "gpt-6-astra", "xhigh"},
-		"fast":    {"gemini", "gemini-3.8-flash", ""},
+		"fast":    {"antigravity", "gemini-4-hydrogen", ""},
 	}
 	for _, role := range p.Roles {
 		want, ok := wantRoles[role.Name]
@@ -393,7 +393,7 @@ func TestNativeSubagentGeneration(t *testing.T) {
 		t.Errorf("referenced name = %q, want deep-reasoner", got)
 	}
 
-	p := &Preset{Roles: []Role{gen, ref, {Name: "fast", Mode: ModeDelegate, Targets: []agents.Target{{Provider: "gemini"}}}}}
+	p := &Preset{Roles: []Role{gen, ref, {Name: "fast", Mode: ModeDelegate, Targets: []agents.Target{{Provider: "antigravity"}}}}}
 	if nr := p.GeneratedNativeRoles(); len(nr) != 1 || nr[0].Name != "thinker" {
 		t.Fatalf("GeneratedNativeRoles = %+v, want only the generated native role", nr)
 	}

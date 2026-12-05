@@ -191,10 +191,10 @@ func TestForkACPFixedHooksRetainAcceptedNativeChoices(t *testing.T) {
 	}
 }
 
-func TestForkACPFixedHooksRetainGeminiNativeModel(t *testing.T) {
+func TestForkACPFixedHooksRetainAntigravityNativeModel(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
 	hooks := fixedForkACPHooks(newForkACPControl(cfg,
-		agents.Target{Provider: "gemini", Model: "initial-model"}, t.TempDir()), t.TempDir(), t.TempDir())
+		agents.Target{Provider: "antigravity", Model: "initial-model"}, t.TempDir()), t.TempDir(), t.TempDir())
 	for _, choice := range []struct {
 		id    int
 		model string
@@ -205,20 +205,20 @@ func TestForkACPFixedHooksRetainGeminiNativeModel(t *testing.T) {
 	} {
 		request := []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/set_model","params":{"sessionId":"s1","modelId":%q}}`+"\n", choice.id, choice.model))
 		if handled, _, _, restart := hooks.FromEditor(request); handled || restart {
-			t.Fatalf("native Gemini model set was intercepted: %s", request)
+			t.Fatalf("native Antigravity model set was intercepted: %s", request)
 		}
 		response := []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":{}}`+"\n", choice.id))
 		if !choice.ok {
 			response = []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"error":{"code":-32602}}`+"\n", choice.id))
 		}
 		if forwarded, restart := hooks.ToEditor(response); restart || !bytes.Equal(forwarded, response) {
-			t.Fatalf("native Gemini response changed: %s, restart=%t", forwarded, restart)
+			t.Fatalf("native Antigravity response changed: %s, restart=%t", forwarded, restart)
 		}
 	}
 	settings := string(bytes.Join(hooks.SessionReady("s1"), nil))
 	if !strings.Contains(settings, `"method":"session/set_model"`) ||
 		!strings.Contains(settings, `"modelId":"chosen-model"`) || strings.Contains(settings, "rejected-model") {
-		t.Fatalf("restarted Gemini fork lost or poisoned native model: %s", settings)
+		t.Fatalf("restarted Antigravity fork lost or poisoned native model: %s", settings)
 	}
 }
 

@@ -4,7 +4,7 @@ description: "a coding agent is one self-registering file in `internal/agent`, n
 scope: architecture
 sources: [internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/provider_decisions_test.go, Makefile]
 check: "go test ./internal/agent -run 'TestRegistry|TestProviderDecisionsStayInAdapters|TestProviderDecisionGuard'"
-updated: 2026-11-04
+updated: 2026-12-05
 ---
 
 # A coding agent is one file in internal/agent — never a switch elsewhere
@@ -12,7 +12,7 @@ updated: 2026-11-04
 Every per-agent difference (commands, session resume, ACP binary, MCP translation,
 first-run defaults, instruction filename, auth marker, locked clients and update controls) lives
 behind the `Agent` interface in `internal/agent`. Each agent is one self-registering file
-(`claude.go`, `codex.go`, `gemini.go`, `grok.go`); the rest of the codebase reaches agents through
+(`antigravity.go`, `claude.go`, `codex.go`, `grok.go`); the rest of the codebase reaches agents through
 the registry — `agents.Get(name)`, `agents.Valid(name)`, `agents.Names()`,
 `agents.Default()`, and the client closure built from it (`agents.LockedClientClosure`).
 
@@ -36,6 +36,8 @@ adding an agent a single new file.
   tests and the three independent oracle directories above are exempt.
 
 ## Changelog
+- 2026-12-05 — `gemini.go` removed; `antigravity.go` registers the Antigravity CLI adapter, with its
+  credentials, sessions and usage split into `antigravity_*.go` files of the same package.
 - 2026-11-04 — `LaunchArgs()` joined the interface: `-p` runs one prompt on every agent, and Codex's
   adapter turns it into `exec` instead of a check in `cli`. `TestLaunchArgsPromptFlagIsHeadlessOnEveryAgent`
   fails a new adapter until its `-p` matches its `Headless` form. Guard grep unchanged.

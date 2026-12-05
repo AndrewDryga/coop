@@ -51,7 +51,7 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 	// over the file init wrote, or the person's edit of it, says nothing.
 	_, statErr := os.Lstat(filepath.Join(repo, "AGENTS.md"))
 	ownInstructions := statErr == nil && !Initialized(repo)
-	// A per-agent dir (.claude/.codex/.gemini) is scaffolded only for agents in agentDirs — the ones
+	// A per-agent dir (.claude/.codex/.agents/.grok) is scaffolded only for agents in agentDirs — the ones
 	// you actually use. A repo that drops the others stays clean: a box synthesizes a missing agent's
 	// skills from the repo's shared source on demand (see box.synthSkillsMounts). agentDirs is the
 	// signed-in set (or `coop init --agents …`); empty means .agent/ only.
@@ -117,7 +117,7 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 		})
 	}
 
-	// One brain, every agent: AGENTS.md is canonical and CLAUDE.md / GEMINI.md symlink to it.
+	// One brain, every agent: AGENTS.md is canonical and CLAUDE.md symlinks to it.
 	// Workflow skills likewise keep one established source: .agent/skills normally, or an existing
 	// real .claude/skills. A real instruction file, skills dir, or valid skills link is never clobbered.
 	for _, name := range agents.Names() {

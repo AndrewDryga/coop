@@ -90,7 +90,7 @@ func TestACPGroupedAndUnknownSelects(t *testing.T) {
 }
 
 func TestACPSingleSynthesizedModelSurvivesHiddenAcknowledgement(t *testing.T) {
-	c := newGeminiControl(t, "")
+	c := newGrokControl(t, "")
 	initial := toEd(c, []byte(`{"jsonrpc":"2.0","id":1,"result":{"sessionId":"S","models":{"currentModelId":"only","availableModels":[{"modelId":"only","name":"Only"}]}}}`))
 	ids, _ := configOptionIDs(t, initial)
 	if slices.Contains(ids, "model") || !c.leadUsesSetModel {
@@ -105,8 +105,8 @@ func TestACPSingleSynthesizedModelSurvivesHiddenAcknowledgement(t *testing.T) {
 	if slices.Contains(ids, "model") || !bytes.Contains(c.cached["S"], []byte(`"id":"model"`)) {
 		t.Fatalf("translated acknowledgement lost singleton projection/cache separation: %s", ack)
 	}
-	settings := bytes.Join(c.sessionReady("S"), nil)
-	if !bytes.Contains(settings, []byte(`"modelId":"only"`)) {
-		t.Fatalf("hidden singleton no longer restores the model: %s", settings)
+	// Grok takes its model on the launch command, so the next spawn's target is what restores it.
+	if next, _, ok := c.PeekSpawnTarget(); c.target.Model != "only" || !ok || next.Model != "only" {
+		t.Fatalf("hidden singleton no longer restores the model: target=%+v next=%+v ok=%v", c.target, next, ok)
 	}
 }

@@ -488,7 +488,7 @@ func (grokAgent) ACPProgressChunk(json.RawMessage) bool { return false }
 func (grokAgent) ACPMissingTranscript(string, string) bool { return false }
 
 // PresetSessionID: grok's -s/--session-id names a NEW conversation by UUID and --resume
-// re-enters one, so coop can pin its own id like claude/gemini.
+// re-enters one, so coop can pin its own id like claude.
 func (grokAgent) PresetSessionID() bool { return true }
 
 func (a grokAgent) StartSession(cfg *config.Config, id string) []string {
@@ -812,7 +812,7 @@ func (grokAgent) ACPSessionSettings(Target) []ACPSessionSetting { return nil }
 // every time, and detail the record had to drop — and with it off it looks up none of them and
 // answers the same.
 //
-// Folder trust is off too, as it is for Gemini and pre-answered for Claude and Codex: the box is
+// Folder trust is off too, as it is pre-answered for Claude and Codex: the box is
 // the sandbox. The client loads the project's AGENTS.md and .grok/skills (with its MCP, LSP and
 // hooks) only after `--trust` or an interactive grant, which a headless run never gives; untrusted,
 // `grok inspect` lists none of them. Its embedded docs say GROK_FOLDER_TRUST=0 ungates them all,

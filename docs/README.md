@@ -11,7 +11,7 @@ The website has a menu and search: <https://coop.dryga.com/docs.html>. These Mar
 - [First sandbox run](https://coop.dryga.com/sandbox-guide.html)
   - [Claude Code](https://coop.dryga.com/claude-code-sandbox.html)
   - [Codex CLI](https://coop.dryga.com/codex-sandbox.html)
-  - [Gemini CLI](https://coop.dryga.com/gemini-cli-sandbox.html)
+  - [Antigravity CLI](https://coop.dryga.com/antigravity-cli-sandbox.html)
   - [Grok CLI](https://coop.dryga.com/grok-cli-sandbox.html)
 - [First overnight run](https://coop.dryga.com/overnight-guide.html)
 

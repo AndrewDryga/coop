@@ -29,10 +29,10 @@ func TestACPNetworkScopeCarriesNativeClientClosureWithoutDirectGrants(t *testing
 		preset *preset.Preset
 	}{
 		{name: "unrelated signed-in providers"},
-		{name: "native Gemini lead", lead: "gemini"},
-		{name: "native Gemini peer", peers: []agents.Target{{Provider: "gemini"}}},
-		{name: "entire selected ladder", preset: &preset.Preset{LeadTargets: []agents.Target{{Provider: "codex"}, {Provider: "gemini"}}}},
-		{name: "entire selected role", preset: &preset.Preset{LeadTargets: []agents.Target{{Provider: "codex"}}, Roles: []preset.Role{{Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "gemini"}}}}}},
+		{name: "native Antigravity lead", lead: "antigravity"},
+		{name: "native Antigravity peer", peers: []agents.Target{{Provider: "antigravity"}}},
+		{name: "entire selected ladder", preset: &preset.Preset{LeadTargets: []agents.Target{{Provider: "codex"}, {Provider: "antigravity"}}}},
+		{name: "entire selected role", preset: &preset.Preset{LeadTargets: []agents.Target{{Provider: "codex"}}, Roles: []preset.Role{{Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "antigravity"}}}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
@@ -55,7 +55,7 @@ func TestACPNetworkScopeCarriesNativeClientClosureWithoutDirectGrants(t *testing
 				}
 			}
 			slices.Sort(identities)
-			if !slices.Equal(identities, []string{"claude@default", "codex@default", "gemini@default", "grok@default"}) {
+			if !slices.Equal(identities, []string{"antigravity@default", "claude@default", "codex@default", "grok@default"}) {
 				t.Fatalf("native ACP scope = %v, want every available concrete default", identities)
 			}
 			bundles, err := box.NetworkProviderBundles(t.Context(), cfg, box.RunSpec{
@@ -65,41 +65,6 @@ func TestACPNetworkScopeCarriesNativeClientClosureWithoutDirectGrants(t *testing
 				t.Fatalf("supported ACP startup blocked by optional providers: %v, %v", bundles, err)
 			}
 		})
-	}
-}
-
-// Filtered ACP offers a Gemini API-key account — the broker keeps its key outside the box — and
-// still leaves out the host-bound OAuth account no filtered box can carry.
-func TestACPNetworkScopeOffersGeminiAPIKeyAccounts(t *testing.T) {
-	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
-	signInCred(t, cfg, "codex", "default")
-	gemini, _ := agents.Get("gemini")
-	if err := box.SaveHostCredential(cfg, gemini, "portable", []byte("fixture-key")); err != nil {
-		t.Fatal(err)
-	}
-	oauth := cfg.AgentProfileDir("gemini", "oauth")
-	if err := os.MkdirAll(oauth, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(oauth, "settings.json"), []byte(`{"security":{"auth":{"selectedType":"oauth-personal"}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(oauth, "gemini-credentials.json"), []byte(`{"encrypted":"host-bound"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	a := &app{cfg: cfg}
-	scope, err := a.acpNetworkScope(t.Context(), cfg.RepoOverride, agents.Target{Provider: "codex"}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var geminiAccounts []string
-	for _, target := range scope {
-		if target.Provider == "gemini" {
-			geminiAccounts = append(geminiAccounts, target.Account())
-		}
-	}
-	if len(geminiAccounts) != 1 || geminiAccounts[0] != "portable" {
-		t.Fatalf("filtered ACP offered Gemini accounts %v, want only the API-key account", geminiAccounts)
 	}
 }
 
@@ -138,57 +103,53 @@ func TestACPNetworkScopeWaitsForABusyAccount(t *testing.T) {
 // account it names, or else of its active one. Its policy then brokers the key or grants the
 // sign-in's API, and switching accounts never meets a denial mid-session.
 func TestACPNetworkScopeOffersBothNativeCredentialFamilies(t *testing.T) {
-	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
-	if err := os.WriteFile(cfg.EnvFile(), []byte("ANTHROPIC_API_KEY=fixture-key\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	signInCred(t, cfg, "claude", "work")
-	a := &app{cfg: cfg}
-	for _, initial := range []agents.Target{{Provider: "claude"}, {Provider: "claude", Accounts: []string{"work"}}} {
-		scope, err := a.acpNetworkScope(t.Context(), cfg.RepoOverride, initial, nil, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var accounts []string
-		for _, target := range scope {
-			if target.Provider != "claude" {
-				continue
+	for provider, keyEnv := range map[string]string{"claude": "ANTHROPIC_API_KEY", "antigravity": "GEMINI_API_KEY"} {
+		t.Run(provider, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
+			if err := os.WriteFile(cfg.EnvFile(), []byte(keyEnv+"=fixture-key\n"), 0600); err != nil {
+				t.Fatal(err)
 			}
-			if !slices.Contains(accounts, target.Account()) {
-				accounts = append(accounts, target.Account())
+			signInCred(t, cfg, provider, "work")
+			a := &app{cfg: cfg}
+			for _, initial := range []agents.Target{{Provider: provider}, {Provider: provider, Accounts: []string{"work"}}} {
+				scope, err := a.acpNetworkScope(t.Context(), cfg.RepoOverride, initial, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var accounts []string
+				for _, target := range scope {
+					if target.Provider != provider {
+						continue
+					}
+					if !slices.Contains(accounts, target.Account()) {
+						accounts = append(accounts, target.Account())
+					}
+					bundle, err := box.NetworkTargetBundle(t.Context(), cfg, target, egress.ClientACP)
+					if err != nil || bundle.Backend != "native-broker" || len(bundle.Core) != 0 {
+						t.Fatal("account lost guard-only native routing", err)
+					}
+				}
+				slices.Sort(accounts)
+				if !slices.Equal(accounts, []string{"default", "work"}) {
+					t.Fatal("ACP credential family switch omitted account", accounts)
+				}
+				bundles, err := box.NetworkProviderBundles(t.Context(), cfg, box.RunSpec{Agent: provider, Homes: true, Peers: scope, NetworkClient: egress.ClientACP})
+				if err != nil || len(bundles) != 0 {
+					t.Fatal("native accounts got direct workload grants", err)
+				}
 			}
-			bundle, err := box.NetworkTargetBundle(t.Context(), cfg, target, egress.ClientACP)
-			if err != nil || bundle.Backend != "native-broker" || len(bundle.Core) != 0 {
-				t.Fatal("account lost guard-only native routing", err)
-			}
-		}
-		slices.Sort(accounts)
-		if !slices.Equal(accounts, []string{"default", "work"}) {
-			t.Fatal("ACP credential family switch omitted account", accounts)
-		}
-		bundles, err := box.NetworkProviderBundles(t.Context(), cfg, box.RunSpec{Agent: "claude", Homes: true, Peers: scope, NetworkClient: egress.ClientACP})
-		if err != nil || len(bundles) != 0 {
-			t.Fatal("native accounts got direct workload grants", err)
-		}
+		})
 	}
 }
 
 func TestACPNetworkScopePreservesPresetRoleAccountIdentity(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
 	signInCred(t, cfg, "codex", "default")
-	signInCred(t, cfg, "gemini", "portable")
-	oauth := cfg.AgentProfileDir("gemini", "default")
-	if err := os.MkdirAll(oauth, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(oauth, "settings.json"), []byte(`{"security":{"auth":{"selectedType":"oauth-personal"}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(oauth, "gemini-credentials.json"), []byte(`{"encrypted":"host-bound"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	signInCred(t, cfg, "antigravity", "portable")
+	// The role's account holds a sign-in no filtered box can carry: it needs a new one.
+	signInDeadCred(t, cfg, "antigravity", "default")
 	p := &preset.Preset{LeadTargets: []agents.Target{{Provider: "codex"}}, Roles: []preset.Role{{
-		Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "gemini"}},
+		Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "antigravity"}},
 	}}}
 	a := &app{cfg: cfg}
 	scope, err := a.acpNetworkScope(t.Context(), cfg.RepoOverride, agents.Target{Provider: "codex"}, nil, p)
@@ -197,28 +158,28 @@ func TestACPNetworkScopePreservesPresetRoleAccountIdentity(t *testing.T) {
 	}
 	var sawDefault bool
 	for _, target := range scope {
-		sawDefault = sawDefault || target.Provider == "gemini" && target.Account() == "default"
+		sawDefault = sawDefault || target.Provider == "antigravity" && target.Account() == "default"
 	}
 	if !sawDefault {
 		t.Fatalf("preset's concrete OAuth role account was collapsed into a sibling: %v", scope)
 	}
 	if _, err := box.NetworkProviderBundles(t.Context(), cfg, box.RunSpec{
 		Agent: "codex", Homes: true, Peers: scope, Preset: p, NetworkClient: egress.ClientACP,
-	}); err == nil || !strings.Contains(err.Error(), "coop login gemini@default") {
-		t.Fatal("portable Gemini sibling qualified the preset's OAuth role account", err)
+	}); err == nil || !strings.Contains(err.Error(), "coop login antigravity@default") {
+		t.Fatal("portable Antigravity sibling qualified the preset's role account", err)
 	}
 	// The inner child revalidates this actual scope without the admission-only peers too.
 	if _, err := box.NetworkProviderBundles(t.Context(), cfg, box.RunSpec{
 		Agent: "codex", Homes: true, Preset: p, NetworkClient: egress.ClientACP,
-	}); err == nil || !strings.Contains(err.Error(), "coop login gemini@default") {
-		t.Fatal("filtered inner launch accepted the preset's OAuth role account", err)
+	}); err == nil || !strings.Contains(err.Error(), "coop login antigravity@default") {
+		t.Fatal("filtered inner launch accepted the preset's role account", err)
 	}
 }
 
 func TestACPNetworkScopeKeepsResumeForSupervisor(t *testing.T) {
 	state := acpctl.ResumeState{
 		Proxy: acpproxy.Snapshot{Initialize: []byte(`{"method":"initialize"}`)},
-		Ctrl:  acpctl.Snapshot{Lead: "gemini", Target: agents.Target{Provider: "gemini"}},
+		Ctrl:  acpctl.Snapshot{Lead: "antigravity", Target: agents.Target{Provider: "antigravity"}},
 	}
 	path, err := acpctl.WriteResumeState(state)
 	if err != nil {
@@ -230,14 +191,14 @@ func TestACPNetworkScopeKeepsResumeForSupervisor(t *testing.T) {
 	signInCred(t, cfg, "codex", "default")
 	a := &app{cfg: cfg}
 	scope, err := a.acpNetworkScope(t.Context(), cfg.RepoOverride, agents.Target{Provider: "codex"}, nil, nil)
-	if err != nil || a.acpResume == nil || a.acpResume.Ctrl.Lead != "gemini" {
+	if err != nil || a.acpResume == nil || a.acpResume.Ctrl.Lead != "antigravity" {
 		t.Fatalf("admission consumed the supervisor's resume state: %v, %v", a.acpResume, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("resume handoff was not consumed exactly once: %v", err)
 	}
 	if _, err := box.NetworkProviderBundles(t.Context(), cfg, box.RunSpec{Agent: "codex", Homes: true, Peers: scope, NetworkClient: egress.ClientACP}); err == nil {
-		t.Fatal("open Gemini resume could be restored into an incompatible filtered session")
+		t.Fatal("open Antigravity resume could be restored into an incompatible filtered session")
 	}
 }
 
@@ -246,7 +207,7 @@ func TestACPNetworkScopeIncludesOptionalPresetClosure(t *testing.T) {
 	signInCred(t, cfg, "codex", "default")
 	for name, body := range map[string]string{
 		"supported":   "lead:\n  agent: [codex, claude]\n",
-		"unsupported": "lead:\n  agent: [codex, gemini]\n",
+		"unsupported": "lead:\n  agent: [codex, antigravity]\n",
 	} {
 		dir := filepath.Join(cfg.RepoOverride, ".agent", "presets", name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -265,7 +226,7 @@ func TestACPNetworkScopeIncludesOptionalPresetClosure(t *testing.T) {
 	for _, target := range scope {
 		providers[target.Provider] = true
 	}
-	if !providers["codex"] || providers["claude"] || providers["gemini"] {
+	if !providers["codex"] || providers["claude"] || providers["antigravity"] {
 		t.Fatalf("optional presets did not contribute whole supported closures: %v", providers)
 	}
 }

@@ -3,7 +3,7 @@ name: acp-scripted-e2e
 description: ACP state machines are exhaustive in the scripted runtime; real adapters get an isolated conformance layer
 subsystem: acp
 sources: [Makefile, internal/acpproxy/proxy.go, internal/acpproxy/proxy_test.go, internal/acpproxy/scripted_matrix_e2e_test.go, internal/acpproxy/scripted_startup_e2e_test.go, internal/acpproxy/scripted_cancel_e2e_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, internal/acpproxy/testdata/acpfixture/main.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/cleanup.go]
-updated: 2026-11-29
+updated: 2026-12-05
 ---
 
 `COOP_RUNTIME` lets process tests drive the built outer supervisor, inner re-exec, controller,
@@ -20,7 +20,7 @@ hold a real prompt in flight, observe its first event, send a `session/cancel` n
 require a cancelled prompt response followed by a successful turn for every provider.
 
 `make acp-e2e` is the smaller installed-adapter contract. It shares the safe live-provider copier:
-access-token-only auth artifacts, no Gemini host keychain, new `0600` inodes, an allowlist-only
+access-token-only auth artifacts, new `0600` inodes, an allowlist-only
 process environment, and source-integrity checks around each ACP process. A bare target contributes
 its marked default; an explicit account ladder contributes every named account. Preset prerequisites
 come from the loaded lead ladder, so changing Frontier's fallback providers or pinned accounts cannot
@@ -59,6 +59,7 @@ their data. Protocol tests do not prove how a particular editor renders the resp
 Related: [[acp-replay-publication]], [[acp-target-commit]], [[acp-carry-echo]].
 
 ## Changelog
+- 2026-12-05 — Gemini CLI removed; dropped the Gemini host-keychain clause (no adapter has one now).
 - 2026-11-29 — documented operational error codes and the boundary between protocol and editor UI proof.
 - 2026-11-17 — the scripted suite runs with the ordinary unit and race tests; live-process-control only compiles acpe2e (audit K1-7; checked the Makefile target and the build tags in internal/acpproxy).
 - 2026-11-04 — dropped the sentence on the removed `cooplivetest` registry, control descriptor and

@@ -34,23 +34,20 @@ func snapshotTree(t *testing.T, root string) map[string]string {
 	return out
 }
 
-// A login that builds before v11 saved in profiles/<account> or host-credentials/<account> is no
-// longer converted. Every path that judges the account refuses it by name, the message names the
+// A login that builds before v11 saved in profiles/<account> is no longer converted. Every path that judges the account refuses it by name, the message names the
 // command that signs in again and the build that converts it, and the old folders stay as they were.
 func TestPreV11LoginIsRefusedByNameAndLeftUntouched(t *testing.T) {
 	for _, tc := range []struct{ provider, file, where string }{
 		{"claude", ".credentials.json", "profiles"},
 		{"codex", "auth.json", "profiles"},
 		{"grok", "auth.json", "profiles"},
-		{"gemini", "oauth_creds.json", "profiles"},
-		{"gemini", "gemini-credentials.json", "profiles"},
-		{"gemini", "api-key", "host-credentials"},
+		{"antigravity", "antigravity-cli/antigravity-oauth-token", "profiles"},
 	} {
 		t.Run(tc.provider+"/"+tc.where+"/"+tc.file, func(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir()}
 			ag, _ := agents.Get(tc.provider)
 			dir := filepath.Join(cfg.ConfigDir, tc.provider, tc.where, "work")
-			if err := os.MkdirAll(dir, 0o700); err != nil {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, tc.file)), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(dir, tc.file), []byte("inert-old-login"), 0o600); err != nil {
@@ -68,13 +65,6 @@ func TestPreV11LoginIsRefusedByNameAndLeftUntouched(t *testing.T) {
 			mustRefuse("ensureNativeAccount", err)
 			_, _, err = previewNativeAuthority(t.Context(), cfg, ag, "work")
 			mustRefuse("previewNativeAuthority", err)
-			if ag.HostCredential().Declared() {
-				_, _, found, err := LoadHostCredential(cfg, ag, "work")
-				mustRefuse("LoadHostCredential", err)
-				if found {
-					t.Error("an old key was read")
-				}
-			}
 			if ProfileCredentialReady(cfg, tc.provider, "work", time.Now()) || ProfileAuthed(cfg, tc.provider, "work") {
 				t.Error("an old login counted as a sign-in")
 			}

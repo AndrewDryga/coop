@@ -2,8 +2,8 @@
 name: init-preflight
 description: init resolves stack prerequisites and renders the Dockerfile before any scaffold or hook mutation; its in-place edits (Compose, project.yaml, .gitignore) refuse links and files hidden from the box, new files and agent links are created, checked and removed through one parent handle, and what it prints from the repository goes through ui.SafeInline
 subsystem: scaffold
-sources: [internal/scaffold/scaffold.go, internal/scaffold/compose_add.go, internal/scaffold/projectfile.go, internal/scaffold/gates.go, internal/scaffold/docker.go, internal/shadowpath/shadowpath.go, internal/cli/init_cmd.go, internal/cli/init_test.go, internal/cli/net_cmd.go, internal/cli/cli.go, internal/cli/report.go]
-updated: 2026-11-29
+sources: [internal/scaffold/scaffold.go, internal/scaffold/compose_add.go, internal/scaffold/projectfile.go, internal/scaffold/gates.go, internal/scaffold/docker.go, internal/shadowpath/shadowpath.go, internal/cli/init_cmd.go, internal/cli/init_test.go, internal/cli/net_cmd.go, internal/cli/cli.go, internal/cli/report.go, internal/agent/antigravity.go]
+updated: 2026-12-05
 ---
 
 # Stack validation precedes scaffold writes
@@ -92,7 +92,7 @@ of its folders through the same `openDir`, which never creates one. A handle rep
 when a create fails and spells its open files `<dir>/./<name>`, so `repoPath` puts the path
 `coop init` prints back on those errors, the reader's and its staged copy's included.
 
-Agent links use the same helper. `linkIfAbsent` (CLAUDE.md and GEMINI.md to AGENTS.md) and
+Agent links use the same helper. `linkIfAbsent` (CLAUDE.md to AGENTS.md) and
 `linkSkillsIfAbsent` (each selected agent's `skills` to the shared source) replace a link, never a
 file or folder, and open the link's folder with `openRepoParent`, the helper `writeNewRepoFile`
 uses, then check, remove and create the link by name through that one handle, so a folder swapped
@@ -131,6 +131,8 @@ yaml's `TypeError` entries and the paths of `fs.PathError` and `os.LinkError` �
 put in a key or a file name stays on its line.
 
 ## Changelog
+- 2026-12-05 — `coop init` no longer links GEMINI.md: Antigravity reads AGENTS.md itself
+  (`antigravityAgent.InstructionFile`).
 - 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task
   2026-11-29-rename-coop-check-secrets-to-coop-secrets-find).
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K3-7; checked with grep).

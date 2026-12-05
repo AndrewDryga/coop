@@ -83,11 +83,11 @@ func TestForkAgentMemory(t *testing.T) {
 		t.Errorf(".git/info/exclude missing .coop/: %q", excl)
 	}
 	// An explicit switch updates the memory; the exclude isn't duplicated.
-	if err := SaveForkAgent(ws, "gemini"); err != nil {
+	if err := SaveForkAgent(ws, "antigravity"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ReadForkAgent(ws); got != "gemini" {
-		t.Errorf("ReadForkAgent after switch = %q, want gemini", got)
+	if got := ReadForkAgent(ws); got != "antigravity" {
+		t.Errorf("ReadForkAgent after switch = %q, want antigravity", got)
 	}
 	excl2, _ := os.ReadFile(filepath.Join(ws, ".git", "info", "exclude"))
 	if strings.Count(string(excl2), ".coop/") != 1 {
@@ -192,7 +192,7 @@ func TestForkMetadataRefusesSymlinks(t *testing.T) {
 	if got := ReadForkSession(ws, "claude", "work"); got != "" {
 		t.Fatalf("ReadForkSession followed a symlink: %q", got)
 	}
-	if err := SaveForkAgent(ws, "gemini"); err != nil {
+	if err := SaveForkAgent(ws, "antigravity"); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveForkSession(ws, "claude", "work", strings.TrimSpace(want)); err != nil {
@@ -202,8 +202,8 @@ func TestForkMetadataRefusesSymlinks(t *testing.T) {
 	if err != nil || string(data) != want {
 		t.Fatalf("fork metadata write changed symlink target: %q, %v", data, err)
 	}
-	if got := ReadForkAgent(ws); got != "gemini" {
-		t.Fatalf("safe agent replacement = %q, want gemini", got)
+	if got := ReadForkAgent(ws); got != "antigravity" {
+		t.Fatalf("safe agent replacement = %q, want antigravity", got)
 	}
 	if got := ReadForkSession(ws, "claude", "work"); got != strings.TrimSpace(want) {
 		t.Fatalf("safe session replacement = %q", got)

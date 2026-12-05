@@ -203,7 +203,7 @@ func TestParseForkCreate(t *testing.T) {
 	}{
 		{[]string{"perf"}, "", false, false, false},
 		{[]string{"perf", "codex"}, "codex", false, true, false},
-		{[]string{"perf", "gemini", "--fresh"}, "gemini", true, true, false},
+		{[]string{"perf", "antigravity", "--fresh"}, "antigravity", true, true, false},
 		{[]string{}, "", false, false, true},
 		{[]string{"perf", "bogus"}, "", false, false, false}, // preset, not an explicit provider
 		{[]string{"ls"}, "", false, false, true},
@@ -228,9 +228,9 @@ func TestParseForkCreate(t *testing.T) {
 // non-loop fork it's rejected (an interactive fork has no ad-hoc peer set), and a valueless --peer
 // errors (it takes a value).
 func TestParseForkCreatePeer(t *testing.T) {
-	fa, err := parseForkCreate([]string{"perf", "claude", "--loop", "--peer", "codex", "--peer", "gemini:gemini-3.5-flash"})
-	if err != nil || !slices.Equal(fa.peers, []string{"codex", "gemini:gemini-3.5-flash"}) {
-		t.Errorf("parseForkCreate --peer (repeatable) = ({peers:%v}, %v), want [codex gemini:gemini-3.5-flash]", fa.peers, err)
+	fa, err := parseForkCreate([]string{"perf", "claude", "--loop", "--peer", "codex", "--peer", "antigravity:gemini-3.8-flash"})
+	if err != nil || !slices.Equal(fa.peers, []string{"codex", "antigravity:gemini-3.8-flash"}) {
+		t.Errorf("parseForkCreate --peer (repeatable) = ({peers:%v}, %v), want [codex antigravity:gemini-3.8-flash]", fa.peers, err)
 	}
 	if _, err := parseForkCreate([]string{"perf", "claude", "--loop", "--peer"}); err == nil {
 		t.Error("parseForkCreate: a valueless --peer must error (it takes a value)")
@@ -849,7 +849,7 @@ func TestForkACPValidatesTargetArgumentsBeforeRun(t *testing.T) {
 	if strings.Contains(err.Error(), "unexpected") || strings.Contains(err.Error(), "usage:") {
 		t.Errorf("a target's @account should be accepted, not rejected as an argument: %v", err)
 	}
-	code, err = a.forkACP("myfork", []string{"claude@ghost", "--peer", "codex", "--peer", "gemini"})
+	code, err = a.forkACP("myfork", []string{"claude@ghost", "--peer", "codex", "--peer", "antigravity"})
 	if code != 2 || err == nil || !strings.Contains(err.Error(), "ghost") || strings.Contains(err.Error(), "usage:") {
 		t.Errorf("fork ACP with repeatable peers = (%d, %v), want target account validation after peer extraction", code, err)
 	}
@@ -888,7 +888,8 @@ func TestForkACPWithoutTargetStartsTheForksAgent(t *testing.T) {
 		want        string // the provider whose adapter runs; "" expects the sign-in failure
 	}{
 		{name: "saved agent", saved: "codex", signedIn: []string{"claude"}, want: "codex"},
-		{name: "no saved agent", signedIn: []string{"gemini", "codex"}, want: "codex"},
+		{name: "no saved agent", signedIn: []string{"grok", "codex"}, want: "codex"},
+		{name: "no saved agent, registry order", signedIn: []string{"grok", "antigravity"}, want: "antigravity"},
 		{name: "nothing signed in"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1144,7 +1145,7 @@ func launchSessionForkACP(t *testing.T, readOnly bool, frozen ...workerproto.Job
 		if err := os.WriteFile(filepath.Join(privateRoot, box.ControllerPresetFile), data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		for _, provider := range []string{"codex", "gemini"} {
+		for _, provider := range []string{"codex", "antigravity"} {
 			if err := os.MkdirAll(a.cfg.AgentProfileDir(provider, "default"), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -1164,7 +1165,7 @@ func launchSessionForkACP(t *testing.T, readOnly bool, frozen ...workerproto.Job
 
 func TestFrozenControllerReviewMountsItsConsultAndReadOnlySource(t *testing.T) {
 	recipe := workerproto.JobPreset{Version: 1, Name: "review", Roles: []workerproto.JobPresetRole{
-		{Name: "reader", Mode: "consult", Targets: []string{"gemini@default"}, When: []string{}, Prompt: "Read the change and report your findings."},
+		{Name: "reader", Mode: "consult", Targets: []string{"antigravity@default"}, When: []string{}, Prompt: "Read the change and report your findings."},
 	}}
 	workspace, _, args := launchSessionForkACP(t, true, recipe)
 	for _, want := range []string{workspace + ":" + sessionsvc.StableWorkdir + ":ro", "COOP_CONSULT_READER_TARGETS=", "coop-consult"} {
@@ -1689,10 +1690,10 @@ func TestParseForkCreateLoopFlags(t *testing.T) {
 		tasks                []string
 	}{
 		{[]string{"perf", "codex", "--loop", "--tasks", "q.md"}, true, false, false, "codex", one},
-		{[]string{"perf", "-d", "--tasks", "q.md"}, true, true, false, "", one},                      // no positional agent → "" (required later)
-		{[]string{"perf", "--loop", "--detach", "--tasks", "q.md"}, true, true, false, "", one},      // long form of -d
-		{[]string{"perf", "gemini", "--loop", "-d", "-t", "q.md"}, true, true, false, "gemini", one}, // short -t
-		{[]string{"perf", "--loop", "--tasks=q.md"}, true, false, false, "", one},                    // --tasks=VALUE form
+		{[]string{"perf", "-d", "--tasks", "q.md"}, true, true, false, "", one},                                // no positional agent → "" (required later)
+		{[]string{"perf", "--loop", "--detach", "--tasks", "q.md"}, true, true, false, "", one},                // long form of -d
+		{[]string{"perf", "antigravity", "--loop", "-d", "-t", "q.md"}, true, true, false, "antigravity", one}, // short -t
+		{[]string{"perf", "--loop", "--tasks=q.md"}, true, false, false, "", one},                              // --tasks=VALUE form
 		{[]string{"perf", "codex", "--loop", "--_detached", "--tasks", "q.md"}, true, false, true, "codex", one},
 		// Every queue, in order, as coop loop takes them: a later --tasks never replaces an earlier one.
 		{[]string{"perf", "codex", "--loop", "--tasks", "web", "-t", "api", "--tasks=."}, true, false, false, "codex", []string{"web", "api", "."}},
@@ -1744,8 +1745,8 @@ func TestForkLoopContinueCommandUsesSelectedTargetOrPreset(t *testing.T) {
 		{name: "api-fix", preset: "frontier", stopAfterReview: true, network: networkFlags{Mode: &filtered},
 			want: "coop fork api-fix frontier --loop --stop-after-review --egress filtered"},
 		// A resumed fork loop that dropped its peer would run without it.
-		{name: "api-fix", peers: []agents.Target{{Provider: "claude"}, {Provider: "gemini", Model: "gemini-3-pro"}},
-			want: "coop fork api-fix codex:gpt-5.6-terra/xhigh@work --loop --peer claude --peer gemini:gemini-3-pro"},
+		{name: "api-fix", peers: []agents.Target{{Provider: "claude"}, {Provider: "antigravity", Model: "gemini-3.1-pro"}},
+			want: "coop fork api-fix codex:gpt-5.6-terra/xhigh@work --loop --peer claude --peer antigravity:gemini-3.1-pro"},
 		{name: "api-fix", preset: "frontier", want: "coop fork api-fix frontier --loop"},
 		{name: "api-fix", network: networkFlags{Mode: &filtered, Domains: []string{"proxy.golang.org", "sum.golang.org"}},
 			want: "coop fork api-fix codex:gpt-5.6-terra/xhigh@work --loop --egress filtered --allow-domain proxy.golang.org --allow-domain sum.golang.org"},

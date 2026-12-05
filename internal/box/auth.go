@@ -93,7 +93,7 @@ func mountedWritables(cfg *config.Config, spec RunSpec) []mountedWritable {
 	for _, name := range scope {
 		home, err := cfg.NativeHome(name)
 		if err == nil {
-			out = append(out, mountedWritable{Host: home, Box: cfg.HomeInBox + "/." + name, Kind: name + " repository native home"})
+			out = append(out, mountedWritable{Host: home, Box: cfg.HomeInBox + "/" + agents.HomeDir(name), Kind: name + " repository native home"})
 		}
 	}
 	return out

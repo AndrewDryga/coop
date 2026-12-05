@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -56,7 +56,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -144,7 +144,7 @@
       </details>
       <article class="docs-main reference-content" aria-label="Reference">
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
-<p>co:op runs four coding agents: Claude Code, Codex CLI, Gemini CLI and Grok CLI. This page is the
+<p>co:op runs four coding agents: Claude Code, Codex CLI, Antigravity CLI and Grok CLI. This page is the
 reference for their sign-in, accounts, models, peers, presets and instructions.</p>
 <p>A <strong>target</strong> is the agent with its model, reasoning effort, fast mode and account, written like
 <code>claude:opus/xhigh@work</code>. Everything after the agent is optional:</p>
@@ -160,7 +160,7 @@ reference for their sign-in, accounts, models, peers, presets and instructions.<
 <tr>
 <td><code>&lt;agent&gt;</code></td>
 <td><code>claude</code></td>
-<td>the agent: <code>claude</code>, <code>codex</code>, <code>gemini</code> or <code>grok</code></td>
+<td>the agent: <code>claude</code>, <code>codex</code>, <code>antigravity</code> or <code>grok</code></td>
 </tr>
 <tr>
 <td><code>:&lt;model&gt;</code></td>
@@ -213,9 +213,9 @@ it in the box at the same path. This page calls the copy a provider folder.</p>
 <td><code>config.toml</code></td>
 </tr>
 <tr>
-<td>Gemini</td>
+<td>Antigravity</td>
 <td><code>~/.gemini</code></td>
-<td><code>settings.json</code></td>
+<td><code>antigravity-cli/settings.json</code></td>
 </tr>
 <tr>
 <td>Grok</td>
@@ -263,7 +263,7 @@ share one.</p>
 Each agent&#39;s command has this form:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Resume a session code example" tabindex="0"><code class="language-bash">coop claude@work --resume &lt;id&gt;
 coop codex@work resume &lt;id&gt;
-coop gemini@work --resume &lt;id&gt;
+coop antigravity@work --conversation &lt;id&gt;
 coop grok@work --resume &lt;id&gt;
 </code></pre></div>
 <p>The agent may also print resume instructions for its own CLI. co:op prints its command only when
@@ -332,8 +332,8 @@ Each agent signs in its own way:</p>
 <td>a device code, because the box has no browser for an OAuth redirect</td>
 </tr>
 <tr>
-<td><code>coop login gemini</code></td>
-<td>an API key, typed at a hidden prompt and stored outside the mounted Gemini home</td>
+<td><code>coop login antigravity</code></td>
+<td>Antigravity&#39;s own Google sign-in: open the link it prints, approve, and paste the code back</td>
 </tr>
 <tr>
 <td><code>coop login grok</code></td>
@@ -344,8 +344,8 @@ Each agent signs in its own way:</p>
 <p><code>coop claude login</code> does the same as <code>coop login claude</code>, and <code>coop claude@work login</code> signs in
 to the <code>work</code> account.</p>
 <h3 id="api-keys">API keys</h3>
-<p>Instead of signing in, you can give Claude, Codex or Gemini an API key. A key works with open and
-filtered networking. Put it in the shared env file, or for Gemini enter it at <code>coop login gemini</code>:</p>
+<p>Instead of signing in, you can give Claude, Codex or Antigravity an API key. A key works with open
+and filtered networking. Put it in the shared env file:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="API keys code example" tabindex="0"><code class="language-bash">install -d -m 700 ~/.config/coop/agents
 touch ~/.config/coop/agents/env
 chmod 600 ~/.config/coop/agents/env
@@ -374,9 +374,9 @@ echo &#39;GEMINI_API_KEY=AIza…&#39;   &gt;&gt; ~/.config/coop/agents/env
 <td><code>CODEX_<wbr/>API_<wbr/>KEY</code>, <code>CODEX_<wbr/>ACCESS_<wbr/>TOKEN</code></td>
 </tr>
 <tr>
-<td>Gemini</td>
+<td>Antigravity</td>
 <td><code>GEMINI_<wbr/>API_<wbr/>KEY</code></td>
-<td>Vertex <code>GOOGLE_<wbr/>API_<wbr/>KEY</code></td>
+<td>none</td>
 </tr>
 <tr>
 <td>Grok</td>
@@ -385,6 +385,9 @@ echo &#39;GEMINI_API_KEY=AIza…&#39;   &gt;&gt; ~/.config/coop/agents/env
 </tr>
 </tbody>
 </table></div></div>
+<p>Antigravity reads only <code>GEMINI_API_KEY</code>. co:op treats <code>GOOGLE_API_KEY</code> as an ordinary variable and
+passes it to every box, so keep it out of the env file. Vertex AI and Gemini Enterprise accounts
+aren&#39;t supported.</p>
 <p>Subscription and OAuth accounts use the same broker as API keys, in loops, peers, presets, editor
 sessions and remote sessions. You can switch between API-key and subscription accounts across
 runs, and neither account&#39;s credentials enter the box.</p>
@@ -433,8 +436,8 @@ the API keys in the env file or the accounts saved on the host.</p>
 <td>&#34;trust this directory?&#34;</td>
 </tr>
 <tr>
-<td>Gemini</td>
-<td>folder trust</td>
+<td>Antigravity</td>
+<td>none</td>
 </tr>
 <tr>
 <td>Grok</td>
@@ -455,15 +458,15 @@ coop login codex@work
 new sign-in:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Several accounts and failover code example" tabindex="0"><code class="language-text">Accounts available to Coop
 
+Antigravity
+  No accounts. Sign in: coop login antigravity
+
 Claude
   work       refreshed 2 hours ago  default
   personal   refreshed 3 days ago
 
 Codex
   work       refreshed yesterday    default
-
-Gemini
-  No accounts. Sign in: coop login gemini
 
 Grok
   No accounts. Sign in: coop login grok
@@ -578,7 +581,8 @@ coop loop claude:opus/low      # a loop on Opus at low effort
 <p>The levels are <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code> and <code>max</code>, and each provider supports its own
 subset.</p>
 <p>co:op checks the level before starting where the agent would otherwise ignore it: Claude takes
-only these five, and Gemini only <code>low</code> or <code>high</code>. Codex and Grok get the level as you wrote it.</p>
+only these five. Antigravity, Codex and Grok get the level as you wrote it. Antigravity itself
+refuses a level that its model family lacks, before it sends a request.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Reasoning effort table"><table class="ref">
 <thead>
 <tr>
@@ -600,17 +604,14 @@ only these five, and Gemini only <code>low</code> or <code>high</code>. Codex an
 <td><code>--reasoning-effort</code></td>
 </tr>
 <tr>
-<td>Gemini</td>
-<td>its thinking setting (<code>low</code> or <code>high</code> only)</td>
+<td>Antigravity</td>
+<td><code>--effort</code></td>
 </tr>
 </tbody>
 </table></div></div>
 <p>Haiku 4.5 has no reasoning-effort setting, so co:op refuses an effort on it before starting. Run
 it without an effort, or choose another model. The <code>claude:haiku</code> alias is Haiku 5.5, which takes
 an effort like the other current models.</p>
-<p>For Gemini, co:op maps <code>low</code> and <code>high</code> to the model&#39;s thinking setting and refuses an effort on
-a model it can&#39;t map. A thinking setting you saved for a model in your own Gemini settings takes
-precedence.</p>
 <p>Effort follows the same priority order as the model, and you set both in the same places: a
 target, <code>COOP_&lt;AGENT&gt;_MODEL</code> and a loop.yaml step&#39;s <code>agent:</code> all accept <code>model[/effort]</code>. The
 <a href="#set-a-default-model"><code>loop.yaml</code> above</a> runs the final review at <code>xhigh</code> while the work step
@@ -656,8 +657,8 @@ in failover order and says which one.</p>
 decision. The lead decides whether to ask and how to use the answer, and only the lead changes
 files. <code>--peer</code> needs no setup and uses the same <code>coop-consult</code> as a preset&#39;s
 <a href="#presets">consult role</a>. Add it to interactive runs, loops, fork loops and editor sessions:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Second opinions code example" tabindex="0"><code class="language-bash">coop codex --peer claude --peer gemini
-coop loop claude --peer codex --peer gemini
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Second opinions code example" tabindex="0"><code class="language-bash">coop codex --peer claude --peer antigravity
+coop loop claude --peer codex --peer antigravity
 coop acp claude --peer codex
 </code></pre></div>
 <p>Repeat <code>--peer &lt;target&gt;</code> for each peer. Any of the four agents can be the lead or a peer, and the
@@ -749,7 +750,7 @@ wasn&#39;t recorded, and the reply is unaffected.</p>
 <p>In the orchestrator pattern, your strongest model leads: it plans the work, splits it into tasks
 and combines the results. Subagents on cheaper models do the routine implementation, and peers
 from other providers give independent opinions:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The orchestrator pattern code example" tabindex="0"><code class="language-bash">coop claude:claude-fable-5-2 --peer codex --peer gemini
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The orchestrator pattern code example" tabindex="0"><code class="language-bash">coop claude:claude-fable-5-2 --peer codex --peer antigravity
 </code></pre></div>
 <p>Define the subagents in <code>.claude/agents/</code>, with a larger model for reasoning and a cheaper one
 for routine implementation. These are Claude Code&#39;s own subagents: the lead chooses one from its
@@ -762,8 +763,8 @@ in each working tree and limits provider access to the accounts selected for the
 question in parallel, and to compare the answers only after both finish.</p>
 <p>The same setup runs unattended in a loop, or in a fork&#39;s loop. Each iteration gets the repo&#39;s
 subagents and the peers:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The orchestrator pattern code example" tabindex="0"><code class="language-bash">coop loop claude:claude-fable-5-2 --peer codex --peer gemini
-coop fork api claude --loop --peer codex --peer gemini
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The orchestrator pattern code example" tabindex="0"><code class="language-bash">coop loop claude:claude-fable-5-2 --peer codex --peer antigravity
+coop fork api claude --loop --peer codex --peer antigravity
 </code></pre></div>
 </section><section class="doc-section reference-section" id="presets"><h2>Presets</h2>
 <p>A preset saves a team of models in one file, <code>.agent/presets/&lt;name&gt;/preset.yaml</code>: the lead, its
@@ -811,7 +812,7 @@ roles:
 
   fast:                       # routine edits on a cheaper model
     mode: delegate
-    agent: [gemini:gemini-3.8-flash, codex:gpt-6-luna]
+    agent: [antigravity:gemini-4-hydrogen, codex:gpt-6-luna]
     when: [boilerplate, bulk-edits, test-scaffolding, repo-survey]
     commit: never             # the lead checks and commits
     concurrent: never         # delegates run one at a time
@@ -943,9 +944,8 @@ git log       # if history changed
 git reflog    # if history changed
 </code></pre></div>
 </section><section class="doc-section reference-section" id="instructions"><h2>Instructions</h2>
-<p><code>coop init</code> writes one <code>AGENTS.md</code>, which Codex and Grok read, and links <code>CLAUDE.md</code> and
-<code>GEMINI.md</code> to it when it sets up Claude and Gemini. Every agent it sets up gets the same project
-skills. <code>coop init</code> keeps an instruction file that is a regular file and replaces a symlink that
+<p><code>coop init</code> writes one <code>AGENTS.md</code>, which Antigravity, Codex and Grok read, and links <code>CLAUDE.md</code>
+to it when it sets up Claude. Every agent it sets up gets the same project skills. <code>coop init</code> keeps an instruction file that is a regular file and replaces a symlink that
 points elsewhere.</p>
 <p>A repo that already had its own <code>AGENTS.md</code> keeps it, so the file lacks co:op&#39;s agent contract:
 the task queue, the gate and one commit per task. To add the contract, move your <code>AGENTS.md</code>
@@ -981,8 +981,8 @@ conventions:</p>
 <td><code>~/.codex/AGENTS.md</code></td>
 </tr>
 <tr>
-<td>Gemini</td>
-<td><code>~/.gemini/GEMINI.md</code></td>
+<td>Antigravity</td>
+<td><code>~/.gemini/AGENTS.md</code></td>
 </tr>
 <tr>
 <td>Grok</td>
@@ -994,15 +994,16 @@ conventions:</p>
 and not the shared one. Edit it to change one repository, or the shared <code>INSTRUCTIONS.md</code> to
 change every repository without such a file.</p>
 <h3 id="skills-and-the-agent-folder">Skills and the .agent/ folder</h3>
-<p><code>coop init</code> creates an agent directory (<code>.claude/</code>, <code>.codex/</code>, <code>.gemini/</code>, <code>.grok/</code>) only for
-each agent you&#39;re signed in to, on any account. To choose them, pass <code>--agents</code>:</p>
+<p><code>coop init</code> creates an agent directory (<code>.claude/</code>, <code>.codex/</code>, <code>.agents/</code> for Antigravity,
+<code>.grok/</code>) only for each agent you&#39;re signed in to, on any account. To choose them, pass <code>--agents</code>:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Skills and the .agent/ folder code example" tabindex="0"><code class="language-bash">coop init --agents claude,codex
 coop init --agents all
 </code></pre></div>
 <p>You can delete an agent&#39;s directory from a repo that doesn&#39;t use it. If you later run that agent
-in a box, co:op copies the workflow skills from <code>.agent/skills</code> into <code>~/.&lt;agent&gt;/skills</code> in the
-box. The agent can write to the copy, and the host source stays unchanged. You need the
-directory again only to run the agent&#39;s own CLI on the host.</p>
+in a box, co:op copies the workflow skills from <code>.agent/skills</code> into the agent&#39;s home in the box,
+like <code>~/.claude/skills</code>, or <code>~/.gemini/skills</code> for Antigravity. The agent can write to the copy,
+and the host source stays unchanged. You need the directory again only to run the agent&#39;s own CLI
+on the host.</p>
 <p>When the repository has the agent&#39;s directory, co:op uses that committed copy as it is, and the
 agent can edit it. If the repo has a <code>.claude/skills</code> directory that isn&#39;t a link, and no
 <code>.agent/skills</code>, <code>coop init</code> keeps <code>.claude/skills</code> as the skills source and adds none of co:op&#39;s

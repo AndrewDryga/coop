@@ -3,15 +3,18 @@ coop v9.0.0-187-g1176bf4-dirty: run coding agents in an isolated box for your pr
 Usage: coop <command> [<args>...]
 
 GET STARTED: sign in, then start an agent
-  coop login <agent>                sign in to Claude, Codex, Gemini, or Grok
-  coop <claude|codex|gemini|grok>   start your agent
+  coop login <agent>                sign in to your agent
+  coop <agent>                      start your agent
 
 THE BOX: an isolated environment for running commands in this project
   coop run -- <command>             run a command in the box
   coop shell                        open a shell in the box
 
 RUN AGENTS: work with a coding agent or a team of agents
-  coop <claude|codex|gemini|grok>   start Claude, Codex, Gemini, or Grok
+  coop antigravity                  start Antigravity
+  coop claude                       start Claude
+  coop codex                        start Codex
+  coop grok                         start Grok
   coop <preset>                     run agents together using a preset
   coop <target> --peer <target>...  start with read-only peer agents
 

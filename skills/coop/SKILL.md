@@ -1,6 +1,6 @@
 ---
 name: coop
-description: Use Coop (co:op) to run Claude Code, Codex, Gemini CLI or Grok in a sandbox, delegate changes to repository forks, and work task queues unattended. Use when the user asks to operate Coop, set up a Coop project, review a Coop fork, or diagnose a Coop launch or loop.
+description: Use Coop (co:op) to run Claude Code, Codex, Antigravity CLI or Grok in a sandbox, delegate changes to repository forks, and work task queues unattended. Use when the user asks to operate Coop, set up a Coop project, review a Coop fork, or diagnose a Coop launch or loop.
 license: MIT
 ---
 

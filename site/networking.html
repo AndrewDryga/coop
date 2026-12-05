@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -56,7 +56,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -393,8 +393,8 @@ precedence over your labels with the same key.</p>
 <td><code>chatgpt.com</code> and <code>auth.openai.com</code>. An API-key account uses <code>api.openai.com</code></td>
 </tr>
 <tr>
-<td><code>coop gemini</code></td>
-<td>the Google model and Code Assist routes that co:op&#39;s Gemini adapter declares for the selected credential type</td>
+<td><code>coop antigravity</code></td>
+<td><code>daily-cloudcode-pa.googleapis.com</code> and <code>www.googleapis.com</code>. A Gemini API key uses <code>generativelanguage.googleapis.com</code></td>
 </tr>
 <tr>
 <td><code>coop grok</code></td>
@@ -430,9 +430,9 @@ update themselves even when their home folders aren&#39;t mounted.</p>
 <td><code>/etc/codex/managed_<wbr/>config.toml</code>, which also turns off Codex&#39;s background server and its updater</td>
 </tr>
 <tr>
-<td>Gemini</td>
-<td>gets <code>general.enableAutoUpdate</code>, <code>general.enableAutoUpdateNotification</code> and <code>privacy.usageStatisticsEnabled</code> off, plus <code>GEMINI_<wbr/>TELEMETRY_<wbr/>ENABLED=false</code></td>
-<td><code>/etc/gemini-cli/settings.json</code></td>
+<td>Antigravity</td>
+<td>has no setting for its updater, and none for telemetry outside editor sessions, which start it with <code>--disable-telemetry</code></td>
+<td>none: <code>agy</code> is installed in a folder the box user can&#39;t write, so its updater skips, and co:op never allows the update host</td>
 </tr>
 <tr>
 <td>Grok</td>
@@ -444,6 +444,8 @@ update themselves even when their home folders aren&#39;t mounted.</p>
 <p>A run that only answers a prompt should produce no blocked requests from these background
 features. If the agent or your project requests one of these hosts directly, co:op records the
 blocked request as usual, and you can inspect it and approve access.</p>
+<p>Antigravity is the exception: outside editor sessions it sends telemetry to <code>play.googleapis.com</code>.
+Filtered networking blocks these requests and records them. With open networking they reach Google.</p>
 <p>Grok may also ask whether it can keep your coding data. That choice is stored on your Grok account,
 not in the box, so co:op doesn&#39;t set it. A box can&#39;t save it either: the
 <a href="#provider-credentials-stay-outside-the-box">provider broker</a> passes only the requests Grok needs
@@ -467,16 +469,16 @@ and the provider folders mounted into the box never contain reusable credentials
 <td>supported</td>
 </tr>
 <tr>
-<td>Gemini&#39;s own plain-file OAuth credentials</td>
+<td>a Google sign-in made with <code>coop login antigravity</code></td>
 <td>supported</td>
 </tr>
 <tr>
-<td>alternate token variables, Vertex credentials, <code>XAI_<wbr/>API_<wbr/>KEY</code></td>
+<td>alternate token variables, <code>XAI_<wbr/>API_<wbr/>KEY</code></td>
 <td>refused, instead of exposed</td>
 </tr>
 <tr>
-<td>a Gemini encrypted-only cache with no credential that co:op can import</td>
-<td>refused</td>
+<td>Vertex AI and Gemini Enterprise accounts</td>
+<td>not supported</td>
 </tr>
 <tr>
 <td>a custom provider base URL</td>

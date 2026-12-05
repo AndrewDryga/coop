@@ -177,7 +177,7 @@ func executeProviderNetworkLiveChild(target agents.Target, marker, attemptFile, 
 	witness := filepath.Join(nativeHome, ".coop-network-mcp.log")
 	command = ag.Headless(cfg, "Call exactly the coop_probe_tool MCP tool once; wait for its result, then respond with exactly "+
 		marker+" and no other text. Do not answer without calling the tool.")
-	command = providerNetworkLiveMCPCommand(strings.TrimRight(cfg.HomeInBox, "/")+"/."+target.Provider+"/.coop-network-mcp.log", command)
+	command = providerNetworkLiveMCPCommand(strings.TrimRight(cfg.HomeInBox, "/")+"/"+agents.HomeDir(target.Provider)+"/.coop-network-mcp.log", command)
 	if _, code, runErr = runProviderNetworkLiveBox(cfg, rt, capture, target.Provider, command, livePromptDeadline); runErr != nil || code != 0 {
 		if errors.Is(runErr, context.DeadlineExceeded) {
 			return fail(liveprovider.ReasonPromptTimeout, "mcp", "timeout", code)
@@ -382,7 +382,7 @@ func prepareProviderNetworkLiveMCP(layout procharness.Layout, selection liveprov
 	if err := build.Run(); err != nil {
 		return "", errors.New("build controlled MCP fixture")
 	}
-	boxProfile := home + "/." + selection.Provider
+	boxProfile := home + "/" + agents.HomeDir(selection.Provider)
 	body, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"coop-probe": map[string]any{
 		"type": "stdio", "command": boxProfile + "/mcpprobe", "args": []string{},
 		"env": map[string]string{"COOP_PROBE_LOG": boxProfile + "/.coop-network-mcp.log"},

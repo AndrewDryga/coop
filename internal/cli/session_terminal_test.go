@@ -89,8 +89,8 @@ func TestSessionTerminalRefusalReadsEachAgentsGrammar(t *testing.T) {
 		{"codex", nil, true},
 		{"codex", []string{"-p", "fix it"}, false}, // rewritten to codex exec
 		{"codex", []string{"--version"}, false},
-		{"gemini", nil, true},
-		{"gemini", []string{"--prompt=fix it"}, false},
+		{"antigravity", nil, true},
+		{"antigravity", []string{"--prompt=fix it"}, false},
 		{"grok", nil, true},
 		{"grok", []string{"--single", "fix it"}, false},
 	} {

@@ -233,7 +233,7 @@ func ParseTarget(s string) (Target, error) {
 		a, _ := Get(provider) // registered: Valid(provider) held above
 		if !SupportsEffort(a) {
 			// The agent's own name title-cased, not DisplayName() — the refusal is about the
-			// token the user typed ("gemini"), not about the product behind it.
+			// token the user typed ("grok"), not about the product behind it.
 			return bad(strings.ToUpper(provider[:1])+provider[1:]+" does not support a reasoning-effort setting",
 				fmt.Sprintf("Remove %q from %q.", "/"+effort, DisplayTarget(raw)), "models")
 		}
@@ -299,7 +299,7 @@ type settingAdvice string
 
 func (a settingAdvice) Error() string { return string(a) }
 
-// list punctuates a set the way a sentence does ("claude, codex, gemini, or grok"). ui.List says
+// list punctuates a set the way a sentence does ("antigravity, claude, codex, or grok"). ui.List says
 // the same thing for the surfaces that own the terminal; this package cannot import it.
 func list(items []string, conj string) string {
 	switch len(items) {
@@ -316,7 +316,7 @@ func list(items []string, conj string) string {
 // isEffortLevel reports whether s is a syntactically valid reasoning-effort token: lowercase
 // letters only (low/medium/high/xhigh/max/minimal, and whatever future levels an agent adds).
 // Only an agent that would quietly drop an unknown level checks it against its own list
-// (EffortSpec.Validate: Claude, Gemini); the rest pass it straight to the agent, like a model id,
+// (EffortSpec.Validate: Claude); the rest pass it straight to the agent, like a model id,
 // so a new level works the day it ships.
 func isEffortLevel(s string) bool {
 	if s == "" {

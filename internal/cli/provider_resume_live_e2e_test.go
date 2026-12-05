@@ -5,10 +5,8 @@ package cli
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -267,6 +265,18 @@ func providerResumeLiveCommand(ag agents.Agent, cfg *config.Config, stage, sessi
 		}
 		return append(command, "-p", prompt), true
 	}
+	if ag.Stream().Format == agents.StreamAntigravityJSON {
+		// agy names the conversation; its stream's init event reports it, and a resume names it.
+		native := ag.Headless(cfg, prompt)
+		if stage != liveResumeFresh {
+			var ok bool
+			if native, ok = ag.HeadlessSession(cfg, prompt, sessionID, true); !ok {
+				return nil, false
+			}
+		}
+		command, streaming := loop.IterationCommand(ag.Name(), native, nil)
+		return command, streaming && (stage != liveResumeFresh || sessionID == "")
+	}
 	if ag.Stream().Format != agents.StreamCodexJSON {
 		return nil, false
 	}
@@ -304,10 +314,62 @@ func providerResumeLiveOutput(ag agents.Agent, expectedID, output string) (sessi
 		}
 		return expectedID, strings.TrimSpace(output), nil
 	}
-	if ag.Stream().Format != agents.StreamCodexJSON {
-		return "", "", errors.New("unsupported native session stream")
+	switch ag.Stream().Format {
+	case agents.StreamCodexJSON:
+		return parseCodexResumeLiveOutput(expectedID, output)
+	case agents.StreamAntigravityJSON:
+		return parseAntigravityResumeLiveOutput(expectedID, output)
 	}
-	return parseCodexResumeLiveOutput(expectedID, output)
+	return "", "", errors.New("unsupported native session stream")
+}
+
+// parseAntigravityResumeLiveOutput reads agy's stream-json: the init event names the conversation,
+// and the one result event closes the run with the whole reply.
+func parseAntigravityResumeLiveOutput(expectedID, output string) (sessionID, reply string, err error) {
+	scanner := bufio.NewScanner(strings.NewReader(output))
+	scanner.Buffer(make([]byte, 64<<10), liveOutputLimit)
+	results := 0
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var event struct {
+			Event          string `json:"event"`
+			ConversationID string `json:"conversation_id"`
+			Result         struct {
+				ConversationID string `json:"conversation_id"`
+				Status         string `json:"status"`
+				Response       string `json:"response"`
+			} `json:"result"`
+		}
+		if json.Unmarshal([]byte(line), &event) != nil {
+			return "", "", errors.New("malformed antigravity live stream")
+		}
+		switch event.Event {
+		case "init":
+			if !agents.ValidSessionID(event.ConversationID) || (sessionID != "" && sessionID != event.ConversationID) {
+				return "", "", errors.New("invalid antigravity live conversation")
+			}
+			sessionID = event.ConversationID
+		case "result":
+			results++
+			if event.Result.Status != "SUCCESS" || event.Result.ConversationID != sessionID {
+				return "", "", errors.New("failed antigravity live stream")
+			}
+			reply = strings.TrimSpace(event.Result.Response)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", "", errors.New("oversized antigravity live stream")
+	}
+	if expectedID != "" && (!agents.ValidSessionID(expectedID) || sessionID != expectedID) {
+		return "", "", errors.New("antigravity resumed the wrong conversation")
+	}
+	if results != 1 || !agents.ValidSessionID(sessionID) || reply == "" {
+		return "", "", errors.New("incomplete antigravity live stream")
+	}
+	return sessionID, reply, nil
 }
 
 func parseCodexResumeLiveOutput(expectedID, output string) (sessionID, reply string, err error) {
@@ -390,7 +452,7 @@ func TestProviderResumeLiveContract(t *testing.T) {
 		if err := os.WriteFile(cfg.EnvFile(), []byte("GEMINI_API_KEY=test-key\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		selection := liveprovider.Selection{Provider: "gemini", Account: "default"}
+		selection := liveprovider.Selection{Provider: "antigravity", Account: "default"}
 		networkHome, err := providerResumeNetworkStateHome(cfg, selection, host)
 		if err != nil || networkHome != host {
 			t.Fatalf("brokered key network home = %q, %v; want %q", networkHome, err, host)
@@ -401,7 +463,7 @@ func TestProviderResumeLiveContract(t *testing.T) {
 		}
 		for _, stage := range []string{liveResumeFresh, liveResumeContinue} {
 			spec := liveprovider.ChildSpec{
-				Target: "gemini", Workflow: liveWorkflowResume, Stage: stage,
+				Target: "antigravity", Workflow: liveWorkflowResume, Stage: stage,
 				SessionID: id, SessionFile: filepath.Join(layout.State, "provider-session-id"),
 			}
 			env, err := providerResumeChildEnvironment(layout, networkHome, spec)
@@ -453,6 +515,24 @@ func TestProviderResumeLiveContract(t *testing.T) {
 			t.Fatalf("invalid codex stream accepted: %q", invalid)
 		}
 	}
+	initEvent := `{"event":"init","conversation_id":"` + id + `","init":{"model":"gemini-3.8-flash"}}` + "\n"
+	result := func(status string) string {
+		return `{"event":"result","result":{"conversation_id":"` + id + `","status":"` + status + `","response":"` + marker + `"}}` + "\n"
+	}
+	conversation := initEvent +
+		`{"event":"step_update","step_update":{"conversation_id":"` + id + `","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"` + marker + `"}}` + "\n" +
+		result("SUCCESS")
+	if gotID, gotReply, err := parseAntigravityResumeLiveOutput("", conversation); err != nil || gotID != id || gotReply != marker {
+		t.Fatalf("parse fresh antigravity stream = %q, %q, %v", gotID, gotReply, err)
+	}
+	if _, _, err := parseAntigravityResumeLiveOutput("018f6352-6281-7ae1-b1d5-07c3399de43d", conversation); err == nil {
+		t.Fatal("antigravity stream for a different resumed conversation was accepted")
+	}
+	for _, invalid := range []string{`not-json`, initEvent, initEvent + result("ERROR"), initEvent + result("SUCCESS") + result("SUCCESS"), result("SUCCESS")} {
+		if _, _, err := parseAntigravityResumeLiveOutput(id, invalid); err == nil {
+			t.Fatalf("invalid antigravity stream accepted: %q", invalid)
+		}
+	}
 
 	for _, name := range agents.Names() {
 		ag, _ := agents.Get(name)
@@ -468,7 +548,10 @@ func TestProviderResumeLiveContract(t *testing.T) {
 		if ag.PresetSessionID() && (!resumeCommandHasPair(command, "--session-id", id) || !resumeCommandHasPair(command, "-p", marker)) {
 			t.Errorf("%s fresh command does not pin the session and prompt: %q", name, command)
 		}
-		if !ag.PresetSessionID() && (!slices.Contains(command, "--json") || len(command) < 3 || command[1] != "exec") {
+		if name == "codex" && (!slices.Contains(command, "--json") || len(command) < 3 || command[1] != "exec") {
+			t.Errorf("%s fresh command does not expose its native session stream: %q", name, command)
+		}
+		if name == "antigravity" && (!resumeCommandHasPair(command, "--output-format", "stream-json") || !resumeCommandHasPair(command, "-p", marker) || slices.Contains(command, "--conversation")) {
 			t.Errorf("%s fresh command does not expose its native session stream: %q", name, command)
 		}
 	}
@@ -482,12 +565,19 @@ func TestProviderResumeLiveContract(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s has no exact resume command", name)
 			}
-			if name == "codex" {
+			switch name {
+			case "codex":
 				if len(command) < 4 || command[1] != "exec" || command[2] != "resume" || command[3] != id || !slices.Contains(command, "--json") {
 					t.Fatalf("Codex resume did not use its exact native stream: %q", command)
 				}
-			} else if !resumeCommandHasPair(command, "--resume", id) {
-				t.Fatalf("%s resume did not use the exact native id: %q", name, command)
+			case "antigravity":
+				if !resumeCommandHasPair(command, "--conversation", id) || !resumeCommandHasPair(command, "--output-format", "stream-json") {
+					t.Fatalf("Antigravity resume did not use its exact native stream: %q", command)
+				}
+			default:
+				if !resumeCommandHasPair(command, "--resume", id) {
+					t.Fatalf("%s resume did not use the exact native id: %q", name, command)
+				}
 			}
 		})
 	}
@@ -564,19 +654,14 @@ func seedProviderResumeLiveSession(t *testing.T, cfg *config.Config, provider, i
 	if err != nil {
 		t.Fatal(err)
 	}
-	var path, body, markerPath string
+	var path, body string
 	switch provider {
 	case "claude":
 		path = filepath.Join(home, "projects", agents.ClaudeProjectKey(ws), id+".jsonl")
 		body = "{}\n"
-	case "codex":
+	case "codex", "antigravity":
+		// Both resume the exact native id they reported, with no history lookup.
 		return
-	case "gemini":
-		projectHash := fmt.Sprintf("%x", sha256.Sum256([]byte(ws)))
-		bucket := filepath.Join(home, "tmp", projectHash)
-		markerPath = filepath.Join(bucket, ".project_root")
-		path = filepath.Join(bucket, "chats", "session.jsonl")
-		body = `{"sessionId":"` + id + `","projectHash":"` + projectHash + `"}` + "\n"
 	case "grok":
 		bucket := filepath.Join(home, "sessions", "live")
 		if err := os.MkdirAll(bucket, 0o700); err != nil {
@@ -592,11 +677,6 @@ func seedProviderResumeLiveSession(t *testing.T, cfg *config.Config, provider, i
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
-	}
-	if markerPath != "" {
-		if err := os.WriteFile(markerPath, []byte(ws+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

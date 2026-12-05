@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -56,7 +56,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -346,10 +346,11 @@ A filtered run&#39;s image must be built on co:op&#39;s client image. A box imag
 <ol>
 <li>It runs as a non-root user. Claude Code refuses <code>--dangerously-skip-permissions</code> as root.</li>
 <li>That user&#39;s home is <code>/home/node</code>. co:op mounts the selected provider folders from
-<code>~/.config/coop/agents/</code> at <code>$HOME/.claude</code>, <code>$HOME/.codex</code>, <code>$HOME/.gemini</code> and <code>$HOME/.grok</code>.
+<code>~/.config/coop/agents/</code> at <code>$HOME/.claude</code>, <code>$HOME/.codex</code>, <code>$HOME/.gemini</code> (Antigravity&#39;s)
+and <code>$HOME/.grok</code>.
 On a different base, set <code>COOP_HOME_IN_BOX=/home/&lt;user&gt;</code>.</li>
-<li><code>claude</code>, <code>codex</code>, <code>gemini</code> and <code>grok</code> are on <code>PATH</code> (the first three need Node), plus the ACP
-adapters if you want <code>coop acp</code>. Grok&#39;s ACP adapter is the <code>grok</code> binary.</li>
+<li><code>claude</code>, <code>codex</code>, <code>agy</code> and <code>grok</code> are on <code>PATH</code> (the first two need Node), plus the ACP
+adapters if you want <code>coop acp</code>. The <code>agy</code> and <code>grok</code> binaries are their own ACP adapters.</li>
 <li>It runs <code>git config --system --add safe.directory &#39;*&#39;</code> so Git can use the repository files
 owned by your host user. They normally appear at the repo&#39;s path on your computer. New remote
 sessions use <code>/workspace</code> inside their private boxes.</li>
@@ -363,13 +364,19 @@ contract:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">Dockerfile</p><pre class="code" role="region" aria-label="The box contract code example" tabindex="0" data-copy-source=""><code class="language-dockerfile">FROM &lt;your-language-base&gt;
 RUN &lt;install your toolchain&gt; \
  &amp;&amp; npm install -g @anthropic-ai/claude-code@2.1.335 \
-      @openai/codex@0.172.0 @google/gemini-cli@0.72.0 \
+      @openai/codex@0.172.0 \
       @agentclientprotocol/claude-agent-acp@0.114.0 \
       @agentclientprotocol/codex-acp@2.13.0 \
  &amp;&amp; url=https://storage.googleapis.com/grok-build-public-artifacts \
  &amp;&amp; curl -fsSL &#34;$url/cli/grok-1.0.100-linux-$(uname -m).gz&#34; \
       | gunzip &gt; /usr/local/bin/grok \
  &amp;&amp; chmod 755 /usr/local/bin/grok \
+ &amp;&amp; url=https://storage.googleapis.com/antigravity-public/antigravity-cli \
+ &amp;&amp; case &#34;$(uname -m)&#34; in x86_64) agy=linux-x64/cli_linux_x64 ;; \
+      *) agy=linux-arm/cli_linux_arm64 ;; esac \
+ &amp;&amp; curl -fsSL &#34;$url/1.5.24-5270640559783936/$agy.tar.gz&#34; \
+      | tar -xzO antigravity &gt; /usr/local/bin/agy \
+ &amp;&amp; chmod 755 /usr/local/bin/agy \
  &amp;&amp; git config --system --add safe.directory &#39;*&#39;
 ARG COOP_BOX_UID=1000
 ARG COOP_BOX_GID=1000
@@ -394,10 +401,12 @@ to project Dockerfiles. When you build <code>COOP_BASE_IMAGE</code> separately, 
 yourself.</p>
 <p>The skeleton pins the client versions checked for this co:op release. Update those versions when
 you update co:op, or <a href="#inherit-coops-base">inherit co:op&#39;s base</a>, which supplies the clients.</p>
-<p>Images based on co:op include Gemini&#39;s settings in the root-owned <code>/etc/gemini-cli/</code> folder. An
-independent image needs <code>thinking/low.json</code>, <code>thinking/high.json</code> and <code>login.json</code> there too.
-co:op uses them to set thinking effort for each call and to restrict tools during sign-in, and
-Gemini ignores system settings inside a user-owned home.</p>
+<p>Install <code>agy</code> in a folder the box user can&#39;t write, as above: Antigravity CLI replaces its own
+binary in the background whenever it can. Images based on co:op also carry
+<code>/etc/coop/antigravity-family.sh</code>, which co:op&#39;s <code>agy</code> launcher runs before every start. It points
+<code>agy</code> at the selected account, API key or Google sign-in. An independent image must copy that file
+from co:op&#39;s base image and run it with <code>.</code> before starting <code>agy</code>, or Antigravity accounts can&#39;t
+sign in there.</p>
 <p>Before starting a command, co:op&#39;s startup scripts check that Claude&#39;s selected account settings
 and trust configuration are ready. Rebuild images that inherit from co:op to get this check. An
 independent startup script does not provide it.</p>
@@ -436,13 +445,19 @@ top:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">Dockerfile</p><pre class="code" role="region" aria-label="Reusing a devcontainer code example" tabindex="0" data-copy-source=""><code class="language-dockerfile"># The team&#39;s source of truth for the environment.
 FROM your-devcontainer-image
 RUN npm install -g @anthropic-ai/claude-code@2.1.335 \
-      @openai/codex@0.172.0 @google/gemini-cli@0.72.0 \
+      @openai/codex@0.172.0 \
       @agentclientprotocol/claude-agent-acp@0.114.0 \
       @agentclientprotocol/codex-acp@2.13.0 \
  &amp;&amp; url=https://storage.googleapis.com/grok-build-public-artifacts \
  &amp;&amp; curl -fsSL &#34;$url/cli/grok-1.0.100-linux-$(uname -m).gz&#34; \
       | gunzip &gt; /usr/local/bin/grok \
  &amp;&amp; chmod 755 /usr/local/bin/grok \
+ &amp;&amp; url=https://storage.googleapis.com/antigravity-public/antigravity-cli \
+ &amp;&amp; case &#34;$(uname -m)&#34; in x86_64) agy=linux-x64/cli_linux_x64 ;; \
+      *) agy=linux-arm/cli_linux_arm64 ;; esac \
+ &amp;&amp; curl -fsSL &#34;$url/1.5.24-5270640559783936/$agy.tar.gz&#34; \
+      | tar -xzO antigravity &gt; /usr/local/bin/agy \
+ &amp;&amp; chmod 755 /usr/local/bin/agy \
  &amp;&amp; git config --system --add safe.directory &#39;*&#39;
 USER &lt;the devcontainer&#39;s non-root user&gt;
 # If that user&#39;s home isn&#39;t /home/node,

@@ -5,8 +5,6 @@ package box
 import (
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -14,8 +12,8 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
-// Codex checks the rendered user-level role directory through rejected parser canaries; Gemini
-// counts the loaded role, and Grok reports it by name. Claude's offline validator is given its
+// Codex checks the rendered user-level role directory through rejected parser canaries, and Grok
+// reports the role by name. Claude's offline validator is given its
 // role directory explicitly: it proves the file parses, not automatic discovery by a lead.
 // Needs the locked client image from `coop net setup`.
 func TestRuntimeNativeRolesAreCheckedByPinnedClients(t *testing.T) {
@@ -53,20 +51,6 @@ func TestRuntimeNativeRolesAreCheckedByPinnedClients(t *testing.T) {
 			func(out string) bool {
 				return strings.Contains(out, "coop-syntax.toml") && strings.Contains(out, "unknown field `not_a_field`") &&
 					!strings.Contains(out, "coop-thinker.toml")
-			}},
-		// Gemini reports how many agents it loaded: the count without the rendered file, then with it,
-		// must differ by exactly that one agent.
-		{"gemini", "gemini-3.5-flash", `export GEMINI_API_KEY=unused GEMINI_CLI_TRUST_WORKSPACE=true; ` +
-			`mv "$HOME/.gemini/agents/coop-thinker.md" /tmp/held.md && timeout 20 gemini --debug -p ping | grep -o "Loaded with [0-9]* agents"; ` +
-			`mv /tmp/held.md "$HOME/.gemini/agents/coop-thinker.md" && timeout 20 gemini --debug -p ping | grep -E "Loaded with [0-9]* agents|Error loading user agent"`,
-			nil, func(out string) bool {
-				counts := regexp.MustCompile(`Loaded with (\d+) agents`).FindAllStringSubmatch(out, -1)
-				if len(counts) != 2 || strings.Contains(out, "Error loading user agent") {
-					return false
-				}
-				before, _ := strconv.Atoi(counts[0][1])
-				after, _ := strconv.Atoi(counts[1][1])
-				return after == before+1
 			}},
 		{"grok", "grok-4.5", `grok inspect --json`, nil, func(out string) bool {
 			return strings.Contains(out, `"name": "coop-thinker"`)

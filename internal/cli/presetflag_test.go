@@ -17,7 +17,7 @@ func cliFrontier() *preset.Preset {
 		Name: "frontier", LeadTargets: []agents.Target{{Provider: "claude", Model: "claude-fable-5", Accounts: []string{"work"}}},
 		Roles: []preset.Role{
 			{Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "codex", Model: "gpt-5.5"}}},
-			{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "gemini", Model: "gemini-3.5-flash"}}},
+			{Name: "fast", Mode: preset.ModeDelegate, Targets: []agents.Target{{Provider: "antigravity", Model: "gemini-3.8-flash"}}},
 			{Name: "thinker", Mode: preset.ModeNative, Targets: []agents.Target{{Provider: "claude", Model: "claude-opus-4-8"}}, Subagent: "deep-reasoner"},
 		},
 	}
@@ -29,8 +29,8 @@ func TestPresetLeadAgent(t *testing.T) {
 	if got := presetLeadAgent(p, "claude", false); got != "claude" {
 		t.Errorf("defaulted agent under preset = %q, want the preset lead claude", got)
 	}
-	if got := presetLeadAgent(p, "gemini", true); got != "gemini" {
-		t.Errorf("explicit agent = %q, want gemini (explicit wins over the preset lead)", got)
+	if got := presetLeadAgent(p, "antigravity", true); got != "antigravity" {
+		t.Errorf("explicit agent = %q, want antigravity (explicit wins over the preset lead)", got)
 	}
 	if got := presetLeadAgent(nil, "codex", false); got != "codex" {
 		t.Errorf("no preset = %q, want the given default codex", got)
@@ -56,8 +56,8 @@ func TestApplyPresetPrecedence(t *testing.T) {
 	if got := a.cfg.ModelFor("codex"); got != "" {
 		t.Errorf("critic (codex) model in global config = %q, want \"\" (roles ride the wrapper, not global config)", got)
 	}
-	if got := a.cfg.ModelFor("gemini"); got != "" {
-		t.Errorf("fast (gemini) model in global config = %q, want \"\"", got)
+	if got := a.cfg.ModelFor("antigravity"); got != "" {
+		t.Errorf("fast (antigravity) model in global config = %q, want \"\"", got)
 	}
 	// The role's model is carried on its own target for the wrapper env.
 	if got := p.Roles[0].Primary().String(); got != "codex:gpt-5.5" {
@@ -80,14 +80,14 @@ func TestApplyPresetPrecedence(t *testing.T) {
 	}
 
 	// A different effective lead: the preset's lead model/credentials must NOT transfer
-	// (claude's model id pinned onto gemini would be nonsense).
+	// (claude's model id pinned onto antigravity would be nonsense).
 	b := &app{cfg: &config.Config{ConfigDir: t.TempDir()}}
-	b.applyPreset(cliFrontier(), "gemini")
-	if got := b.cfg.ModelFor("gemini"); got != "" {
-		t.Errorf("gemini lead model = %q, want \"\" (the claude lead's model must not transfer)", got)
+	b.applyPreset(cliFrontier(), "antigravity")
+	if got := b.cfg.ModelFor("antigravity"); got != "" {
+		t.Errorf("antigravity lead model = %q, want \"\" (the claude lead's model must not transfer)", got)
 	}
-	if got := b.cfg.ActiveProfile("gemini"); got != "default" {
-		t.Errorf("gemini lead credential = %q, want default (the claude lead's 'work' must not transfer)", got)
+	if got := b.cfg.ActiveProfile("antigravity"); got != "default" {
+		t.Errorf("antigravity lead credential = %q, want default (the claude lead's 'work' must not transfer)", got)
 	}
 }
 

@@ -154,7 +154,7 @@ func TestRepositoryCopiesValidateRelocatedLinks(t *testing.T) {
 			if err := os.Symlink(target, filepath.Join(source, "alias")); err != nil {
 				t.Fatal(err)
 			}
-			mounts, dirs, err := synthSkillsMounts(repo, "/home/node", copies, []string{"codex", "gemini"})
+			mounts, dirs, err := synthSkillsMounts(repo, "/home/node", copies, []string{"codex", "antigravity"})
 			for _, dir := range dirs {
 				t.Cleanup(func() { _ = os.RemoveAll(dir) })
 			}
@@ -190,7 +190,7 @@ func TestRepositoryCopiesKeepProtectedDescendantsOutOfEverySyntheticHome(t *test
 	writeCopyFixture(t, filepath.Join(skills, "private", ".coopignore"), "token.txt\n")
 	writeCopyFixture(t, filepath.Join(skills, "private", "token.txt"), "private token")
 
-	mounts, dirs, err := synthSkillsMounts(repo, "/home/node", copies, []string{"codex", "gemini"})
+	mounts, dirs, err := synthSkillsMounts(repo, "/home/node", copies, []string{"codex", "antigravity"})
 	for _, dir := range dirs {
 		t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	}

@@ -36,7 +36,7 @@ func source(provider string) UsageReportSource {
 		s.Organization = "org-work"
 	case "grok":
 		s.Team = "team-work"
-	case "gemini":
+	case "antigravity":
 		s.KeyEnv = ""
 		s.Project = "billing-project"
 		s.BillingTable = "billing-project.billing.export"
@@ -92,27 +92,27 @@ func TestReportConfigurationIsOptInStrictAndBounded(t *testing.T) {
 }
 
 func TestReportSourcesValidateWithoutReadingSecrets(t *testing.T) {
-	for _, provider := range []string{"codex", "claude", "grok", "gemini"} {
+	for _, provider := range []string{"codex", "claude", "grok", "antigravity"} {
 		if !validSource(source(provider)) {
 			t.Fatal(provider)
 		}
 	}
-	s := source("gemini")
+	s := source("antigravity")
 	s.BillingTable = "billing-project.billing.export`; DROP TABLE x"
 	if validSource(s) {
 		t.Fatal("accepted SQL identifier injection")
 	}
-	s = source("gemini")
+	s = source("antigravity")
 	s.MaximumBytesBilled = 0
 	if validSource(s) {
 		t.Fatal("unbounded billed query")
 	}
-	s = source("gemini")
+	s = source("antigravity")
 	s.SKUIds = nil
 	if validSource(s) {
 		t.Fatal("unfiltered cloud spending")
 	}
-	s = source("gemini")
+	s = source("antigravity")
 	s.GcloudAccount = "--impersonate-service-account=evil"
 	if validSource(s) {
 		t.Fatal("gcloud argument injection")
@@ -237,7 +237,7 @@ func TestReportXAIUsesActualUSDAndRejectsTruncation(t *testing.T) {
 }
 
 func TestReportGoogleQueryIsScopedBoundedAndReadOnly(t *testing.T) {
-	s := source("gemini")
+	s := source("antigravity")
 	r := UsageReport{Source: s, Start: time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -30), End: time.Now().UTC().Truncate(24 * time.Hour)}
 	useTransport(t, func(req *http.Request) (*http.Response, error) {
 		data, _ := io.ReadAll(req.Body)
@@ -260,7 +260,7 @@ func TestReportGoogleQueryIsScopedBoundedAndReadOnly(t *testing.T) {
 func TestReportGoogleNeverInventsZeroOrIgnoresCurrency(t *testing.T) {
 	for _, body := range []string{`{"jobComplete":false}`, `{"jobComplete":true,"totalRows":"1","rows":[{"f":[{"v":"0"},{"v":"0"},{"v":"0"}]}]}`, `{"jobComplete":true,"totalRows":"1","rows":[{"f":[{"v":"10"},{"v":"4.50"},{"v":"1"}]}]}`} {
 		useTransport(t, func(*http.Request) (*http.Response, error) { return response(body), nil })
-		r := UsageReport{Source: source("gemini")}
+		r := UsageReport{Source: source("antigravity")}
 		if err := readGoogle(context.Background(), "key", &r); err == nil {
 			t.Fatal(body)
 		}

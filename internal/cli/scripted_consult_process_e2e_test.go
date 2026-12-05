@@ -342,7 +342,7 @@ func TestProviderScriptedConsultTimeoutAndOverflowMatrix(t *testing.T) {
 				replyOverflow := strings.Contains(result.Stderr, "reply exceeded") ||
 					(peer == "codex" && strings.Contains(result.Stderr, "Codex output exceeded")) ||
 					(peer == "claude" && strings.Contains(result.Stderr, "Claude output exceeded")) ||
-					(peer == "gemini" && strings.Contains(result.Stderr, "Gemini output exceeded")) ||
+					(peer == "antigravity" && strings.Contains(result.Stderr, "Antigravity output exceeded")) ||
 					(peer == "grok" && strings.Contains(result.Stderr, "Grok output exceeded"))
 				if result.Err != nil || result.ExitCode != 1 || len(result.Stdout) > 64<<10 ||
 					!replyOverflow || !strings.Contains(result.Stderr, "diagnostics exceeded") {
@@ -421,15 +421,15 @@ func TestProviderScriptedConsultConstructedPromptBound(t *testing.T) {
 
 func TestProviderScriptedConsultLoopTelemetry(t *testing.T) {
 	suite := newDirectProcessSuite(t)
-	lead := providerPairLead(suite.providers, "codex", "gemini")
+	lead := providerPairLead(suite.providers, "codex", "antigravity")
 	presetName := "consult-telemetry"
-	persona := suite.writeConsultPairPreset(t, presetName, lead, "codex", "gemini")
+	persona := suite.writeConsultPairPreset(t, presetName, lead, "codex", "antigravity")
 	loopConfig := filepath.Join(suite.layout.Repo, ".agent", "loop.yaml")
 	if err := os.WriteFile(loopConfig, []byte("work:\n  command: [fixture-consult]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	codexTarget := providerPairTarget("codex")
-	geminiTarget := providerPairTarget("gemini")
+	antigravityTarget := providerPairTarget("antigravity")
 
 	cases := []struct {
 		name       string
@@ -473,22 +473,22 @@ func TestProviderScriptedConsultLoopTelemetry(t *testing.T) {
 			name: "failed codex and provider without usage metadata",
 			calls: []consultCallSpec{
 				{Target: "advisor", Mode: "fresh", Prompt: "failed usage question", ExitCode: 23},
-				{Target: "gemini", Mode: "fresh", Prompt: "plain usage question", ExitCode: 0},
+				{Target: "antigravity", Mode: "fresh", Prompt: "plain usage question", ExitCode: 0},
 			},
 			steps: func() []consultStepSpec {
 				prompt := consultPersonaPrompt(persona, "failed usage question")
 				codexFailure := consultPairStep(codexTarget, "fresh", "ordinary", prompt, "")
-				geminiFailure := consultPairStep(geminiTarget, "fresh", "ordinary", prompt, "")
+				antigravityFailure := consultPairStep(antigravityTarget, "fresh", "ordinary", prompt, "")
 				return []consultStepSpec{
 					codexFailure, codexFailure,
-					geminiFailure, geminiFailure,
-					consultDirectStep("gemini", "fresh", "usable", "plain usage question", "plain reply"),
+					antigravityFailure, antigravityFailure,
+					consultDirectStep("antigravity", "fresh", "usable", "plain usage question", "plain reply"),
 				}
 			}(),
 			wantHealth: []loop.PeerRecord{
 				{Role: "advisor", Provider: "codex", Model: codexTarget.Model, Outcome: "failed", Attempts: 2},
-				{Role: "advisor", Provider: "gemini", Model: geminiTarget.Model, Outcome: "failed", Attempts: 2},
-				{Role: "gemini", Provider: "gemini", Model: directProviderContracts["gemini"].models[0], Outcome: "success", Attempts: 1},
+				{Role: "advisor", Provider: "antigravity", Model: antigravityTarget.Model, Outcome: "failed", Attempts: 2},
+				{Role: "antigravity", Provider: "antigravity", Model: directProviderContracts["antigravity"].models[0], Outcome: "success", Attempts: 1},
 			},
 		},
 	}
@@ -599,11 +599,11 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 	suite := newDirectProcessSuite(t)
 
 	t.Run("unauthenticated ad hoc peer fails before runtime", func(t *testing.T) {
-		disableProcessCredential(t, suite, "gemini")
-		result, trace := suite.session(t, []string{"claude", "--peer", "gemini"}, processScenario("claude", nil, 0, ""))
+		disableProcessCredential(t, suite, "antigravity")
+		result, trace := suite.session(t, []string{"claude", "--peer", "antigravity"}, processScenario("claude", nil, 0, ""))
 		// A missing login is a failed job, not rejected input: exit 1.
 		if result.Err != nil || result.ExitCode != 1 || len(trace) != 0 ||
-			!strings.Contains(result.Stderr, "Gemini needs a usable account") {
+			!strings.Contains(result.Stderr, "Antigravity needs a usable account") {
 			t.Fatalf("unauthenticated peer rejection = exit %d err %v trace %d\nstderr:\n%s", result.ExitCode, result.Err, len(trace), result.Stderr)
 		}
 	})
@@ -632,7 +632,7 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		scenario := consultProcessScenario("claude", suite.providers,
-			[]consultCallSpec{{Target: "gemini", Mode: "fresh", Prompt: "out of scope", ExitCode: 2}}, nil)
+			[]consultCallSpec{{Target: "antigravity", Mode: "fresh", Prompt: "out of scope", ExitCode: 2}}, nil)
 		result, trace := suite.session(t, []string{"claude", "--peer", "codex"}, scenario)
 		if result.Err != nil || result.ExitCode != 2 || !strings.Contains(result.Stderr, "not in this run's credential scope") {
 			t.Fatalf("unlisted peer rejection = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
@@ -647,16 +647,16 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 	})
 
 	t.Run("unmounted fallback is skipped before available dispatch", func(t *testing.T) {
-		disableProcessCredential(t, suite, "gemini")
+		disableProcessCredential(t, suite, "antigravity")
 		name := "missing-fallback"
-		persona := suite.writeConsultPairPreset(t, name, "claude", "codex", "gemini")
+		persona := suite.writeConsultPairPreset(t, name, "claude", "codex", "antigravity")
 		target := providerPairTarget("codex")
 		question := "available rung question"
 		scenario := consultProcessScenario("claude", suite.providers,
 			[]consultCallSpec{{Target: "advisor", Mode: "fresh", Prompt: question, ExitCode: 0}},
 			[]consultStepSpec{consultPairStep(target, "fresh", "usable", consultPersonaPrompt(persona, question), "available rung reply")})
 		result, trace := suite.session(t, []string{name}, scenario)
-		if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stderr, "skipping gemini") {
+		if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stderr, "skipping antigravity") {
 			t.Fatalf("missing fallback handling = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
 		}
 		starts := processEvents(trace, "peer", "start")
@@ -664,7 +664,7 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 			t.Fatalf("missing fallback peer starts = %#v", starts)
 		}
 		run := oneProcessEvent(t, trace, "runtime", "run")
-		missingSource := processNativeHome(t, suite.layout, "gemini", "personal", suite.layout.Repo)
+		missingSource := processNativeHome(t, suite.layout, "antigravity", "personal", suite.layout.Repo)
 		for _, mount := range run.Run.Mounts {
 			if mount.Source == missingSource {
 				t.Fatalf("unauthenticated fallback credential was mounted: %#v", mount)
@@ -673,9 +673,9 @@ func TestProviderScriptedConsultScopeFailures(t *testing.T) {
 	})
 
 	t.Run("all unmounted role targets fail before provider dispatch", func(t *testing.T) {
-		disableProcessCredential(t, suite, "gemini")
+		disableProcessCredential(t, suite, "antigravity")
 		name := "all-targets-missing"
-		writeSingleConsultPreset(t, suite.layout.Repo, name, "claude", "gemini")
+		writeSingleConsultPreset(t, suite.layout.Repo, name, "claude", "antigravity")
 		scenario := consultProcessScenario("claude", suite.providers,
 			[]consultCallSpec{{Target: "advisor", Mode: "fresh", Prompt: "no mounted target", ExitCode: 2}}, nil)
 		result, trace := suite.session(t, []string{name}, scenario)
@@ -1099,7 +1099,7 @@ func assertConsultMounts(t *testing.T, suite *directProcessSuite, run *processTr
 		default:
 			for _, provider := range []string{lead, peer} {
 				wantSource := processNativeHome(t, suite.layout, provider, "personal", suite.layout.Repo)
-				if m.Source == wantSource && m.Target == "<container>/home/node/."+provider && !m.ReadOnly {
+				if m.Source == wantSource && m.Target == "<container>/home/node/"+agents.HomeDir(provider) && !m.ReadOnly {
 					credentials[provider] = true
 				}
 			}
@@ -1158,8 +1158,11 @@ func consultTraceArgv(provider, delivery, model, effort, prompt, sessionHash str
 	sessionFlag := "--session-id"
 	if delivery == "resume" {
 		sessionFlag = "--resume"
-		if provider == "codex" {
+		switch provider {
+		case "codex":
 			return []string{"codex", value("exec"), value("resume"), "--enable", value("use_legacy_landlock"), sessionHash, "-c", value("sandbox_mode=read-only"), "--model", value(model), "-c", value("model_reasoning_effort=" + effort), "--json", "--", value(prompt)}
+		case "antigravity":
+			return []string{"agy", "--mode", value("plan"), "--conversation", sessionHash, "--model", value(model), "--effort", value(effort), "--output-format", value("stream-json"), "-p", value(prompt)}
 		}
 	}
 	switch provider {
@@ -1167,8 +1170,9 @@ func consultTraceArgv(provider, delivery, model, effort, prompt, sessionHash str
 		return []string{"claude", "-p", "--permission-mode", value("plan"), sessionFlag, sessionHash, "--output-format", value("json"), "--model", value(model), "--effort", value(effort), "--", value(prompt)}
 	case "codex":
 		return []string{"codex", value("exec"), "--enable", value("use_legacy_landlock"), "-s", value("read-only"), "--model", value(model), "-c", value("model_reasoning_effort=" + effort), "--json", "--", value(prompt)}
-	case "gemini":
-		return []string{"gemini", "--approval-mode", value("plan"), sessionFlag, sessionHash, "-o", value("stream-json"), "--model", value(model), "-p", value(prompt)}
+	case "antigravity":
+		// agy names the conversation itself, so a fresh call carries none.
+		return []string{"agy", "--mode", value("plan"), "--model", value(model), "--effort", value(effort), "--output-format", value("stream-json"), "-p", value(prompt)}
 	case "grok":
 		return []string{"grok", "--tools", value("read_file,grep,list_dir"), sessionFlag, sessionHash, "--output-format", value("streaming-json"), "--model", value(model), "--reasoning-effort", value(effort), "-p", value(prompt)}
 	default:

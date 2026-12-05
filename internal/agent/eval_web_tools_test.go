@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,51 +84,5 @@ func assertEvalWebFlags(t *testing.T, argv, flags []string, enabled bool) {
 	}
 	if found != enabled {
 		t.Fatalf("eval policy %t: expected flags %q in %q", enabled, flags, argv)
-	}
-}
-
-func TestEvalWebToolsGeminiPreservesSettingsAndEffort(t *testing.T) {
-	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node"}
-	settingsPath := filepath.Join(cfg.AgentDir("gemini"), "settings.json")
-	original := `{"tools":{"exclude":["custom_tool","web_fetch"],"sandbox":false},"model":{"name":"gemini-3.5-flash"}}`
-	mustWrite(t, settingsPath, original)
-	a, _ := Get("gemini")
-	for _, effort := range []string{"", "low", "high"} {
-		cfg.SetActiveEffort("gemini", effort)
-		for _, enabled := range []bool{false, true} {
-			cfg.EvalDisableWebTools = enabled
-			wiring, err := a.MCP(cfg, "/app")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got struct {
-				Tools struct {
-					Exclude []string `json:"exclude"`
-					Sandbox bool     `json:"sandbox"`
-				} `json:"tools"`
-				Model struct{ Name string } `json:"model"`
-			}
-			if err := json.Unmarshal([]byte(wiring.Mounts[0].Content), &got); err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Contains(got.Tools.Exclude, "custom_tool") || !slices.Contains(got.Tools.Exclude, "web_fetch") ||
-				slices.Contains(got.Tools.Exclude, "google_web_search") != enabled || got.Tools.Sandbox || got.Model.Name != "gemini-3.5-flash" {
-				t.Fatalf("policy %t lost settings: %+v", enabled, got)
-			}
-			if effort != "" && !slices.ContainsFunc(wiring.Env, func(env string) bool {
-				return strings.HasPrefix(env, "GEMINI_CLI_SYSTEM_SETTINGS_PATH=") && strings.HasSuffix(env, "/thinking/"+effort+".json")
-			}) {
-				t.Fatalf("effort %s lost: %v", effort, wiring.Env)
-			}
-		}
-	}
-	data, err := os.ReadFile(settingsPath)
-	if err != nil || string(data) != original {
-		t.Fatalf("host settings changed: %v", err)
-	}
-	for _, malformed := range []string{`{"tools":true}`, `{"tools":{"exclude":"web_fetch"}}`} {
-		if _, err := ensureGeminiBoxDefaults(malformed, true); err == nil {
-			t.Fatalf("malformed tools silently accepted: %s", malformed)
-		}
 	}
 }

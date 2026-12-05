@@ -2,8 +2,8 @@
 name: provider-live-e2e
 description: Probe installed upstream CLIs with isolated read-only, native-resume, and task-completion workflows
 subsystem: testing
-sources: [Makefile, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/box/image.go, internal/box/run.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/orchestration.go, internal/testutil/liveprovider/cleanup.go, internal/cli/provider_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/loop/live_stream_probe.go, internal/loop/provider_accounts_live_e2e_test.go, internal/loop/provider_accounts_live_credentials_test.go, internal/cli/provider_loop_task_channel_live_test.go, internal/cli/provider_loop_task_observation_live_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, live_selection_test.go]
-updated: 2026-11-17
+sources: [Makefile, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/box/image.go, internal/box/run.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/orchestration.go, internal/testutil/liveprovider/cleanup.go, internal/cli/provider_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/loop/live_stream_probe.go, internal/loop/provider_accounts_live_e2e_test.go, internal/loop/provider_accounts_live_credentials_test.go, internal/cli/provider_loop_task_channel_live_test.go, internal/cli/provider_loop_task_observation_live_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, live_selection_test.go]
+updated: 2026-12-05
 ---
 
 `make provider-live-e2e COOP_LIVE_TARGETS='...'` is the permissive prerequisite probe;
@@ -91,7 +91,7 @@ This is not a claim of exhaustive account coverage or live success from determin
 one clean helper creates a marker-bearing native session, and a second provider request receives
 only its canonical ID and must return the prior assistant response without seeing the marker in its
 process environment or prompt. The helper retains the marker only as verifier state. Both use the same
-isolated history and read-only repository. Claude, Gemini, and Grok exercise their normal exact
+isolated history and read-only repository. Antigravity, Claude and Grok exercise their normal exact
 adapter lookup; Codex discovers `thread.started.thread_id` from bounded JSON and uses native
 `codex exec resume <id> --json`. The private ID handoff is bounded/no-follow and every stage gets
 separate process/container cleanup. The strict `-all` form fails on any skip and there are no retries.
@@ -113,10 +113,9 @@ required auth-mode/OIDC/principal/user/team/create-time routing fields; it drops
 and user-facing profile metadata. A key/expiry-only Grok record parses but is treated as logged out.
 Refresh authority never enters staging. Selected Coop-owned host-vault keys are copied into the
 isolated host vault (never the mounted profile) and included in readiness and source fingerprints;
-an explicit default env key wins without reading an unused vault. Gemini's host-bound keychain is fingerprinted but not
-copied; canonical Gemini OAuth instead exports its plain access token and expiry without refresh
-authority. Its settings projection contains only `security.auth.selectedType`. A Gemini API-key
-selection grants only `GEMINI_API_KEY`; Vertex express mode grants only `GOOGLE_API_KEY`. The helper
+an explicit default env key wins without reading an unused vault. An Antigravity sign-in exports
+its token file with the access token and expiry and no refresh token (`projectAntigravityToken`,
+`LiveCredentials`); an Antigravity API-key selection grants only `GEMINI_API_KEY`. The helper
 rejects unsafe modes, symlinks, hardlinks, special/oversized/replaced files, bare env imports, and
 partial destinations.
 
@@ -166,10 +165,8 @@ no provider switch.
 A source fingerprint proves local immutability and includes device/inode identity. File credentials
 carry no refresh authority. Before the prompt, the adapter must prove the projected access token
 outlives the run; otherwise standard mode reports `credential_refresh_required` with
-`attempted=false`, and strict mode fails. Legacy keychain-backed Gemini OAuth instead reports
-`credential_not_portable`; re-login cannot change its host-bound encryption, so live tests require
-the selected host-vault or env-backed API-key mode. The no-quota version probe still runs for these preflight
-skips.
+`attempted=false`, and strict mode fails. The no-quota version probe still runs for these
+preflight skips.
 
 Triage a `skipped` result as a prerequisite: `missing_runtime`, `missing_image`, `missing_cli`, or
 `missing_credential` needs local setup; `credential_refresh_required` needs trusted-source renewal,
@@ -181,6 +178,9 @@ isolation failures and take precedence over a provider result. Stable summaries 
 raw output; reproduce behavior in the deterministic fixture.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI: its live copy is the access-only token file
+  (`projectAntigravityToken`) or `GEMINI_API_KEY`; dropped the Gemini keychain, Vertex and
+  `credential_not_portable` cases (nothing emits that result now).
 - 2026-11-17 — credential_refresh_required now reads as trusted-source renewal, matching provider-consult-e2e (audit K4-1).
 - 2026-11-04 — dropped the sentence on the removed `cooplivetest` machinery from the live ACP
   teardown paragraph; the 2026-10-15 entry below records the removal. Teardown order, the label

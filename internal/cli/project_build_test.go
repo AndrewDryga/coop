@@ -74,12 +74,16 @@ func TestProjectBuildPromptRejectsNativeMaintenanceAndJoinedPrintFlags(t *testin
 	for _, cmd := range [][]string{
 		{"claude", "auth", "login"}, {"claude", "mcp", "list"}, {"claude", "-pfixture"},
 		{"grok", "login", "--device-auth"}, {"grok", "inspect", "--json"}, {"grok", "-pfixture"},
-		{"gemini", "skills", "list"}, {"gemini", "-pfixture"}, {"gemini", "-yp", "fixture"},
+		{"agy", "conversations"}, {"agy", "mcp", "list"}, {"agy", "-pfixture"}, {"agy", "--output-format", "stream-json"},
 		{"codex", "app-server"}, {"codex", "login", "--device-auth"},
-		{"claude", "--model", "--print", "fixture"}, {"gemini", "--model", "-p", "fixture"},
+		{"claude", "--model", "--print", "fixture"}, {"agy", "--model", "-p", "fixture"},
 		{"grok", "--model", "--single", "fixture"}, {"codex", "--model", "--help"},
 	} {
-		spec := box.RunSpec{Agent: cmd[0], AgentCommand: true, Cmd: cmd}
+		agent := cmd[0]
+		if agent == "agy" { // Antigravity's client runs as agy
+			agent = "antigravity"
+		}
+		spec := box.RunSpec{Agent: agent, AgentCommand: true, Cmd: cmd}
 		if projectBuildPromptEligible(spec, true, true) {
 			t.Errorf("native non-TUI acquired build decision: %q", cmd)
 		}

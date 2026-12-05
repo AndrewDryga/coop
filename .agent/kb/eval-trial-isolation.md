@@ -2,8 +2,8 @@
 name: eval-trial-isolation
 description: What isolates one coop eval trial from the next and from the grader — and why the obvious credential fix would break authentication
 subsystem: eval
-sources: [internal/cli/eval_cmd.go, internal/cli/eval_trial.go, internal/cli/eval_grade.go, internal/cli/eval_runtime_profile.go, internal/cli/eval_loop.go, internal/cli/eval_results.go, internal/loop/loop.go, internal/loop/host.go, internal/eval/compare.go, internal/eval/execute.go, internal/eval/fixtures.go, internal/eval/suite.go, internal/eval/stage.go, internal/eval/stage_copy.go, internal/eval/runtime_profile.go, internal/eval/stage_profile.go, internal/eval/workspace.go, internal/eval/snapshot.go, internal/eval/store.go, internal/eval/catalog.go, internal/eval/private_root.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/agent/codex.go, examples/evals/maintenance/suite.yaml, examples/evals/maintenance/qualification.sh, examples/evals/maintenance/runtime-qualification.sh]
-updated: 2026-10-17
+sources: [internal/cli/eval_cmd.go, internal/cli/eval_trial.go, internal/cli/eval_grade.go, internal/cli/eval_runtime_profile.go, internal/cli/eval_loop.go, internal/cli/eval_results.go, internal/loop/loop.go, internal/loop/host.go, internal/eval/compare.go, internal/eval/execute.go, internal/eval/fixtures.go, internal/eval/suite.go, internal/eval/stage.go, internal/eval/stage_copy.go, internal/eval/runtime_profile.go, internal/eval/stage_profile.go, internal/eval/workspace.go, internal/eval/snapshot.go, internal/eval/store.go, internal/eval/catalog.go, internal/eval/private_root.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/agent/codex.go, examples/evals/maintenance/suite.yaml, examples/evals/maintenance/qualification.sh, examples/evals/maintenance/runtime-qualification.sh, internal/agent/antigravity.go]
+updated: 2026-12-05
 ---
 
 `coop eval` measures configurations against each other, so its whole value rests on two trials
@@ -63,8 +63,8 @@ the map, and the reasoning behind the one place the obvious fix is wrong.
   differ per machine, so a run using them would not be reproducible.
 - **Native web tools** — eval config clones disable ordinary search/fetch through each adapter's
   native controls. The loop child pins the internal flag, and boxes carry it to Coop-managed fresh,
-  resumed and delegated roles. Gemini merges exclusions into its existing generated settings, so
-  effort overlays retain them. The policy is recorded in manifests and workload v3 fingerprints.
+  resumed and delegated roles. Claude, Codex and Grok honor `EvalDisableWebTools`; the Antigravity
+  adapter has no control for it yet. The policy is recorded in manifests and workload v3 fingerprints.
   This is a trusted-client control, not adversarial authenticated-request enforcement.
 - **Ambient runtime args** — candidate and grader config clones clear `ExtraRunArgs`, and loop
   children pin `COOP_RUN_ARGS=`. Operator binds can expose host data or hidden verifiers to a
@@ -171,6 +171,8 @@ already fully correct. The shipped verifier runs each subcommand on inputs no ta
 also why it cannot be satisfied by a loop that moves folders without finishing anything.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI removed with its settings-merged web-tool exclusion; recorded that
+  `antigravityAgent` does not read `EvalDisableWebTools` (grep of internal/agent).
 - 2026-10-17 — a loop trial's start is the loop's start record, created at its first box's runtime
   launch; checked against eval_loop.go, eval_trial.go and loop/host.go. A scripted run that launched
   a box and exited 1 on a rejected completion wrote no telemetry file, so telemetry was not used.

@@ -39,7 +39,7 @@ func TestCodexBrokerDeclaresOnlyAccountDiscoveryProjection(t *testing.T) {
 func TestNativeBrokerPublicSeedsAndDivergence(t *testing.T) {
 	for _, test := range []struct{ provider, selection string }{
 		{"claude", "claude-oauth"}, {"codex", "chatgpt"}, {"codex", "apikey"},
-		{"gemini", "oauth-personal"}, {"gemini", "gemini-api-key"}, {"grok", grokNativeScope},
+		{"antigravity", "oauth-personal"}, {"antigravity", "gemini-api-key"}, {"grok", grokNativeScope},
 	} {
 		t.Run(test.provider+"/"+test.selection, func(t *testing.T) {
 			ag, _ := Get(test.provider)
@@ -90,8 +90,8 @@ func TestNativeBrokerPublicSeedsAndDivergence(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			case "gemini":
-				files["oauth_creds.json"] = []byte(`{"access_token":"unexpected-local-grant"}`)
+			case "antigravity":
+				files[antigravityTokenFile] = []byte(`{"token":{"access_token":"unexpected-local-grant","token_type":"Bearer"}}`)
 			case "grok":
 				files["auth.json"] = []byte(`{"` + grokNativeScope + `":{"key":"unexpected-local-grant","auth_mode":"external","oidc_issuer":"` + grokIssuer + `"}}`)
 			}

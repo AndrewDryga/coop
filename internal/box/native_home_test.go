@@ -16,7 +16,7 @@ import (
 func TestNativeHomeOwnsACompleteRepositoryAccountDomain(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
 	a, b := t.TempDir(), t.TempDir()
-	for _, provider := range []string{"claude", "codex", "gemini", "grok"} {
+	for _, provider := range []string{"antigravity", "claude", "codex", "grok"} {
 		var calls int
 		seed := func(home string) error {
 			calls++

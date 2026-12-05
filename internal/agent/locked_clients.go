@@ -304,6 +304,12 @@ func nativeArtifactPath(client LockedClient, platform ClientPlatform) (wantPath,
 			arch = "x86_64"
 		}
 		return "/grok-build-public-artifacts/cli/grok-" + client.Version + "-linux-" + arch + ".gz", ""
+	case "antigravity":
+		dir, file := "linux-arm", "cli_linux_arm64"
+		if platform.Architecture == "amd64" {
+			dir, file = "linux-x64", "cli_linux_x64"
+		}
+		return antigravityArtifactPath(client.Version, dir, file), "antigravity"
 	}
 	return "", ""
 }

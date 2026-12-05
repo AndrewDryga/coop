@@ -19,7 +19,12 @@ func importNativeFixture(t *testing.T, cfg *config.Config, provider, account str
 		t.Fatal(err)
 	}
 	for name, data := range files {
-		if err := os.WriteFile(filepath.Join(stage, name), data, 0600); err != nil {
+		// An artifact may sit a folder down, as Antigravity's token does.
+		path := filepath.Join(stage, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -25,12 +25,12 @@ func TestParseTarget(t *testing.T) {
 		{"claude:opus@work,personal", "claude", "opus", "", []string{"work", "personal"}},
 		{"claude@work,personal", "claude", "", "", []string{"work", "personal"}},
 		{"codex:gpt-5.5", "codex", "gpt-5.5", "", nil},
-		{"  gemini:gemini-2.5-pro @ acct ", "gemini", "gemini-2.5-pro", "", []string{"acct"}}, // trimmed
-		{"claude:opus/xhigh", "claude", "opus", "xhigh", nil},                                 // model + effort
-		{"codex/high", "codex", "", "high", nil},                                              // effort, CLI-default model
-		{"codex:gpt-5.5/high@work", "codex", "gpt-5.5", "high", []string{"work"}},             // model + effort + account
-		{"gemini:pro/high", "gemini", "pro", "high", nil},                                     // gemini thinks at low or high
-		{"gemini/low@work", "gemini", "", "low", []string{"work"}},
+		{"  antigravity:gemini-3.8-flash @ acct ", "antigravity", "gemini-3.8-flash", "", []string{"acct"}}, // trimmed
+		{"claude:opus/xhigh", "claude", "opus", "xhigh", nil},                                               // model + effort
+		{"codex/high", "codex", "", "high", nil},                                                            // effort, CLI-default model
+		{"codex:gpt-5.5/high@work", "codex", "gpt-5.5", "high", []string{"work"}},                           // model + effort + account
+		{"antigravity:gemini-3.1-pro/high", "antigravity", "gemini-3.1-pro", "high", nil},                   // agy judges the level itself
+		{"antigravity/medium@work", "antigravity", "", "medium", []string{"work"}},
 	}
 	fast := []string{"codex:gpt-6.2-sol+fast", "codex:gpt-6.2-sol/high+fast@work", "claude:opus/xhigh+fast@work", "claude+fast"}
 	for _, in := range fast {
@@ -70,13 +70,12 @@ func TestParseTarget(t *testing.T) {
 		"codex:gpt\u202e5":            "control or invisible characters",
 		"codex:gpt\u200b5/high":       "control or invisible characters",
 		"claude:op\xffus":             "control or invisible characters",
-		"claude:opus/":                "Add a reasoning effort after",    // '/' with nothing after
-		"claude:opus/HIGH":            "lowercase letters",               // effort is lowercase letters
-		"claude:opus@work/high":       "Invalid account name",            // effort must precede the account
-		"gemini/medium":               "Gemini takes effort low or high", // Gemini 3 has no medium level
-		"gemini:gemini-2.5-pro/xhigh": "Gemini takes effort low or high",
-		"gemini:gemini-9/high":        "run gemini-9 without an effort", // no thinking base reaches it
-		"gemini:pro/high+fast":        "Gemini has no fast mode",
+		"claude:opus/":                "Add a reasoning effort after", // '/' with nothing after
+		"claude:opus/HIGH":            "lowercase letters",            // effort is lowercase letters
+		"claude:opus@work/high":       "Invalid account name",         // effort must precede the account
+		"gemini":                      "Unknown agent",                // the Gemini CLI adapter is gone; agy is "antigravity"
+		"gemini:gemini-3.8-flash":     "Unknown agent",
+		"antigravity:pro/high+fast":   "Antigravity has no fast mode",
 		"grok+fast":                   "Grok has no fast mode",
 		"codex:gpt-6.2-sol+turbo":     `Write fast mode as "+fast"`,
 		"codex:gpt-6.2-sol+fast/high": `Write fast mode as "+fast"`, // +fast follows the effort
@@ -177,15 +176,19 @@ func TestModelSettingIsCheckedLikeATarget(t *testing.T) {
 		t.Errorf("COOP_CLAUDE_MODEL with an account = %v, want refused", err)
 	}
 	t.Setenv("COOP_CLAUDE_MODEL", "opus")
-	t.Setenv("COOP_GEMINI_MODEL", "gemini-2.5-pro/xhigh")
+	t.Setenv("COOP_ANTIGRAVITY_MODEL", "gemini-3.8-flash/high/low")
 	cfg := load()
 	if err := cfg.CheckModelSetting("claude"); err != nil {
-		t.Errorf("a bad COOP_GEMINI_MODEL stopped claude: %v", err)
+		t.Errorf("a bad COOP_ANTIGRAVITY_MODEL stopped claude: %v", err)
 	}
-	if err := cfg.CheckModelSetting("gemini"); err == nil || !strings.Contains(err.Error(), "COOP_GEMINI_MODEL") {
-		t.Errorf("COOP_GEMINI_MODEL with xhigh = %v, want refused", err)
+	if err := cfg.CheckModelSetting("antigravity"); err == nil || !strings.Contains(err.Error(), "COOP_ANTIGRAVITY_MODEL") {
+		t.Errorf("COOP_ANTIGRAVITY_MODEL with two efforts = %v, want refused", err)
 	}
-	os.Unsetenv("COOP_GEMINI_MODEL") // restored by t.Setenv's cleanup
+	t.Setenv("COOP_ANTIGRAVITY_MODEL", "gemini-3.8-flash/xhigh") // agy, not Coop, judges the level
+	if err := load().CheckModelSetting("antigravity"); err != nil {
+		t.Errorf("COOP_ANTIGRAVITY_MODEL=gemini-3.8-flash/xhigh was refused: %v", err)
+	}
+	os.Unsetenv("COOP_ANTIGRAVITY_MODEL") // restored by t.Setenv's cleanup
 	conf := filepath.Join(t.TempDir(), "coop.conf")
 	if err := os.WriteFile(conf, []byte("COOP_CLAUDE_MODEL=bad/effort/x\n"), 0o600); err != nil {
 		t.Fatal(err)

@@ -14,7 +14,7 @@ func TestControllerPresetBindsTheActualJobLeadAndMount(t *testing.T) {
 	root := t.TempDir()
 	identity := strings.Repeat("a", 64)
 	job := workerproto.JobSpec{RepositoryReadOnly: true, Targets: []string{"codex@work"}, Preset: &workerproto.JobPreset{
-		Version: 1, Name: "review", Roles: []workerproto.JobPresetRole{{Name: "reader", Mode: "consult", Targets: []string{"gemini@team"}, When: []string{}, Prompt: "Review the change."}},
+		Version: 1, Name: "review", Roles: []workerproto.JobPresetRole{{Name: "reader", Mode: "consult", Targets: []string{"antigravity@team"}, When: []string{}, Prompt: "Review the change."}},
 	}}
 	data, digest, err := EncodeControllerPreset(identity, job)
 	if err != nil {

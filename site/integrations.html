@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -56,7 +56,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -166,7 +166,7 @@ find <code>coop</code>:</li>
 <ol start="2">
 <li>Sign in to the agent you&#39;ll use. See <a href="agents.html#authentication">Authentication</a>.</li>
 </ol>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Set up Zed code example" tabindex="0"><code class="language-bash">coop login claude    # or codex / gemini / grok
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Set up Zed code example" tabindex="0"><code class="language-bash">coop login claude    # or codex / antigravity / grok
 </code></pre></div>
 <ol start="3">
 <li>Add co:op to Zed as a custom agent, with one entry for each target or preset you use. In the
@@ -240,8 +240,8 @@ the target&#39;s choices, and you can still change them during the thread.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>Without a target, co:op checks Claude, Codex, Gemini and Grok in that order and starts the first
-signed-in provider on its default account. You can change the provider or choose a preset in the
+<p>Without a target, co:op checks Antigravity, Claude, Codex and Grok in that order and starts the
+first signed-in provider on its default account. You can change the provider or choose a preset in the
 toolbar. If no provider is signed in, run <code>coop login &lt;agent&gt;</code> and reconnect the editor.</p>
 <h3 id="remote-repositories">Remote repositories</h3>
 <p>For a repository on another machine, use Zed Remote Development. Open the repository through
@@ -285,8 +285,8 @@ adapter in the box and passes ACP messages between the adapter and the editor ov
 <td><code>@agentclientprotocol/codex-acp</code></td>
 </tr>
 <tr>
-<td>Gemini</td>
-<td><code>gemini --acp</code></td>
+<td>Antigravity</td>
+<td><code>agy acp</code></td>
 </tr>
 <tr>
 <td>Grok</td>
@@ -382,8 +382,8 @@ work with it, and only the presets that can run in full under those network rule
 <td>its own supported credentials, or an API key</td>
 </tr>
 <tr>
-<td>Gemini</td>
-<td>an AI Studio API key or importable plain OAuth account, but not Vertex</td>
+<td>Antigravity</td>
+<td>a Google sign-in or a Gemini API key, but not Vertex AI</td>
 </tr>
 <tr>
 <td>Grok</td>
@@ -391,8 +391,7 @@ work with it, and only the presets that can run in full under those network rule
 </tr>
 </tbody>
 </table></div></div>
-<p>co:op refuses a Vertex <code>GOOGLE_API_KEY</code> in every network mode. co:op&#39;s provider broker keeps API
-keys and OAuth grants outside the box.</p>
+<p>co:op&#39;s provider broker keeps API keys and OAuth grants outside the box.</p>
 <p>Switching providers never widens the session&#39;s network access. If the target asks for an
 unsupported provider or preset, co:op refuses the session before launch.</p>
 <h3 id="forks">Forks</h3>
@@ -577,10 +576,6 @@ read, co:op stops that launch:</p>
 </thead>
 <tbody>
 <tr>
-<td>Gemini&#39;s <code>settings.json</code></td>
-<td>on every Gemini launch</td>
-</tr>
-<tr>
 <td>Codex&#39;s <code>config.toml</code></td>
 <td>on every Codex launch</td>
 </tr>
@@ -605,8 +600,8 @@ read, co:op stops that launch:</p>
 <td><code>--mcp-config</code></td>
 </tr>
 <tr>
-<td>Gemini</td>
-<td>merged into its <code>settings.json</code></td>
+<td>Antigravity</td>
+<td>a generated <code>~/.gemini/config/mcp_<wbr/>config.json</code></td>
 </tr>
 <tr>
 <td>Codex, Grok</td>
@@ -617,9 +612,10 @@ read, co:op stops that launch:</p>
 <p>co:op mounts the generated configs read-only over the existing ones inside the box and leaves your
 own files unchanged.</p>
 <p>When the shared file is active, co:op leaves the <code>[mcp_servers.*]</code> tables of your own Codex and
-Grok <code>config.toml</code> out of the box, so those agents get their servers only from the shared file.
-co:op can&#39;t remove <code>mcp_servers</code> entries written in dotted, quoted or inline form, and refuses the
-launch. Remove those entries or move them into the shared file.</p>
+Grok <code>config.toml</code> out of the box, and the generated <code>mcp_config.json</code> replaces Antigravity&#39;s own,
+so those agents get their servers only from the shared file. co:op can&#39;t remove <code>mcp_servers</code>
+entries written in dotted, quoted or inline form, and refuses the launch. Remove those entries or
+move them into the shared file.</p>
 <p>A <a href="#controllers-and-workers">remote session</a> doesn&#39;t use the worker&#39;s shared <code>mcp.json</code> or env
 file. Its only MCP server is the controller&#39;s tool endpoint, which the controller sets with
 <code>controller_tools</code>.</p>
@@ -628,7 +624,7 @@ file. Its only MCP server is the controller&#39;s tool endpoint, which the contr
 put the value in co:op&#39;s env file:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Tokens and headers code example" tabindex="0"><code class="language-bash">echo &#39;SENTRY_TOKEN=…&#39; &gt;&gt; ~/.config/coop/agents/env
 </code></pre></div>
-<p>co:op reads the value from this file, not from your shell. For Claude, Gemini and Grok, co:op
+<p>co:op reads the value from this file, not from your shell. For Antigravity, Claude and Grok, co:op
 turns <code>bearer_token_env_var</code> into an <code>Authorization</code> header. Codex reads it directly.</p>
 <p>Every agent passes a command server&#39;s <code>env</code> block (<code>github</code> above) to that server unchanged. The
 values are literal strings, so <code>$VAR</code> is not expanded.</p>
@@ -655,10 +651,11 @@ values are literal strings, so <code>$VAR</code> is not expanded.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>For Codex, Gemini and Grok, every variable in a header must be set. If one isn&#39;t, co:op stops the
-launch and reports the variable, so the agent never sends the literal <code>${…}</code> text to the server.
-co:op reads the value once at launch, and it stays fixed for the run. A filtered run refuses any
-<code>${…}</code> reference in a header. See <a href="#filtered-runs">Filtered runs</a>.</p>
+<p>For Antigravity, Codex and Grok, every variable in a header must be set. If one isn&#39;t, co:op stops
+the launch and reports the variable, so the agent never sends the literal <code>${…}</code> text to the server.
+co:op reads the value once at launch, and it stays fixed for the run. Antigravity sends header
+values exactly as written, so co:op writes the values into its generated <code>mcp_config.json</code>. A
+filtered run refuses any <code>${…}</code> reference in a header. See <a href="#filtered-runs">Filtered runs</a>.</p>
 <h3 id="sse-servers">SSE servers</h3>
 <p>The agents handle a legacy SSE server (<code>&#34;type&#34;: &#34;sse&#34;</code>) differently:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="SSE servers table"><table class="ref">
@@ -674,8 +671,12 @@ co:op reads the value once at launch, and it stays fixed for the run. A filtered
 <td>Grok supports legacy SSE, and co:op passes the declaration through.</td>
 </tr>
 <tr>
-<td>Claude, Gemini</td>
+<td>Claude</td>
 <td>co:op passes the declaration through. Support depends on the agent.</td>
+</tr>
+<tr>
+<td>Antigravity</td>
+<td>co:op stops before launch and reports the server. Antigravity supports only streamable HTTP.</td>
 </tr>
 <tr>
 <td>Codex</td>
@@ -683,7 +684,7 @@ co:op reads the value once at launch, and it stays fixed for the run. A filtered
 </tr>
 </tbody>
 </table></div></div>
-<p>The Codex refusal applies wherever Codex takes part, including as a <code>--peer</code> of another lead.</p>
+<p>Each refusal applies wherever that agent takes part, including as a <code>--peer</code> of another lead.</p>
 <h3 id="network-modes">Network modes</h3>
 <p>The network mode decides which MCP servers a box can reach and where co:op keeps their tokens.</p>
 <h4 id="filtered-runs">Filtered runs</h4>

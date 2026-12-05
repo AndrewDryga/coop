@@ -715,7 +715,7 @@ func TestARefusedProjectBuildLeavesNoImageAndTheRunSaysWhy(t *testing.T) {
 				file.SHA256 = strings.Repeat("9", 64)
 				i.files[closure.Clients[0].Launcher()] = file
 			},
-			want: "changes claude's cli client at ",
+			want: "changes antigravity's cli client at ",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

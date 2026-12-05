@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -56,7 +56,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -145,9 +145,9 @@ own session histories and each agent CLI&#39;s history in these folders:</p>
 <td><code>CODEX_<wbr/>HOME</code></td>
 </tr>
 <tr>
-<td>Gemini</td>
+<td>Antigravity</td>
 <td><code>~/.gemini</code></td>
-<td><code>GEMINI_<wbr/>CLI_<wbr/>HOME/.gemini</code></td>
+<td>none</td>
 </tr>
 <tr>
 <td>Grok</td>
@@ -156,6 +156,7 @@ own session histories and each agent CLI&#39;s history in these folders:</p>
 </tr>
 </tbody>
 </table></div></div>
+<p>In Antigravity&#39;s folder, co:op reads the conversation transcripts under <code>antigravity-cli/brain/</code>.</p>
 <p>If you set an override, co:op reads both folders when they differ. It changes neither folder, and
 counts a request copied into both only once.</p>
 <p>A deleted history or a model with no known price leaves a gap. co:op marks an estimate with a gap
@@ -248,7 +249,7 @@ a source.</p>
 <tr>
 <td><code>provider</code></td>
 <td>all</td>
-<td><code>codex</code>, <code>claude</code>, <code>grok</code> or <code>gemini</code></td>
+<td><code>codex</code>, <code>claude</code>, <code>grok</code> or <code>antigravity</code></td>
 </tr>
 <tr>
 <td><code>name</code></td>
@@ -272,7 +273,7 @@ a source.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>Gemini takes other keys, described in <a href="#google-billing-exports">Google billing exports</a>.</p>
+<p><code>antigravity</code> takes other keys, described in <a href="#google-billing-exports">Google billing exports</a>.</p>
 <p>Set the environment variables listed as <code>key_env</code> in the shell where you run co:op:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Connect an API billing source code example" tabindex="0"><code class="language-bash">export COOP_REPORT_OPENAI_KEY=…
 export COOP_REPORT_CLAUDE_KEY=…
@@ -298,14 +299,14 @@ inference key. The report reads billing usage, not a prepaid balance.</li>
 yourself. co:op doesn&#39;t create the export, change its permissions or enable billing.</p>
 <p>The <code>gcloud</code> account on your computer needs access to that export and permission to create BigQuery
 query jobs in the selected project. If the configured email isn&#39;t signed in, run
-<code>gcloud auth login</code>. This sign-in is separate from your Gemini CLI sign-in. co:op gets a fresh
+<code>gcloud auth login</code>. This sign-in is separate from your Antigravity sign-in. co:op gets a fresh
 short-lived access token through <code>gcloud auth print-access-token &lt;email&gt; --quiet</code>, and doesn&#39;t copy
 a Google refresh credential.</p>
-<p>Add the Gemini source to the same <code>reports</code> list:</p>
+<p>Add the <code>antigravity</code> source, which reports Gemini API charges, to the same <code>reports</code> list:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="Google billing exports code example" tabindex="0" data-copy-source=""><code class="language-json">{
   &#34;reports&#34;: [
     {
-      &#34;provider&#34;: &#34;gemini&#34;,
+      &#34;provider&#34;: &#34;antigravity&#34;,
       &#34;name&#34;: &#34;work&#34;,
       &#34;project&#34;: &#34;my-gemini-project&#34;,
       &#34;billing_table&#34;: &#34;finops.billing.gcp_billing_export&#34;,

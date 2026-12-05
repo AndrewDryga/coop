@@ -14,7 +14,7 @@ func TestDelegateContractAsksForOneSummary(t *testing.T) {
 	role := &Role{
 		Name:    "fast",
 		Mode:    ModeDelegate,
-		Targets: []agents.Target{{Provider: "gemini", Model: "gemini-3.5-flash"}},
+		Targets: []agents.Target{{Provider: "antigravity", Model: "gemini-3.5-flash"}},
 	}
 	contract := RoleContract(role)
 	const ask = "Finish by summarizing what you changed, what you checked, and what is still"

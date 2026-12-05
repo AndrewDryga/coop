@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 )
@@ -88,8 +89,8 @@ func TestGradingArgvIgnoresAHostileProjectPolicyInTheSnapshot(t *testing.T) {
 		t.Errorf("the verifier mount is missing or writable.\nargv: %s", argv)
 	}
 	// No credential homes: the grader must not be able to spend the user's quota or read tokens.
-	for _, home := range []string{".claude", ".codex", ".gemini"} {
-		if strings.Contains(argv, home) {
+	for _, name := range agents.Names() {
+		if home := agents.HomeDir(name); strings.Contains(argv, home) {
 			t.Errorf("the grading box mounts %s — a verifier must never reach agent credentials.\nargv: %s", home, argv)
 		}
 	}

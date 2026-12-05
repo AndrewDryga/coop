@@ -55,7 +55,7 @@ func TestPrepareRejectsAmbiguousActiveEnvironmentCredentials(t *testing.T) {
 		env      string
 	}{
 		{provider: "claude", env: "ANTHROPIC_API_KEY=CLAUDE_ONE_CANARY\nANTHROPIC_AUTH_TOKEN=CLAUDE_TWO_CANARY\n"},
-		{provider: "gemini", env: "GEMINI_API_KEY=GEMINI_ONE_CANARY\nGOOGLE_API_KEY=GEMINI_TWO_CANARY\n"},
+		{provider: "codex", env: "OPENAI_API_KEY=CODEX_ONE_CANARY\nCODEX_API_KEY=CODEX_TWO_CANARY\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider, func(t *testing.T) {
@@ -68,7 +68,7 @@ func TestPrepareRejectsAmbiguousActiveEnvironmentCredentials(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "ambiguous active environment credentials") {
 				t.Fatalf("ambiguous %s credentials = %v", tt.provider, err)
 			}
-			for _, canary := range []string{"CLAUDE_ONE_CANARY", "CLAUDE_TWO_CANARY", "GEMINI_ONE_CANARY", "GEMINI_TWO_CANARY"} {
+			for _, canary := range []string{"CLAUDE_ONE_CANARY", "CLAUDE_TWO_CANARY", "CODEX_ONE_CANARY", "CODEX_TWO_CANARY"} {
 				if strings.Contains(err.Error(), canary) {
 					t.Fatalf("ambiguous credential error exposed %s", canary)
 				}
@@ -82,10 +82,10 @@ func TestPrepareRejectsAmbiguousActiveEnvironmentCredentials(t *testing.T) {
 
 func TestCredentialDetailCodeIsRedactedAndActionable(t *testing.T) {
 	cases := map[string]string{
-		"claude credential artifact 1 projection failed":                 "credential_projection",
-		"codex credential artifact 1 has unsafe permissions":             "credential_permissions",
-		"grok credential artifact 1 exceeds the size limit":              "credential_size",
-		"gemini credential artifact 1 is not a regular single-link file": "credential_file_type",
+		"claude credential artifact 1 projection failed":                      "credential_projection",
+		"codex credential artifact 1 has unsafe permissions":                  "credential_permissions",
+		"grok credential artifact 1 exceeds the size limit":                   "credential_size",
+		"antigravity credential artifact 1 is not a regular single-link file": "credential_file_type",
 	}
 	for message, want := range cases {
 		if got := CredentialDetailCode(errors.New(message)); got != want {
@@ -148,7 +148,7 @@ func TestSelectionResolutionAndValidation(t *testing.T) {
 	selections, err := SelectionsForTargets(cfg, []agents.Target{
 		{Provider: "codex", Accounts: []string{"work", "personal"}},
 		{Provider: "codex", Accounts: []string{"work"}},
-		{Provider: "gemini"},
+		{Provider: "antigravity"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func TestSelectionResolutionAndValidation(t *testing.T) {
 	for _, selection := range selections {
 		got = append(got, selection.Provider+"@"+selection.Account)
 	}
-	if want := []string{"codex@work", "codex@personal", "gemini@default"}; !slices.Equal(got, want) {
+	if want := []string{"codex@work", "codex@personal", "antigravity@default"}; !slices.Equal(got, want) {
 		t.Errorf("expanded live selections = %v, want %v", got, want)
 	}
 }

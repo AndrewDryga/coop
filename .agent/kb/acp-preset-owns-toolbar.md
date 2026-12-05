@@ -2,8 +2,8 @@
 name: acp-preset-owns-toolbar
 description: Active ACP presets own the whole lead target and refuse stale Provider/Account editor replays; the box's own wire messages are the only truth the controller may cache
 subsystem: acp
-sources: [internal/agent/agent.go, internal/acpctl/control.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_e2e_test.go, internal/acpproxy/e2e_test.go, internal/cli/help.go, internal/acpctl/visible_selects.go]
-updated: 2026-11-28
+sources: [internal/agent/agent.go, internal/acpctl/control.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_e2e_test.go, internal/acpproxy/e2e_test.go, internal/cli/help.go, internal/acpctl/visible_selects.go, internal/agent/antigravity.go]
+updated: 2026-12-05
 ---
 
 ACP selection is tagged: `Preset != ""` means Provider and Account are empty. A preset's ladder
@@ -33,7 +33,7 @@ shapes, empty selects, and a sole value different from the current value are pre
 The active target is not toolbar metadata. `Control` retains provider, model, and effort, and
 each agent declares the ordered ACP session settings that realize it after `session/new`,
 `session/load`, and replay. Codex uses `model` followed by `reasoning_effort`; Claude uses `mode`,
-`model`, then `effort`; Gemini uses `session/set_model`; Grok carries the target on its launch
+`model`, then `effort`; Antigravity uses `session/set_model`; Grok carries the target on its launch
 command. The proxy acknowledgement-gates those settings and holds prompts behind the chain because
 JSON-RPC write order alone does not prove application order (and a Codex model change resets effort).
 A rejected setting produces a visible thread notice and blocks the prompt rather than silently
@@ -62,6 +62,8 @@ provider or message type is safe only when it is plumbed through one of those �
 "routed through" the resync path is a design read, not a grep), so review is what catches a violation.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI, which also takes its model by `session/set_model`
+  (`antigravityAgent.ACPSessionSettings`).
 - 2026-11-28 — verified Auto-to-current-account pinning against selector, spawn and recovery paths;
   regression covers no restart/resend, later pinned recovery, real switches and refused writes.
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K1-5; checked with grep).

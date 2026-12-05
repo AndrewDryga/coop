@@ -13,7 +13,7 @@ import (
 )
 
 func TestEffortOnlyTargetHeadsReachTheSharedParser(t *testing.T) {
-	for _, raw := range []string{"claude/high", "codex/xhigh@work", "gemini/high", "grok/low", "codex+fast", "claude+fast@work"} {
+	for _, raw := range []string{"claude/high", "codex/xhigh@work", "antigravity/high", "grok/low", "codex+fast", "claude+fast@work"} {
 		if !isTargetHead(raw) {
 			t.Errorf("isTargetHead(%q) = false, want a direct target", raw)
 		}
@@ -24,12 +24,12 @@ func TestEffortOnlyTargetHeadsReachTheSharedParser(t *testing.T) {
 	}
 	// An effort the provider cannot express is still a target head; the shared parser owns the
 	// actionable error naming the levels that work.
-	if !isTargetHead("gemini/medium") {
-		t.Fatal("gemini/medium was misclassified before ParseTarget could reject the effort")
+	if !isTargetHead("claude:claude-haiku-4-5/high") {
+		t.Fatal("claude:claude-haiku-4-5/high was misclassified before ParseTarget could reject the effort")
 	}
-	if _, _, _, _, err := takeHeadWho([]string{"gemini/medium"}); err == nil ||
-		!strings.Contains(err.Error(), "Gemini takes effort low or high") {
-		t.Fatalf("gemini effort error = %v", err)
+	if _, _, _, _, err := takeHeadWho([]string{"claude:claude-haiku-4-5/high"}); err == nil ||
+		!strings.Contains(err.Error(), "Haiku 4.5 does not support reasoning effort") {
+		t.Fatalf("claude effort error = %v", err)
 	}
 }
 

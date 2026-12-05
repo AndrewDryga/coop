@@ -2694,29 +2694,28 @@ func TestSessionACPProjectionHandsAKeyToTheBrokerNotTheBox(t *testing.T) {
 	}
 	t.Run("Coop-held key", func(t *testing.T) {
 		fixture := newSessionACPFixture(t, "normal")
-		gemini, _ := agents.Get("gemini")
-		if err := box.SaveHostCredential(&config.Config{ConfigDir: fixture.source}, gemini, "studio", []byte("vault-key")); err != nil {
-			t.Fatal(err)
-		}
-		target := agents.Target{Provider: "gemini", Accounts: []string{"studio"}}
-		if _, err := fixture.runner.projectCredentials(fixture.session, target, gemini, time.Now().Add(time.Hour)); err != nil {
+		antigravity, _ := agents.Get("antigravity")
+		importSessionAPIKey(t, fixture.source, "antigravity", "studio", "vault-key")
+		target := agents.Target{Provider: "antigravity", Accounts: []string{"studio"}}
+		if _, err := fixture.runner.projectCredentials(fixture.session, target, antigravity, time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		private := &config.Config{ConfigDir: fixture.private}
-		if _, _, found, err := box.LoadHostCredential(private, gemini, "studio"); err != nil || found {
-			t.Fatalf("account was copied into private vault: %v, %v", found, err)
+		if box.ProfileAuthed(private, "antigravity", "studio") || pathExists(filepath.Join(fixture.private, "antigravity", "credentials")) {
+			t.Fatal("account was copied into the private config")
 		}
 		keyFree(t, fixture.private, "vault-key")
 		// A daemon killed mid-turn never runs the turn's own cleanup; closing the session must still
-		// take the key.
+		// leave the private config without the key.
 		bound := fixture.session
-		bound.Target = "gemini@studio"
+		bound.Target = "antigravity@studio"
 		if err := fixture.runner.cleanupSessionCredentials(bound); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, found, _ := box.LoadHostCredential(private, gemini, "studio"); found {
+		if box.ProfileAuthed(private, "antigravity", "studio") {
 			t.Fatal("the projected key outlived the session")
 		}
+		keyFree(t, fixture.private, "vault-key")
 	})
 	t.Run("default account's env key", func(t *testing.T) {
 		fixture := newSessionACPFixture(t, "normal")
@@ -3013,26 +3012,31 @@ func TestUnprovenSessionRuntimeProofKeepsUncertainCleanup(t *testing.T) {
 			t.Fatalf("unsafe private state touched runtime: %v", err)
 		}
 	})
-	t.Run("unsafe host credential parent", func(t *testing.T) {
-		fixture := newSessionACPFixture(t, "normal", "gemini@work")
-		profile := filepath.Join(fixture.private, "gemini", "profiles", "work")
-		if err := os.MkdirAll(profile, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	t.Run("unsafe credential profile parent", func(t *testing.T) {
+		fixture := newSessionACPFixture(t, "normal", "antigravity@work")
+		ag, _ := agents.Get("antigravity")
 		outside := t.TempDir()
 		account := filepath.Join(outside, "work")
 		if err := os.Mkdir(account, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		sentinel := filepath.Join(account, "keep")
+		// The instruction file is what cleanup removes from a projected profile.
+		sentinel := filepath.Join(account, ag.InstructionFile())
 		if err := os.WriteFile(sentinel, []byte("outside private state"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(outside, filepath.Join(fixture.private, "gemini", "host-credentials")); err != nil {
+		profiles := filepath.Join(fixture.private, "antigravity", "profiles")
+		if err := os.MkdirAll(filepath.Dir(profiles), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(profiles); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, profiles); err != nil {
 			t.Fatal(err)
 		}
 		if err := fixture.runner.CleanupUnprovenSessionRuntime(context.Background(), fixture.session); err == nil {
-			t.Fatal("symlinked host credential parent was accepted as proof")
+			t.Fatal("symlinked credential profile parent was accepted as proof")
 		}
 		if got := readFile(t, sentinel); got != "outside private state" {
 			t.Fatalf("external credential data changed: %q", got)
@@ -3416,8 +3420,12 @@ func writeSessionTestCredential(t *testing.T, source, target string, expiry ...t
 	if parsed.Provider == "grok" {
 		body = fmt.Sprintf(`{"https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828":{"key":"short-access","refresh_token":"source-refresh","expires_at":%q,"create_time":%q,"auth_mode":"oidc","oidc_issuer":"https://auth.x.ai","oidc_client_id":"b1a00492-073a-47ea-816f-4c329264a828","principal_id":"principal","principal_type":"user","user_id":"user","team_id":"team"}}`, expires.UTC().Format(time.RFC3339Nano), time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano))
 	}
-	if parsed.Provider == "gemini" {
+	if parsed.Provider == "antigravity" {
 		for name, data := range nativeauth.Files(t, parsed.Provider, parsed.Account()) {
+			// agy keeps its sign-in one folder down, in antigravity-cli/.
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(profile, name)), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(filepath.Join(profile, name), data, 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -3431,6 +3439,33 @@ func writeSessionTestCredential(t *testing.T, source, target string, expiry ...t
 		t.Fatal(err)
 	}
 	if err := box.ImportNativeSignIn(context.Background(), &config.Config{ConfigDir: source}, parsed.Provider, parsed.Account(), profile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// importSessionAPIKey saves an API-key account on the host the one way Coop keeps a key for a named
+// account: a key configured in another Coop's env file, moved here with coop accounts move.
+func importSessionAPIKey(t *testing.T, source, provider, account, key string) {
+	t.Helper()
+	ag, _ := agents.Get(provider)
+	_, envKey := ag.AuthMarker()
+	from := &config.Config{ConfigDir: t.TempDir()}
+	if err := os.WriteFile(from.EnvFile(), []byte(envKey+"="+key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	to := &config.Config{ConfigDir: source}
+	receiver, err := box.NewAccountReceiver(context.Background(), to, provider, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, _, err := box.ExportAccount(context.Background(), from, provider, from.DefaultProfileOf(provider), receiver.Code, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.Import(context.Background(), to, provider, account, bundle); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -4612,7 +4647,7 @@ func TestFrozenReviewerUsesOnlyTheSelectedPeerAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	job.Preset = &workerproto.JobPreset{Version: 1, Name: "review", Roles: []workerproto.JobPresetRole{
-		{Name: "reviewer", Mode: "consult", Targets: []string{"gemini@studio"}, When: []string{}},
+		{Name: "reviewer", Mode: "consult", Targets: []string{"antigravity@studio"}, When: []string{}},
 	}}
 	bound.JobDocument, err = job.CanonicalDocument()
 	if err != nil {
@@ -4622,30 +4657,34 @@ func TestFrozenReviewerUsesOnlyTheSelectedPeerAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gemini, _ := agents.Get("gemini")
+	antigravity, _ := agents.Get("antigravity")
 	target, err := agents.ParseTarget(bound.Target)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lead, _ := agents.Get(target.Provider)
-	if err := box.SaveHostCredential(&config.Config{ConfigDir: fixture.source}, gemini, "studio", []byte("peer-test-key")); err != nil {
-		t.Fatal(err)
-	}
+	importSessionAPIKey(t, fixture.source, "antigravity", "studio", "peer-test-key")
 	projection, err := fixture.runner.projectCredentials(bound, target, lead, time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer projection.remove()
 	defaults := readFile(t, filepath.Join(fixture.private, "defaults"))
-	if !strings.Contains(defaults, "gemini=studio\n") || len(strings.Split(strings.TrimSpace(defaults), "\n")) != 2 {
+	if !strings.Contains(defaults, "antigravity=studio\n") || len(strings.Split(strings.TrimSpace(defaults), "\n")) != 2 {
 		t.Fatalf("projected defaults omitted or widened the review recipe: %q", defaults)
 	}
-	if _, _, found, err := box.LoadHostCredential(&config.Config{ConfigDir: fixture.private}, gemini, "studio"); err != nil || found {
-		t.Fatalf("peer secret was copied to a private box mount: found=%v, err=%v", found, err)
+	if box.ProfileAuthed(&config.Config{ConfigDir: fixture.private}, "antigravity", "studio") || pathExists(filepath.Join(fixture.private, "antigravity", "credentials")) {
+		t.Fatal("peer secret was copied to a private box mount")
 	}
+	_ = filepath.WalkDir(fixture.private, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && strings.Contains(readFile(t, path), "peer-test-key") {
+			t.Fatalf("peer secret reached %s, which the box mounts", path)
+		}
+		return nil
+	})
 	// A daemon restart loses the in-memory list of mounts. Rebuild the cleanup
 	// set from the sealed job, including the other provider's instruction file.
-	peerInstruction := filepath.Join(fixture.private, "gemini", "profiles", "studio", gemini.InstructionFile())
+	peerInstruction := filepath.Join(fixture.private, "antigravity", "profiles", "studio", antigravity.InstructionFile())
 	if err := os.WriteFile(peerInstruction, []byte("prior turn"), 0600); err != nil {
 		t.Fatal(err)
 	}

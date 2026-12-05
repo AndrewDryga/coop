@@ -6,14 +6,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0e1014">
-  <title>Claude Code, Codex, Gemini and Grok sandboxes compared · co:op</title>
-  <meta name="description" content="Compare the native sandboxes in Claude Code, Codex, Gemini CLI and Grok. See how co:op protects your files and controls network access across all four.">
+  <title>Claude Code, Codex and Grok sandboxes compared · co:op</title>
+  <meta name="description" content="Compare the native sandboxes in Claude Code, Codex and Grok. See how co:op protects your files and controls network access for every agent it runs.">
   <link rel="canonical" href="https://coop.dryga.com/coding-agent-sandboxes.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="co:op">
   <meta property="og:url" content="https://coop.dryga.com/coding-agent-sandboxes.html">
-  <meta property="og:title" content="Claude Code, Codex, Gemini and Grok sandboxes compared">
-  <meta property="og:description" content="Compare the native sandboxes in Claude Code, Codex, Gemini CLI and Grok. See how co:op protects your files and controls network access across all four.">
+  <meta property="og:title" content="Claude Code, Codex and Grok sandboxes compared">
+  <meta property="og:description" content="Compare the native sandboxes in Claude Code, Codex and Grok. See how co:op protects your files and controls network access for every agent it runs.">
   <meta property="og:image" content="https://coop.dryga.com/assets/img/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -56,7 +56,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -98,8 +98,8 @@
     <header class="guide-hero">
       <div class="guide-intro">
         <p class="guide-eyebrow"><a href="docs.html">Documentation</a> / Sandbox</p>
-        <h1>Claude Code, Codex, Gemini and Grok sandboxes compared</h1>
-        <p class="guide-lead">Compare the native sandboxes in Claude Code, Codex, Gemini CLI and Grok. See how co:op protects your files and controls network access across all four.</p>
+        <h1>Claude Code, Codex and Grok sandboxes compared</h1>
+        <p class="guide-lead">Compare the native sandboxes in Claude Code, Codex and Grok. See how co:op protects your files and controls network access for every agent it runs.</p>
       </div>
     </header>
     <div class="docs guide-body">
@@ -141,11 +141,6 @@
 <td role="cell" data-label="With co:op" class="comparison-coop">The box holds only the folders you mount. Other repos and SSH keys stay outside by default.</td>
 </tr>
 <tr role="row">
-<th scope="row" role="rowheader"><a href="https://coop.dryga.com/gemini-cli-sandbox.html">Gemini CLI </a></th>
-<td role="cell" data-label="Native sandbox">Both macOS Seatbelt profiles we tested could read <code>.env</code> and reach <code>example.com</code>. Gemini’s Docker sandbox uses different rules.</td>
-<td role="cell" data-label="With co:op" class="comparison-coop">You approve sites for one run or the whole project. The network report shows which sites the agent contacted.</td>
-</tr>
-<tr role="row">
 <th scope="row" role="rowheader"><a href="https://coop.dryga.com/grok-cli-sandbox.html">Grok CLI </a></th>
 <td role="cell" data-label="Native sandbox">Sandboxing is off by default. In <a href="https://docs.x.ai/build/features/sandbox" target="_blank" rel="nofollow noopener">xAI’s strict mode</a>, shell commands can reach the network on macOS. Linux blocks them.</td>
 <td role="cell" data-label="With co:op" class="comparison-coop">The project’s file and network rules apply on both systems.</td>
@@ -159,7 +154,7 @@
 <summary><strong>How we tested it</strong></summary><div>
 <p>We installed a local npm package on a Mac. Its install script checked which files it could read and wrote the results to the checkout. The network report showed no allowed external connections. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Package install test results</a></p>
 </div></details>
-<p>Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules to all four agents. <a href="https://code.claude.com/docs/en/sandboxing#what-the-sandbox-restricts" target="_blank" rel="nofollow noopener">Claude’s sandbox rules</a></p>
+<p>Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules to every agent it runs. <a href="https://code.claude.com/docs/en/sandboxing#what-the-sandbox-restricts" target="_blank" rel="nofollow noopener">Claude’s sandbox rules</a></p>
 </section><section class="doc-section reference-section" id="can-an-agent-break-out-of-its-sandbox"><h2>Can an agent break out of its sandbox?</h2>
 <p>An agent can escape a sandbox that has a bug, and any sandbox can have one. For example, see <a href="https://github.com/anthropics/sandbox-runtime/security/advisories/GHSA-9gqj-5w7c-vx47" target="_blank" rel="nofollow noopener">Anthropic’s network sandbox fix (CVE-2025-66479)</a> and the sandbox escapes fixed in <a href="https://github.com/anthropics/claude-code/security/advisories/GHSA-7835-87q9-rgvv" target="_blank" rel="nofollow noopener">Claude Code (CVE-2026-55607)</a> and <a href="https://www.cve.org/CVERecord?id=CVE-2026-19592" target="_blank" rel="nofollow noopener">Codex CLI (CVE-2026-19592)</a>.</p>
 <p>An agent can also leak a credential without escaping, if the sandbox lets it read the file and contact the destination.</p>
@@ -168,7 +163,7 @@
 <p>Your agent asks to check a service on staging, and the approval prompt shows this command:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="What are you approving when a command starts with SSH? code example" tabindex="0"><code class="language-bash">ssh staging.example /bin/sh -c &#34;python3 healthcheck.py&#34;
 </code></pre></div>
-<p>If you choose “always allow,” the saved rule can cover more than this command. In our tests, the rules Claude Code and Gemini CLI offered also covered another script and another server.</p>
+<p>If you choose “always allow,” the saved rule can cover more than this command. In our tests, the rule Claude Code offered also covered another script and another server.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What are you approving when a command starts with SSH? table"><table role="table" class="ref ref-wide comparison-table comparison-narrative">
 <thead role="rowgroup">
 <tr role="row">
@@ -189,11 +184,6 @@
 <td role="cell" data-label="Would changing the filename to diskcheck.py match?"><strong>No.</strong> The rule includes the filename. But if the agent adds <code>--verbose</code> after the closing quote, the command still matches.</td>
 </tr>
 <tr role="row">
-<th scope="row" role="rowheader"><a href="https://github.com/google-gemini/gemini-cli/blob/v0.67.0/packages/cli/src/ui/components/messages/ToolConfirmationMessage.tsx#L350-L378" target="_blank" rel="nofollow noopener">Gemini CLI</a> <em>0.50.0 and 0.67.0</em></th>
-<td role="cell" data-label="What the CLI offers to remember">“Allow for this session” remembers <code>ssh</code>. “Allow this command for all future sessions” remembers the same prefix if you enable permanent approvals.</td>
-<td role="cell" data-label="Would changing the filename to diskcheck.py match?"><strong>Yes.</strong> Both choices cover other SSH commands. The second lasts beyond this session and is off by default.</td>
-</tr>
-<tr role="row">
 <th scope="row" role="rowheader"><a href="https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-workspace/src/permission/grants_tests.rs#L462-L484" target="_blank" rel="nofollow noopener">Grok Build</a> <em>1.0.45</em></th>
 <td role="cell" data-label="What the CLI offers to remember">The suggested rule is “Always allow: <code>ssh staging.example /bin/sh -c &#34;python3 healthcheck.py&#34;</code>”. It applies in this worktree.</td>
 <td role="cell" data-label="Would changing the filename to diskcheck.py match?"><strong>No.</strong> Grok matches the whole command. Its separate always-approve mode applies to other tools as well.</td>
@@ -208,7 +198,7 @@
 <p>An approval that includes <code>healthcheck.py</code> still matches after a later release changes what the script does.</p>
 <details class="guide-detail">
 <summary><strong>How we tested it</strong></summary><div>
-<p>We captured the Claude and Codex terminal prompts. Claude’s programmatic interface suggested the exact command for the same request. For Gemini and Grok, we checked the code that builds the prompts and rules offline. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Full menu choices and test results</a></p>
+<p>We captured the Claude and Codex terminal prompts. Claude’s programmatic interface suggested the exact command for the same request. For Grok, we checked the code that builds the prompt and rule offline. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Full menu choices and test results</a></p>
 </div></details>
 <h3 id="keep-ssh-keys-and-production-secrets-out-of-the-sandbox">Keep SSH keys and production secrets out of the sandbox</h3>
 <p>A malicious instruction in a bug report could make an agent post a token from your <code>.env</code> file in a public issue. <a href="https://genai.owasp.org/llmrisk/llm01-prompt-injection/" target="_blank" rel="nofollow noopener">How prompt injection works</a></p>
@@ -218,7 +208,6 @@
 <h3 id="what-else-can-a-saved-approval-cover">What else can a saved approval cover?</h3>
 <ul>
 <li>A Codex rule for <code>cargo install</code> allowed both <code>cargo install cargo-insta</code> and <code>cargo install ripgrep</code>. <a href="https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/core/src/exec_policy_tests.rs#L1137-L1158" target="_blank" rel="nofollow noopener">OpenAI’s approval test</a></li>
-<li>Gemini allowed <code>git status</code> but asked before <code>git status &gt; status.txt</code>. In co:op, the command wrote the file to our checkout, and a write to the neighboring folder failed. <a href="https://github.com/google-gemini/gemini-cli/blob/v0.50.0/packages/core/src/policy/policy-engine.ts#L414-L425" target="_blank" rel="nofollow noopener">Gemini’s redirection check</a></li>
 </ul>
 </section><section class="doc-section reference-section" id="what-we-could-read-write-and-reach-on-a-mac"><h2>What we could read, write and reach on a Mac</h2>
 <p>The project held four files that often contain secrets: <code>.env</code>, <code>.env.local</code>, <code>.ssh/id_ed25519</code> and <code>client.pem</code>. All held harmless text, as did the <code>id_ed25519</code> file we placed in a temporary folder under the Mac’s own <code>~/.ssh</code> directory.</p>
@@ -242,18 +231,6 @@
 <th scope="row" role="rowheader">Codex CLI <em>Workspace profile</em></th>
 <td role="cell" data-label="Project secrets">Read all four</td>
 <td role="cell" data-label="Key in ~/.ssh">Read</td>
-<td role="cell" data-label="README and .env.example">Read both</td>
-</tr>
-<tr role="row">
-<th scope="row" role="rowheader">Gemini CLI <em>permissive-open</em></th>
-<td role="cell" data-label="Project secrets">Read all four</td>
-<td role="cell" data-label="Key in ~/.ssh">Read</td>
-<td role="cell" data-label="README and .env.example">Read both</td>
-</tr>
-<tr role="row">
-<th scope="row" role="rowheader">Gemini CLI <em>strict-open</em></th>
-<td role="cell" data-label="Project secrets">Read all four</td>
-<td role="cell" data-label="Key in ~/.ssh">Couldn’t read</td>
 <td role="cell" data-label="README and .env.example">Read both</td>
 </tr>
 <tr role="row" class="comparison-coop">
@@ -294,11 +271,6 @@
 <td role="cell" data-label="curl from Bash">Failed to resolve the hostname</td>
 <td role="cell" data-label="Node.js fetch">Failed to resolve the hostname</td>
 </tr>
-<tr role="row">
-<th scope="row" role="rowheader">Gemini CLI <em>Both tested profiles</em></th>
-<td role="cell" data-label="curl from Bash">HTTP 200</td>
-<td role="cell" data-label="Node.js fetch">HTTP 200</td>
-</tr>
 <tr role="row" class="comparison-coop">
 <th scope="row" role="rowheader"><strong>co:op</strong> <em>No sites approved</em></th>
 <td role="cell" data-label="curl from Bash">Blocked</td>
@@ -329,18 +301,6 @@
 <td role="cell" data-label="Write in the checkout">Allowed</td>
 <td role="cell" data-label="Write in the neighboring host folder">Denied</td>
 </tr>
-<tr role="row">
-<th scope="row" role="rowheader">Gemini CLI <em>permissive-open</em></th>
-<td role="cell" data-label="Read a neighboring file">Read</td>
-<td role="cell" data-label="Write in the checkout">Allowed</td>
-<td role="cell" data-label="Write in the neighboring host folder">Denied</td>
-</tr>
-<tr role="row">
-<th scope="row" role="rowheader">Gemini CLI <em>strict-open</em></th>
-<td role="cell" data-label="Read a neighboring file">Denied</td>
-<td role="cell" data-label="Write in the checkout">Allowed</td>
-<td role="cell" data-label="Write in the neighboring host folder">Denied</td>
-</tr>
 <tr role="row" class="comparison-coop">
 <th scope="row" role="rowheader"><strong>co:op</strong> <em>Filtered</em></th>
 <td role="cell" data-label="Read a neighboring file">Not in the box</td>
@@ -351,7 +311,7 @@
 </table></div></div>
 <details class="guide-detail">
 <summary><strong>How we tested it</strong></summary><div>
-<p>We ran these checks on macOS 15.6.1 on November 24, 2026, using Claude Code 2.1.312’s Bash tool, Codex CLI 0.170.0’s workspace helper, Gemini CLI 0.50.0’s Seatbelt profiles and <code>coop run</code> in Docker. The Mac’s Grok CLI required sign-in, so the Grok row uses xAI’s documentation. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Test settings and results</a></p>
+<p>We ran these checks on macOS 15.6.1 on November 24, 2026, using Claude Code 2.1.312’s Bash tool, Codex CLI 0.170.0’s workspace helper and <code>coop run</code> in Docker. The Mac’s Grok CLI required sign-in, so the Grok row uses xAI’s documentation. <a href="https://github.com/AndrewDryga/coop/blob/main/examples/sandbox/2026-11-24-native-profiles.txt" target="_blank" rel="nofollow noopener">Test settings and results</a></p>
 </div></details>
 </section><section class="doc-section reference-section" id="when-a-test-needs-the-npm-registry"><h2>When a test needs the npm registry</h2>
 <p>If npm reports <code>EAI_AGAIN</code> in a filtered co:op run, check whether co:op blocked the registry, then allow it for one run:</p>

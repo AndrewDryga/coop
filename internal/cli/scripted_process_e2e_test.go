@@ -21,6 +21,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 
+	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/taskchannel"
@@ -391,7 +392,7 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 	t.Helper()
 	profileSource := processNativeHome(t, layout, provider, account, repo)
 	repoSource := processTracePath(layout.Root, repo)
-	profileTarget := "<container>/home/node/." + provider
+	profileTarget := "<container>/home/node/" + agents.HomeDir(provider)
 	foundProfile, foundRepo := false, false
 	for _, mount := range mounts {
 		if mount.Named {

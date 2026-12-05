@@ -228,7 +228,7 @@ Each agent gets access to the provider endpoints its client needs:
 | --- | --- |
 | `coop claude` | `api.anthropic.com`, `platform.claude.com` (the OAuth refresh) and `mcp-proxy.anthropic.com` (the claude.ai connectors a login has on by default) |
 | `coop codex` | `chatgpt.com` and `auth.openai.com`. An API-key account uses `api.openai.com` |
-| `coop gemini` | the Google model and Code Assist routes that co:op's Gemini adapter declares for the selected credential type |
+| `coop antigravity` | `daily-cloudcode-pa.googleapis.com` and `www.googleapis.com`. A Gemini API key uses `generativelanguage.googleapis.com` |
 | `coop grok` | `cli-chat-proxy.grok.com`, `code.grok.com` and `auth.x.ai` (the OAuth refresh) |
 
 `coop net check api.anthropic.com` shows which agent's provider access allows a host:
@@ -247,12 +247,15 @@ update themselves even when their home folders aren't mounted.
 | --- | --- | --- |
 | Claude | runs with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_UPDATES=1` | `DISABLE_UPDATES` |
 | Codex | reads a generated `config.toml` that sets `check_for_update_on_startup = false`, `analytics.enabled = false` and the `otel` exporters to `none`, in addition to your own settings | `/etc/codex/managed_config.toml`, which also turns off Codex's background server and its updater |
-| Gemini | gets `general.enableAutoUpdate`, `general.enableAutoUpdateNotification` and `privacy.usageStatisticsEnabled` off, plus `GEMINI_TELEMETRY_ENABLED=false` | `/etc/gemini-cli/settings.json` |
+| Antigravity | has no setting for its updater, and none for telemetry outside editor sessions, which start it with `--disable-telemetry` | none: `agy` is installed in a folder the box user can't write, so its updater skips, and co:op never allows the update host |
 | Grok | runs with `GROK_TELEMETRY_ENABLED=false` and `GROK_DISABLE_AUTOUPDATER=1` | `GROK_DISABLE_AUTOUPDATER` |
 
 A run that only answers a prompt should produce no blocked requests from these background
 features. If the agent or your project requests one of these hosts directly, co:op records the
 blocked request as usual, and you can inspect it and approve access.
+
+Antigravity is the exception: outside editor sessions it sends telemetry to `play.googleapis.com`.
+Filtered networking blocks these requests and records them. With open networking they reach Google.
 
 Grok may also ask whether it can keep your coding data. That choice is stored on your Grok account,
 not in the box, so co:op doesn't set it. A box can't save it either: the
@@ -271,9 +274,9 @@ co:op accepts some credentials and refuses others:
 | Credential | In a run |
 | --- | --- |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | supported |
-| Gemini's own plain-file OAuth credentials | supported |
-| alternate token variables, Vertex credentials, `XAI_API_KEY` | refused, instead of exposed |
-| a Gemini encrypted-only cache with no credential that co:op can import | refused |
+| a Google sign-in made with `coop login antigravity` | supported |
+| alternate token variables, `XAI_API_KEY` | refused, instead of exposed |
+| Vertex AI and Gemini Enterprise accounts | not supported |
 | a custom provider base URL | refused |
 
 The host can refresh credentials during a long run without restarting the client. Removing or

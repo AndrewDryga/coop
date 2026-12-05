@@ -196,29 +196,6 @@ func TestSignalWhileAdmittingALaunchStopsItBeforeTheBox(t *testing.T) {
 	}
 }
 
-// Ctrl-C, or Ctrl-D before anything is typed, at the API key prompt Coop itself shows for Gemini is
-// a cancel too: the person gave no key, so nothing is staged or saved.
-func TestSignInCancelledAtTheKeyPromptSavesNothing(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		read error
-	}{{"Ctrl-C or Ctrl-D", ui.ErrCancelled}, {"the same, wrapped", fmt.Errorf("read the key: %w", ui.ErrCancelled)}} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, cfg, _ := cancelFixture(t, "exit 0")
-			oldRead := readLoginSecret
-			readLoginSecret = func(string) ([]byte, error) { return nil, tc.read }
-			t.Cleanup(func() { readLoginSecret = oldRead })
-			var code int
-			var err error
-			out := captureStderr(t, func() { code, err = (&app{cfg: cfg}).loginTo("gemini", "work") })
-			if code != 130 || err != nil || !strings.HasSuffix(out, cancelledLine) {
-				t.Fatalf("loginTo = (%d, %v), output:\n%s", code, err, out)
-			}
-			assertNothingSaved(t, cfg, "gemini")
-		})
-	}
-}
-
 // Which endings of the provider's box are a sign-in a person stopped, and with what status. A stop
 // Coop heard is a cancellation whatever the launch said; a stop before the box started comes back
 // reported with its signal's status; the provider quitting with Ctrl-C's status is one too. Every

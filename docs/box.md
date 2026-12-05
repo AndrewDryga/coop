@@ -238,10 +238,11 @@ A filtered run's image must be built on co:op's client image. A box image needs 
 
 1. It runs as a non-root user. Claude Code refuses `--dangerously-skip-permissions` as root.
 2. That user's home is `/home/node`. co:op mounts the selected provider folders from
-   `~/.config/coop/agents/` at `$HOME/.claude`, `$HOME/.codex`, `$HOME/.gemini` and `$HOME/.grok`.
+   `~/.config/coop/agents/` at `$HOME/.claude`, `$HOME/.codex`, `$HOME/.gemini` (Antigravity's)
+   and `$HOME/.grok`.
    On a different base, set `COOP_HOME_IN_BOX=/home/<user>`.
-3. `claude`, `codex`, `gemini` and `grok` are on `PATH` (the first three need Node), plus the ACP
-   adapters if you want `coop acp`. Grok's ACP adapter is the `grok` binary.
+3. `claude`, `codex`, `agy` and `grok` are on `PATH` (the first two need Node), plus the ACP
+   adapters if you want `coop acp`. The `agy` and `grok` binaries are their own ACP adapters.
 4. It runs `git config --system --add safe.directory '*'` so Git can use the repository files
    owned by your host user. They normally appear at the repo's path on your computer. New remote
    sessions use `/workspace` inside their private boxes.
@@ -258,13 +259,19 @@ contract:
 FROM <your-language-base>
 RUN <install your toolchain> \
  && npm install -g @anthropic-ai/claude-code@2.1.335 \
-      @openai/codex@0.172.0 @google/gemini-cli@0.72.0 \
+      @openai/codex@0.172.0 \
       @agentclientprotocol/claude-agent-acp@0.114.0 \
       @agentclientprotocol/codex-acp@2.13.0 \
  && url=https://storage.googleapis.com/grok-build-public-artifacts \
  && curl -fsSL "$url/cli/grok-1.0.100-linux-$(uname -m).gz" \
       | gunzip > /usr/local/bin/grok \
  && chmod 755 /usr/local/bin/grok \
+ && url=https://storage.googleapis.com/antigravity-public/antigravity-cli \
+ && case "$(uname -m)" in x86_64) agy=linux-x64/cli_linux_x64 ;; \
+      *) agy=linux-arm/cli_linux_arm64 ;; esac \
+ && curl -fsSL "$url/1.5.24-5270640559783936/$agy.tar.gz" \
+      | tar -xzO antigravity > /usr/local/bin/agy \
+ && chmod 755 /usr/local/bin/agy \
  && git config --system --add safe.directory '*'
 ARG COOP_BOX_UID=1000
 ARG COOP_BOX_GID=1000
@@ -292,10 +299,12 @@ yourself.
 The skeleton pins the client versions checked for this co:op release. Update those versions when
 you update co:op, or [inherit co:op's base](#inherit-coops-base), which supplies the clients.
 
-Images based on co:op include Gemini's settings in the root-owned `/etc/gemini-cli/` folder. An
-independent image needs `thinking/low.json`, `thinking/high.json` and `login.json` there too.
-co:op uses them to set thinking effort for each call and to restrict tools during sign-in, and
-Gemini ignores system settings inside a user-owned home.
+Install `agy` in a folder the box user can't write, as above: Antigravity CLI replaces its own
+binary in the background whenever it can. Images based on co:op also carry
+`/etc/coop/antigravity-family.sh`, which co:op's `agy` launcher runs before every start. It points
+`agy` at the selected account, API key or Google sign-in. An independent image must copy that file
+from co:op's base image and run it with `.` before starting `agy`, or Antigravity accounts can't
+sign in there.
 
 Before starting a command, co:op's startup scripts check that Claude's selected account settings
 and trust configuration are ready. Rebuild images that inherit from co:op to get this check. An
@@ -344,13 +353,19 @@ top:
 # The team's source of truth for the environment.
 FROM your-devcontainer-image
 RUN npm install -g @anthropic-ai/claude-code@2.1.335 \
-      @openai/codex@0.172.0 @google/gemini-cli@0.72.0 \
+      @openai/codex@0.172.0 \
       @agentclientprotocol/claude-agent-acp@0.114.0 \
       @agentclientprotocol/codex-acp@2.13.0 \
  && url=https://storage.googleapis.com/grok-build-public-artifacts \
  && curl -fsSL "$url/cli/grok-1.0.100-linux-$(uname -m).gz" \
       | gunzip > /usr/local/bin/grok \
  && chmod 755 /usr/local/bin/grok \
+ && url=https://storage.googleapis.com/antigravity-public/antigravity-cli \
+ && case "$(uname -m)" in x86_64) agy=linux-x64/cli_linux_x64 ;; \
+      *) agy=linux-arm/cli_linux_arm64 ;; esac \
+ && curl -fsSL "$url/1.5.24-5270640559783936/$agy.tar.gz" \
+      | tar -xzO antigravity > /usr/local/bin/agy \
+ && chmod 755 /usr/local/bin/agy \
  && git config --system --add safe.directory '*'
 USER <the devcontainer's non-root user>
 # If that user's home isn't /home/node,

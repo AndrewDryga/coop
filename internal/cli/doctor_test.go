@@ -93,7 +93,7 @@ func TestDoctorCredentialFixturePreparesPrivateNativeHome(t *testing.T) {
 }
 
 func TestDoctorCredentialProbeRejectsExposureAndMissingEvidence(t *testing.T) {
-	for _, scenario := range []string{"online", "offline", "access", "refresh", "sidecar", "peer", "missing", "missing-selector", "own-env", "peer-env", "peer-alias"} {
+	for _, scenario := range []string{"online", "offline", "access", "refresh", "sidecar", "peer", "missing", "missing-selector", "own-env", "peer-env", "antigravity-home", "antigravity-env"} {
 		t.Run(scenario, func(t *testing.T) {
 			home := t.TempDir()
 			dir := filepath.Join(home, ".claude")
@@ -113,7 +113,7 @@ func TestDoctorCredentialProbeRejectsExposureAndMissingEvidence(t *testing.T) {
 				}
 			}
 			wantFail := ""
-			env := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": seed.Marker, "ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": "", "GOOGLE_API_KEY": ""}
+			env := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": seed.Marker, "ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": "", "GEMINI_API_KEY": ""}
 			switch scenario {
 			case "access", "refresh", "sidecar":
 				path := filepath.Join(dir, "unexpected-grant")
@@ -143,9 +143,14 @@ func TestDoctorCredentialProbeRejectsExposureAndMissingEvidence(t *testing.T) {
 			case "peer-env":
 				env["OPENAI_API_KEY"] = "hunter2"
 				wantFail = "credential.peer_env"
-			case "peer-alias":
-				env["GOOGLE_API_KEY"] = "hunter2"
-				wantFail = "credential.peer_alias"
+			case "antigravity-home":
+				if err := os.Mkdir(filepath.Join(home, ".gemini"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				wantFail = "credential.antigravity_home"
+			case "antigravity-env":
+				env["GEMINI_API_KEY"] = "hunter2"
+				wantFail = "credential.antigravity_env"
 			}
 			cmd := exec.Command("sh")
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
@@ -499,7 +504,7 @@ func TestDoctorCredAndHomeProbeReportsConfigWritability(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command("sh")
 		cmd.Stdin = strings.NewReader(doctorCredAndHomeProbe(home, true))
-		cmd.Env = append(os.Environ(), "ANTHROPIC_API_KEY=fake", "OPENAI_API_KEY=", "GOOGLE_API_KEY=")
+		cmd.Env = append(os.Environ(), "ANTHROPIC_API_KEY=fake", "OPENAI_API_KEY=", "GEMINI_API_KEY=")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("probe failed: %v\n%s", err, out)

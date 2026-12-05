@@ -269,8 +269,8 @@ func WithoutRemoteServers(snapshot []byte) ([]byte, []string, error) {
 
 // ClaudeView is the snapshot as the claude CLI reads it through --mcp-config. The pinned claude
 // has no bearer_token_env_var (captured: it sends no Authorization at all) but expands ${VAR} in a
-// header, so a bearer server carries `Authorization: Bearer ${VAR}` instead — what the gemini and
-// grok renderings already do.
+// header, so a bearer server carries `Authorization: Bearer ${VAR}` instead — what the grok and
+// antigravity renderings already do.
 func ClaudeView(snapshot []byte) ([]byte, error) {
 	root := map[string]json.RawMessage{}
 	if err := json.Unmarshal(snapshot, &root); err != nil {

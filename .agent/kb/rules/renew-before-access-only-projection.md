@@ -2,9 +2,9 @@
 name: renew-before-access-only-projection
 description: refreshable credentials renew in one canonical host authority before and during brokered runs
 scope: security
-sources: [internal/agent/agent.go, internal/agent/native_credentials.go, internal/agent/codex.go, internal/agent/claude.go, internal/agent/gemini.go, internal/agent/grok.go, internal/box/account_renewal.go, internal/box/native_broker.go, internal/sessionsvc/acp.go]
+sources: [internal/agent/agent.go, internal/agent/native_credentials.go, internal/agent/codex.go, internal/agent/claude.go, internal/agent/antigravity.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/box/account_renewal.go, internal/box/native_broker.go, internal/sessionsvc/acp.go]
 check: "go test ./internal/box -run 'TestAccountRenewalPersistsIntentResponseAndShortGrant|TestAccountRenewalCompletesAKeptAnswerWithoutTheProvider|TestAccountRenewalRetriesAfterAnExchangeThatKeptNothing|TestAccountRenewalUnusableKeptAnswerRefuses|TestNativeRunPublishesGuardOnlyExpiringAccess|TestNativeHostSignInRecoversUncertainRenewal|TestNativeBroker|TestNativeRenewalKeepsAnAccessItCannotRenewUntilTheDeadline|TestRefusedGrantNeedsANewSignInUntilOneIsMade'"
-updated: 2026-11-03
+updated: 2026-12-05
 ---
 
 # Renew credentials in one canonical host authority
@@ -50,6 +50,8 @@ Quota inspection reads the canonical account only; an account the old folders al
 by name and never renewed from them.
 
 ## Changelog
+- 2026-12-05 — sources: `gemini.go` removed; Antigravity's host renewal lives in
+  `antigravity_credentials.go` (`renewAntigravityNative`, `completeAntigravityNative`).
 - 2026-11-04 — removed the profile-folder quota renewals and the cutover writer fences they shared
   (pre-v11 import removal); quota now renews only through the canonical account.
 - 2026-11-03 — a refused grant was forgotten when its run ended, so every later launch, warm box

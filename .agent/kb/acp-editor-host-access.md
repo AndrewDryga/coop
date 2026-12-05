@@ -3,7 +3,7 @@ name: acp-editor-host-access
 description: no session's box can reach the host through the editor; filtered and offline also close images and links; what a box may still ask, and why lines are read strictly
 subsystem: acp
 sources: [internal/acpproxy/host_access.go, internal/acpproxy/image_guard.go, internal/acpproxy/markdown_images.go, internal/acpproxy/proxy.go, internal/cli/acp_cmd.go, internal/cli/fork_acp.go, internal/box/editor_box_wait_live_test.go]
-updated: 2026-11-08
+updated: 2026-12-05
 ---
 ACP's `fs/*` and `terminal/*` run on the editor's computer, outside the box, and a login button can run
 a command there. Any program in a box can write these straight onto the adapter's stdout: from inside a
@@ -40,9 +40,9 @@ Traps:
   file, so tests build it at runtime.
 - **The trace prints `box→editor` before the guard.** A `refused` line right after it means it never left.
 
-Measured with this closed, one real prompt each: Claude, Codex, Gemini and Grok asked the editor for nothing
-and wrote the file inside the box. Before it, Gemini read and wrote through the editor at host paths when
-offered; Claude and Codex never asked.
+Measured with this closed, one real prompt each: Claude, Codex and Grok asked the editor for nothing
+and wrote the file inside the box; Claude and Codex never asked even before it. Antigravity has not
+been measured.
 Dropped today with no effect in Zed: `_auth/status_update` (Claude) and `_x.ai/*` (Grok).
 
 **Images.** Zed loads an image in an agent's Markdown by itself (`resolve_agent_image` in its `agent_ui.rs`), so
@@ -94,6 +94,8 @@ Proof: `host_access_test.go`, `image_guard_test.go`, `markdown_images_test.go`, 
 cannot be driven from an agent session, so it is read from source at v1.26.2.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI removed (replaced by Antigravity CLI); dropped its measurement and noted that
+  Antigravity's editor requests are unmeasured.
 - 2026-11-08 — host access closed in open and offline sessions too (security review: a box in an open session could
   have the editor run `terminal/create` on the host); images and links split out as `RestrictedNetwork`.
 - 2026-11-06 — an image block no longer reaches the editor with an address (QA: `uri` on a block with empty data came

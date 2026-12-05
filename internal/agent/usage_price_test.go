@@ -22,11 +22,13 @@ func TestUsageTokenValue(t *testing.T) {
 		{"codex", "gpt-6-sol", 0, 40, 60, 0, 10, .000258},
 		{"codex", "gpt-5.6-terra", 0, 40, 60, 0, 10, .000278},
 		{"codex", "gpt-5.6-luna", 0, 40, 60, 0, 10, .0000278},
-		{"gemini", "gemini-2.5-pro", 40, 60, 0, 0, 25, .0003075},
-		{"gemini", "gemini-3.1-pro-preview-customtools", 40, 60, 0, 0, 25, .000392},
-		{"gemini", "gemini-3.8-flash", 40, 60, 0, 0, 25, .00012825},
-		{"gemini", "gemini-3.7-flash", 40, 60, 0, 0, 25, .00012825},
-		{"gemini", "gemini-3.6-flash", 40, 60, 0, 0, 25, .00012825},
+		{"antigravity", "gemini-3.1-pro", 40, 60, 0, 0, 25, .000392},
+		{"antigravity", "gemini-3.1-pro-high", 40, 60, 0, 0, 25, .000392}, // agy records the effort suffix
+		{"antigravity", "gemini-3.8-flash-medium", 40, 60, 0, 0, 25, .00012825},
+		{"antigravity", "gemini-3.7-flash", 40, 60, 0, 0, 25, .00012825},
+		{"antigravity", "gemini-3.6-flash-low", 40, 60, 0, 0, 25, .00012825},
+		{"antigravity", "gemini-3.5-flash", 40, 60, 0, 0, 25, .000294},
+		{"antigravity", "gemini-3.5-flash-lite", 40, 60, 0, 0, 25, .0000763},
 		{"grok", "grok-4.3", 300, 600, 100, 0, 200, .00112},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
@@ -66,10 +68,8 @@ func TestUsageTokenValue(t *testing.T) {
 		{"codex", "gpt-5.6-terra", 272001, 1.106004},
 		{"codex", "gpt-5.6-luna", 272000, .0556},
 		{"codex", "gpt-5.6-luna", 272001, .1106004},
-		{"gemini", "gemini-2.5-pro", 200000, .26},
-		{"gemini", "gemini-2.5-pro", 200001, .5150025},
-		{"gemini", "gemini-3.1-pro-preview-customtools", 200000, .412},
-		{"gemini", "gemini-3.1-pro-preview-customtools", 200001, .818004},
+		{"antigravity", "gemini-3.1-pro", 200000, .412},
+		{"antigravity", "gemini-3.1-pro-max", 200001, .818004},
 		{"grok", "grok-4.3", 200000, .505},
 	} {
 		ag, _ := Get(tc.provider)

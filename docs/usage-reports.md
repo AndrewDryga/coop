@@ -19,8 +19,10 @@ own session histories and each agent CLI's history in these folders:
 |---|---|---|
 | Claude | `~/.claude` | `CLAUDE_CONFIG_DIR` |
 | Codex | `~/.codex` | `CODEX_HOME` |
-| Gemini | `~/.gemini` | `GEMINI_CLI_HOME/.gemini` |
+| Antigravity | `~/.gemini` | none |
 | Grok | `~/.grok` | `GROK_HOME` |
+
+In Antigravity's folder, co:op reads the conversation transcripts under `antigravity-cli/brain/`.
 
 If you set an override, co:op reads both folders when they differ. It changes neither folder, and
 counts a request copied into both only once.
@@ -100,13 +102,13 @@ The file can define one source per provider:
 
 | Key | Providers | What it sets |
 |---|---|---|
-| `provider` | all | `codex`, `claude`, `grok` or `gemini` |
+| `provider` | all | `codex`, `claude`, `grok` or `antigravity` |
 | `name` | all | a label for the source. It doesn't select a co:op account. |
 | `key_env` | `codex`, `claude`, `grok` | the host environment variable that holds the reporting key |
 | `organization` | `codex` | the OpenAI organization ID |
 | `team` | `grok` | the xAI team ID |
 
-Gemini takes other keys, described in [Google billing exports](#google-billing-exports).
+`antigravity` takes other keys, described in [Google billing exports](#google-billing-exports).
 
 Set the environment variables listed as `key_env` in the shell where you run co:op:
 
@@ -138,17 +140,17 @@ yourself. co:op doesn't create the export, change its permissions or enable bill
 
 The `gcloud` account on your computer needs access to that export and permission to create BigQuery
 query jobs in the selected project. If the configured email isn't signed in, run
-`gcloud auth login`. This sign-in is separate from your Gemini CLI sign-in. co:op gets a fresh
+`gcloud auth login`. This sign-in is separate from your Antigravity sign-in. co:op gets a fresh
 short-lived access token through `gcloud auth print-access-token <email> --quiet`, and doesn't copy
 a Google refresh credential.
 
-Add the Gemini source to the same `reports` list:
+Add the `antigravity` source, which reports Gemini API charges, to the same `reports` list:
 
 ```json
 {
   "reports": [
     {
-      "provider": "gemini",
+      "provider": "antigravity",
       "name": "work",
       "project": "my-gemini-project",
       "billing_table": "finops.billing.gcp_billing_export",

@@ -336,10 +336,10 @@ func serveConsultPeerPlan(root, trace, provider string, args []string, steps []c
 	}
 	if invocation.Session != "" {
 		meta.SessionHash = traceValue(invocation.Session)
-	} else if provider == "codex" && (step.Result == "usable" || step.Result == "large-reply") && step.Delivery == "fresh" {
-		meta.SessionHash = traceValue(codexFixtureSession(stepIndex))
+	} else if session := fixtureChosenSession(provider, stepIndex); session != "" && (step.Result == "usable" || step.Result == "large-reply") && step.Delivery == "fresh" {
+		meta.SessionHash = traceValue(session)
 	}
-	if err := record(root, trace, traceRecord{Source: "peer", Event: "start", PID: os.Getpid(), ParentPID: os.Getppid(), Argv: traceProviderArgv(append([]string{provider}, args...)), Environment: traceEnvironment(environmentMap(os.Environ())), Consult: meta}); err != nil {
+	if err := record(root, trace, traceRecord{Source: "peer", Event: "start", PID: os.Getpid(), ParentPID: os.Getppid(), Argv: traceProviderArgv(append([]string{providerExecutable(provider)}, args...)), Environment: traceEnvironment(environmentMap(os.Environ())), Consult: meta}); err != nil {
 		return err
 	}
 	if step.Result == "timeout" {
@@ -347,7 +347,7 @@ func serveConsultPeerPlan(root, trace, provider string, args []string, steps []c
 			return err
 		}
 	}
-	exitCode, signal, err := renderConsultStep(stepIndex, step)
+	exitCode, signal, err := renderConsultStep(stepIndex, step, invocation.Session)
 	if err != nil {
 		return err
 	}
@@ -409,10 +409,11 @@ func consumeConsultStep(root, provider string, args []string, steps []consultSte
 		if step.Result != "usable" {
 			delete(cursor.Sessions, key)
 		}
-	} else if provider != "codex" && (step.Result == "usable" || step.Result == "large-reply") {
+	} else if step.Result == "usable" || step.Result == "large-reply" {
 		cursor.Sessions[key] = invocation.Session
-	} else if provider == "codex" && (step.Result == "usable" || step.Result == "large-reply") {
-		cursor.Sessions[key] = codexFixtureSession(stepIndex)
+		if session := fixtureChosenSession(provider, stepIndex); session != "" {
+			cursor.Sessions[key] = session
+		}
 	}
 	cursor.Index++
 	if err := encodeConsultCursor(f, cursor); err != nil {
@@ -429,17 +430,8 @@ func parseConsultInvocation(provider string, args []string) (consultInvocation, 
 		}
 		plainArgs := append(append([]string{}, args[:5]...), args[7:]...)
 		return parsePlainConsultArgs(plainArgs, []string{"-p", "--permission-mode", "plan"}, "--session-id", "--resume", "--effort", "--")
-	case "gemini":
-		if len(args) < 8 || args[4] != "-o" || args[5] != "stream-json" {
-			return consultInvocation{}, errors.New("gemini consult requires exact stream-json output after its session id")
-		}
-		plainArgs := append(append([]string{}, args[:4]...), args[6:]...)
-		invocation, err := parsePlainConsultArgs(plainArgs, []string{"--approval-mode", "plan"}, "--session-id", "--resume", "", "-p")
-		if err != nil {
-			return consultInvocation{}, err
-		}
-		invocation.Effort, err = geminiSettingsEffort()
-		return invocation, err
+	case "antigravity":
+		return parseAntigravityConsultArgs(args)
 	case "grok":
 		if len(args) < 2 || args[0] != "--tools" || args[1] == "" {
 			return consultInvocation{}, errors.New("grok consult is missing its read-only tool set")
@@ -456,20 +448,31 @@ func parseConsultInvocation(provider string, args []string) (consultInvocation, 
 	}
 }
 
-// geminiSettingsEffort is the effort a Gemini call was given. Gemini has no effort flag: Coop points
-// GEMINI_CLI_SYSTEM_SETTINGS_PATH at one thinking file per level, in the directory it names in
-// COOP_GEMINI_THINKING, and a call with no effort gets no file.
-func geminiSettingsEffort() (string, error) {
-	path := os.Getenv("GEMINI_CLI_SYSTEM_SETTINGS_PATH")
-	if path == "" {
-		return "", nil
+// parseAntigravityConsultArgs reads agy's read-only consult: plan mode, the conversation agy chose
+// when it continues one (a fresh call names none), then the selection and the stream-json prompt.
+func parseAntigravityConsultArgs(args []string) (consultInvocation, error) {
+	if len(args) < 2 || args[0] != "--mode" || args[1] != "plan" {
+		return consultInvocation{}, errors.New("antigravity consult is not in plan mode")
 	}
-	dir := os.Getenv("COOP_GEMINI_THINKING")
-	effort := strings.TrimSuffix(filepath.Base(path), ".json")
-	if dir == "" || filepath.Dir(path) != dir || (effort != "low" && effort != "high") {
-		return "", fmt.Errorf("gemini settings %q are not one of Coop's thinking files under %q", path, dir)
+	invocation, rest := consultInvocation{Delivery: "fresh"}, args[2:]
+	if len(rest) >= 2 && rest[0] == "--conversation" {
+		if rest[1] == "" || !safeConsultValue(rest[1], 256) {
+			return consultInvocation{}, errors.New("antigravity consult argv has an invalid conversation id")
+		}
+		invocation.Delivery, invocation.Session, rest = "resume", rest[1], rest[2:]
 	}
-	return effort, nil
+	if len(rest) >= 2 && rest[0] == "--model" {
+		invocation.Model, rest = rest[1], rest[2:]
+	}
+	if len(rest) >= 2 && rest[0] == "--effort" {
+		invocation.Effort, rest = rest[1], rest[2:]
+	}
+	if len(rest) != 4 || rest[0] != "--output-format" || rest[1] != "stream-json" || rest[2] != "-p" ||
+		!safeConsultValue(rest[3], 512<<10) || !safeConsultValue(invocation.Model, 256) || !safeConsultValue(invocation.Effort, 64) {
+		return consultInvocation{}, errors.New("antigravity consult argv has no exact stream-json prompt tail")
+	}
+	invocation.Prompt = rest[3]
+	return invocation, nil
 }
 
 func parsePlainConsultArgs(args, prefix []string, freshFlag, resumeFlag, effortFlag, promptFlag string) (consultInvocation, error) {
@@ -536,7 +539,8 @@ func parseCodexConsultArgs(args []string) (consultInvocation, error) {
 	return invocation, nil
 }
 
-func renderConsultStep(stepIndex int, step consultStep) (int, string, error) {
+// renderConsultStep plays one planned step. session is the one the call continues, if any.
+func renderConsultStep(stepIndex int, step consultStep, session string) (int, string, error) {
 	if step.Result == "timeout" {
 		return waitForConsultSignal()
 	}
@@ -561,11 +565,11 @@ func renderConsultStep(stepIndex int, step consultStep) (int, string, error) {
 			return 0, "", encoder.Encode(map[string]any{
 				"type": "result", "subtype": "success", "is_error": false, "result": reply,
 			})
-		case "gemini":
-			if err := encoder.Encode(map[string]any{"type": "message", "role": "assistant", "content": reply, "delta": true}); err != nil {
-				return 1, "", err
+		case "antigravity":
+			if session == "" {
+				session = antigravityFixtureConversation(stepIndex)
 			}
-			return 0, "", encoder.Encode(map[string]any{"type": "result", "status": "success"})
+			return 0, "", encodeAntigravityTurn(encoder, session, reply, step.UsageIn, step.UsageOut)
 		case "grok":
 			if err := encoder.Encode(map[string]any{"type": "text", "data": reply}); err != nil {
 				return 1, "", err
@@ -581,7 +585,9 @@ func renderConsultStep(stepIndex int, step consultStep) (int, string, error) {
 	case "failed-resume":
 		return defaultConsultExit(step.ExitCode, 42), "", nil
 	case "limited":
-		if step.Diagnostics == "" {
+		if step.Diagnostics == "" && step.Provider == "antigravity" {
+			writeLimitNotice(step.Provider)
+		} else if step.Diagnostics == "" {
 			fmt.Fprintln(os.Stderr, "You've hit your weekly limit")
 		}
 		return defaultConsultExit(step.ExitCode, 75), "", nil
@@ -650,6 +656,42 @@ func defaultConsultExit(got, fallback int) int {
 
 func codexFixtureSession(step int) string {
 	return fmt.Sprintf("fixture-codex-session-%d", step)
+}
+
+// fixtureChosenSession is the session a provider that names its own sessions reports for a fresh
+// consult step; a provider that takes the session Coop chose has none.
+func fixtureChosenSession(provider string, step int) string {
+	switch provider {
+	case "codex":
+		return codexFixtureSession(step)
+	case "antigravity":
+		return antigravityFixtureConversation(step)
+	}
+	return ""
+}
+
+// antigravityFixtureConversation is a UUID, the form agy gives a conversation, unique to the step.
+func antigravityFixtureConversation(step int) string {
+	return fmt.Sprintf("33333333-4444-4555-8666-%012d", step)
+}
+
+// encodeAntigravityTurn writes one agy stream-json turn: the init event naming the conversation, the
+// reply as an agent_response step, and the result that closes the run with the whole reply. Usage
+// rides the result only when the step sets it.
+func encodeAntigravityTurn(encoder *json.Encoder, conversation, reply string, usageIn, usageOut int) error {
+	if err := encoder.Encode(map[string]any{"event": "init", "conversation_id": conversation, "init": map[string]any{"model": "fixture-model"}}); err != nil {
+		return err
+	}
+	if err := encoder.Encode(map[string]any{"event": "step_update", "step_update": map[string]any{
+		"conversation_id": conversation, "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": reply,
+	}}); err != nil {
+		return err
+	}
+	result := map[string]any{"conversation_id": conversation, "status": "SUCCESS", "response": reply, "duration_seconds": 0.1, "num_turns": 1}
+	if usageIn != 0 || usageOut != 0 {
+		result["usage"] = map[string]int{"input_tokens": usageIn, "output_tokens": usageOut, "cache_read_tokens": 0, "total_tokens": usageIn + usageOut}
+	}
+	return encoder.Encode(map[string]any{"event": "result", "result": result})
 }
 
 func consultSessionKey(provider, model, effort string) string {

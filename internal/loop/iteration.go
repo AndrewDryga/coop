@@ -268,8 +268,6 @@ func (c *Control) runIterationWithMode(ctx context.Context, repo, img, agent, fo
 	switch dec.(type) {
 	case *codexStreamDecoder:
 		stderrFilter = newCodexStderrFilter(stderrW)
-	case *geminiStreamDecoder:
-		stderrFilter = newGeminiStderrFilter(stderrW)
 	}
 	if stderrFilter != nil {
 		stderrW = stderrFilter

@@ -23,10 +23,10 @@ func TestProviderLiveStreamContract(t *testing.T) {
 			`{"type":"item.completed","item":{"id":"t1","type":"command_execution","exit_code":0}}`,
 			`{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}`,
 		},
-		"gemini": {
-			`{"type":"tool_use","tool_name":"run_shell_command","tool_id":"t1","parameters":{"command":"true"}}`,
-			`{"type":"tool_result","tool_id":"t1","status":"success"}`,
-			`{"type":"result","status":"success","stats":{"input_tokens":1,"output_tokens":1}}`,
+		"antigravity": {
+			`{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"true"}}}}`,
+			`{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"output":"ok"}}}`,
+			`{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":1,"output_tokens":1}}}`,
 		},
 		"grok": {
 			`{"type":"tool_call","toolCallId":"t1","toolName":"run_terminal_command","kind":"execute","status":"pending","rawInput":{"command":"true"}}`,
@@ -39,12 +39,17 @@ func TestProviderLiveStreamContract(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing native lifecycle fixture for %s", provider)
 		}
+		// A close for a tool nothing opened: agy names a tool by its numeric step index.
+		wrongClose := strings.ReplaceAll(lines[1], "t1", "unopened")
+		if provider == "antigravity" {
+			wrongClose = strings.Replace(lines[1], `"step_index":1`, `"step_index":9`, 1)
+		}
 		t.Run(provider, func(t *testing.T) {
 			for name, lines := range map[string][]string{
 				"valid":              lines,
 				"no tool":            {lines[2]},
 				"no close":           {lines[0], lines[2]},
-				"wrong close":        {lines[0], strings.ReplaceAll(lines[1], "t1", "unopened"), lines[2]},
+				"wrong close":        {lines[0], wrongClose, lines[2]},
 				"no terminal":        lines[:2],
 				"duplicate terminal": {lines[0], lines[1], lines[2], lines[2]},
 				"early terminal":     {lines[2], lines[0], lines[1]},

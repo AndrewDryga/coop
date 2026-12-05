@@ -33,13 +33,14 @@ func signInCred(t *testing.T, cfg *config.Config, agent, name string) {
 
 func signInDeadCred(t *testing.T, cfg *config.Config, agent, name string) {
 	t.Helper()
-	dir := cfg.AgentProfileDir(agent, name)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	ag, _ := agents.Get(agent)
 	file, _ := ag.AuthMarker()
-	if err := os.WriteFile(filepath.Join(dir, file), []byte(`{}`), 0o600); err != nil {
+	// A marker may sit a folder down, as Antigravity's does.
+	path := filepath.Join(cfg.AgentProfileDir(agent, name), file)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -132,14 +133,14 @@ func TestExpandLadderSkipsCredentialsThatNeedRelogin(t *testing.T) {
 func TestLoopAndCredentialsRefuseARemovedAccountAlike(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	cfg := freshConfig(t)
-	signInCred(t, cfg, "gemini", "personal")
-	if err := box.RemoveNativeAccount(t.Context(), cfg, "gemini", "personal"); err != nil {
+	signInCred(t, cfg, "antigravity", "personal")
+	if err := box.RemoveNativeAccount(t.Context(), cfg, "antigravity", "personal"); err != nil {
 		t.Fatal(err)
 	}
 	recorder := filepath.Join(t.TempDir(), "runtime-args")
-	loopExit, loop, _ := refuse(t, cfg, recorder, (*app).cmdLoop, []string{"gemini@personal"})
-	credentialsExit, credentials, _ := refuse(t, cfg, recorder, (*app).cmdCredentials, []string{"gemini", "personal"})
-	const want = `No Gemini account named "personal" — Accounts: coop credentials gemini — Sign in: coop login gemini@personal`
+	loopExit, loop, _ := refuse(t, cfg, recorder, (*app).cmdLoop, []string{"antigravity@personal"})
+	credentialsExit, credentials, _ := refuse(t, cfg, recorder, (*app).cmdCredentials, []string{"antigravity", "personal"})
+	const want = `No Antigravity account named "personal" — Accounts: coop credentials antigravity — Sign in: coop login antigravity@personal`
 	if loop != want || credentials != want {
 		t.Fatalf("a removed account reads two ways:\n  loop:        %q\n  credentials: %q\nwant both %q", loop, credentials, want)
 	}

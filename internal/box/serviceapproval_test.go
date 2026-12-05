@@ -824,8 +824,8 @@ func TestHiddenServiceFileNoticeGoesToTheUserNotTheComposeWriter(t *testing.T) {
 	var composeWriter bytes.Buffer
 	var runErr error
 	seen := captureStderr(t, func() {
-		sections := newLaunchSections(RunSpec{Agent: "gemini"})
-		sections.internet(&config.Config{Egress: "open"}, RunSpec{Agent: "gemini"}, nil, nil)
+		sections := newLaunchSections(RunSpec{Agent: "antigravity"})
+		sections.internet(&config.Config{Egress: "open"}, RunSpec{Agent: "antigravity"}, nil, nil)
 		_, runErr = startAutomaticTestServices(runtime.Runtime{Name: shim}, repo, compose, io.Discard, &composeWriter)
 		sections.servicesFailed("Container project-db Running\nContainer project-keycloak Waiting")
 	})

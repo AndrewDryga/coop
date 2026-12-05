@@ -229,7 +229,7 @@ func TestUpdateGitignoreBroadPrefixDoesNotSkipBlock(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("node_modules/\n.agent/*.log\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&scaffolder{repo: repo}).updateGitignore([]string{"gemini"}, "", writeAndSync); err != nil {
+	if _, err := (&scaffolder{repo: repo}).updateGitignore([]string{"antigravity"}, "", writeAndSync); err != nil {
 		t.Fatal(err)
 	}
 	gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
@@ -241,7 +241,7 @@ func TestUpdateGitignoreBroadPrefixDoesNotSkipBlock(t *testing.T) {
 		}
 	}
 	// Idempotent: a second run doesn't duplicate the block.
-	_, _ = (&scaffolder{repo: repo}).updateGitignore([]string{"gemini"}, "", writeAndSync)
+	_, _ = (&scaffolder{repo: repo}).updateGitignore([]string{"antigravity"}, "", writeAndSync)
 	gi2, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
 	if n := strings.Count(string(gi2), "\n**/.agent/*\n"); n != 1 {
 		t.Errorf("coop block written %d times, want 1:\n%s", n, gi2)
@@ -257,10 +257,10 @@ func TestUpdateGitignoreCompletesMinimalCurrentBlock(t *testing.T) {
 	}
 
 	s := &scaffolder{repo: repo}
-	if _, err := s.updateGitignore([]string{"gemini"}, "", writeAndSync); err != nil {
+	if _, err := s.updateGitignore([]string{"antigravity"}, "", writeAndSync); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.updateGitignore([]string{"gemini"}, "", writeAndSync); err != nil {
+	if _, err := s.updateGitignore([]string{"antigravity"}, "", writeAndSync); err != nil {
 		t.Fatal(err)
 	}
 	gi, err := os.ReadFile(filepath.Join(repo, ".gitignore"))
@@ -283,27 +283,6 @@ func TestUpdateGitignoreCompletesMinimalCurrentBlock(t *testing.T) {
 			t.Fatalf("current rule %q is out of load-bearing order:\n%s", line, gi)
 		}
 		last = at
-	}
-}
-
-// The .gemini rules exist to rescue that dir's skills symlink from a global ignore — a repo that
-// doesn't keep a .gemini/ shouldn't be given rules for one.
-func TestUpdateGitignoreSkipsGeminiRulesWhenUnused(t *testing.T) {
-	repo := t.TempDir()
-	if _, err := (&scaffolder{repo: repo}).updateGitignore(nil, "", writeAndSync); err != nil {
-		t.Fatal(err)
-	}
-	gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
-	if strings.Contains(string(gi), ".gemini") {
-		t.Errorf("gemini rules written for a repo with no .gemini/:\n%s", gi)
-	}
-	// …and adding gemini later still gets them, exactly once.
-	if _, err := (&scaffolder{repo: repo}).updateGitignore([]string{"gemini"}, "", writeAndSync); err != nil {
-		t.Fatal(err)
-	}
-	gi, _ = os.ReadFile(filepath.Join(repo, ".gitignore"))
-	if n := strings.Count(string(gi), "!.gemini/skills"); n != 1 {
-		t.Errorf("gemini rules appear %d times after enabling gemini, want 1:\n%s", n, gi)
 	}
 }
 
@@ -435,7 +414,7 @@ func TestDockerfileTemplatesTrustAnyWorktree(t *testing.T) {
 func TestInit(t *testing.T) {
 	repo := t.TempDir()
 	logged, err := captureScaffoldStderr(t, func() error {
-		_, err := Init(repo, "", nil, []string{"claude", "codex", "gemini", "grok"})
+		_, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity", "grok"})
 		return err
 	})
 	if err != nil {
@@ -503,21 +482,19 @@ func TestInit(t *testing.T) {
 		}
 	}
 
-	// CLAUDE.md / GEMINI.md are symlinks to AGENTS.md.
-	for _, rel := range []string{"CLAUDE.md", "GEMINI.md"} {
-		target, err := os.Readlink(filepath.Join(repo, rel))
-		if err != nil || target != "AGENTS.md" {
-			t.Errorf("%s should symlink to AGENTS.md, got %q (%v)", rel, target, err)
-		}
+	// CLAUDE.md is a symlink to AGENTS.md.
+	if target, err := os.Readlink(filepath.Join(repo, "CLAUDE.md")); err != nil || target != "AGENTS.md" {
+		t.Errorf("CLAUDE.md should symlink to AGENTS.md, got %q (%v)", target, err)
 	}
-	// Every agent's skills dir symlinks to the one canonical .agent/skills.
-	for _, rel := range []string{".claude/skills", ".codex/skills", ".gemini/skills", ".grok/skills"} {
+	// Every agent's skills dir symlinks to the one canonical .agent/skills; agy's project dir is .agents.
+	for _, rel := range []string{".claude/skills", ".codex/skills", ".agents/skills", ".grok/skills"} {
 		if target, err := os.Readlink(filepath.Join(repo, rel)); err != nil || target != "../.agent/skills" {
 			t.Errorf("%s should symlink to ../.agent/skills, got %q (%v)", rel, target, err)
 		}
 	}
-	// Codex and Grok read AGENTS.md itself, so neither gets an instruction file of its own.
-	for _, rel := range []string{"CODEX.md", "GROK.md", ".grok/AGENTS.md"} {
+	// Codex, Grok and agy read AGENTS.md itself, so none gets an instruction file of its own. agy's
+	// .gemini is its in-box home, never a project folder.
+	for _, rel := range []string{"CODEX.md", "GROK.md", ".grok/AGENTS.md", "GEMINI.md", ".gemini"} {
 		if _, err := os.Lstat(filepath.Join(repo, rel)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s was scaffolded beside the AGENTS.md its agent reads: %v", rel, err)
 		}
@@ -561,7 +538,7 @@ func TestInit(t *testing.T) {
 	// .gitignore ignores .agent/ state at any depth and tracks knowledge (kb/skills/presets and
 	// the loop.yaml config) at any depth; only project.yaml is top-level.
 	gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
-	for _, want := range []string{"**/.agent/*", "!**/.agent/kb/", "!**/.agent/skills/", "!**/.agent/presets/", "!**/.agent/claude/", "!**/.agent/loop.yaml", "!.agent/project.yaml", "!.gemini/skills"} {
+	for _, want := range []string{"**/.agent/*", "!**/.agent/kb/", "!**/.agent/skills/", "!**/.agent/presets/", "!**/.agent/claude/", "!**/.agent/loop.yaml", "!.agent/project.yaml"} {
 		if !strings.Contains(string(gi), want) {
 			t.Errorf(".gitignore missing %q:\n%s", want, gi)
 		}
@@ -585,13 +562,13 @@ func TestInitSkillsSource(t *testing.T) {
 		if err := os.WriteFile(marker, []byte("project skill\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Init(repo, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+		if _, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := os.ReadFile(marker); err != nil || string(got) != "project skill\n" {
 			t.Fatalf("existing .agent skill changed: %v\n%s", err, got)
 		}
-		for _, rel := range []string{".claude/skills", ".codex/skills", ".gemini/skills"} {
+		for _, rel := range []string{".claude/skills", ".codex/skills", ".agents/skills"} {
 			if got, err := os.Readlink(filepath.Join(repo, rel)); err != nil || got != "../.agent/skills" {
 				t.Errorf("%s target = %q (%v), want ../.agent/skills", rel, got, err)
 			}
@@ -607,7 +584,7 @@ func TestInitSkillsSource(t *testing.T) {
 		if err := os.WriteFile(marker, []byte("tuned skill\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Init(repo, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+		if _, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Lstat(filepath.Join(repo, ".agent", "skills")); !os.IsNotExist(err) {
@@ -626,7 +603,7 @@ func TestInitSkillsSource(t *testing.T) {
 		if strings.Contains(string(agents), "They live once in\n`.agent/skills/`") || !strings.Contains(string(agents), "existing real `.claude/skills/`") {
 			t.Errorf("generated instructions describe the wrong shared skills source:\n%s", agents)
 		}
-		for _, rel := range []string{".codex/skills", ".gemini/skills"} {
+		for _, rel := range []string{".codex/skills", ".agents/skills"} {
 			if got, err := os.Readlink(filepath.Join(repo, rel)); err != nil || got != "../.claude/skills" {
 				t.Errorf("%s target = %q (%v), want ../.claude/skills", rel, got, err)
 			}
@@ -635,7 +612,7 @@ func TestInitSkillsSource(t *testing.T) {
 
 	t.Run("valid links stay and dangling links are repaired", func(t *testing.T) {
 		repo := t.TempDir()
-		for _, rel := range []string{".claude/skills", ".project-skills", ".codex", ".gemini"} {
+		for _, rel := range []string{".claude/skills", ".project-skills", ".codex", ".agents"} {
 			if err := os.MkdirAll(filepath.Join(repo, rel), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -643,16 +620,16 @@ func TestInitSkillsSource(t *testing.T) {
 		if err := os.Symlink("../.project-skills", filepath.Join(repo, ".codex", "skills")); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink("../missing-skills", filepath.Join(repo, ".gemini", "skills")); err != nil {
+		if err := os.Symlink("../missing-skills", filepath.Join(repo, ".agents", "skills")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Init(repo, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+		if _, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := os.Readlink(filepath.Join(repo, ".codex", "skills")); got != "../.project-skills" {
 			t.Errorf("valid project skills link was repointed to %q", got)
 		}
-		if got, _ := os.Readlink(filepath.Join(repo, ".gemini", "skills")); got != "../.claude/skills" {
+		if got, _ := os.Readlink(filepath.Join(repo, ".agents", "skills")); got != "../.claude/skills" {
 			t.Errorf("dangling skills link target = %q, want ../.claude/skills", got)
 		}
 	})
@@ -781,7 +758,7 @@ func TestInitGitHooks(t *testing.T) {
 	// assertions below read them instead of stderr.
 	captureInit := func(dir string) (string, error) {
 		t.Helper()
-		notices, err := Init(dir, "", nil, []string{"claude", "codex", "gemini"})
+		notices, err := Init(dir, "", nil, []string{"claude", "codex", "antigravity"})
 		var b strings.Builder
 		for _, n := range notices {
 			fmt.Fprintf(&b, "%s\n%s\n%s\n", n.Headline, n.Reason, n.Action)
@@ -792,7 +769,7 @@ func TestInitGitHooks(t *testing.T) {
 	// A fresh repo gets core.hooksPath pointed at the tracked, executable hook.
 	repo := t.TempDir()
 	gitInit(repo)
-	if _, err := Init(repo, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+	if _, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := gitConfigGet(repo, "core.hooksPath"); got != ".githooks" {
@@ -966,7 +943,7 @@ func TestInitGitHooks(t *testing.T) {
 
 func TestInitIdempotent(t *testing.T) {
 	repo := t.TempDir()
-	if _, err := Init(repo, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+	if _, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 		t.Fatal(err)
 	}
 	// Edit a file, then re-init: it must be kept, not overwritten.
@@ -981,7 +958,7 @@ func TestInitIdempotent(t *testing.T) {
 	// as "linked", a present file as "wrote") and not a "kept N" tally either, which is still a
 	// line whose whole content is that nothing happened.
 	out, err := captureScaffoldStderr(t, func() error {
-		_, err := Init(repo, "", nil, []string{"claude", "codex", "gemini"})
+		_, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity"})
 		return err
 	})
 	if err != nil {
@@ -1012,7 +989,7 @@ func TestInitKeepsRealInstructionFile(t *testing.T) {
 	// A real CLAUDE.md (not a symlink) must survive init untouched.
 	real := filepath.Join(repo, "CLAUDE.md")
 	os.WriteFile(real, []byte("# my project rules"), 0o644)
-	if _, err := Init(repo, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+	if _, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Readlink(real); err == nil {
@@ -1580,7 +1557,7 @@ func TestInitStack(t *testing.T) {
 	// services are opt-in via `coop init`'s prompt / --services, so Init never adds db/redis).
 	repo := t.TempDir()
 	os.WriteFile(filepath.Join(repo, ".tool-versions"), []byte("golang 1.26.4\n"), 0o644)
-	if _, err := Init(repo, "asdf", nil, []string{"claude", "codex", "gemini"}); err != nil {
+	if _, err := Init(repo, "asdf", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 		t.Fatal(err)
 	}
 	df, err := os.ReadFile(filepath.Join(repo, ".agent/Dockerfile"))
@@ -1607,7 +1584,7 @@ func TestInitToolVersionsAsdf(t *testing.T) {
 	// installs straight from it.
 	repo := t.TempDir()
 	os.WriteFile(filepath.Join(repo, ".tool-versions"), []byte("erlang 29.0.1\nelixir 1.20.0-otp-29\ngolang 1.26.4\n"), 0o644)
-	if _, err := Init(repo, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+	if _, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 		t.Fatal(err)
 	}
 	df, err := os.ReadFile(filepath.Join(repo, ".agent/Dockerfile"))
@@ -1622,7 +1599,7 @@ func TestInitToolVersionsAsdf(t *testing.T) {
 
 	// No --stack and no .tool-versions → no Dockerfile is scaffolded.
 	repo2 := t.TempDir()
-	if _, err := Init(repo2, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+	if _, err := Init(repo2, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(repo2, ".agent/Dockerfile")); !os.IsNotExist(err) {
@@ -1707,7 +1684,7 @@ func TestSkillsTemplatesMatchCanonical(t *testing.T) {
 
 func TestInitAgentDirsGating(t *testing.T) {
 	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
-	// claude-only → .claude scaffolded, .codex/.gemini NOT; .agent + AGENTS.md always.
+	// claude-only → .claude scaffolded, .codex/.agents/.grok NOT; .agent + AGENTS.md always.
 	repo := t.TempDir()
 	if _, err := Init(repo, "", nil, []string{"claude"}); err != nil {
 		t.Fatal(err)
@@ -1715,7 +1692,7 @@ func TestInitAgentDirsGating(t *testing.T) {
 	if !exists(filepath.Join(repo, ".claude", "settings.json")) {
 		t.Error(".claude should be scaffolded for claude")
 	}
-	for _, d := range []string{".codex", ".gemini", "GEMINI.md"} {
+	for _, d := range []string{".codex", ".agents", ".grok"} {
 		if exists(filepath.Join(repo, d)) {
 			t.Errorf("%s should NOT be scaffolded for claude-only", d)
 		}
@@ -1728,7 +1705,7 @@ func TestInitAgentDirsGating(t *testing.T) {
 	if _, err := Init(repo2, "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{".claude", ".codex", ".gemini", "CLAUDE.md", "GEMINI.md"} {
+	for _, d := range []string{".claude", ".codex", ".agents", ".grok", "CLAUDE.md"} {
 		if exists(filepath.Join(repo2, d)) {
 			t.Errorf("%s should NOT be scaffolded with no agents", d)
 		}

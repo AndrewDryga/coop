@@ -406,7 +406,7 @@ func assertPresetCompositionRun(t *testing.T, suite *directProcessSuite, event *
 		}
 		for _, provider := range suite.providers {
 			want := processNativeHome(t, suite.layout, provider, "personal", suite.layout.Repo)
-			if mount.Source == want && mount.Target == "<container>/home/node/."+provider && !mount.ReadOnly {
+			if mount.Source == want && mount.Target == "<container>/home/node/"+agents.HomeDir(provider) && !mount.ReadOnly {
 				credentialCount[provider]++
 			}
 		}

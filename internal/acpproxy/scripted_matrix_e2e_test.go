@@ -39,9 +39,9 @@ type matrixProvider struct {
 }
 
 var matrixProviders = []matrixProvider{
+	{name: "antigravity", prefix: "AG"},
 	{name: "claude", prefix: "CL"},
 	{name: "codex", prefix: "CO"},
-	{name: "gemini", prefix: "GE"},
 	{name: "grok", prefix: "GR"},
 }
 
@@ -137,10 +137,10 @@ func TestScriptedACPProviderRateLimitAutoRecovery(t *testing.T) {
 	buildTestBinary(t, root, fixtureBin, "./internal/acpproxy/testdata/acpfixture")
 
 	limitErrors := map[string]any{
-		"claude": map[string]any{"code": -32603, "message": "provider declined", "data": map[string]any{"errorKind": "rate_limit"}},
-		"codex":  map[string]any{"code": -32603, "message": "Internal error", "data": map[string]any{"codexErrorInfo": "usageLimitExceeded"}},
-		"gemini": map[string]any{"code": -32603, "message": "provider declined", "data": map[string]any{"code": "RESOURCE_EXHAUSTED"}},
-		"grok":   map[string]any{"code": -32603, "message": "rate limit reached"},
+		"antigravity": map[string]any{"code": -32603, "message": "provider declined", "data": map[string]any{"code": "RESOURCE_EXHAUSTED"}},
+		"claude":      map[string]any{"code": -32603, "message": "provider declined", "data": map[string]any{"errorKind": "rate_limit"}},
+		"codex":       map[string]any{"code": -32603, "message": "Internal error", "data": map[string]any{"codexErrorInfo": "usageLimitExceeded"}},
+		"grok":        map[string]any{"code": -32603, "message": "rate limit reached"},
 	}
 	for _, provider := range matrixProviders {
 		t.Run(provider.name, func(t *testing.T) {
@@ -227,10 +227,7 @@ func TestScriptedACPProviderTargetReplayMatrix(t *testing.T) {
 				provider.name: targetReplayGenerations(provider.name, sessionID, repo, initialModel, acceptedModel, rejectedModel),
 				bridge.name:   {targetBridgeGeneration(bridge.name, bridge.prefix+"B")},
 			}})
-			target := provider.name + ":" + initialModel
-			if provider.name != "gemini" {
-				target += "/xhigh"
-			}
+			target := provider.name + ":" + initialModel + "/xhigh"
 			proc := startScriptedACP(t, coopBin, fixtureBin, repo, tmp, planPath, target, provider.name, bridge.name)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
@@ -284,12 +281,15 @@ func TestScriptedACPProviderTargetReplayMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rejectedRequest := `"method":"session/set_config_option","params":{"configId":"model","sessionId":"` + sessionID + `","value":"` + rejectedModel + `"}`
-			if provider.name == "gemini" {
-				rejectedRequest = `"method":"session/set_model","params":{"modelId":"` + rejectedModel + `","sessionId":"` + sessionID + `"}`
-			}
-			if strings.Contains(string(replayWire), rejectedRequest) {
-				t.Fatalf("rejected model poisoned replay:\n%s", replayWire)
+			// agy takes the editor's pick on its own model option and gets the replayed target by
+			// session/set_model, so neither request may carry the rejected model.
+			for _, rejectedRequest := range []string{
+				`"method":"session/set_config_option","params":{"configId":"model","sessionId":"` + sessionID + `","value":"` + rejectedModel + `"}`,
+				`"method":"session/set_model","params":{"modelId":"` + rejectedModel + `","sessionId":"` + sessionID + `"}`,
+			} {
+				if strings.Contains(string(replayWire), rejectedRequest) {
+					t.Fatalf("rejected model poisoned replay:\n%s", replayWire)
+				}
 			}
 			for _, generation := range []string{provider.name + "-0", provider.name + "-1", provider.name + "-2"} {
 				launchTarget, err := os.ReadFile(filepath.Join(state, generation, "target.txt"))
@@ -830,12 +830,12 @@ func TestScriptedACPPresetWalksEveryProvider(t *testing.T) {
 	if err := os.MkdirAll(presetDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	const preset = "lead:\n  agent: [claude:claude-fable-5/xhigh, codex:gpt-5.6-sol/xhigh, gemini:gemini-3.1-pro-preview, grok:grok-4.5/xhigh]\n"
+	const preset = "lead:\n  agent: [claude:claude-fable-5/xhigh, codex:gpt-5.6-sol/xhigh, antigravity:gemini-3.1-pro/xhigh, grok:grok-4.5/xhigh]\n"
 	if err := os.WriteFile(filepath.Join(presetDir, "preset.yaml"), []byte(preset), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	planPath := writeMatrixPlan(t, tmp, presetProviderWalkPlan())
-	proc := startScriptedACP(t, coopBin, fixtureBin, repo, tmp, planPath, "provider-walk", "claude", "codex", "gemini", "grok")
+	proc := startScriptedACP(t, coopBin, fixtureBin, repo, tmp, planPath, "provider-walk", "claude", "codex", "antigravity", "grok")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -861,7 +861,7 @@ func TestScriptedACPPresetWalksEveryProvider(t *testing.T) {
 	for _, tc := range []struct{ generation, target string }{
 		{"claude-0", "claude:claude-fable-5/xhigh@default"},
 		{"codex-0", "codex:gpt-5.6-sol/xhigh@default"},
-		{"gemini-0", "gemini:gemini-3.1-pro-preview@default"},
+		{"antigravity-0", "antigravity:gemini-3.1-pro/xhigh@default"},
 		{"grok-0", "grok:grok-4.5/xhigh@default"},
 	} {
 		assertTargetFile(t, tmp, tc.generation, tc.target)
@@ -1091,11 +1091,10 @@ func targetReplayGenerations(provider, sessionID, repo, initialModel, acceptedMo
 	newResult := map[string]any{"sessionId": sessionID, "configOptions": targetConfigOptions(provider, initialModel)}
 	returnResult := map[string]any{"sessionId": returnID, "configOptions": targetConfigOptions(provider, acceptedModel)}
 	loadResult := map[string]any{"configOptions": targetConfigOptions(provider, acceptedModel)}
-	if provider == "gemini" {
+	if provider == "antigravity" {
+		// agy lists its effort-suffixed model IDs beside its own model select.
 		models := targetModels(initialModel, acceptedModel, rejectedModel)
-		newResult = map[string]any{"sessionId": sessionID, "models": models}
-		returnResult = map[string]any{"sessionId": returnID, "models": models}
-		loadResult = map[string]any{"models": models}
+		newResult["models"], returnResult["models"], loadResult["models"] = models, models, models
 	}
 	first := []matrixStep{
 		initialize,
@@ -1103,7 +1102,7 @@ func targetReplayGenerations(provider, sessionID, repo, initialModel, acceptedMo
 	}
 	first = append(first, targetSettings(provider, sessionID, initialModel)...)
 	if provider != "grok" {
-		method, params := targetModelRequest(provider, sessionID, acceptedModel)
+		method, params := targetModelRequest(sessionID, acceptedModel)
 		first = append(first, matrixStep{Method: method, Params: params, Result: map[string]any{"configOptions": targetConfigOptions(provider, acceptedModel)}})
 	}
 	first = append(first, matrixStep{
@@ -1113,7 +1112,7 @@ func targetReplayGenerations(provider, sessionID, repo, initialModel, acceptedMo
 		Result: map[string]any{"stopReason": "end_turn"},
 	})
 	if provider != "grok" {
-		method, params := targetModelRequest(provider, sessionID, rejectedModel)
+		method, params := targetModelRequest(sessionID, rejectedModel)
 		first = append(first, matrixStep{Method: method, Params: params, Error: map[string]any{"code": -32602, "message": "unsupported model"}})
 	}
 
@@ -1175,7 +1174,7 @@ func targetSettings(provider, sessionID, model string) []matrixStep {
 			setting("session/set_config_option", map[string]any{"sessionId": sessionID, "configId": "model", "value": model}),
 			setting("session/set_config_option", map[string]any{"sessionId": sessionID, "configId": "reasoning_effort", "value": "xhigh"}),
 		}
-	case "gemini":
+	case "antigravity":
 		settings = []matrixStep{setting("session/set_model", map[string]any{"sessionId": sessionID, "modelId": model})}
 	default:
 		return nil
@@ -1184,16 +1183,19 @@ func targetSettings(provider, sessionID, model string) []matrixStep {
 	return settings
 }
 
-func targetModelRequest(provider, sessionID, model string) (string, map[string]any) {
-	if provider == "gemini" {
-		return "session/set_model", map[string]any{"sessionId": sessionID, "modelId": model}
-	}
+// targetModelRequest is an editor's model pick as the adapter gets it: every scripted provider with a
+// session model offers its own model option.
+func targetModelRequest(sessionID, model string) (string, map[string]any) {
 	return "session/set_config_option", map[string]any{"sessionId": sessionID, "configId": "model", "value": model}
 }
 
 func targetConfigOptions(provider, currentModel string) []any {
-	if provider == "grok" || provider == "gemini" {
+	switch provider {
+	case "grok":
 		return []any{}
+	case "antigravity":
+		// agy's own select lists its model families; it offers no effort option.
+		return []any{map[string]any{"id": "model", "type": "select", "currentValue": currentModel, "options": []any{}}}
 	}
 	effortID := "effort"
 	if provider == "codex" {
@@ -1230,7 +1232,7 @@ func presetProviderWalkPlan() matrixPlan {
 	rungs := []rung{
 		{provider: "claude", sessionID: "CL1", model: "claude-fable-5", limit: map[string]any{"code": -32603, "message": "rate limited", "data": map[string]any{"errorKind": "rate_limit"}}},
 		{provider: "codex", sessionID: "CO2", model: "gpt-5.6-sol", limit: map[string]any{"code": -32603, "message": "rate limited", "data": map[string]any{"codexErrorInfo": "usageLimitExceeded"}}},
-		{provider: "gemini", sessionID: "GE3", model: "gemini-3.1-pro-preview", limit: map[string]any{"code": -32603, "message": "rate limited", "data": map[string]any{"status": "RESOURCE_EXHAUSTED"}}},
+		{provider: "antigravity", sessionID: "AG3", model: "gemini-3.1-pro", limit: map[string]any{"code": -32603, "message": "rate limited", "data": map[string]any{"status": "RESOURCE_EXHAUSTED"}}},
 		{provider: "grok", sessionID: "GR4", model: "grok-4.5"},
 	}
 	providers := make(map[string][][]matrixStep, len(rungs))

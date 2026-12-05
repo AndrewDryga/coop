@@ -214,7 +214,7 @@ func TestNetworkQualificationCoversOnlyTheClientsInItsImage(t *testing.T) {
 		}
 	}
 	for _, absent := range []egress.Dependency{
-		{Provider: "gemini", Client: egress.ClientCLI}, {Provider: "grok", Client: egress.ClientACP},
+		{Provider: "antigravity", Client: egress.ClientCLI}, {Provider: "grok", Client: egress.ClientACP},
 	} {
 		if err := q.RequireLaunch(egress.Snapshot{Mode: egress.Filtered, Dependencies: []egress.Dependency{absent}}); err == nil {
 			t.Fatal("a provider the image does not contain borrowed coverage")

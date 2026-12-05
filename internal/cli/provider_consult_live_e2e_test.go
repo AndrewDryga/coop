@@ -823,8 +823,8 @@ func TestProviderConsultLiveContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := strings.Join(consultLiveCleanupPhases(targets), ","),
-		"version-claude,version-codex,version-gemini,version-grok,"+
-			"edge-grok-claude,edge-claude-codex,edge-codex-gemini,edge-gemini-grok"; got != want {
+		"version-antigravity,version-claude,version-codex,version-grok,"+
+			"edge-grok-antigravity,edge-antigravity-claude,edge-claude-codex,edge-codex-grok"; got != want {
 		t.Fatalf("cleanup phases = %q, want %q", got, want)
 	}
 	for i, peer := range targets {

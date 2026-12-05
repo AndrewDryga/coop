@@ -1,7 +1,6 @@
 package box
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -49,7 +48,7 @@ func TestLoginOnlyMountsSelectedCredentialAndManagedSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := strings.Fields(string(data))
-			if !slices.Contains(args, networkMount("bind", cfg.AgentDir(name), cfg.HomeInBox+"/."+name, false)) || !strings.Contains(string(data), "-w /tmp") {
+			if !slices.Contains(args, networkMount("bind", cfg.AgentDir(name), cfg.HomeInBox+"/"+agents.HomeDir(name), false)) || !strings.Contains(string(data), "-w /tmp") {
 				t.Fatalf("login lost selected writable home or clean cwd: %s", data)
 			}
 			for _, other := range agents.Names() {
@@ -57,7 +56,7 @@ func TestLoginOnlyMountsSelectedCredentialAndManagedSettings(t *testing.T) {
 					t.Fatalf("login mounted another provider %s", other)
 				}
 			}
-			for _, forbidden := range []string{repo + ":", "compose", "--network", " -p ", "coop-consult", "coop-delegate", "PROJECT_ONLY", "/GEMINI.md", "/CLAUDE.md", "/AGENTS.md", "/.gemini/settings.json:ro"} {
+			for _, forbidden := range []string{repo + ":", "compose", "--network", " -p ", "coop-consult", "coop-delegate", "PROJECT_ONLY", "/GEMINI.md", "/CLAUDE.md", "/AGENTS.md", "/.gemini/config/mcp_config.json:ro"} {
 				if strings.Contains(string(data), forbidden) {
 					t.Fatalf("login includes %q: %s", forbidden, data)
 				}
@@ -65,27 +64,9 @@ func TestLoginOnlyMountsSelectedCredentialAndManagedSettings(t *testing.T) {
 			if strings.Contains(strings.Join(rendered, "\n"), "must-not-be-mounted") {
 				t.Fatal("login generated project instructions")
 			}
-			if name == "gemini" {
-				if !strings.Contains(string(data), "GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/gemini-cli/login.json") ||
-					!strings.Contains(string(data), "NO_BROWSER=true") || !strings.Contains(string(data), "gemini --extensions none") {
-					t.Fatalf("Gemini login lacks native isolated settings: %s", data)
-				}
-				var settings map[string]any
-				if len(rendered) != 0 {
-					t.Fatalf("login must use image-owned system settings, not user-owned mounts: %d files", len(rendered))
-				}
-				for _, file := range ag.UpdateControls().Files {
-					if file.Path == "/etc/gemini-cli/login.json" {
-						if err := json.Unmarshal([]byte(file.Content), &settings); err != nil {
-							t.Fatal(err)
-						}
-					}
-				}
-				mcp, ok := settings["mcp"].(map[string]any)
-				allowed, hasAllowed := mcp["allowed"].([]any)
-				if !ok || !hasAllowed || len(allowed) != 0 {
-					t.Fatal("login must explicitly disable all native MCP servers")
-				}
+			// agy signs in through its own ACP server and needs no file of Coop's.
+			if name == "antigravity" && (!strings.Contains(string(data), "agy acp --login") || len(rendered) != 0) {
+				t.Fatalf("Antigravity login lost agy's own sign-in or rendered %d files: %s", len(rendered), data)
 			}
 		})
 	}
@@ -115,7 +96,7 @@ func TestLoginAdmissionIgnoresUnusedMCPAndServices(t *testing.T) {
 	writeCopyFixture(t, filepath.Join(repo, ".agent/compose.yml"), "services: [broken\n")
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "open", MCPFile: filepath.Join(repo, "invalid-mcp.json")}
 	writeCopyFixture(t, cfg.MCPFile, "{invalid")
-	spec := RunSpec{Repo: repo, Agent: "gemini", Homes: true, Login: true}
+	spec := RunSpec{Repo: repo, Agent: "antigravity", Homes: true, Login: true}
 	if capture, err := AdmitNetwork(cfg, runtime.Runtime{}, spec, NetworkAdmission{}); capture != nil || err != nil || cfg.Egress != "none" {
 		t.Fatalf("login admission = %v, %v, mode %s; project offline policy must survive", capture, err, cfg.Egress)
 	}

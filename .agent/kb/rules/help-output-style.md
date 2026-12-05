@@ -4,7 +4,7 @@ description: "UPPERCASE help headings, aligned command rows, practical prose and
 scope: cli-output
 sources: [internal/cli/help.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/presetcmd.go, internal/cli/help_test.go, internal/cli/conformance_test.go, tools/gendocs/main.go]
 check: "none"
-updated: 2026-11-17
+updated: 2026-12-05
 ---
 
 # Help output: consistent headings, useful commands, practical guidance
@@ -14,8 +14,9 @@ updated: 2026-11-17
   a sentence explaining which file to edit should remain a sentence, not "EDIT ITS AGENTS".
 - One command per row, with a short action-oriented description. Do not hide several commands
   behind a verb placeholder or join their explanations with middle dots.
-- The top-level provider start row lists the registered names (`coop <claude|codex|gemini|grok>`),
-  not a generic agent placeholder. Derive it from the provider registry in every menu state.
+- RUN AGENTS gives each registered agent its own start row (`coop antigravity`, `coop claude`, …),
+  never a generic agent placeholder or one row joining the names. Derive the rows from the provider
+  registry in every menu state. GET STARTED may say `coop <agent>` beside `coop login <agent>`.
 - Pad columns on plain text before applying color; use a minimum two-space gap even for a long
   syntax example. Top-level command cells stay at most 32 runes; full focused syntax must not
   omit required arguments to satisfy that index limit. See [[no-color-in-width-fields]].
@@ -72,6 +73,10 @@ cover older parts. The editorial bullets (practical prose, grouping by job, disc
 still ride on review, so `check: none` stays.
 
 ## Changelog
+- 2026-12-05 — owner decision: with `antigravity` the joined row `coop <antigravity|claude|codex|grok>`
+  is 36 runes, over the 32-rune cell, so RUN AGENTS now lists one row per agent (TestHelpRunAgentsNamesProviders).
+- 2026-12-05 — the registry's names are now antigravity, claude, codex and grok (checked against the
+  regenerated site/llms.txt).
 - 2026-11-17 — the dossier's one renderer is `forkBriefAt`; the `forkBrief` wrapper is gone (audit FC-19).
 - 2026-11-17 — removed `selfContainedHelp`, `selfContained` and `printCommandHelp`: every page ends itself, so `printHelpPage` is the one printer and the all-commands footer is gone from the code (audit find C2-18).
 - 2026-11-03 — the network flags read three ways ("load network rules", `--allow-domain <name>`,

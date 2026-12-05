@@ -1,6 +1,6 @@
 
-✗ Invalid agent target "gemini/medium"
+✗ Invalid agent target "claude:claude-haiku-4-5/high"
 
-      Gemini takes effort low or high, not "medium": Gemini 3 has no other thinking level, and any Gemini target can end up on a Gemini 3 model.
+      Haiku 4.5 does not support reasoning effort; run claude-haiku-4-5 without /high or choose a supporting model.
 
   Help: coop help models

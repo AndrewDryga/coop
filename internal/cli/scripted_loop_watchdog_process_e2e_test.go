@@ -195,11 +195,11 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 
 	// The same silence, through the two providers the process-level watchdog never covered. A
 	// start timeout is decided from the provider's OWN first-output shape, so "claude went quiet"
-	// proves nothing about gemini: each client's stream is decoded by different code, and a decoder
+	// proves nothing about antigravity: each client's stream is decoded by different code, and a decoder
 	// that never reports activity would make a healthy provider look wedged (or a wedged one look
 	// busy). Cheap to run, and it is the row the qualification map had marked unproven.
 	for _, silent := range []struct{ quiet, rescue string }{
-		{"gemini", "codex"},
+		{"antigravity", "codex"},
 		{"grok", "codex"},
 	} {
 		t.Run("no first output from "+silent.quiet+" rotates and completes", func(t *testing.T) {
@@ -707,7 +707,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 		taskID := "watchdog-signoff-timeout"
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("codex", "work-model", "work")
-		signoff := loopRecoveryTarget("gemini", "signoff-model", "work")
+		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
@@ -766,7 +766,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 				taskID := "watchdog-review-aggregate-" + strings.ReplaceAll(tc.name, " ", "-")
 				seedLoopProcessTask(t, suite.layout.Repo, taskID)
 				work := loopRecoveryTarget("codex", "work-model", "work")
-				signoff := loopRecoveryTarget("gemini", "aggregate-model", "work")
+				signoff := loopRecoveryTarget("antigravity", "aggregate-model", "work")
 				writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
 				attempts := []loopProcessAttempt{{Target: work, Stage: "work", Result: "complete"}}
 				for _, result := range tc.results {

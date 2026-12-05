@@ -3,7 +3,7 @@ name: native-broker-lease-reads
 description: the host renews up to 10 minutes ahead, runs on one account take turns retrying, and the held access stays leased through a passing failure; VM lease reads use fresh descriptors and the existing load deadline, never a cached grant
 subsystem: box
 sources: [internal/cli/net_diagnostic.go, internal/networkstate/diagnostic.go, internal/box/native_broker.go, internal/box/native_account.go, internal/box/account_renewal.go, internal/box/network_summary.go, internal/loop/network.go, internal/networkgateway/native_runtime.go, internal/networkgateway/native_document_test.go, internal/networkgateway/native_broker.go, internal/networkgateway/native_broker_test.go, internal/networkgateway/native_broker_diagnostic_test.go, internal/networkgateway/native_broker_unsettled_test.go, internal/safefile/safefile.go]
-updated: 2026-11-06
+updated: 2026-12-05
 ---
 
 The host atomically publishes private access snapshots, but a Docker VM bind mount can briefly
@@ -53,7 +53,7 @@ read `pageToken=x#&scope=GLOBAL&limit=200` as pageToken `x#`, while a provider t
 
 The host publisher (`nativeRun.serve`) writes a lease every 5 s, at most a minute and never past
 the access's own expiry. It renews the access planning read once under 10 minutes of it are left
-(`nativeRenewalLead`, well under Gemini's hour, the shortest access a provider issues), and each
+(`nativeRenewalLead`, well under Antigravity's hour, the shortest access a provider issues), and each
 later access from half the lifetime it had when the run first saw it, between 2 and 10 minutes
 (`renewalLead`), so one issued for little more than the lead is not renewed at every tick. A box
 rides out an outage of about 9 minutes: its last retry comes 40 to 60 s before expiry, after which
@@ -78,8 +78,8 @@ others could not read for over 2 minutes and lost valid access.
 
 Traps. A launch (`planNativeAccounts`, `prepare`) renews only short of the deadline, because a
 failed renewal there fails the launch. An access that cannot be renewed stays in use until it stops
-covering the deadline. Gemini's renewal once handed back an access that still covered the deadline
-unchanged, which made every renewal ahead a no-op.
+covering the deadline. A `Renew` that skips the exchange while the access still covers the deadline
+makes every renewal ahead a no-op, so adapters renew whenever asked (`renewAntigravityNative`).
 
 The protected account broker can stop while the outer gateway and host publisher remain healthy.
 A local CONNECT then returns403 `native account unavailable` before any upstream dial; zero
@@ -90,6 +90,8 @@ mutex; a blocked log sink cannot delay revocation. Credentials, accounts, raw do
 arbitrary I/O/parser errors are never logged. Document callers still receive the generic error.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI, whose Google access also lasts an hour; restated
+  the old Gemini no-op trap as the renew-when-asked contract (`renewAntigravityNative`).
 - 2026-11-06 — a line with query rules admits only query bytes, so a `#` can no longer hide the
   checked scope and limit from the provider (task
   2026-11-06-refuse-broker-requests-whose-query-the-exact-que). Verified with

@@ -50,14 +50,19 @@ func TestNativeQuotaUsesCanonicalAuthority(t *testing.T) {
 						t.Fatal("wrong Codex quota authority")
 					}
 					body = `{"rate_limit_reset_credits":{"available_count":0}}`
-				case "gemini":
-					if r.URL.Host != "cloudcode-pa.googleapis.com" || r.Method != http.MethodPost {
-						t.Fatal("wrong Gemini quota route")
+				case "antigravity":
+					// agy's own two calls, from its captured request bodies.
+					data, _ := io.ReadAll(r.Body)
+					if r.Header.Get("User-Agent") != "coop (antigravity/cli/"+antigravityVersion+")" {
+						t.Fatalf("Antigravity quota User-Agent = %q", r.Header.Get("User-Agent"))
 					}
-					if requests == 1 && r.URL.Path == "/v1internal:loadCodeAssist" {
-						body = `{"cloudaicompanionProject":"quota-project","currentTier":{"name":"standard"}}`
-					} else if requests != 2 || r.URL.Path != "/v1internal:retrieveUserQuota" {
-						t.Fatal("unexpected Gemini quota call")
+					switch {
+					case requests == 1 && r.Method == http.MethodPost && r.URL.String() == "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist" && string(data) == `{"metadata":{"ideType":"ANTIGRAVITY"}}`:
+						body = `{"cloudaicompanionProject":"fixture-project","currentTier":{"name":"Free"}}`
+					case requests == 2 && r.Method == http.MethodPost && r.URL.String() == "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary" && string(data) == `{"project":"fixture-project"}`:
+						body = `{"buckets":[{"bucketId":"weekly","displayName":"Weekly limit","window":"WEEKLY","remainingFraction":0.75,"remainingAmount":"300","resetTime":"2026-12-08T00:00:00Z"}]}`
+					default:
+						t.Fatalf("wrong Antigravity quota request %d: %s %s %s", requests, r.Method, r.URL, data)
 					}
 				case "grok":
 					if r.URL.String() != "https://cli-chat-proxy.grok.com/v1/billing?format=credits" || r.Header.Get("X-Userid") != state.AccountID {
@@ -78,7 +83,20 @@ func TestNativeQuotaUsesCanonicalAuthority(t *testing.T) {
 			// Filesystem setup must not consume the quota request's deadline.
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			if _, err := ag.Usage().Quota(ctx, input); err != nil || currentCalls != 1 || requests == 0 {
+			if name == "antigravity" {
+				quota, err := ag.Usage().Quota(ctx, input)
+				if err != nil || currentCalls != 1 || requests != 2 || quota.Plan != "Free" || len(quota.Buckets) != 1 ||
+					quota.Buckets[0].Name != "WEEKLY" || quota.Buckets[0].Used == nil || *quota.Buckets[0].Used != 25 || quota.Buckets[0].Remaining != "300" {
+					t.Fatalf("Antigravity quota = %+v, %v; authority calls %d, requests %d", quota, err, currentCalls, requests)
+				}
+				// An API key has no quota to read, and no sign-in reads as a missing one.
+				if quota, err := ag.Usage().Quota(ctx, UsageQuotaInput{APIKey: true}); err != nil || quota.Auth != "API key" || requests != 2 {
+					t.Fatalf("API-key quota = %+v, %v", quota, err)
+				}
+				if _, err := ag.Usage().Quota(ctx, UsageQuotaInput{}); !errors.Is(err, ErrUsageSignIn) {
+					t.Fatalf("quota with no sign-in = %v, want ErrUsageSignIn", err)
+				}
+			} else if _, err := ag.Usage().Quota(ctx, input); err != nil || currentCalls != 1 || requests == 0 {
 				t.Fatalf("canonical quota = %v; authority calls %d, requests %d", err, currentCalls, requests)
 			}
 			before := requests

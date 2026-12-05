@@ -270,7 +270,7 @@ func TestMainRefusesRelativeConfigDirBeforeWritingOrAsking(t *testing.T) {
 	t.Cleanup(func() { os.Stdin = oldStdin })
 
 	t.Setenv("COOP_CONFIG_DIR", "rel2")
-	for _, argv := range [][]string{{"init"}, {"credentials"}, {"login", "gemini@rel"}} {
+	for _, argv := range [][]string{{"init"}, {"credentials"}, {"login", "antigravity@rel"}} {
 		var code int
 		var stdout string
 		stderr := captureStderr(t, func() { stdout = captureStdout(t, func() { code = Main(argv) }) })
@@ -669,17 +669,17 @@ func TestHelpForAgentIsGeneratedPerAdapter(t *testing.T) {
 			t.Errorf("codex page missing %q:\n%s", want, codex)
 		}
 	}
-	gemini := agentHelp("gemini")
-	if !strings.Contains(gemini, "coop gemini[:<model>][/<effort>][@<account>]") {
-		t.Errorf("gemini takes an effort, so its usage must show one:\n%s", gemini)
+	antigravity := agentHelp("antigravity")
+	if !strings.Contains(antigravity, "coop antigravity[:<model>][/<effort>][@<account>]") {
+		t.Errorf("antigravity takes an effort, so its usage must show one:\n%s", antigravity)
 	}
-	geminiAgent, _ := agents.Get("gemini")
-	example := "coop gemini:" + geminiAgent.ExampleModel() + "/high@work"
-	if !strings.Contains(gemini, example) {
-		t.Errorf("gemini page lacks its effort example %q:\n%s", example, gemini)
+	antigravityAgent, _ := agents.Get("antigravity")
+	example := "coop antigravity:" + antigravityAgent.ExampleModel() + "/high@work"
+	if !strings.Contains(antigravity, example) {
+		t.Errorf("antigravity page lacks its effort example %q:\n%s", example, antigravity)
 	}
 	if target, err := agents.ParseTarget(strings.TrimPrefix(example, "coop ")); err != nil {
-		t.Errorf("gemini page's example %q is refused: %v (%v)", example, err, target)
+		t.Errorf("antigravity page's example %q is refused: %v (%v)", example, err, target)
 	}
 	// The rows still line up on the widest cell, whatever the agent's name length.
 	for _, name := range agents.Names() {

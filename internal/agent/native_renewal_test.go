@@ -210,17 +210,14 @@ func TestNativeCompleteDatesTheGrantFromItsArrival(t *testing.T) {
 			return nil
 		},
 	}, {
-		provider: "gemini",
-		files: map[string][]byte{
-			"settings.json":        []byte(`{"security":{"auth":{"selectedType":"oauth-personal"}}}`),
-			"google_accounts.json": []byte(`{"active":"inert@example.invalid","old":[]}`),
-			"oauth_creds.json":     geminiTestAuthority(),
-		},
+		provider: "antigravity",
+		files: map[string][]byte{antigravityTokenFile: []byte(`{"token":{"access_token":"inert-old-access","token_type":"Bearer",` +
+			`"refresh_token":"inert-old-refresh","expiry":"2026-01-01T00:00:00Z","expires_in":3599},"auth_method":"consumer","id_token_email":"inert@example.invalid"}`)},
 		answer: `{"access_token":"inert-new-access","expires_in":3600}`,
 		check: func(next map[string][]byte) error {
-			state, err := inspectGeminiNative(next, at)
-			if err != nil || state.AccessToken != "inert-new-access" || !state.ExpiresAt.Equal(at.Add(time.Hour)) {
-				return fmt.Errorf("gemini state = %+v, %v", state, err)
+			state, err := inspectAntigravityNative(next, at)
+			if err != nil || state.AccessToken != "inert-new-access" || !state.ExpiresAt.Equal(at.Add(time.Hour)) || !state.Refreshable {
+				return fmt.Errorf("antigravity state = %+v, %v", state, err)
 			}
 			return nil
 		},

@@ -201,7 +201,7 @@ func TestFilteredClaudeAPIKeyUsesBrokerInsteadOfProviderPolicy(t *testing.T) {
 
 func TestFilteredProviderAPIKeysUseTheirNativeBrokerContracts(t *testing.T) {
 	for _, tc := range []struct{ provider, key, upstream, header, prefix, path string }{
-		{"gemini", "GEMINI_API_KEY", "generativelanguage.googleapis.com", "X-Goog-Api-Key", "", "/v1beta/models/"},
+		{"antigravity", "GEMINI_API_KEY", "generativelanguage.googleapis.com", "X-Goog-Api-Key", "", "/v1beta/models/"},
 		{"codex", "OPENAI_API_KEY", "api.openai.com", "Authorization", "Bearer ", "/v1/responses"},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
@@ -219,6 +219,12 @@ func TestFilteredProviderAPIKeysUseTheirNativeBrokerContracts(t *testing.T) {
 			}
 			if !found {
 				t.Fatal("native model route absent", account.routes)
+			}
+			// agy's launcher selects the backend from the family and keeps the placeholder key: the
+			// host writes nothing into the home both families share.
+			if tc.provider == "antigravity" && (account.seed.Env["COOP_NATIVE_ANTIGRAVITY_FAMILY"] != "gemini-api-key" ||
+				account.seed.Env["GEMINI_API_KEY"] != account.seed.Marker || len(account.seed.Files) != 0) {
+				t.Fatal("native API selection missing or the seed wrote into the home", account.seed)
 			}
 			if tc.provider == "codex" {
 				if account.seed.Env["COOP_NATIVE_CODEX_FAMILY"] != "apikey" || account.seed.Env["CODEX_API_KEY"] != account.seed.Marker {
@@ -254,7 +260,9 @@ func TestCredentialBrokerRoutesAdmitWhatThePinnedClientsSend(t *testing.T) {
 		version  string
 		requests []string
 	}
-	gemini := capture{"0.72.0", []string{"POST /v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse"}}
+	// agy's API-key generation line, from the 2026-12-04 qualification of agy 1.5.24; its ACP server
+	// is the same binary.
+	antigravity := capture{"1.5.24", []string{"POST /v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse"}}
 	captured := map[string]map[egress.Client]capture{
 		// claude-agent-acp runs its SDK's own claude (2.1.333), which sends the same line.
 		"claude": {egress.ClientCLI: {"2.1.335", []string{"POST /v1/messages?beta=true"}},
@@ -262,7 +270,7 @@ func TestCredentialBrokerRoutesAdmitWhatThePinnedClientsSend(t *testing.T) {
 		// codex-acp drives the same native codex.
 		"codex": {egress.ClientCLI: {"0.172.0", []string{"POST /v1/responses"}},
 			egress.ClientACP: {"2.13.0", []string{"POST /v1/responses"}}},
-		"gemini": {egress.ClientCLI: gemini, egress.ClientACP: gemini},
+		"antigravity": {egress.ClientCLI: antigravity, egress.ClientACP: antigravity},
 	}
 	for _, name := range agents.Names() {
 		agent, _ := agents.Get(name)
@@ -288,32 +296,29 @@ func TestCredentialBrokerRoutesAdmitWhatThePinnedClientsSend(t *testing.T) {
 	}
 }
 
-func TestCredentialBrokerKeepsNamedGeminiKeyOutsideCompleteHome(t *testing.T) {
+func TestCredentialBrokerKeepsNamedAntigravityKeyOutsideCompleteHome(t *testing.T) {
 	cfg, spec := brokerFixture(t, "")
-	spec.Agent = "gemini"
-	cfg.SetActiveProfile("gemini", "personal")
-	ag, _ := agents.Get("gemini")
-	if err := SaveHostCredential(cfg, ag, "personal", []byte("host-provider-secret")); err != nil {
+	spec.Agent = "antigravity"
+	cfg.SetActiveProfile("antigravity", "personal")
+	seedAPIKeyAccount(t, cfg, "antigravity", "personal", "host-provider-secret")
+	legacy := cfg.AgentProfileDir("antigravity", "personal")
+	cache := filepath.Join(legacy, "antigravity-cli", "antigravity-oauth-token")
+	if err := os.MkdirAll(filepath.Dir(cache), 0700); err != nil {
 		t.Fatal(err)
 	}
-	legacy := cfg.AgentProfileDir("gemini", "personal")
-	if err := os.MkdirAll(legacy, 0700); err != nil {
-		t.Fatal(err)
-	}
-	cache := filepath.Join(legacy, "gemini-credentials.json")
 	retained := []byte("inert-retained-unknown-cache")
 	if err := os.WriteFile(cache, retained, 0600); err != nil {
 		t.Fatal(err)
 	}
-	home := scopedFixtureHome(t, cfg, "gemini", t.TempDir(), false)
-	cfg = cfg.WithNativeHomes(map[string]string{"gemini": home})
+	home := scopedFixtureHome(t, cfg, "antigravity", t.TempDir(), false)
+	cfg = cfg.WithNativeHomes(map[string]string{"antigravity": home})
 	run, err := planNativeRun(t.Context(), cfg, runtime.Runtime{}, spec)
 	if err != nil || run == nil || len(run.accounts) != 1 || run.accounts[0].account != "personal" || run.accounts[0].ephemeral != nil {
 		t.Fatal("named key not selected", err)
 	}
 	assertNativePublicSeed(t, run.accounts[0].seed, "host-provider-secret", string(retained))
-	if _, err := os.Stat(filepath.Join(home, "gemini-credentials.json")); !os.IsNotExist(err) {
-		t.Fatal("legacy encrypted store copied", err)
+	if _, err := os.Lstat(filepath.Join(home, "antigravity-cli", "antigravity-oauth-token")); !os.IsNotExist(err) {
+		t.Fatal("legacy sign-in copied", err)
 	}
 	if !bytes.Equal(mustReadFile(t, cache), retained) {
 		t.Fatal("retained cache modified")
@@ -324,7 +329,7 @@ func TestCredentialBrokerKeepsNamedGeminiKeyOutsideCompleteHome(t *testing.T) {
 		t.Fatal("mount escaped complete native home")
 	}
 	_, snapshots := nativeBrokerPreparedFixture(t, run)
-	if snapshots["gemini"].Credential != "host-provider-secret" || snapshots["gemini"].Revoked {
+	if snapshots["antigravity"].Credential != "host-provider-secret" || snapshots["antigravity"].Revoked {
 		t.Fatal("guard snapshot missing")
 	}
 }
@@ -333,7 +338,7 @@ func TestReusableAPIKeysRefuseBeforeRuntimeOutsideBrokerShape(t *testing.T) {
 	for _, tc := range []struct{ provider, env string }{
 		{"claude", "ANTHROPIC_API_KEY=secret\nANTHROPIC_BASE_URL=https://unselected.example\n"},
 		{"codex", "OPENAI_API_KEY=secret\nOPENAI_BASE_URL=https://unselected.example\n"},
-		{"gemini", "GEMINI_API_KEY=secret\nGOOGLE_GEMINI_BASE_URL=https://unselected.example\n"}, {"grok", "XAI_API_KEY=secret\n"},
+		{"antigravity", "GEMINI_API_KEY=secret\nGOOGLE_GEMINI_BASE_URL=https://unselected.example\n"}, {"grok", "XAI_API_KEY=secret\n"},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			cfg, spec := brokerFixture(t, tc.env)
@@ -424,7 +429,6 @@ func TestCredentialBrokerRefusesUnsupportedAlternateAndStoredAPIKeys(t *testing.
 	for _, test := range []struct {
 		provider, env string
 	}{
-		{"gemini", "GOOGLE_API_KEY=vertex-secret\n"},
 		{"codex", "CODEX_API_KEY=alternate-secret\n"},
 		{"codex", "CODEX_ACCESS_TOKEN=access-secret\n"},
 		{"claude", "ANTHROPIC_AUTH_TOKEN=access-secret\n"},
@@ -554,7 +558,7 @@ func TestCredentialBrokerRefusesOpenKeyAndLeavesOAuthUnchanged(t *testing.T) {
 			}
 		})
 	}
-	for _, tc := range []struct{ provider, key string }{{"claude", "ANTHROPIC_API_KEY"}, {"codex", "OPENAI_API_KEY"}, {"gemini", "GEMINI_API_KEY"}} {
+	for _, tc := range []struct{ provider, key string }{{"claude", "ANTHROPIC_API_KEY"}, {"codex", "OPENAI_API_KEY"}, {"antigravity", "GEMINI_API_KEY"}} {
 		t.Run("offline/"+tc.provider, func(t *testing.T) {
 			cfg, spec := brokerFixture(t, tc.key+"=offline-host-secret\nNORMAL=value\n")
 			cfg.Egress, spec.Agent = "none", tc.provider
@@ -573,13 +577,10 @@ func TestCredentialBrokerRefusesOpenKeyAndLeavesOAuthUnchanged(t *testing.T) {
 			}
 		})
 	}
-	t.Run("offline stored Gemini key", func(t *testing.T) {
+	t.Run("offline stored Antigravity key", func(t *testing.T) {
 		cfg, spec := brokerFixture(t, "NORMAL=value\n")
-		cfg.Egress, spec.Agent = "none", "gemini"
-		gemini, _ := agents.Get("gemini")
-		if err := SaveHostCredential(cfg, gemini, "default", []byte("offline-stored-secret")); err != nil {
-			t.Fatal(err)
-		}
+		cfg.Egress, spec.Agent = "none", "antigravity"
+		seedAPIKeyAccount(t, cfg, "antigravity", "default", "offline-stored-secret")
 		artifacts := defaultCompositionArtifactOps()
 		artifacts.parent = t.TempDir()
 		envFile, _, err := prepareBoxEnvFile(cfg, spec, artifacts, nil)
@@ -637,9 +638,9 @@ func TestCredentialBrokerRefusesWhatItCannotServe(t *testing.T) {
 func TestCredentialBrokerRoutesEveryProviderKeyAndLeavesSignedInTeammates(t *testing.T) {
 	cfg, _ := brokerFixture(t, "GEMINI_API_KEY=gemini-secret\nANTHROPIC_API_KEY=claude-secret\nNORMAL=value\n")
 	seedCanonicalFixture(t, cfg, "codex", "default")
-	spec := RunSpec{Agent: "gemini", AgentCommand: true, Homes: true, Peers: []agents.Target{{Provider: "claude"}, {Provider: "codex"}}}
+	spec := RunSpec{Agent: "antigravity", AgentCommand: true, Homes: true, Peers: []agents.Target{{Provider: "claude"}, {Provider: "codex"}}}
 	run := nativeBrokerPlanFixture(t, cfg, spec)
-	if len(run.accounts) != 3 || run.accounts[0].agent.Name() != "gemini" || run.accounts[1].agent.Name() != "claude" || run.accounts[2].agent.Name() != "codex" || run.accounts[2].record.Selection != "chatgpt" {
+	if len(run.accounts) != 3 || run.accounts[0].agent.Name() != "antigravity" || run.accounts[1].agent.Name() != "claude" || run.accounts[2].agent.Name() != "codex" || run.accounts[2].record.Selection != "chatgpt" {
 		t.Fatal("mixed API and subscription selection changed", run.accounts)
 	}
 	codex := run.accounts[2]
@@ -665,7 +666,7 @@ func TestCredentialBrokerRoutesEveryProviderKeyAndLeavesSignedInTeammates(t *tes
 		t.Fatal("mixed run exposed provider keys")
 	}
 	plan, snapshots := nativeBrokerPreparedFixture(t, run)
-	if len(plan.Accounts) != 3 || snapshots["gemini"].Credential != "gemini-secret" || snapshots["claude"].Credential != "claude-secret" || snapshots["codex"].Credential != codexState.AccessToken {
+	if len(plan.Accounts) != 3 || snapshots["antigravity"].Credential != "gemini-secret" || snapshots["claude"].Credential != "claude-secret" || snapshots["codex"].Credential != codexState.AccessToken {
 		t.Fatal("guard selected different account credentials")
 	}
 	for _, snapshot := range snapshots {
@@ -701,23 +702,20 @@ func TestCredentialBrokerRoutesEveryProviderKeyAndLeavesSignedInTeammates(t *tes
 // only its own account's key.
 func TestCredentialBrokerBindsEachBoxToItsOwnAccount(t *testing.T) {
 	cfg, spec := brokerFixture(t, "")
-	spec.Agent = "gemini"
-	gemini, _ := agents.Get("gemini")
+	spec.Agent = "antigravity"
 	for _, account := range []string{"work", "personal"} {
-		if err := SaveHostCredential(cfg, gemini, account, []byte(account+"-secret")); err != nil {
-			t.Fatal(err)
-		}
+		seedAPIKeyAccount(t, cfg, "antigravity", account, account+"-secret")
 	}
 	for _, account := range []string{"work", "personal"} {
 		t.Run(account, func(t *testing.T) {
-			cfg.SetActiveProfile("gemini", account)
+			cfg.SetActiveProfile("antigravity", account)
 			run := nativeBrokerPlanFixture(t, cfg, spec)
 			if len(run.accounts) != 1 || run.accounts[0].account != account || run.accounts[0].ephemeral != nil {
 				t.Fatal("wrong native account selected")
 			}
 			assertNativePublicSeed(t, run.accounts[0].seed, "work-secret", "personal-secret")
 			plan, snapshots := nativeBrokerPreparedFixture(t, run)
-			snapshot := snapshots["gemini"]
+			snapshot := snapshots["antigravity"]
 			if len(plan.Accounts) != 1 || plan.Accounts[0].Binding.Account != account || plan.Accounts[0].Binding.RunID != run.runID || snapshot.Binding != plan.Accounts[0].Binding || snapshot.Credential != account+"-secret" || snapshot.Revoked {
 				t.Fatal("box crossed native account boundary")
 			}
@@ -729,10 +727,10 @@ func TestCredentialBrokerBindsEachBoxToItsOwnAccount(t *testing.T) {
 // forgets the keys once the file is written.
 func TestCredentialBrokerSecretCoversEveryRouteOnce(t *testing.T) {
 	// Static bearer/MCP transport remains separate from native provider selection.
-	gemini, _ := agents.Get("gemini")
+	antigravity, _ := agents.Get("antigravity")
 	claude, _ := agents.Get("claude")
 	plan := &credentialPlan{routes: []*credentialRoute{
-		{provider: "gemini", account: "default", spec: gemini.CredentialBroker(), credential: "gemini-secret"},
+		{provider: "antigravity", account: "default", spec: antigravity.CredentialBroker(), credential: "gemini-secret"},
 		{provider: "claude", account: "default", spec: claude.CredentialBroker(), credential: "claude-secret"},
 	}}
 	f, _ := filteredFixture(t)

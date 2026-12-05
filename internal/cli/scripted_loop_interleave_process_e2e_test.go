@@ -38,7 +38,7 @@ func TestProviderScriptedLoopInterleavedQueueStaysMovable(t *testing.T) {
 	// Each provider's fixture worker writes its own change file once, so each completing step gets one.
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	during := loopRecoveryTarget("gemini", "during-model", "work")
+	during := loopRecoveryTarget("antigravity", "during-model", "work")
 	crash := loopRecoveryTarget("codex", "crash-model", "work")
 	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
 	in := func(state, id string) bool { return pathExists(filepath.Join(suite.layout.Repo, tasksRoot, state, id)) }

@@ -1,6 +1,6 @@
 # Agents, accounts and presets
 
-co:op runs four coding agents: Claude Code, Codex CLI, Gemini CLI and Grok CLI. This page is the
+co:op runs four coding agents: Claude Code, Codex CLI, Antigravity CLI and Grok CLI. This page is the
 reference for their sign-in, accounts, models, peers, presets and instructions.
 
 A **target** is the agent with its model, reasoning effort, fast mode and account, written like
@@ -8,7 +8,7 @@ A **target** is the agent with its model, reasoning effort, fast mode and accoun
 
 | Part | Example | What it sets |
 | --- | --- | --- |
-| `<agent>` | `claude` | the agent: `claude`, `codex`, `gemini` or `grok` |
+| `<agent>` | `claude` | the agent: `claude`, `codex`, `antigravity` or `grok` |
 | `:<model>` | `:opus` | the [model](#picking-models) |
 | `/<effort>` | `/xhigh` | the [reasoning effort](#reasoning-effort) |
 | `+fast` | `+fast` | the provider's [fast mode](#fast-mode) |
@@ -30,7 +30,7 @@ it in the box at the same path. This page calls the copy a provider folder.
 | --- | --- | --- |
 | Claude | `~/.claude` | `settings.json` |
 | Codex | `~/.codex` | `config.toml` |
-| Gemini | `~/.gemini` | `settings.json` |
+| Antigravity | `~/.gemini` | `antigravity-cli/settings.json` |
 | Grok | `~/.grok` | `config.toml` |
 
 On the host, the folders are under `~/.config/coop/agents/<agent>/`:
@@ -61,7 +61,7 @@ Each agent's command has this form:
 ```bash
 coop claude@work --resume <id>
 coop codex@work resume <id>
-coop gemini@work --resume <id>
+coop antigravity@work --conversation <id>
 coop grok@work --resume <id>
 ```
 
@@ -114,7 +114,7 @@ Each agent signs in its own way:
 | --- | --- |
 | `coop login claude` | Claude's interactive login |
 | `coop login codex` | a device code, because the box has no browser for an OAuth redirect |
-| `coop login gemini` | an API key, typed at a hidden prompt and stored outside the mounted Gemini home |
+| `coop login antigravity` | Antigravity's own Google sign-in: open the link it prints, approve, and paste the code back |
 | `coop login grok` | a device code, like Codex |
 
 `coop claude login` does the same as `coop login claude`, and `coop claude@work login` signs in
@@ -122,8 +122,8 @@ to the `work` account.
 
 ### API keys
 
-Instead of signing in, you can give Claude, Codex or Gemini an API key. A key works with open and
-filtered networking. Put it in the shared env file, or for Gemini enter it at `coop login gemini`:
+Instead of signing in, you can give Claude, Codex or Antigravity an API key. A key works with open
+and filtered networking. Put it in the shared env file:
 
 ```bash
 install -d -m 700 ~/.config/coop/agents
@@ -140,8 +140,12 @@ co:op lets only your user access the credential folder (`0700`) and its secret f
 | --- | --- | --- |
 | Claude | `ANTHROPIC_API_KEY` | `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` |
 | Codex | `OPENAI_API_KEY` | `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` |
-| Gemini | `GEMINI_API_KEY` | Vertex `GOOGLE_API_KEY` |
+| Antigravity | `GEMINI_API_KEY` | none |
 | Grok | none | `XAI_API_KEY` |
+
+Antigravity reads only `GEMINI_API_KEY`. co:op treats `GOOGLE_API_KEY` as an ordinary variable and
+passes it to every box, so keep it out of the env file. Vertex AI and Gemini Enterprise accounts
+aren't supported.
 
 Subscription and OAuth accounts use the same broker as API keys, in loops, peers, presets, editor
 sessions and remote sessions. You can switch between API-key and subscription accounts across
@@ -191,7 +195,7 @@ After you sign in, an agent starts without setup prompts. co:op answers them in 
 | --- | --- |
 | Claude | the theme, and the folder-trust and bypass warnings |
 | Codex | "trust this directory?" |
-| Gemini | folder trust |
+| Antigravity | none |
 | Grok | folder trust |
 
 co:op marks the mounted repository as trusted because the box limits what the agent can reach.
@@ -214,15 +218,15 @@ new sign-in:
 ```text
 Accounts available to Coop
 
+Antigravity
+  No accounts. Sign in: coop login antigravity
+
 Claude
   work       refreshed 2 hours ago  default
   personal   refreshed 3 days ago
 
 Codex
   work       refreshed yesterday    default
-
-Gemini
-  No accounts. Sign in: coop login gemini
 
 Grok
   No accounts. Sign in: coop login grok
@@ -385,22 +389,19 @@ The levels are `low`, `medium`, `high`, `xhigh` and `max`, and each provider sup
 subset.
 
 co:op checks the level before starting where the agent would otherwise ignore it: Claude takes
-only these five, and Gemini only `low` or `high`. Codex and Grok get the level as you wrote it.
+only these five. Antigravity, Codex and Grok get the level as you wrote it. Antigravity itself
+refuses a level that its model family lacks, before it sends a request.
 
 | Agent | Where the level goes |
 | --- | --- |
 | Claude | `--effort` (`low` to `max` only) |
 | Codex | `model_reasoning_effort` |
 | Grok | `--reasoning-effort` |
-| Gemini | its thinking setting (`low` or `high` only) |
+| Antigravity | `--effort` |
 
 Haiku 4.5 has no reasoning-effort setting, so co:op refuses an effort on it before starting. Run
 it without an effort, or choose another model. The `claude:haiku` alias is Haiku 5.5, which takes
 an effort like the other current models.
-
-For Gemini, co:op maps `low` and `high` to the model's thinking setting and refuses an effort on
-a model it can't map. A thinking setting you saved for a model in your own Gemini settings takes
-precedence.
 
 Effort follows the same priority order as the model, and you set both in the same places: a
 target, `COOP_<AGENT>_MODEL` and a loop.yaml step's `agent:` all accept `model[/effort]`. The
@@ -447,8 +448,8 @@ files. `--peer` needs no setup and uses the same `coop-consult` as a preset's
 [consult role](#presets). Add it to interactive runs, loops, fork loops and editor sessions:
 
 ```bash
-coop codex --peer claude --peer gemini
-coop loop claude --peer codex --peer gemini
+coop codex --peer claude --peer antigravity
+coop loop claude --peer codex --peer antigravity
 coop acp claude --peer codex
 ```
 
@@ -543,7 +544,7 @@ and combines the results. Subagents on cheaper models do the routine implementat
 from other providers give independent opinions:
 
 ```bash
-coop claude:claude-fable-5-2 --peer codex --peer gemini
+coop claude:claude-fable-5-2 --peer codex --peer antigravity
 ```
 
 Define the subagents in `.claude/agents/`, with a larger model for reasoning and a cheaper one
@@ -562,8 +563,8 @@ The same setup runs unattended in a loop, or in a fork's loop. Each iteration ge
 subagents and the peers:
 
 ```bash
-coop loop claude:claude-fable-5-2 --peer codex --peer gemini
-coop fork api claude --loop --peer codex --peer gemini
+coop loop claude:claude-fable-5-2 --peer codex --peer antigravity
+coop fork api claude --loop --peer codex --peer antigravity
 ```
 
 ## Presets
@@ -600,7 +601,7 @@ roles:
 
   fast:                       # routine edits on a cheaper model
     mode: delegate
-    agent: [gemini:gemini-3.8-flash, codex:gpt-6-luna]
+    agent: [antigravity:gemini-4-hydrogen, codex:gpt-6-luna]
     when: [boilerplate, bulk-edits, test-scaffolding, repo-survey]
     commit: never             # the lead checks and commits
     concurrent: never         # delegates run one at a time
@@ -734,9 +735,8 @@ git reflog    # if history changed
 
 ## Instructions
 
-`coop init` writes one `AGENTS.md`, which Codex and Grok read, and links `CLAUDE.md` and
-`GEMINI.md` to it when it sets up Claude and Gemini. Every agent it sets up gets the same project
-skills. `coop init` keeps an instruction file that is a regular file and replaces a symlink that
+`coop init` writes one `AGENTS.md`, which Antigravity, Codex and Grok read, and links `CLAUDE.md`
+to it when it sets up Claude. Every agent it sets up gets the same project skills. `coop init` keeps an instruction file that is a regular file and replaces a symlink that
 points elsewhere.
 
 A repo that already had its own `AGENTS.md` keeps it, so the file lacks co:op's agent contract:
@@ -769,7 +769,7 @@ In the box, each agent reads the shared file at its global instruction path:
 | --- | --- |
 | Claude | `~/.claude/CLAUDE.md` |
 | Codex | `~/.codex/AGENTS.md` |
-| Gemini | `~/.gemini/GEMINI.md` |
+| Antigravity | `~/.gemini/AGENTS.md` |
 | Grok | `~/.grok/AGENTS.md` |
 
 If the repository's provider folder already has its own instruction file, co:op uses that file
@@ -778,8 +778,8 @@ change every repository without such a file.
 
 ### Skills and the .agent/ folder
 
-`coop init` creates an agent directory (`.claude/`, `.codex/`, `.gemini/`, `.grok/`) only for
-each agent you're signed in to, on any account. To choose them, pass `--agents`:
+`coop init` creates an agent directory (`.claude/`, `.codex/`, `.agents/` for Antigravity,
+`.grok/`) only for each agent you're signed in to, on any account. To choose them, pass `--agents`:
 
 ```bash
 coop init --agents claude,codex
@@ -787,9 +787,10 @@ coop init --agents all
 ```
 
 You can delete an agent's directory from a repo that doesn't use it. If you later run that agent
-in a box, co:op copies the workflow skills from `.agent/skills` into `~/.<agent>/skills` in the
-box. The agent can write to the copy, and the host source stays unchanged. You need the
-directory again only to run the agent's own CLI on the host.
+in a box, co:op copies the workflow skills from `.agent/skills` into the agent's home in the box,
+like `~/.claude/skills`, or `~/.gemini/skills` for Antigravity. The agent can write to the copy,
+and the host source stays unchanged. You need the directory again only to run the agent's own CLI
+on the host.
 
 When the repository has the agent's directory, co:op uses that committed copy as it is, and the
 agent can edit it. If the repo has a `.claude/skills` directory that isn't a link, and no

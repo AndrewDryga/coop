@@ -1,0 +1,3 @@
+{"event":"init","conversation_id":"6f1c2a4e-9b3d-4e8a-a1f0-2c7d5e9b4a10","init":{"model":"gemini-3.1-pro","cwd":"/tmp/w","tools":[],"permission_mode":"always-proceed"}}
+{"event":"step_update","step_update":{"conversation_id":"6f1c2a4e-9b3d-4e8a-a1f0-2c7d5e9b4a10","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"result","result":{"conversation_id":"6f1c2a4e-9b3d-4e8a-a1f0-2c7d5e9b4a10","status":"ERROR","error":"agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT","duration_seconds":0.412,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0}}}

@@ -403,7 +403,7 @@ main:focus { outline: none; }
   .agents::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 20px) / 4); border-radius: 8px; background: var(--raised); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 36%), var(--top-light); transform: translateX(calc(var(--i, 0) * (100% + 4px))); transition: transform 200ms var(--ease); }
   .agents button[aria-checked="true"] { background: transparent; box-shadow: none; }
   .agents:has([data-agent="codex"][aria-checked="true"]) { --i: 1; }
-  .agents:has([data-agent="gemini"][aria-checked="true"]) { --i: 2; }
+  .agents:has([data-agent="antigravity"][aria-checked="true"]) { --i: 2; }
   .agents:has([data-agent="grok"][aria-checked="true"]) { --i: 3; }
 }
 .more { margin-top: 32px; font-size: 1.125rem; font-weight: 600; }
@@ -1016,7 +1016,7 @@ html:has(.docs-search[open]) { overflow: hidden; }
   .attacks { gap: 32px; }
   .attack .threat { font-size: 1.25rem; }
   :is(.step, .group-panel, .feature-copy, .attack) > .evidence { flex-direction: column; align-items: flex-start; gap: 8px; }
-  .agents button { min-width: 0; padding-inline: 0; }
+  .agents button { min-width: 0; padding-inline: 0; font-size: 0.8125rem; }
   .feature-copy p { font-size: 1.125rem; }
   .scene-card { padding: 14px 14px 16px; }
   .org-roles { --gap: 8px; }

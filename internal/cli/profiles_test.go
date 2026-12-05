@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 )
@@ -96,18 +95,18 @@ func TestCredentialsListingSaysWhenAccountsCannotBeListed(t *testing.T) {
 			t.Fatalf("cmdCredentials = (%d, %v)", code, err)
 		}
 	})
-	_, rest, _ := strings.Cut(out, "\nClaude\n")
+	_, rest, _ := strings.Cut(out, "Antigravity\n")
+	antigravity, rest, _ := strings.Cut(rest, "\nClaude\n")
 	claude, rest, _ := strings.Cut(rest, "\nCodex\n")
-	codex, rest, _ := strings.Cut(rest, "\nGemini\n")
-	gemini, _, _ := strings.Cut(rest, "\nGrok\n")
+	codex, _, _ := strings.Cut(rest, "\nGrok\n")
 	if want := "  work   ⚠ Not signed in\n           coop login claude@work\n\n  ⚠ Could not list every Claude account\n    open " + claudeCredentials + ": permission denied\n"; claude != want {
 		t.Errorf("Claude block = %q, want %q", claude, want)
 	}
 	if want := "  ⚠ Could not list every Codex account\n    open " + codexProfiles + ": permission denied\n"; codex != want {
 		t.Errorf("Codex block = %q, want %q", codex, want)
 	}
-	if want := "  No accounts. Sign in: coop login gemini\n"; gemini != want {
-		t.Errorf("one agent's failed listing changed another's block: Gemini block = %q", gemini)
+	if want := "  No accounts. Sign in: coop login antigravity\n"; antigravity != want {
+		t.Errorf("one agent's failed listing changed another's block: Antigravity block = %q", antigravity)
 	}
 }
 
@@ -316,31 +315,6 @@ func TestRemoveProfile(t *testing.T) {
 	}
 }
 
-func TestRemoveGeminiProfileAlsoRemovesHostCredential(t *testing.T) {
-	cfg := &config.Config{ConfigDir: t.TempDir()}
-	gemini, _ := agents.Get("gemini")
-	if err := box.SaveHostCredential(cfg, gemini, "personal", []byte("personal-key")); err != nil {
-		t.Fatal(err)
-	}
-	if err := box.SaveHostCredential(cfg, gemini, "work", []byte("work-key")); err != nil {
-		t.Fatal(err)
-	}
-	if err := cfg.SetDefaultProfile("gemini", "personal"); err != nil {
-		t.Fatal(err)
-	}
-	captureStdout(t, func() {
-		if code, err := (&app{cfg: cfg}).removeProfile("gemini", "work", true); code != 0 || err != nil {
-			t.Fatalf("remove Gemini work profile = (%d, %v)", code, err)
-		}
-	})
-	if _, _, found, err := box.LoadHostCredential(cfg, gemini, "work"); err != nil || found {
-		t.Fatalf("removed Gemini key = (%v, %v)", found, err)
-	}
-	if _, value, found, err := box.LoadHostCredential(cfg, gemini, "personal"); err != nil || !found || value != "personal-key" {
-		t.Fatalf("default Gemini key changed = (%q, %v, %v)", value, found, err)
-	}
-}
-
 // TestProfileStateRenewable: an expired access token with a refresh token reads as signed in
 // (claude renews it on use), not "token expired" — the false alarm that read as blocked. Only an
 // expired token with no refresh token, a genuinely dead OAuth login, needs a re-login.
@@ -394,33 +368,6 @@ func TestProfileStateEnvOnlyDoesNotRequireRelogin(t *testing.T) {
 	profile := cfg.DefaultProfileOf("claude")
 	if issue := signInLabel(cfg, "claude", profile); issue != "" {
 		t.Errorf("env-only Claude = %q, want no issue", issue)
-	}
-}
-
-func TestGeminiNamedNativeAPIKeyRequiresPortableLogin(t *testing.T) {
-	cfg := &config.Config{ConfigDir: t.TempDir()}
-	dir := cfg.AgentProfileDir("gemini", "personal2")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"security":{"auth":{"selectedType":"gemini-api-key"}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "gemini-credentials.json"), []byte("opaque-native-store"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	a := &app{cfg: cfg}
-	if issue := signInLabel(a.cfg, "gemini", "personal2"); issue != "Sign in again" {
-		t.Fatalf("native stored Gemini API key issue = %q, want Sign in again", issue)
-	}
-	out := captureStdout(t, func() {
-		if code, err := a.cmdCredentials([]string{"gemini"}); code != 0 || err != nil {
-			t.Fatalf("cmdCredentials = (%d, %v)", code, err)
-		}
-	})
-	if !strings.Contains(out, "personal2") || !strings.Contains(out, "Sign in again") || !strings.Contains(out, "coop login gemini@personal2") {
-		t.Fatalf("host-bound Gemini API key did not ask for portable login:\n%s", out)
 	}
 }
 

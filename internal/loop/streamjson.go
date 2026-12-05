@@ -135,8 +135,8 @@ func newIterationStreamDecoder(agent string, out, tail, diagnostic io.Writer, ro
 		d.diagnostic = diagnostic
 		d.identity = identity
 		return d
-	case agents.StreamGeminiJSON:
-		d := newGeminiStreamDecoder(out, tail, root, model)
+	case agents.StreamAntigravityJSON:
+		d := newAntigravityStreamDecoder(out, tail, root, model)
 		d.diagnostic = diagnostic
 		d.identity = identity
 		return d

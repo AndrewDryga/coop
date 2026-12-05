@@ -282,8 +282,8 @@ func TestProxyReopenUnpromptedThread(t *testing.T) {
 	}{
 		{"cold Codex", "codex", "N1", "no rollout found for thread id N1", false},
 		{"closed Codex", "codex", "S1", "no rollout found for thread id S1", true},
-		{"missing Gemini ID", "gemini", "N1", "Invalid session identifier \"N1\".\n  Searched for sessions in /w/chats.", false},
-		{"empty Gemini project", "gemini", "N1", "No previous sessions found for this project.", false},
+		{"cold Antigravity", "antigravity", "N1", "Session not found: N1", false},
+		{"closed Antigravity", "antigravity", "S1", "Session not found: S1", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newMemBindings(map[string]SessionBinding{"S1": {Provider: tc.provider, AdapterID: tc.native}})
@@ -335,8 +335,8 @@ func TestProxyLoadRefusesUnrelatedFailures(t *testing.T) {
 		{"unknown thread", "codex", "no rollout found for thread id S1", false},
 		{"wrong native ID", "codex", "no rollout found for thread id S1", true},
 		{"storage failure", "codex", "permission denied", true},
-		{"unknown Gemini project", "gemini", "No previous sessions found for this project.", false},
-		{"wrong Gemini ID", "gemini", `Invalid session identifier "S1".`, true},
+		{"unknown Antigravity thread", "antigravity", "Session not found: S1", false},
+		{"wrong Antigravity ID", "antigravity", "Session not found: S1", true},
 		{"other provider", "claude", "no rollout found for thread id N1", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

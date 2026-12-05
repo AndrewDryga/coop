@@ -140,7 +140,7 @@ fixing, `/verify-api` before calling anything you're not sure exists,
 `/review-board` for a thorough multi-hat review before landing, `/rules-propose` to
 mine the repo's own history for taste nobody wrote down, and `/release` to
 cut a versioned, tagged release. They live once in
-`.agent/skills/`; each agent's dir (`.claude`, `.codex`, `.gemini`) symlinks to it.
+`.agent/skills/`; each agent's dir (`.claude`, `.codex`, `.agents`) symlinks to it.
 
 ## Taste
 Every correction from me becomes a rule the same day: fix it, record it as a card in

@@ -28,8 +28,8 @@ const (
 	StreamNone StreamFormat = iota
 	StreamClaudeJSON
 	StreamCodexJSON
-	StreamGeminiJSON
 	StreamGrokJSON
+	StreamAntigravityJSON
 )
 
 // StreamSpec describes how a headless command opts into structured output. TrailingArgs
@@ -107,6 +107,30 @@ type CachePrivateDirs interface {
 // in place, and writes only when something is missing.
 type DefaultsRefresher interface {
 	RefreshDefaults(cfg *config.Config, workdir string) error
+}
+
+// HomeDirer is the optional capability for an adapter whose client keeps its home under a folder
+// other than "." + Name(): Antigravity CLI always uses ~/.gemini.
+type HomeDirer interface {
+	HomeDir() string
+}
+
+// HomeDir is the folder, relative to the box user's home, that agent name's client uses as its home.
+func HomeDir(name string) string {
+	if ag, ok := Get(name); ok {
+		if owner, ok := ag.(HomeDirer); ok {
+			return owner.HomeDir()
+		}
+	}
+	return "." + name
+}
+
+// ProjectDir is the repository folder whose skills/ agent name's client reads itself.
+func ProjectDir(name string) string {
+	if ag, ok := Get(name); ok && ag.Scaffold().Project.Dir != "" {
+		return ag.Scaffold().Project.Dir
+	}
+	return "." + name
 }
 
 // SessionDiscoverer is the optional capability for an adapter that cannot choose its new
@@ -228,7 +252,7 @@ type ACPSessionSetting struct {
 // NativeSubagent is the provider-neutral role material an adapter may render into its own native
 // subagent format. The adapter owns file syntax and destination; preset owns the role semantics.
 // No renderer lists or restricts tools, so a helper gets what its client grants a definition that
-// names none: the lead's full set, as Claude and Gemini document it (Codex and Grok document no
+// names none: the lead's full set, as Claude documents it (Antigravity, Codex and Grok document no
 // default, and no live run has shown theirs).
 type NativeSubagent struct {
 	Name        string
@@ -254,7 +278,7 @@ func anyNativeEffort(string) error { return nil }
 
 // nativeMarkdown renders a Markdown agent definition: YAML frontmatter from fields in order, skipping
 // empty values, then the prompt as its body. The YAML is encoded, never pasted: a strict parser
-// (Gemini's, Grok's) drops the whole agent over an unquoted `description: Use for: …`.
+// (Grok's) drops the whole agent over an unquoted `description: Use for: …`.
 func nativeMarkdown(prompt string, fields ...[2]string) string {
 	var frontmatter yaml.Node
 	frontmatter.Kind = yaml.MappingNode
@@ -468,8 +492,8 @@ type Agent interface {
 	// Stream is the agent's structured-output schema and the flags that enable it.
 	Stream() StreamSpec
 	// ACP is the agent's ACP adapter command over stdio (for editors like Zed). It takes
-	// cfg so an adapter that IS the agent's own binary (gemini --acp) can carry the
-	// resolved model flag; a separate adapter binary (claude-agent-acp, codex-acp) takes
+	// cfg so an adapter that IS the agent's own binary can carry the resolved model
+	// flag; a separate adapter binary (claude-agent-acp, codex-acp) takes
 	// no flags — claude's picks the model up via ModelEnv instead.
 	ACP(cfg *config.Config) []string
 	// ACPFinalChunk reports whether an ACP assistant/agent message chunk carrying meta (the
@@ -488,11 +512,11 @@ type Agent interface {
 	// repository's native home), never derived here, so a caller decides which store counts.
 	Resume(cfg *config.Config, home, ws, id string) ([]string, bool)
 	// StartSession is the fresh interactive command under the coop-chosen session id:
-	// claude/gemini/grok stamp it via --session-id so a later Resume can pin exactly it;
+	// claude/grok stamp it via --session-id so a later Resume can pin exactly it;
 	// codex ignores id and mints its own. An empty id falls back to Interactive.
 	StartSession(cfg *config.Config, id string) []string
 	// PresetSessionID reports whether the agent honors a caller-chosen session id. When
-	// false (codex), coop allocates none and discovers the native ID around a fresh run.
+	// false (antigravity, codex), coop allocates none and discovers the native ID around a fresh run.
 	PresetSessionID() bool
 	// Login authenticates the agent (its token persists in its config dir).
 	Login(cfg *config.Config) []string
@@ -621,41 +645,6 @@ type Agent interface {
 	// ShellPrelude is optional helper-function shell the wrappers emit ONCE before the
 	// per-agent case (e.g. codex's output filter); "" for agents that need none.
 	ShellPrelude() string
-}
-
-// projectJSONLeaf emits one scalar nested field and drops sibling auth settings.
-func projectJSONLeaf(data []byte, outer, inner, leaf string) ([]byte, error) {
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("decode credential selector: %w", err)
-	}
-	outerData, ok := root[outer]
-	if !ok {
-		return nil, nil
-	}
-	var middle map[string]json.RawMessage
-	if err := json.Unmarshal(outerData, &middle); err != nil {
-		return nil, fmt.Errorf("decode credential selector: %w", err)
-	}
-	innerData, ok := middle[inner]
-	if !ok {
-		return nil, nil
-	}
-	var nested map[string]json.RawMessage
-	if err := json.Unmarshal(innerData, &nested); err != nil {
-		return nil, fmt.Errorf("decode credential selector: %w", err)
-	}
-	value, ok := nested[leaf]
-	if !ok {
-		return nil, nil
-	}
-	projected, err := json.Marshal(map[string]map[string]map[string]json.RawMessage{
-		outer: {inner: {leaf: value}},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("encode credential selector: %w", err)
-	}
-	return append(projected, '\n'), nil
 }
 
 // ClassifyCLIError returns a redacted diagnostic class without retaining provider output.
@@ -897,6 +886,9 @@ type MCPConfig struct {
 type MCPMount struct {
 	Content string
 	BoxPath string
+	// ResolveEnv is for a client that sends header values as written: the box fills each ${NAME}
+	// in the file's headers from its own environment before mounting it (mcp.ResolveHeaderReferences).
+	ResolveEnv bool
 }
 
 // HomeFallback describes one agent-owned config artifact synthesized from a committed source.

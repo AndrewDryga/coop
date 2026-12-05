@@ -2,8 +2,8 @@
 name: credential-presence-is-adapter-declared
 description: adapters own credential presence, selected env authority, and inspectable stored readiness
 subsystem: credentials
-sources: [internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/acpctl/control.go, internal/box/auth.go, internal/box/credential_broker.go, internal/box/profiles.go, internal/cli/rotation.go, internal/cli/profiles.go, internal/cli/target.go, internal/cli/cli.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/fork_cmd.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/loop/loop.go, internal/loop/review.go, internal/testutil/liveprovider/credentials.go, internal/box/account_renewal.go, internal/box/native_account.go, internal/config/private.go, internal/box/account_authority.go]
-updated: 2026-11-17
+sources: [internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/acpctl/control.go, internal/box/auth.go, internal/box/credential_broker.go, internal/box/profiles.go, internal/cli/rotation.go, internal/cli/profiles.go, internal/cli/target.go, internal/cli/cli.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/fork_cmd.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/loop/loop.go, internal/loop/review.go, internal/testutil/liveprovider/credentials.go, internal/box/account_renewal.go, internal/box/native_account.go, internal/config/private.go, internal/box/account_authority.go]
+updated: 2026-12-05
 ---
 
 Adapters own the credential facts: `AuthMarker` names their login file and canonical primary env
@@ -27,16 +27,13 @@ other named profiles require their own marker file. Read, completion, runnable-t
 checks use `EffectiveProfiles`, including the checks before setting a default or removing one. A
 run on a marker-backed profile strips that provider's env keys before passing the env file, so the
 provider-wide token cannot shadow the account-specific marker mounted into the box. A marker owns
-presence when the adapter selects no env authority. Environment selection and filtering remain independent. This matters for Gemini:
-`gemini-api-key` accepts `GEMINI_API_KEY` from the default account's env or Coop's owner-private
-per-account host credential. Gemini's encrypted native marker is bound to the box identity that
-created it and does not make an API key portable; `vertex-ai` selects `GOOGLE_API_KEY`, and
-`oauth-personal` requires the marker. Named accounts never consume provider-wide env keys, while a
-default env key retains the Gemini CLI's environment-first behavior. Because Gemini's shared
-encrypted marker is opaque, broad presence remains a best-effort heuristic rather than proof that
-its selected entry is usable. Filtered-network admission is stricter: it admits only the exact
-account/auth family whose portable authority it can prove and keeps OAuth and not-yet-qualified
-Vertex accounts out of the selector.
+presence when the adapter selects no env authority. Environment selection and filtering remain independent. This matters for
+Antigravity: its marker is the Google sign-in's token file (`antigravity-cli/antigravity-oauth-token`),
+and `ActiveCredentialEnvKeys` offers `GEMINI_API_KEY` only to a default account whose home holds no
+sign-in. A record holding both a sign-in and an API key is refused as conflicting authority
+(`inspectAntigravityNative`). Named accounts never consume provider-wide env keys. Filtered-network
+admission is stricter: it admits only the exact account/auth family whose portable authority it can
+prove.
 
 `ProfileCredentialReady` reads the account's canonical record (`nativeAccountReady`) and asks the
 adapter's `NativeCredentials().Inspect` whether it is ready: usable or refreshable OAuth passes,
@@ -96,6 +93,8 @@ does not recursively chmod provider transcripts or state; the private ancestors 
 descendants without taking ownership of their formats.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI: replaced the Gemini marker/Vertex paragraph with
+  agy's token-file marker, sign-in-first env selection and conflicting-authority refusal.
 - 2026-11-17 - removed `StoredAPIKeyDetector` and `LiveCredentialSpec.Portability` with the pre-v11 marker branches that alone used them
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K2-6; checked with grep).
 - 2026-11-17 - removed `StoredCredentialStatus` and `MarkerCredentialSelector`, which no code had

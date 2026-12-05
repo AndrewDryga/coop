@@ -3,6 +3,48 @@
 Upgrade notes for v7 and earlier are in the v12.1.0 copy of this file:
 `git show v12.1.0:MIGRATING.md`.
 
+## Unreleased: Antigravity CLI replaces Gemini CLI
+
+co:op no longer runs Gemini CLI. The `gemini` agent is gone, and the new `antigravity` agent runs
+Google's Antigravity CLI (`agy`). co:op reads nothing that names `gemini`: its accounts, presets,
+`loop.yaml` steps, settings and options stop working, and no message points to the new name.
+
+- **Sign in again.** Run `coop login antigravity`. It prints a Google link: open it, approve, and
+  paste the code back. Add more accounts the same way, like `coop login antigravity@work`.
+- **Or use an API key.** Put `GEMINI_API_KEY` in `~/.config/coop/agents/env`. `coop login` no
+  longer asks for a key.
+- **Remove `GOOGLE_API_KEY` from the env file.** Antigravity reads only `GEMINI_API_KEY`, and co:op
+  now passes `GOOGLE_API_KEY` to every box like any other variable. Vertex AI and Gemini Enterprise
+  accounts aren't supported.
+- **Rename `gemini` to `antigravity`** wherever you name the agent. Gemini model names keep their
+  spelling, but Antigravity offers the models your account has: a free Google sign-in offers
+  `gemini-4-hydrogen` alone. Run `coop models antigravity` to see yours.
+
+  | Where | Before | After |
+  |---|---|---|
+  | targets and `--peer` | `gemini:gemini-3.8-flash@work` | `antigravity:gemini-4-hydrogen@work` |
+  | presets and `loop.yaml` | `agent: [gemini:gemini-3.8-flash]` | `agent: [antigravity:gemini-4-hydrogen]` |
+  | editor agent settings | `["acp", "gemini"]` | `["acp", "antigravity"]` |
+  | `coop.conf` and the environment | `COOP_GEMINI_MODEL`, `COOP_GEMINI_CMD` | `COOP_ANTIGRAVITY_MODEL`, `COOP_ANTIGRAVITY_CMD` |
+  | usage reports | `"provider": "gemini"` | `"provider": "antigravity"` |
+
+  A `coop.conf` that still sets `COOP_GEMINI_MODEL` or `COOP_GEMINI_CMD` stops every command with
+  `Unknown setting`, so rename or delete those lines first.
+- **Effort is Antigravity's own.** A target's `/<effort>` becomes `agy --effort`, and Antigravity
+  refuses a level that the model family lacks before it sends a request. Gemini's `low` and `high`
+  thinking settings are gone.
+- **A plain `coop acp` may start Antigravity.** Without a target, editor sessions now try providers
+  in Antigravity, Claude, Codex, Grok order. To keep Claude, name it: `["acp", "claude"]`.
+- **Old Gemini data stays where it is.** co:op doesn't read, change or delete
+  `~/.config/coop/agents/gemini/`, and Gemini CLI conversations can't be resumed. Delete the folder
+  when you no longer need it.
+- **Repositories.** `coop init` now links `.agents/skills` for Antigravity and no longer creates
+  `GEMINI.md`, because Antigravity reads `AGENTS.md` itself. Delete the `GEMINI.md` link and the
+  `.gemini/skills` link that an older `coop init` made, then run `coop init --agents antigravity`.
+- **Doctor checks.** `credential.gemini_home` is now `credential.antigravity_home`.
+  `credential.peer_alias`, which checked `GOOGLE_API_KEY`, is replaced by
+  `credential.antigravity_env`, which checks `GEMINI_API_KEY`.
+
 ## v16.0.0: `coop check-secrets` is `coop secrets find`
 
 - **`coop check-secrets` is now `coop secrets find`.** Its option and exit codes are the same.

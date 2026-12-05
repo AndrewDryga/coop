@@ -2,7 +2,8 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -37,6 +38,9 @@ type resumeFixture struct {
 	home      string // the native home the box mounts
 	provider  string
 	cwd       string
+	// staged is Antigravity's conversation index as a run leaves it — the conversations already
+	// there and the ones the run writes — which the shim puts in place: agy keeps it in SQLite.
+	staged string
 }
 
 func newResumeFixture(t *testing.T, provider, account string, writes ...string) *resumeFixture {
@@ -57,17 +61,19 @@ func newResumeFixture(t *testing.T, provider, account string, writes ...string) 
 		t.Fatal(err)
 	}
 	f.cwd = box.Workdir(seed.cfg, f.root)
-	if provider == "gemini" {
-		if err := os.MkdirAll(filepath.Join(f.home, "tmp", "project"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(f.home, "tmp", "project", ".project_root"), []byte(f.cwd+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	dir := t.TempDir()
 	f.calls = filepath.Join(dir, "calls")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + shellWord(f.calls) + "\nif [ \"$1\" = run ]; then\n  :\n"
+	if provider == "antigravity" {
+		f.staged = filepath.Join(dir, "conversation_summaries.db")
+		for _, name := range writes {
+			writeAntigravityConversation(t, f.staged, f.cwd, strings.TrimSuffix(name, ".jsonl"))
+		}
+		index := filepath.Join(f.home, "antigravity-cli", "conversation_summaries.db")
+		if len(writes) > 0 {
+			script += "  mkdir -p " + shellWord(filepath.Dir(index)) + "\n  cp " + shellWord(f.staged) + " " + shellWord(index) + "\n"
+		}
+	}
 	for _, name := range writes {
 		path, contents := f.sessionFile(name)
 		script += "  mkdir -p " + shellWord(filepath.Dir(path)) + "\n" +
@@ -99,9 +105,10 @@ func (f *resumeFixture) sessionFile(name string) (string, string) {
 	case "codex":
 		return filepath.Join(f.home, "sessions", "2026", "11", "23", "rollout-2026-11-23T10-00-00-"+name),
 			fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q,"source":"cli"}}`, id, f.cwd)
-	case "gemini":
-		return filepath.Join(f.home, "tmp", "project", "chats", "session-2026-11-23T10-00-"+id[:8]+".jsonl"),
-			fmt.Sprintf(`{"sessionId":%q,"projectHash":"%x","kind":"main"}`, id, sha256.Sum256([]byte(f.cwd)))
+	case "antigravity":
+		// The conversation agy last ran in the folder; the index rows come from staged.
+		last, _ := json.Marshal(map[string]string{f.cwd: id})
+		return filepath.Join(f.home, "antigravity-cli", "cache", "last_conversations.json"), string(last)
 	case "grok":
 		return filepath.Join(f.home, "sessions", url.PathEscape(f.cwd), id, "summary.json"), `{"session_kind":"interactive"}`
 	default:
@@ -111,6 +118,11 @@ func (f *resumeFixture) sessionFile(name string) (string, string) {
 
 func (f *resumeFixture) session(id string) {
 	f.t.Helper()
+	if f.provider == "antigravity" {
+		writeAntigravityConversation(f.t, filepath.Join(f.home, "antigravity-cli", "conversation_summaries.db"), f.cwd, id)
+		writeAntigravityConversation(f.t, f.staged, f.cwd, id)
+		return
+	}
 	path, contents := f.sessionFile(id + ".jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		f.t.Fatal(err)
@@ -245,8 +257,11 @@ func TestEveryProviderPrintsTheExactInteractiveResumeCommand(t *testing.T) {
 			f := newResumeFixture(t, provider, "work", resumedSession+".jsonl")
 			f.session(otherSession)
 			verb := "--resume"
-			if provider == "codex" {
+			switch provider {
+			case "codex":
 				verb = "resume"
+			case "antigravity":
+				verb = "--conversation"
 			}
 			want := "\nResume this session with Coop:\n  coop " + target + " " + verb + " " + resumedSession + "\n"
 			a := f.app(provider, true)
@@ -269,7 +284,7 @@ func TestEveryProviderPrintsTheExactInteractiveResumeCommand(t *testing.T) {
 				}
 			}
 			if !strings.HasSuffix(lastRun, " "+verb+" "+resumedSession) ||
-				!strings.Contains(lastRun, "source="+f.home+",target=/home/node/."+provider) {
+				!strings.Contains(lastRun, "source="+f.home+",target=/home/node/"+agents.HomeDir(provider)) {
 				t.Errorf("resume command did not pass the exact ID and mount the same home:\n%s", lastRun)
 			}
 		})
@@ -318,7 +333,6 @@ func TestResumeCommandIgnoresOtherNativeSessionKinds(t *testing.T) {
 		old, new string
 	}{
 		{provider: "codex", old: `"source":"cli"`, new: `"source":"exec"`},
-		{provider: "gemini", old: `"kind":"main"`, new: `"kind":"subagent"`},
 		{provider: "grok", old: `"session_kind":"interactive"`, new: `"session_kind":"headless"`},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
@@ -350,20 +364,45 @@ func TestResumeCommandPinsAnAddressableBuiltinDefault(t *testing.T) {
 }
 
 func TestResumeCommandDoesNotFollowARuntimeRefusal(t *testing.T) {
-	f := newResumeFixture(t, "gemini", "work", resumedSession+".jsonl")
+	f := newResumeFixture(t, "antigravity", "work", resumedSession+".jsonl")
 	// Model a different process saving into the history during an attempted launch.
 	script := strings.Replace(readFileString(f.shim.Name), "\nfi\n", "\n  exit 125\nfi\n", 1)
 	if err := os.WriteFile(f.shim.Name, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	a := f.app("gemini@work", true)
+	a := f.app("antigravity@work", true)
 	var code int
 	var err error
-	out := captureStderr(t, func() { code, err = a.launchAgent("gemini@work", nil) })
+	out := captureStderr(t, func() { code, err = a.launchAgent("antigravity@work", nil) })
 	if code != 125 || err != nil {
 		t.Fatalf("expected runtime exit 125, got (%d, %v):\n%s", code, err, out)
 	}
 	if strings.Contains(out, "Resume this session") {
 		t.Errorf("a refused launch printed a resume command:\n%s", out)
+	}
+}
+
+// writeAntigravityConversation records one conversation in cwd in the conversation index at db,
+// agy's SQLite conversation_summaries table, replacing the row's earlier folder.
+func writeAntigravityConversation(t *testing.T, db, cwd, id string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	index, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer index.Close()
+	workspaces, err := json.Marshal([]string{(&url.URL{Scheme: "file", Path: cwd}).String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := index.Exec(`CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY,
+		workspace_uris TEXT, title TEXT, last_modified_time INTEGER, step_count INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := index.Exec(`INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?, 'fixture', 1764915000, 3)`, id, string(workspaces)); err != nil {
+		t.Fatal(err)
 	}
 }

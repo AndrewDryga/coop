@@ -94,6 +94,22 @@ func TestClassifyChanged(t *testing.T) {
 	}
 }
 
+// Every agent's project folder steers that agent, so a fork's edit there files with instructions,
+// never under docs or code; a name that only starts the same way does not.
+func TestDossierInstructionFoldersCoverEveryAgent(t *testing.T) {
+	for _, p := range []string{".agent/kb/rules/x.md", ".agents/skills/s/SKILL.md", "sub/.agents/workflows/w.md",
+		".claude/agents/a.md", ".codex/config.toml", ".gemini/settings.json", ".grok/skills/s/SKILL.md"} {
+		if got := dossierCategory(p); got != dossierConfig {
+			t.Errorf("%s files under %q, want %q", p, got, dossierConfig)
+		}
+	}
+	for _, p := range []string{"agents/notes.md", ".agentsrc", "docs/grok.md"} {
+		if got := dossierCategory(p); got == dossierConfig {
+			t.Errorf("%s files with instructions", p)
+		}
+	}
+}
+
 // The dossier maps the risk before the patch: policy findings come from the SAME scan
 // merge enforces (planted .envrc + token both surface at review, exit stays advisory),
 // files are risk-ordered with instructions first, the agent-authored section is labeled

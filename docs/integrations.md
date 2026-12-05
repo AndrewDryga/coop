@@ -44,7 +44,7 @@ command -v coop      # for example /Users/you/.local/bin/coop
 2. Sign in to the agent you'll use. See [Authentication](agents.md#authentication).
 
 ```bash
-coop login claude    # or codex / gemini / grok
+coop login claude    # or codex / antigravity / grok
 ```
 
 3. Add co:op to Zed as a custom agent, with one entry for each target or preset you use. In the
@@ -107,8 +107,8 @@ Options go in `args` after the target, like `"--peer", "codex"` in the setup exa
 | `--allow-domain <host>` | Allows TLS to this exact host on port 443. Repeat it for more. |
 | `--egress-rules <path>` | Adds the network rules in this file. |
 
-Without a target, co:op checks Claude, Codex, Gemini and Grok in that order and starts the first
-signed-in provider on its default account. You can change the provider or choose a preset in the
+Without a target, co:op checks Antigravity, Claude, Codex and Grok in that order and starts the
+first signed-in provider on its default account. You can change the provider or choose a preset in the
 toolbar. If no provider is signed in, run `coop login <agent>` and reconnect the editor.
 
 ### Remote repositories
@@ -148,7 +148,7 @@ adapter in the box and passes ACP messages between the adapter and the editor ov
 | --- | --- |
 | Claude | `@agentclientprotocol/claude-agent-acp` |
 | Codex | `@agentclientprotocol/codex-acp` |
-| Gemini | `gemini --acp` |
+| Antigravity | `agy acp` |
 | Grok | `grok agent stdio` |
 
 In a session started with `coop acp`, co:op mounts the repository at its real host path, so Zed's
@@ -252,11 +252,10 @@ work with it, and only the presets that can run in full under those network rule
 | --- | --- |
 | Claude | its own supported credentials, or an API key |
 | Codex | its own supported credentials, or an API key |
-| Gemini | an AI Studio API key or importable plain OAuth account, but not Vertex |
+| Antigravity | a Google sign-in or a Gemini API key, but not Vertex AI |
 | Grok | its OAuth login |
 
-co:op refuses a Vertex `GOOGLE_API_KEY` in every network mode. co:op's provider broker keeps API
-keys and OAuth grants outside the box.
+co:op's provider broker keeps API keys and OAuth grants outside the box.
 
 Switching providers never widens the session's network access. If the target asks for an
 unsupported provider or preset, co:op refuses the session before launch.
@@ -449,7 +448,6 @@ read, co:op stops that launch:
 
 | Agent's file | co:op reads it |
 | --- | --- |
-| Gemini's `settings.json` | on every Gemini launch |
 | Codex's `config.toml` | on every Codex launch |
 | Grok's `config.toml` | on a Grok launch when the shared file is active |
 
@@ -460,16 +458,17 @@ At launch, co:op passes the shared servers to each agent in the agent's own form
 | Agent | Where the servers go |
 | --- | --- |
 | Claude | `--mcp-config` |
-| Gemini | merged into its `settings.json` |
+| Antigravity | a generated `~/.gemini/config/mcp_config.json` |
 | Codex, Grok | converted to their provider-specific `[mcp_servers.*]` tables in `config.toml` |
 
 co:op mounts the generated configs read-only over the existing ones inside the box and leaves your
 own files unchanged.
 
 When the shared file is active, co:op leaves the `[mcp_servers.*]` tables of your own Codex and
-Grok `config.toml` out of the box, so those agents get their servers only from the shared file.
-co:op can't remove `mcp_servers` entries written in dotted, quoted or inline form, and refuses the
-launch. Remove those entries or move them into the shared file.
+Grok `config.toml` out of the box, and the generated `mcp_config.json` replaces Antigravity's own,
+so those agents get their servers only from the shared file. co:op can't remove `mcp_servers`
+entries written in dotted, quoted or inline form, and refuses the launch. Remove those entries or
+move them into the shared file.
 
 A [remote session](#controllers-and-workers) doesn't use the worker's shared `mcp.json` or env
 file. Its only MCP server is the controller's tool endpoint, which the controller sets with
@@ -484,7 +483,7 @@ put the value in co:op's env file:
 echo 'SENTRY_TOKEN=…' >> ~/.config/coop/agents/env
 ```
 
-co:op reads the value from this file, not from your shell. For Claude, Gemini and Grok, co:op
+co:op reads the value from this file, not from your shell. For Antigravity, Claude and Grok, co:op
 turns `bearer_token_env_var` into an `Authorization` header. Codex reads it directly.
 
 Every agent passes a command server's `env` block (`github` above) to that server unchanged. The
@@ -498,10 +497,11 @@ Every agent also supports a remote server's `headers`. For Codex, the form of ea
 | exactly one variable, as `"${SEARCH_API_KEY}"` | becomes a reference to that variable, which keeps the secret out of the generated config |
 | text and a variable, as `"Bearer ${TOKEN}"` | stops the launch. Use `bearer_token_env_var` for that form. |
 
-For Codex, Gemini and Grok, every variable in a header must be set. If one isn't, co:op stops the
-launch and reports the variable, so the agent never sends the literal `${…}` text to the server.
-co:op reads the value once at launch, and it stays fixed for the run. A filtered run refuses any
-`${…}` reference in a header. See [Filtered runs](#filtered-runs).
+For Antigravity, Codex and Grok, every variable in a header must be set. If one isn't, co:op stops
+the launch and reports the variable, so the agent never sends the literal `${…}` text to the server.
+co:op reads the value once at launch, and it stays fixed for the run. Antigravity sends header
+values exactly as written, so co:op writes the values into its generated `mcp_config.json`. A
+filtered run refuses any `${…}` reference in a header. See [Filtered runs](#filtered-runs).
 
 ### SSE servers
 
@@ -510,10 +510,11 @@ The agents handle a legacy SSE server (`"type": "sse"`) differently:
 | Agent | What happens |
 | --- | --- |
 | Grok | Grok supports legacy SSE, and co:op passes the declaration through. |
-| Claude, Gemini | co:op passes the declaration through. Support depends on the agent. |
+| Claude | co:op passes the declaration through. Support depends on the agent. |
+| Antigravity | co:op stops before launch and reports the server. Antigravity supports only streamable HTTP. |
 | Codex | co:op stops before launch and reports the server, which Codex would treat as streamable HTTP. |
 
-The Codex refusal applies wherever Codex takes part, including as a `--peer` of another lead.
+Each refusal applies wherever that agent takes part, including as a `--peer` of another lead.
 
 ### Network modes
 

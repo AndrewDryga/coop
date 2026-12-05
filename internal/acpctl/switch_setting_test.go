@@ -89,20 +89,20 @@ func TestACPControlSwitchSettingRefusesWhatItCannotApply(t *testing.T) {
 	}
 }
 
-// The other adapter shapes: a models-only lead takes the pick through session/set_model, Codex keeps
+// The other adapter shapes: agy takes its own option's pick through session/set_model, Codex keeps
 // its reasoning_effort, and a lead whose model only rides the launch (Grok) or a pair the next
 // launch refuses keeps the retry answer instead of a dropdown that lies.
 func TestACPControlSwitchSettingFollowsEachAdapter(t *testing.T) {
-	t.Run("gemini models field", func(t *testing.T) {
-		c := newGeminiControl(t, "")
-		toEd(c, []byte(geminiSessionNew))
-		set := []byte(`{"jsonrpc":"2.0","id":7,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`)
+	t.Run("antigravity set_model", func(t *testing.T) {
+		c := newAntigravityControl(t, "")
+		toEd(c, []byte(antigravitySessionNew))
+		set := []byte(`{"jsonrpc":"2.0","id":7,"method":"session/set_config_option","params":{"sessionId":"a1","configId":"model","value":"gemini-3.8-flash"}}`)
 		if c.switchSetting(set) == nil {
-			t.Fatal("an offered Gemini model must be kept")
+			t.Fatal("an offered agy model must be kept")
 		}
-		if joined := string(bytes.Join(c.sessionReady("g1"), nil)); !strings.Contains(joined, `"session/set_model"`) ||
-			!strings.Contains(joined, `"modelId":"gemini-2.5-flash"`) {
-			t.Fatalf("the replacement must set the kept Gemini model:\n%s", joined)
+		if joined := string(bytes.Join(c.sessionReady("a1"), nil)); !strings.Contains(joined, `"session/set_model"`) ||
+			!strings.Contains(joined, `"modelId":"gemini-3.8-flash"`) {
+			t.Fatalf("the replacement must set the kept agy model:\n%s", joined)
 		}
 	})
 	t.Run("codex reasoning effort", func(t *testing.T) {
@@ -133,4 +133,20 @@ func TestACPControlSwitchSettingFollowsEachAdapter(t *testing.T) {
 			t.Fatalf("a model that cannot carry the effort must not be kept: answer=%s target=%q", answer, c.target.Model)
 		}
 	})
+}
+
+// Without a native model option the toolbar's model choices are the adapter's models field (Grok's
+// shape), and only the model is offered there.
+func TestNativeOptionCacheOffersModelsField(t *testing.T) {
+	cache := nativeOptionCache{Options: json.RawMessage(`[]`), Models: json.RawMessage(`{"currentModelId":"grok-4.5","availableModels":[{"modelId":"grok-4.5"},{"modelId":"grok-4.6"}]}`)}
+	if !cache.offers("model", "grok-4.6") {
+		t.Error("a model the models field lists must be offered")
+	}
+	if cache.offers("model", "grok-5") || cache.offers("effort", "grok-4.6") {
+		t.Error("only a listed model is offered, and only as the model")
+	}
+	cache.Options = json.RawMessage(`[{"id":"model","options":[{"value":"grok-4.5"}]}]`)
+	if cache.offers("model", "grok-4.6") {
+		t.Error("a native model option decides the offer over the models field")
+	}
 }

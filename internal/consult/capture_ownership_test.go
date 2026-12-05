@@ -35,7 +35,7 @@ func TestConsultWrapperStoppedCaptureLeavesNoReader(t *testing.T) {
 			// The peer leaves a background process holding its stdout — the capture's FIFO — and
 			// exits. That is the one shape where a reader is genuinely stuck: the wrapper waits for
 			// the peer, sees it gone, and the pipe still has a writer.
-			writeStub(t, dir, "gemini", "printf 'partial reply'\n"+straggler+" &\nexit 0")
+			writeStub(t, dir, "agy", "printf 'partial reply'\n"+straggler+" &\nexit 0")
 
 			cmd := consultWrapperCommand(t, dir, streamLimit.value)
 			if err := cmd.Start(); err != nil {
@@ -90,10 +90,9 @@ func TestConsultWrapperStoppedCaptureLeavesNoReader(t *testing.T) {
 func TestConsultWrapperSlowDrainKeepsTheReply(t *testing.T) {
 	const reply = "CAPTURE_SURVIVED_THE_FREEZE"
 	dir := consultStubDir(t)
-	writeStub(t, dir, "gemini",
+	writeStub(t, dir, "agy",
 		`while [ ! -f peer-release ]; do sleep 0.01; done
-printf '{"type":"message","role":"assistant","content":"`+reply+`"}\n'
-printf '{"type":"result","status":"success"}\n'
+`+agyReply(reply)+`
 : >peer-produced`)
 
 	cmd := consultWrapperCommand(t, dir, "")
@@ -156,8 +155,7 @@ printf '{"type":"result","status":"success"}\n'
 func TestConsultWrapperRedeliversALostCaptureEOF(t *testing.T) {
 	const reply = "REPLY_PAST_A_LOST_EOF"
 	dir := consultStubDir(t)
-	writeStub(t, dir, "gemini", `printf '{"type":"message","role":"assistant","content":"`+reply+`"}\n'
-printf '{"type":"result","status":"success"}\n'`)
+	writeStub(t, dir, "agy", agyReply(reply))
 	// The capture's drain is the wrapper's only bare cat; every other cat names a file. It finds
 	// its own FIFO by inode: macOS reports an open FIFO on a different device than its path. Its
 	// stdin's inode comes from stat on the descriptor itself, not through /dev/stdin: macOS's
@@ -181,16 +179,15 @@ exit 1`)
 }
 
 // A peer is its own client, so it runs on the box's PATH, not the lead's. A Codex lead prepends its
-// vendored rg to every command it runs, and the pinned Gemini refuses an rg outside a trusted system
-// directory without looking further down PATH: a consult from a Codex lead lost ripgrep.
+// vendored rg to every command it runs, and a peer client may refuse an rg outside a trusted system
+// directory without looking further down PATH: a consult from a Codex lead lost ripgrep that way.
 func TestConsultPeerRunsOnTheBoxPath(t *testing.T) {
 	dir := consultStubDir(t)
 	lead := t.TempDir() // the lead client's own tool directory
 	writeStub(t, lead, "rg", "exit 0")
 	seen := filepath.Join(dir, "peer-path")
-	writeStub(t, dir, "gemini", `printf '%s' "$PATH" >"`+seen+`"
-printf '{"type":"message","role":"assistant","content":"OK"}\n'
-printf '{"type":"result","status":"success"}\n'`)
+	writeStub(t, dir, "agy", `printf '%s' "$PATH" >"`+seen+`"
+`+agyReply("OK"))
 	boxPath := dir + ":" + os.Getenv("PATH")
 	cmd := consultWrapperCommand(t, dir, "")
 	cmd.Env = append(cmd.Env, "PATH="+lead+":"+boxPath, "COOP_BOX_PATH="+boxPath)
@@ -260,8 +257,8 @@ func consultWrapperCommand(t *testing.T, dir, streamLimit string) *exec.Cmd {
 	cmd.Env = append(os.Environ(),
 		"PATH="+dir+":"+os.Getenv("PATH"),
 		"TMPDIR="+dir,
-		"COOP_PEERS=gemini",
-		"COOP_CONSULT_ADVISOR_TARGETS=gemini:test",
+		"COOP_PEERS=antigravity",
+		"COOP_CONSULT_ADVISOR_TARGETS=antigravity:test",
 		"COOP_RUN_ID=",
 		"COOP_CONSULT_TIMEOUT=",
 		"COOP_CONSULT_STREAM_LIMIT="+streamLimit,

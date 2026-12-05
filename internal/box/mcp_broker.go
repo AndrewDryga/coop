@@ -341,6 +341,15 @@ type mcpStandIns struct {
 	kept   map[string]string
 }
 
+// lookup is a variable's value as the box carries it: a broker's stand-in first, else the kept value.
+func (s mcpStandIns) lookup(key string) (string, bool) {
+	if value, ok := s.values[key]; ok {
+		return value, true
+	}
+	value, ok := s.kept[key]
+	return value, ok
+}
+
 func (f *filteredExecution) mcpStandIns() mcpStandIns {
 	if f == nil {
 		return mcpStandIns{}
@@ -379,13 +388,7 @@ func writeSessionMCPHandoff(target, runID string, lead agents.Agent, snapshotPat
 	if !filepath.IsAbs(target) {
 		return errors.New("the session's MCP handoff path must be absolute")
 	}
-	servers, err := lead.ACPMCPServers(wiring, snapshotPath, func(key string) (string, bool) {
-		if value, ok := standIns.values[key]; ok {
-			return value, true
-		}
-		value, ok := standIns.kept[key]
-		return value, ok
-	})
+	servers, err := lead.ACPMCPServers(wiring, snapshotPath, standIns.lookup)
 	if err != nil {
 		return err
 	}

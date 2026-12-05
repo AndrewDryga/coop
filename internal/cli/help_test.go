@@ -486,7 +486,7 @@ func TestManualOpensWithTheApprovedMenu(t *testing.T) {
 // project's services, the checks, setup, and the integrations last. Every family lists its leaves:
 // a command a person can run is a command the manual explains.
 var wantManualOrder = []string{
-	"run", "shell", "claude", "codex", "gemini", "grok",
+	"run", "shell", "antigravity", "claude", "codex", "grok",
 	"login", "credentials", "credentials default", "credentials rm", "credentials account", "credentials transfer",
 	"models", "usage", "presets init", "presets",
 	"tasks", "tasks ls", "tasks add", "tasks claim", "tasks release", "tasks lease",
@@ -700,9 +700,14 @@ func TestHelpRunAgentsNamesProviders(t *testing.T) {
 				t.Fatal("RUN AGENTS group is missing")
 			}
 			group, _, _ = strings.Cut(group, "\n\n")
-			const syntax = "  coop <claude|codex|gemini|grok>  "
-			if !strings.Contains(group, "\n"+syntax) || strings.Contains(group, "\n  coop <agent>") {
-				t.Fatalf("RUN AGENTS must name the supported providers:\n%s", group)
+			// One row per registered agent, the command itself: never a placeholder for it.
+			for _, name := range agents.Names() {
+				if !strings.Contains(group, "\n  coop "+name+strings.Repeat(" ", 34-len("coop "+name))+"start "+titleName(name)+"\n") {
+					t.Fatalf("RUN AGENTS must give %s its own row:\n%s", name, group)
+				}
+			}
+			if strings.Contains(group, "\n  coop <agent>") || strings.Contains(group, "|") {
+				t.Fatalf("RUN AGENTS must name each agent, not a placeholder or a list:\n%s", group)
 			}
 		})
 	}

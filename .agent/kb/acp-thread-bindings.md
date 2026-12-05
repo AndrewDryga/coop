@@ -2,8 +2,8 @@
 name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
-sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go]
-updated: 2026-11-30
+sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/agent/antigravity.go]
+updated: 2026-12-05
 ---
 
 The editor knows a thread by one stable session id for its whole life. The box does not: every
@@ -30,8 +30,9 @@ the pre-binding behaviour.
 
 A binding can exist before the provider writes a transcript. On `session/load`, Codex reports an
 unprompted thread as JSON-RPC -32603 with `data.details` naming the missing rollout's native ID.
-Gemini uses the same code with an invalid-session message naming the native ID, or a message that
-there are no previous sessions in the project. That same code also covers storage and other internal failures. The proxy checks the provider-specific detail and the load binding. A match follows the existing resource-not-found recovery path.
+That same code also covers storage and other internal failures. Antigravity answers
+`Session not found: <id>` with the native ID (`antigravityAgent.ACPMissingTranscript`). The proxy
+checks the provider-specific detail and the load binding. A match follows the existing resource-not-found recovery path.
 The fresh session receives the current child's shared tools, including if that child is replaced
 during recovery. The editor keeps its ID across the rebind.
 
@@ -77,6 +78,8 @@ Not covered: stitching the earlier transcripts into the reopened thread. Coop on
 NEWEST native session comes back; the older fragments stay on disk under their own ids.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI: its missing-session answer is
+  `Session not found: <id>`.
 - 2026-11-30 — a first turn that streamed turn output to the editor makes its thread reloadable, so a box that dies mid-turn no longer rebinds the thread to an empty session; `TestProxyReplayKeepsAFirstTurnThatStarted`.
 - 2026-11-28 — Save takes the remembered supervisor before it rewrites the record, so a thread loaded twice at once cannot lose its report; the receiver keeps one waiter per supervisor.
 - 2026-11-28 — a binding names the supervisor that saved it, and a reopened thread reports the one it moved from, so the session's task claims follow it.

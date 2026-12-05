@@ -32,9 +32,9 @@ func TestDefaultSignoffAllowsOnlyHostApprovedTaggedRepair(t *testing.T) {
 	}
 }
 
-// The loop prompts must name the queue AND AGENTS.md as absolute in-box paths: gemini's
-// read_file rejects a relative path, so a relative ".agent/tasks" left gemini/codex fork loops
-// unable to read their own queue (claude resolved it against cwd and was fine).
+// The loop prompts must name the queue AND AGENTS.md as absolute in-box paths: agy's read_file
+// takes only an absolute path, and a relative ".agent/tasks" once left fork loops unable to read
+// their own queue (claude resolved it against cwd and was fine).
 func TestLoopPromptsUseAbsolutePaths(t *testing.T) {
 	repo := "/home/node/proj"
 	work := LoopWorkPrompt(repo, ".agent/tasks", "task-42", "claude", nil, nil, false)
@@ -110,11 +110,11 @@ func TestLoopWorkPromptPeerCapabilities(t *testing.T) {
 
 	peers := []agents.Target{
 		{Provider: "codex", Model: "gpt-5.5"},
-		{Provider: "gemini"},
+		{Provider: "antigravity"},
 	}
 	withPeers := LoopWorkPrompt("/repo", ".agent/tasks", "task-42", "claude", peers, nil, false)
 	for _, want := range []string{
-		"`coop-consult` is available", "configured read-only targets only", "codex:gpt-5.5, gemini",
+		"`coop-consult` is available", "configured read-only targets only", "codex:gpt-5.5, antigravity",
 		"`coop-delegate` is unavailable", "do not invoke it", "Do not assume any other peers or preset roles are mounted",
 	} {
 		if !strings.Contains(withPeers, want) {
@@ -137,7 +137,7 @@ func TestLoopWorkPromptPeerCapabilities(t *testing.T) {
 			t.Errorf("preset work prompt missing actual role capability %q:\n%s", want, withRoles)
 		}
 	}
-	if strings.Contains(withRoles, "codex:gpt-5.5") || strings.Contains(withRoles, "gemini") {
+	if strings.Contains(withRoles, "codex:gpt-5.5") || strings.Contains(withRoles, "antigravity") {
 		t.Errorf("preset work prompt should report preset routing, not ignored generic peers:\n%s", withRoles)
 	}
 }

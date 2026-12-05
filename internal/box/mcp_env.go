@@ -6,6 +6,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/mcp"
 )
 
 // captureRequiredMCPEnv freezes only the native renderer's bearer references, after runtime
@@ -90,4 +92,41 @@ func captureRequiredMCPEnv(options, required []string, artifacts compositionArti
 		return nil, "", errors.New("MCP authentication environment could not be captured")
 	}
 	return append(kept, "--env-file", file), file, nil
+}
+
+// resolvedMCPMount is a generated config written with its ${NAME} header references in place, to be
+// filled from the box's captured environment before the box starts.
+type resolvedMCPMount struct{ path, content string }
+
+// resolveMCPMounts fills each mount's header references from captured, the env file holding exactly
+// the values the box carries for the run's required MCP variables (captureRequiredMCPEnv). A value
+// the box does not carry is never written: the reference refuses the launch instead.
+func resolveMCPMounts(mounts []resolvedMCPMount, captured string) error {
+	if len(mounts) == 0 {
+		return nil
+	}
+	values := map[string]string{}
+	if captured != "" {
+		data, err := os.ReadFile(captured)
+		if err != nil {
+			return errors.New("MCP authentication environment could not be read back")
+		}
+		values = envFileValues(data)
+	}
+	lookup := func(key string) (string, bool) { value, ok := values[key]; return value, ok }
+	for _, mount := range mounts {
+		content, err := mcp.ResolveHeaderReferences(mount.content, lookup)
+		if err != nil {
+			return err
+		}
+		f, err := os.OpenFile(mount.path, os.O_WRONLY|os.O_TRUNC, 0)
+		if err != nil {
+			return fmt.Errorf("write MCP config: %w", err)
+		}
+		_, werr := f.WriteString(content)
+		if cerr := f.Close(); werr != nil || cerr != nil {
+			return errors.Join(fmt.Errorf("write MCP config"), werr, cerr)
+		}
+	}
+	return nil
 }

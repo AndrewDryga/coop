@@ -2,7 +2,7 @@
 name: provider-client-qualification
 description: locked clients, conformance rows, on-demand live suites and the client bump procedure
 subsystem: agent
-sources: [internal/agent/locked_clients.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json, internal/agent/locked-clients/package-lock.json, internal/box/locked_image.go, internal/box/image.go, internal/box/gitenv.go, Makefile, internal/cli/provider_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/acpproxy/e2e_test.go, internal/box/credential_broker_test.go, internal/box/locked_client_fixture_e2e_test.go, internal/box/skills_runtime_e2e_test.go, internal/box/native_roles_runtime_e2e_test.go, internal/box/mcp_runtime_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/credentials.go, internal/acpctl/network.go, internal/acpctl/control.go, internal/acpctl/visible_selects.go, internal/box/mcp_broker_test.go, internal/ladder/limit_test.go, internal/cli/scripted_skills_process_e2e_test.go, internal/cli/scripted_mcp_process_e2e_test.go, internal/box/testdata/mcpprobe/main.go]
+sources: [internal/agent/locked_clients.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json, internal/agent/locked-clients/package-lock.json, internal/box/locked_image.go, internal/box/image.go, internal/box/gitenv.go, Makefile, internal/cli/provider_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/acpproxy/e2e_test.go, internal/box/credential_broker_test.go, internal/box/locked_client_fixture_e2e_test.go, internal/box/skills_runtime_e2e_test.go, internal/box/native_roles_runtime_e2e_test.go, internal/box/mcp_runtime_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/credentials.go, internal/acpctl/network.go, internal/acpctl/control.go, internal/acpctl/visible_selects.go, internal/box/mcp_broker_test.go, internal/ladder/limit_test.go, internal/cli/scripted_skills_process_e2e_test.go, internal/cli/scripted_mcp_process_e2e_test.go, internal/box/testdata/mcpprobe/main.go]
 updated: 2026-12-05
 ---
 
@@ -15,8 +15,10 @@ extracts only that member, after `sha256sum -c`. `lockedClientParts` renders the
 filtered, login, loop, preset, consult/delegate and ACP boxes run the same bytes. Launchers live in
 `agents.LauncherDir` (`/opt/coop/bin`), first on PATH, so an asdf shim cannot shadow a client; they
 exec absolute paths on the image's own Node. Each adapter's `UpdateControls` switch its updater
-off in every image; the environment ones (Claude, Grok) also ride BoxEnv, and the home overlays
-cover Codex and Gemini in images Coop did not build. A project image built on
+off in every image; the environment ones (Claude, Grok) also ride BoxEnv, and the home overlay
+covers Codex in images Coop did not build. Antigravity has no switch: its read-only install is what
+stops agy's updater, and its `UpdateControls` carries only the launcher's family setup
+(`/etc/coop/antigravity-family.sh`). A project image built on
 `COOP_BASE_IMAGE` inherits all of it; one on another base brings its own, unqualified clients.
 
 The base image stages its embedded files under a private temporary root. `COPY system/ /`
@@ -52,9 +54,7 @@ Live harnesses route brokered API keys through the host's filtered gateway autom
 `BrokersKey`/`AnyBrokersKey` and `NetworkStateHome`; native sign-ins retain the open path except
 the explicitly filtered network suite. One brokered key filters the entire consult/delegate ring.
 Prepare projects selected host-vault keys outside mounted homes, honors default-env precedence,
-and fingerprints only selected authority. Gemini OAuth remains host-bound. Historical proof on
-2026-09-20 covered Gemini's basic prompt and singleton ACP conformance, not all suites or current
-credentials. `NetworkStateHome` lets the child select filtered mode, but each direct consult/delegate
+and fingerprints only selected authority. `NetworkStateHome` lets the child select filtered mode, but each direct consult/delegate
 `box.Run` (version probe and peer edge) must separately admit the actual launch with
 `box.AdmitNetwork` and pass its `CapturedEgress`. The edge wrapper is an agent command for the
 broker's credential boundary. Filtered launches cannot use `--cidfile`; supervisor-label cleanup
@@ -97,12 +97,14 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
   an explicit registry-ordered `provider:model/effort` list (each adapter's `ExampleModel` at `high`).
 - skills — D `TestSynthSkillsMounts` (the mount plan) AND
   `TestProviderScriptedSharedSkillsReachEveryCapableClient` (process level, per provider): the repo's
-  shared `.agent/skills` reaches each skills-capable client at its OWN `$HOME/.<provider>/skills`,
+  shared `.agent/skills` reaches each skills-capable client at its OWN home's `skills` folder
+  (`$HOME/.gemini/skills` for Antigravity),
   writable, from a synthesized copy — and is absent for a client that does not discover skills. The
   provider fixture now pins that shape (`validateSkillsMount`), so the mount cannot change silently.
   R `skills-e2e` closes most of the other half — that each client reads that directory — by asking
-  the client itself, offline: codex `skills/list` over its app-server stdio JSON-RPC, `gemini skills
-  list` and `grok inspect --json` all NAME the skill, so those three are real discovery proofs.
+  the client itself, offline: codex `skills/list` over its app-server stdio JSON-RPC and `grok
+  inspect --json` NAME the skill, so those two are real discovery proofs. Antigravity has no offline
+  row yet.
   Claude is weaker and labelled so: it has no offline command that reports loaded skills (`claude
   skills list` needs an account), so the row runs `plugin validate ~/.claude --json --strict`, which
   proves its tooling finds and parses `skills/` at the mounted layout, not that its runtime loads it.
@@ -112,7 +114,7 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
   client that dropped the user-level root — the regression the test exists to catch); and a decoy at
   `~/.<agent>/notskills` must appear in NO report, written in the shape that client would report
   (frontmatter-less for claude, or the guard rules out nothing). Move the real skill off the mounted
-  path and all four rows fail.
+  path and every row fails.
 - MCP — D per-route unit tests (claude's `--strict-mcp-config` argv among them) AND
   `TestProviderScriptedSharedMCPReachesEveryClient` (process level, per provider): an operator's
   shared MCP file reaches every client, read-only, at a path that client reads. Asserted on the
@@ -120,7 +122,8 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
   coop deletes those files when the run ends, so a test that looked afterwards would find nothing.
   L `provider-loop-live-e2e-all` (Coop's task tools) and `provider-network-live-e2e-all` (mandatory
   controlled shared stdio tool call, all providers). R `mcp-e2e` proves the client then REACHES the
-  server, for codex, gemini and grok: a stdio server is a child process, not a network peer, so this
+  server, for codex and grok (Antigravity has no offline row yet): a stdio server is a child
+  process, not a network peer, so this
   runs offline. The witness is the server itself (`internal/box/testdata/mcpprobe` logs every
   JSON-RPC method it receives). What separates a real handshake from an announced one is ORDER, not
   presence: the probe sits on its initialize RESULT and logs `answered initialize` only after writing
@@ -131,9 +134,7 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
   (`agents.Agent.MCP`), not hand-written, and codex connects from NO `codex mcp` subcommand — `mcp
   list` prints config without launching anything; its app-server's `mcpServerStatus/list` launches
   them. The failure path is IN the suite: each row re-runs with an empty `mcpServers` and nothing may
-  start. One control run by hand, worth knowing: flipping `security.folderTrust.enabled` back to true
-  fails gemini ALONE, so that generated setting is the only thing keeping an operator's servers from
-  being silently suppressed in a box's untrusted folder, and the gemini row is its standing test.
+  start.
   **Claude's connection is still LIVE-only and cannot be probed offline: Coop hands it servers with
   `--mcp-config` on the main invocation; `claude mcp list` rejects that flag outright, accepts and
   ignores it before the subcommand, and otherwise reads the `mcpServers` key of its own user config.
@@ -142,16 +143,16 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
   That witness sits in the isolated provider profile and is cooperative compatibility evidence,
   not model-resistant attestation. Missing, wrong-tool, duplicate and cross-process witnesses fail.
 - tool lifecycle — D `loop/streamjson_activity_test.go` per provider; watchdog process test now
-  covers a silent start for claude, gemini and grok (`TestProviderScriptedLoopWatchdogProcess`,
+  covers a silent start (`TestProviderScriptedLoopWatchdogProcess`,
   "no first output from <provider> rotates and completes") plus grok's foreground-tool and tool-cap
   cases — a start timeout is read from each client's OWN first-output shape, so one provider going
   quiet proves nothing about another. L `provider-loop-live-e2e-all` now feeds native output
   through production `IterationCommand` and the production lifecycle decoder, requiring paired
   tool events and exactly one successful terminal event, independent of task-MCP completion.
 - quota classification — D pinned ACP signals per provider (claude `errorKind=rate_limit`, codex
-  `usageLimitExceeded`, gemini `RESOURCE_EXHAUSTED`, grok `http_status=402`), ACP rate-limit recovery,
+  `usageLimitExceeded`, antigravity `RESOURCE_EXHAUSTED`, grok `http_status=402`), ACP rate-limit recovery,
   AND `internal/ladder/limit_test.go` over REAL captured prose: claude's weekly subscription limit,
-  codex's usage-limit and model-at-capacity notices, gemini's output limit and max-tokens finish
+  codex's usage-limit and model-at-capacity notices, a Google model's output limit and max-tokens finish
   reason, plus negatives (a 429 inside a larger number, a `codexErrorInfo` field NAME alone).
   The loop fixtures printing generic text is CORRECT, not a gap: `ladder.DetectIterationLimit` is
   provider-agnostic prose matching, so the fixture proves the loop's REACTION (rotate account, then
@@ -160,11 +161,11 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
   ACP path, and its 429 reads as "Rate limited", which the broad keyword case covers. No live proof:
   a real limit cannot be triggered on demand.**
 - helper discovery — D consult/delegate/preset/native-role matrices; R `native-roles-e2e`
-  (Codex checks its user-level role directory through rejected parser canaries, Gemini counts one
-  additional loaded role, and Grok reports the role by name. These probes run outside the home so
+  (Codex checks its user-level role directory through rejected parser canaries, and Grok reports
+  the role by name; Antigravity has no offline row yet. These probes run outside the home so
   project scope cannot answer for it. Claude's `plugin validate` is handed its role directory
   explicitly: it proves syntax, not automatic user-level discovery.
-  No paid call; Gemini's row uses a dummy key and reads the debug line before failure);
+  No paid call);
   L `provider-consult-live-e2e-all`
   (wrapper called directly), plus `provider-delegate-live-e2e-all`: the same four-edge ring in
   delegate mode, exactly one requested file, no extra/ignored/staged/committed mutations.
@@ -182,28 +183,24 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
 
 **Bumping a client.** Edit `package.json` and regenerate the lock (`npm install
 --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org` in `locked-clients/`);
-move the adapter's `LockedClients` (versions, platform paths; Grok's URL and both digests) and any
-`NetworkBundle` source URLs; re-read what the pins encode (`TestGeminiThinkingIsQualifiedOnTheLockedClient`,
-the captured `login-failures` and `grok-*-tools.jsonl` fixtures), and run the affected deterministic
+move the adapter's `LockedClients` (versions, platform paths; Grok's and Antigravity's URLs and
+digests) and any `NetworkBundle` source URLs; re-read what the pins encode (the captured
+`login-failures` and `grok-*-tools.jsonl` fixtures), and run the affected deterministic
 closure/request/adaptor tests. Offer the smallest affected live check with its scope and billing
 clear; a missing live run is reported, not waived.
 `validateClientClosure` also pins Playwright's version.
-A bump also re-reads how each client runs its shell tool. Gemini 0.62.0 ran every command with
-`GIT_CONFIG_GLOBAL=/dev/null` and an empty `diff.external`, so the box's `~/.gitconfig` was invisible
-and a plain `git diff` failed (git 2.39 to 2.49 alike); 0.67.0 keeps the global file and drops that
-override, so the box identity applies at normal precedence (498a08be's launcher workaround was
-removed with the bump). It still turns the system file off and appends `GIT_CONFIG_*` overrides,
-`core.hooksPath=` among them, so Coop's `prepare-commit-msg` hook never runs for Gemini's commits
-(docs/loop.md says so).
+A bump also re-reads how each client runs its shell tool: a client that resets
+`GIT_CONFIG_GLOBAL`, the system file or `core.hooksPath` for its commands hides the box identity or
+skips Coop's `prepare-commit-msg` hook.
 
 A brokered client's request shape is pinned too: `TestCredentialBrokerRoutesAdmitWhatThePinnedClientsSend`
 holds the request line each client version really sends (a synthetic fixture once hid that Claude
 posts `/v1/messages?beta=true`, so every brokered Claude request was refused). Re-capture on a bump,
 offline: run the client in the locked image with `--network none`, a tiny local listener that
 logs `method url` and answers 403, and the client's base URL pointed at it — Claude
-`ANTHROPIC_BASE_URL` (and claude-agent-acp's bundled SDK `claude` directly), Gemini
-`GOOGLE_GEMINI_BASE_URL` with `settings.json` selecting `gemini-api-key` and
-`GEMINI_CLI_TRUST_WORKSPACE=true`, Codex its managed config's `base_url`. Also re-verify that the
+`ANTHROPIC_BASE_URL` (and claude-agent-acp's bundled SDK `claude` directly), Antigravity
+`GOOGLE_GEMINI_BASE_URL` with `GEMINI_API_KEY` and `"modelProvider": "gemini"` in
+`antigravity-cli/settings.json`, Codex its managed config's `base_url`. Also re-verify that the
 pinned codex still loads `/etc/codex/managed_config.toml` over `-c`, project and user config: the
 broker's Codex provider rides that file, and so does `[features] daemon_auto_start = false`. Check
 that key still exists (`codex-rs/features/src/lib.rs`): on 0.159.2 and 0.166.0 it defaults on, and the first
@@ -223,7 +220,7 @@ were found (`TestNativeBrokerAdmitsThePagesAndProbeThePinnedClientsSend`). MCP r
 (`TestMCPRoutesAdmitWhatThePinnedClientsSend`): point each client (and claude-agent-acp's bundled SDK
 `claude`) at a local endpoint that answers `initialize`/`tools/list` and logs `method url` plus the
 Authorization shape — claude `--mcp-config` with `headers.Authorization: "Bearer ${VAR}"` (it ignores
-`bearer_token_env_var`), codex `config.toml`, gemini `settings.json`, grok `config.toml` — and move
+`bearer_token_env_var`), codex `config.toml`, agy `config/mcp_config.json`, grok `config.toml` — and move
 the pins. 2026-09-19: every client sends POST (initialize, notifications, tools) and GET (the stream)
 to the exact path with the bearer. Header secrets are pinned beside them: servers with
 `X-Api-Key: ${VAR}` and `X-Auth: Token ${VAR}` rendered by Coop's own renderers (Codex takes only the
@@ -247,6 +244,10 @@ executable or world-writable modes, retaining their paths/types and exact semant
 reflog and index checks.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI. Removed the Gemini overlay, folder-trust control,
+  shell-tool gitconfig, thinking-pin and OAuth-history facts; named agy's update control, base-URL
+  capture and MCP file; noted that the offline skills, MCP and role rows have no Antigravity probe yet
+  (internal/box/*_runtime_e2e_test.go still lists gemini).
 - 2026-12-05 — native artifacts may be a `.tar.gz` member (`LockedNativeArtifact.Member`) for the
   Antigravity CLI; URL validation moved into the per-provider `nativeArtifactPath`. Grok's install is
   unchanged. The rendered tar steps were run under GNU tar 1.34 in coop-box against the real archive.

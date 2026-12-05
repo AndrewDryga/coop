@@ -29,8 +29,8 @@ func TestAccountHelpResolvesOnTheSpellingPeopleType(t *testing.T) {
 // refuses it, never answered with the family page; a near miss is corrected as a help command.
 func TestAccountHelpRefusesAnUnknownAgent(t *testing.T) {
 	for _, tc := range []struct{ path, want string }{
-		{"credentials bogus", "Choose claude, codex, gemini, or grok."},
-		{"credentials bogus work rm", "Choose claude, codex, gemini, or grok."},
+		{"credentials bogus", "Choose antigravity, claude, codex, or grok."},
+		{"credentials bogus work rm", "Choose antigravity, claude, codex, or grok."},
 		{"credentials clade", "coop help credentials claude"},
 	} {
 		code, err := helpForPath(strings.Fields(tc.path), freshConfig(t), true)

@@ -58,7 +58,6 @@ func TestUsageNativeHostHomes(t *testing.T) {
 	}{
 		{"claude", ".claude", "CLAUDE_CONFIG_DIR", false},
 		{"codex", ".codex", "CODEX_HOME", false},
-		{"gemini", ".gemini", "GEMINI_CLI_HOME", true},
 		{"grok", ".grok", "GROK_HOME", false},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
@@ -85,5 +84,10 @@ func TestUsageNativeHostHomes(t *testing.T) {
 				t.Fatalf("duplicate: %v", got)
 			}
 		})
+	}
+	// agy keeps its home at ~/.gemini and honors no variable that moves it.
+	antigravity, _ := Get("antigravity")
+	if got := antigravity.Usage().HostHomes(); !slices.Equal(got, []string{filepath.Join(home, ".gemini")}) {
+		t.Fatalf("antigravity homes = %v", got)
 	}
 }

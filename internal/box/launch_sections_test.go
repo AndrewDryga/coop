@@ -210,20 +210,20 @@ func TestInternetSectionSaysTheProjectRulesDoNotApply(t *testing.T) {
 // only when an API key is protected — what that protection means; several accounts pluralize both.
 // A launch with no account prints no section, and batch output stays quiet.
 func TestAccountSectionNamesEveryConnectedAccount(t *testing.T) {
-	spec := RunSpec{Agent: "gemini", Cmd: []string{"gemini"}}
+	spec := RunSpec{Agent: "antigravity", Cmd: []string{"agy"}}
 	for _, c := range []struct {
 		name string
 		rows []accountRow
 		want string
 	}{
-		{"one protected key", []accountRow{{"gemini", "personal2", true}},
-			"Connecting account\n  ✓ Gemini (personal2) · API key protected\n\n" +
+		{"one protected key", []accountRow{{"antigravity", "personal2", true}},
+			"Connecting account\n  ✓ Antigravity (personal2) · API key protected\n\n" +
 				"  The agent can use this account; the key never leaves this computer.\n"},
-		{"two protected keys", []accountRow{{"gemini", "personal2", true}, {"codex", "work", true}},
-			"Connecting accounts\n  ✓ Gemini (personal2) · API key protected\n  ✓ Codex (work) · API key protected\n\n" +
+		{"two protected keys", []accountRow{{"antigravity", "personal2", true}, {"codex", "work", true}},
+			"Connecting accounts\n  ✓ Antigravity (personal2) · API key protected\n  ✓ Codex (work) · API key protected\n\n" +
 				"  Agents can use these accounts; the keys never leave this computer.\n"},
-		{"a protected key and a login", []accountRow{{"gemini", "personal2", true}, {"claude", "work", false}},
-			"Connecting accounts\n  ✓ Gemini (personal2) · API key protected\n  ✓ Claude (work) · Signed in\n\n" +
+		{"a protected key and a login", []accountRow{{"antigravity", "personal2", true}, {"claude", "work", false}},
+			"Connecting accounts\n  ✓ Antigravity (personal2) · API key protected\n  ✓ Claude (work) · Signed in\n\n" +
 				"  Agents can use these accounts; the keys never leave this computer.\n"},
 		{"signed in only", []accountRow{{"claude", "work", false}}, "Connecting account\n  ✓ Claude (work) · Signed in\n"},
 		{"no account", nil, ""},
@@ -232,8 +232,8 @@ func TestAccountSectionNamesEveryConnectedAccount(t *testing.T) {
 			t.Errorf("%s: rendered\n%q\nwant\n%q", c.name, got, c.want)
 		}
 	}
-	batch := RunSpec{Agent: "gemini", Batch: true}
-	if got := captureStderr(t, func() { newLaunchSections(batch).accounts([]accountRow{{"gemini", "personal2", true}}) }); got != "" {
+	batch := RunSpec{Agent: "antigravity", Batch: true}
+	if got := captureStderr(t, func() { newLaunchSections(batch).accounts([]accountRow{{"antigravity", "personal2", true}}) }); got != "" {
 		t.Errorf("batch output narrated its accounts: %q", got)
 	}
 }
@@ -244,14 +244,14 @@ func TestLaunchAccountsComeFromTheRunsOwnScope(t *testing.T) {
 	cfg, _ := brokerFixture(t, "GEMINI_API_KEY=gemini-secret\n")
 	seedCanonicalFixture(t, cfg, "claude", "default")
 
-	spec := RunSpec{Agent: "gemini", AgentCommand: true, Homes: true, Peers: []agents.Target{{Provider: "claude"}, {Provider: "codex"}}}
+	spec := RunSpec{Agent: "antigravity", AgentCommand: true, Homes: true, Peers: []agents.Target{{Provider: "claude"}, {Provider: "codex"}}}
 	spec.native = nativeBrokerPlanFixture(t, cfg, spec)
 	plan, err := selectCredentialPlan(t.Context(), cfg, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := launchAccounts(cfg, spec, plan)
-	want := []accountRow{{"gemini", "default", true}, {"claude", "default", false}}
+	want := []accountRow{{"antigravity", "default", true}, {"claude", "default", false}}
 	if fmt.Sprint(rows) != fmt.Sprint(want) {
 		t.Fatalf("launch accounts = %+v, want %+v", rows, want)
 	}
@@ -609,8 +609,8 @@ func TestInteractiveServiceWarningsAreSeparateParagraphs(t *testing.T) {
 		func(s *launchSections) { s.servicesFailed("compose failed") },
 	} {
 		got := captureStderr(t, func() {
-			s := newLaunchSections(RunSpec{Agent: "gemini"})
-			s.internet(&config.Config{Egress: "open"}, RunSpec{Agent: "gemini"}, nil, nil)
+			s := newLaunchSections(RunSpec{Agent: "antigravity"})
+			s.internet(&config.Config{Egress: "open"}, RunSpec{Agent: "antigravity"}, nil, nil)
 			report(s)
 		})
 		if !strings.HasPrefix(got, "Configuring network access\n  ⚠ Unrestricted: nothing is blocked\n\n⚠ Project services") {

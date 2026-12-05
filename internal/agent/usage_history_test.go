@@ -23,11 +23,10 @@ func TestUsageNativeHistory(t *testing.T) {
 {"timestamp":"2026-09-30T10:00:01Z","type":"token_usage_record","payload":{"turn_id":"t","response_id":"r","usage":{"input_tokens":100,"cached_input_tokens":40,"cache_write_input_tokens":60,"output_tokens":10,"reasoning_output_tokens":5,"total_tokens":110}}}
 {"timestamp":"2026-09-30T10:00:01Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":40,"cache_write_input_tokens":60,"output_tokens":10},"last_token_usage":{"input_tokens":100,"cached_input_tokens":40,"cache_write_input_tokens":60,"output_tokens":10}}}}
 `, 0, 40, 60, 0, 10},
-		{"gemini", `
-{"sessionId":"s","projectHash":"p"}
-{"id":"m","timestamp":"2026-09-30T10:00:00Z","type":"gemini","model":"gemini-2.5-pro","tokens":null}
-{"$set":{"messages":[{"id":"m","timestamp":"2026-09-30T10:00:00Z","type":"gemini","model":"gemini-2.5-pro","tokens":{"input":100,"cached":60,"output":20,"thoughts":5,"tool":0,"total":125}}]}}
-{"$rewindTo":"m"}
+		{"antigravity", `
+{"step_index":0,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"2026-09-30T09:59:58Z","content":"go"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-09-30T10:00:00Z","model":"gemini-3.8-flash-medium","input_tokens":40,"cache_read_tokens":60,"output_tokens":25,"content":"done"}
+{"step_index":2,"source":"SYSTEM","type":"GENERIC","status":"DONE","created_at":"2026-09-30T10:00:01Z"}
 `, 40, 60, 0, 0, 25},
 		{"grok", `{"sessionId":"s","session":{"inputTokens":9999},"turns":[{"endedAt":"2026-09-30T10:00:00Z","inputTokens":9999,"outputTokens":9999,"modelUsage":{"grok-4.3":{"inputTokens":1000,"cachedReadTokens":600,"cacheCreationTokens":100,"outputTokens":200,"reasoningTokens":50,"modelCalls":1}}}]}`, 300, 600, 100, 0, 200},
 	} {

@@ -39,7 +39,7 @@ func TestProviderScriptedSharedSkillsReachEveryCapableClient(t *testing.T) {
 			}
 			// The client reads its skills from its OWN home, so the shared directory has to arrive
 			// at that provider's path — not merely somewhere in the box.
-			want := "<container>" + boxHomeInTrace + "/." + provider + "/skills"
+			want := "<container>" + boxHomeInTrace + "/" + agents.HomeDir(provider) + "/skills"
 			mounted := false
 			for _, mount := range run.Run.Mounts {
 				if mount.Target == want {

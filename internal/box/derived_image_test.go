@@ -108,12 +108,12 @@ func TestDerivedImageProvesDerivationAndPinnedClients(t *testing.T) {
 			file := i.files[launcher]
 			file.SHA256 = strings.Repeat("9", 64)
 			i.files[launcher] = file
-		}, want: "changes claude's cli client at " + launcher},
+		}, want: "changes antigravity's cli client at " + launcher},
 		"wrapped launcher": {change: func(i *fixtureImage) {
 			file := i.files[launcher]
 			file.Size += 64
 			i.files[launcher] = file
-		}, want: "changes claude's cli client at " + launcher},
+		}, want: "changes antigravity's cli client at " + launcher},
 		"unreadable launcher": {change: func(i *fixtureImage) { delete(i.files, launcher) },
 			want: launcher},
 		"replaced native client": {change: func(i *fixtureImage) {
@@ -471,7 +471,7 @@ func TestPinnedClientProofReadsARebuiltImageItNeverRecorded(t *testing.T) {
 	d.mu.Unlock()
 	resetPinnedDigests(t)
 	err := proveDerivedImage(context.Background(), d, f.store, fixtureLockedImage, rebuilt, closure, ".agent/Dockerfile")
-	if err == nil || !strings.Contains(err.Error(), "changes claude's cli client at "+launcher) {
+	if err == nil || !strings.Contains(err.Error(), "changes antigravity's cli client at "+launcher) {
 		t.Fatalf("a rebuilt image that replaced a client was accepted: %v", err)
 	}
 	d.mu.Lock()

@@ -3,12 +3,12 @@ name: default-account-resolution
 description: the default account is the marked one or the literal "default"; a first sign-in becomes it even when named, and a missing default beside signed-in accounts is refused with those accounts, never another login
 subsystem: credentials
 sources: [internal/config/config.go, internal/box/profiles.go, internal/box/network_bundles.go, internal/cli/commands.go, internal/cli/profiles.go]
-updated: 2026-11-06
+updated: 2026-12-05
 ---
 `Config.DefaultProfileOf` returns the account the `defaults` file marks for an agent, else the
 literal `default`. A run with no `@account` resolves to it (`ActiveProfile`), and so does a bare
 `coop login <agent>`. Nothing else names a default, so before 2026-11-06 a first
-`coop login gemini@work` left the agent pointing at an account named `default` that did not exist.
+`coop login <agent>@work` left the agent pointing at an account named `default` that did not exist.
 
 `finishLogin` (both sign-in paths in `internal/cli/commands.go`) now marks a confirmed sign-in as the
 default when it is the agent's only account in `box.EffectiveProfiles`. An env-file key counts as
@@ -26,5 +26,6 @@ fork, editor and preset-role admission. The target's account is never empty by t
 tells the default apart. With nothing else signed in the plain sign-in refusal still applies.
 
 ## Changelog
+- 2026-12-05 — the example no longer names the removed `gemini` agent; the fact is agent-independent.
 - 2026-11-06 — created with the first-account default and the missing-default refusal; verified
   against `finishLogin`, `MissingDefaultAccount`, `NetworkTargetBundle` and `accountBlock`.

@@ -97,8 +97,8 @@ func TestModelsIsACompactMenu(t *testing.T) {
 		}
 	})
 	for _, want := range []string{
-		"Claude\n", "fable", "gpt-6", "gemini-3.1-pro-preview",
-		"Start Claude with a model\n  → coop claude:fable\n",
+		"Claude\n", "fable", "gpt-6", "gemini-4-hydrogen",
+		"Start Antigravity with a model\n  → coop antigravity:gemini-4-hydrogen\n",
 		"Set models for presets and loops\n  → coop help models\n",
 	} {
 		if !strings.Contains(out, want) {

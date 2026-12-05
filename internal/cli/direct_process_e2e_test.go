@@ -29,20 +29,19 @@ type directProviderContract struct {
 	effortEnv      string
 	supportsEffort bool
 	effortFlag     func(string) []string
-	// A provider with no effort flag takes the level from a settings file instead: settingsEnv
-	// names the variable that points its CLI at one, effortSettings the file for a level.
-	settingsEnv    string
-	effortSettings func(string) string
 	// models are the configured default and the explicit target model, efforts their levels.
-	// knownModels marks a provider that checks an effort against the models it knows, so its
-	// models here are real ones and a made-up label can carry no effort (directLabelEffort).
 	models          [2]string
 	efforts         [2]string
-	knownModels     bool
 	commandOverride string
 }
 
 var directProviderContracts = map[string]directProviderContract{
+	"antigravity": {
+		base: []string{"agy", "--dangerously-skip-permissions"}, supportsEffort: true,
+		effortFlag: func(level string) []string { return []string{"--effort", level} },
+		models:     [2]string{"env-antigravity", "target-antigravity"}, efforts: [2]string{"medium", "high"},
+		commandOverride: "agy --dangerously-skip-permissions --model baked-antigravity --effort low",
+	},
 	"claude": {
 		base: []string{"claude", "--dangerously-skip-permissions"}, modelEnv: "ANTHROPIC_MODEL",
 		effortEnv: "CLAUDE_CODE_EFFORT_LEVEL", supportsEffort: true,
@@ -55,15 +54,6 @@ var directProviderContracts = map[string]directProviderContract{
 		effortFlag: func(level string) []string { return []string{"-c", "model_reasoning_effort=" + level} },
 		models:     [2]string{"env-codex", "target-codex"}, efforts: [2]string{"medium", "high"},
 		commandOverride: "codex --dangerously-bypass-approvals-and-sandbox --model baked-codex -c model_reasoning_effort=low",
-	},
-	"gemini": {
-		base: []string{"gemini", "--yolo"}, modelEnv: "GEMINI_MODEL", supportsEffort: true,
-		settingsEnv:    "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
-		effortSettings: func(level string) string { return "/etc/gemini-cli/thinking/" + level + ".json" },
-		// Gemini thinks at low or high, on the models it knows. The configured default carries no
-		// effort, so a suite's made-up gemini model inherits none.
-		models: [2]string{"gemini-2.5-pro", "gemini-3.5-flash"}, efforts: [2]string{"", "high"}, knownModels: true,
-		commandOverride: "gemini --yolo --model baked-gemini",
 	},
 	"grok": {
 		base: []string{"grok", "--permission-mode", "bypassPermissions"}, supportsEffort: true,
@@ -149,11 +139,11 @@ func TestProviderScriptedDirectMatrix(t *testing.T) {
 		})
 	}
 
-	t.Run("inexpressible gemini effort fails before runtime", func(t *testing.T) {
-		result, trace := suite.run(t, []string{"gemini/medium@work"}, processScenario("gemini", nil, 0, ""))
+	t.Run("inexpressible effort fails before runtime", func(t *testing.T) {
+		result, trace := suite.run(t, []string{"claude:claude-haiku-4-5/high@work"}, processScenario("claude", nil, 0, ""))
 		if result.ExitCode != 2 || result.Err != nil || len(trace) != 0 ||
-			!strings.Contains(result.Stderr, "Gemini takes effort low or high") {
-			t.Fatalf("gemini effort rejection = exit %d err %v trace %d\nstderr:\n%s", result.ExitCode, result.Err, len(trace), result.Stderr)
+			!strings.Contains(result.Stderr, "Haiku 4.5 does not support reasoning effort") {
+			t.Fatalf("claude effort rejection = exit %d err %v trace %d\nstderr:\n%s", result.ExitCode, result.Err, len(trace), result.Stderr)
 		}
 	})
 
@@ -197,8 +187,8 @@ func newDirectProcessSuite(t *testing.T) *directProcessSuite {
 		if contract.modelEnv != ag.ModelEnv() || contract.effortEnv != ag.EffortEnv() {
 			t.Fatalf("provider %q env contract = model %q effort %q, adapter = %q/%q", provider, contract.modelEnv, contract.effortEnv, ag.ModelEnv(), ag.EffortEnv())
 		}
-		if contract.supportsEffort != agents.SupportsEffort(ag) || contract.supportsEffort != (contract.effortFlag != nil || contract.effortSettings != nil) ||
-			(contract.effortSettings == nil) != (contract.settingsEnv == "") || contract.models[0] == "" || contract.models[1] == "" {
+		if contract.supportsEffort != agents.SupportsEffort(ag) || contract.supportsEffort != (contract.effortFlag != nil) ||
+			contract.models[0] == "" || contract.models[1] == "" {
 			t.Fatalf("provider %q effort capability contract is incomplete", provider)
 		}
 		var flagArgs []string
@@ -232,7 +222,12 @@ func newDirectProcessSuite(t *testing.T) *directProcessSuite {
 	buildProcessBinary(t, moduleRoot, coopBin, ".")
 	buildProcessBinary(t, moduleRoot, fixtureBin, "./internal/cli/testdata/providerfixture")
 	runtimeBin := installDockerRuntimeFixture(t, fixtureBin)
-	for _, alias := range append(append([]string(nil), providers...), "timeout", "flock", "setsid") {
+	// Each provider's client is its contract's executable, which is not always its name: agy.
+	aliases := []string{"timeout", "flock", "setsid"}
+	for _, provider := range providers {
+		aliases = append(aliases, directProviderContracts[provider].base[0])
+	}
+	for _, alias := range aliases {
 		if err := os.Link(fixtureBin, filepath.Join(layout.Bin, alias)); err != nil {
 			t.Fatalf("create fixed provider fixture alias %s: %v", alias, err)
 		}
@@ -450,23 +445,14 @@ func processScenario(provider string, output *string, exitCode int, behavior str
 
 func directDefaultEffort(contract directProviderContract) string { return contract.efforts[0] }
 
-// directLabelEffort is the effort a suite can pin on a made-up model label: the contract's target
-// level, except for a provider that checks the level against the models it knows — there the label
-// would be refused before the suite's own subject ran.
+// directLabelEffort is the effort a suite pins on a made-up model label: the contract's target level.
 func directLabelEffort(provider string) string {
-	if contract := directProviderContracts[provider]; !contract.knownModels {
-		return contract.efforts[1]
-	}
-	return ""
+	return directProviderContracts[provider].efforts[1]
 }
 
 // directLabelTarget is the model and effort a suite targets a provider with: its made-up label at
-// the contract's target level, or — for a provider that checks the level against the models it
-// knows — the contract's real target model, so the effort is still exercised.
+// the contract's target level.
 func directLabelTarget(provider, label string) (model, effort string) {
-	if contract := directProviderContracts[provider]; contract.knownModels {
-		return contract.models[1], contract.efforts[1]
-	}
 	return label, directLabelEffort(provider)
 }
 
@@ -554,15 +540,6 @@ func assertDirectEnvironment(t *testing.T, env []processEnv, credentialKeys []st
 	}
 	if contract.effortEnv != "" && values[contract.effortEnv].Value != effort {
 		t.Fatalf("%s = %#v, want %q", contract.effortEnv, values[contract.effortEnv], effort)
-	}
-	if contract.settingsEnv != "" {
-		want := ""
-		if effort != "" {
-			want = contract.effortSettings(effort)
-		}
-		if values[contract.settingsEnv].Value != want {
-			t.Fatalf("%s = %#v, want %q", contract.settingsEnv, values[contract.settingsEnv], want)
-		}
 	}
 }
 

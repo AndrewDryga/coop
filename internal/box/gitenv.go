@@ -39,7 +39,7 @@ if [ -n "$trailer" ]; then
 	# co-author matches none of these and survives. grep exits 1 when it keeps no line (the message
 	# was only machine lines): that is still a result; only an error (2) leaves the message as it was.
 	tmp="$f.coop.$$"
-	cp -p "$f" "$tmp" && { grep -viE '^Co-authored-by:.*(claude|chatgpt|codex|gemini|grok|coop|noreply@(anthropic|openai|google|x\.ai|coop))' "$f" > "$tmp"; [ $? -le 1 ]; } && mv "$tmp" "$f"
+	cp -p "$f" "$tmp" && { grep -viE '^Co-authored-by:.*(antigravity|claude|chatgpt|codex|gemini|grok|coop|noreply@(anthropic|openai|google|x\.ai|coop))' "$f" > "$tmp"; [ $? -le 1 ]; } && mv "$tmp" "$f"
 	rm -f "$tmp"
 fi
 task=$(git config coop.task 2>/dev/null || true)

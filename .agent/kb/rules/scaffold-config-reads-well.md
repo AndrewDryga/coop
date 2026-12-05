@@ -4,7 +4,7 @@ description: "scaffolded config leads every field with its comment and works as-
 scope: scaffold
 sources: [internal/preset/template.go, .agent/presets/frontier/preset.yaml]
 check: "none"
-updated: 2026-11-17
+updated: 2026-12-05
 ---
 
 # Scaffolded, editable config reads top-down and works as-is
@@ -15,7 +15,7 @@ two rules:
 **1. Comments LEAD their field — never trail it.** Put the note on its own line(s)
 *above* the field, not after it:
 
-    # REQUIRED — one of: claude, codex, gemini, grok.
+    # REQUIRED — one of: antigravity, claude, codex, grok.
     agent: claude
 
 not `agent: claude   # REQUIRED — ...`. Trailing comments are harder to scan and
@@ -61,6 +61,7 @@ See [[scaffold-fits-the-repo]] (a scaffold suits the target repo) and
 [[help-output-style]].
 
 ## Changelog
+- 2026-12-05 — the example comment names the current agents (gemini removed, antigravity added).
 - 2026-11-17 — rule 1a now matches the template: comment what a person must decide, not every
   field (af5e1578 cut the bare role fields' comments on purpose); grok joins the agent example.
   The frontier preset's longest line is 80 runes, inside the cap (audit R3-2; checked

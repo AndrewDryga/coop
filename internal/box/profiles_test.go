@@ -60,14 +60,14 @@ func TestEnsureProfilesDirFreshVault(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{ConfigDir: dir}
 	// No agent dir at all yet.
-	if err := EnsureProfilesDir(cfg, "gemini"); err != nil {
+	if err := EnsureProfilesDir(cfg, "antigravity"); err != nil {
 		t.Fatal(err)
 	}
-	if !dirExists(filepath.Join(dir, "gemini", "profiles")) {
+	if !dirExists(filepath.Join(dir, "antigravity", "profiles")) {
 		t.Error("profiles/ not created for a fresh vault")
 	}
 	// Nothing to migrate → no default profile dir is fabricated.
-	if dirExists(filepath.Join(dir, "gemini", "profiles", "default")) {
+	if dirExists(filepath.Join(dir, "antigravity", "profiles", "default")) {
 		t.Error("fresh vault should not create a default profile")
 	}
 }
@@ -193,10 +193,10 @@ func TestProfileCredentialReady(t *testing.T) {
 	for _, old := range []struct{ agent, profile, marker, body string }{
 		{"claude", "dead", ".credentials.json", `{"claudeAiOauth":{"scopes":["user:inference"]}}`},
 		{"claude", "refreshable", ".credentials.json", `{"claudeAiOauth":{"refreshToken":"refresh","scopes":["user:inference"]}}`},
-		{"gemini", "opaque", "gemini-credentials.json", `{"encrypted":"opaque"}`},
+		{"antigravity", "stale", "antigravity-cli/antigravity-oauth-token", string(canonicalFixtureFiles(t, "antigravity", "stale")["antigravity-cli/antigravity-oauth-token"])},
 	} {
 		dir := cfg.AgentProfileDir(old.agent, old.profile)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, old.marker)), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, old.marker), []byte(old.body), 0o600); err != nil {
@@ -206,12 +206,9 @@ func TestProfileCredentialReady(t *testing.T) {
 			t.Fatalf("%s@%s: a pre-v11 marker was runnable", old.agent, old.profile)
 		}
 	}
-	gemini, _ := agents.Get("gemini")
-	if err := SaveHostCredential(cfg, gemini, "portable", []byte("portable-key")); err != nil {
-		t.Fatal(err)
-	}
-	if !ProfileCredentialReady(cfg, "gemini", "portable", now) {
-		t.Fatal("Coop-owned Gemini key was not runnable")
+	seedAPIKeyAccount(t, cfg, "antigravity", "portable", "portable-key")
+	if !ProfileCredentialReady(cfg, "antigravity", "portable", now) {
+		t.Fatal("Coop-owned Antigravity key was not runnable")
 	}
 	if err := os.WriteFile(cfg.EnvFile(), []byte("ANTHROPIC_API_KEY=token\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -221,51 +218,43 @@ func TestProfileCredentialReady(t *testing.T) {
 	}
 }
 
-// The folder Coop before v11 kept (profiles/<account>/) does not choose Gemini's key: a leftover
-// settings.json, whatever it selects or leaves out, neither hides an agents/env key nor picks one.
-func TestGeminiProfileAuthIgnoresTheRetiredSelector(t *testing.T) {
+// Antigravity's GEMINI_API_KEY serves the default account alone, and only while the folder Coop
+// before v11 kept (profiles/<account>/) holds no sign-in of agy's: that token is never read, and it
+// takes the env authority away rather than run on the wrong credential.
+func TestAntigravityProfileAuthUsesOnlyTheDefaultEnvKey(t *testing.T) {
 	tests := []struct {
 		name       string
 		profile    string
-		settings   string // "" writes no settings.json
 		env        string
 		withMarker bool
 		want       bool
 	}{
-		{name: "no settings, Gemini key", profile: "default", env: "GEMINI_API_KEY=token\n", want: true},
-		{name: "settings without a selector, no marker, Gemini key", profile: "default", settings: `{"theme":"dark"}`, env: "GEMINI_API_KEY=token\n", want: true},
-		{name: "empty selector, no marker, Gemini key", profile: "default", settings: `{"security":{"auth":{"selectedType":""}}}`, env: "GEMINI_API_KEY=token\n", want: true},
-		{name: "OAuth selector does not hide the key", profile: "default", settings: `{"security":{"auth":{"selectedType":"oauth-personal"}}}`, env: "GEMINI_API_KEY=token\n", want: true},
-		{name: "Gemini-key selector does not hide a Google key", profile: "default", settings: `{"security":{"auth":{"selectedType":"gemini-api-key"}}}`, env: "GOOGLE_API_KEY=token\n", want: true},
-		{name: "Vertex selector does not hide a Gemini key", profile: "default", settings: `{"security":{"auth":{"selectedType":"vertex-ai"}}}`, env: "GEMINI_API_KEY=token\n", want: true},
-		{name: "settings without a key", profile: "default", settings: `{"security":{"auth":{"selectedType":"gemini-api-key"}}}`},
-		{name: "marker of a pre-v11 login is not read", profile: "default", settings: `{"security":{"auth":{"selectedType":"gemini-api-key"}}}`, env: "GEMINI_API_KEY=token\n", withMarker: true},
-		{name: "named account cannot use provider env", profile: "work", settings: `{"security":{"auth":{"selectedType":"gemini-api-key"}}}`, env: "GEMINI_API_KEY=token\n"},
+		{name: "default account, Gemini key", profile: "default", env: "GEMINI_API_KEY=token\n", want: true},
+		{name: "default account, no key", profile: "default", env: "OTHER=value\n"},
+		{name: "a retired Google key is no Antigravity key", profile: "default", env: "GOOGLE_API_KEY=token\n"},
+		{name: "marker of a pre-v11 login is not read", profile: "default", env: "GEMINI_API_KEY=token\n", withMarker: true},
+		{name: "named account cannot use provider env", profile: "work", env: "GEMINI_API_KEY=token\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir()}
-			profileDir := cfg.AgentProfileDir("gemini", tt.profile)
-			if err := os.MkdirAll(profileDir, 0o700); err != nil {
+			profileDir := cfg.AgentProfileDir("antigravity", tt.profile)
+			if err := os.MkdirAll(filepath.Join(profileDir, "antigravity-cli"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if tt.settings != "" {
-				if err := os.WriteFile(filepath.Join(profileDir, "settings.json"), []byte(tt.settings), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
 			if tt.withMarker {
-				if err := os.WriteFile(filepath.Join(profileDir, "gemini-credentials.json"), []byte(`{"encrypted":"stale"}`), 0o600); err != nil {
+				token := canonicalFixtureFiles(t, "antigravity", tt.profile)["antigravity-cli/antigravity-oauth-token"]
+				if err := os.WriteFile(filepath.Join(profileDir, "antigravity-cli", "antigravity-oauth-token"), token, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if err := os.WriteFile(cfg.EnvFile(), []byte(tt.env), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got := ProfileAuthed(cfg, "gemini", tt.profile); got != tt.want {
+			if got := ProfileAuthed(cfg, "antigravity", tt.profile); got != tt.want {
 				t.Errorf("ProfileAuthed = %v, want %v", got, tt.want)
 			}
-			if got := ProfileCredentialReady(cfg, "gemini", tt.profile, time.Now()); got != tt.want {
+			if got := ProfileCredentialReady(cfg, "antigravity", tt.profile, time.Now()); got != tt.want {
 				t.Errorf("ProfileCredentialReady = %v, want %v", got, tt.want)
 			}
 		})
@@ -322,12 +311,9 @@ func dirExists(path string) bool {
 func TestProfileTokenMtimeUsesSelectedNativeAuthorityRoot(t *testing.T) {
 	pinHome(t)
 	shared := &config.Config{ConfigDir: t.TempDir()}
-	agent, _ := agents.Get("gemini")
-	if err := SaveHostCredential(shared, agent, "work", []byte("fixture-selected-key")); err != nil {
-		t.Fatal(err)
-	}
+	seedAPIKeyAccount(t, shared, "antigravity", "work", "fixture-selected-key")
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	authority := filepath.Join(shared.ConfigDir, "gemini", "credentials", "work", "authority.json")
+	authority := filepath.Join(shared.ConfigDir, "antigravity", "credentials", "work", "authority.json")
 	if err := os.Chtimes(authority, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +321,7 @@ func TestProfileTokenMtimeUsesSelectedNativeAuthorityRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok := ProfileTokenMtime(private, "gemini", "work")
+	got, ok := ProfileTokenMtime(private, "antigravity", "work")
 	if !ok || !got.Equal(stamp) {
 		t.Fatalf("selected authority mtime: %v %v, want %v", got, ok, stamp)
 	}

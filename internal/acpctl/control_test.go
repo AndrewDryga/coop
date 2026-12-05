@@ -164,13 +164,12 @@ func TestACPControlRewriteConfigUpdateNotification(t *testing.T) {
 	}
 }
 
-// TestACPControlInjectsSetupWhenAdapterHasNoConfigOptions: the gemini/codex adapters return a
-// session/new result with a sessionId but NO configOptions (only claude-agent-acp emits that toolbar).
-// coop must still inject its selectors so the coop dropdowns appear for every agent —
-// the reported "gemini shows no dropdown options at all".
+// TestACPControlInjectsSetupWhenAdapterHasNoConfigOptions: an adapter may answer session/new with a
+// sessionId but NO configOptions — Grok's answer carries only a `models` field. coop must still inject
+// its selectors so the coop dropdowns appear for every agent, the reported "no dropdown options at all".
 func TestACPControlInjectsSetupWhenAdapterHasNoConfigOptions(t *testing.T) {
 	c := newTestControl(t)
-	// A gemini-shaped session/new result: sessionId + a models field, but no configOptions and no modes.
+	// A models-only session/new result: sessionId + a models field, but no configOptions and no modes.
 	in := `{"jsonrpc":"2.0","id":"2","result":{"sessionId":"g1","models":{"currentModelId":"auto","availableModels":[{"modelId":"auto","name":"Auto"}]}}}` + "\n"
 	out := toEd(c, []byte(in))
 	ids, res := configOptionIDs(t, out)
@@ -188,17 +187,26 @@ func TestACPControlInjectsSetupWhenAdapterHasNoConfigOptions(t *testing.T) {
 	}
 }
 
-// newGeminiControl is a control whose lead switches its model via the gemini shape (session/new
-// `models` field + session/set_model), not a native `model` configOption.
-func newGeminiControl(t *testing.T, model string) *Control {
-	return newGeminiControlWithHost(t, model, testHost())
+// newGrokControl is a control led by Grok, whose session/new answer carries its models in a `models`
+// field and no native `model` configOption, so coop synthesizes the model dropdown and switches it
+// through session/set_model.
+func newGrokControl(t *testing.T, model string) *Control {
+	return newGrokControlWithHost(t, model, testHost())
 }
 
-// newGeminiControlWithHost is newGeminiControl with an injectable Host — see newTestControlWithHost.
-func newGeminiControlWithHost(t *testing.T, model string, host Host) *Control {
+// newGrokControlWithHost is newGrokControl with an injectable Host — see newTestControlWithHost.
+func newGrokControlWithHost(t *testing.T, model string, host Host) *Control {
 	t.Helper()
 	dir := t.TempDir()
-	return New(&config.Config{ConfigDir: dir}, "gemini", model, "", dir, Selection{}, []string{"frontier"}, nil, host)
+	return New(&config.Config{ConfigDir: dir}, "grok", model, "", dir, Selection{}, []string{"frontier"}, nil, host)
+}
+
+// newAntigravityControl is a control led by agy, which offers its own `model` select and takes the
+// target's model by session/set_model.
+func newAntigravityControl(t *testing.T, model string) *Control {
+	t.Helper()
+	dir := t.TempDir()
+	return New(&config.Config{ConfigDir: dir}, "antigravity", model, "", dir, Selection{}, []string{"frontier"}, nil, testHost())
 }
 
 // modelOption is the subset of a synthesized `model` configOption the tests assert on.
@@ -231,25 +239,32 @@ func findModelOption(t *testing.T, res map[string]json.RawMessage) modelOption {
 	return modelOption{}
 }
 
-// The exact gemini session/new wire shape verified against @google/gemini-cli's ACP source: a `models`
-// field ({availableModels:[{modelId,name,description?}], currentModelId}) and NO native model option.
-const geminiSessionNew = `{"jsonrpc":"2.0","id":"2","result":{"sessionId":"g1","models":{"currentModelId":"gemini-2.5-pro","availableModels":[{"modelId":"gemini-2.5-pro","name":"Gemini 2.5 Pro"},{"modelId":"gemini-2.5-flash","name":"Gemini 2.5 Flash","description":"faster"}]}}}` + "\n"
+// Grok's session/new wire shape: a `models` field ({availableModels:[{modelId,name,description?}],
+// currentModelId}) and NO native model option.
+const grokSessionNew = `{"jsonrpc":"2.0","id":"2","result":{"sessionId":"g1","models":{"currentModelId":"grok-4.5","availableModels":[{"modelId":"grok-4.5","name":"Grok 4.5"},{"modelId":"grok-4.6","name":"Grok 4.6","description":"faster"}]}}}` + "\n"
 
-// TestACPControlSynthesizesGeminiModelDropdown: gemini's session/new carries model choices in a
-// `models` field with no `model` configOption, so coop synthesizes a coop-owned model select (after
-// coop dropdowns) listing availableModels, defaulting to currentModelId.
-func TestACPControlSynthesizesGeminiModelDropdown(t *testing.T) {
-	c := newGeminiControl(t, "") // no coop launch-model → currentValue tracks the box's currentModelId
-	out := toEd(c, []byte(geminiSessionNew))
+// agy's session/new wire shape: a native `model` select over its model families beside a `models`
+// field listing the effort-suffixed IDs, and a modes mirror.
+const antigravitySessionNew = `{"jsonrpc":"2.0","id":"2","result":{"sessionId":"a1",` +
+	`"models":{"currentModelId":"gemini-3.1-pro-low","availableModels":[{"modelId":"gemini-3.1-pro-low","name":"Gemini 3.1 Pro (Low)"},{"modelId":"gemini-3.8-flash-high","name":"Gemini 3.8 Flash (High)"}]},` +
+	`"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"}]},` +
+	`"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"gemini-3.1-pro","options":[{"value":"gemini-3.1-pro","name":"Gemini 3.1 Pro"},{"value":"gemini-3.8-flash","name":"Gemini 3.8 Flash"}]}]}}` + "\n"
+
+// TestACPControlSynthesizesModelDropdown: a session/new carrying model choices in a `models` field
+// with no `model` configOption gets a coop-owned model select (after coop dropdowns) listing
+// availableModels, defaulting to currentModelId.
+func TestACPControlSynthesizesModelDropdown(t *testing.T) {
+	c := newGrokControl(t, "") // no coop launch-model → currentValue tracks the box's currentModelId
+	out := toEd(c, []byte(grokSessionNew))
 	ids, res := configOptionIDs(t, out)
 	if !slices.Equal(ids, []string{CoopPresetID, "model"}) {
 		t.Fatalf("want coop dropdowns first + a synthesized model option, got %v", ids)
 	}
 	model := findModelOption(t, res)
-	if model.Type != "select" || model.CurrentValue != "gemini-2.5-pro" {
-		t.Errorf("model select currentValue = %q (type %q), want gemini-2.5-pro/select", model.CurrentValue, model.Type)
+	if model.Type != "select" || model.CurrentValue != "grok-4.5" {
+		t.Errorf("model select currentValue = %q (type %q), want grok-4.5/select", model.CurrentValue, model.Type)
 	}
-	if len(model.Options) != 2 || model.Options[0].Value != "gemini-2.5-pro" || model.Options[1].Value != "gemini-2.5-flash" {
+	if len(model.Options) != 2 || model.Options[0].Value != "grok-4.5" || model.Options[1].Value != "grok-4.6" {
 		t.Errorf("model options = %+v, want the two availableModels by modelId", model.Options)
 	}
 	if !c.leadUsesSetModel {
@@ -257,14 +272,14 @@ func TestACPControlSynthesizesGeminiModelDropdown(t *testing.T) {
 	}
 }
 
-// TestACPControlTranslatesGeminiModelSet: setting coop's synthesized model dropdown is translated into
-// the adapter's session/set_model (a live switch, no restart) using the editor's request id. The editor
-// is acknowledged only after provider success, then the accepted model rides the next box swap.
-func TestACPControlTranslatesGeminiModelSet(t *testing.T) {
-	c := newGeminiControl(t, "")
-	toEd(c, []byte(geminiSessionNew)) // latch leadUsesSetModel + cache the option set
+// TestACPControlTranslatesSynthesizedModelSet: setting coop's synthesized model dropdown is translated
+// into the adapter's session/set_model (a live switch, no restart) using the editor's request id. The
+// editor is acknowledged only after provider success, then the accepted model rides the next box swap.
+func TestACPControlTranslatesSynthesizedModelSet(t *testing.T) {
+	c := newGrokControl(t, "")
+	toEd(c, []byte(grokSessionNew)) // latch leadUsesSetModel + cache the option set
 
-	handled, resp, toAdapter, restart := c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
+	handled, resp, toAdapter, restart := c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-4.6"}}`))
 	if handled || restart || len(resp) != 0 {
 		t.Fatalf("a synthesized model set must await the adapter (handled=%v restart=%v resp=%s)", handled, restart, resp)
 	}
@@ -280,87 +295,119 @@ func TestACPControlTranslatesGeminiModelSet(t *testing.T) {
 	if err := json.Unmarshal(toAdapter, &inj); err != nil {
 		t.Fatalf("no adapter inject: %v (%s)", err, toAdapter)
 	}
-	if inj.Method != "session/set_model" || inj.Params.SessionID != "g1" || inj.Params.ModelID != "gemini-2.5-flash" {
-		t.Errorf("inject = %s, want session/set_model{g1, gemini-2.5-flash}", toAdapter)
+	if inj.Method != "session/set_model" || inj.Params.SessionID != "g1" || inj.Params.ModelID != "grok-4.6" {
+		t.Errorf("inject = %s, want session/set_model{g1, grok-4.6}", toAdapter)
 	}
 	if string(inj.ID) != "9" {
 		t.Fatalf("translated request id = %s, want editor id 9", inj.ID)
 	}
-	if c.model == "gemini-2.5-flash" || strings.Contains(string(c.cached["g1"]), `"currentValue":"gemini-2.5-flash"`) {
+	if c.model == "grok-4.6" || strings.Contains(string(c.cached["g1"]), `"currentValue":"grok-4.6"`) {
 		t.Fatal("unaccepted model was committed or acknowledged before the provider response")
 	}
 	resp = toEd(c, []byte(`{"jsonrpc":"2.0","id":9,"result":{}}`))
 	if len(c.nativePending) != 0 {
 		t.Fatalf("successful synthesized model set leaked pending request ids: %v", c.nativePending)
 	}
-	if c.model != "gemini-2.5-flash" {
+	if c.model != "grok-4.6" {
 		t.Errorf("coop should remember the pick for the next swap, c.model = %q", c.model)
 	}
 	// The translated provider response becomes the editor ack and echoes the full option set.
-	if !strings.Contains(string(resp), `"id":9`) || !strings.Contains(string(resp), `"currentValue":"gemini-2.5-flash"`) {
+	if !strings.Contains(string(resp), `"id":9`) || !strings.Contains(string(resp), `"currentValue":"grok-4.6"`) {
 		t.Errorf("editor ack should show the new model value:\n%s", resp)
 	}
 }
 
-// TestACPControlGeminiModelSurvivesSwap: once coop owns a gemini model, sessionReady re-applies it with
+// TestACPControlAntigravityModelSurvivesSwap: agy offers its own model select, so an editor pick is a
+// native set_config_option the adapter answers. Once agy accepts it, sessionReady re-applies it with
 // session/set_model on every (re)established session — this is what carries the pick across a box swap.
-func TestACPControlGeminiModelSurvivesSwap(t *testing.T) {
-	c := newGeminiControl(t, "")
-	toEd(c, []byte(geminiSessionNew))
-	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
+func TestACPControlAntigravityModelSurvivesSwap(t *testing.T) {
+	c := newAntigravityControl(t, "")
+	toEd(c, []byte(antigravitySessionNew))
+	set := []byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"a1","configId":"model","value":"gemini-3.8-flash"}}`)
+	if handled, resp, toAdapter, restart := c.fromEditor(set); handled || restart || len(resp) != 0 || len(toAdapter) != 0 {
+		t.Fatalf("agy's own model option must reach it unchanged (handled=%v restart=%v resp=%s rewritten=%s)", handled, restart, resp, toAdapter)
+	}
+	if msgs := c.sessionReady("a2"); len(msgs) != 0 {
+		t.Fatalf("a model agy has not accepted was applied: %s", bytes.Join(msgs, nil))
+	}
 	toEd(c, []byte(`{"jsonrpc":"2.0","id":9,"result":{}}`))
+	if c.model != "gemini-3.8-flash" || len(c.nativePending) != 0 {
+		t.Fatalf("accepted agy model was not kept: model=%q pending=%v", c.model, c.nativePending)
+	}
 
-	msgs := c.sessionReady("g2") // a fresh session on the respawned box
+	msgs := c.sessionReady("a2") // a fresh session on the respawned box
 	var found bool
 	for _, m := range msgs {
-		if strings.Contains(string(m), `"session/set_model"`) && strings.Contains(string(m), `"gemini-2.5-flash"`) {
+		if strings.Contains(string(m), `"method":"session/set_model"`) && strings.Contains(string(m), `"modelId":"gemini-3.8-flash","sessionId":"a2"`) {
 			found = true
 		}
-		if strings.Contains(string(m), `"session/set_config_option"`) && strings.Contains(string(m), `"configId":"model"`) {
-			t.Errorf("a set_model lead must not force the model via set_config_option: %s", m)
+		if strings.Contains(string(m), `"session/set_config_option"`) {
+			t.Errorf("agy's session target is applied only by session/set_model: %s", m)
 		}
 	}
 	if !found {
-		t.Errorf("sessionReady must re-apply the chosen gemini model via session/set_model, got %v", msgs)
+		t.Errorf("sessionReady must re-apply the chosen agy model via session/set_model, got %s", bytes.Join(msgs, nil))
 	}
 }
 
-func TestACPControlRejectedGeminiModelDoesNotPoisonRecreate(t *testing.T) {
-	c := newGeminiControl(t, "gemini-2.5-pro")
-	toEd(c, []byte(geminiSessionNew))
-	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
+// TestACPControlRejectedAntigravityModelDoesNotPoisonReplay: a model agy refuses reaches the editor as
+// agy's own error and never becomes what sessionReady applies to the next session.
+func TestACPControlRejectedAntigravityModelDoesNotPoisonReplay(t *testing.T) {
+	c := newAntigravityControl(t, "gemini-3.1-pro")
+	toEd(c, []byte(antigravitySessionNew))
+	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"a1","configId":"model","value":"gemini-3.8-flash"}}`))
+	refusal := toEd(c, []byte(`{"jsonrpc":"2.0","id":9,"error":{"code":-32602,"message":"unsupported model"}}`))
+	if len(c.nativePending) != 0 {
+		t.Fatalf("rejected agy model set leaked pending request ids: %v", c.nativePending)
+	}
+	if !strings.Contains(string(refusal), `"id":9`) || !strings.Contains(string(refusal), `"message":"unsupported model"`) ||
+		strings.Contains(string(refusal), `"result"`) {
+		t.Fatalf("agy's refusal did not reach the editor as a failed request:\n%s", refusal)
+	}
+	joined := string(bytes.Join(c.sessionReady("a2"), nil))
+	if c.model != "gemini-3.1-pro" || c.target.Model != "gemini-3.1-pro" || strings.Contains(joined, "gemini-3.8-flash") ||
+		!strings.Contains(joined, `"modelId":"gemini-3.1-pro"`) {
+		t.Fatalf("rejected agy model poisoned the replay: model=%q target=%+v settings=%s", c.model, c.target, joined)
+	}
+}
+
+func TestACPControlRejectedSynthesizedModelDoesNotPoisonRecreate(t *testing.T) {
+	c := newGrokControl(t, "grok-4.5")
+	toEd(c, []byte(grokSessionNew))
+	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-4.6"}}`))
 	rollback := toEd(c, []byte(`{"jsonrpc":"2.0","id":9,"error":{"code":-32602,"message":"unsupported model"}}`))
 	if len(c.nativePending) != 0 {
 		t.Fatalf("rejected synthesized model set leaked pending request ids: %v", c.nativePending)
 	}
 	if !strings.Contains(string(rollback), `"id":9`) ||
-		!strings.Contains(string(rollback), "Model gemini-2.5-flash was rejected: unsupported model. Restored gemini-2.5-pro.") ||
+		!strings.Contains(string(rollback), "Model grok-4.6 was rejected: unsupported model. Restored grok-4.5.") ||
 		strings.Contains(string(rollback), `"result"`) ||
 		strings.Contains(string(rollback), "different target") {
-		t.Fatalf("rejected Gemini model did not remain a visible failed request:\n%s", rollback)
+		t.Fatalf("rejected synthesized model did not remain a visible failed request:\n%s", rollback)
 	}
-	joined := string(bytes.Join(c.sessionReady("g2"), nil))
-	if c.model == "gemini-2.5-flash" || strings.Contains(joined, "gemini-2.5-flash") || !strings.Contains(joined, "gemini-2.5-pro") {
-		t.Fatalf("rejected Gemini model poisoned the recreate target: model=%q settings=%s", c.model, joined)
+	// Grok takes its model on the launch command, so the recreate target is the next spawn's.
+	next, _, ok := c.PeekSpawnTarget()
+	if c.model != "grok-4.5" || c.target.Model != "grok-4.5" || !ok || next.Model != "grok-4.5" {
+		t.Fatalf("rejected synthesized model poisoned the recreate target: model=%q target=%+v next=%+v ok=%v", c.model, c.target, next, ok)
 	}
 }
 
 func TestACPControlModelAgentMigrationRestartsAndRecreatesEverySession(t *testing.T) {
-	c := newGeminiControl(t, "gemini-2.5-pro")
-	toEd(c, []byte(geminiSessionNew))
-	toEd(c, []byte(strings.Replace(geminiSessionNew, `"sessionId":"g1"`, `"sessionId":"g2"`, 1)))
+	c := newGrokControl(t, "grok-4.5")
+	toEd(c, []byte(grokSessionNew))
+	toEd(c, []byte(strings.Replace(grokSessionNew, `"sessionId":"g1"`, `"sessionId":"g2"`, 1)))
 	fromEditorPrompt(c, []byte(`{"jsonrpc":"2.0","id":77,"method":"session/prompt","params":{"sessionId":"g2","prompt":[{"type":"text","text":"still working"}]}}`))
 
-	handled, _, translated, _ := c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
+	handled, _, translated, _ := c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-4.6"}}`))
 	if handled || !strings.Contains(string(translated), `"method":"session/set_model"`) {
 		t.Fatalf("model request was not translated through the provider: handled=%v request=%s", handled, translated)
 	}
 	response := []byte(`{"jsonrpc":"2.0","id":9,"error":{"code":-32600,"message":"agent type mismatch","data":{"code":"MODEL_SWITCH_INCOMPATIBLE_AGENT","suggestion":"start_new_session"}}}`)
 	out, restart := c.toEditor(response)
-	if !restart || strings.Contains(string(out), `"error"`) || !strings.Contains(string(out), `"currentValue":"gemini-2.5-flash"`) {
+	if !restart || strings.Contains(string(out), `"error"`) || !strings.Contains(string(out), `"currentValue":"grok-4.6"`) {
 		t.Fatalf("structured new-session recovery = restart %v response %s, want successful model ack", restart, out)
 	}
-	if c.model != "gemini-2.5-flash" || c.target.Model != "gemini-2.5-flash" {
+	if c.model != "grok-4.6" || c.target.Model != "grok-4.6" {
 		t.Fatalf("migration target was not committed: model=%q target=%+v", c.model, c.target)
 	}
 	for _, sid := range []string{"g1", "g2"} {
@@ -373,7 +420,7 @@ func TestACPControlModelAgentMigrationRestartsAndRecreatesEverySession(t *testin
 	}
 
 	snapshot := c.Snapshot()
-	restored := newGeminiControl(t, "gemini-2.5-pro")
+	restored := newGrokControl(t, "grok-4.5")
 	restored.Restore(snapshot)
 	if !restored.shouldRecreateSession("g1") || !restored.shouldRecreateSession("g2") {
 		t.Fatalf("snapshot lost forced recreation intent: %v", restored.recreate)
@@ -390,137 +437,152 @@ func TestACPControlModelAgentMigrationRestartsAndRecreatesEverySession(t *testin
 
 func TestACPControlModelAgentMigrationRequiresExactLatestSignal(t *testing.T) {
 	t.Run("near miss remains rejection", func(t *testing.T) {
-		c := newGeminiControl(t, "gemini-2.5-pro")
-		toEd(c, []byte(geminiSessionNew))
-		_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
+		c := newGrokControl(t, "grok-4.5")
+		toEd(c, []byte(grokSessionNew))
+		_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-4.6"}}`))
 		out, restart := c.toEditor([]byte(`{"jsonrpc":"2.0","id":9,"error":{"code":-32600,"message":"agent type mismatch","data":{"code":"MODEL_SWITCH_INCOMPATIBLE_AGENT","suggestion":"retry"}}}`))
-		if restart || !strings.Contains(string(out), `"error"`) || c.model != "gemini-2.5-pro" {
+		if restart || !strings.Contains(string(out), `"error"`) || c.model != "grok-4.5" {
 			t.Fatalf("near-miss signal changed target: restart=%v model=%q response=%s", restart, c.model, out)
 		}
 	})
 
 	t.Run("superseded response cannot restart", func(t *testing.T) {
-		c := newGeminiControl(t, "gemini-2.5-pro")
-		toEd(c, []byte(geminiSessionNew))
-		_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
-		_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":10,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-3.5-pro"}}`))
+		c := newGrokControl(t, "grok-4.5")
+		toEd(c, []byte(grokSessionNew))
+		_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-4.6"}}`))
+		_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":10,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-composer-2.5-fast"}}`))
 		toEd(c, []byte(`{"jsonrpc":"2.0","id":10,"result":{}}`))
 		out, restart := c.toEditor([]byte(`{"jsonrpc":"2.0","id":9,"error":{"code":-32600,"message":"agent type mismatch","data":{"code":"MODEL_SWITCH_INCOMPATIBLE_AGENT","suggestion":"start_new_session"}}}`))
-		if restart || !strings.Contains(string(out), `"error"`) || c.model != "gemini-3.5-pro" || len(c.recreate) != 0 {
+		if restart || !strings.Contains(string(out), `"error"`) || c.model != "grok-composer-2.5-fast" || len(c.recreate) != 0 {
 			t.Fatalf("stale migration response overrode latest target: restart=%v model=%q recreate=%v response=%s", restart, c.model, c.recreate, out)
 		}
 	})
 }
 
-func TestACPControlDelayedGeminiSuccessStaysWithOriginProvider(t *testing.T) {
-	c := newGeminiControl(t, "gemini-2.5-pro")
-	toEd(c, []byte(geminiSessionNew))
-	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
+func TestACPControlDelayedModelSuccessStaysWithOriginProvider(t *testing.T) {
+	c := newGrokControl(t, "grok-4.5")
+	toEd(c, []byte(grokSessionNew))
+	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-4.6"}}`))
 	c.host = withTestAccounts(c.host, map[string][]string{"codex": {"default"}})
 	if handled, restart, _ := selectorSet(t, c, CoopProviderID, "codex"); !handled || !restart {
 		t.Fatalf("provider switch = handled %v restart %v", handled, restart)
 	}
 	toEd(c, []byte(`{"jsonrpc":"2.0","id":9,"result":{}}`))
-	if c.lead != "codex" || c.target.Provider != "codex" || c.model == "gemini-2.5-flash" || c.target.Model == "gemini-2.5-flash" {
-		t.Fatalf("delayed Gemini response poisoned active target: lead=%q model=%q target=%+v", c.lead, c.model, c.target)
+	if c.lead != "codex" || c.target.Provider != "codex" || c.model == "grok-4.6" || c.target.Model == "grok-4.6" {
+		t.Fatalf("delayed Grok response poisoned active target: lead=%q model=%q target=%+v", c.lead, c.model, c.target)
 	}
-	if got := c.plainTargets["gemini"].Model; got != "gemini-2.5-flash" {
-		t.Fatalf("accepted origin-provider preference = %q, want gemini-2.5-flash", got)
+	if got := c.plainTargets["grok"].Model; got != "grok-4.6" {
+		t.Fatalf("accepted origin-provider preference = %q, want grok-4.6", got)
 	}
 }
 
-func TestACPControlChildResetDiscardsUnacceptedGeminiModel(t *testing.T) {
-	c := newGeminiControl(t, "gemini-2.5-pro")
-	toEd(c, []byte(geminiSessionNew))
-	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
-	if got := string(c.cached["g1"]); !strings.Contains(got, `"currentValue":"gemini-2.5-pro"`) || strings.Contains(got, `"currentValue":"gemini-2.5-flash"`) {
+func TestACPControlChildResetDiscardsUnacceptedSynthesizedModel(t *testing.T) {
+	c := newGrokControl(t, "grok-4.5")
+	toEd(c, []byte(grokSessionNew))
+	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-4.6"}}`))
+	if got := string(c.cached["g1"]); !strings.Contains(got, `"currentValue":"grok-4.5"`) || strings.Contains(got, `"currentValue":"grok-4.6"`) {
 		t.Fatalf("unaccepted model changed the cached toolbar before reset: %s", got)
 	}
 	c.childReset()
 	if len(c.nativePending) != 0 || len(c.nativeLatest) != 0 {
 		t.Fatalf("child reset retained unresolved target changes: pending=%v latest=%v", c.nativePending, c.nativeLatest)
 	}
-	if got := string(c.cached["g1"]); !strings.Contains(got, `"currentValue":"gemini-2.5-pro"`) || strings.Contains(got, `"currentValue":"gemini-2.5-flash"`) {
+	if got := string(c.cached["g1"]); !strings.Contains(got, `"currentValue":"grok-4.5"`) || strings.Contains(got, `"currentValue":"grok-4.6"`) {
 		t.Fatalf("child reset changed the last accepted model: %s", got)
 	}
 }
 
-func TestACPControlGeminiModelResponsesUseRequestOrder(t *testing.T) {
-	c := newGeminiControl(t, "gemini-2.5-pro")
-	toEd(c, []byte(geminiSessionNew))
-	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
-	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":10,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-3.5-pro"}}`))
+func TestACPControlSynthesizedModelResponsesUseRequestOrder(t *testing.T) {
+	c := newGrokControl(t, "grok-4.5")
+	toEd(c, []byte(grokSessionNew))
+	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-4.6"}}`))
+	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":10,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-composer-2.5-fast"}}`))
 	// The newest response wins even when it arrives first; the older late success is stale.
 	toEd(c, []byte(`{"jsonrpc":"2.0","id":10,"result":{}}`))
 	toEd(c, []byte(`{"jsonrpc":"2.0","id":9,"result":{}}`))
-	if c.model != "gemini-3.5-pro" || c.plainTargets["gemini"].Model != "gemini-3.5-pro" {
-		t.Fatalf("reversed responses selected model=%q preference=%+v, want newest gemini-3.5-pro", c.model, c.plainTargets["gemini"])
+	if c.model != "grok-composer-2.5-fast" || c.plainTargets["grok"].Model != "grok-composer-2.5-fast" {
+		t.Fatalf("reversed responses selected model=%q preference=%+v, want newest grok-composer-2.5-fast", c.model, c.plainTargets["grok"])
 	}
 }
 
-func TestACPControlGeminiLatestFailureRestoresEarlierAcceptedChange(t *testing.T) {
-	c := newGeminiControl(t, "gemini-2.5-pro")
-	toEd(c, []byte(geminiSessionNew))
-	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}`))
-	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":10,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-3.5-pro"}}`))
+func TestACPControlSynthesizedLatestFailureRestoresEarlierAcceptedChange(t *testing.T) {
+	c := newGrokControl(t, "grok-4.5")
+	toEd(c, []byte(grokSessionNew))
+	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-4.6"}}`))
+	_, _, _, _ = c.fromEditor([]byte(`{"jsonrpc":"2.0","id":10,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"grok-composer-2.5-fast"}}`))
 	toEd(c, []byte(`{"jsonrpc":"2.0","id":9,"result":{}}`))
 	rollback := toEd(c, []byte(`{"jsonrpc":"2.0","id":10,"error":{"code":-32602,"message":"unsupported model"}}`))
-	if c.model != "gemini-2.5-flash" || !strings.Contains(string(rollback), "Restored gemini-2.5-flash") {
+	if c.model != "grok-4.6" || !strings.Contains(string(rollback), "Restored grok-4.6") {
 		t.Fatalf("latest rejection did not restore earlier accepted change: model=%q\n%s", c.model, rollback)
 	}
 }
 
-// TestACPControlGeminiPresetModelWins: on a preset the ladder owns the model — the synthesized dropdown
+// TestACPControlAntigravityPresetHidesModel: on a preset the ladder owns the model — agy's model select
 // stays hidden, a stale editor pick is ignored, and sessionReady re-applies the active rung through
-// Gemini's session/set_model method.
-func TestACPControlGeminiPresetHidesModel(t *testing.T) {
-	c := newGeminiControl(t, "gemini-2.5-pro")
+// agy's session/set_model. A models-field answer gets no synthesized dropdown on a preset either.
+func TestACPControlAntigravityPresetHidesModel(t *testing.T) {
+	c := newAntigravityControl(t, "gemini-3.1-pro")
 	c.sel = Selection{Preset: "frontier"}
-	c.target = agents.Target{Provider: "gemini", Model: "gemini-2.5-pro"}
-	out := toEd(c, []byte(geminiSessionNew))
+	c.target = agents.Target{Provider: "antigravity", Model: "gemini-3.1-pro"}
+	out := toEd(c, []byte(antigravitySessionNew))
 	ids, _ := configOptionIDs(t, out)
 	if slices.Contains(ids, "model") {
-		t.Errorf("on a preset no model dropdown is synthesized — the ladder owns it, got %v", ids)
+		t.Errorf("on a preset agy's model select is hidden — the ladder owns it, got %v", ids)
 	}
-	// Zed may still replay a persisted model pick: swallowed, never a set_model to the adapter,
+	// Zed may still replay a persisted model pick: swallowed, never forwarded to the adapter,
 	// never recorded as coop's model.
-	h, _, inject, restart := c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"g1","configId":"model","value":"gemini-2.5-flash"}}` + "\n"))
+	h, _, inject, restart := c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"a1","configId":"model","value":"gemini-3.8-flash"}}` + "\n"))
 	if !h || inject != nil || restart {
 		t.Errorf("a model set on a preset must be swallowed (handled, no inject, no restart), got h=%v inject=%s restart=%v", h, inject, restart)
 	}
-	if c.model == "gemini-2.5-flash" {
+	if c.model == "gemini-3.8-flash" {
 		t.Error("a preset session must not overwrite coop's model with a live pick — the ladder owns it")
 	}
-	joined := string(bytes.Join(c.sessionReady("g1"), nil))
-	if !strings.Contains(joined, `"method":"session/set_model"`) || !strings.Contains(joined, `"modelId":"gemini-2.5-pro"`) {
-		t.Errorf("sessionReady must re-apply the active Gemini preset target: %s", joined)
+	joined := string(bytes.Join(c.sessionReady("a1"), nil))
+	if !strings.Contains(joined, `"method":"session/set_model"`) || !strings.Contains(joined, `"modelId":"gemini-3.1-pro"`) {
+		t.Errorf("sessionReady must re-apply the active agy preset target: %s", joined)
+	}
+
+	synth := newGrokControl(t, "grok-4.5")
+	synth.sel = Selection{Preset: "frontier"}
+	if ids, _ := configOptionIDs(t, toEd(synth, []byte(grokSessionNew))); slices.Contains(ids, "model") || synth.leadUsesSetModel {
+		t.Errorf("on a preset no model dropdown is synthesized from a models field, got %v (set_model latched: %v)", ids, synth.leadUsesSetModel)
 	}
 }
 
-// TestACPControlCodexNativeModelNotSynthesized: codex-acp emits BOTH a `models` field AND a native
-// `model` configOption (verified against codex-acp source), so coop must NOT synthesize its own — the
-// native option flows through and a model set stays a native set_config_option (leadUsesSetModel off).
-func TestACPControlCodexNativeModelNotSynthesized(t *testing.T) {
-	c := newGeminiControl(t, "")
-	codexNew := `{"jsonrpc":"2.0","id":"3","result":{"sessionId":"c1","models":{"currentModelId":"gpt-5.5","availableModels":[{"modelId":"gpt-5.5","name":"GPT-5.5"}]},"configOptions":[{"id":"model","type":"select","currentValue":"gpt-5.5","options":[{"value":"gpt-5.5","name":"GPT-5.5"},{"value":"gpt-5","name":"GPT-5"}]}]}}`
-	out := toEd(c, []byte(codexNew+"\n"))
-	ids, _ := configOptionIDs(t, out)
-	// Exactly one model option — the adapter's native one, not a coop duplicate.
-	n := 0
-	for _, id := range ids {
-		if id == "model" {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("want exactly one (native) model option, got %d in %v", n, ids)
-	}
-	if c.leadUsesSetModel {
-		t.Error("leadUsesSetModel must stay off when the adapter already emits a native model option")
-	}
-	// A native model set passes through to the adapter (handled=false), never translated.
-	if h, _, adapter, _ := c.fromEditor([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"c1","configId":"model","value":"gpt-5"}}`)); h || adapter != nil {
-		t.Errorf("a native model set must pass through (handled=%v, inject=%s)", h, adapter)
+// TestACPControlNativeModelNotSynthesized: codex-acp (verified against its source) and agy emit BOTH a
+// `models` field AND a native `model` configOption, so coop must NOT synthesize its own — the native
+// option flows through and a model set stays a native set_config_option (leadUsesSetModel off).
+func TestACPControlNativeModelNotSynthesized(t *testing.T) {
+	codexNew := `{"jsonrpc":"2.0","id":"3","result":{"sessionId":"c1","models":{"currentModelId":"gpt-5.5","availableModels":[{"modelId":"gpt-5.5","name":"GPT-5.5"}]},"configOptions":[{"id":"model","type":"select","currentValue":"gpt-5.5","options":[{"value":"gpt-5.5","name":"GPT-5.5"},{"value":"gpt-5","name":"GPT-5"}]}]}}` + "\n"
+	for _, tc := range []struct{ provider, sessionNew, sid, pick string }{
+		{"codex", codexNew, "c1", "gpt-5"},
+		{"antigravity", antigravitySessionNew, "a1", "gemini-3.8-flash"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			dir := t.TempDir()
+			c := New(&config.Config{ConfigDir: dir}, tc.provider, "", "", dir, Selection{}, []string{"frontier"}, nil, testHost())
+			out := toEd(c, []byte(tc.sessionNew))
+			ids, _ := configOptionIDs(t, out)
+			// Exactly one model option — the adapter's native one, not a coop duplicate.
+			n := 0
+			for _, id := range ids {
+				if id == "model" {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("want exactly one (native) model option, got %d in %v", n, ids)
+			}
+			if c.leadUsesSetModel {
+				t.Error("leadUsesSetModel must stay off when the adapter already emits a native model option")
+			}
+			// A native model set passes through to the adapter (handled=false), never translated.
+			set := `{"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{"sessionId":"` + tc.sid + `","configId":"model","value":"` + tc.pick + `"}}`
+			if h, _, adapter, _ := c.fromEditor([]byte(set)); h || adapter != nil {
+				t.Errorf("a native model set must pass through (handled=%v, inject=%s)", h, adapter)
+			}
+		})
 	}
 }
 
@@ -535,7 +597,7 @@ func TestACPControlRetargetsLegacyCurrentModel(t *testing.T) {
 		{"codex model and effort", "codex", "gpt-6-luna", "high", codexModels, "gpt-6-luna[high]"},
 		{"codex keeps the session effort", "codex", "gpt-6-luna", "", codexModels, "gpt-6-luna[low]"},
 		{"codex model it does not list", "codex", "gpt-7", "high", codexModels, "gpt-6.1-sol[low]"},
-		{"gemini", "gemini", "gemini-2.5-flash", "", `{"currentModelId":"gemini-2.5-pro","availableModels":[{"modelId":"gemini-2.5-pro"},{"modelId":"gemini-2.5-flash"}]}`, "gemini-2.5-flash"},
+		{"antigravity set_model id", "antigravity", "gemini-3.8-flash-high", "", `{"currentModelId":"gemini-3.1-pro-low","availableModels":[{"modelId":"gemini-3.1-pro-low"},{"modelId":"gemini-3.8-flash-high"}]}`, "gemini-3.8-flash-high"},
 		{"grok sets no model in session", "grok", "grok-4.5", "", `{"currentModelId":"grok-4.6","availableModels":[{"modelId":"grok-4.5"},{"modelId":"grok-4.6"}]}`, "grok-4.6"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -932,24 +994,25 @@ func TestACPControlLocalTargetRejectionClearsReusedRequestID(t *testing.T) {
 }
 
 // A model switch keeps the session's effort, so a model that cannot carry it is refused before the
-// adapter sees the switch — never run at the provider's default thinking.
+// adapter sees the switch — never run at the provider's default thinking. Claude is the adapter whose
+// effort rules refuse a model, so its lead is put on the synthesized session/set_model path here.
 func TestACPControlRefusesAModelSwitchTheEffortCannotFollow(t *testing.T) {
-	c := New(&config.Config{ConfigDir: t.TempDir()}, "gemini", "gemini-2.5-pro", "low", t.TempDir(), Selection{}, nil, nil, testHost())
+	c := New(&config.Config{ConfigDir: t.TempDir()}, "claude", "opus", "high", t.TempDir(), Selection{}, nil, nil, testHost())
 	c.leadUsesSetModel = true
-	c.cached["s1"] = json.RawMessage(`[{"id":"model","currentValue":"gemini-2.5-pro"}]`)
+	c.cached["s1"] = json.RawMessage(`[{"id":"model","currentValue":"opus"}]`)
 	set := func(id int, model string) (bool, []byte, []byte) {
 		line := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/set_config_option","params":{"sessionId":"s1","configId":"model","value":%q}}`+"\n", id, model)
 		handled, reply, rewritten, _ := c.fromEditor([]byte(line))
 		return handled, reply, rewritten
 	}
-	if handled, reply, rewritten := set(1, "gemini-9-ultra"); !handled || len(rewritten) != 0 || !strings.Contains(string(reply), "without an effort") {
-		t.Fatalf("switch to an unmapped model = handled %v reply %s forwarded %s, want refused naming the fix", handled, reply, rewritten)
+	if handled, reply, rewritten := set(1, "claude-haiku-4-5"); !handled || len(rewritten) != 0 || !strings.Contains(string(reply), "without /high") {
+		t.Fatalf("switch to a model without effort = handled %v reply %s forwarded %s, want refused naming the fix", handled, reply, rewritten)
 	}
-	if c.target.Model != "gemini-2.5-pro" || len(c.nativePending) != 0 {
+	if c.target.Model != "opus" || len(c.nativePending) != 0 {
 		t.Fatalf("refused switch changed the target: %+v pending %v", c.target, c.nativePending)
 	}
-	if handled, _, rewritten := set(2, "gemini-3-pro-preview"); handled || !strings.Contains(string(rewritten), `"session/set_model"`) {
-		t.Fatalf("switch to a mapped model = handled %v forwarded %s, want it sent to the adapter", handled, rewritten)
+	if handled, _, rewritten := set(2, "sonnet"); handled || !strings.Contains(string(rewritten), `"session/set_model"`) {
+		t.Fatalf("switch to a model that takes the effort = handled %v forwarded %s, want it sent to the adapter", handled, rewritten)
 	}
 }
 
@@ -1928,8 +1991,8 @@ func TestACPControlStructuralLimits(t *testing.T) {
 			true,
 		},
 		{
-			"gemini resource exhausted",
-			"gemini",
+			"antigravity resource exhausted",
+			"antigravity",
 			`{"code":-32603,"message":"provider declined the request","data":{"code":"RESOURCE_EXHAUSTED"}}`,
 			true,
 		},
@@ -2140,16 +2203,16 @@ func TestACPControlOpportunisticCatalogIsProtocolGeneric(t *testing.T) {
 	}
 }
 
-// TestACPControlOpportunisticGeminiCache: the same free refresh for gemini — its `models`
-// field (no native model option, coop synthesizes the dropdown) reaches WriteModelsCache. See
+// TestACPControlOpportunisticModelsFieldCache: the same free refresh for a `models` field (Grok's:
+// no native model option, coop synthesizes the dropdown) reaches WriteModelsCache. See
 // TestACPControlOpportunisticModelCache for why this asserts on the captured call, not a file.
-func TestACPControlOpportunisticGeminiCache(t *testing.T) {
+func TestACPControlOpportunisticModelsFieldCache(t *testing.T) {
 	captured := map[string][]agents.Model{}
-	c := newGeminiControlWithHost(t, "", testHostCapturingModels(captured))
-	toEd(c, []byte(geminiSessionNew))
-	got := captured["gemini"]
-	if len(got) != 2 || got[0].ID != "gemini-2.5-pro" || got[1].ID != "gemini-2.5-flash" {
-		t.Fatalf("gemini session/new should cache the availableModels ids, got %v", got)
+	c := newGrokControlWithHost(t, "", testHostCapturingModels(captured))
+	toEd(c, []byte(grokSessionNew))
+	got := captured["grok"]
+	if len(got) != 2 || got[0].ID != "grok-4.5" || got[1].ID != "grok-4.6" {
+		t.Fatalf("grok session/new should cache the availableModels ids, got %v", got)
 	}
 }
 
@@ -2269,20 +2332,20 @@ func TestACPLaunchFastModeReachesEveryBox(t *testing.T) {
 // the lead. The rotation is pre-built (bypassing disk) exactly like presetControl does.
 func TestACPSpawnTargetCrossProviderRung(t *testing.T) {
 	c := newTestControl(t)
-	c.host = withTestAccounts(c.host, map[string][]string{"gemini": {"personal"}})
+	c.host = withTestAccounts(c.host, map[string][]string{"antigravity": {"personal"}})
 	c.sel = Selection{Preset: "frontier"}
 	c.rotFor = c.sel
 	c.rot = ladder.NewRotation([]agents.Target{
 		{Provider: "claude", Model: "claude-fable-5", Accounts: []string{"personal"}},
-		{Provider: "gemini", Model: "gemini-3.5-pro", Accounts: []string{"personal"}},
+		{Provider: "antigravity", Model: "gemini-3.1-pro", Accounts: []string{"personal"}},
 	})
-	c.rot.Focus(c.rot.Members()[1]) // the ladder rotated onto the gemini rung
+	c.rot.Focus(c.rot.Members()[1]) // the ladder rotated onto the antigravity rung
 
 	tt, ps, ok := c.SpawnTarget()
-	if !ok || ps != "frontier" || tt.String() != "gemini:gemini-3.5-pro@personal" {
-		t.Fatalf("cross-provider rung = (%q, %q, %v), want gemini:gemini-3.5-pro@personal + preset frontier", tt, ps, ok)
+	if !ok || ps != "frontier" || tt.String() != "antigravity:gemini-3.1-pro@personal" {
+		t.Fatalf("cross-provider rung = (%q, %q, %v), want antigravity:gemini-3.1-pro@personal + preset frontier", tt, ps, ok)
 	}
-	if c.lead != "gemini" || !slices.Equal(c.accounts, []string{"personal"}) {
+	if c.lead != "antigravity" || !slices.Equal(c.accounts, []string{"personal"}) {
 		t.Errorf("retarget onto the rung's provider: lead=%q accounts=%v", c.lead, c.accounts)
 	}
 }
@@ -2605,7 +2668,7 @@ roles:
 	if raw := string(coop[1]); !strings.Contains(raw, `"name":"Claude Code"`) || !strings.Contains(raw, `"name":"Codex"`) {
 		t.Errorf("Provider dropdown labels must be product names:\n%s", raw)
 	}
-	if slices.Contains(provider, "gemini") || slices.Contains(provider, "grok") {
+	if slices.Contains(provider, "antigravity") || slices.Contains(provider, "grok") {
 		t.Errorf("Provider dropdown %v must not offer unsigned providers", provider)
 	}
 	if account := optValues(coop[2]); !slices.Contains(account, "auto") || !slices.Contains(account, "work") {
@@ -3535,7 +3598,7 @@ func TestACPControlSelectProviderForReopenedThread(t *testing.T) {
 	if c.SelectProvider("codex") {
 		t.Fatal("re-selecting the active provider must not report a change")
 	}
-	if c.SelectProvider("gemini") {
+	if c.SelectProvider("antigravity") {
 		t.Fatal("a signed-out provider must not change the selection")
 	}
 	if c.SelectProvider("not-a-provider") {

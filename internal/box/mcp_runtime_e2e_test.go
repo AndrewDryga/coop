@@ -3,7 +3,6 @@
 package box
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,12 +98,6 @@ func TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient(t *testing.T) {
 		// speaks no model. Its stdin stays open until that reply lands, which is also what keeps the
 		// spawned server alive long enough to finish its handshake (see codexAppServerDriver).
 		{"codex", codexAppServerDriver("mcpServerStatus/list")},
-		// No GEMINI_CLI_TRUST_WORKSPACE here on purpose: gemini suppresses user-level MCP servers in
-		// an untrusted folder, and what keeps that from silently disabling every operator server in a
-		// real box is `security.folderTrust.enabled=false` in the settings Coop generates. Reading the
-		// server's log after `gemini mcp list` is therefore also the standing test of that setting —
-		// flip it back to true and this row, and only this row, goes red.
-		{"gemini", `timeout 60 gemini mcp list`},
 		{"grok", `timeout 60 grok mcp doctor`},
 	} {
 		t.Run(test.provider, func(t *testing.T) {
@@ -189,8 +182,8 @@ func TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient(t *testing.T) {
 			lines := strings.Fields(strings.ReplaceAll(strings.TrimSpace(seen), "answered initialize", "answered-initialize"))
 			switch {
 			case !slices.Contains(lines, "server-process-started"):
-				t.Fatalf("%s never launched the operator's MCP server%s:\n%s",
-					test.provider, folderTrustHint(rendered), seen)
+				t.Fatalf("%s never launched the operator's MCP server (rendered %d files):\n%s",
+					test.provider, len(rendered), seen)
 			case !slices.Contains(lines, "launched"):
 				t.Fatalf("%s launched the server but its configured env never reached it, so the server "+
 					"could not report anything:\n%s", test.provider, seen)
@@ -217,41 +210,4 @@ func TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient(t *testing.T) {
 			}
 		})
 	}
-}
-
-// folderTrustHint explains a never-launched server when the rendered configuration is the reason.
-//
-// Gemini suppresses every user-level MCP server in a folder it does not trust, so Coop writes
-// `security.folderTrust.enabled=false` into its settings (`disableGeminiFolderTrust`). Lose that and
-// this suite goes red with a message about MCP, which sends the reader to the MCP config — the one
-// place where nothing is wrong. So the failure asks the settings it actually ran with.
-//
-// It reads the rendered content rather than keying off the provider: only gemini's projection is
-// JSON with that key, so codex's and grok's TOML simply never match, and the hint cannot outlive the
-// setting it describes. Silence when the setting IS disabled is the point — a hint on every failure
-// is noise, and would send the next reader down this path for an unrelated break.
-func folderTrustHint(mounts []agents.MCPMount) string {
-	for _, mount := range mounts {
-		var settings struct {
-			MCPServers map[string]any `json:"mcpServers"`
-			Security   *struct {
-				FolderTrust *struct {
-					Enabled *bool `json:"enabled"`
-				} `json:"folderTrust"`
-			} `json:"security"`
-		}
-		if err := json.Unmarshal([]byte(mount.Content), &settings); err != nil || settings.MCPServers == nil {
-			// Not the file that carries the servers: codex's and grok's projections are TOML, and
-			// gemini's own extra JSON mounts have no servers in them. Keying off the servers rather
-			// than the provider keeps this from firing on a healthy run.
-			continue
-		}
-		trust := settings.Security
-		if trust == nil || trust.FolderTrust == nil || trust.FolderTrust.Enabled == nil || *trust.FolderTrust.Enabled {
-			return " — and its rendered settings do not turn folder trust OFF, which suppresses every" +
-				" user-level MCP server in an untrusted folder; check disableGeminiFolderTrust before" +
-				" looking at the MCP configuration"
-		}
-	}
-	return ""
 }

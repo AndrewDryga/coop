@@ -44,7 +44,7 @@ func TestAgentArgs(t *testing.T) {
 		{"claude", []string{"--", "-p", "x"}, []string{"-p", "x"}},                     // leading -- stripped
 		{"claude", []string{"a", "--", "b", "--", "c"}, []string{"a", "b", "--", "c"}}, // only the first
 		{"claude", []string{"--"}, []string{}},                                         // lone --
-		{"gemini", []string{"-p", "x"}, []string{"-p", "x"}},
+		{"antigravity", []string{"-p", "x"}, []string{"-p", "x"}},
 		{"grok", []string{"-p", "x"}, []string{"-p", "x"}},
 		{"codex", []string{"-p", "x"}, []string{"exec", "--", "x"}}, // Codex's spelling
 		{"codex", []string{"-p", "x", "--", "--json"}, []string{"exec", "--json", "--", "x"}},
@@ -107,7 +107,7 @@ func TestParseLoopArgs(t *testing.T) {
 		{args: nil},
 		{args: []string{"codex"}, wantAgent: "codex"},
 		{args: []string{"claude"}, wantAgent: "claude"},
-		{args: []string{"gemini"}, wantAgent: "gemini"},
+		{args: []string{"antigravity"}, wantAgent: "antigravity"},
 		{args: []string{"grok"}, wantAgent: "grok"},
 		{args: []string{"--debug-on-fail"}, wantDebug: true},
 		{args: []string{"--max-tasks", "1"}, wantMaxTasks: 1},
@@ -123,7 +123,7 @@ func TestParseLoopArgs(t *testing.T) {
 		{args: []string{"--review-only", "--max-tasks", "1"}, wantErr: true},
 		{args: []string{"--max-tasks=1", "--review-only"}, wantErr: true},
 		{args: []string{"--once"}, wantErr: true},
-		{args: []string{"gemini", "--debug"}, wantErr: true},        // --debug is not a known flag → error
+		{args: []string{"antigravity", "--debug"}, wantErr: true},   // --debug is not a known flag → error
 		{args: []string{"--debug-on-fail", "codex"}, wantErr: true}, // a who must LEAD; a trailing positional errors
 		// A bare non-target word is a PRESET NAME now (not an unknown-token error).
 		{args: []string{"frontier"}, wantPreset: "frontier"},
@@ -480,9 +480,9 @@ func TestLoopContinueCommandKeepsPeersAndLoopOptions(t *testing.T) {
 		preflightDefault bool
 		want             string
 	}{
-		{"peers and options", []string{"claude:haiku@personal", "--peer", "codex", "--peer", "gemini:gemini-2.5-pro/high",
+		{"peers and options", []string{"claude:haiku@personal", "--peer", "codex", "--peer", "antigravity:gemini-3.1-pro/high",
 			"--no-mcp", "--no-preflight", "--debug-on-fail", "--max-tasks", "1"}, true,
-			"coop loop claude:haiku@personal --peer codex --peer gemini:gemini-2.5-pro/high --no-mcp --no-preflight --debug-on-fail"},
+			"coop loop claude:haiku@personal --peer codex --peer antigravity:gemini-3.1-pro/high --no-mcp --no-preflight --debug-on-fail"},
 		{"preflight that loop.yaml leaves off", []string{"claude", "--preflight"}, false, "coop loop claude --preflight"},
 		// The next run reads loop.yaml's preflight again, so repeating the same choice adds nothing.
 		{"preflight loop.yaml already enables", []string{"claude", "--preflight"}, true, "coop loop claude"},
@@ -852,10 +852,10 @@ func TestACPInnerEmptyPresetSelectionClearsPositionalPreset(t *testing.T) {
 		ConfigDir: configDir, RepoOverride: t.TempDir(), HomeInBox: "/home/node", BoxHome: t.TempDir(),
 		BaseImage: "test-base", ImageOverride: "test-image", Homes: true, Egress: "none",
 	}
-	signInCred(t, cfg, "gemini", "default")
+	signInCred(t, cfg, "antigravity", "default")
 	recorder := filepath.Join(t.TempDir(), "runtime-args")
 	a := &app{cfg: cfg, rt: recordingRuntime(t, recorder), rtSet: true}
-	code, err := a.cmdACP([]string{"missing-positional-preset", "--peer", "gemini"})
+	code, err := a.cmdACP([]string{"missing-positional-preset", "--peer", "antigravity"})
 	if err != nil || code != 0 {
 		t.Fatalf("inner ACP clear = (%d, %v), want success without loading the positional preset", code, err)
 	}
@@ -879,7 +879,7 @@ func TestACPInnerSelectedPresetAndTargetReplaceLaunchState(t *testing.T) {
 roles:
   critic:
     mode: consult
-    agent: gemini:role-selected
+    agent: antigravity:role-selected
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -887,7 +887,7 @@ roles:
 		ConfigDir: t.TempDir(), RepoOverride: repo, HomeInBox: "/home/node", BoxHome: t.TempDir(),
 		BaseImage: "test-base", ImageOverride: "test-image", Homes: true, Egress: "none",
 	}
-	for _, provider := range []string{"claude", "codex", "gemini"} {
+	for _, provider := range []string{"antigravity", "claude", "codex"} {
 		signInCred(t, cfg, provider, "default")
 	}
 	recorder := filepath.Join(t.TempDir(), "runtime-args")
@@ -906,7 +906,7 @@ roles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"codex-acp", "COOP_CONSULT_CRITIC_TARGETS=gemini:role-selected", ":/usr/local/bin/coop-consult:ro"} {
+	for _, want := range []string{"codex-acp", "COOP_CONSULT_CRITIC_TARGETS=antigravity:role-selected", ":/usr/local/bin/coop-consult:ro"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("inner ACP selected assembly missing %q:\n%s", want, args)
 		}
@@ -1175,17 +1175,8 @@ func TestSpawnBoxKeepsNativeAuthInOpenACPAndRefusesItInFilteredACP(t *testing.T)
 		provider string
 		prepare  func(*testing.T, *config.Config)
 	}{
-		{name: "Gemini OAuth", provider: "gemini", prepare: func(t *testing.T, cfg *config.Config) {
-			dir := cfg.AgentProfileDir("gemini", "default")
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"security":{"auth":{"selectedType":"oauth-personal"}}}`), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "gemini-credentials.json"), []byte(`{"encrypted":"host-bound"}`), 0o600); err != nil {
-				t.Fatal(err)
-			}
+		{name: "Antigravity Google sign-in", provider: "antigravity", prepare: func(t *testing.T, cfg *config.Config) {
+			signInCred(t, cfg, "antigravity", "default")
 		}},
 		{name: "Grok API key", provider: "grok", prepare: func(t *testing.T, cfg *config.Config) {
 			if err := os.WriteFile(cfg.EnvFile(), []byte("XAI_API_KEY=host-key\n"), 0o600); err != nil {
@@ -1216,24 +1207,24 @@ func TestSpawnBoxKeepsNativeAuthInOpenACPAndRefusesItInFilteredACP(t *testing.T)
 
 func TestFilteredACPAccountBindingsPinTheSupervisorsProfiles(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	cfg.SetActiveProfile("gemini", "new-default")
-	bindings, err := applyACPAccountBindings(cfg, `{"codex":{"account":"work","default":"default"},"gemini":{"account":"portable","default":"default"}}`)
+	cfg.SetActiveProfile("antigravity", "new-default")
+	bindings, err := applyACPAccountBindings(cfg, `{"codex":{"account":"work","default":"default"},"antigravity":{"account":"portable","default":"default"}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.ActiveProfile("codex"); got != "work" {
 		t.Fatalf("Codex binding = %q, want work", got)
 	}
-	if got := cfg.ActiveProfile("gemini"); got != "portable" {
-		t.Fatalf("Gemini binding followed changed default: %q", got)
+	if got := cfg.ActiveProfile("antigravity"); got != "portable" {
+		t.Fatalf("Antigravity binding followed changed default: %q", got)
 	}
-	for _, raw := range []string{"", `{}`, `{"gemini":{}}`, `{"unknown":{"account":"default","default":"default"}}`} {
+	for _, raw := range []string{"", `{}`, `{"antigravity":{}}`, `{"unknown":{"account":"default","default":"default"}}`} {
 		if _, err := applyACPAccountBindings(cfg, raw); err == nil {
 			t.Fatalf("malformed account binding %q was accepted", raw)
 		}
 	}
 	p := &preset.Preset{LeadTargets: []agents.Target{{Provider: "codex"}}, Roles: []preset.Role{{
-		Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "gemini"}},
+		Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "antigravity"}},
 	}}}
 	if err := validateACPAccountBindings(cfg, box.RunSpec{Agent: "codex", Homes: true, Preset: p}, bindings); err != nil {
 		t.Fatal(err)
@@ -1318,9 +1309,9 @@ func TestExtractPeer(t *testing.T) {
 		{nil, nil, nil, false},
 		{[]string{"-p", "hi"}, nil, []string{"-p", "hi"}, false},
 		{[]string{"--peer", "codex"}, []string{"codex"}, nil, false},
-		{[]string{"--peer", "codex:gpt-5.5", "--peer", "gemini"}, []string{"codex:gpt-5.5", "gemini"}, nil, false},
+		{[]string{"--peer", "codex:gpt-5.5", "--peer", "antigravity"}, []string{"codex:gpt-5.5", "antigravity"}, nil, false},
 		{[]string{"--peer=codex", "-p", "hi"}, []string{"codex"}, []string{"-p", "hi"}, false},
-		{[]string{"-p", "hi", "--peer", "gemini"}, []string{"gemini"}, []string{"-p", "hi"}, false},
+		{[]string{"-p", "hi", "--peer", "antigravity"}, []string{"antigravity"}, []string{"-p", "hi"}, false},
 		// A valueless --peer errors (points at the repeatable form).
 		{[]string{"--peer"}, nil, nil, true},
 		{[]string{"--peer", "--other"}, nil, nil, true},
@@ -1347,7 +1338,7 @@ func TestExtractPeer(t *testing.T) {
 // (naming the peer); an empty list is no peers, no error.
 func TestResolvePeers(t *testing.T) {
 	dir := t.TempDir()
-	// claude authed (a credential file); codex/gemini not signed in.
+	// claude authed (a credential file); antigravity/codex not signed in.
 	cfg := &config.Config{ConfigDir: dir}
 	seedNativeFixture(t, cfg, "claude", "default")
 	a := &app{cfg: cfg}
@@ -1409,7 +1400,7 @@ func TestResolvePeersNamesTheFullPeerAndScansOnce(t *testing.T) {
 // claude" with "coop claude claude" reads as a refusal of the lead agent the command names.
 func TestUnknownPeerAgentNamesThePeerOption(t *testing.T) {
 	for _, tc := range []struct{ peer, want string }{
-		{"nope", "Choose claude, codex, gemini, or grok."},
+		{"nope", "Choose antigravity, claude, codex, or grok."},
 		{"clade:opus", "coop claude --peer claude:opus"},
 	} {
 		_, err := resolvePeerTargets("coop claude", []string{tc.peer}, agents.Names())
@@ -1509,7 +1500,7 @@ func TestParseExplicitList(t *testing.T) {
 		{name: "services normalized and de-duplicated", option: initServices, in: "Redis, POSTGRES redis", want: []string{"redis", "postgres"}},
 		{name: "unknown service", option: initServices, in: "postgres,mongo", wantErr: `Invalid value "mongo" for "--services" in "coop init"`},
 		{name: "none is standalone", option: initServices, in: "postgres,none", wantErr: `Value "none" must be used alone for "--services" in "coop init"`},
-		{name: "agents all", option: initAgentsOption(), in: "ALL", want: []string{"claude", "codex", "gemini", "grok"}},
+		{name: "agents all", option: initAgentsOption(), in: "ALL", want: []string{"antigravity", "claude", "codex", "grok"}},
 		{name: "agents grok", option: initAgentsOption(), in: "grok", want: []string{"grok"}},
 		{name: "agents normalized and de-duplicated", option: initAgentsOption(), in: "Codex claude,codex", want: []string{"codex", "claude"}},
 		{name: "unknown agent", option: initAgentsOption(), in: "claude,cursor", wantErr: `Invalid value "cursor" for "--agents" in "coop init"`},
@@ -1661,14 +1652,14 @@ func TestInitResultSentences(t *testing.T) {
 		{[]string{"claude"}, "Claude has instructions, skills, and one task queue.", "Claude can reach Anthropic."},
 		{[]string{"claude", "codex"}, "Claude and Codex share instructions, skills, and one task queue.", "Claude can reach Anthropic and Codex can reach OpenAI."},
 		{
-			[]string{"claude", "codex", "gemini"},
-			"Claude, Codex, and Gemini share instructions, skills, and one task queue.",
-			"Claude can reach Anthropic, Codex can reach OpenAI, and Gemini can reach Google.",
+			[]string{"antigravity", "claude", "codex"},
+			"Antigravity, Claude, and Codex share instructions, skills, and one task queue.",
+			"Antigravity can reach Google, Claude can reach Anthropic, and Codex can reach OpenAI.",
 		},
 		{
-			[]string{"claude", "codex", "gemini", "grok"},
-			"Claude, Codex, Gemini, and Grok share instructions, skills, and one task queue.",
-			"Claude can reach Anthropic, Codex can reach OpenAI, Gemini can reach Google, and Grok can reach xAI.",
+			[]string{"antigravity", "claude", "codex", "grok"},
+			"Antigravity, Claude, Codex, and Grok share instructions, skills, and one task queue.",
+			"Antigravity can reach Google, Claude can reach Anthropic, Codex can reach OpenAI, and Grok can reach xAI.",
 		},
 	}
 	for _, c := range cases {
@@ -1711,7 +1702,7 @@ func TestCleanACPChildEnv(t *testing.T) {
 	got := cleanACPChildEnv([]string{
 		"PATH=/bin",
 		"COOP_EGRESS=open",
-		"COOP_ACP_TARGET=gemini",
+		"COOP_ACP_TARGET=antigravity",
 		"COOP_ACP_PRESET=frontier",
 		"COOP_ACP_INNER=1",
 		"COOP_ACP_SUPERVISOR=stale",
@@ -1980,7 +1971,7 @@ func TestInitRejectsUnknownExplicitNamesBeforeWrites(t *testing.T) {
 		want string
 	}{
 		{name: "service", args: []string{"--services", "postgres,mongo"}, want: "Choose postgres, redis, or none."},
-		{name: "agent", args: []string{"--agents", "claude,cursor"}, want: "Choose claude, codex, gemini, grok, or all."},
+		{name: "agent", args: []string{"--agents", "claude,cursor"}, want: "Choose antigravity, claude, codex, grok, or all."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -2469,7 +2460,7 @@ func TestACPChildCaptureIsAPerChildReference(t *testing.T) {
 			t.Errorf("child capture %s is missing %q", first, want)
 		}
 	}
-	cleaned := cleanACPChildEnv([]string{box.SessionNetworkCaptureEnv + "=inherited", acpAccountBindingsEnv + `={"gemini":"other"}`, "PATH=/usr/bin"})
+	cleaned := cleanACPChildEnv([]string{box.SessionNetworkCaptureEnv + "=inherited", acpAccountBindingsEnv + `={"antigravity":"other"}`, "PATH=/usr/bin"})
 	if slices.ContainsFunc(cleaned, func(value string) bool { return strings.HasPrefix(value, box.SessionNetworkCaptureEnv+"=") }) {
 		t.Fatalf("an inherited network capture reached the child: %v", cleaned)
 	}
@@ -2535,7 +2526,7 @@ func TestPromptOptionWithNoPromptIsRefusedBeforeTheBox(t *testing.T) {
 	runs := map[string]func(a *app) (int, error){
 		"frontier": func(a *app) (int, error) { return a.launchPreset(lead, []string{"-p"}) },
 	}
-	for _, name := range []string{"claude", "codex", "gemini", "grok"} {
+	for _, name := range agents.Names() {
 		runs[name] = func(a *app) (int, error) { return a.launchAgent(name, []string{"-p"}) }
 		// A blank prompt is no prompt: `-p ""` started a box, and `-p "   "` made a model call.
 		runs[name+" empty"] = func(a *app) (int, error) { return a.launchAgent(name, []string{"-p", ""}) }

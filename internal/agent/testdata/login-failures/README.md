@@ -9,3 +9,10 @@ stdout, in its JSON result.
 `codex-workspace-routing.stdout` retains only the final stable error events captured from
 Codex 0.159.2 on 2026-10-01 with a closed synthetic ChatGPT credential. Reconnect counters,
 timestamps, request IDs and model-list/refresh chatter are omitted; no real credentials were used.
+
+`antigravity-rejected-key` is agy 1.5.24 refusing an invalid Gemini API key, reconstructed from the
+2026-12-05 qualification run (no real credentials): `.stderr` holds the `error:` line agy logged for
+that refusal and its `AGY_ERROR` line in the binary's own format; `.stdout` is the stream-json run
+shape the qualification recorded (init, the echoed prompt, then a result whose status is not
+SUCCESS and whose error carries the provider's message). Replace both with a byte capture from the
+`coop-clients` image when one is taken.

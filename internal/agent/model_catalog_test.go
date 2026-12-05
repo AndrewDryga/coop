@@ -72,7 +72,7 @@ func TestModelCatalogMalformedACPParity(t *testing.T) {
 	if got := ParseACPModelOption(json.RawMessage(mixed)); len(got) != 2 || got[0].ID != "opus" || got[1].ID != "sonnet" {
 		t.Fatalf("opportunistic partial decode lost valid entries: %v", got)
 	}
-	for _, provider := range []string{"claude", "gemini", "grok"} {
+	for _, provider := range []string{"antigravity", "claude", "grok"} {
 		ag, _ := Get(provider)
 		for _, malformed := range []string{
 			`{"id":"other","options":[{"value":12}]}`,

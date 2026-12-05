@@ -43,7 +43,7 @@ roles:
   fast:
     # Delegates edit files. The lead reviews, checks and commits their work.
     mode: delegate
-    agent: gemini:gemini-3.8-flash
+    agent: antigravity:gemini-4-hydrogen
     when: [boilerplate, bulk-edits, test-scaffolding, repo-survey]
     # These delegate settings only accept never.
     commit: never

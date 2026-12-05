@@ -140,10 +140,10 @@ func TestCompletionCandidates(t *testing.T) {
 	if got := a.completionCandidatesFor([]string{"loop"}, "grok:grok-4.5/"); !hasCand(got, "grok:grok-4.5/high") {
 		t.Errorf("effort-prefix completion missing grok:grok-4.5/high: %v", got)
 	}
-	// Gemini thinks at low or high only; completion offers exactly what the target would accept.
-	if got := a.completionCandidatesFor([]string{"loop"}, "gemini:gemini-3.8-flash/"); !hasCand(got, "gemini:gemini-3.8-flash/high") ||
-		!hasCand(got, "gemini:gemini-3.8-flash/low") || hasCand(got, "gemini:gemini-3.8-flash/medium") || hasCand(got, "gemini/xhigh") {
-		t.Errorf("gemini completion must offer exactly its expressible effort levels: %v", got)
+	// Antigravity passes every level to agy, which judges it against the model family.
+	if got := a.completionCandidatesFor([]string{"loop"}, "antigravity:gemini-3.8-flash/"); !hasCand(got, "antigravity:gemini-3.8-flash/high") ||
+		!hasCand(got, "antigravity:gemini-3.8-flash/low") || !hasCand(got, "antigravity:gemini-3.8-flash/medium") {
+		t.Errorf("antigravity completion must offer every effort level: %v", got)
 	}
 
 	for _, prev := range [][]string{{"fork", "work"}, {"fork", "work", "acp"}} {
@@ -443,7 +443,7 @@ func TestZshCompletionSuppressesOnlyCoopCorrection(t *testing.T) {
 	root := t.TempDir()
 	// The real collision: a Coop project holds a directory named after every agent it set up, so
 	// CORRECT_ALL reads `coop claude` as a misspelled `.claude`.
-	for _, dir := range []string{".claude", ".codex", ".gemini"} {
+	for _, dir := range []string{".claude", ".codex", ".grok"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -486,7 +486,7 @@ proc start_shell {zsh setup} {
 
 # Prove the fixture reproduces the reported correction before installing Coop's integration.
 start_shell $zsh "setopt correct_all"
-foreach agent {claude codex gemini} {
+foreach agent {claude codex grok} {
   send -- "coop $agent\r"
   expect {
     -re "correct '$agent' to '\\.$agent'" { send -- "n\r" }
@@ -509,7 +509,7 @@ expect {
 }
 
 # Every agent argument now reaches the shim with no correction prompt in the way.
-foreach agent {claude codex gemini} {
+foreach agent {claude codex grok} {
   send -- "coop $agent\r"
   expect {
     -re "correct '$agent' to '\\.$agent'" { puts stderr "coop $agent was still corrected"; exit 14 }

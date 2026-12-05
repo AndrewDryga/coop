@@ -2,8 +2,8 @@
 name: loop-provider-watchdog
 description: built-in attempts always stream; the watchdog is ARMED by default (10m/30m/2h) and trusts only decoder events, and the box's own process group makes redirected loops handle stop signals themselves
 subsystem: loop
-sources: [internal/loop/watchdog.go, internal/loop/watchdog_test.go, internal/box/supervisor/main.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/loop/loop.go, internal/loop/iteration.go, internal/loop/ratelimit.go, internal/agent/agent.go, internal/agent/grok.go, internal/box/run.go, internal/runtime/runtime.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/scripted_loop_watchdog_process_e2e_test.go]
-updated: 2026-11-29
+sources: [internal/loop/watchdog.go, internal/loop/watchdog_test.go, internal/box/supervisor/main.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/loop/streamjson_antigravity.go, internal/loop/loop.go, internal/loop/iteration.go, internal/loop/ratelimit.go, internal/agent/agent.go, internal/agent/grok.go, internal/box/run.go, internal/runtime/runtime.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/scripted_loop_watchdog_process_e2e_test.go]
+updated: 2026-12-05
 ---
 
 Every built-in loop/review/preflight attempt requests the provider's structured stream —
@@ -47,8 +47,9 @@ with three layers, in this order:
    open a tool; a `tool_result` creates end activity only when its `tool_use_id` matches that
    decoder's bounded accepted start. Unknown, unnamed-start, and duplicate results may still show
    a real failure but cannot move a deadline. Codex: a recognized item kind AND a
-   nonempty item id (that id is what every lifecycle event is keyed on). Gemini: nonempty
-   `content` for an assistant delta, nonempty `tool_id` for tool_use/tool_result. Grok: nonempty
+   nonempty item id (that id is what every lifecycle event is keyed on). Antigravity: nonempty
+   `text_delta` for an `agent_response` step, and a `step_index` to open (ACTIVE) or close a tool
+   step; the echoed `user_input` step is no progress. Grok: nonempty
    `data` for text and thought. Empty-but-schema-valid envelopes were free deadline resets before
    2026-08-09.
 2. **Bounded state** — everything the attempt retains per provider-supplied id is capped:
@@ -123,6 +124,8 @@ Traps the code doesn't obviously carry:
   an interrupted run stays `interrupted`, never a provider timeout.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI; recorded the antigravity decoder's validity rules
+  (`antigravityStreamDecoder.step`).
 - 2026-11-29 — Grok watchdog fixtures arm idle before opening a tool; pinned the false-positive trap against the decoder and process test.
 - 2026-11-17 — dated the client-version observations as captures and named the current pins (audit K3-5; checked the pins in internal/agent/codex.go, grok.go, claude.go).
 - 2026-11-17 — the 900s drain default lives in the box supervisor (`descendantTimeout`), which the

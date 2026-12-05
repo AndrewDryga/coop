@@ -432,126 +432,11 @@ func TestGenerateCodexQuotesNonBareNamesAndEscapes(t *testing.T) {
 	}
 }
 
-// geminiManagedValues are the upstream setting names GenerateGemini must pin, spelled here
-// independently of the generator: gemini-cli's settingsSchema.ts defaults all three to true.
-func geminiManagedValues(t *testing.T, got string) {
-	t.Helper()
-	var settings map[string]any
-	if err := json.Unmarshal([]byte(got), &settings); err != nil {
-		t.Fatalf("generated gemini settings are not valid JSON: %v\n%s", err, got)
-	}
-	general, _ := settings["general"].(map[string]any)
-	for _, key := range []string{"enableAutoUpdate", "enableAutoUpdateNotification"} {
-		if general[key] != false {
-			t.Errorf("general.%s = %v, want false", key, general[key])
-		}
-	}
-	privacy, _ := settings["privacy"].(map[string]any)
-	if privacy["usageStatisticsEnabled"] != false {
-		t.Errorf("privacy.usageStatisticsEnabled = %v, want false", privacy["usageStatisticsEnabled"])
-	}
-}
-
-func TestGenerateGeminiMerge(t *testing.T) {
-	existingBody := `{
-		"theme":"dark",
-		"general":{"enableAutoUpdate":true,"vimMode":true},
-		"privacy":{"usageStatisticsEnabled":true},
-		"context":{
-			"includeDirectories":["src"],
-			"fileFiltering":{"respectGitIgnore":true,"respectGeminiIgnore":true}
-		},
-		"mcpServers":{"old":{"command":"true"}}
-	}`
-	existing := writeTmp(t, "settings.json", existingBody)
-	got, _, err := GenerateGemini(writeTmp(t, "mcp.json", sample), existing)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out struct {
-		Theme      string                    `json:"theme"`
-		General    map[string]any            `json:"general"`
-		MCPServers map[string]map[string]any `json:"mcpServers"`
-		Context    struct {
-			IncludeDirectories []string       `json:"includeDirectories"`
-			FileFiltering      map[string]any `json:"fileFiltering"`
-		} `json:"context"`
-	}
-	if err := json.Unmarshal([]byte(got), &out); err != nil {
-		t.Fatalf("output is not valid JSON: %v\n%s", err, got)
-	}
-	if out.Theme != "dark" {
-		t.Error("existing top-level setting (theme) must be preserved")
-	}
-	// The host's explicit opt-in is replaced in the box; its unrelated sibling survives.
-	geminiManagedValues(t, got)
-	if out.General["vimMode"] != true {
-		t.Errorf("existing general setting must be preserved, got %v", out.General)
-	}
-	if len(out.Context.IncludeDirectories) != 1 || out.Context.IncludeDirectories[0] != "src" {
-		t.Errorf("existing nested setting must be preserved: %+v", out.Context.IncludeDirectories)
-	}
-	if got := out.Context.FileFiltering["respectGeminiIgnore"]; got != true {
-		t.Errorf("existing file-filtering setting must be preserved, got %v", got)
-	}
-	if got, ok := out.Context.FileFiltering["respectGitIgnore"]; !ok || got != false {
-		t.Errorf("context.fileFiltering.respectGitIgnore = %v, %v; want false, true", got, ok)
-	}
-	for _, name := range []string{"old", "ctx7", "sentry"} {
-		if _, ok := out.MCPServers[name]; !ok {
-			t.Errorf("server %q missing from merged settings", name)
-		}
-	}
-	if after, err := os.ReadFile(existing); err != nil {
-		t.Fatal(err)
-	} else if string(after) != existingBody {
-		t.Error("generating box settings must not mutate the user's host settings")
-	}
-}
-
-func TestGenerateGeminiWithoutMCP(t *testing.T) {
-	existingBody := `{"theme":"dark","context":{"includeDirectories":["src"],"fileFiltering":{"respectGitIgnore":true,"custom":"keep"}}}`
-	existing := writeTmp(t, "settings.json", existingBody)
-	got, _, err := GenerateGemini("", existing)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out struct {
-		Theme      string          `json:"theme"`
-		MCPServers json.RawMessage `json:"mcpServers"`
-		Context    struct {
-			IncludeDirectories []string       `json:"includeDirectories"`
-			FileFiltering      map[string]any `json:"fileFiltering"`
-		} `json:"context"`
-	}
-	if err := json.Unmarshal([]byte(got), &out); err != nil {
-		t.Fatalf("output is not valid JSON: %v\n%s", err, got)
-	}
-	if out.Theme != "dark" || len(out.Context.IncludeDirectories) != 1 || out.Context.IncludeDirectories[0] != "src" {
-		t.Errorf("existing settings were not preserved: %+v", out)
-	}
-	if got := out.Context.FileFiltering["custom"]; got != "keep" {
-		t.Errorf("existing file-filtering setting must be preserved, got %v", got)
-	}
-	if got, ok := out.Context.FileFiltering["respectGitIgnore"]; !ok || got != false {
-		t.Errorf("context.fileFiltering.respectGitIgnore = %v, %v; want false, true", got, ok)
-	}
-	geminiManagedValues(t, got)
-	if out.MCPServers != nil {
-		t.Errorf("settings-only generation must not add mcpServers: %s", out.MCPServers)
-	}
-	if after, err := os.ReadFile(existing); err != nil {
-		t.Fatal(err)
-	} else if string(after) != existingBody {
-		t.Error("generating box settings must not mutate the user's host settings")
-	}
-}
-
 func TestGenerateMalformed(t *testing.T) {
 	if _, _, err := GenerateCodex(writeTmp(t, "mcp.json", "{not json"), ""); err == nil {
 		t.Error("malformed mcp.json should error")
 	}
-	if _, _, err := GenerateGemini(filepath.Join(t.TempDir(), "missing.json"), ""); err == nil {
+	if _, _, err := GenerateAntigravity(filepath.Join(t.TempDir(), "missing.json")); err == nil {
 		t.Error("missing mcp.json should error")
 	}
 }
@@ -633,57 +518,6 @@ func TestConfigReadDistinguishesInitialAbsenceFromPostObservationRemoval(t *test
 	}
 }
 
-// A present-but-malformed existing gemini settings file must error (so box.Run skips wiring and
-// gemini keeps its real config), not silently produce a settings.json containing only mcpServers.
-func TestGenerateGeminiMalformedExistingErrors(t *testing.T) {
-	mcpFile := writeTmp(t, "mcp.json", sample)
-	if _, _, err := GenerateGemini(mcpFile, writeTmp(t, "settings.json", `{"theme":"dark", oops`)); err == nil {
-		t.Error("malformed existing settings.json should error, not discard the user's settings")
-	}
-	// Missing/empty existing is fine — nothing to merge onto.
-	if _, _, err := GenerateGemini(mcpFile, filepath.Join(t.TempDir(), "nope.json")); err != nil {
-		t.Errorf("missing existing settings should be ok, got %v", err)
-	}
-	if _, _, err := GenerateGemini(mcpFile, writeTmp(t, "empty.json", "  \n")); err != nil {
-		t.Errorf("empty existing settings should be ok, got %v", err)
-	}
-	for _, tc := range []struct {
-		name string
-		make func(*testing.T) string
-		want string
-	}{
-		{
-			name: "symlink",
-			make: func(t *testing.T) string {
-				target := writeTmp(t, "outside-settings.json", `{"theme":"dark"}`)
-				path := filepath.Join(t.TempDir(), "settings.json")
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatal(err)
-				}
-				return path
-			},
-			want: "symbolic link",
-		},
-		{
-			name: "fifo",
-			make: func(t *testing.T) string {
-				path := filepath.Join(t.TempDir(), "settings.json")
-				if err := syscall.Mkfifo(path, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				return path
-			},
-			want: "not a regular file",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := GenerateGemini(mcpFile, tc.make(t)); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("GenerateGemini existing %s error = %v, want %q", tc.name, err, tc.want)
-			}
-		})
-	}
-}
-
 // A server with neither command nor url is skipped, not emitted as a bodyless table that would
 // break Codex's whole config parse.
 func TestGenerateCodexSkipsTransportlessServer(t *testing.T) {
@@ -696,36 +530,6 @@ func TestGenerateCodexSkipsTransportlessServer(t *testing.T) {
 	}
 	if !strings.Contains(got, "[mcp_servers.good]") {
 		t.Errorf("valid server should remain, got:\n%s", got)
-	}
-}
-
-// A canonical HTTP/SSE server ({type, url, headers}) passes through to gemini's settings.json
-// verbatim — gemini honors that exact shape (verified against `gemini mcp add -t http/-t sse`), so
-// the raw passthrough is gemini-native. Locked in so a future GenerateGemini refactor can't break it.
-func TestGenerateGeminiHTTPPassthrough(t *testing.T) {
-	src := `{ "mcpServers": {
-		"emisar": { "type": "http", "url": "https://emisar.dev/api/mcp/rpc", "headers": { "Authorization": "Bearer emk-x" } },
-		"legacy": { "type": "sse",  "url": "https://legacy.example/sse",      "headers": { "X-Api-Key": "k" } }
-	} }`
-	got, _, err := GenerateGemini(writeTmp(t, "mcp.json", src), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var f struct {
-		MCPServers map[string]map[string]any `json:"mcpServers"`
-	}
-	if err := json.Unmarshal([]byte(got), &f); err != nil {
-		t.Fatalf("gemini settings not valid JSON: %v\n%s", err, got)
-	}
-	em := f.MCPServers["emisar"]
-	if em["type"] != "http" || em["url"] != "https://emisar.dev/api/mcp/rpc" {
-		t.Errorf("emisar type/url not preserved for gemini: %+v", em)
-	}
-	if h, ok := em["headers"].(map[string]any); !ok || h["Authorization"] != "Bearer emk-x" {
-		t.Errorf("emisar headers not preserved for gemini: %+v", em["headers"])
-	}
-	if f.MCPServers["legacy"]["type"] != "sse" {
-		t.Errorf("sse type not preserved for gemini: %+v", f.MCPServers["legacy"])
 	}
 }
 
@@ -868,17 +672,19 @@ X-Tenant = "one"
 	}
 }
 
-// Grok and Gemini expand ${VAR} in a header themselves, so every variable a header names is
-// required, as it is for Codex: the launch refuses an unset one and freezes its value, rather than
-// the client sending the literal text upstream. A name that is not a usable variable is refused.
-func TestGrokAndGeminiRequireEveryHeaderVariable(t *testing.T) {
+// Grok expands ${VAR} in a header itself, and Antigravity has the box fill it at launch, so every
+// variable a header names is required, as it is for Codex: the launch refuses an unset one and
+// freezes its value, rather than the client sending the literal text upstream. A name that is not a
+// usable variable is refused.
+func TestGrokAndAntigravityRequireEveryHeaderVariable(t *testing.T) {
 	src := `{ "mcpServers": {
 		"keyed": { "url": "https://a.example/mcp", "headers": { "X-Api-Key": "${API_KEY}", "X-Tenant": "tenant-${TENANT_ID}", "X-Plain": "one" } },
 		"bearer": { "url": "https://b.example/mcp", "bearer_token_env_var": "B_TOKEN" }
 	} }`
 	path := writeTmp(t, "mcp.json", src)
 	want := []string{"API_KEY", "B_TOKEN", "TENANT_ID"}
-	for client, generate := range map[string]func(string, string) (string, []string, error){"grok": GenerateGrok, "gemini": GenerateGemini} {
+	antigravity := func(path, _ string) (string, []string, error) { return GenerateAntigravity(path) }
+	for client, generate := range map[string]func(string, string) (string, []string, error){"grok": GenerateGrok, "antigravity": antigravity} {
 		_, required, err := generate(path, "")
 		if err != nil || !slices.Equal(required, want) {
 			t.Errorf("%s required env = %v, %v; want %v", client, required, err, want)
@@ -956,7 +762,7 @@ func TestMCPConsumersRejectAmbiguousAuthorization(t *testing.T) {
 	}{
 		{"Codex", func(path string) error { _, _, err := GenerateCodex(path, ""); return err }},
 		{"Grok", func(path string) error { _, _, err := GenerateGrok(path, ""); return err }},
-		{"Gemini", func(path string) error { _, _, err := GenerateGemini(path, ""); return err }},
+		{"Antigravity", func(path string) error { _, _, err := GenerateAntigravity(path); return err }},
 		{"ACP", func(path string) error { _, err := ACPServers(path, os.LookupEnv); return err }},
 		{"box snapshot", func(path string) error { _, _, err := ReadValidatedSnapshot(path); return err }},
 	}
@@ -1192,7 +998,7 @@ func TestControllerToolsBindingCannotBeShadowedBySharedConfiguration(t *testing.
 }
 
 // The task-tools binding renders for every consumer: claude reads the bound file directly, codex
-// gets a [mcp_servers.coop-tasks] stdio table, gemini merges the same JSON shape, and ACP gets the
+// gets a [mcp_servers.coop-tasks] stdio table, antigravity a command/args entry, and ACP gets the
 // stdio server (no "type" key, which its adapter reads as stdio).
 func TestTaskToolsBindingRendersForEveryConsumer(t *testing.T) {
 	snapshot, err := BindTaskTools([]byte(`{"other":{"preserved":true},"mcpServers":{"shared":{"command":"true"}}}`), "/coop/tasks/mcp.sock")
@@ -1224,12 +1030,21 @@ func TestTaskToolsBindingRendersForEveryConsumer(t *testing.T) {
 	if !strings.Contains(codex, "[mcp_servers.coop-tasks]\ncommand = \"socat\"\nargs = [\"STDIO\", \"UNIX-CONNECT:/coop/tasks/mcp.sock\"]") {
 		t.Fatalf("codex TOML = %s", codex)
 	}
-	gemini, _, err := GenerateGemini(file, "")
+	antigravity, _, err := GenerateAntigravity(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(gemini, `"coop-tasks"`) || !strings.Contains(gemini, `"socat"`) {
-		t.Fatalf("gemini settings = %s", gemini)
+	var agy struct {
+		Servers map[string]struct {
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(antigravity), &agy); err != nil {
+		t.Fatal(err)
+	}
+	if tasks := agy.Servers[TaskToolsServer]; tasks.Command != "socat" || strings.Join(tasks.Args, " ") != "STDIO UNIX-CONNECT:/coop/tasks/mcp.sock" {
+		t.Fatalf("antigravity mcp_config.json = %s", antigravity)
 	}
 	servers, err := ACPServers(file, nil)
 	if err != nil {

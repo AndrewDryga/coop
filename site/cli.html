@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -56,7 +56,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -108,9 +108,9 @@
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#coop-run-run-a-command-in-the-box">coop run</a></li>
 <li><a href="#coop-shell-open-a-shell-in-the-box">coop shell</a></li>
+<li><a href="#coop-antigravity-run-antigravity-in-the-box">coop antigravity</a></li>
 <li><a href="#coop-claude-run-claude-in-the-box">coop claude</a></li>
 <li><a href="#coop-codex-run-codex-in-the-box">coop codex</a></li>
-<li><a href="#coop-gemini-run-gemini-in-the-box">coop gemini</a></li>
 <li><a href="#coop-grok-run-grok-in-the-box">coop grok</a></li>
 <li><a href="#coop-login-sign-in-to-an-agent">coop login</a></li>
 <li><a href="#coop-credentials-show-and-manage-your-agent-accounts">coop credentials</a></li>
@@ -214,7 +214,10 @@ THE BOX: an isolated environment for running commands in this project
   coop shell                        open a shell in the box
 
 RUN AGENTS: work with a coding agent or a team of agents
-  coop &lt;claude|codex|gemini|grok&gt;   start Claude, Codex, Gemini, or Grok
+  coop antigravity                  start Antigravity
+  coop claude                       start Claude
+  coop codex                        start Codex
+  coop grok                         start Grok
   coop &lt;preset&gt;                     run agents together using a preset
   coop &lt;target&gt; --peer &lt;target&gt;...  start with read-only peer agents
 
@@ -351,7 +354,36 @@ NETWORK ACCESS
   offline, the project&#39;s network rules do not apply to that run.
 
 For more details see:
-  coop help net</code></pre></div></section><section class="doc-section reference-section" id="coop-claude-run-claude-in-the-box"><h2>coop claude: run Claude in the box</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop claude: run Claude in the box code example" tabindex="0"><code>Usage:
+  coop help net</code></pre></div></section><section class="doc-section reference-section" id="coop-antigravity-run-antigravity-in-the-box"><h2>coop antigravity: run Antigravity in the box</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop antigravity: run Antigravity in the box code example" tabindex="0"><code>Usage:
+  coop antigravity[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;] [&lt;options&gt;]
+      [-- &lt;antigravity-args&gt;...]
+
+OPTIONS
+  --peer &lt;target&gt;        start a read-only peer agent (no @account); repeatable
+  -p &#34;&lt;prompt&gt;&#34;          run one prompt and exit
+  --                     pass all remaining arguments directly to Antigravity
+
+NETWORK OPTIONS
+  --egress &lt;mode&gt;        network access: filtered (default), open or offline
+  --allow-domain &lt;host&gt;  allow TLS to this exact host on port 443; repeatable
+  --egress-rules &lt;path&gt;  add the network rules in this file
+  --ssh &lt;host&gt;[:&lt;port&gt;]  let ssh sign in to this host with a key from your
+                         SSH agent, after you confirm; repeatable
+
+EXAMPLES
+  coop antigravity
+  coop antigravity:gemini-4-hydrogen
+  coop antigravity:gemini-4-hydrogen/high@work
+  coop antigravity -p &#34;fix the failing test&#34;
+  coop antigravity -- --help
+
+MODELS AND ACCOUNTS
+  coop models antigravity       list Antigravity models
+  coop credentials antigravity  list Antigravity accounts
+  coop login antigravity        sign in to Antigravity
+
+For a guide to using multiple models and providers together:
+  coop help presets</code></pre></div></section><section class="doc-section reference-section" id="coop-claude-run-claude-in-the-box"><h2>coop claude: run Claude in the box</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop claude: run Claude in the box code example" tabindex="0"><code>Usage:
   coop claude[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;] [&lt;options&gt;] [-- &lt;claude-args&gt;...]
 
 OPTIONS
@@ -407,34 +439,6 @@ MODELS AND ACCOUNTS
   coop login codex        sign in to Codex
 
 For a guide to using multiple models and providers together:
-  coop help presets</code></pre></div></section><section class="doc-section reference-section" id="coop-gemini-run-gemini-in-the-box"><h2>coop gemini: run Gemini in the box</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop gemini: run Gemini in the box code example" tabindex="0"><code>Usage:
-  coop gemini[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;] [&lt;options&gt;] [-- &lt;gemini-args&gt;...]
-
-OPTIONS
-  --peer &lt;target&gt;        start a read-only peer agent (no @account); repeatable
-  -p &#34;&lt;prompt&gt;&#34;          run one prompt and exit
-  --                     pass all remaining arguments directly to Gemini
-
-NETWORK OPTIONS
-  --egress &lt;mode&gt;        network access: filtered (default), open or offline
-  --allow-domain &lt;host&gt;  allow TLS to this exact host on port 443; repeatable
-  --egress-rules &lt;path&gt;  add the network rules in this file
-  --ssh &lt;host&gt;[:&lt;port&gt;]  let ssh sign in to this host with a key from your
-                         SSH agent, after you confirm; repeatable
-
-EXAMPLES
-  coop gemini
-  coop gemini:gemini-3.8-flash
-  coop gemini:gemini-3.8-flash/high@work
-  coop gemini -p &#34;fix the failing test&#34;
-  coop gemini -- --help
-
-MODELS AND ACCOUNTS
-  coop models gemini       list Gemini models
-  coop credentials gemini  list Gemini accounts
-  coop login gemini        sign in to Gemini
-
-For a guide to using multiple models and providers together:
   coop help presets</code></pre></div></section><section class="doc-section reference-section" id="coop-grok-run-grok-in-the-box"><h2>coop grok: run Grok in the box</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop grok: run Grok in the box code example" tabindex="0"><code>Usage:
   coop grok[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;] [&lt;options&gt;] [-- &lt;grok-args&gt;...]
 
@@ -466,7 +470,7 @@ For a guide to using multiple models and providers together:
   coop help presets</code></pre></div></section><section class="doc-section reference-section" id="coop-login-sign-in-to-an-agent"><h2>coop login: sign in to an agent</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop login: sign in to an agent code example" tabindex="0"><code>Usage: coop login &lt;agent&gt;[@&lt;account&gt;]
 
 AGENTS
-  claude  codex  gemini  grok
+  antigravity  claude  codex  grok
 
 EXAMPLES
   coop login claude
@@ -530,7 +534,7 @@ Remove account: coop help credentials rm</code></pre></div></section><section cl
 EXAMPLES
   coop credentials codex build import
   coop credentials codex work export</code></pre></div></section><section class="doc-section reference-section" id="coop-models-list-models-available-to-each-agent"><h2>coop models: list models available to each agent</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop models: list models available to each agent code example" tabindex="0"><code>Usage:
-  coop models [claude|codex|gemini|grok] [--refresh]
+  coop models [antigravity|claude|codex|grok] [--refresh]
 
 LIST MODELS
   coop models                   all agents
@@ -552,10 +556,7 @@ SET REASONING EFFORT
   coop codex:gpt-6-astra/high
   coop codex/high
 
-  Claude, Codex, and Grok pass the level to their own CLI.
-  Gemini takes low or high as its thinking setting, on models Coop can map.
-  A thinking setting you saved for a model in your Gemini settings takes
-  precedence.
+  Antigravity, Claude, Codex, and Grok pass the level to their own CLI.
 
 CHOOSE AN ACCOUNT
   Add @account after the model. A --peer target takes no @account: peers use
@@ -1785,7 +1786,7 @@ COOP SETS UP
   - An optional starter Docker Compose file for project services.
 
 OPTIONS
-  --agents &lt;list&gt;       set up Claude, Codex, Gemini, Grok, or all
+  --agents &lt;list&gt;       set up Antigravity, Claude, Codex, Grok, or all
                         default: agents you are signed in to
 
   --services [&lt;list&gt;]   add Postgres, Redis, or both
@@ -1886,7 +1887,7 @@ EDITOR SETUP
   Your editor must support ACP, the Agent Client Protocol.
 
   Without an agent or preset, Coop starts the first signed-in provider in
-  Claude, Codex, Gemini, Grok order, using its default account. You can
+  Antigravity, Claude, Codex, Grok order, using its default account. You can
   change the provider in the editor&#39;s Provider menu after connecting.
   With no provider signed in, run coop login &lt;agent&gt;, then reconnect your
   editor.
@@ -1907,9 +1908,9 @@ SWITCHING AGENTS
   Account changes keep the conversation with the same provider.
 
   With filtered networking, only compatible providers and presets are offered.
-  Claude, Codex, Gemini and Grok support it. Gemini needs a Google sign-in or
-  a Gemini API key, not Vertex AI. Switching never changes this session&#39;s
-  network rules.
+  Antigravity, Claude, Codex and Grok support it. Antigravity needs a Google
+  sign-in or a Gemini API key, not Vertex AI. Switching never changes this
+  session&#39;s network rules.
 
 PROJECT BOX
   With filtered networking the editor connects even when this project&#39;s box

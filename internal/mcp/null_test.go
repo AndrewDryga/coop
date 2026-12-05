@@ -10,11 +10,11 @@ import (
 func TestMCPNullServerDefinitionIsRejected(t *testing.T) {
 	path := writeTmp(t, "mcp.json", `{"mcpServers":{"broken":null}}`)
 	for name, run := range map[string]func() error{
-		"Codex":    func() error { _, _, err := GenerateCodex(path, ""); return err },
-		"Grok":     func() error { _, _, err := GenerateGrok(path, ""); return err },
-		"Gemini":   func() error { _, _, err := GenerateGemini(path, ""); return err },
-		"ACP":      func() error { _, err := ACPServers(path, os.LookupEnv); return err },
-		"snapshot": func() error { _, _, err := ReadValidatedSnapshot(path); return err },
+		"Codex":       func() error { _, _, err := GenerateCodex(path, ""); return err },
+		"Grok":        func() error { _, _, err := GenerateGrok(path, ""); return err },
+		"Antigravity": func() error { _, _, err := GenerateAntigravity(path); return err },
+		"ACP":         func() error { _, err := ACPServers(path, os.LookupEnv); return err },
+		"snapshot":    func() error { _, _, err := ReadValidatedSnapshot(path); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -26,17 +26,6 @@ func TestMCPNullServerDefinitionIsRejected(t *testing.T) {
 				t.Fatalf("null server error = %v, want named invalid definition", err)
 			}
 		})
-	}
-}
-
-func TestGenerateGeminiRejectsNullExistingSettings(t *testing.T) {
-	defer func() {
-		if p := recover(); p != nil {
-			t.Fatalf("null existing settings panicked: %v", p)
-		}
-	}()
-	if _, _, err := GenerateGemini("", writeTmp(t, "settings.json", "null")); err == nil {
-		t.Fatal("present null settings must be rejected before generated defaults overwrite them")
 	}
 }
 

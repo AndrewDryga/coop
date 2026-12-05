@@ -123,7 +123,7 @@ func TestRunSelectsCompleteNativeHomesWithoutAccountMounts(t *testing.T) {
 				}
 				scoped := cfg.WithNativeHomes(map[string]string{name: home})
 				mounts := mountedWritables(scoped, RunSpec{Agent: name, Homes: true, ShareACPSessions: acp})
-				if len(mounts) != 1 || mounts[0].Host != home || mounts[0].Box != "/home/node/."+name {
+				if len(mounts) != 1 || mounts[0].Host != home || mounts[0].Box != "/home/node/"+agents.HomeDir(name) {
 					t.Fatalf("not one complete native home: %+v", mounts)
 				}
 				if strings.Contains(home, "/profiles/") {

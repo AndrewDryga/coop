@@ -504,7 +504,7 @@ func (f *filteredExecution) credentialBrokerMounts(artifacts compositionArtifact
 	}
 	for i, route := range f.broker.plan.routes {
 		if route.shadowMarker != "" {
-			if err := write("{}\n", filepath.Join(homeInBox, "."+route.provider, route.shadowMarker), "credential marker shadow"); err != nil {
+			if err := write("{}\n", filepath.Join(homeInBox, agents.HomeDir(route.provider), route.shadowMarker), "credential marker shadow"); err != nil {
 				return nil, paths, err
 			}
 		}

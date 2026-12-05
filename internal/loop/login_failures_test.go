@@ -25,11 +25,8 @@ func classifyCapture(t *testing.T, provider string, stdout, stderr []byte) strin
 	}
 	dec.flush()
 	var filter *stderrLineFilter
-	switch provider {
-	case "codex":
+	if provider == "codex" {
 		filter = newCodexStderrFilter(&diagnostic)
-	case "gemini":
-		filter = newGeminiStderrFilter(&diagnostic)
 	}
 	if filter == nil {
 		diagnostic.Write(stderr)
@@ -63,7 +60,7 @@ func TestPinnedClientsRefusedLoginsAreAuthenticationFailures(t *testing.T) {
 		{"codex", "codex-not-logged-in"},
 		{"codex", "codex-rejected-key"},
 		{"codex", "codex-workspace-routing"},
-		{"gemini", "gemini-rejected-key"},
+		{"antigravity", "antigravity-rejected-key"},
 		{"grok", "grok-rejected-login"},
 	} {
 		stdout, stderr := readCapture(t, c.capture)
@@ -90,8 +87,8 @@ var loginNearMisses = []struct{ provider, stdout string }{
 		`{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}`},
 	{"codex", `{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"workspace routing discovery unauthorized (401)"}}` + "\n" +
 		`{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}`},
-	{"gemini", `{"type":"message","role":"assistant","content":"API key not valid is the error you saw"}` + "\n" +
-		`{"type":"result","status":"error","error":{"type":"unknown","message":"[API Error: 500 internal]"}}`},
+	{"antigravity", `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"API key not valid is the error you saw"}}` + "\n" +
+		`{"event":"result","result":{"status":"ERROR","error":"agent executor error: generating and executing: Error 500, Message: internal"}}`},
 	{"grok", `{"type":"text","data":"the payload says \"http_status\": 401"}` + "\n" +
 		`{"type":"error","message":"Internal error: {\n  \"message\": \"boom\",\n  \"http_status\": 500\n}"}`},
 }
@@ -138,7 +135,7 @@ func TestRoleWrappersJudgeRefusedLoginsLikeTheLoop(t *testing.T) {
 		{"claude", "claude-not-logged-in"}, {"claude", "claude-rejected-key"},
 		{"codex", "codex-not-logged-in"}, {"codex", "codex-rejected-key"},
 		{"codex", "codex-workspace-routing"},
-		{"gemini", "gemini-rejected-key"}, {"grok", "grok-rejected-login"},
+		{"antigravity", "antigravity-rejected-key"}, {"grok", "grok-rejected-login"},
 	} {
 		stdout, stderr := readCapture(t, c.capture)
 		judge(c.capture, c.provider, stdout, stderr)

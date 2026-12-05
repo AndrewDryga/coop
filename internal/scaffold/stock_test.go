@@ -18,7 +18,7 @@ func TestStockMatchesEveryFileInitWrites(t *testing.T) {
 		toolVersions            string
 		member                  string
 	}{
-		{name: "every agent, detected languages", langs: []string{"go", "rust"}, agents: []string{"claude", "codex", "gemini"}},
+		{name: "every agent, detected languages", langs: []string{"go", "rust"}, agents: []string{"antigravity", "claude", "codex", "grok"}},
 		{name: "no agent, typed languages and services", langs: []string{"rust", "go"}, services: []string{"redis", "postgres"},
 			toolVersions: "erlang 29.0.1\nelixir 1.20.0-otp-29\n"},
 		{name: "neutral gate, one service, a member", agents: []string{"claude"}, services: []string{"postgres"}, member: "api"},

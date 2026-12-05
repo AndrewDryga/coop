@@ -3,7 +3,7 @@ name: website
 description: site/ is static and partly generated; tools/gendocs owns index.html, orchestrator.html, the docs menu and search index, and the docs' terminal regions, which copy real CLI output; the night board, code-block, cache-bust and social-card traps
 subsystem: website
 sources: [.github/workflows/pages.yml, tools/gendocs/references.go, tools/gendocs/references_test.go, tools/gendocs/search.go, tools/gendocs/docsmap_test.go, docs/README.md, site/search-index.json, tools/site/reference.tpl.html, docs/networking.md, site/networking.html, tools/site/sandbox-guide.tpl.html, tools/site/overnight-guide.tpl.html, site/sandbox-guide.html, site/overnight-guide.html, tools/gendocs/site.go, tools/gendocs/scenes.go, tools/gendocs/site_test.go, tools/lifecyclebench/main.go, tools/servicesbench/main.go, tools/site/index.tpl.html, tools/site/orchestrator.tpl.html, site/index.html, site/orchestrator.html, site/docs.html, site/README.md, site/assets/css/site.css, site/assets/css/orchestrator.css, site/assets/js/site.js, site/assets/js/orchestrator.js, tools/aligncomments/main.go, internal/cli/eval_cmd_test.go]
-updated: 2026-11-30
+updated: 2026-12-05
 ---
 
 The homepage and docs are static files in `site/`, published by `.github/workflows/pages.yml` once
@@ -94,7 +94,7 @@ column on narrow phones. Every page's menu lists Sandbox, Orchestrator (the owne
 The agent picker rewrites `data-cmd` login, run and loop. TestEveryStartCommandFollowsTheAgentPicker
 parses both landing pages: each command owns one copy source, button and status line, its one
 rewritable span sits directly in the copy source and copies the Claude default, the picker offers
-claude, codex, gemini and grok with Claude chosen, and site.js's picker table names every step a
+claude, codex, antigravity and grok with Claude chosen, and site.js's picker table names every step a
 page uses. Nothing executes site.js: its Node fixture went with the repository's non-Go tooling
 (owner, 2026-10-15), so a click, clipboard or keyboard regression shows only in a browser.
 orchestrator.js's header comment still names gen_site.py: editing it changes the asset hash and
@@ -245,6 +245,8 @@ Orchestrator board at morning (`og-orchestrator.png`). They and the icons, drawn
 nothing. A site test checks each landing page names its committed card.
 
 ## Changelog
+- 2026-12-05 — the agent picker offers antigravity in Gemini's place; the Gemini CLI sandbox page is now
+  antigravity-cli-sandbox (template and page).
 - 2026-11-30 — platform fences (` ```sh macos ` / ` ```sh linux `) render as one tabbed example;
   the reader's platform pick is shared by every tab group on the site.
 - 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task

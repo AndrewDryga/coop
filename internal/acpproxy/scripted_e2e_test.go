@@ -946,7 +946,12 @@ func signInScriptedProfile(t *testing.T, tmp, provider, profile string) {
 		t.Fatal(err)
 	}
 	for name, data := range nativeauth.Files(t, provider, profile) {
-		if err := os.WriteFile(filepath.Join(stage, name), data, 0600); err != nil {
+		path := filepath.Join(stage, name)
+		// agy keeps its sign-in in a folder of its home.
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -21,7 +21,7 @@ func TestLockedClientsAreCompletePinnedAndFresh(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(closure.Clients) != 8 || len(closure.Files) != 21 || closure.ClientRoot != "/opt/coop/clients" || len(closure.Digest) != 64 || closure.Digest == previous {
+		if len(closure.Clients) != 8 || len(closure.Files) != 12 || closure.ClientRoot != "/opt/coop/clients" || len(closure.Digest) != 64 || closure.Digest == previous {
 			t.Fatal("incomplete or platform-ambiguous closure", closure.Digest)
 		}
 		previous = closure.Digest
@@ -36,9 +36,11 @@ func TestLockedClientsAreCompletePinnedAndFresh(t *testing.T) {
 		if err := toml.Unmarshal(closure.Files["system/etc/codex/managed_config.toml"], &codex); err != nil || codex.CheckForUpdateOnStartup == nil || *codex.CheckForUpdateOnStartup {
 			t.Fatalf("codex managed config does not switch the update check off: %v", err)
 		}
-		var gemini struct{ General map[string]bool }
-		if err := json.Unmarshal(closure.Files["system/etc/gemini-cli/settings.json"], &gemini); err != nil || gemini.General["enableAutoUpdate"] || gemini.General["enableAutoUpdateNotification"] || len(gemini.General) != 2 {
-			t.Fatalf("gemini system settings do not switch updates off: %v %v", gemini, err)
+		// agy has no updater switch: its binary is installed where its updater cannot write.
+		for name := range closure.Files {
+			if strings.HasPrefix(name, "system/etc/gemini") {
+				t.Fatalf("the removed Gemini CLI's files are still in the image: %s", name)
+			}
 		}
 		for _, client := range closure.Clients {
 			script := string(closure.Files["launchers/"+client.Binary])
@@ -89,11 +91,17 @@ func TestLockedClosureRejectsMutableOrInconsistentInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 			packages := lock["packages"].(map[string]any)
-			name := "node_modules/" + c.Clients[0].Package
+			// The registry sorts antigravity (a native client) first; the npm cases change the first npm
+			// client and the ACP variant beside it.
+			npm := slices.IndexFunc(c.Clients, func(client LockedClient) bool { return client.Package != "" })
+			if npm < 0 || c.Clients[npm+1].Package == "" || c.Clients[npm].Provider != c.Clients[npm+1].Provider {
+				t.Fatalf("no npm client pair in the closure: %+v", c.Clients)
+			}
+			name := "node_modules/" + c.Clients[npm].Package
 			item := packages[name].(map[string]any)
 			switch change {
 			case "floating-root":
-				c.Files["package.json"] = bytes.ReplaceAll(c.Files["package.json"], []byte(c.Clients[0].Version), []byte("latest"))
+				c.Files["package.json"] = bytes.ReplaceAll(c.Files["package.json"], []byte(c.Clients[npm].Version), []byte("latest"))
 			case "lock-root-drift":
 				item["version"] = "999.0.0"
 			case "missing-root":
@@ -109,17 +117,22 @@ func TestLockedClosureRejectsMutableOrInconsistentInputs(t *testing.T) {
 			case "bad-path":
 				packages["node_modules/../../escape"] = item
 			case "bad-exec":
-				c.Clients[0].Exec = []string{"/workspace/claude"}
+				c.Clients[npm].Exec = []string{"/workspace/claude"}
 			case "bad-env":
-				c.Clients[0].UnsetEnv = []string{"KEY; exit 0"}
+				c.Clients[npm].UnsetEnv = []string{"KEY; exit 0"}
 			case "duplicate-binary":
-				c.Clients[1].Binary = c.Clients[0].Binary
+				c.Clients[npm+1].Binary = c.Clients[npm].Binary
 			case "duplicate-variant":
-				c.Clients[1].Client = c.Clients[0].Client
+				c.Clients[npm+1].Client = c.Clients[npm].Client
 			case "conflicting-shared-binary":
 				c.Clients[len(c.Clients)-1].Exec = []string{"/opt/coop/clients/native/other"}
 			case "conflicting-shared-package":
-				c.Clients[len(c.Clients)-4].Binary = "other-gemini"
+				// No pinned client shares an npm package between its variants now, so declare a second,
+				// different user of one; the lock lists its binary, so only the shared-package rule can refuse it.
+				shadow := c.Clients[npm]
+				shadow.Provider, shadow.Binary = "shadow", "shadow-claude"
+				item["bin"].(map[string]any)["shadow-claude"] = "bin/claude.exe"
+				c.Clients = append(c.Clients, shadow)
 			case "bad-native-digest":
 				c.Clients[len(c.Clients)-1].NativeArtifact.SHA256 = strings.Repeat("0", 63)
 			case "bad-native-url":
@@ -131,7 +144,7 @@ func TestLockedClosureRejectsMutableOrInconsistentInputs(t *testing.T) {
 			case "native-tar-without-member":
 				c.Clients[len(c.Clients)-1].NativeArtifact.URL = strings.TrimSuffix(c.Clients[len(c.Clients)-1].NativeArtifact.URL, ".gz") + ".tar.gz"
 			case "clobber-node":
-				c.Clients[0].Binary = "node"
+				c.Clients[npm].Binary = "node"
 			case "missing-native-lock":
 				delete(packages, "node_modules/@anthropic-ai/claude-code-linux-arm64")
 			}
@@ -235,6 +248,24 @@ func TestProviderBundlesCarryFunctionNotChatter(t *testing.T) {
 	}
 	if want := []string{"auth.x.ai", "cli-chat-proxy.grok.com", "code.grok.com"}; !slices.Equal(domains, want) || grok.Version != NetworkBundleVersion {
 		t.Fatalf("grok core = %v under %s; want %v under %s (a different set needs its own NetworkBundleVersion)", domains, grok.Version, want, NetworkBundleVersion)
+	}
+	// agy's sign-in reaches Code Assist and Google's user info; its API key, the Gemini API alone. Its
+	// download host, update host and telemetry intake are refused either way.
+	for mode, want := range map[string][]string{"": {"daily-cloudcode-pa.googleapis.com", "www.googleapis.com"}, "api-key": {"generativelanguage.googleapis.com"}} {
+		antigravity, err := antigravityAgent{}.NetworkBundle(NetworkBundleInput{Client: egress.ClientCLI, AuthMode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		domains = domains[:0]
+		for _, rule := range antigravity.Core {
+			domains = append(domains, rule.To.Domain)
+		}
+		if !slices.Equal(domains, want) || antigravity.Version != NetworkBundleVersion {
+			t.Fatalf("antigravity %q core = %v (%s) under %s; want %v under %s", mode, domains, antigravity.AuthMode, antigravity.Version, want, NetworkBundleVersion)
+		}
+	}
+	if _, err := (antigravityAgent{}).NetworkBundle(NetworkBundleInput{Client: egress.ClientCLI, AuthMode: antigravityOAuth}); err == nil {
+		t.Fatal("antigravity served a filtered bundle for an auth mode it does not name")
 	}
 }
 
@@ -351,5 +382,20 @@ func TestDocsExamplesPinTheQualifiedClients(t *testing.T) {
 	}
 	if downloads != examples {
 		t.Errorf("docs/box.md has %d client examples but %d grok downloads", examples, downloads)
+	}
+	// So is Antigravity's, from the same pinned vendor build the image installs.
+	agy := 0
+	for i, line := range lines {
+		_, rest, ok := strings.Cut(line, "\"$url/")
+		if !ok || !strings.Contains(rest, "$agy.tar.gz") {
+			continue
+		}
+		if build, _, _ := strings.Cut(rest, "/"); build != antigravityVersion+"-"+antigravityBuild {
+			t.Errorf("docs/box.md:%d downloads agy %s, want the qualified %s-%s", i+1, build, antigravityVersion, antigravityBuild)
+		}
+		agy++
+	}
+	if agy != examples {
+		t.Errorf("docs/box.md has %d client examples but %d agy downloads", examples, agy)
 	}
 }

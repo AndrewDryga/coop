@@ -375,7 +375,7 @@ live-process-control: ## Deterministic tests of the tagged live-provider harness
 	@tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' 0; go test -c -tags acpe2e -o "$$tmp" ./internal/acpproxy/
 
 provider-live-e2e: ## Opt-in read-only upstream CLI probe (set COOP_LIVE_TARGETS=provider,...)
-	@test -n "$$COOP_LIVE_TARGETS" || { echo 'COOP_LIVE_TARGETS is required (for example: codex,gemini@work)'; exit 2; }
+	@test -n "$$COOP_LIVE_TARGETS" || { echo 'COOP_LIVE_TARGETS is required (for example: codex,antigravity@work)'; exit 2; }
 	@go test -timeout 30m -tags providerlivee2e -run '^TestProviderLiveCompatibility$$' -count=1 -v ./internal/cli/
 
 provider-live-e2e-all: ## Strict read-only upstream CLI probe for every registered provider
@@ -383,7 +383,7 @@ provider-live-e2e-all: ## Strict read-only upstream CLI probe for every register
 		go test -timeout 30m -tags providerlivee2e -run '^TestProviderLiveCompatibility$$' -count=1 -v ./internal/cli/
 
 provider-resume-live-e2e: ## Opt-in two-process native session resume (set COOP_LIVE_TARGETS=provider,...)
-	@test -n "$$COOP_LIVE_TARGETS" || { echo 'COOP_LIVE_TARGETS is required (for example: codex,gemini@work)'; exit 2; }
+	@test -n "$$COOP_LIVE_TARGETS" || { echo 'COOP_LIVE_TARGETS is required (for example: codex,antigravity@work)'; exit 2; }
 	@go test -timeout 30m -tags providerlivee2e -run '^TestProviderResumeLiveCompatibility$$' -count=1 -v ./internal/cli/
 
 provider-resume-live-e2e-all: ## Strict two-process native session resume for every provider
@@ -399,7 +399,7 @@ provider-network-live-e2e-all: ## Strict filtered-egress provider probe for ever
 		go test -timeout 55m -tags providerlivee2e -run '^TestProviderNetworkLiveCompatibility$$' -count=1 -v ./internal/cli/
 
 provider-loop-live-e2e: ## Opt-in one-attempt live provider task completion (set COOP_LIVE_TARGETS=provider,...)
-	@test -n "$$COOP_LIVE_TARGETS" || { echo 'COOP_LIVE_TARGETS is required (for example: codex,gemini@work)'; exit 2; }
+	@test -n "$$COOP_LIVE_TARGETS" || { echo 'COOP_LIVE_TARGETS is required (for example: codex,antigravity@work)'; exit 2; }
 	@go test -timeout 30m -tags providerlivee2e -run '^TestProviderLoopLiveCompatibility$$' -count=1 -v ./internal/cli/
 
 provider-loop-live-e2e-all: ## Strict one-attempt task completion for every registered provider
@@ -407,7 +407,7 @@ provider-loop-live-e2e-all: ## Strict one-attempt task completion for every regi
 		go test -timeout 30m -tags providerlivee2e -run '^TestProviderLoopLiveCompatibility$$' -count=1 -v ./internal/cli/
 
 provider-consult-live-e2e: ## Opt-in four-provider real coop-consult probe (four peer CLI sessions)
-	@test -n "$$COOP_LIVE_TARGETS" || { echo 'COOP_LIVE_TARGETS is required (claude,codex,gemini,grok in that order)'; exit 2; }
+	@test -n "$$COOP_LIVE_TARGETS" || { echo 'COOP_LIVE_TARGETS is required (antigravity,claude,codex,grok in that order)'; exit 2; }
 	@go test -timeout 30m -tags providerlivee2e -run '^TestProviderConsultLiveCompatibility$$' -count=1 -v ./internal/cli/
 
 provider-consult-live-e2e-all: ## Strict real coop-consult probe for every provider
@@ -434,13 +434,13 @@ review-writes-e2e: ## Review mount-isolation e2e (needs Docker; pulls a small te
 	@docker image inspect alpine:3.24.4 >/dev/null 2>&1 || docker pull alpine:3.24.4
 	@go test -tags reviewwritee2e -run '^TestReviewWritesDockerRuntime$$' -count=1 -v ./internal/box/
 
-native-roles-e2e: ## Offline role discovery for Codex/Gemini/Grok; Claude validates explicit role files (needs locked image)
+native-roles-e2e: ## Offline role discovery for Codex/Grok; Claude validates explicit role files (needs locked image)
 	@go test -tags boxruntimee2e -run '^TestRuntimeNativeRolesAreCheckedByPinnedClients$$' -count=1 -v ./internal/box/
 
-skills-e2e: ## Offline skill discovery for Codex/Gemini/Grok; Claude validates skill layout (needs locked image)
+skills-e2e: ## Offline skill discovery for Codex/Grok; Claude validates skill layout (needs locked image)
 	@go test -tags boxruntimee2e -run '^TestRuntimeSharedSkillsAreCheckedByPinnedClients$$' -count=1 -v ./internal/box/
 
-mcp-e2e: ## Offline shared MCP handshake for Codex/Gemini/Grok; Claude is live-only (needs locked image)
+mcp-e2e: ## Offline shared MCP handshake for Codex/Grok; Claude is live-only (needs locked image)
 	@go test -tags boxruntimee2e -run '^TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient$$' -count=1 -v ./internal/box/
 
 box-runtime-e2e: ## Init/reaping, signal, and entrypoint descendant-supervision contracts (set COOP_RUNTIME=docker)

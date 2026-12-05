@@ -2,8 +2,8 @@
 name: mcp-authority-projection
 description: one validated shared snapshot fans out to native configs, direct command args, nested wrappers, and ACP without widening credential scope
 subsystem: box
-sources: [internal/mcp/mcp.go, internal/mcp/broker.go, internal/config/config.go, internal/box/mcp_broker.go, internal/box/open_broker.go, internal/networkgateway/open_broker.go, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/box/auth.go, internal/box/run.go, internal/box/mcp_env.go, internal/box/taskchannel.go, internal/consult/wrapper.go, internal/preset/wrapper.go, internal/sessionsvc/acp.go, internal/cli/acp_cmd.go, internal/cli/eval_loop.go, internal/acpproxy/mcp.go, internal/acpproxy/proxy.go, internal/box/launch_sections.go, internal/box/credential_broker.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/runtime/runtime.go, internal/box/filtered.go]
-updated: 2026-11-25
+sources: [internal/mcp/mcp.go, internal/mcp/broker.go, internal/config/config.go, internal/box/mcp_broker.go, internal/box/open_broker.go, internal/networkgateway/open_broker.go, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/box/auth.go, internal/box/run.go, internal/box/mcp_env.go, internal/box/taskchannel.go, internal/consult/wrapper.go, internal/preset/wrapper.go, internal/sessionsvc/acp.go, internal/cli/acp_cmd.go, internal/cli/eval_loop.go, internal/acpproxy/mcp.go, internal/acpproxy/proxy.go, internal/box/launch_sections.go, internal/box/credential_broker.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/runtime/runtime.go, internal/box/filtered.go]
+updated: 2026-12-05
 ---
 
 `COOP_MCP_FILE` is one host authority, but a box has four different consumers. `box.Run` captures
@@ -59,25 +59,25 @@ serves task tools — a loop work box, or an interactive agent session in a proj
 — it merges the reserved `coop-tasks` STDIO server
 (`{"command":"socat","args":["STDIO","UNIX-CONNECT:/coop/tasks/mcp.sock"]}`) into the same
 validated snapshot before the per-run artifact is written, so every projection — claude
-`--mcp-config`, codex TOML, gemini settings, ACP `session/new` — carries it unchanged. Unlike
+`--mcp-config`, codex TOML, agy's `mcp_config.json`, ACP `session/new` — carries it unchanged. Unlike
 `controller-tools` it needs no bearer token: the socket is mounted only into this run's box, so the
 mount is the authority. See [[in-box-task-channel]] for why the transport is a helper-container
 socket and not HTTP.
 
 The generated native configs are also where the MANAGED-CLIENT defaults live, so codex's
-`config.toml` and gemini's `settings.json` overlays exist for every box that mounts that home,
+`config.toml` overlay exists for every box that mounts that home,
 shared MCP or not (`box.Run` asks each in-scope adapter's `MCP` even with `MCPFile` blanked). Codex's
 opens with `mcp.CodexManagedDefaults` — `check_for_update_on_startup = false`, `analytics.enabled =
 false`, the three `otel.*` exporters `"none"` — then the host profile's bytes verbatim minus the
 keys the box owns (and minus native `[mcp_servers.*]` only when shared MCP is active; without it the
 profile's own servers stay authoritative); the removal is proven by re-parse and a spelling the
-textual strip cannot remove (quoted or array table) is refused by name, like the MCP forms. Gemini's
-forces `general.enableAutoUpdate`, `general.enableAutoUpdateNotification` and
-`privacy.usageStatisticsEnabled` to false beside the file-filtering override. Grok uses its own
+textual strip cannot remove (quoted or array table) is refused by name, like the MCP forms.
+Antigravity's `mcp_config.json` is mounted only with shared MCP (`antigravityAgent.MCP`) and has no
+managed block: agy has no such settings. Grok uses its own
 `mcp.GenerateGrok` server writer and gets no managed block: its CLI does not know Codex's keys.
 Grok accepts literal HTTP headers and expands `${VAR}` in header values, so the renderer translates
-`bearer_token_env_var` to Authorization while returning the required name for the same private
-environment capture Gemini uses. Grok and Gemini return every `${VAR}` a header names too
+`bearer_token_env_var` to Authorization while returning the required name for the private
+environment capture (`captureRequiredMCPEnv`). Grok and Antigravity return every `${VAR}` a header names too
 (`headerEnvNames`), not only the bearer one, so all three clients follow one rule: an unset header
 variable refuses the launch by name and its value is frozen, instead of the literal text going
 upstream. A reference that is not a usable variable name is refused, as for Codex. Codex takes headers too, in two exclusive tables: a literal value
@@ -90,8 +90,9 @@ would report the miss. A value that mixes text with a reference is refused: `htt
 verbatim, so it would travel upstream as the literal characters.
 
 Transport is the other asymmetry. Grok speaks legacy SSE for real (`grok mcp add -t sse` writes
-`type = "sse"`, which the renderer now carries through instead of dropping), and Claude's and
-Gemini's clients decide for themselves. Codex's client accepts an SSE declaration and then drives
+`type = "sse"`, which the renderer now carries through instead of dropping), and Claude's client
+decides for itself. Antigravity speaks only streamable HTTP, so `mcp.GenerateAntigravity` refuses an
+SSE declaration by name. Codex's client accepts an SSE declaration and then drives
 the server as streamable HTTP with no warning, and `@agentclientprotocol/codex-acp` throws
 `invalidRequest` on one — which fails `session/new` entirely, so a single legacy server takes down a
 session carrying working ones. Coop therefore refuses SSE for Codex on BOTH paths, naming the
@@ -104,24 +105,21 @@ the client rather than granted or hidden: [[provider-bundles-carry-function-not-
 
 Sign-in is deliberately not a coding session. `RunSpec.Login` selects `Agent.LoginConfig`, skips
 the shared MCP snapshot and project mount, and mounts only the selected credential home plus its
-managed login controls. Gemini keeps user `settings.json` writable so native Google selection can
-survive its relaunch; image-owned `/etc/gemini-cli/login.json` retains managed defaults and denies MCP via
-`mcp.allowed: []`, while `--extensions none` prevents extension activation. Native system merges
-do not replace a user's server map with an empty map, and v0.59's remote-admin merge supersedes
-local `admin` controls: neither is a substitute for the empty allowlist. Project services, ports,
-instructions and preset/peer tools do not belong in login. Network admission still applies.
-Gemini 0.62 rejects a system file or ancestor owned by a nonroot user or writable by group/others.
-Login and effort files therefore belong in the image, not runtime mounts below the model home.
+managed login controls (Antigravity's `LoginConfig` is empty: `agy acp --login` loads no MCP).
+Project services, ports, instructions and preset/peer tools do not belong in login. Network
+admission still applies.
 
-Gemini's native schema rejects canonical `bearer_token_env_var`. Its renderer converts that field
-to `headers.Authorization: "Bearer ${NAME}"` and returns the required variable names (with every
-other header's `${VAR}`); it never
-stores token values in settings. Before a provider launch, `captureRequiredMCPEnv` resolves those
-names from the assembled, credential-scoped runtime environment and freezes nonempty values in a
-private temporary env file, removing their explicit argv overrides. Missing or blank values stop
-the launch: Gemini itself leaves a missing placeholder literal, so interpolation alone is not a
-denial check. Normal, ACP and nested Gemini all use this boundary. This check happens after setup,
-before the provider; it does not promise that no daemon or sidecar was started.
+agy's `mcp_config.json` has no `bearer_token_env_var` and sends header values exactly as written:
+it expands no `${VAR}`. `mcp.GenerateAntigravity` converts the field to
+`headers.Authorization: "Bearer ${NAME}"` and returns the required variable names (with every other
+header's `${VAR}`). Before a provider launch, `captureRequiredMCPEnv` resolves those names from the
+assembled, credential-scoped runtime environment and freezes nonempty values in a private temporary
+env file, removing their explicit argv overrides; missing or blank values stop the launch. Its mount
+is marked `ResolveEnv`, so `box.Run` fills each reference with the value the box carries
+(`mcp.ResolveHeaderReferences` over `mcpStandIns.lookup`: a broker stand-in, else the kept value)
+into a per-run file that never enters the account's home. agy's ACP server reads the same mounted
+file (`ACPMCPServers` is empty). This check happens after setup, before the provider; it does not
+promise that no daemon or sidecar was started.
 
 **Filtered runs broker bearer servers** (`box/mcp_broker.go`, `mcp/broker.go`). Every
 secret-bearing server `mcp.SecretServers` finds becomes a route of the run's credential broker after
@@ -225,6 +223,9 @@ including `${...}` syntax; Codex does not run a second expansion after the share
 Native Codex TOML still owns its distinct exact-reference restriction.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI. Rewrote the Gemini settings, login-control and
+  header paragraphs for agy's `mcp_config.json`: SSE refused, headers filled at launch through
+  `ResolveEnv` and `mcp.ResolveHeaderReferences`, no managed block, empty `LoginConfig`.
 
 - 2026-11-25 — Codex ACP 2.11.0 reported every forwarded native name as a failed startup even
   when the tool worked. A local Responses and MCP fixture confirmed a native-only tool call and a

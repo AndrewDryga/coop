@@ -111,7 +111,7 @@ var logoPath = regexp.MustCompile(`<path d="([^"]+)"`)
 // markSprite holds each provider mark's path once per page; every mark() points at it.
 func markSprite(root string) (string, error) {
 	sprite := `<svg class="sprite" aria-hidden="true">`
-	for _, slug := range []string{"claude", "openai", "gemini", "grok"} {
+	for _, slug := range []string{"claude", "openai", "antigravity", "grok"} {
 		logo, err := os.ReadFile(filepath.Join(root, "tools", "site", "logos", slug+".svg"))
 		if err != nil {
 			return "", err
@@ -385,7 +385,7 @@ var terminalSources = map[string]terminalSource{
 		shape("Protecting secrets"), shape("{} hidden from the box", "hidden from the box", `"secret path"`),
 		shape("Connecting account"), shape("{} · Signed in", `"Signed in"`), shape("Configuring network access"),
 		shape("{} endpoints allowed"), shape("Everything else blocked"), shape("Starting {} · setup took {}", `"Starting "`, `"setup took "`)}},
-	"credentials": {goFiles: []string{"internal/cli/profiles.go"}, examples: []string{"Claude", "Codex", "Gemini", "Grok"},
+	"credentials": {goFiles: []string{"internal/cli/profiles.go"}, examples: []string{"Antigravity", "Claude", "Codex", "Grok"},
 		shapes: []lineShape{shape("Accounts available to Coop"),
 			shape("{}   refreshed {}  default", `"refreshed "`, `pal.Dim("default")`), shape("{}   refreshed {}", `"refreshed "`),
 			shape("No accounts. Sign in: coop login {}", `"  No accounts. Sign in: %s\n"`, `"coop login "`)}},

@@ -1,0 +1,370 @@
+package agent
+
+import (
+	"encoding/json"
+	"io"
+	"slices"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/mcp"
+)
+
+// antigravityAgent runs Google's Antigravity CLI (agy), a closed native binary. Its client keeps
+// everything under ~/.gemini — state in antigravity-cli/, MCP servers, skills and subagents in
+// config/ — and headless runs offer no way to move it, so the adapter's home is .gemini.
+type antigravityAgent struct{}
+
+func init() { register(antigravityAgent{}) }
+
+func (antigravityAgent) Name() string        { return "antigravity" }
+func (antigravityAgent) HomeDir() string     { return ".gemini" }
+func (antigravityAgent) SkillsCapable() bool { return true }
+func (antigravityAgent) DisplayName() string { return "Antigravity CLI" }
+func (antigravityAgent) Vendor() string      { return "Google" }
+
+const (
+	antigravityVersion = "1.5.24"
+	// antigravityBuild names the vendor's build of antigravityVersion in its download path.
+	antigravityBuild  = "5270640559783936"
+	antigravityBinary = lockedClientRoot + "/native/agy"
+	// antigravityState is the client's own folder inside its home.
+	antigravityState = "antigravity-cli"
+)
+
+// LockedClients pins one vendor archive per platform. The image checks the archive's digest,
+// extracts only its antigravity binary, and installs it read-only, which also keeps agy's
+// background updater from replacing it: the updater skips a folder it cannot write.
+func (antigravityAgent) LockedClients(platform ClientPlatform) []LockedClient {
+	if !platform.valid() {
+		return nil
+	}
+	dir, file, digest := "linux-arm", "cli_linux_arm64", "f52384af98841b81c8ed47748301688a3df011e47da67c5f0592c525a64f2a36"
+	if platform.Architecture == "amd64" {
+		dir, file, digest = "linux-x64", "cli_linux_x64", "65bbc9ed7e880eece4a7ff8a81c16fd7f469010384080708a531cf3f1fe1520e"
+	}
+	client := LockedClient{Version: antigravityVersion, Binary: "agy", Exec: []string{antigravityBinary}, SetupFile: antigravityFamilySetup,
+		RequiredExecutables: []LockedExecutable{{Path: antigravityBinary, Version: antigravityVersion}},
+		NativeArtifact: &LockedNativeArtifact{
+			URL:    "https://storage.googleapis.com" + antigravityArtifactPath(antigravityVersion, dir, file),
+			SHA256: digest, Destination: antigravityBinary, Member: "antigravity",
+		}}
+	cli, acp := client, client
+	cli.Client, acp.Client = egress.ClientCLI, egress.ClientACP
+	return []LockedClient{cli, acp}
+}
+
+func antigravityArtifactPath(version, dir, file string) string {
+	return "/antigravity-public/antigravity-cli/" + version + "-" + antigravityBuild + "/" + dir + "/" + file + ".tar.gz"
+}
+
+// UpdateControls: agy has no switch for its updater. The read-only install above is what stops it,
+// and no network rule ever admits its update host. The image carries the launcher's family setup.
+func (antigravityAgent) UpdateControls() UpdateControls {
+	return UpdateControls{Files: []SystemFile{{Path: antigravityFamilySetup, Content: antigravityFamilyScript}}}
+}
+
+// Stream: agy reports each step's start and end under its step index in step_update events.
+func (antigravityAgent) Stream() StreamSpec {
+	return StreamSpec{Format: StreamAntigravityJSON, Flags: []string{"--output-format", "stream-json"}, TrailingArgs: 2}
+}
+
+// base is agy without its permission prompts: the box is the sandbox, as with the other agents.
+func (antigravityAgent) base(cfg *config.Config) []string {
+	b := cfg.Cmd("COOP_ANTIGRAVITY_CMD", "agy --dangerously-skip-permissions")
+	if len(b) == 0 {
+		b = []string{"agy"}
+	}
+	return withEffort(withModel(b, cfg.ModelFor("antigravity")), antigravityAgent{}, cfg.EffortFor("antigravity"))
+}
+
+func (a antigravityAgent) Interactive(cfg *config.Config) []string { return a.base(cfg) }
+
+// LaunchArgs changes nothing: agy's own -p already runs one prompt and exits.
+func (antigravityAgent) LaunchArgs(typed, native []string) []string {
+	return slices.Concat(typed, native)
+}
+
+var antigravityValueFlags = []string{"--model", "--effort", "--mode", "--settings", "--add-dir", "--agent", "-r", "--resume", "--conversation", "--input-format", "--print-timeout", "--sandbox"}
+
+func (antigravityAgent) InteractiveInvocation(cmd []string) bool {
+	return nativeInteractiveCommand(cmd, []string{"-p", "--print", "--prompt", "--output-format", "--help", "-h", "--version", "-v",
+		"acp", "agent", "agents", "changelog", "conversations", "install", "mcp", "models", "plugin", "plugins", "remote-control", "update", "usage"}, antigravityValueFlags)
+}
+
+// OnePrompt is -p, --print or --prompt: one prompt, then exit.
+func (antigravityAgent) OnePrompt(cmd []string) bool {
+	return onePromptCommand(cmd, "-p", "--print", "--prompt")
+}
+
+func (a antigravityAgent) Headless(cfg *config.Config, prompt string) []string {
+	return append(a.base(cfg), "-p", prompt)
+}
+
+// HeadlessSession starts a conversation, or continues one agy chose. agy cannot start one under an
+// ID Coop picks, so a new session ignores id and its ID comes from the stream's init event, as Codex's
+// does.
+func (a antigravityAgent) HeadlessSession(cfg *config.Config, prompt, id string, resume bool) ([]string, bool) {
+	if !resume {
+		return a.Headless(cfg, prompt), true
+	}
+	if !ValidSessionID(id) {
+		return nil, false
+	}
+	return append(a.base(cfg), "--conversation", id, "-p", prompt), true
+}
+
+// ACP is agy's own server. Telemetry is off there (its one switch); the model is applied per session.
+func (antigravityAgent) ACP(*config.Config) []string {
+	return []string{"agy", "acp", "--disable-telemetry"}
+}
+
+// ACPFinalChunk: agy streams no separate commentary phase, so every assistant chunk is answer text.
+func (antigravityAgent) ACPFinalChunk(json.RawMessage) bool    { return true }
+func (antigravityAgent) ACPProgressChunk(json.RawMessage) bool { return false }
+
+// ACPMissingTranscript is agy's answer to loading a conversation it does not have.
+func (antigravityAgent) ACPMissingTranscript(nativeID, detail string) bool {
+	return detail == "Session not found: "+nativeID
+}
+
+// ACPRateLimitSignals: a quota hit is the Google API status RESOURCE_EXHAUSTED.
+func (antigravityAgent) ACPRateLimitSignals() []ACPSignal {
+	return []ACPSignal{{Value: "RESOURCE_EXHAUSTED"}}
+}
+
+// ACPSessionSettings: agy takes a model by session/set_model; its ACP command carries none.
+func (antigravityAgent) ACPSessionSettings(target Target) []ACPSessionSetting {
+	if target.Model == "" {
+		return nil
+	}
+	return []ACPSessionSetting{{Method: ACPSetModel, Value: target.Model}}
+}
+
+func (antigravityAgent) PresetSessionID() bool { return false }
+
+// StartSession ignores id: agy names its own conversations.
+func (a antigravityAgent) StartSession(cfg *config.Config, _ string) []string {
+	return a.Interactive(cfg)
+}
+
+// Resume continues exactly the persisted conversation, never "the latest": a loop or consult in the
+// same folder could be the latest.
+func (a antigravityAgent) Resume(cfg *config.Config, home, ws, id string) ([]string, bool) {
+	if ValidSessionID(id) && slices.Contains(antigravitySessionIDs(home, ws), id) {
+		return append(a.base(cfg), a.ResumeArgs(id)...), true
+	}
+	return a.Interactive(cfg), false
+}
+
+func (antigravityAgent) ResumeArgs(id string) []string { return []string{"--conversation", id} }
+
+func (antigravityAgent) SessionIDs(home, cwd string) []string {
+	return antigravitySessionIDs(home, cwd)
+}
+
+// ProducesSession: every agy run but a maintenance subcommand starts or continues a conversation.
+func (antigravityAgent) ProducesSession(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "acp", "agent", "agents", "changelog", "conversations", "install", "mcp", "models", "plugin", "plugins", "remote-control", "update", "usage", "--help", "-h", "--version", "-v":
+			return false
+		}
+	}
+	return true
+}
+
+func (antigravityAgent) WatchSessions(home, cwd string) func() []string {
+	before := antigravitySessionIDs(home, cwd)
+	return func() []string {
+		var out []string
+		for _, id := range antigravitySessionIDs(home, cwd) {
+			if !slices.Contains(before, id) {
+				out = append(out, id)
+			}
+		}
+		// A continued conversation keeps its ID; the folder's last one is the run's.
+		if last := antigravityLastConversation(home, cwd); last != "" && !slices.Contains(out, last) {
+			out = append(out, last)
+		}
+		return out
+	}
+}
+
+// Login is agy's own Google sign-in: it prints a link and takes the pasted code, so it works in a box.
+func (antigravityAgent) Login(*config.Config) []string { return []string{"agy", "acp", "--login"} }
+
+func (antigravityAgent) LoginConfig(*config.Config) (MCPConfig, error) { return MCPConfig{}, nil }
+
+// Models are agy's model families; each takes an effort. Illustrative — any ID agy accepts works, and
+// the catalog depends on the account: a free Google sign-in offers gemini-4-hydrogen alone (seen live,
+// 2026-12-05), which an API key offers too, so it is the example every account can run.
+func (antigravityAgent) Models() []string {
+	return []string{"gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.1-pro"}
+}
+
+func (antigravityAgent) ExampleModel() string { return "gemini-4-hydrogen" }
+func (antigravityAgent) ModelEnv() string     { return "" }
+
+// Effort is agy's --effort. agy refuses a level the model family does not have before it sends
+// anything, naming the family, so Coop passes every level through.
+func (antigravityAgent) Effort() EffortSpec {
+	return EffortSpec{Style: EffortFlagSplit, Flag: "--effort"}
+}
+func (antigravityAgent) EffortEnv() string { return "" }
+
+// InstructionFile: agy reads ~/.gemini/AGENTS.md as the user's own instructions, and a project's
+// AGENTS.md itself. It also reads GEMINI.md, so a project needs no second name for the same file.
+func (antigravityAgent) InstructionFile() string { return "AGENTS.md" }
+
+// NativeSubagents: agy loads user subagents from ~/.gemini/config/agents/<name>.md.
+func (antigravityAgent) NativeSubagents() NativeSubagentSupport {
+	return NativeSubagentSupport{HomeDir: ".gemini/config/agents", Render: renderAntigravitySubagent}
+}
+
+func renderAntigravitySubagent(role NativeSubagent) (filename, content string) {
+	return role.Name + ".md", nativeMarkdown(role.Prompt, [2]string{"name", role.Name},
+		[2]string{"description", role.Description}, [2]string{"model", role.Model})
+}
+
+// Scaffold: agy reads a project's skills, subagents and workflows from .agents/.
+func (antigravityAgent) Scaffold() ScaffoldSpec {
+	return ScaffoldSpec{Project: ScaffoldLayout{Dir: ".agents"}}
+}
+
+func (antigravityAgent) ModelCatalog() ModelCatalogSpec {
+	return ModelCatalogSpec{ParseACP: func(raw json.RawMessage) []Model {
+		var doc acpModelCatalog
+		if json.Unmarshal(raw, &doc) != nil {
+			return nil
+		}
+		return ParseACPAvailableModels(doc.Models)
+	}}
+}
+
+func (antigravityAgent) ReviewOutput(raw string, _ ReviewOutputContract) (string, bool) {
+	return raw, true
+}
+func (antigravityAgent) ReviewFooterLine(string) bool       { return false }
+func (antigravityAgent) PlainOutputProbe() PlainOutputProbe { return nil }
+
+// AuthMarker: a signed-in home holds agy's token file; GEMINI_API_KEY selects the Gemini API.
+func (antigravityAgent) AuthMarker() (file, envKey string) {
+	return antigravityTokenFile, "GEMINI_API_KEY"
+}
+
+// HostCredential is zero: coop login antigravity is agy's own Google sign-in, and an API key comes
+// from the coop env file, as for Claude and Codex.
+func (antigravityAgent) HostCredential() HostCredentialSpec { return HostCredentialSpec{} }
+
+// CredentialEnvKeys: agy reads only GEMINI_API_KEY, and only with modelProvider "gemini".
+func (antigravityAgent) CredentialEnvKeys() []string { return []string{"GEMINI_API_KEY"} }
+
+// ActiveCredentialEnvKeys offers the key unless the account is signed in: a signed-in home gets no
+// env authority.
+func (a antigravityAgent) ActiveCredentialEnvKeys(_ string, markerPresent bool) []string {
+	if markerPresent {
+		return nil
+	}
+	return a.CredentialEnvKeys()
+}
+
+// CredentialBroker is the API-key route: agy honors GOOGLE_GEMINI_BASE_URL like Gemini CLI did.
+func (antigravityAgent) CredentialBroker() CredentialBrokerSpec {
+	return CredentialBrokerSpec{
+		CredentialEnv: "GEMINI_API_KEY",
+		BaseURLEnv:    "GOOGLE_GEMINI_BASE_URL",
+		Upstream:      "generativelanguage.googleapis.com",
+		Header:        "x-goog-api-key",
+		Method:        "POST",
+		Path:          "/v1beta/models/",
+		PathPrefix:    true,
+		AllowQuery:    true,
+		Port:          443,
+	}
+}
+
+// MCP mounts agy's mcp_config.json. agy sends header values as written — it expands no ${VAR} — so
+// the host fills each referenced variable from the run's environment into a file that exists only
+// for the run and never enters the account's home.
+func (antigravityAgent) MCP(cfg *config.Config, _ string) (MCPConfig, error) {
+	if cfg.MCPFile == "" {
+		return MCPConfig{}, nil
+	}
+	content, requiredEnv, err := mcp.GenerateAntigravity(cfg.MCPFile)
+	if err != nil {
+		return MCPConfig{}, err
+	}
+	return MCPConfig{Mounts: []MCPMount{{Content: content, BoxPath: cfg.HomeInBox + "/.gemini/config/mcp_config.json", ResolveEnv: true}}, RequiredEnv: requiredEnv}, nil
+}
+
+// ACPMCPServers is nil: agy's ACP server reads the mounted mcp_config.json, so passing the servers
+// again would register each twice.
+func (antigravityAgent) ACPMCPServers(MCPConfig, string, func(string) (string, bool)) (mcp.SessionServers, error) {
+	return mcp.SessionServers{}, nil
+}
+
+func (antigravityAgent) EnsureDefaults(*config.Config, string) error { return nil }
+func (antigravityAgent) DefaultsPublication(*config.Config) ([]ConfigPublication, error) {
+	return nil, nil
+}
+func (antigravityAgent) HomeFallbacks() []HomeFallback { return nil }
+
+// BoxEnv is empty: agy has no telemetry switch outside ACP, so the broker refuses its telemetry host.
+func (antigravityAgent) BoxEnv(string) []string { return nil }
+
+// antigravityConversation is the ID of one agy conversation: a UUID.
+func antigravityConversation(id string) bool { return ValidSessionID(id) }
+
+// antigravityLastConversation is the conversation agy last ran in cwd, from its own record of that.
+func antigravityLastConversation(home, cwd string) string {
+	root, err := openAntigravityRoot(home, "cache")
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	f, err := openSessionMetadata(root, "last_conversations.json")
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var last map[string]string
+	if json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&last) != nil {
+		return ""
+	}
+	if id := last[cwd]; antigravityConversation(id) {
+		return id
+	}
+	return ""
+}
+
+// antigravitySessionIDs lists the conversations agy keeps for cwd: those its summary database
+// places in that folder, plus the folder's last one.
+func antigravitySessionIDs(home, cwd string) []string {
+	ids := antigravityWorkspaceConversations(home, cwd)
+	if last := antigravityLastConversation(home, cwd); last != "" && !slices.Contains(ids, last) {
+		ids = append(ids, last)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// NetworkBundle: the hosts agy calls with the selected credential, by family — the Gemini API for a
+// key, Code Assist and Google's user info for a sign-in (captured through a logging broker). The
+// sign-in's renewal stays on the host, and agy's update host is never listed.
+func (a antigravityAgent) NetworkBundle(input NetworkBundleInput) (egress.Bundle, error) {
+	sources := []string{"https://storage.googleapis.com" + antigravityArtifactPath(antigravityVersion, "linux-arm", "cli_linux_arm64")}
+	if input.AuthMode == "api-key" {
+		return directNetworkBundle(a.Name(), "api-key", input, []string{"generativelanguage.googleapis.com"}, sources)
+	}
+	return directNetworkBundle(a.Name(), "access-file", input, []string{antigravityCodeAssist, "www.googleapis.com"}, sources)
+}
+
+// NetworkAuthSelection: a signed-in account is served through its token file; otherwise the
+// account's Gemini API key.
+func (antigravityAgent) NetworkAuthSelection(_ string, markerPresent bool) (NetworkAuthSelection, error) {
+	if markerPresent {
+		return NetworkAuthSelection{AuthMode: "access-file"}, nil
+	}
+	return NetworkAuthSelection{AuthMode: "api-key", EnvKey: "GEMINI_API_KEY"}, nil
+}

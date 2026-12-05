@@ -295,8 +295,8 @@ func adapterProvider(args []string) (string, error) {
 		return "claude", nil
 	case "codex-acp":
 		return "codex", nil
-	case "gemini":
-		return "gemini", nil
+	case "agy":
+		return "antigravity", nil
 	case "grok":
 		return "grok", nil
 	default:

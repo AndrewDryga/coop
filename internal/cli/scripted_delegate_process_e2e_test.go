@@ -155,7 +155,7 @@ func TestProviderScriptedDelegateDirectedFallbackPairs(t *testing.T) {
 func TestProviderScriptedDelegateSafety(t *testing.T) {
 	suite := newDirectProcessSuite(t)
 	lead := "claude"
-	first, second := providerPairTarget("codex"), providerPairTarget("gemini")
+	first, second := providerPairTarget("codex"), providerPairTarget("antigravity")
 	cases := []struct {
 		name     string
 		result   string
@@ -237,7 +237,7 @@ func TestProviderScriptedDelegateCanConsult(t *testing.T) {
 	suite := newDirectProcessSuite(t)
 	suite.resetDelegateRepository(t)
 	lead := "claude"
-	worker, advisor := providerPairTarget("codex"), providerPairTarget("gemini")
+	worker, advisor := providerPairTarget("codex"), providerPairTarget("antigravity")
 	contract, persona := suite.writeDelegateConsultPreset(t, "delegate-consult", lead, worker, advisor)
 	question := "ask the configured advisor while implementing"
 	delegateStep := delegateTargetStep(worker, "consult", delegateRolePrompt(contract, question))
@@ -516,9 +516,10 @@ func assertDelegateRoleWiring(t *testing.T, run *processRun, lead string, target
 	wantHomes := append([]string{lead}, wantPeers...)
 	gotHomes := []string{}
 	for _, mount := range run.Mounts {
-		provider := strings.TrimPrefix(mount.Target, "<container>/home/node/.")
-		if provider != mount.Target && slices.Contains(agents.Names(), provider) && !slices.Contains(gotHomes, provider) {
-			gotHomes = append(gotHomes, provider)
+		for _, provider := range agents.Names() {
+			if mount.Target == "<container>/home/node/"+agents.HomeDir(provider) && !slices.Contains(gotHomes, provider) {
+				gotHomes = append(gotHomes, provider)
+			}
 		}
 	}
 	slices.Sort(gotHomes)

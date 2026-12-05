@@ -14,13 +14,13 @@ import (
 )
 
 // hostCLIs are the programs no unit test may run from the developer's PATH: the provider CLIs Coop
-// drives, the gcloud the Gemini usage report asks for the developer's Google token, and the
+// drives, the gcloud the Antigravity usage report asks for the developer's Google token, and the
 // container runtimes Coop detects. A test that ran one depended on what that machine has installed
 // and signed in to: `coop models` ran the real `codex debug models`, which reads ~/.codex, and
 // runtime detection ran the real `docker info`. Apple's container is stubbed too: detection asks
 // Docker's daemon only when both runtimes are installed, so with both stubs a test that leaves
 // detection to the host is caught on every machine.
-var hostCLIs = []string{"codex", "claude", "gemini", "grok", "gcloud", "docker", "container"}
+var hostCLIs = []string{"codex", "claude", "agy", "grok", "gcloud", "docker", "container"}
 
 // hostCLIStub is a stub's script, formatted with the program's name and the quoted path of the
 // call log: it records its call there, then fails.

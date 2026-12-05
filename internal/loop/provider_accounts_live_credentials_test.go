@@ -112,6 +112,10 @@ func faultAccountLiveCopy(cfg *config.Config, selection liveprovider.Selection, 
 		}
 		defer os.RemoveAll(profile)
 		for name, data := range snapshot.Files {
+			// agy keeps its token file in its own antigravity-cli/ folder inside the home.
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(profile, name)), 0o700); err != nil {
+				return errors.New("stage isolated access folder")
+			}
 			if err := config.WriteFileAtomic(filepath.Join(profile, name), data); err != nil {
 				return errors.New("stage isolated access artifact")
 			}
@@ -141,9 +145,6 @@ func faultAccountLiveCopy(cfg *config.Config, selection liveprovider.Selection, 
 		}
 	}
 	marker, _ := ag.AuthMarker()
-	if canonical && selection.Provider == "gemini" && !apiKey {
-		marker = "oauth_creds.json"
-	}
 	path := filepath.Join(profile, marker)
 	if ag.HostCredential().Declared() && apiKey {
 		if err := box.SaveHostCredential(cfg, ag, selection.Account, []byte(accountLiveInvalidKey)); err != nil {
@@ -170,9 +171,18 @@ func faultAccountLiveCopy(cfg *config.Config, selection liveprovider.Selection, 
 				value = map[string]any{"auth_mode": "chatgpt", "last_refresh": time.Now().UTC().Format(time.RFC3339),
 					"tokens": map[string]string{"id_token": jwt, "access_token": jwt, "refresh_token": "", "account_id": "coop-live-invalid"}}
 			}
-		case "gemini":
-			value = map[string]any{"access_token": accountLiveInvalidKey,
-				"expiry_date": time.Now().Add(24 * time.Hour).UnixMilli(), "token_type": "Bearer"}
+		case "antigravity":
+			// The same account (its email names it), with the invalid access and no refresh token.
+			var account struct {
+				Email string `json:"id_token_email"`
+			}
+			data, err := os.ReadFile(path) // bounded, regular private file produced by Prepare
+			if err != nil || json.Unmarshal(data, &account) != nil || account.Email == "" {
+				return errors.New("decode isolated Antigravity account")
+			}
+			value = map[string]any{"token": map[string]any{"access_token": accountLiveInvalidKey, "token_type": "Bearer",
+				"expiry": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339), "expires_in": 86400},
+				"auth_method": "consumer", "id_token_email": account.Email}
 		case "grok":
 			// Retain only the public issuer/client routing of every projected entry. Replacing just
 			// one would leave a real fallback key; copying an open object could retain new secrets.
@@ -229,6 +239,9 @@ func TestProviderAccountsLiveContractCredentialFault(t *testing.T) {
 					t.Fatal(err)
 				}
 				for name, data := range nativeauth.Files(t, provider, account) {
+					if err := os.MkdirAll(filepath.Dir(filepath.Join(stage, name)), 0700); err != nil {
+						t.Fatal(err)
+					}
 					if err := os.WriteFile(filepath.Join(stage, name), data, 0600); err != nil {
 						t.Fatal(err)
 					}
@@ -377,57 +390,6 @@ func TestProviderAccountsLiveContractCatalogFailure(t *testing.T) {
 			}
 			if _, _, err := accountLivePair(cfg, "codex"); err == nil {
 				t.Fatal("unreadable account catalog became not_configured")
-			}
-		})
-	}
-}
-
-func TestProviderAccountsLiveContractDefaultEnv(t *testing.T) {
-	for _, def := range []string{"first", "second"} {
-		t.Run(def, func(t *testing.T) {
-			source := &config.Config{ConfigDir: t.TempDir()}
-			ag, _ := agents.Get("gemini")
-			for _, account := range []string{"first", "second"} {
-				if err := box.SaveHostCredential(source, ag, account, []byte("SOURCE_HOST_KEY_"+account)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := source.SetDefaultProfile("gemini", def); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(source.EnvFile(), []byte("GEMINI_API_KEY=SOURCE_ENV_KEY\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			pair, brokered, err := accountLivePair(source, "gemini")
-			if err != nil || len(pair) != 2 || !brokered {
-				t.Fatalf("select env pair: %v", err)
-			}
-			prepared, err := liveprovider.Prepare(source.ConfigDir, filepath.Join(t.TempDir(), "copy"), pair)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = prepared.Revoke() }()
-			cfg := &config.Config{ConfigDir: prepared.ConfigDir}
-			second, err := liveprovider.Prepare(cfg.ConfigDir, filepath.Join(t.TempDir(), "witness"), pair[1:])
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = second.Revoke() }()
-			if err := faultAccountLiveCopy(cfg, pair[0], brokered); err != nil {
-				t.Fatal(err)
-			}
-			if err := second.VerifySources(); err != nil {
-				t.Fatal("second default env credential changed")
-			}
-			if err := prepared.VerifySources(); err != nil {
-				t.Fatal("source env changed")
-			}
-			want := "SOURCE_ENV_KEY"
-			if def == "first" {
-				want = accountLiveInvalidKey
-			}
-			if box.EnvFileValues(cfg.EnvFile())["GEMINI_API_KEY"] != want {
-				t.Fatal("wrong default env credential faulted")
 			}
 		})
 	}

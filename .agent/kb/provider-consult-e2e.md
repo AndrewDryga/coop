@@ -2,8 +2,8 @@
 name: provider-consult-e2e
 description: Verify generated coop-consult behavior through all provider arms, fallback pairs, and a four-edge live ring
 subsystem: testing
-sources: [Makefile, internal/box/image.go, internal/consult/wrapper.go, internal/consult/instructions.go, internal/preset/contract.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/agent/consult_shell.go, internal/consult/capture_ownership_test.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/preset/wrapper.go, internal/preset/wrapper_test.go, internal/loop/telemetry.go, internal/loop/iteration.go, internal/loop/streamjson_providers.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/cleanup.go, docs/agents.md, internal/loop/host.go]
-updated: 2026-11-28
+sources: [Makefile, internal/box/image.go, internal/consult/wrapper.go, internal/consult/instructions.go, internal/preset/contract.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/agent/consult_shell.go, internal/consult/capture_ownership_test.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/preset/wrapper.go, internal/preset/wrapper_test.go, internal/loop/telemetry.go, internal/loop/iteration.go, internal/loop/streamjson_providers.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/cleanup.go, docs/agents.md, internal/loop/host.go]
+updated: 2026-12-05
 ---
 
 `make provider-scripted-e2e` is the blocking consult contract. A strict external Coop binary mounts
@@ -26,9 +26,9 @@ Prompt and transcript state cap independently at 512 KiB.
 All built-in consult arms capture native JSON and deliver only decoded answer text. Shared
 capture and guarded best-effort append live in `internal/agent/consult_shell.go`; adapters own
 the JSON filters. A row is published only after the complete attempt (reply and diagnostics)
-is accepted. Claude and Grok may report invocation-local dollars; Gemini and Codex report
-tokens without invented prices. Claude input adds cache writes/reads, Gemini input already
-includes cached input, and current Grok output includes reasoning. Missing or invalid usage
+is accepted. Claude and Grok may report invocation-local dollars; Antigravity and Codex report
+tokens without invented prices. Claude input adds cache writes/reads, Antigravity input adds its
+cached reads to fresh input (`antigravityConsultUsage`), and current Grok output includes reasoning. Missing or invalid usage
 never invalidates an otherwise usable reply. Delegate diff-report output is unchanged and
 delegate calls use the same adapter-owned parser to append one usage row after a successful
 attempt. Failed or malformed attempts keep usage unknown, and a nested consult retains its own
@@ -55,8 +55,10 @@ delegate for good. Their wait stays unbounded, so output from a writer outside t
 group still arrives (`TestDelegateWrapperRedeliversALostCaptureEOF`,
 `TestDelegateWrapperWaitsForALateCaptureWriter`).
 
-Native fresh/resume feasibility captures on 2026-09-13 qualified Claude 2.1.267 JSON,
-Gemini 0.59.0 stream-json, and Grok 1.0.25 streaming-json session flags and field shapes.
+Native fresh/resume feasibility captures on 2026-09-13 qualified Claude 2.1.267 JSON and Grok
+1.0.25 streaming-json session flags and field shapes. Antigravity's consult arm reads agy 1.5.24
+stream-json (`antigravityConsultText`): the one `result` event's `response`, and the conversation ID
+from `init`, kept only after a usable reply.
 These narrow captures do not replace the final installed wrapper-in-loop qualification.
 Grok lead and consult decoding also retain older separate-reasoning streams: a positive native
 total equal to input plus output identifies inclusive output; otherwise its legacy
@@ -69,9 +71,9 @@ after confirming no consult is active, remove its private `.lock.d` directory.
 Both wrappers run their arms on `COOP_BOX_PATH`, the PATH `coop-entry` recorded when the box
 started, never on the lead's. A lead client prepends its own tool directories to every command it
 runs — Codex 0.153 its vendored `codex-path` (holding its own `rg`) and an arg0 helper directory —
-and the pinned Gemini takes the FIRST `rg` on PATH, accepts it only under a trusted system prefix
-(`/usr/bin`, `/bin`, `/usr/local/bin`, …) and never looks further: a Codex lead cost every Gemini
-consult and delegate ripgrep ("Ripgrep is not available. Falling back to GrepTool."). Unset — an
+and a client that takes the FIRST `rg` on PATH, accepts it only under a trusted system prefix
+(`/usr/bin`, `/bin`, `/usr/local/bin`, …) and never looks further loses ripgrep in every consult
+and delegate behind a Codex lead. Unset — an
 image whose entrypoint is not coop-entry, the scripted fixture — the caller's PATH stands. A test
 that runs a wrapper must pin the variable, since a coop box sets it for everything inside:
 `internal/consult/main_test.go` unsets it, the delegate harness scrubs `COOP_*`.
@@ -108,7 +110,7 @@ snapshot likewise leaves out another linked worktree's HEAD reflog and checked-o
 worktrees share refs and reflogs, so another session's commit there used to fail the delegate with
 exit 3 (`TestDelegateWrapperIgnoresAnotherWorktreesCommit`).
 
-`make provider-consult-live-e2e COOP_LIVE_TARGETS='claude,codex,gemini,grok'` is the permissive
+`make provider-consult-live-e2e COOP_LIVE_TARGETS='antigravity,claude,codex,grok'` is the permissive
 upstream ring; `make provider-consult-live-e2e-all` is strict. The clean child directly invokes each
 mounted peer role once, so a complete ring starts four peer CLI sessions and zero lead sessions.
 Provider tool round-trips may add upstream turns. Each registry-derived edge proves real lead-plus-peer
@@ -142,6 +144,9 @@ in final/state/log. Wrapper fixtures preserve a partial reply at exit0; they do 
 native lead carries its caveats through synthesis. No prose-to-verdict parser is involved.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI: consult usage, stream shape and the live ring
+  name antigravity (`antigravityConsultText`, `antigravityConsultUsage`); the rg trap is stated
+  without the removed client.
 - 2026-11-28 — the delegate's history snapshot leaves out another linked worktree's HEAD reflog and
   checked-out branch (task 2026-11-28-investigate-a-delegate-history-refusal-during-an).
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K4-7; checked with grep).

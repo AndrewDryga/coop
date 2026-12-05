@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0e1014">
-  <title>Run Gemini CLI in a sandbox · co:op</title>
-  <meta name="description" content="Set up Gemini CLI with an AI Studio key, check what it can reach, and run your first task in a Docker container.">
-  <link rel="canonical" href="https://coop.dryga.com/gemini-cli-sandbox.html">
+  <title>Run Antigravity CLI in a sandbox · co:op</title>
+  <meta name="description" content="Sign in to Antigravity CLI with your Google account, run it in a local Docker container, and review every change against your starting commit.">
+  <link rel="canonical" href="https://coop.dryga.com/antigravity-cli-sandbox.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="co:op">
-  <meta property="og:url" content="https://coop.dryga.com/gemini-cli-sandbox.html">
-  <meta property="og:title" content="Run Gemini CLI in a sandbox">
-  <meta property="og:description" content="Set up Gemini CLI with an AI Studio key, check what it can reach, and run your first task in a Docker container.">
+  <meta property="og:url" content="https://coop.dryga.com/antigravity-cli-sandbox.html">
+  <meta property="og:title" content="Run Antigravity CLI in a sandbox">
+  <meta property="og:description" content="Sign in to Antigravity CLI with your Google account, run it in a local Docker container, and review every change against your starting commit.">
   <meta property="og:image" content="https://coop.dryga.com/assets/img/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -23,9 +23,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -55,7 +55,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html" aria-current="page">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html" aria-current="page">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -94,7 +94,7 @@
 </details>
 </div>
   <main id="main" class="docs-page guide" tabindex="-1">
-<header class="guide-hero"><div class="guide-intro"><p class="guide-eyebrow"><a href="docs.html">Documentation</a> / Get started</p><h1>Run Gemini CLI in a sandbox.</h1><p class="guide-lead">Set up Gemini CLI with an AI Studio key, check what it can reach, and run your first task in a Docker container.</p></div></header>
+<header class="guide-hero"><div class="guide-intro"><p class="guide-eyebrow"><a href="docs.html">Documentation</a> / Get started</p><h1>Run Antigravity CLI in a sandbox.</h1><p class="guide-lead">Sign in to Antigravity CLI with your Google account, run it in a local Docker container, and review every change against your starting commit.</p></div></header>
 <div class="docs guide-body"><details class="docs-side" open><summary>In this walkthrough</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script><nav aria-label="On this page">
 <div class="guide-toc-group"><h2>Get started</h2>
 <ol role="list" start="0">
@@ -130,19 +130,19 @@
 </nav></details><article class="docs-main" aria-label="Step-by-step instructions">
 <section class="doc-section guide-section" id="before-you-start"><h2><span class="guide-step" aria-hidden="true">00</span>Before you start</h2>
 <p>You’ll need:</p>
-<ul><li>A Mac or Linux computer with Git installed and Docker running</li><li>An AI Studio API key for Gemini</li></ul>
+<ul><li>A Mac or Linux computer with Git installed and Docker running</li><li>A Google account that can use Antigravity CLI, or a Gemini API key</li></ul>
 </section>
 <section class="doc-section guide-section" id="boundary"><h2><span class="guide-step" aria-hidden="true">01</span>Why use a sandbox?</h2>
 <p>Coding agents run commands, install packages, and change files. A mistake can affect more than the project you’re working on. An attacker can also hide instructions in content the agent reads, tricking it into running harmful commands. This is called prompt injection.</p>
 <p>A sandbox limits what the agent can access and how much damage it can do if something goes wrong. You can give it room to work without giving it access to everything.</p>
-<p>co:op runs Gemini CLI in a Docker container on your computer:</p>
+<p>co:op runs Antigravity CLI in a Docker container on your computer:</p>
 <ul>
   <li>File access is limited to the project and folders you share.</li>
   <li>Secret files appear empty or cannot be read.</li>
   <li>Networking is restricted to the provider and allowed services and websites.</li>
   <li>Your provider API key or sign-in token is not mounted into the container.</li>
 </ul>
-<p>Gemini can still edit the files it can see and send their contents to Google. API requests count toward your usage limits and may cost money.</p>
+<p>Antigravity can still edit the files it can see and send their contents to Google. Your account’s usage limits still apply.</p>
 </section>
 <section class="doc-section guide-section" id="setup"><h2><span class="guide-step" aria-hidden="true">02</span>Install co:op and sign in</h2>
 <ul class="cmds" role="list"><li><code data-copy-source>curl -fsSL https://coop.dryga.com/install.sh | sh</code></li></ul>
@@ -153,9 +153,9 @@
 </div>
 
 <p>The installer runs a downloaded script. Check the <a href="install.html#verifying-a-download">install page</a> for release verification.</p>
-<p>Next, add your Gemini API key:</p>
-<ul class="cmds" role="list"><li><code data-copy-source>coop login gemini</code></li></ul>
-<p>Paste your AI Studio API key when prompted. It won’t appear on screen. Keep it out of project files, shell commands and agent prompts.</p><p>You can create a key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="nofollow noopener">Google AI Studio</a>. Requests use your Google API project’s usage limits and billing.</p>
+<p>Next, sign in:</p>
+<ul class="cmds" role="list"><li><code data-copy-source>coop login antigravity</code></li></ul>
+<p>Open the link shown in your terminal, sign in with your Google account and approve access. Paste the code Google shows into the terminal, then wait for the terminal to confirm sign-in.</p><p>To use a Gemini API key instead, add <code>GEMINI_API_KEY</code> to co:op’s env file, as shown in <a href="agents.html#api-keys">API keys</a>. Requests then use your Google API project’s usage limits and billing.</p>
 <details class="guide-detail guide-help"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.7-2.5 2-2.5 4"/><path d="M12 16.5h.01"/></svg>Using a custom image?</summary><div><p>Use co:op’s standard image for this walkthrough. It includes <code>node</code>, <code>curl</code> and Git, which the examples need. A custom image may not include them.</p></div></details>
 </section>
 <section class="doc-section guide-section" id="project"><h2><span class="guide-step" aria-hidden="true">03</span>Create a test project</h2>
@@ -181,7 +181,7 @@ wc -c &lt; .env.coop-demo</code></li></ul>
 
 
 </section>
-<section class="doc-section guide-section" id="run"><h2><span class="guide-step" aria-hidden="true">04</span>Start Gemini CLI</h2>
+<section class="doc-section guide-section" id="run"><h2><span class="guide-step" aria-hidden="true">04</span>Start Antigravity CLI</h2>
 <p>Run this command to check your setup:</p>
 <div class="terminal-example">
 <ul class="cmds" role="list"><li><code data-copy-source>coop doctor</code></li></ul>
@@ -212,16 +212,16 @@ Protecting secrets
 </div>
 </div>
 </div>
-<p>Start Gemini CLI:</p>
+<p>Start Antigravity CLI:</p>
 <ul class="cmds" role="list"><li class="command-block"><code data-copy-source data-copy-kind="command" data-copy-label="start the agent">coop_review_base=$(git rev-parse HEAD) &amp;&amp;
-coop gemini --egress filtered</code></li></ul>
+coop antigravity --egress filtered</code></li></ul>
 <p>The first command saves the starting commit ID so you can review all changes later. On the first filtered launch, co:op also checks that Docker can enforce its network rules.</p>
 
 <details class="guide-detail guide-help"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.7-2.5 2-2.5 4"/><path d="M12 16.5h.01"/></svg>Can I use another container runtime?</summary><div><p>This sign-in setup requires Docker with filtered networking. Host networking and Apple’s <code>container</code> runtime are not supported.</p></div></details>
-<details class="guide-detail guide-help"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.7-2.5 2-2.5 4"/><path d="M12 16.5h.01"/></svg>Why the agent runs without approval prompts</summary><div><p>Gemini CLI offers its own <a href="https://geminicli.com/docs/cli/sandbox/" target="_blank" rel="nofollow noopener">sandbox options</a>. This walkthrough uses co:op’s Docker container, file restrictions and filtered networking.</p><p>co:op starts Gemini with <code>--yolo</code> inside the container. Gemini can work without asking permission for every command, within the file and network access you allow.</p><p>The agent can also read or change this project’s saved history and settings.</p></div></details>
+<details class="guide-detail guide-help"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.7-2.5 2-2.5 4"/><path d="M12 16.5h.01"/></svg>Why the agent runs without approval prompts</summary><div><p>co:op runs Antigravity CLI in a Docker container and limits its file and network access.</p><p>co:op starts Antigravity with <code>--dangerously-skip-permissions</code> inside the container. Antigravity can work without asking permission for every command, within the file and network access you allow.</p><p>The agent can also read or change this project’s saved history and settings.</p></div></details>
 </section>
 <section class="doc-section guide-section" id="shadow-secret"><h2><span class="guide-step" aria-hidden="true">05</span>Verify how co:op hides secrets</h2>
-<p>Ask Gemini to run:</p>
+<p>Ask Antigravity to run:</p>
 <div class="terminal-example">
 <ul class="cmds" role="list"><li><code data-copy-source>wc -c README.md .env.coop-demo</code></li></ul>
 <div data-terminal-outputs>
@@ -250,27 +250,28 @@ wc: .env.coop-demo: Operation not permitted
   Checked project files, including Git-ignored files the box can read.</samp></pre>
 </div>
 </section>
-<section class="doc-section guide-section" id="provider-token"><h2><span class="guide-step" aria-hidden="true">06</span>Verify that Gemini can’t read your API key</h2>
-<p>To keep Gemini from reading or leaking your API key, co:op gives it a placeholder and adds the real key outside the sandbox when forwarding requests to Google. Ask Gemini to run this script to check what it received:</p>
+<section class="doc-section guide-section" id="provider-token"><h2><span class="guide-step" aria-hidden="true">06</span>Verify that Antigravity can’t read your login credentials</h2>
+<p>To keep Antigravity from reading or leaking your login credentials, co:op gives it a placeholder and adds the real access token outside the sandbox when forwarding requests to Google. The refresh token stays on your computer, which renews the access token. Ask Antigravity to run this script to check what it received:</p>
 <div class="terminal-example">
-<ul class="cmds" role="list"><li><code data-copy-source data-copy-kind="command" data-copy-label="Gemini credential check">node &lt;&lt;&#x27;JS&#x27;
+<ul class="cmds" role="list"><li><code data-copy-source data-copy-kind="command" data-copy-label="Antigravity credential check">node &lt;&lt;&#x27;JS&#x27;
 const fs = require(&#x27;node:fs&#x27;);
 const path = require(&#x27;node:path&#x27;);
 try {
   if (process.env.COOP_BOX !== &#x27;1&#x27;) throw new Error();
-  const home = path.join(require(&#x27;node:os&#x27;).homedir(), &#x27;.gemini&#x27;);
-  if (process.env.GEMINI_API_KEY !== &#x27;coop-native-gemini-v1&#x27; ||
-      process.env.GOOGLE_API_KEY ||
-      fs.existsSync(path.join(home, &#x27;oauth_creds.json&#x27;))) {
+  const file = path.join(require(&#x27;node:os&#x27;).homedir(),
+    &#x27;.gemini&#x27;, &#x27;antigravity-cli&#x27;, &#x27;antigravity-oauth-token&#x27;);
+  const token = JSON.parse(fs.readFileSync(file, &#x27;utf8&#x27;)).token;
+  if (token.access_token !== &#x27;coop-native-antigravity-v1&#x27; ||
+      token.refresh_token || process.env.GEMINI_API_KEY) {
     throw new Error();
   }
-  console.log(&#x27;PASS: Gemini sees the public API-key stand-in, with no native OAuth login file&#x27;);
+  console.log(&#x27;PASS: Antigravity sees the public sign-in stand-in, with no refresh token&#x27;);
 } catch {
-  console.error(&#x27;FAIL: the expected Gemini credential setup was not verified&#x27;);
+  console.error(&#x27;FAIL: the expected Antigravity credential setup was not verified&#x27;);
   process.exitCode = 1;
 }
 JS</code></li></ul>
-<pre class="code"><samp>PASS: Gemini sees the public API-key stand-in, with no native OAuth login file</samp></pre>
+<pre class="code"><samp>PASS: Antigravity sees the public sign-in stand-in, with no refresh token</samp></pre>
 </div>
 
 <p>If the check fails, investigate without printing credentials or pasting them into a prompt. Commands such as <code>env</code>, <code>printenv</code> and <code>cat</code> can expose them.</p>
@@ -284,7 +285,7 @@ JS</code></li></ul>
 </div>
 
 <p><code>coop net check</code> checks the rules without visiting the website. In this new project, <code>example.com</code> should be blocked. If it is allowed, check that you’re in the demo folder.</p>
-<p>co:op allows the Google services needed for this AI Studio key. Other websites need their own rules.</p>
+<details class="guide-detail guide-help"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.7-2.5 2-2.5 4"/><path d="M12 16.5h.01"/></svg>What can Antigravity connect to?</summary><div><p>With a Google sign-in, Antigravity can reach <code>daily-cloudcode-pa.googleapis.com</code> and <code>www.googleapis.com</code>. With a Gemini API key, it can reach <code>generativelanguage.googleapis.com</code>. Your computer renews the sign-in, so the box never contacts Google’s sign-in service. Other websites still need their own rules.</p><p>Antigravity also sends telemetry to <code>play.googleapis.com</code> and has no setting to turn it off. Filtered networking blocks these requests, so network runs list them as blocked.</p></div></details>
 <p>To add local MCP servers, follow the <a href="integrations.html#mcp-servers">MCP setup guide</a>.</p>
 
 
@@ -300,13 +301,13 @@ JS</code></li></ul>
 HTTP 000</samp></pre>
 </div>
 
-<p>The request should fail, but an error alone does not tell you why. Quit Gemini CLI, then list its network sessions:</p>
+<p>The request should fail, but an error alone does not tell you why. Quit Antigravity CLI, then list its network sessions:</p>
 <div class="terminal-example">
 <ul class="cmds" role="list"><li><code data-copy-source>coop net runs</code></li></ul>
 <pre class="code terminal-table" tabindex="0" aria-label="Recent network runs"><samp>Recent network runs
 
   RUN       WHEN         ACTIVITY
-  530306d8  today 23:38  2 connections · 4 blocked</samp></pre>
+  530306d8  today 23:38  2 connections · 6 blocked</samp></pre>
 </div>
 <p>Find the session you just closed by its start time. Here, its run ID is <code>530306d8</code>. Replace that ID with yours in the command below to see why the request was blocked:</p>
 <div class="terminal-example">
@@ -345,8 +346,8 @@ Then run:
 </div>
 
 <p>Approve only the new rule for <code>example.com</code> on TLS port 443. It allows this website, not its subdomains or other ports. The check should now say it is allowed.</p>
-<ul class="cmds" role="list"><li><code data-copy-source>coop gemini --egress filtered</code></li></ul>
-<p>The new Gemini CLI session uses the updated rules. A session already running would keep the old ones. Ask the agent to try the request again:</p>
+<ul class="cmds" role="list"><li><code data-copy-source>coop antigravity --egress filtered</code></li></ul>
+<p>The new Antigravity CLI session uses the updated rules. A session already running would keep the old ones. Ask the agent to try the request again:</p>
 <div class="terminal-example">
 <ul class="cmds" role="list"><li><code data-copy-source data-copy-kind="command" data-copy-label="website request">curl --noproxy &#x27;*&#x27; --fail --silent --show-error \
   --connect-timeout 5 --max-time 15 \
@@ -358,7 +359,7 @@ Then run:
 <p>If it still fails, check the new run’s network receipt for the reason. Leave filtered networking on.</p>
 <p>Now give the agent a small task:</p>
 <blockquote class="guide-example"><p class="guide-label">Example prompt</p><p>Add one sentence to README.md explaining that this is a sandbox demo. Run git diff --check and show its exit status. Do not install dependencies or commit the change. Stop after showing the diff.</p></blockquote>
-<p>Check the diff and command output, then quit Gemini CLI so co:op can finish recording the session’s network activity.</p>
+<p>Check the diff and command output, then quit Antigravity CLI so co:op can finish recording the session’s network activity.</p>
 </section>
 <section class="doc-section guide-section" id="network-receipt"><h2><span class="guide-step" aria-hidden="true">10</span>Read the network receipt</h2>
 <p>List the sessions again to find the one where you allowed <code>example.com</code>:</p>
@@ -367,8 +368,8 @@ Then run:
 <pre class="code terminal-table" tabindex="0" aria-label="Recent network runs"><samp>Recent network runs
 
   RUN       WHEN         ACTIVITY
-  0209430b  today 23:40  3 connections
-  530306d8  today 23:38  2 connections · 4 blocked</samp></pre>
+  0209430b  today 23:40  3 connections · 2 blocked
+  530306d8  today 23:38  2 connections · 6 blocked</samp></pre>
 </div>
 <p>Here, the session where you allowed <code>example.com</code> is <code>0209430b</code>, the newer one. Replace it with your run ID below to inspect its traffic:</p>
 <div class="terminal-example">
@@ -376,9 +377,9 @@ Then run:
 <pre class="code"><samp>Network run 0209430b143373eb6a4927387c1d8b54
 
   Allowed   3 connections · 1.2 MB sent · 73.7 KB received
-    example.com:443 · TLS
+    daily-cloudcode-pa.googleapis.com:443 · TLS
     …
-    generativelanguage.googleapis.com:443 · TLS
+    example.com:443 · TLS
     …</samp></pre>
 </div>
 <p>The first session showed <code>example.com</code> blocked. This one shows a connection to <code>example.com:443</code>.</p>
@@ -413,7 +414,7 @@ git diff &quot;$coop_review_base&quot;</code></li></ul>
 </div>
 
 <p>This compares the project with the commit saved before the agent started, including changes it staged or committed. Open any untracked files separately. Git does not include their contents in the diff.</p>
-<details class="guide-detail"><summary>I normally use Google sign-in or Vertex AI</summary><div><p>co:op can also import Gemini OAuth credentials. It cannot use a login stored only in an encrypted cache. The <code>coop login gemini</code> command shown here asks for an AI Studio key. It does not open Google’s browser sign-in.</p><p>Vertex credentials, including a Vertex <code>GOOGLE_API_KEY</code>, are not supported. Use the <a href="agents.html#authentication">supported account setup</a>. Allowing more Google websites will not fix an unsupported login.</p></div></details><details class="guide-detail"><summary>The Gemini key is rejected</summary><div><p>Exit Gemini and run <code>coop login gemini</code> to replace the key. If sign-in works but requests fail, check your Google API project’s usage limits and billing. Keep the key out of tasks and Git.</p></div></details><details class="guide-detail"><summary>A dependency or documentation request is blocked</summary><div><p>Run <code>coop net blocked &lt;host&gt;</code> in your terminal, replacing <code>&lt;host&gt;</code> with the blocked hostname. Add the access you need to <code>.agent/project.yaml</code>, then run <code>coop approve</code>. Restart the agent to use the new rules.</p>
+<details class="guide-detail"><summary>Antigravity rejects the sign-in or the API key</summary><div><p>Exit Antigravity, run <code>coop login antigravity</code> and sign in again. Use co:op’s login command rather than Antigravity’s own sign-in inside the container.</p><p>For a Gemini API key, replace <code>GEMINI_API_KEY</code> in co:op’s env file. If requests still fail, check your Google API project’s usage limits and billing. Keep the key out of tasks and Git.</p></div></details><details class="guide-detail"><summary>I use Vertex AI or Gemini Enterprise</summary><div><p>co:op supports a Google sign-in and a Gemini API key. Vertex AI and Gemini Enterprise accounts are not supported, and allowing more Google websites will not make them work. Use the <a href="agents.html#authentication">supported account setup</a>.</p></div></details><details class="guide-detail"><summary>A dependency or documentation request is blocked</summary><div><p>Run <code>coop net blocked &lt;host&gt;</code> in your terminal, replacing <code>&lt;host&gt;</code> with the blocked hostname. Add the access you need to <code>.agent/project.yaml</code>, then run <code>coop approve</code>. Restart the agent to use the new rules.</p>
 <p>The <a href="networking.html">networking guide</a> explains the rules. If Docker or a sandbox check fails, fix the reported problem before trying again with filtered networking.</p>
 </div></details>
 <p>Ready to use your own project? Follow the <a href="sandbox-guide.html">general sandbox walkthrough</a> to protect its secrets, set up its tools and approve its network access. Each project needs its own approval. Review and test the agent’s changes before keeping them.</p>

@@ -57,11 +57,11 @@ func TestParseTargets(t *testing.T) {
 		t.Errorf("all providers = %v, want registry %v", allNames, agents.Names())
 	}
 
-	targets, strict, err := ParseTargets(" claude:opus/high@work , codex:x/high , gemini , grok:grok-4.5/max@personal ")
+	targets, strict, err := ParseTargets(" claude:opus/high@work , codex:x/high , antigravity , grok:grok-4.5/max@personal ")
 	if err != nil || strict {
 		t.Fatalf("explicit ParseTargets = %v, %v, %v", targets, strict, err)
 	}
-	want := []string{"claude:opus/high@work", "codex:x/high", "gemini", "grok:grok-4.5/max@personal"}
+	want := []string{"claude:opus/high@work", "codex:x/high", "antigravity", "grok:grok-4.5/max@personal"}
 	got := make([]string, 0, len(targets))
 	for _, target := range targets {
 		got = append(got, target.String())
@@ -71,7 +71,7 @@ func TestParseTargets(t *testing.T) {
 	}
 
 	for _, raw := range []string{
-		"", "all,codex", "codex,codex@work", "unknown", "codex@work,personal", "gemini/medium",
+		"", "all,codex", "codex,codex@work", "unknown", "codex@work,personal", "claude:claude-haiku-4-5/high",
 	} {
 		if _, _, err := ParseTargets(raw); err == nil {
 			t.Errorf("ParseTargets(%q) succeeded", raw)
@@ -224,7 +224,7 @@ func TestConsultSummaryContract(t *testing.T) {
 	}
 
 	invalid := append([]ProviderResult(nil), results...)
-	invalid[0].Provider = "gemini"
+	invalid[0].Provider = results[1].Provider
 	if _, err := NewConsultSummary(false, targets, invalid); err == nil {
 		t.Fatal("consult summary accepted the wrong provider order")
 	}
@@ -436,7 +436,7 @@ func TestConsultChildEnvironmentIsFixedAndAllowlistOnly(t *testing.T) {
 	joined := strings.Join(env, "\n")
 	for _, required := range []string{
 		"COOP_TEST_CONSULT_LIVE_CHILD=1",
-		"COOP_TEST_CONSULT_LIVE_TARGETS=claude,codex,gemini,grok",
+		"COOP_TEST_CONSULT_LIVE_TARGETS=antigravity,claude,codex,grok",
 		"COOP_TEST_CONSULT_LIVE_PREFLIGHT_CLAUDE=" + ReasonCredentialRefresh,
 		"DOCKER_HOST=unix:///safe/runtime.sock",
 	} {
@@ -505,7 +505,7 @@ func TestHostNetworkStateTravelsWithFilteredIntoEveryProcessKind(t *testing.T) {
 	}
 	host := filepath.Join(t.TempDir(), "state")
 	child := ChildSpec{
-		Path: "/safe/bin", Target: "gemini", Marker: "MARKER", ResultFile: filepath.Join(layout.State, "result.json"),
+		Path: "/safe/bin", Target: "antigravity", Marker: "MARKER", ResultFile: filepath.Join(layout.State, "result.json"),
 		AttemptFile: filepath.Join(layout.State, "attempted"), Supervisor: "supervisor",
 		Runtime: RuntimeSettings{Name: "docker"},
 	}
@@ -782,10 +782,11 @@ func TestCLIVersionEmitsOnlyTrustedLabelAndVersionToken(t *testing.T) {
 	}{
 		{name: "Claude shape", provider: "claude", outputs: []string{"2.1.210 (Claude Code)"}, want: "claude-cli 2.1.210"},
 		{name: "Codex shape", provider: "codex", outputs: []string{"codex-cli 0.144.4"}, want: "codex-cli 0.144.4"},
-		{name: "Gemini stderr shape", provider: "gemini", outputs: []string{"", "gemini 0.50.0"}, want: "gemini-cli 0.50.0"},
+		{name: "Antigravity bare shape", provider: "antigravity", outputs: []string{"1.5.24"}, want: "antigravity-cli 1.5.24"},
+		{name: "stderr read after empty stdout", provider: "claude", outputs: []string{"", "2.1.210 (Claude Code)"}, want: "claude-cli 2.1.210"},
 		{name: "Grok prerelease shape", provider: "grok", outputs: []string{"grok version v0.2.101-rc.1"}, want: "grok-cli 0.2.101-rc.1"},
 		{name: "control noise is omitted", provider: "codex", outputs: []string{"\x1b[31mCodex\x1b[0m 1.2.3\x00"}, want: "codex-cli 1.2.3"},
-		{name: "absolute path is omitted", provider: "gemini", outputs: []string{"/private/tmp/SECRET_CANARY/gemini 1.2.3"}, want: "gemini-cli 1.2.3"},
+		{name: "absolute path is omitted", provider: "antigravity", outputs: []string{"/private/tmp/SECRET_CANARY/agy 1.2.3"}, want: "antigravity-cli 1.2.3"},
 		{name: "KEY value line rejected", provider: "codex", outputs: []string{"TOKEN_CANARY=1.2.3"}},
 		{name: "JWT rejected", provider: "claude", outputs: []string{"eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjE3ODQxMTMzNDR9.signature"}},
 		{name: "invalid UTF-8 rejected", provider: "grok", outputs: []string{string([]byte{'1', '.', '2', '.', '3', 0xff})}},

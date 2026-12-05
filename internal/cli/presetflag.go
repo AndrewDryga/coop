@@ -89,8 +89,8 @@ func presetLeadAgent(p *preset.Preset, agent string, explicit bool) string {
 // applyPreset seeds the run's model/credential selections from the preset lead, then
 // remembers the preset on the app so every RunSpec this run builds can carry it. Only the
 // LEAD's model/credentials are seeded into global provider state, and only when the effective
-// lead IS the preset's lead agent — a loop work.agent ladder like [gemini, frontier] runs
-// frontier's routing under a gemini lead, which must not inherit claude's model id. Callers
+// lead IS the preset's lead agent — a loop work.agent ladder like [antigravity, frontier] runs
+// frontier's routing under an antigravity lead, which must not inherit claude's model id. Callers
 // apply explicit CLI flags AFTER this, so they override.
 //
 // A role's model/effort are deliberately NOT seeded into global provider state. A role rides

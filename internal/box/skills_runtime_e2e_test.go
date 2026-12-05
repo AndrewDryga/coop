@@ -12,7 +12,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
-// Codex, Gemini and Grok report a skill at Coop's shared projection path inside the locked image.
+// Codex and Grok report a skill at Coop's shared projection path inside the locked image.
 // Claude's offline validator confirms that its tooling finds/parses the layout; runtime loading
 // still needs a live prompt. The mount plan is pinned separately.
 //
@@ -66,7 +66,6 @@ func TestRuntimeSharedSkillsAreCheckedByPinnedClients(t *testing.T) {
 		// app-server speaks the same catalog over stdio JSON-RPC with no model call; see
 		// codexAppServerDriver for why the driving is shared and why it waits rather than sleeps.
 		{"codex", codexAppServerDriver("skills/list"), ".codex/skills/coop-review-board/SKILL.md"},
-		{"gemini", `gemini skills list`, ".gemini/skills/coop-review-board/SKILL.md"},
 		{"grok", `grok inspect --json`, ".grok/skills/coop-review-board/SKILL.md"},
 	} {
 		t.Run(test.provider, func(t *testing.T) {
@@ -93,7 +92,7 @@ func TestRuntimeSharedSkillsAreCheckedByPinnedClients(t *testing.T) {
 				flawed  = "no frontmatter here, so claude's validator has something to say\n"
 				decoyed = "coop-decoy"
 			)
-			mounted := filepath.Join("."+test.provider, "skills")
+			mounted := filepath.Join(agents.HomeDir(test.provider), "skills")
 			skill(mounted, "coop-review-board", valid)
 			// The decoy sits one directory over, at a path Coop never mounts. It has to be written in
 			// whatever shape THIS client would report, or the guard rules out nothing: claude reports
@@ -104,7 +103,7 @@ func TestRuntimeSharedSkillsAreCheckedByPinnedClients(t *testing.T) {
 				decoy = flawed
 				skill(mounted, "coop-canary", flawed)
 			}
-			skill(filepath.Join("."+test.provider, "notskills"), decoyed, decoy)
+			skill(filepath.Join(agents.HomeDir(test.provider), "notskills"), decoyed, decoy)
 			readableLockedClientFixture(t, source)
 
 			script := `mkdir -p ` + boxHome + ` ` + boxCwd + ` && cp -R /src/. ` + boxHome + `/ && cd ` + boxCwd + ` && ` + test.check + ` 2>&1`

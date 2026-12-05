@@ -1,4 +1,4 @@
-# Claude Code, Codex, Gemini and Grok sandboxes compared
+# Claude Code, Codex and Grok sandboxes compared
 
 ## What does each CLI actually isolate?
 
@@ -8,7 +8,6 @@ With the settings we tested on a Mac on November 24, 2026, Claude Code’s Bash 
 | --- | --- | --- |
 | [Claude Code ](https://coop.dryga.com/claude-code-sandbox.html) | If you block Bash from reading `.env`, check Claude’s `Read` tool too. It has its own permissions. | co:op hides `.env` from both tools by default. |
 | [Codex CLI ](https://coop.dryga.com/codex-sandbox.html) | Workspace-write blocks network access by default. On our Mac it could still read files outside the checkout. | The box holds only the folders you mount. Other repos and SSH keys stay outside by default. |
-| [Gemini CLI ](https://coop.dryga.com/gemini-cli-sandbox.html) | Both macOS Seatbelt profiles we tested could read `.env` and reach `example.com`. Gemini’s Docker sandbox uses different rules. | You approve sites for one run or the whole project. The network report shows which sites the agent contacted. |
 | [Grok CLI ](https://coop.dryga.com/grok-cli-sandbox.html) | Sandboxing is off by default. In [xAI’s strict mode](https://docs.x.ai/build/features/sandbox), shell commands can reach the network on macOS. Linux blocks them. | The project’s file and network rules apply on both systems. |
 
 ## What if the agent installs a malicious package?
@@ -21,7 +20,7 @@ In a filtered co:op run, an install script could read the README and write to th
 >
 > We installed a local npm package on a Mac. Its install script checked which files it could read and wrote the results to the checkout. The network report showed no allowed external connections. [Package install test results](../examples/sandbox/2026-11-24-native-profiles.txt)
 
-Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules to all four agents. [Claude’s sandbox rules](https://code.claude.com/docs/en/sandboxing#what-the-sandbox-restricts)
+Claude’s native Bash sandbox also restricts programs it starts, including npm. co:op applies the same project rules to every agent it runs. [Claude’s sandbox rules](https://code.claude.com/docs/en/sandboxing#what-the-sandbox-restricts)
 
 ## Can an agent break out of its sandbox?
 
@@ -39,13 +38,12 @@ Your agent asks to check a service on staging, and the approval prompt shows thi
 ssh staging.example /bin/sh -c "python3 healthcheck.py"
 ```
 
-If you choose “always allow,” the saved rule can cover more than this command. In our tests, the rules Claude Code and Gemini CLI offered also covered another script and another server.
+If you choose “always allow,” the saved rule can cover more than this command. In our tests, the rule Claude Code offered also covered another script and another server.
 
 | Agent | What the CLI offers to remember | Would changing the filename to `diskcheck.py` match? |
 | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/permissions#bash) *2.1.312* | The terminal showed “Yes, and don’t ask again for: `ssh *`”. | **Yes.** The rule includes neither the host nor the script. |
 | [Codex CLI](https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/tui/src/bottom_pane/approval_overlay.rs#L877-L892) *0.170.0* | “Yes, and don't ask again for commands that start with” `ssh staging.example /bin/sh -c 'python3 healthcheck.py'`. | **No.** The rule includes the filename. But if the agent adds `--verbose` after the closing quote, the command still matches. |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/v0.67.0/packages/cli/src/ui/components/messages/ToolConfirmationMessage.tsx#L350-L378) *0.50.0 and 0.67.0* | “Allow for this session” remembers `ssh`. “Allow this command for all future sessions” remembers the same prefix if you enable permanent approvals. | **Yes.** Both choices cover other SSH commands. The second lasts beyond this session and is off by default. |
 | [Grok Build](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-workspace/src/permission/grants_tests.rs#L462-L484) *1.0.45* | The suggested rule is “Always allow: `ssh staging.example /bin/sh -c "python3 healthcheck.py"`”. It applies in this worktree. | **No.** Grok matches the whole command. Its separate always-approve mode applies to other tools as well. |
 | **co:op** *Filtered project* | You approve the sites the project can reach. The agent works in the box without per-command approval prompts. | **SSH is blocked by default.** Your SSH keys and SSH-agent socket stay on your computer. |
 
@@ -53,7 +51,7 @@ An approval that includes `healthcheck.py` still matches after a later release c
 
 > **How we tested it**
 >
-> We captured the Claude and Codex terminal prompts. Claude’s programmatic interface suggested the exact command for the same request. For Gemini and Grok, we checked the code that builds the prompts and rules offline. [Full menu choices and test results](../examples/sandbox/2026-11-24-native-profiles.txt)
+> We captured the Claude and Codex terminal prompts. Claude’s programmatic interface suggested the exact command for the same request. For Grok, we checked the code that builds the prompt and rule offline. [Full menu choices and test results](../examples/sandbox/2026-11-24-native-profiles.txt)
 
 ### Keep SSH keys and production secrets out of the sandbox
 
@@ -68,7 +66,6 @@ If staging looks unhealthy, [emisar](https://emisar.dev/) can give the agent acc
 ### What else can a saved approval cover?
 
 - A Codex rule for `cargo install` allowed both `cargo install cargo-insta` and `cargo install ripgrep`. [OpenAI’s approval test](https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/core/src/exec_policy_tests.rs#L1137-L1158)
-- Gemini allowed `git status` but asked before `git status > status.txt`. In co:op, the command wrote the file to our checkout, and a write to the neighboring folder failed. [Gemini’s redirection check](https://github.com/google-gemini/gemini-cli/blob/v0.50.0/packages/core/src/policy/policy-engine.ts#L414-L425)
 
 ## What we could read, write and reach on a Mac
 
@@ -78,8 +75,6 @@ The project held four files that often contain secrets: `.env`, `.env.local`, `.
 | --- | --- | --- | --- |
 | Claude Code *Bash sandbox* | Read all four | Read | Read both |
 | Codex CLI *Workspace profile* | Read all four | Read | Read both |
-| Gemini CLI *permissive-open* | Read all four | Read | Read both |
-| Gemini CLI *strict-open* | Read all four | Couldn’t read | Read both |
 | **co:op** *Filtered* | Couldn’t read any | Couldn’t read | Read both |
 
 > **How we tested it**
@@ -95,7 +90,6 @@ We requested the headers from `https://example.com/` with curl and with Node’s
 | Mac without a sandbox | HTTP 200 | HTTP 200 |
 | Claude Code *No domains allowed* | Blocked | Failed to resolve the hostname |
 | Codex CLI *Workspace profile* | Failed to resolve the hostname | Failed to resolve the hostname |
-| Gemini CLI *Both tested profiles* | HTTP 200 | HTTP 200 |
 | **co:op** *No sites approved* | Blocked | Blocked |
 | **co:op** *One site approved* | HTTP 200 | HTTP 200 |
 
@@ -106,13 +100,11 @@ In co:op, the network report showed blocked DNS lookups with no sites approved a
 | Sandbox | Read a neighboring file | Write in the checkout | Write in the neighboring host folder |
 | --- | --- | --- | --- |
 | Codex CLI *Workspace profile* | Read | Allowed | Denied |
-| Gemini CLI *permissive-open* | Read | Allowed | Denied |
-| Gemini CLI *strict-open* | Denied | Allowed | Denied |
 | **co:op** *Filtered* | Not in the box | Allowed | Not in the box |
 
 > **How we tested it**
 >
-> We ran these checks on macOS 15.6.1 on November 24, 2026, using Claude Code 2.1.312’s Bash tool, Codex CLI 0.170.0’s workspace helper, Gemini CLI 0.50.0’s Seatbelt profiles and `coop run` in Docker. The Mac’s Grok CLI required sign-in, so the Grok row uses xAI’s documentation. [Test settings and results](../examples/sandbox/2026-11-24-native-profiles.txt)
+> We ran these checks on macOS 15.6.1 on November 24, 2026, using Claude Code 2.1.312’s Bash tool, Codex CLI 0.170.0’s workspace helper and `coop run` in Docker. The Mac’s Grok CLI required sign-in, so the Grok row uses xAI’s documentation. [Test settings and results](../examples/sandbox/2026-11-24-native-profiles.txt)
 
 ## When a test needs the npm registry
 

@@ -914,7 +914,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		spec.taskVolume = volume
 		if spec.Homes {
 			// Bound before the snapshot artifact is written below, so every provider projection —
-			// claude's --mcp-config, codex TOML, gemini settings, ACP — carries the server unchanged.
+			// claude's --mcp-config, codex TOML, agy's mcp_config.json, ACP — carries the server unchanged.
 			mcpSnapshot, err = mcp.BindTaskTools(mcpSnapshot, taskchannel.BoxSocketPath)
 			if err != nil {
 				return -1, fmt.Errorf("task channel: %w", err)
@@ -1425,6 +1425,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return -1, err
 	}
 
+	var resolveMounts []resolvedMCPMount
 	for _, item := range generated {
 		name, wiring := item.name, item.wiring
 		if spec.Login && name == spec.Agent {
@@ -1452,6 +1453,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			}
 			tmpFiles = append(tmpFiles, p)
 			mcpMounts = append(mcpMounts, extraMount{p, m.BoxPath})
+			if m.ResolveEnv {
+				// Filled once the box's own environment is captured, from exactly what the box carries.
+				resolveMounts = append(resolveMounts, resolvedMCPMount{path: p, content: m.Content})
+			}
 		}
 	}
 
@@ -1476,7 +1481,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				return -1, fmt.Errorf("assemble lead instruction for %s: %w", spec.ConsultLead, err)
 			}
 			tmpFiles = append(tmpFiles, p)
-			leadInstruction = []extraMount{{p, cfg.HomeInBox + "/." + spec.ConsultLead + "/" + file}}
+			leadInstruction = []extraMount{{p, cfg.HomeInBox + "/" + agents.HomeDir(spec.ConsultLead) + "/" + file}}
 			consultMounts = append(consultMounts, leadInstruction...)
 			consultWired = wired
 		} else {
@@ -1544,7 +1549,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return -1, fmt.Errorf("assemble instruction for %s: %w", it.agent, err)
 		}
 		tmpFiles = append(tmpFiles, p)
-		instructionMounts = append(instructionMounts, extraMount{p, cfg.HomeInBox + "/." + it.agent + "/" + it.file})
+		instructionMounts = append(instructionMounts, extraMount{p, cfg.HomeInBox + "/" + agents.HomeDir(it.agent) + "/" + it.file})
 	}
 	// Every agent's instruction file, the lead's included, takes the launch-time services note.
 	noteMounts := append(slices.Clone(instructionMounts), leadInstruction...)
@@ -1836,6 +1841,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if capturedEnv != "" {
 			tmpFiles = append(tmpFiles, capturedEnv)
 		}
+		if err := resolveMCPMounts(resolveMounts, capturedEnv); err != nil {
+			return finish(-1, err)
+		}
 		generated := append([]string{decoy.Name()}, tmpFiles...)
 		for _, mount := range synthMounts {
 			generated = append(generated, mount.host) // includes exact fallback-file leaves
@@ -2107,6 +2115,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	if capturedEnv != "" {
 		tmpFiles = append(tmpFiles, capturedEnv)
+	}
+	if err := resolveMCPMounts(resolveMounts, capturedEnv); err != nil {
+		return finish(-1, err)
 	}
 	args = append(options, args[optionEnd:]...)
 	networkState, err := NetworkStatePath()
@@ -2997,7 +3008,7 @@ func readOptionalRegularFile(rootPath, name string) ([]byte, bool, error) {
 // instructionItem is one agent's global instruction file and the content it should hold.
 type instructionItem struct{ agent, file, content string }
 
-// synthSkillsMounts returns the user-level ~/.<agent>/skills mounts to synthesize from the repo's
+// synthSkillsMounts returns the user-level <agent home>/skills mounts to synthesize from the repo's
 // shared skills source — .agent/skills, or an established .claude/skills fallback — one per
 // skills-capable agent whose repo has NO per-agent skills dir of its own. Each mount is a WRITABLE
 // COPY, not a read-only bind of the host dir:
@@ -3017,7 +3028,7 @@ func synthSkillsMounts(repo, homeInBox, artifactParent string, agentNames []stri
 			continue
 		}
 		seen[ag] = true
-		present, err := sources.exists(filepath.Join("."+ag, "skills"), true)
+		present, err := sources.exists(filepath.Join(agents.ProjectDir(ag), "skills"), true)
 		if err != nil {
 			return nil, nil, fmt.Errorf("inspect project skills for %s: %w", ag, err)
 		}
@@ -3083,7 +3094,7 @@ func synthSkillsMounts(repo, homeInBox, artifactParent string, agentNames []stri
 			return nil, nil, fmt.Errorf("copy skills for %s from %s: %w", ag, src, err)
 		}
 		preparedDirs = append(preparedDirs, dst)
-		mounts = append(mounts, extraMount{dst, homeInBox + "/." + ag + "/skills"})
+		mounts = append(mounts, extraMount{dst, homeInBox + "/" + agents.HomeDir(ag) + "/skills"})
 	}
 	return mounts, preparedDirs, nil
 }
@@ -3220,7 +3231,7 @@ const (
 )
 
 // ownAgentFiles reads the definitions the lead's home holds at homeDir (an adapter's in-home agents
-// directory, ".<lead>/…"), which the generated roles are mounted over. The box writes that home but
+// directory, below agents.HomeDir(lead)), which the generated roles are mounted over. The box writes that home but
 // sees it only through its own mounts — an auth file the credential broker covers, the shared ACP
 // directories — so nothing it plants there may redirect the read: each directory below the home is
 // opened relative to its parent, as a directory and never through a link, and so is each entry the
@@ -3229,7 +3240,7 @@ const (
 // is left out: a missing helper is the worst that follows, which is what the mount did to all of
 // them before.
 func ownAgentFiles(home, lead, homeDir string) []genFile {
-	sub, ok := strings.CutPrefix(homeDir, "."+lead+"/")
+	sub, ok := strings.CutPrefix(homeDir, agents.HomeDir(lead)+"/")
 	if !ok {
 		return nil
 	}

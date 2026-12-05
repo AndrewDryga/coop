@@ -51,7 +51,7 @@ func builds(t *testing.T, recorder string) int {
 
 func TestLoginDoesNotRebuildAStaleImage(t *testing.T) {
 	a, recorder := boxCheckApp(t, "rt", 1)
-	a.loginProvider = "gemini"
+	a.loginProvider = "antigravity"
 	stampBoxDefinition(t, a.cfg, "coop old\ndef stale\n")
 	got := captureStderr(t, func() {
 		if err := a.checkCoopBox(t.TempDir(), boxCheckImage); err != nil {

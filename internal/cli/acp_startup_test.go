@@ -21,8 +21,8 @@ func TestACPAutomaticStartup(t *testing.T) {
 		want      string
 	}{
 		{name: "one signed-in provider", providers: []string{"codex"}, want: "codex@default"},
-		{name: "registry order", providers: []string{"grok", "gemini", "codex", "claude"}, want: "claude@default"},
-		{name: "unsigned earlier providers", providers: []string{"grok", "gemini"}, want: "gemini@default"},
+		{name: "registry order", providers: []string{"grok", "antigravity", "codex", "claude"}, want: "antigravity@default"},
+		{name: "unsigned earlier providers", providers: []string{"grok", "codex"}, want: "codex@default"},
 		{name: "marked default account", providers: []string{"codex"}, account: "work", want: "codex@work"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

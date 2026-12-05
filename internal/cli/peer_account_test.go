@@ -142,31 +142,21 @@ func TestACPNetworkScopeSkipsOptionalLeadMissingPeerAccount(t *testing.T) {
 
 func TestACPNetworkScopeSkipsOptionalLeadWithIneligiblePeerAccount(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
-	// Unlike canonical portable fixtures, an unqualified Vertex key cannot be brokered.
-	dir := cfg.AgentProfileDir("gemini", "default")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"security":{"auth":{"selectedType":"vertex-ai"}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cfg.EnvFile(), []byte("GOOGLE_API_KEY=unqualified-vertex\n"), 0o600); err != nil {
+	// Unlike a signed-in Grok account, a Grok API key cannot be used with filtered networking.
+	if err := os.WriteFile(cfg.EnvFile(), []byte("XAI_API_KEY=unqualified-key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	signInCred(t, cfg, "codex", "default")
-	ag, _ := agents.Get("gemini")
-	if err := box.SaveHostCredential(cfg, ag, "portable", []byte("fixture-key")); err != nil {
-		t.Fatal(err)
-	}
-	if !box.ProfileAuthed(cfg, "gemini", "default") {
+	signInCred(t, cfg, "grok", "portable")
+	if !box.ProfileAuthed(cfg, "grok", "default") {
 		t.Fatal("fixture lacks ordinary peer account")
 	}
-	if _, err := box.NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "gemini", Accounts: []string{"default"}}, egress.ClientACP); err == nil {
+	if _, err := box.NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "grok", Accounts: []string{"default"}}, egress.ClientACP); err == nil {
 		t.Fatal("fixture peer must be authenticated but network-ineligible")
 	}
 	a := &app{cfg: cfg}
-	lead := agents.Target{Provider: "gemini", Accounts: []string{"portable"}}
-	scope, err := a.acpNetworkScope(t.Context(), cfg.RepoOverride, lead, []agents.Target{{Provider: "gemini"}}, nil)
+	lead := agents.Target{Provider: "grok", Accounts: []string{"portable"}}
+	scope, err := a.acpNetworkScope(t.Context(), cfg.RepoOverride, lead, []agents.Target{{Provider: "grok"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

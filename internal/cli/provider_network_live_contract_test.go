@@ -173,8 +173,9 @@ func TestProviderNetworkLiveContractFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selection := liveprovider.Selection{Provider: "gemini", Account: "work"}
-	profile := filepath.Join(layout.Config, "gemini", "profiles", "work")
+	// Antigravity's client keeps its home in .gemini, not .antigravity.
+	selection := liveprovider.Selection{Provider: "antigravity", Account: "work"}
+	profile := filepath.Join(layout.Config, "antigravity", "profiles", "work")
 	if err := os.MkdirAll(profile, 0o700); err != nil {
 		t.Fatal(err)
 	}

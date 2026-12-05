@@ -17,13 +17,13 @@ co:op is a single static Go binary plus a config folder. The main packages:
 
 ```text
 main.go               entrypoint
-internal/agent/       one file per coding agent (claude/codex/gemini/grok): commands, resume, MCP, defaults, packages
+internal/agent/       one file per coding agent (antigravity/claude/codex/grok): commands, resume, MCP, defaults, packages
 internal/box/         the engine: secret-shadowing mounts, git env, image selection, container run
 internal/acpproxy/    the ACP session proxy: survives box restarts, replays the handshake, coop's editor hooks
 internal/consult/     read-only peer consultation instructions + wrapper
 internal/preset/      orchestration presets (.agent/presets/<name>/preset.yaml): roles, ladders, routing
 internal/project/     .agent/project.yaml — subprojects, serve ports, box, review, services, gate
-internal/mcp/         one mcp.json → Claude / Codex / Gemini / Grok native configs
+internal/mcp/         one mcp.json → Antigravity / Claude / Codex / Grok native configs
 internal/session/     durable local remote sessions: idempotent operations, FIFO turns, events, recovery
 internal/sessionsvc/  the remote-session service ON that store: immutable jobs, Unix API, isolated ACP, workspaces, review, publication
 internal/scaffold/    `coop init` templates + the workflow skills (embedded in the binary)
@@ -182,10 +182,10 @@ qualification. Updating pins still follows the provider-client qualification pro
 | Upstream compatibility | provider live targets [below](#live-provider-suites) · `make acp-e2e` | installed CLIs plus isolated credentials. Opt-in, and they consume quota |
 
 The deterministic provider suite, `make provider-scripted-e2e`, runs the real co:op CLI across its
-box and runtime boundary, with strict fixtures that match the native commands and output of Claude,
-Codex, Gemini and Grok. It tests how the target, account, model and effort propagate, all directed
-fallback pairs, and rate, auth and output failures. It also covers cancellation, loop audit stages,
-the detached-fork lifecycle, and session lookup, telemetry and cleanup.
+box and runtime boundary, with strict fixtures that match the native commands and output of
+Antigravity, Claude, Codex and Grok. It tests how the target, account, model and effort propagate,
+all directed fallback pairs, and rate, auth and output failures. It also covers cancellation, loop
+audit stages, the detached-fork lifecycle, and session lookup, telemetry and cleanup.
 
 Its fake runtime checks how co:op assembles a run, not container enforcement, which `make doctor`
 and `make review-writes-e2e` cover. If the suite fails, rerun the printed subtest with `-v` and
@@ -213,15 +213,15 @@ The live suites are opt-in, and they check compatibility with the provider CLIs 
 in the box:
 
 ```bash
-make provider-live-e2e COOP_LIVE_TARGETS='codex,gemini@work'
+make provider-live-e2e COOP_LIVE_TARGETS='codex,antigravity@work'
 make provider-live-e2e COOP_LIVE_TARGETS='claude:opus/high@personal'
 make provider-live-e2e-all
-make provider-live-e2e-all COOP_LIVE_TARGETS='claude@backup,codex,gemini,grok'
-make provider-resume-live-e2e COOP_LIVE_TARGETS='codex,gemini@work'
+make provider-live-e2e-all COOP_LIVE_TARGETS='antigravity,claude@backup,codex,grok'
+make provider-resume-live-e2e COOP_LIVE_TARGETS='codex,antigravity@work'
 make provider-resume-live-e2e-all
-make provider-loop-live-e2e COOP_LIVE_TARGETS='codex,gemini@work'
+make provider-loop-live-e2e COOP_LIVE_TARGETS='codex,antigravity@work'
 make provider-loop-live-e2e-all
-make provider-consult-live-e2e COOP_LIVE_TARGETS='claude,codex,gemini,grok'
+make provider-consult-live-e2e COOP_LIVE_TARGETS='antigravity,claude,codex,grok'
 make provider-consult-live-e2e-all
 make provider-delegate-live-e2e-all
 make provider-network-live-e2e-all
@@ -265,7 +265,7 @@ A suite's summary line starts with its stable prefix and reports one of these re
 |---|---|
 | `missing_runtime`, `missing_image`, `missing_cli`, `missing_credential` | Install, build or sign in as needed, then rerun. No paid request started. |
 | `credential_refresh_required` | Sign in to the selected account again. The access token copied for the run would expire before the deadline. |
-| `credential_not_portable` | Select a portable provider credential, one that isn't tied to this host. For Gemini live probes, use a `GEMINI_API_KEY` account stored by co:op or backed by an explicit env var. Live suites automatically use filtered networking for supported API keys. They refuse `GOOGLE_API_KEY` even with open networking. |
+| `credential_not_portable` | Select a portable provider credential, one that isn't tied to this host. |
 | `not_configured` | Account recovery only: fewer than two accounts are configured for that provider. This result makes no claim about recovery. |
 | `ring_prerequisite` | Fix the reported prerequisite. The consult ring started zero paid calls. |
 | `failed` with `attempted=true` | Treat it as a compatibility failure in the upstream CLI or provider. Reproduce the syntax or policy problem with the deterministic fixture. |
@@ -289,7 +289,7 @@ switching, fallback and replay cases that shouldn't spend live quota.
 ## Checking the pinned clients
 
 Run the offline client probes before any live suite. They call no model, so a failure there costs
-nothing. Offline MCP (`make mcp-e2e`) covers Codex, Gemini and Grok. Only the live network suite
+nothing. Offline MCP (`make mcp-e2e`) covers Codex and Grok. Only the live network suite
 proves Claude's shared MCP route, and it requires a shared MCP tool call from every provider.
 
 After a client pin changes, run the smallest live suite it affects, once you know that suite's scope

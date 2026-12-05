@@ -275,7 +275,7 @@ func MissingRepeatableOptionValue(option, command, usage, example string) *Usage
 }
 
 // InvalidOptionValue refuses a supplied value the parser cannot accept. cause states the ACTUAL
-// constraint ("Choose claude, codex, gemini, or all.", "Use a whole number greater than 0.") —
+// constraint ("Choose antigravity, claude, codex, or all.", "Use a whole number greater than 0.") —
 // the accepted tokens or the failing bound, never a bare "invalid".
 func InvalidOptionValue(value, option, command, cause, example string) *UsageError {
 	return &UsageError{

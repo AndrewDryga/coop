@@ -115,8 +115,8 @@ func renderMenu(p ui.Palette, cfg *config.Config, ref bool) string {
 	// the service rows below.
 	if !ref && !anyAgentSignedIn(cfg) {
 		group("GET STARTED", "sign in, then start an agent")
-		row("coop login <agent>", "sign in to "+ui.List(providers, "or"))
-		row("coop <"+strings.Join(agents.Names(), "|")+">", "start your agent")
+		row("coop login <agent>", "sign in to your agent")
+		row("coop <agent>", "start your agent")
 	}
 
 	group("THE BOX", "an isolated environment for running commands in this project")
@@ -124,7 +124,10 @@ func renderMenu(p ui.Palette, cfg *config.Config, ref bool) string {
 	row("coop shell", "open a shell in the box")
 
 	group("RUN AGENTS", "work with a coding agent or a team of agents")
-	row("coop <"+strings.Join(agents.Names(), "|")+">", "start "+ui.List(providers, "or"))
+	// One row per registered agent: the command itself, never a placeholder for it.
+	for i, name := range agents.Names() {
+		row("coop "+name, "start "+providers[i])
+	}
 	row("coop <preset>", "run agents together using a preset")
 	row("coop <target> --peer <target>...", "start with read-only peer agents")
 	// A newcomer meets the word "target" here, in rows that all use it. Saying what it is once, with
@@ -396,7 +399,13 @@ func agentHelp(name string) string {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "coop %s: run %s in the box\n\n", name, title)
-	fmt.Fprintf(&b, "Usage:\n  coop %s[@<account>] [<options>] [-- <%s-args>...]\n\n", target, name)
+	usage := fmt.Sprintf("  coop %s[@<account>] [<options>]", target)
+	if passthrough := fmt.Sprintf(" [-- <%s-args>...]", name); len(usage)+len(passthrough) <= 80 {
+		usage += passthrough
+	} else {
+		usage += "\n      " + passthrough[1:]
+	}
+	fmt.Fprintf(&b, "Usage:\n%s\n\n", usage)
 
 	b.WriteString("OPTIONS\n" + peerOptionRow + "\n")
 	b.WriteString(helpRowsAt([][2]string{
@@ -670,7 +679,7 @@ For more details see:
 Usage: coop login <agent>[@<account>]
 
 AGENTS
-  claude  codex  gemini  grok
+  antigravity  claude  codex  grok
 
 EXAMPLES
   coop login claude
@@ -786,7 +795,7 @@ Remove account: coop help credentials rm`,
 	"models": `coop models: list models available to each agent
 
 Usage:
-  coop models [claude|codex|gemini|grok] [--refresh]
+  coop models [antigravity|claude|codex|grok] [--refresh]
 
 LIST MODELS
   coop models                   all agents
@@ -808,10 +817,7 @@ SET REASONING EFFORT
   coop codex:gpt-6-astra/high
   coop codex/high
 
-  Claude, Codex, and Grok pass the level to their own CLI.
-  Gemini takes low or high as its thinking setting, on models Coop can map.
-  A thinking setting you saved for a model in your Gemini settings takes
-  precedence.
+  Antigravity, Claude, Codex, and Grok pass the level to their own CLI.
 
 CHOOSE AN ACCOUNT
   Add @account after the model. A --peer target takes no @account: peers use
@@ -858,7 +864,7 @@ EDITOR SETUP
   Your editor must support ACP, the Agent Client Protocol.
 
   Without an agent or preset, Coop starts the first signed-in provider in
-  Claude, Codex, Gemini, Grok order, using its default account. You can
+  Antigravity, Claude, Codex, Grok order, using its default account. You can
   change the provider in the editor's Provider menu after connecting.
   With no provider signed in, run coop login <agent>, then reconnect your
   editor.
@@ -877,9 +883,9 @@ SWITCHING AGENTS
   Account changes keep the conversation with the same provider.
 
   With filtered networking, only compatible providers and presets are offered.
-  Claude, Codex, Gemini and Grok support it. Gemini needs a Google sign-in or
-  a Gemini API key, not Vertex AI. Switching never changes this session's
-  network rules.
+  Antigravity, Claude, Codex and Grok support it. Antigravity needs a Google
+  sign-in or a Gemini API key, not Vertex AI. Switching never changes this
+  session's network rules.
 
 PROJECT BOX
   With filtered networking the editor connects even when this project's box
@@ -1838,7 +1844,7 @@ COOP SETS UP
   - An optional starter Docker Compose file for project services.
 
 OPTIONS
-  --agents <list>       set up Claude, Codex, Gemini, Grok, or all
+  --agents <list>       set up Antigravity, Claude, Codex, Grok, or all
                         default: agents you are signed in to
 
   --services [<list>]   add Postgres, Redis, or both

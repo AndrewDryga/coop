@@ -29,7 +29,7 @@ func TestNetworkAdmissionSpecCoversEveryLadderRung(t *testing.T) {
 	cfg := &config.Config{Homes: true, Cache: true}
 	work := ladder.NewRotation([]agents.Target{target("claude", "work"), target("claude", "personal")})
 	signoff := ladder.NewRotation([]agents.Target{target("codex", "work")})
-	verify := ladder.NewRotation([]agents.Target{target("gemini", "work")})
+	verify := ladder.NewRotation([]agents.Target{target("antigravity", "work")})
 
 	spec := networkAdmissionSpec(cfg, "/repo", "img", "claude", nil, []agents.Target{target("grok", "work")}, work, signoff, nil, verify)
 
@@ -43,7 +43,7 @@ func TestNetworkAdmissionSpecCoversEveryLadderRung(t *testing.T) {
 		}
 	}
 	slices.Sort(providers)
-	if want := []string{"claude", "codex", "gemini", "grok"}; !slices.Equal(providers, want) {
+	if want := []string{"antigravity", "claude", "codex", "grok"}; !slices.Equal(providers, want) {
 		t.Errorf("credential scope = %q, want every rung and peer %q", providers, want)
 	}
 }

@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=contained-entrance">
   <link rel="manifest" href="site.webmanifest?v=contained-entrance">
   <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/site.css?v=8f98a2fb46">
-  <script src="assets/js/site.js?v=8f98a2fb46" defer></script>
-  <script src="assets/js/analytics.js?v=8f98a2fb46" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=562e81c244">
+  <script src="assets/js/site.js?v=562e81c244" defer></script>
+  <script src="assets/js/analytics.js?v=562e81c244" defer></script>
   <noscript><style>.copy { display: none; }</style></noscript>
 </head>
 <body>
@@ -56,7 +56,7 @@
 <ul role="list">
 <li><a href="docs.html">Overview</a></li>
 <li><a href="install.html">Install</a></li>
-<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="gemini-cli-sandbox.html">Gemini CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
+<li><a href="sandbox-guide.html">First sandbox run</a><ul role="list"><li><a href="claude-code-sandbox.html">Claude Code</a></li><li><a href="codex-sandbox.html">Codex CLI</a></li><li><a href="antigravity-cli-sandbox.html">Antigravity CLI</a></li><li><a href="grok-cli-sandbox.html">Grok CLI</a></li></ul></li>
 <li><a href="overnight-guide.html">First overnight run</a></li>
 </ul>
 <p class="docs-nav-group">Sandbox</p>
@@ -133,7 +133,7 @@ the <a href="https://coop.dryga.com/docs.html#loop">overview</a>, or use this pa
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop init                 # AGENTS.md, the .agent/ folder and hooks
 coop tasks add &#34;...&#34;      # a task folder in .agent/tasks/00_todo/
 coop loop claude          # a fresh agent per task, then a review
-coop loop codex           # or gemini, grok, or a preset
+coop loop codex           # or antigravity, grok, or a preset
 </code></pre></div>
 </section><section class="doc-section reference-section" id="tasks"><h2>Tasks</h2>
 <p>A task is a folder under <code>.agent/tasks/</code> with a <code>task.md</code>, and the agent knows only what that file
@@ -199,7 +199,7 @@ to its frontmatter.</p>
 <p>Before starting an agent, the loop claims the next task in <code>00_todo/</code> on the host, or resumes one
 left in <code>10_in_progress/</code>. The agent starts with an empty context window and works only on that
 task. This page calls that agent the task&#39;s worker.</p>
-<p>Start the loop with an agent (<code>claude</code>, <code>codex</code>, <code>gemini</code> or <code>grok</code>) or a preset that defines the
+<p>Start the loop with an agent (<code>claude</code>, <code>codex</code>, <code>antigravity</code> or <code>grok</code>) or a preset that defines the
 lead agent:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run the loop code example" tabindex="0"><code class="language-bash">coop loop claude                # the queue, then the final review
 coop loop frontier              # a preset&#39;s lead and its roles
@@ -502,12 +502,8 @@ co:op needs <a href="migrating.html#the-sweep-stop-hook-in-older-repos">a manual
 <td>a Claude hook</td>
 </tr>
 <tr>
-<td>any other committer, such as Codex, Grok or <code>git commit</code></td>
+<td>any other committer, such as Antigravity, Codex, Grok or <code>git commit</code></td>
 <td>the Git hook <code>.githooks/pre-commit</code>, through <code>core.hooksPath</code></td>
-</tr>
-<tr>
-<td>Gemini CLI</td>
-<td>it doesn&#39;t: Gemini turns Git hooks off for its commands</td>
 </tr>
 </tbody>
 </table></div></div>
@@ -613,9 +609,7 @@ hook adds the trailer to each commit, with a <code>Co-authored-by</code> line fo
 Co-authored-by: coop (claude:opus@work) &lt;noreply@coop.dev&gt;
 Coop-Task: 2026-12-01-fix-login-retries
 </code></pre></div>
-<p>A Gemini worker&#39;s commits skip Git hooks, so the worker writes the <code>Coop-Task</code> trailer as the loop
-asks, and its commits carry no co:op co-author line. If a commit lacks the trailer,
-<code>tasks_complete</code> refuses and the worker repairs the commit.</p>
+<p>If a commit lacks the trailer, <code>tasks_complete</code> refuses and the worker repairs the commit.</p>
 <p>co:op checks each completed task:</p>
 <ul>
 <li>It has one commit with its trailer, or a recorded no-change outcome with its evidence:
@@ -943,14 +937,14 @@ box. A member can also commit its own <code>.agent/kb/rules/</code>.</p>
 <p>To finish a queue sooner, run several loops at once, each unattended in its own <a href="forks.html">fork</a>.
 They all take tasks from the same queue in your project, called the canonical queue, and the host
 assigns each task to one fork:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Parallel forks code example" tabindex="0"><code class="language-bash">coop fork perf codex  --loop -d # each fork takes a different task
-coop fork deps gemini --loop -d
-coop fork docs claude --loop -d
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Parallel forks code example" tabindex="0"><code class="language-bash">coop fork perf codex       --loop -d # each fork takes a different task
+coop fork deps antigravity --loop -d
+coop fork docs claude      --loop -d
 
-coop tasks watch                # the queue and each fork&#39;s task
-coop fork ls                    # state, task, diff and cost
-coop fork logs -f               # follow every fork&#39;s log at once
-coop fork stop perf             # stop one fork&#39;s loop
+coop tasks watch                     # the queue and each fork&#39;s task
+coop fork ls                         # state, task, diff and cost
+coop fork logs -f                    # follow every fork&#39;s log at once
+coop fork stop perf                  # stop one fork&#39;s loop
 </code></pre></div>
 <p><code>-d</code> (<code>--detach</code>) runs the loop in the background and saves its output in a private log. Read the
 log with <code>coop fork logs &lt;name&gt;</code>. A restarted loop appends to the same log, after a line that says

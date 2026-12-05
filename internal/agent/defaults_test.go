@@ -273,59 +273,6 @@ func TestEnsureCodexDefaultsPreservesExisting(t *testing.T) {
 	}
 }
 
-func TestEnsureGeminiDefaults(t *testing.T) {
-	dir := t.TempDir()
-	cfg := &config.Config{ConfigDir: dir}
-	path := filepath.Join(cfg.AgentDir("gemini"), "settings.json")
-
-	folderTrust := func(t *testing.T) (any, bool) {
-		t.Helper()
-		m := readJSONMap(t, path)
-		sec, _ := m["security"].(map[string]any)
-		ft, _ := sec["folderTrust"].(map[string]any)
-		v, ok := ft["enabled"]
-		return v, ok
-	}
-
-	// Missing → valid JSON with the folder-trust prompt disabled.
-	if err := (geminiAgent{}).EnsureDefaults(cfg, ""); err != nil {
-		t.Fatal(err)
-	}
-	if v, ok := folderTrust(t); !ok || v != false {
-		t.Errorf("missing settings: folderTrust.enabled = %v (present=%v), want false", v, ok)
-	}
-
-	// Empty file (the launch crash) → same.
-	os.WriteFile(path, []byte(""), 0o644)
-	if err := (geminiAgent{}).EnsureDefaults(cfg, ""); err != nil {
-		t.Fatal(err)
-	}
-	if v, ok := folderTrust(t); !ok || v != false {
-		t.Errorf("empty settings: folderTrust.enabled = %v (present=%v), want false", v, ok)
-	}
-
-	// Existing settings preserved; the folder-trust disable is added alongside.
-	os.WriteFile(path, []byte(`{"theme":"dark"}`), 0o644)
-	if err := (geminiAgent{}).EnsureDefaults(cfg, ""); err != nil {
-		t.Fatal(err)
-	}
-	if m := readJSONMap(t, path); m["theme"] != "dark" {
-		t.Errorf("existing theme dropped: %v", m["theme"])
-	}
-	if v, _ := folderTrust(t); v != false {
-		t.Errorf("folderTrust not disabled on existing settings: %v", v)
-	}
-
-	// A user's explicit folderTrust choice is respected, not overridden.
-	os.WriteFile(path, []byte(`{"security":{"folderTrust":{"enabled":true}}}`), 0o644)
-	if err := (geminiAgent{}).EnsureDefaults(cfg, ""); err != nil {
-		t.Fatal(err)
-	}
-	if v, _ := folderTrust(t); v != true {
-		t.Errorf("user's folderTrust=true should be respected, got %v", v)
-	}
-}
-
 func TestEnsureDefaultsPreservesMalformedFiles(t *testing.T) {
 	tests := []struct {
 		name, provider, file, body string
@@ -338,10 +285,6 @@ func TestEnsureDefaultsPreservesMalformedFiles(t *testing.T) {
 		{
 			name: "Claude state is not an object", provider: "claude", file: ".claude.json", body: "null\n",
 			ensure: func(cfg *config.Config) error { return (claudeAgent{}).EnsureDefaults(cfg, "/workspace") },
-		},
-		{
-			name: "Gemini settings JSON", provider: "gemini", file: "settings.json", body: "[1]\n",
-			ensure: func(cfg *config.Config) error { return (geminiAgent{}).EnsureDefaults(cfg, "") },
 		},
 		{
 			name: "Codex config TOML", provider: "codex", file: "config.toml", body: "broken = {\n",

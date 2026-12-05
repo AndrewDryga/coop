@@ -5,7 +5,7 @@
   <img src="brand/assets/coop-lockup-light.svg" alt="co:op" width="420">
 </picture>
 
-Run Claude Code, Codex, Gemini CLI and Grok in a sandbox where they can't read your secrets, API keys or other projects. Then give them a task queue and let them work through it overnight.
+Run Claude Code, Codex, Antigravity CLI and Grok in a sandbox where they can't read your secrets, API keys or other projects. Then give them a task queue and let them work through it overnight.
 
 [![CI](https://github.com/AndrewDryga/coop/actions/workflows/ci.yml/badge.svg)](https://github.com/AndrewDryga/coop/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/AndrewDryga/coop?sort=semver)](https://github.com/AndrewDryga/coop/releases/latest)
@@ -84,7 +84,7 @@ agent can reach, so you don't have to approve every command.
 |---|---|
 | Claude Code | `--dangerously-skip-permissions` |
 | Codex CLI | `--dangerously-bypass-approvals-and-sandbox` |
-| Gemini CLI | `--yolo` |
+| Antigravity CLI | `--dangerously-skip-permissions` |
 | Grok CLI | `--permission-mode bypassPermissions` |
 
 The agent edits your checkout directly, at the same path it has on your computer, so you and your
@@ -105,7 +105,7 @@ Other ways into the box:
 
 ```bash
 coop codex                                # Codex CLI
-coop gemini                               # Gemini CLI
+coop antigravity                          # Antigravity CLI
 coop grok                                 # Grok CLI
 coop shell                                # a shell in the box
 coop run -- npm test                      # one command in the box

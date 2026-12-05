@@ -40,7 +40,7 @@ func TestProviderScriptedLoopReservedReviewProcess(t *testing.T) {
 			filesBefore := leaseScriptedReservedTask(t, suite, reservedID)
 
 			work := loopRecoveryTarget("claude", "work-model", "personal")
-			signoff := loopRecoveryTarget("gemini", "signoff-model", "work")
+			signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 			verify := loopRecoveryTarget("grok", "verify-model", "work")
 			between := loopRecoveryTarget("codex", "between-model", "work")
 			var betweenTargets []string
@@ -117,7 +117,7 @@ func TestProviderScriptedLoopReservedReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, reservedID)
 		filesBefore := leaseScriptedReservedTask(t, suite, reservedID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
-		signoff := loopRecoveryTarget("gemini", "signoff-model", "work")
+		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
 		suite.reset(t, loopProcessScenario{
 			Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
@@ -148,7 +148,7 @@ func TestProviderScriptedLoopReservedReviewProcess(t *testing.T) {
 		filesBefore := leaseScriptedReservedTask(t, suite, reservedID)
 
 		work := loopRecoveryTarget("claude", "work-model", "personal")
-		signoff := loopRecoveryTarget("gemini", "signoff-model", "work")
+		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{TaskID: taskID, Target: work, Stage: "work", Result: "complete"},

@@ -28,8 +28,8 @@ func TestScriptedACPAutomaticStartup(t *testing.T) {
 		switchTo  string
 	}{
 		{name: "one provider", providers: []string{"codex"}, lead: "codex"},
-		{name: "all providers", providers: []string{"grok", "gemini", "codex", "claude"}, lead: "claude", switchTo: "codex"},
-		{name: "earlier provider unsigned", providers: []string{"grok", "gemini"}, lead: "gemini", switchTo: "grok"},
+		{name: "all providers", providers: []string{"grok", "antigravity", "codex", "claude"}, lead: "antigravity", switchTo: "codex"},
+		{name: "earlier provider unsigned", providers: []string{"grok", "claude"}, lead: "claude", switchTo: "grok"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := scriptedTempDir(t)
@@ -85,8 +85,8 @@ func TestScriptedACPAutomaticStartup(t *testing.T) {
 	}
 }
 
-// An editor entry of ["fork", "myfork", "acp"] connects the fork's own agent. Claude is signed in
-// and first in registry order, but the fork was created with Codex, so Codex answers.
+// An editor entry of ["fork", "myfork", "acp"] connects the fork's own agent. Claude is the first
+// signed-in provider in registry order, but the fork was created with Codex, so Codex answers.
 func TestScriptedForkACPStartsWithoutTarget(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {

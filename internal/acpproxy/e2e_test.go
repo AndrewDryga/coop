@@ -1034,9 +1034,9 @@ func TestForeignSessionLoadRejectsUnknownID(t *testing.T) {
 		code     int
 		markers  []string
 	}{
+		{provider: "antigravity", code: -32002, markers: []string{"Session not found: "}},
 		{provider: "claude", code: -32002, markers: []string{"Resource not found"}},
 		{provider: "codex", code: -32603, markers: []string{"no rollout found for thread id"}},
-		{provider: "gemini", code: -32603, markers: []string{"Invalid session identifier", "No previous sessions found for this project"}},
 		{provider: "grok", code: -32603, markers: []string{"FS_NOT_FOUND", "Path not found"}},
 	}
 	for _, tc := range cases {
@@ -1105,7 +1105,7 @@ func newForeignSessionID(t *testing.T) string {
 }
 
 func foreignMarker(provider, id string) []string {
-	if provider == "claude" || provider == "codex" {
+	if provider == "antigravity" || provider == "claude" || provider == "codex" {
 		return []string{id}
 	}
 	return nil

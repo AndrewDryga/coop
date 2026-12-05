@@ -3,7 +3,7 @@ name: loop-rotation-advance-triggers
 description: the loop rotation advances on rate limits (time-keyed, self-healing) and auth failures (sticky for the run); known-invalid credentials never become rungs
 subsystem: loop
 sources: [internal/ladder/ladder.go, internal/ladder/limit.go, internal/ladder/acp.go, internal/cli/rotation.go, internal/loop/rotation.go, internal/loop/ratelimit.go, internal/loop/loop.go, internal/loop/streamjson_providers.go, internal/acpctl/control.go, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/grok.go, internal/agent/ratelimit.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/box/auth.go, internal/box/profiles.go, docs/agents.md, docs/loop.md]
-updated: 2026-11-17
+updated: 2026-12-05
 ---
 A loop's rotation starts from credential presence and then applies
 `box.ProfileCredentialReady`. A canonical record that its adapter's `NativeCredentials().Inspect`
@@ -42,8 +42,8 @@ the same rotation. When a provider's auth wording changes, the signal list is th
 from evidence: `internal/agent/testdata/login-failures/` holds each pinned client's real refusal (no
 login, a rejected key) in the structured mode Coop runs it, and `TestPinnedClientsRefusedLoginsAreAuthenticationFailures`
 replays them through the real decoders. On 2026-09-19 three of four clients' refusals fell through
-(claude "Not logged in · Please run /login", codex "unexpected status 401 Unauthorized: …", gemini
-"[API Error: {… API key not valid …}]"). The role wrappers read the same signals (see
+(for example claude "Not logged in · Please run /login" and codex "unexpected status 401
+Unauthorized: …"). Antigravity's rejected key is `antigravity-rejected-key` in the same testdata. The role wrappers read the same signals (see
 [[provider-consult-e2e]]), so one list serves the loop and both wrappers.
 Codex (captured on 0.159.2) also refuses native workspace discovery with
 `workspace routing discovery unauthorized (401)`. Match that exact terminal phrase; quoted
@@ -71,6 +71,8 @@ the loop decoder says `authentication required`, the ACP auth check reads a stru
 `grok_errors`.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI; the refusal example names the antigravity capture
+  in internal/agent/testdata/login-failures.
 - 2026-11-17 — dated the client-version observations as captures and named the current pins (audit K3-5; checked the pins in internal/agent/codex.go, grok.go, claude.go).
 - 2026-11-17 — readiness is the canonical record's `NativeCredentials().Inspect`; the removed
   `StoredCredentialStatus` classes no longer exist (audit AG-5).

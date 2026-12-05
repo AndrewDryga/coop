@@ -451,7 +451,7 @@ func TestInitStackPreflightPreservesTree(t *testing.T) {
 						t.Fatalf("git init: %v, %s", err, out)
 					}
 					if state == "initialized" {
-						if _, err := scaffold.Init(repo, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+						if _, err := scaffold.Init(repo, "", nil, []string{"antigravity", "claude", "codex"}); err != nil {
 							t.Fatal(err)
 						}
 						write("repo/AGENTS.md", "custom instructions\n", 0o600)
@@ -468,7 +468,7 @@ func TestInitStackPreflightPreservesTree(t *testing.T) {
 					a := initAppOnDocker(repo, cfgDir)
 					run := func() error {
 						if api == "scaffold" {
-							_, err := scaffold.Init(repo, stack, []string{"go"}, []string{"claude", "codex", "gemini"})
+							_, err := scaffold.Init(repo, stack, []string{"go"}, []string{"antigravity", "claude", "codex"})
 							return err
 						}
 						code, err := a.cmdInit([]string{"--stack", stack, "--services", "postgres", "--agents", "all"})

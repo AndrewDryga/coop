@@ -135,7 +135,7 @@ func renderConsult(as []consultInput) string {
 set -u
 umask 077
 # A peer is its own client, so it runs on the PATH the box started with (coop-entry), not the
-# lead's: Codex prepends its vendored rg, which Gemini refuses as untrusted without looking further.
+# lead's: Codex prepends its vendored rg, which another client may refuse as untrusted.
 PATH=${COOP_BOX_PATH:-$PATH}
 
 consult_prompt_limit=` + strconv.Itoa(consultPromptLimitBytes) + `

@@ -18,13 +18,13 @@ func TestAuthedAgents(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{ConfigDir: dir}
 
-	// codex authed via its saved sign-in; gemini via an env-file API key; claude
+	// codex authed via its saved sign-in; antigravity via an env-file API key; claude
 	// has neither → not authed. A commented or empty key must not count.
 	seedCanonicalFixture(t, cfg, "codex", "default")
 	os.WriteFile(filepath.Join(dir, "env"), []byte("# OPENAI_API_KEY=ignored\nGEMINI_API_KEY=real\nEMPTY=\n"), 0o644)
 
-	if got := AuthedAgents(cfg); !slices.Equal(got, []string{"codex", "gemini"}) {
-		t.Errorf("AuthedAgents = %v, want [codex gemini]", got)
+	if got := AuthedAgents(cfg); !slices.Equal(got, []string{"antigravity", "codex"}) {
+		t.Errorf("AuthedAgents = %v, want [antigravity codex]", got)
 	}
 }
 
@@ -139,7 +139,7 @@ func peerTargets(names ...string) []agents.Target {
 // blanket "every authed agent". A raw run (no agent) and a homes-off run get nothing.
 func TestCredentialScope(t *testing.T) {
 	dir := t.TempDir()
-	// claude + gemini authed (so they're consultable peers); codex is not. Creds live in the
+	// claude + antigravity authed (so they're consultable peers); codex is not. Creds live in the
 	// profiles/default layout.
 	os.MkdirAll(filepath.Join(dir, "claude", "profiles", "default"), 0o755)
 	os.WriteFile(filepath.Join(dir, "claude", "profiles", "default", ".credentials.json"), []byte("{}"), 0o644)
@@ -160,11 +160,11 @@ func TestCredentialScope(t *testing.T) {
 		{"plain claude", RunSpec{Homes: true, Agent: "claude"}, []string{"claude"}},
 		{"raw run", RunSpec{Homes: true}, nil},
 		{"homes off", RunSpec{Agent: "claude"}, nil},
-		// A consult with NO named peer mounts the lead alone — gemini is authed but unnamed, so its
-		// credentials stay out.
+		// A consult with NO named peer mounts the lead alone — antigravity is authed but unnamed, so
+		// its credentials stay out.
 		{"consult, no named peer → lead only", RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude"}, []string{"claude"}},
-		{"consult names gemini", RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude", Peers: peerTargets("gemini")}, []string{"claude", "gemini"}},
-		{"consult names two peers", RunSpec{Homes: true, Agent: "codex", ConsultLead: "codex", Peers: peerTargets("claude", "gemini")}, []string{"codex", "claude", "gemini"}},
+		{"consult names antigravity", RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude", Peers: peerTargets("antigravity")}, []string{"claude", "antigravity"}},
+		{"consult names two peers", RunSpec{Homes: true, Agent: "codex", ConsultLead: "codex", Peers: peerTargets("claude", "antigravity")}, []string{"codex", "claude", "antigravity"}},
 		{"claude lead keeps native in-session", RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude", Preset: nativePreset}, []string{"claude"}},
 		{"same-provider consult mounts one credential", RunSpec{Homes: true, Agent: "claude", ConsultLead: "claude", Preset: sameProviderConsult}, []string{"claude"}},
 	}
@@ -240,11 +240,10 @@ func TestCredentialScopeRoleCredentialMatrix(t *testing.T) {
 // every credential key they honor, not just the primary API key.
 func TestEnvKeysOutsideScope(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	// A claude-only scope strips Codex's and Gemini's keys (including Gemini's GOOGLE_API_KEY
-	// alternate), keeps every Claude key.
+	// A claude-only scope strips Codex's, Antigravity's and Grok's keys, keeps every Claude key.
 	drop := envKeysOutsideScope(cfg, []string{"claude"})
-	if !drop["OPENAI_API_KEY"] || !drop["GEMINI_API_KEY"] || !drop["GOOGLE_API_KEY"] {
-		t.Errorf("claude scope should drop the peer token keys (incl. GOOGLE_API_KEY), got %v", drop)
+	if !drop["OPENAI_API_KEY"] || !drop["GEMINI_API_KEY"] || !drop["XAI_API_KEY"] {
+		t.Errorf("claude scope should drop the peer token keys, got %v", drop)
 	}
 	for _, keep := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"} {
 		if drop[keep] {
@@ -257,7 +256,7 @@ func TestEnvKeysOutsideScope(t *testing.T) {
 	}
 	// A raw run (empty scope) strips every agent key, alternates included.
 	all := envKeysOutsideScope(cfg, nil)
-	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"} {
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "GEMINI_API_KEY", "XAI_API_KEY"} {
 		if !all[k] {
 			t.Errorf("empty scope should drop every agent key, missing %s: %v", k, all)
 		}
@@ -334,7 +333,8 @@ func TestEnvKeysOutsideScopeMarkerBackedDefaultWinsMatrix(t *testing.T) {
 					t.Fatalf("env-only default unexpectedly dropped %s: %v", source, drop)
 				}
 				dir := cfg.AgentProfileDir(name, "work")
-				if err := os.MkdirAll(dir, 0o700); err != nil {
+				// A marker may sit one folder down (Antigravity's antigravity-cli/ token).
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, marker)), 0o700); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(dir, marker), []byte("file-token"), 0o600); err != nil {
@@ -368,49 +368,16 @@ func TestEnvKeysOutsideScopeMarkerBackedDefaultWinsMatrix(t *testing.T) {
 	}
 }
 
-// A pre-v11 sign-in marker gets no env authority, and a leftover settings.json beside it selects
-// no key: the retired folder does not choose Gemini's key.
-func TestEnvKeysOutsideScopeIgnoresTheRetiredGeminiSelector(t *testing.T) {
+// A named Antigravity account never takes the provider-wide GEMINI_API_KEY: the key belongs to the
+// default account alone.
+func TestEnvKeysOutsideScopeStripsAntigravityKeyForNamedAccount(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	if err := cfg.SetDefaultProfile("gemini", "work"); err != nil {
-		t.Fatal(err)
+	if drop := envKeysOutsideScope(cfg, []string{"antigravity"}); drop["GEMINI_API_KEY"] {
+		t.Fatalf("default Antigravity account dropped its env key: %v", drop)
 	}
-	dir := cfg.AgentProfileDir("gemini", "work")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "gemini-credentials.json"), []byte("opaque-native-store"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	settings := filepath.Join(dir, "settings.json")
-	for _, selected := range []string{"gemini-api-key", "vertex-ai", "oauth-personal"} {
-		if err := os.WriteFile(settings, []byte(`{"security":{"auth":{"selectedType":"`+selected+`"}}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		drop := envKeysOutsideScope(cfg, []string{"gemini"})
-		if !drop["GEMINI_API_KEY"] || !drop["GOOGLE_API_KEY"] {
-			t.Errorf("leftover %s selector kept a provider-wide key: %v", selected, drop)
-		}
-	}
-}
-
-func TestEnvKeysOutsideScopeStripsGeminiKeysForNamedNativeAccount(t *testing.T) {
-	cfg := &config.Config{ConfigDir: t.TempDir()}
-	cfg.SetActiveProfile("gemini", "work")
-	dir := cfg.AgentProfileDir("gemini", "work")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "gemini-credentials.json"), []byte("opaque-native-store"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"security":{"auth":{"selectedType":"gemini-api-key"}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	drop := envKeysOutsideScope(cfg, []string{"gemini"})
-	if !drop["GEMINI_API_KEY"] || !drop["GOOGLE_API_KEY"] {
-		t.Errorf("named Gemini native account kept provider-wide keys: %v", drop)
+	cfg.SetActiveProfile("antigravity", "work")
+	if drop := envKeysOutsideScope(cfg, []string{"antigravity"}); !drop["GEMINI_API_KEY"] {
+		t.Errorf("named Antigravity account kept the provider-wide key: %v", drop)
 	}
 }
 

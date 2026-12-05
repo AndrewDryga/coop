@@ -4,6 +4,34 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Antigravity CLI replaces Gemini CLI.** The new `antigravity` agent runs Google's Antigravity
+  CLI (`agy`) 1.5.24: `coop antigravity`, `antigravity@work`, `antigravity:gemini-4-hydrogen/high`
+  and `--peer antigravity`. The `gemini` agent is removed with no alias, and co:op reads none of its
+  accounts, presets or settings. Sign in again with `coop login antigravity`, which runs
+  Antigravity's own Google sign-in in a box: open the link, approve, and paste the code back. As
+  with the other providers, the refresh token stays on your computer, which renews it, and the box
+  sees only a placeholder. Or put `GEMINI_API_KEY` in co:op's env file. `GOOGLE_API_KEY` is no
+  longer a provider key, and co:op passes it to every box, so remove it from the env file. Vertex
+  AI and Gemini Enterprise aren't supported. The first launch after upgrading rebuilds the box
+  image. See MIGRATING.md.
+
+- **How Antigravity runs in co:op.** A target's effort goes to `agy --effort`, and Antigravity
+  refuses a level its model family lacks. co:op resumes the recorded conversation with
+  `--conversation <id>`. It writes the shared MCP servers to `~/.gemini/config/mcp_config.json`,
+  fills header variables at launch and refuses legacy SSE servers. Filtered networking works with a
+  Google sign-in or a Gemini API key. Antigravity's telemetry has no off switch outside editor
+  sessions: filtered networking blocks it, and open networking doesn't. `coop usage` shows the
+  Google account's quota and prices the history in Antigravity's transcripts. `coop init` links
+  `.agents/skills` for Antigravity and no longer creates `GEMINI.md`.
+
+- **Plain `coop acp` tries Antigravity first.** Without a target, an editor session starts the first
+  signed-in provider in Antigravity, Claude, Codex, Grok order. Name a target in the editor entry,
+  like `["acp", "claude"]`, to choose another.
+
+- **Renamed `coop doctor` checks.** `credential.gemini_home` is now `credential.antigravity_home`,
+  and `credential.peer_alias` is replaced by `credential.antigravity_env`, which checks that
+  `GEMINI_API_KEY` stays hidden from Claude.
+
 ## 16.2.2
 
 - **Semantic repairs keep the caller's corrections across retries.** The model receives the full

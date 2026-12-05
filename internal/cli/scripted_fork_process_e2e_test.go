@@ -96,7 +96,7 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 			result, trace := runForkProcess(t, suite, []string{name, target}, provider)
 			assertForkProcessSuccess(t, result, provider)
 			id := forkctl.ReadForkSession(ws, provider, account)
-			if provider == "codex" {
+			if !providerPresetsSession(provider) {
 				id = "11111111-2222-4333-8444-000000000001"
 				if err := forkctl.SaveForkSession(ws, provider, account, id); err != nil {
 					t.Fatal(err)
@@ -128,10 +128,11 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 			assertForkProcessSuccess(t, result, provider)
 			assertForkProcessContract(t, suite, trace, ws, provider, account, forkResumeArgv(provider, model, effort, id), model, effort)
 
-			// Every adapter gets a process-level --new proof. Codex writes its provider-minted ID
-			// during the child run; the preset-ID providers receive a new Coop-owned UUID in argv.
+			// Every adapter gets a process-level --new proof. Codex and Antigravity write their
+			// provider-minted ID during the child run; the preset-ID providers receive a new
+			// Coop-owned UUID in argv.
 			newScenario := processScenario(provider, nil, 0, "")
-			if provider == "codex" {
+			if !providerPresetsSession(provider) {
 				newScenario["native_session"] = map[string]string{
 					"account": account, "cwd": ws, "id": "11111111-2222-4333-8444-000000000004",
 				}
@@ -143,14 +144,14 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 			if newID == "" || newID == id {
 				t.Fatalf("%s --new id = %q, want a new value distinct from %q", provider, newID, id)
 			}
-			if provider != "codex" {
+			if providerPresetsSession(provider) {
 				writeForkProviderSession(t, suite, provider, account, ws, newID, "cli", time.Now())
 			}
 			ids[provider] = newID
 		}
 
 		var explicitIDs []string
-		for _, provider := range []string{"claude", "gemini", "grok"} {
+		for _, provider := range []string{"claude", "grok"} {
 			if ids[provider] == "" || slices.Contains(explicitIDs, ids[provider]) {
 				t.Fatalf("provider %s reused or omitted explicit id %q across providers: %v", provider, ids[provider], explicitIDs)
 			}
@@ -804,9 +805,16 @@ func forkProcessTarget(provider, model, effort, account string) string {
 	return (agents.Target{Provider: provider, Model: model, Effort: effort, Accounts: []string{account}}).String()
 }
 
+// providerPresetsSession reports whether the provider starts a session under the ID Coop chose; the
+// others name their own, which Coop discovers after the run.
+func providerPresetsSession(provider string) bool {
+	ag, _ := agents.Get(provider)
+	return ag.PresetSessionID()
+}
+
 func forkStartArgv(provider, model, effort, id string) []string {
 	base := directExpectedArgv(directProviderContracts[provider], model, effort, nil)
-	if provider == "codex" {
+	if !providerPresetsSession(provider) {
 		return base
 	}
 	return append(base, "--session-id", id)
@@ -814,8 +822,11 @@ func forkStartArgv(provider, model, effort, id string) []string {
 
 func forkResumeArgv(provider, model, effort, id string) []string {
 	base := directExpectedArgv(directProviderContracts[provider], model, effort, nil)
-	if provider == "codex" {
+	switch provider {
+	case "codex":
 		return append([]string{base[0], "resume", id}, base[1:]...)
+	case "antigravity":
+		return append(base, "--conversation", id)
 	}
 	return append(base, "--resume", id)
 }
@@ -831,7 +842,7 @@ func writeForkProviderSessionAt(t *testing.T, suite *directProcessSuite, provide
 	if err != nil {
 		t.Fatal(err)
 	}
-	var path, body, markerPath string
+	var path, body string
 	switch provider {
 	case "claude":
 		path = filepath.Join(profile, "projects", agents.ClaudeProjectKey(ws), id+".jsonl")
@@ -840,11 +851,9 @@ func writeForkProviderSessionAt(t *testing.T, suite *directProcessSuite, provide
 		bucket := fmt.Sprintf("%x", sha256.Sum256([]byte(ws)))[:16]
 		path = filepath.Join(profile, "sessions", "2026", "07", "16", bucket+"-"+id+".jsonl")
 		body = fmt.Sprintf("{\"type\":\"session_meta\",\"payload\":{\"id\":%q,\"cwd\":%q,\"source\":%q}}\n", id, ws, source)
-	case "gemini":
-		bucket := filepath.Join(profile, "tmp", fmt.Sprintf("fixture-%x", sha256.Sum256([]byte(ws)))[:24])
-		markerPath = filepath.Join(bucket, ".project_root")
-		path = filepath.Join(bucket, "chats", id+".jsonl")
-		body = fmt.Sprintf("{\"sessionId\":%q,\"projectHash\":\"%x\"}\n", id, sha256.Sum256([]byte(ws)))
+	case "antigravity":
+		writeAntigravityConversation(t, filepath.Join(profile, "antigravity-cli", "conversation_summaries.db"), ws, id)
+		return
 	case "grok":
 		path = filepath.Join(profile, "sessions", url.PathEscape(ws), id, "summary.json")
 		body = "{}\n"
@@ -853,11 +862,6 @@ func writeForkProviderSessionAt(t *testing.T, suite *directProcessSuite, provide
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
-	}
-	if markerPath != "" {
-		if err := os.WriteFile(markerPath, []byte(ws+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

@@ -46,7 +46,7 @@ func TestNetworkProviderBundlesFollowTheMountedCredentialScope(t *testing.T) {
 			t.Fatal("raw/homes-off derived endpoints", bundles, err)
 		}
 	}
-	if _, err := NetworkProviderBundles(t.Context(), cfg, RunSpec{Agent: "claude", Homes: true, Peers: []agents.Target{{Provider: "gemini"}}}); err == nil {
+	if _, err := NetworkProviderBundles(t.Context(), cfg, RunSpec{Agent: "claude", Homes: true, Peers: []agents.Target{{Provider: "antigravity"}}}); err == nil {
 		t.Fatal("missing peer account admitted")
 	}
 }
@@ -55,11 +55,11 @@ func TestNetworkProviderBundlesRefusesMissingRequiredPresetRole(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir(), Egress: "filtered"}
 	seedCanonicalFixture(t, cfg, "codex", "default")
 	p := &preset.Preset{LeadTargets: []agents.Target{{Provider: "codex"}}, Roles: []preset.Role{{
-		Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "gemini"}},
+		Name: "critic", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "antigravity"}},
 	}}}
 	if _, err := NetworkProviderBundles(t.Context(), cfg, RunSpec{
 		Agent: "codex", Homes: true, Preset: p, NetworkClient: egress.ClientACP,
-	}); err == nil || !strings.Contains(err.Error(), "Gemini CLI needs you to sign in") {
+	}); err == nil || !strings.Contains(err.Error(), "Antigravity CLI needs you to sign in") {
 		t.Fatal("missing required role was silently removed from network validation", err)
 	}
 }
@@ -118,64 +118,53 @@ func TestNetworkTargetBundleWaitsForABusyAccount(t *testing.T) {
 // broker, which keeps the key outside the box — for ACP sessions alike.
 func TestNetworkTargetBundleBindsAuthenticationAndOffersAPIKeysToACP(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	gemini, _ := agents.Get("gemini")
-	if err := SaveHostCredential(cfg, gemini, "key", []byte("portable-key")); err != nil {
-		t.Fatal(err)
-	}
-	key := agents.Target{Provider: "gemini", Accounts: []string{"key"}}
+	seedAPIKeyAccount(t, cfg, "antigravity", "key", "portable-key")
+	key := agents.Target{Provider: "antigravity", Accounts: []string{"key"}}
 	bundle, err := NetworkTargetBundle(t.Context(), cfg, key, egress.ClientCLI)
 	if err != nil || bundle.Backend != "native-broker" || bundle.AuthMode != "gemini-api-key" || len(bundle.Core) != 0 {
-		t.Fatalf("portable Gemini key was not qualified exactly: %+v, %v", bundle, err)
+		t.Fatalf("portable Antigravity key was not qualified exactly: %+v, %v", bundle, err)
 	}
 	if acp, err := NetworkTargetBundle(t.Context(), cfg, key, egress.ClientACP); err != nil || acp.AuthMode != "gemini-api-key" {
-		t.Fatalf("Gemini API key was not offered to ACP: %+v, %v", acp, err)
+		t.Fatalf("Antigravity API key was not offered to ACP: %+v, %v", acp, err)
 	}
-	// The client's own key file beside Coop's host key is shadowed by the broker, as in a direct
-	// run; a key only that file holds would enter the box.
-	if err := os.MkdirAll(cfg.AgentProfileDir("gemini", "key"), 0700); err != nil {
-		t.Fatal(err)
+	// The client's own sign-in file beside Coop's key is shadowed by the broker, as in a direct
+	// run; a credential only that file holds would enter the box.
+	writeLegacyToken := func(account string) {
+		t.Helper()
+		token := filepath.Join(cfg.AgentProfileDir("antigravity", account), "antigravity-cli", "antigravity-oauth-token")
+		if err := os.MkdirAll(filepath.Dir(token), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(token, canonicalFixtureFiles(t, "antigravity", account)["antigravity-cli/antigravity-oauth-token"], 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(cfg.AgentProfileDir("gemini", "key"), "gemini-credentials.json"), []byte(`{"encrypted":"native"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeLegacyToken("key")
 	if acp, err := NetworkTargetBundle(t.Context(), cfg, key, egress.ClientACP); err != nil || acp.AuthMode != "gemini-api-key" {
-		t.Fatalf("Gemini host key beside a native key file was not offered to ACP: %+v, %v", acp, err)
+		t.Fatalf("Antigravity key beside a native sign-in file was not offered to ACP: %+v, %v", acp, err)
 	}
 	importCanonicalFixture(t, cfg, "codex", "native", map[string][]byte{"auth.json": []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"inert-native-key"}`)})
 	if bundle, err := NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "codex", Accounts: []string{"native"}}, egress.ClientACP); err != nil || bundle.Backend != "native-broker" || bundle.AuthMode != "apikey" || len(bundle.Core) != 0 {
 		t.Fatal("canonical Codex key not offered to ACP", bundle, err)
 	}
 
-	oauthDir := cfg.AgentProfileDir("gemini", "oauth")
-	if err := os.MkdirAll(oauthDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(oauthDir, "settings.json"), []byte(`{"security":{"auth":{"selectedType":"oauth-personal"}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(oauthDir, "gemini-credentials.json"), []byte(`{"encrypted":"host-bound"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "gemini", Accounts: []string{"oauth"}}, egress.ClientACP); err == nil || !strings.Contains(err.Error(), "coop login gemini@oauth") {
-		t.Fatal("a pre-v11 Gemini OAuth login was admitted", err)
+	writeLegacyToken("oauth")
+	if _, err := NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "antigravity", Accounts: []string{"oauth"}}, egress.ClientACP); err == nil || !strings.Contains(err.Error(), "coop login antigravity@oauth") {
+		t.Fatal("a pre-v11 Antigravity login was admitted", err)
 	}
 
-	if err := os.WriteFile(cfg.EnvFile(), []byte("GEMINI_API_KEY=default-only\nGOOGLE_API_KEY=unqualified-vertex\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfg.EnvFile(), []byte("GEMINI_API_KEY=default-only\nOPENAI_API_KEY=first\nCODEX_API_KEY=second\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	vertexDir := cfg.AgentProfileDir("gemini", "default")
-	if err := os.MkdirAll(vertexDir, 0o700); err != nil {
-		t.Fatal(err)
+	if bundle, err := NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "antigravity", Accounts: []string{"default"}}, egress.ClientACP); err != nil || bundle.Backend != "native-broker" || bundle.AuthMode != "gemini-api-key" {
+		t.Fatal("the default account's env key was not brokered", bundle, err)
 	}
-	// A leftover pre-v11 selector does not pick between the two keys, so both at once stay ambiguous.
-	if err := os.WriteFile(filepath.Join(vertexDir, "settings.json"), []byte(`{"security":{"auth":{"selectedType":"vertex-ai"}}}`), 0o600); err != nil {
-		t.Fatal(err)
+	if _, err := NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "antigravity", Accounts: []string{"named"}}, egress.ClientACP); err == nil {
+		t.Fatal("named Antigravity account borrowed the default env key")
 	}
-	if _, err := NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "gemini", Accounts: []string{"default"}}, egress.ClientACP); err == nil || !strings.Contains(err.Error(), "more than one provider environment credential") {
-		t.Fatal("two Gemini keys were admitted", err)
-	}
-	if _, err := NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "gemini", Accounts: []string{"named"}}, egress.ClientACP); err == nil {
-		t.Fatal("named Gemini account borrowed the default env key")
+	// Two of one provider's env credentials at once stay ambiguous: neither is picked.
+	if _, err := NetworkTargetBundle(t.Context(), cfg, agents.Target{Provider: "codex", Accounts: []string{"default"}}, egress.ClientACP); err == nil || !strings.Contains(err.Error(), "more than one provider environment credential") {
+		t.Fatal("two Codex keys were admitted", err)
 	}
 }
 
@@ -189,7 +178,7 @@ func TestNetworkProviderBundlesBrokerAPresetRolesKey(t *testing.T) {
 	}
 	seedCanonicalFixture(t, cfg, "codex", "default")
 
-	p := &preset.Preset{Roles: []preset.Role{{Name: "reviewer", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "gemini"}}}}}
+	p := &preset.Preset{Roles: []preset.Role{{Name: "reviewer", Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "antigravity"}}}}}
 	for _, admission := range []bool{false, true} {
 		spec := RunSpec{Agent: "codex", AgentCommand: true, Homes: true, Preset: p, NetworkAdmission: admission}
 		bundles, err := NetworkProviderBundles(t.Context(), cfg, spec)

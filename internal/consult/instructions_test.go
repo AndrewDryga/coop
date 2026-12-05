@@ -13,12 +13,55 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 )
 
 var allAgents = agents.Names() // from the registry, so a new agent is covered without editing tests
+
+// peerBinary is the executable a peer's consult command runs: agy for antigravity, the agent's own
+// name for the others. A stub must answer under that name, or the wrapper runs a real client.
+func peerBinary(t *testing.T, peer string) string {
+	t.Helper()
+	ag, ok := agents.Get(peer)
+	if !ok {
+		t.Fatalf("unknown agent %q", peer)
+	}
+	for _, client := range ag.LockedClients(agents.ClientPlatform{OS: "linux", Architecture: "amd64", Libc: "glibc"}) {
+		if client.Client == egress.ClientCLI {
+			return client.Binary
+		}
+	}
+	t.Fatalf("agent %q has no locked CLI client", peer)
+	return ""
+}
+
+// agyConversation is the conversation a stub agy names in its init event: a fresh consult saves it,
+// and --continue hands it back as --conversation.
+const agyConversation = "11111111-2222-4333-8444-555555555555"
+
+// agyReply is a stub body that answers as agy 1.5.24's stream-json does (the 2026-12-04
+// qualification task's artifacts/stream-json-scripted-tool-turn.txt): the init event naming the
+// conversation, the reply as an agent_response step, and the result event carrying the whole reply
+// and the token totals. reply must be plain JSON string text without single quotes.
+func agyReply(reply string) string {
+	return fmt.Sprintf(`printf '%%s\n' \
+'{"event":"init","conversation_id":"%[1]s","init":{"model":"gemini-3.8-flash"}}' \
+'{"event":"step_update","step_update":{"conversation_id":"%[1]s","step_index":0,"state":"DONE","step_type":"user_input"}}' \
+'{"event":"step_update","step_update":{"conversation_id":"%[1]s","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"%[2]s"}}' \
+'{"event":"result","result":{"conversation_id":"%[1]s","status":"SUCCESS","response":"%[2]s","duration_seconds":1.5,"num_turns":1,"usage":{"input_tokens":2,"output_tokens":1,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":3}}}'`, agyConversation, reply)
+}
+
+// agyRepeatedReply is agyReply for a reply of size copies of char, written without holding it in
+// the script.
+func agyRepeatedReply(char string, size int) string {
+	return fmt.Sprintf(`printf '%%s\n' '{"event":"init","conversation_id":"%s","init":{"model":"gemini-3.8-flash"}}'
+printf '{"event":"result","result":{"status":"SUCCESS","response":"'
+dd if=/dev/zero bs=%d count=1 2>/dev/null | tr '\000' %s
+printf '"}}\n'`, agyConversation, size, char)
+}
 
 func TestConsultWrapperUsageUsesLiteralFlagsAndMetavariables(t *testing.T) {
 	const want = "usage: coop-consult <peer|role> (--fresh|--continue) [<prompt>]"
@@ -122,7 +165,7 @@ func TestConsultWrapperContinuityIsolated(t *testing.T) {
 		t.Error("consult continuity must key coop-owned per-target state below TMPDIR, not an agent session store")
 	}
 	// It must never read or write the agents' own session stores — touching those is the bleed.
-	for _, store := range []string{".claude/projects", ".gemini/tmp", ".codex/sessions"} {
+	for _, store := range []string{".claude/projects", ".gemini/antigravity-cli", ".codex/sessions"} {
 		if strings.Contains(w, store) {
 			t.Errorf("the wrapper must not touch the agent session store %q — that reintroduces the bleed", store)
 		}
@@ -330,7 +373,7 @@ func TestConsultWrapperLockBudgetCoversEveryAdmittedRung(t *testing.T) {
 	scripts := map[string]string{
 		"flock":   "#!/bin/sh\nprintf '%s\\n' \"$*\" >\"$FLOCK_ARGS\"\n",
 		"claude":  "#!/bin/sh\necho 'usage limit reached' >&2\nexit 9\n",
-		"gemini":  "#!/bin/sh\necho '{\"type\":\"message\",\"role\":\"assistant\",\"content\":\"FALLBACK_REPLY\"}'\necho '{\"type\":\"result\",\"status\":\"success\"}'\n",
+		"agy":     "#!/bin/sh\n" + agyReply("FALLBACK_REPLY") + "\n",
 		"timeout": "#!/bin/sh\nshift 3\nexec \"$@\"\n",
 	}
 	for name, body := range scripts {
@@ -342,7 +385,7 @@ func TestConsultWrapperLockBudgetCoversEveryAdmittedRung(t *testing.T) {
 	cmd := exec.Command(wrapper, "budget", "--fresh", "question")
 	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+dir,
 		"FLOCK_ARGS="+flockArgs, "COOP_CONSULT_TIMEOUT=2", "COOP_PRIMARY=codex",
-		"COOP_PEERS=claude gemini", "COOP_CONSULT_BUDGET_TARGETS=claude:one gemini:two")
+		"COOP_PEERS=claude antigravity", "COOP_CONSULT_BUDGET_TARGETS=claude:one antigravity:two")
 	if out, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(out, []byte("FALLBACK_REPLY")) {
 		t.Fatalf("two-rung consult = %v\n%s", err, out)
 	}
@@ -405,9 +448,9 @@ func TestLeadInstructions(t *testing.T) {
 	}
 	// With peers → an optional directive that spells out each peer's coop-consult
 	// invocation (default --fresh), naming only those peers, with the base kept.
-	out := LeadInstructions("BASE", []string{"codex", "gemini"})
+	out := LeadInstructions("BASE", []string{"codex", "antigravity"})
 	for _, want := range []string{
-		"second opinion", "coop-consult codex --fresh", "coop-consult gemini --fresh",
+		"second opinion", "coop-consult codex --fresh", "coop-consult antigravity --fresh",
 		"not the peer reply", "session handle", "same session to terminal exit", "complete output",
 		"Default to --fresh", "FRESH from the saved transcript", "resend full context", "BASE",
 		"complete reply and material diagnostics", "bounded chunks", "not only its tail",
@@ -465,7 +508,7 @@ func TestConsultWrapperRefusesUnlistedPeer(t *testing.T) {
 	env := []string{
 		"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"TMPDIR=" + dir,
-		"COOP_PEERS=claude gemini",
+		"COOP_PEERS=claude antigravity",
 	}
 	// codex IS a registered adapter but NOT listed → refused with the council message, exit ≠ 0.
 	cmd := exec.Command("sh", f, "codex", "--fresh", "hi")
@@ -500,7 +543,7 @@ func runConsultWrapperStub(t *testing.T, role, peer, providerBody, timeoutBody, 
 			t.Fatal(err)
 		}
 	}
-	write(peer, providerBody)
+	write(peerBinary(t, peer), providerBody)
 	write("timeout", timeoutBody)
 	if err := os.MkdirAll(filepath.Join(dir, ".agent", "runs"), 0o755); err != nil {
 		t.Fatal(err)
@@ -771,7 +814,7 @@ func TestConsultWrapperEmptyReplyAndTimeout(t *testing.T) {
 			provider:    "exit 0",
 			timeoutBody: "shift 3\nexec \"$@\"",
 			wantCode:    1,
-			wantText:    "Gemini returned malformed output or no usable reply",
+			wantText:    "Antigravity returned malformed output or no usable reply",
 		},
 		{
 			// The bound is OPT-IN now: unbounded is the default, because a clock cannot tell a long
@@ -799,7 +842,7 @@ func TestConsultWrapperEmptyReplyAndTimeout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			role := "delivery-" + strings.ReplaceAll(tc.name, " ", "-")
 			t.Setenv("COOP_CONSULT_TIMEOUT_FOR_TEST", tc.timeout)
-			out, code, _, resumable := runConsultWrapperStub(t, role, "gemini", tc.provider, tc.timeoutBody, "")
+			out, code, _, resumable := runConsultWrapperStub(t, role, "antigravity", tc.provider, tc.timeoutBody, "")
 			if code != tc.wantCode {
 				t.Fatalf("exit = %d, want %d:\n%s", code, tc.wantCode, out)
 			}
@@ -822,7 +865,7 @@ func TestConsultWrapperEmptyReplyAndTimeout(t *testing.T) {
 func TestConsultWrapperProviderFailureStateAndReplyStream(t *testing.T) {
 	const passTimeout = `shift 3
 exec "$@"`
-	for _, peer := range []string{"claude", "gemini", "grok"} {
+	for _, peer := range []string{"claude", "antigravity", "grok"} {
 		peer := peer
 		t.Run(peer+" ordinary failure", func(t *testing.T) {
 			out, code, _, resumable := runConsultWrapperStub(t, "failure-"+peer, peer, `echo PROVIDER_DIAGNOSTIC >&2; exit 7`, passTimeout, "")
@@ -836,7 +879,7 @@ exec "$@"`
 		t.Run(peer+" stderr only success", func(t *testing.T) {
 			role := "stderr-only-" + peer
 			out, code, _, resumable := runConsultWrapperStub(t, role, peer, `echo PROVIDER_WARNING >&2`, passTimeout, "")
-			wantRejection := map[string]string{"claude": "Claude", "gemini": "Gemini", "grok": "Grok"}[peer] + " returned malformed output or no usable reply"
+			wantRejection := map[string]string{"claude": "Claude", "antigravity": "Antigravity", "grok": "Grok"}[peer] + " returned malformed output or no usable reply"
 			if code != 1 || !strings.Contains(out, "PROVIDER_WARNING") || !strings.Contains(out, wantRejection) {
 				t.Fatalf("stderr-only success = exit %d:\n%s", code, out)
 			}
@@ -972,10 +1015,7 @@ exec "$@"`
 	// plus the narrowed retry that followed, so an unbounded run must hand back every byte.
 	t.Run("a large reply is delivered whole by default", func(t *testing.T) {
 		const size = 1 << 20
-		body := fmt.Sprintf(`printf '{"type":"message","role":"assistant","content":"'
-dd if=/dev/zero bs=%d count=1 2>/dev/null | tr '\000' X
-printf '"}\n{"type":"result","status":"success"}\n'`, size)
-		out, code, _, _ := runConsultWrapperStub(t, "reply-large", "gemini", body, passTimeout, "")
+		out, code, _, _ := runConsultWrapperStub(t, "reply-large", "antigravity", agyRepeatedReply("X", size), passTimeout, "")
 		if code != 0 {
 			t.Fatalf("large reply = exit %d, want it accepted:\n%s", code, truncateForTest(out))
 		}
@@ -990,8 +1030,8 @@ printf '"}\n{"type":"result","status":"success"}\n'`, size)
 	t.Run("an explicitly requested limit is still terminal", func(t *testing.T) {
 		t.Setenv("COOP_CONSULT_STREAM_LIMIT_FOR_TEST", "1048576")
 		body := `dd if=/dev/zero bs=1048577 count=1 2>/dev/null | tr '\000' X`
-		out, code, _, resumable := runConsultWrapperStub(t, "reply-overflow", "gemini", body, passTimeout, "")
-		if code != 1 || !strings.Contains(out, "Gemini output exceeded 1048576 bytes") {
+		out, code, _, resumable := runConsultWrapperStub(t, "reply-overflow", "antigravity", body, passTimeout, "")
+		if code != 1 || !strings.Contains(out, "Antigravity output exceeded 1048576 bytes") {
 			t.Fatalf("reply overflow = exit %d, bytes %d:\n%s", code, len(out), truncateForTest(out))
 		}
 		if resumable {
@@ -1044,9 +1084,9 @@ printf '"}\n{"type":"result","status":"success"}\n'`, size)
 				dir := t.TempDir()
 				wrapper := filepath.Join(dir, "coop-consult")
 				for name, body := range map[string]string{
-					peer:      "#!/bin/sh\necho SHOULD_NOT_BE_ACCEPTED\n",
-					tc.helper: "#!/bin/sh\nexit 70\n",
-					"timeout": "#!/bin/sh\nshift 3\nexec \"$@\"\n",
+					peerBinary(t, peer): "#!/bin/sh\necho SHOULD_NOT_BE_ACCEPTED\n",
+					tc.helper:           "#!/bin/sh\nexit 70\n",
+					"timeout":           "#!/bin/sh\nshift 3\nexec \"$@\"\n",
 				} {
 					if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
 						t.Fatal(err)
@@ -1078,11 +1118,7 @@ printf '"}\n{"type":"result","status":"success"}\n'`, size)
 		wrapper := filepath.Join(dir, "coop-consult")
 		writeConsultWrapper(t, wrapper)
 		for name, body := range map[string]string{
-			"gemini": `#!/bin/sh
-printf '{"type":"message","role":"assistant","content":"'
-dd if=/dev/zero bs=270000 count=1 2>/dev/null | tr '\000' Y
-printf '"}\n{"type":"result","status":"success"}\n'
-`,
+			"agy":     "#!/bin/sh\n" + agyRepeatedReply("Y", 270000) + "\n",
 			"timeout": "#!/bin/sh\nshift 3\nexec \"$@\"\n",
 		} {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
@@ -1094,7 +1130,7 @@ printf '"}\n{"type":"result","status":"success"}\n'
 		run := func(mode, prompt string) (string, int) {
 			cmd := exec.Command(wrapper, role, mode, prompt)
 			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+dir,
-				"COOP_PEERS=gemini", "COOP_CONSULT_"+key+"_TARGETS=gemini:test")
+				"COOP_PEERS=antigravity", "COOP_CONSULT_"+key+"_TARGETS=antigravity:test")
 			out, err := cmd.CombinedOutput()
 			if err == nil {
 				return string(out), 0
@@ -1162,10 +1198,7 @@ func TestConsultWrapperBoundsDefaultToUnlimited(t *testing.T) {
 		const passTimeout = `shift 3
 exec "$@"`
 		const size = 1<<20 + 1
-		body := fmt.Sprintf(`printf '{"type":"message","role":"assistant","content":"'
-dd if=/dev/zero bs=%d count=1 2>/dev/null | tr '\000' X
-printf '"}\n{"type":"result","status":"success"}\n'`, size)
-		out, code, _, _ := runConsultWrapperStub(t, "defaults-capture", "gemini", body, passTimeout, "")
+		out, code, _, _ := runConsultWrapperStub(t, "defaults-capture", "antigravity", agyRepeatedReply("X", size), passTimeout, "")
 		if code != 0 || strings.Contains(out, "reply exceeded") {
 			t.Fatalf("a default-env consult capped the reply capture: exit %d:\n%s", code, truncateForTest(out))
 		}
@@ -1178,8 +1211,7 @@ printf '"}\n{"type":"result","status":"success"}\n'`, size)
 		// A "timeout" stub that fires proves the wrapper routed the run through it; the default
 		// must skip that branch entirely so the peer runs directly, and this stub is never invoked.
 		const timeoutFires = `echo TIMEOUT_WAS_INVOKED >&2; exit 99`
-		out, code, _, _ := runConsultWrapperStub(t, "defaults-stream", "gemini", `echo '{"type":"message","role":"assistant","content":"VALID_REPLY"}'
-echo '{"type":"result","status":"success"}'`, timeoutFires, "")
+		out, code, _, _ := runConsultWrapperStub(t, "defaults-stream", "antigravity", agyReply("VALID_REPLY"), timeoutFires, "")
 		if code != 0 || strings.Contains(out, "TIMEOUT_WAS_INVOKED") {
 			t.Fatalf("a default-env consult routed the peer's run through the timeout command: exit %d:\n%s", code, out)
 		}
@@ -1196,10 +1228,9 @@ echo "claude $*" >>"$CALLS"
 echo "usage limit reached" >&2
 exit 9
 `,
-		"gemini": `#!/bin/sh
-echo "gemini $*" >>"$CALLS"
-echo '{"type":"message","role":"assistant","content":"GEMINI_REPLY"}'
-echo '{"type":"result","status":"success"}'
+		"agy": `#!/bin/sh
+echo "agy $*" >>"$CALLS"
+` + agyReply("AGY_REPLY") + `
 `,
 		"timeout": "#!/bin/sh\nshift 3\nexec \"$@\"\n",
 	} {
@@ -1212,7 +1243,7 @@ echo '{"type":"result","status":"success"}'
 		t.Helper()
 		cmd := exec.Command(wrapper, "reorder", mode, "question")
 		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+dir,
-			"CALLS="+calls, "COOP_PRIMARY=codex", "COOP_PEERS=claude gemini", "COOP_CONSULT_REORDER_TARGETS="+ladder)
+			"CALLS="+calls, "COOP_PRIMARY=codex", "COOP_PEERS=claude antigravity", "COOP_CONSULT_REORDER_TARGETS="+ladder)
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			return string(out), 0
@@ -1223,13 +1254,13 @@ echo '{"type":"result","status":"success"}'
 		t.Fatalf("wrapper: %v\n%s", err, out)
 		return "", -1
 	}
-	if out, code := run("claude:one gemini:two", "--fresh"); code != 0 || !strings.Contains(out, "GEMINI_REPLY") {
+	if out, code := run("claude:one antigravity:two", "--fresh"); code != 0 || !strings.Contains(out, "AGY_REPLY") {
 		t.Fatalf("initial fallback = exit %d:\n%s", code, out)
 	}
 	if err := os.WriteFile(calls, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, code := run("gemini:two claude:one", "--continue")
+	out, code := run("antigravity:two claude:one", "--continue")
 	if code != 0 || !strings.Contains(out, "started FRESH from the saved transcript") {
 		t.Fatalf("reordered ladder did not restart safely = exit %d:\n%s", code, out)
 	}
@@ -1237,8 +1268,8 @@ echo '{"type":"result","status":"success"}'
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(got), "--resume") || strings.Contains(string(got), "claude ") ||
-		!strings.Contains(string(got), "gemini --approval-mode plan --session-id") || !strings.Contains(string(got), " -p ") {
+	if strings.Contains(string(got), "--conversation") || strings.Contains(string(got), "claude ") ||
+		!strings.HasPrefix(string(got), "agy --mode plan --model two --output-format stream-json -p Continue this consult from the saved transcript:") {
 		t.Fatalf("reordered ladder reused the old rung identity:\n%s", got)
 	}
 }
@@ -1257,9 +1288,8 @@ func TestConsultWrapperRoleFallsBackAndContinuesSelectedRung(t *testing.T) {
 	writeStub("claude", `echo "claude $*" >>"$CALLS"
 echo "usage limit reached" >&2
 exit 9`)
-	writeStub("gemini", `echo "gemini $*" >>"$CALLS"
-echo '{"type":"message","role":"assistant","content":"gemini-answer"}'
-echo '{"type":"result","status":"success"}'`)
+	writeStub("agy", `echo "agy $*" >>"$CALLS"
+`+agyReply("agy-answer"))
 	writeStub("timeout", `shift 3
 exec "$@"`)
 
@@ -1268,8 +1298,8 @@ exec "$@"`)
 		"PATH="+dir+":"+os.Getenv("PATH"),
 		"TMPDIR="+dir,
 		"CALLS="+calls,
-		"COOP_PEERS=claude gemini",
-		"COOP_CONSULT_FALLBACKTEST_TARGETS=claude:claude-opus-4-8/xhigh gemini:gemini-3.5-flash",
+		"COOP_PEERS=claude antigravity",
+		"COOP_CONSULT_FALLBACKTEST_TARGETS=claude:claude-opus-4-8/xhigh antigravity:gemini-3.5-flash/high",
 	)
 	run := func(mode, prompt string) (string, int) {
 		t.Helper()
@@ -1290,26 +1320,28 @@ exec "$@"`)
 	if code != 0 {
 		t.Fatalf("fresh fallback exit = %d, want 0:\n%s", code, out)
 	}
-	for _, want := range []string{"claude:claude-opus-4-8/xhigh rate limited", "starting fallback 2/2", "gemini-answer"} {
+	for _, want := range []string{"claude:claude-opus-4-8/xhigh rate limited", "starting fallback 2/2", "agy-answer"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("fresh fallback output missing %q:\n%s", want, out)
 		}
 	}
 	firstCalls, _ := os.ReadFile(calls)
-	if !strings.Contains(string(firstCalls), "claude ") || !strings.Contains(string(firstCalls), "gemini ") {
-		t.Fatalf("fresh calls did not run both rungs:\n%s", firstCalls)
+	if !strings.Contains(string(firstCalls), "claude ") ||
+		!strings.Contains(string(firstCalls), "agy --mode plan --model gemini-3.5-flash --effort high --output-format stream-json -p question\n") {
+		t.Fatalf("fresh calls did not run both rungs with the fallback's read-only argv:\n%s", firstCalls)
 	}
 
 	if err := os.WriteFile(calls, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, code = run("--continue", "delta")
-	if code != 0 || !strings.Contains(out, "resuming on gemini:gemini-3.5-flash") {
+	if code != 0 || !strings.Contains(out, "resuming on antigravity:gemini-3.5-flash/high") {
 		t.Fatalf("continue selected rung = (exit %d):\n%s", code, out)
 	}
+	// The conversation is the one agy named in the fresh call's init event.
 	continuedCalls, _ := os.ReadFile(calls)
-	if strings.Contains(string(continuedCalls), "claude ") || !strings.Contains(string(continuedCalls), "gemini --approval-mode plan --resume") {
-		t.Fatalf("continue must resume only the successful Gemini rung:\n%s", continuedCalls)
+	if string(continuedCalls) != "agy --mode plan --conversation "+agyConversation+" --model gemini-3.5-flash --effort high --output-format stream-json -p delta\n" {
+		t.Fatalf("continue must resume only the successful Antigravity rung, in its conversation:\n%s", continuedCalls)
 	}
 }
 
@@ -1323,13 +1355,12 @@ echo "claude $*" >>"$CALLS"
 echo "usage limit reached" >&2
 exit 9
 `,
-		"gemini": `#!/bin/sh
-echo "gemini $*" >>"$CALLS"
+		"agy": `#!/bin/sh
+echo "agy $*" >>"$CALLS"
 case " $* " in
-*" --resume "*) echo SESSION_GONE >&2; exit 7 ;;
+*" --conversation "*) echo SESSION_GONE >&2; exit 7 ;;
 esac
-echo '{"type":"message","role":"assistant","content":"GEMINI_REPLY"}'
-echo '{"type":"result","status":"success"}'
+` + agyReply("AGY_REPLY") + `
 `,
 		"timeout": "#!/bin/sh\nshift 3\nexec \"$@\"\n",
 	} {
@@ -1342,8 +1373,8 @@ echo '{"type":"result","status":"success"}'
 		t.Helper()
 		cmd := exec.Command(wrapper, "fallback-recovery", mode, question)
 		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+dir,
-			"CALLS="+calls, "COOP_PRIMARY=codex", "COOP_PEERS=claude gemini",
-			"COOP_CONSULT_FALLBACK_RECOVERY_TARGETS=claude:one gemini:two")
+			"CALLS="+calls, "COOP_PRIMARY=codex", "COOP_PEERS=claude antigravity",
+			"COOP_CONSULT_FALLBACK_RECOVERY_TARGETS=claude:one antigravity:two")
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			return string(out), 0
@@ -1354,7 +1385,7 @@ echo '{"type":"result","status":"success"}'
 		t.Fatalf("wrapper: %v\n%s", err, out)
 		return "", -1
 	}
-	if out, code := run("--fresh", "first question"); code != 0 || !strings.Contains(out, "GEMINI_REPLY") {
+	if out, code := run("--fresh", "first question"); code != 0 || !strings.Contains(out, "AGY_REPLY") {
 		t.Fatalf("initial fallback = exit %d:\n%s", code, out)
 	}
 	if err := os.WriteFile(calls, nil, 0o600); err != nil {
@@ -1363,14 +1394,14 @@ echo '{"type":"result","status":"success"}'
 	if out, code := run("--continue", "second delta"); code != 7 || !strings.Contains(out, "SESSION_GONE") {
 		t.Fatalf("failed fallback resume = exit %d:\n%s", code, out)
 	}
-	if out, code := run("--continue", "third delta"); code != 0 || !strings.Contains(out, "started FRESH from the saved transcript") || !strings.Contains(out, "GEMINI_REPLY") {
+	if out, code := run("--continue", "third delta"); code != 0 || !strings.Contains(out, "started FRESH from the saved transcript") || !strings.Contains(out, "AGY_REPLY") {
 		t.Fatalf("next continue did not restart fallback rung = exit %d:\n%s", code, out)
 	}
 	got, err := os.ReadFile(calls)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(got), "claude ") || strings.Count(string(got), "gemini ") != 2 {
+	if strings.Contains(string(got), "claude ") || strings.Count(string(got), "agy ") != 2 {
 		t.Fatalf("failed fallback resume returned to the wrong rung:\n%s", got)
 	}
 }
@@ -1387,13 +1418,12 @@ case " $* " in
 esac
 echo '{"type":"result","is_error":false,"result":"CLAUDE_REPLY"}'
 `,
-		"gemini": `#!/bin/sh
-echo "gemini $*" >>"$CALLS"
+		"agy": `#!/bin/sh
+echo "agy $*" >>"$CALLS"
 case " $* " in
-*" --resume "*) echo '{"type":"message","role":"assistant","content":"GEMINI_CONTINUED"}' ;;
-*) echo '{"type":"message","role":"assistant","content":"GEMINI_FALLBACK"}' ;;
+*" --conversation "*) ` + agyReply("AGY_CONTINUED") + ` ;;
+*) ` + agyReply("AGY_FALLBACK") + ` ;;
 esac
-echo '{"type":"result","status":"success"}'
 `,
 		"timeout": "#!/bin/sh\nshift 3\nexec \"$@\"\n",
 	}
@@ -1407,8 +1437,8 @@ echo '{"type":"result","status":"success"}'
 		t.Helper()
 		cmd := exec.Command(wrapper, "resume-fallback", mode, question)
 		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+dir,
-			"CALLS="+calls, "COOP_PRIMARY=codex", "COOP_PEERS=claude gemini",
-			"COOP_CONSULT_RESUME_FALLBACK_TARGETS=claude:one gemini:two")
+			"CALLS="+calls, "COOP_PRIMARY=codex", "COOP_PEERS=claude antigravity",
+			"COOP_CONSULT_RESUME_FALLBACK_TARGETS=claude:one antigravity:two")
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			return string(out), 0
@@ -1422,11 +1452,11 @@ echo '{"type":"result","status":"success"}'
 	if out, code := run("--fresh", "first"); code != 0 || !strings.Contains(out, "CLAUDE_REPLY") {
 		t.Fatalf("initial consult = exit %d:\n%s", code, out)
 	}
-	if out, code := run("--continue", "second"); code != 0 || !strings.Contains(out, "GEMINI_FALLBACK") ||
+	if out, code := run("--continue", "second"); code != 0 || !strings.Contains(out, "AGY_FALLBACK") ||
 		!strings.Contains(out, "uncertain native session cleared and saved transcript retained") || strings.Contains(out, "next coop-consult") {
 		t.Fatalf("resume fallback = exit %d:\n%s", code, out)
 	}
-	if out, code := run("--continue", "third"); code != 0 || !strings.Contains(out, "GEMINI_CONTINUED") {
+	if out, code := run("--continue", "third"); code != 0 || !strings.Contains(out, "AGY_CONTINUED") {
 		t.Fatalf("fallback continuation = exit %d:\n%s", code, out)
 	}
 }
@@ -1436,7 +1466,7 @@ func TestConsultWrapperContinueFallbackReplaysTranscript(t *testing.T) {
 	wrapper := filepath.Join(dir, "coop-consult")
 	writeConsultWrapper(t, wrapper)
 	state := filepath.Join(dir, "claude-state")
-	geminiArgs := filepath.Join(dir, "gemini-args")
+	agyArgs := filepath.Join(dir, "agy-args")
 	write := func(name, body string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
@@ -1450,18 +1480,17 @@ func TestConsultWrapperContinueFallbackReplaysTranscript(t *testing.T) {
 fi
 echo "rate limit exceeded" >&2
 exit 9`)
-	write("gemini", `printf '%s\n' "$@" >"$GEMINI_ARGS"
-echo '{"type":"message","role":"assistant","content":"FALLBACK_ANSWER"}'
-echo '{"type":"result","status":"success"}'`)
+	write("agy", `printf '%s\n' "$@" >"$AGY_ARGS"
+`+agyReply("FALLBACK_ANSWER"))
 	write("timeout", "shift 3\nexec \"$@\"")
 
 	env := append(os.Environ(),
 		"PATH="+dir+":"+os.Getenv("PATH"),
 		"TMPDIR="+dir,
 		"STATE="+state,
-		"GEMINI_ARGS="+geminiArgs,
-		"COOP_PEERS=claude gemini",
-		"COOP_CONSULT_CONTEXTTEST_TARGETS=claude:one gemini:two",
+		"AGY_ARGS="+agyArgs,
+		"COOP_PEERS=claude antigravity",
+		"COOP_CONSULT_CONTEXTTEST_TARGETS=claude:one antigravity:two",
 	)
 	run := func(mode, prompt string) (string, int) {
 		cmd := exec.Command(wrapper, "contexttest", mode, prompt)
@@ -1483,7 +1512,7 @@ echo '{"type":"result","status":"success"}'`)
 	if code != 0 || !strings.Contains(out, "trying fallback 2/2") || !strings.Contains(out, "FALLBACK_ANSWER") {
 		t.Fatalf("continued fallback = (exit %d):\n%s", code, out)
 	}
-	args, _ := os.ReadFile(geminiArgs)
+	args, _ := os.ReadFile(agyArgs)
 	for _, want := range []string{"saved transcript", "FIRST_QUESTION", "FIRST_ANSWER", "SECOND_DELTA"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("fresh fallback prompt missing %q:\n%s", want, args)
@@ -1495,9 +1524,9 @@ func TestConsultWrapperFallbackDecisionMatrix(t *testing.T) {
 	cases := []struct {
 		name       string
 		claudeBody string
-		geminiBody string
+		agyBody    string
 		wantCode   int
-		wantGemini bool
+		wantAgy    bool
 		wantClaude int
 		wantText   string
 		timeout    string // COOP_CONSULT_TIMEOUT; empty = the unbounded default
@@ -1505,16 +1534,16 @@ func TestConsultWrapperFallbackDecisionMatrix(t *testing.T) {
 		{
 			name:       "successful prose mentioning a limit",
 			claudeBody: `echo "claude $*" >>"$CALLS"; echo '{"type":"result","is_error":false,"result":"rate limit handling documented"}'`,
-			geminiBody: `echo "gemini $*" >>"$CALLS"`,
+			agyBody:    `echo "agy $*" >>"$CALLS"`,
 			wantCode:   0,
 			wantClaude: 1,
 		},
 		{
 			name:       "ordinary failure",
 			claudeBody: `echo "claude $*" >>"$CALLS"; echo "bad request while task text mentions rate limit handling" >&2; exit 7`,
-			geminiBody: `echo "gemini $*" >>"$CALLS"; printf '%s\n' '{"type":"message","role":"assistant","content":"FALLBACK_OK"}' '{"type":"result","status":"success"}'`,
+			agyBody:    `echo "agy $*" >>"$CALLS"; ` + agyReply("FALLBACK_OK"),
 			wantCode:   0,
-			wantGemini: true,
+			wantAgy:    true,
 			wantClaude: 2,
 			wantText:   "failed after 2 attempts — trying fallback 2/2",
 		},
@@ -1522,7 +1551,7 @@ func TestConsultWrapperFallbackDecisionMatrix(t *testing.T) {
 			// Only a timed run can time out; the stub's 124 stands in for timeout(1) firing.
 			name:       "timeout after marker",
 			claudeBody: `echo "claude $*" >>"$CALLS"; echo "rate limit exceeded" >&2; exit 124`,
-			geminiBody: `echo "gemini $*" >>"$CALLS"`,
+			agyBody:    `echo "agy $*" >>"$CALLS"`,
 			wantCode:   124,
 			wantClaude: 1,
 			timeout:    "30",
@@ -1530,9 +1559,9 @@ func TestConsultWrapperFallbackDecisionMatrix(t *testing.T) {
 		{
 			name:       "all rungs limited once",
 			claudeBody: `echo "claude $*" >>"$CALLS"; echo "usage limit reached" >&2; exit 9`,
-			geminiBody: `echo "gemini $*" >>"$CALLS"; echo "RESOURCE_EXHAUSTED" >&2; exit 8`,
+			agyBody:    `echo "agy $*" >>"$CALLS"; echo "RESOURCE_EXHAUSTED" >&2; exit 8`,
 			wantCode:   8,
-			wantGemini: true,
+			wantAgy:    true,
 			wantClaude: 1,
 			wantText:   "exhausted all 2 targets",
 		},
@@ -1548,7 +1577,7 @@ func TestConsultWrapperFallbackDecisionMatrix(t *testing.T) {
 				}
 			}
 			write("claude", tc.claudeBody)
-			write("gemini", tc.geminiBody)
+			write("agy", tc.agyBody)
 			write("timeout", "shift 3\nexec \"$@\"")
 			calls := filepath.Join(dir, "calls")
 			role := "decisiontest"
@@ -1557,8 +1586,8 @@ func TestConsultWrapperFallbackDecisionMatrix(t *testing.T) {
 				"PATH="+dir+":"+os.Getenv("PATH"),
 				"TMPDIR="+dir,
 				"CALLS="+calls,
-				"COOP_PEERS=claude gemini",
-				"COOP_CONSULT_DECISIONTEST_TARGETS=claude:one gemini:two",
+				"COOP_PEERS=claude antigravity",
+				"COOP_CONSULT_DECISIONTEST_TARGETS=claude:one antigravity:two",
 				"COOP_CONSULT_TIMEOUT="+tc.timeout,
 			)
 			out, err := cmd.CombinedOutput()
@@ -1572,11 +1601,11 @@ func TestConsultWrapperFallbackDecisionMatrix(t *testing.T) {
 				t.Fatalf("exit = %d, want %d:\n%s", code, tc.wantCode, out)
 			}
 			gotCalls, _ := os.ReadFile(calls)
-			hasGemini := strings.Contains(string(gotCalls), "gemini ")
-			if hasGemini != tc.wantGemini {
-				t.Errorf("Gemini called = %v, want %v:\n%s", hasGemini, tc.wantGemini, gotCalls)
+			hasAgy := strings.Contains(string(gotCalls), "agy ")
+			if hasAgy != tc.wantAgy {
+				t.Errorf("Antigravity called = %v, want %v:\n%s", hasAgy, tc.wantAgy, gotCalls)
 			}
-			if strings.Count(string(gotCalls), "claude ") != tc.wantClaude || strings.Count(string(gotCalls), "gemini ") > 1 {
+			if strings.Count(string(gotCalls), "claude ") != tc.wantClaude || strings.Count(string(gotCalls), "agy ") > 1 {
 				t.Errorf("unexpected bounded attempt count:\n%s", gotCalls)
 			}
 			if tc.wantText != "" && !strings.Contains(string(out), tc.wantText) {
@@ -1593,7 +1622,7 @@ func TestConsultWrapperQuarantinesPermanentTargetForRun(t *testing.T) {
 	calls := filepath.Join(dir, "calls")
 	for name, body := range map[string]string{
 		"claude":  `echo "claude $*" >>"$CALLS"; echo "File name too long" >&2; exit 7`,
-		"gemini":  `echo "gemini $*" >>"$CALLS"; printf '%s\n' '{"type":"message","role":"assistant","content":"FALLBACK_OK"}' '{"type":"result","status":"success","stats":{"input_tokens":2,"output_tokens":1}}'`,
+		"agy":     `echo "agy $*" >>"$CALLS"; ` + agyReply("FALLBACK_OK"),
 		"timeout": `shift 3; exec "$@"`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
@@ -1613,8 +1642,8 @@ func TestConsultWrapperQuarantinesPermanentTargetForRun(t *testing.T) {
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(),
 			"PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+dir, "CALLS="+calls,
-			"COOP_PEERS=claude gemini", "COOP_RUN_ID=quarantine",
-			"COOP_CONSULT_CRITIC_TARGETS=claude:bad gemini:good",
+			"COOP_PEERS=claude antigravity", "COOP_RUN_ID=quarantine",
+			"COOP_CONSULT_CRITIC_TARGETS=claude:bad antigravity:good",
 		)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -1631,7 +1660,7 @@ func TestConsultWrapperQuarantinesPermanentTargetForRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(string(gotCalls), "claude ") != 1 || strings.Count(string(gotCalls), "gemini ") != 2 {
+	if strings.Count(string(gotCalls), "claude ") != 1 || strings.Count(string(gotCalls), "agy ") != 2 {
 		t.Fatalf("quarantine calls = %q, want claude once and fallback twice", gotCalls)
 	}
 	health, err := os.ReadFile(peerFile)
@@ -1643,6 +1672,18 @@ func TestConsultWrapperQuarantinesPermanentTargetForRun(t *testing.T) {
 			t.Errorf("health ledger missing %s:\n%s", want, health)
 		}
 	}
+}
+
+// agyFailed is a stub body for an agy run that failed once it had started: the reply text it
+// streamed, if any, then its one result event with status ERROR and the client's error, and a
+// failing exit.
+func agyFailed(reply, failure string) string {
+	events := []string{fmt.Sprintf(`{"event":"init","conversation_id":"%s","init":{"model":"gemini-3.8-flash"}}`, agyConversation)}
+	if reply != "" {
+		events = append(events, fmt.Sprintf(`{"event":"step_update","step_update":{"conversation_id":"%s","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"%s"}}`, agyConversation, reply))
+	}
+	events = append(events, fmt.Sprintf(`{"event":"result","result":{"conversation_id":"%s","status":"ERROR","error":"%s","num_turns":1}}`, agyConversation, failure))
+	return "printf '%s\\n' '" + strings.Join(events, "' '") + "'; exit 1"
 }
 
 // replayCapture is a stub body that answers as a pinned client did when its login was refused: the
@@ -1666,8 +1707,8 @@ func replayCapture(t *testing.T, provider, capture string) string {
 // retried once first, as any failure is.
 func TestConsultWrapperSkipsTheRetryWhenALoginIsRefused(t *testing.T) {
 	fallbackOK := map[string]string{
-		"gemini": `echo "gemini $*" >>"$CALLS"; printf '%s\n' '{"type":"message","role":"assistant","content":"FALLBACK_OK"}' '{"type":"result","status":"success","stats":{"input_tokens":2,"output_tokens":1}}'`,
-		"claude": `echo "claude $*" >>"$CALLS"; printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"FALLBACK_OK"}'`,
+		"antigravity": `echo "antigravity $*" >>"$CALLS"; ` + agyReply("FALLBACK_OK"),
+		"claude":      `echo "claude $*" >>"$CALLS"; printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"FALLBACK_OK"}'`,
 	}
 	for _, tc := range []struct {
 		name, provider, body string
@@ -1675,24 +1716,24 @@ func TestConsultWrapperSkipsTheRetryWhenALoginIsRefused(t *testing.T) {
 	}{
 		{"claude refused", "claude", replayCapture(t, "claude", "claude-not-logged-in"), true},
 		{"codex refused", "codex", replayCapture(t, "codex", "codex-rejected-key"), true},
-		{"gemini refused", "gemini", replayCapture(t, "gemini", "gemini-rejected-key"), true},
+		{"antigravity refused", "antigravity", replayCapture(t, "antigravity", "antigravity-rejected-key"), true},
 		{"grok refused", "grok", replayCapture(t, "grok", "grok-rejected-login"), true},
-		{"words in the reply", "gemini", `echo "gemini $*" >>"$CALLS"; printf '%s\n' '{"type":"message","role":"assistant","content":"API key not valid is the error you saw"}' '{"type":"result","status":"error","error":{"type":"unknown","message":"[API Error: 500 internal]"}}'; exit 1`, false},
+		{"words in the reply", "antigravity", `echo "antigravity $*" >>"$CALLS"; ` + agyFailed("API key not valid is the error you saw", "[API Error: 500 internal]"), false},
 		{"server error", "grok", `echo "grok $*" >>"$CALLS"; printf '%s\n' '{"type":"error","message":"Internal error: {\n  \"message\": \"boom\",\n  \"http_status\": 500\n}"}'; exit 1`, false},
 		// The broken-invocation phrases are read the same way: from the client's own error, not the reply.
-		{"unknown model", "gemini", `echo "gemini $*" >>"$CALLS"; printf '%s\n' '{"type":"result","status":"error","error":{"type":"unknown","message":"unknown model: gemini-9"}}'; exit 1`, true},
-		{"broken-invocation words in the reply", "gemini", `echo "gemini $*" >>"$CALLS"; printf '%s\n' '{"type":"message","role":"assistant","content":"sh: foo: command not found"}' '{"type":"result","status":"error","error":{"type":"unknown","message":"[API Error: 500 internal]"}}'; exit 1`, false},
+		{"unknown model", "antigravity", `echo "antigravity $*" >>"$CALLS"; ` + agyFailed("", "unknown model: gemini-9"), true},
+		{"broken-invocation words in the reply", "antigravity", `echo "antigravity $*" >>"$CALLS"; ` + agyFailed("sh: foo: command not found", "[API Error: 500 internal]"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fallback := "gemini"
-			if tc.provider == "gemini" {
+			fallback := "antigravity"
+			if tc.provider == "antigravity" {
 				fallback = "claude"
 			}
 			dir := t.TempDir()
 			wrapper := filepath.Join(dir, "coop-consult")
 			writeConsultWrapper(t, wrapper)
 			calls := filepath.Join(dir, "calls")
-			for name, body := range map[string]string{tc.provider: tc.body, fallback: fallbackOK[fallback], "timeout": `shift 3; exec "$@"`} {
+			for name, body := range map[string]string{peerBinary(t, tc.provider): tc.body, peerBinary(t, fallback): fallbackOK[fallback], "timeout": `shift 3; exec "$@"`} {
 				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -1758,10 +1799,10 @@ func TestConsultWrapperSkipsRungWithoutMountedCredentials(t *testing.T) {
 		"PATH="+dir+":"+os.Getenv("PATH"),
 		"TMPDIR="+dir,
 		"COOP_PEERS=claude",
-		"COOP_CONSULT_SCOPETEST_TARGETS=claude:one gemini:two",
+		"COOP_CONSULT_SCOPETEST_TARGETS=claude:one antigravity:two",
 	)
 	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "skipping gemini:two") || !strings.Contains(string(out), "AVAILABLE_OK") {
+	if err != nil || !strings.Contains(string(out), "skipping antigravity:two") || !strings.Contains(string(out), "AVAILABLE_OK") {
 		t.Fatalf("unmounted fallback should be skipped while valid rung runs: %v\n%s", err, out)
 	}
 }

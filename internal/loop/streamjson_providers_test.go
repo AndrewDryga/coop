@@ -32,9 +32,9 @@ func TestIterationCommandStreamFlags(t *testing.T) {
 			want:  []string{"codex", "exec", "--model", "gpt-5.6", "--json", "--", "prompt"},
 		},
 		{
-			agent: "gemini",
-			base:  []string{"gemini", "--yolo", "--model", "pro", "-p", "prompt"},
-			want:  []string{"gemini", "--yolo", "--model", "pro", "-o", "stream-json", "-p", "prompt"},
+			agent: "antigravity",
+			base:  []string{"agy", "--dangerously-skip-permissions", "--model", "gemini-3.8-flash", "-p", "prompt"},
+			want:  []string{"agy", "--dangerously-skip-permissions", "--model", "gemini-3.8-flash", "--output-format", "stream-json", "-p", "prompt"},
 		},
 		{
 			agent: "grok",
@@ -106,7 +106,7 @@ func TestProviderAssistantNarrationNeverBecomesTerminalDiagnostic(t *testing.T) 
 		event string
 	}{
 		{agent: "codex", text: "usage limit reached", event: `{"type":"item.completed","item":{"type":"agent_message","text":"usage limit reached"}}`},
-		{agent: "gemini", text: "Authentication required", event: `{"type":"message","role":"assistant","content":"Authentication required","delta":true}`},
+		{agent: "antigravity", text: "API key not valid", event: `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"API key not valid"}}`},
 		{agent: "grok", text: "You've hit your weekly limit", event: `{"type":"text","data":"You've hit your weekly limit"}`},
 	}
 	for _, tc := range cases {
@@ -152,9 +152,9 @@ func TestProviderStreamLiveDisplayResamplesTerminalWidth(t *testing.T) {
 			errorEvent: `{"type":"turn.failed","error":{"message":` + quotedError + `}}`,
 		},
 		{
-			agent:      "gemini",
-			toolEvent:  `{"type":"tool_use","tool_name":"run_shell_command","tool_id":"wide","parameters":{"command":` + quoted + `}}`,
-			errorEvent: `{"type":"error","severity":"error","message":` + quotedError + `}`,
+			agent:      "antigravity",
+			toolEvent:  `{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":` + quoted + `}}}}`,
+			errorEvent: `{"event":"result","result":{"status":"ERROR","error":` + quotedError + `}}`,
 		},
 	}
 	for _, tc := range cases {
@@ -213,9 +213,9 @@ func TestProviderStreamRedirectedDisplayKeepsFallbackCaps(t *testing.T) {
 			`{"type":"turn.failed","error":{"message":` + quotedError + `}}`,
 		},
 		{
-			"gemini",
-			`{"type":"tool_use","tool_name":"run_shell_command","tool_id":"fixed","parameters":{"command":` + quoted + `}}`,
-			`{"type":"error","severity":"error","message":` + quotedError + `}`,
+			"antigravity",
+			`{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":` + quoted + `}}}}`,
+			`{"event":"result","result":{"status":"ERROR","error":` + quotedError + `}}`,
 		},
 	}
 	for _, tc := range cases {
@@ -741,144 +741,10 @@ func TestCodexStreamDecoderTurnFailureReachesTail(t *testing.T) {
 	}
 }
 
-func TestGeminiStreamDecoder(t *testing.T) {
-	lines := []string{
-		`{"type":"init","timestamp":"...","session_id":"...","model":"auto"}`,
-		`{"type":"message","timestamp":"...","role":"user","content":"<the whole prompt echoed>"}`,
-		`{"type":"message","timestamp":"...","role":"system","content":"notice"}`,
-		`{"type":"message","timestamp":"...","role":"assistant","content":"hi","delta":true}`,
-		`{"type":"message","timestamp":"...","role":"assistant","content":" there","delta":true}`,
-		`{"type":"tool_use","timestamp":"...","tool_name":"read_file","tool_id":"read_file__46lsuj6s","parameters":{"file_path":"README.md"}}`,
-		`{"type":"tool_use","timestamp":"...","tool_name":"run_shell_command","tool_id":"run_shell_command__jhb72zzg","parameters":{"description":"List files...","command":"ls"}}`,
-		`{"type":"tool_result","timestamp":"...","tool_id":"read_file__46lsuj6s","status":"success","output":""}`,
-		`{"type":"tool_result","timestamp":"...","tool_id":"run_shell_command__jhb72zzg","status":"success","output":"README.md"}`,
-		`{"type":"future_event"}`,
-		`{"type":"result","timestamp":"...","status":"success","stats":{"total_tokens":24652,"input_tokens":23678,"output_tokens":102,"cached":8114,"input":15564,"duration_ms":10916,"tool_calls":2,"models":{}}}`,
-		`not valid json`,
-	}
-	var out, tail bytes.Buffer
-	d := newGeminiStreamDecoder(&out, &tail, "/repo", "gemini-3.5-pro")
-	d.identity = announceInto(&out)
-	writeSplit(t, d, strings.Join(lines, "\n")+"\n")
-	d.flush()
-
-	o := out.String()
-	for _, want := range []string{
-		"identity[gemini-3.5-pro]",
-		"· message system",
-		"✦ hi there",
-		"▸ README.md",
-		"⚙ ls",
-		"· future_event",
-		"· 11s · 23.7k input / 102 output",
-		"not valid json",
-	} {
-		if !strings.Contains(o, want) {
-			t.Errorf("rendered output missing %q\n--- got ---\n%s", want, o)
-		}
-	}
-	if strings.Count(o, "✦") != 1 {
-		t.Errorf("assistant deltas should coalesce to one line:\n%s", o)
-	}
-	if strings.Contains(o, "<the whole prompt echoed>") || strings.Contains(tail.String(), "<the whole prompt echoed>") {
-		t.Errorf("Gemini user prompt echo was rendered\nout=%q\ntail=%q", o, tail.String())
-	}
-	if d.last == nil || d.last.DurationMS != 10916 || d.last.InTok != 23678 || d.last.OutTok != 102 {
-		t.Errorf("captured tally = %+v, want duration 10916 in 23678 out 102", d.last)
-	}
-	tl := tail.String()
-	for _, want := range []string{"hi there", "not valid json"} {
-		if !strings.Contains(tl, want) {
-			t.Errorf("tail missing %q: %q", want, tl)
-		}
-	}
-	if strings.Contains(tl, "README.md") {
-		t.Errorf("tool output leaked into tail: %q", tl)
-	}
-}
-
-func TestGeminiStreamDecoderFailedToolCanRecover(t *testing.T) {
-	lines := []string{
-		`{"type":"tool_use","tool_name":"read_file","tool_id":"read","parameters":{"file_path":"README.md"}}`,
-		`{"type":"tool_result","tool_id":"read","status":"error","output":"permission denied\nmore"}`,
-		`{"type":"result","status":"success","stats":{"input_tokens":12,"output_tokens":3,"duration_ms":1500}}`,
-	}
-	var out, tail bytes.Buffer
-	d := newGeminiStreamDecoder(&out, &tail, "/repo", "gemini-3.5-pro")
-	_, _ = d.Write([]byte(strings.Join(lines, "\n") + "\n"))
-	d.flush()
-	for _, want := range []string{"  ✗ read_file README.md: permission denied", "· 2s · 12 input / 3 output"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("rendered output missing %q: %q", want, out.String())
-		}
-	}
-	if strings.Contains(tail.String(), "permission denied") {
-		t.Errorf("tool failure leaked into tail: %q", tail.String())
-	}
-	if got := d.streamOutcome(); got != streamSucceeded {
-		t.Fatalf("Gemini recovered tool failure stream outcome = %d, want succeeded", got)
-	}
-}
-
-func TestGeminiStreamDecoderErrorEventFails(t *testing.T) {
-	var out, tail bytes.Buffer
-	d := newGeminiStreamDecoder(&out, &tail, "/repo", "gemini-3.5-pro")
-	_, _ = d.Write([]byte(`{"type":"error","severity":"error","message":"usage limit reached"}` + "\n"))
-	d.flush()
-	if got := d.streamOutcome(); got != streamFailed {
-		t.Fatalf("Gemini error event stream outcome = %d, want failed", got)
-	}
-}
-
-func TestGeminiStreamDecoderErrorResultFails(t *testing.T) {
-	var out, tail bytes.Buffer
-	d := newGeminiStreamDecoder(&out, &tail, "/repo", "gemini-3.5-pro")
-	_, _ = d.Write([]byte(`{"type":"result","status":"error","error":{"type":"fatal","message":"quota exhausted"},"stats":{"input_tokens":12,"output_tokens":3,"duration_ms":1500}}` + "\n"))
-	d.flush()
-	if got := d.streamOutcome(); got != streamFailed {
-		t.Fatalf("Gemini error result stream outcome = %d, want failed", got)
-	}
-	for _, want := range []string{"· 2s · 12 input / 3 output", "✗ quota exhausted"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("rendered output missing %q: %q", want, out.String())
-		}
-	}
-	if !strings.Contains(tail.String(), "quota exhausted") {
-		t.Errorf("terminal error missing from tail: %q", tail.String())
-	}
-	if err := validateProviderStream(0, nil, d.streamOutcome()); err == nil {
-		t.Fatal("Gemini exit-0 error result was accepted as a successful provider stream")
-	}
-}
-
-func TestGeminiStderrFilter(t *testing.T) {
-	blob := strings.Join([]string{
-		"before",
-		geminiColorWarning,
-		"real error",
-		geminiYOLOWarning,
-		geminiYOLOWarning + " extra",
-		"after",
-	}, "\n")
-	var out bytes.Buffer
-	f := newGeminiStderrFilter(&out)
-	cut := len(blob) / 2
-	if _, err := f.Write([]byte(blob[:cut])); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Write([]byte(blob[cut:])); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.flush(); err != nil {
-		t.Fatal(err)
-	}
-	want := strings.Join([]string{"before", "real error", geminiYOLOWarning + " extra", "after"}, "\n")
-	if out.String() != want {
-		t.Errorf("filtered stderr = %q, want %q", out.String(), want)
-	}
-
+// The stderr filter holds a line split across writes, and bounds one that never ends.
+func TestStderrFilterSplitAndOversizedLines(t *testing.T) {
 	var split bytes.Buffer
-	f = newCodexStderrFilter(&split)
+	f := newCodexStderrFilter(&split)
 	chunked := codexStdinBanner + "\r\nkept diagnostic\n"
 	for len(chunked) > 0 {
 		n := min(3, len(chunked))
@@ -892,16 +758,6 @@ func TestGeminiStderrFilter(t *testing.T) {
 	}
 	if got, want := split.String(), "kept diagnostic\n"; got != want {
 		t.Errorf("chunked banner filter = %q, want %q", got, want)
-	}
-
-	var final bytes.Buffer
-	f = newGeminiStderrFilter(&final)
-	_, _ = f.Write([]byte(geminiColorWarning))
-	if err := f.flush(); err != nil {
-		t.Fatal(err)
-	}
-	if final.Len() != 0 {
-		t.Errorf("final noise line without newline was not dropped: %q", final.String())
 	}
 
 	var oversized bytes.Buffer
@@ -1024,8 +880,8 @@ func TestProviderDecodersCaptureExactNativeSession(t *testing.T) {
 {"type":"result","session_id":"` + id + `","num_turns":1}`},
 		{"codex", `{"type":"thread.started","thread_id":"` + id + `"}
 {"type":"turn.completed","usage":{}}`},
-		{"gemini", `{"type":"init","session_id":"` + id + `"}
-{"type":"result","status":"success","stats":{}}`},
+		{"antigravity", `{"event":"init","conversation_id":"` + id + `"}
+{"event":"result","result":{"status":"SUCCESS"}}`},
 		{"grok", `{"type":"end","sessionId":"` + id + `","usage":{}}`},
 	}
 	for _, test := range tests {
@@ -1066,20 +922,20 @@ func TestGrokStreamDecoderErrorReachesTail(t *testing.T) {
 }
 
 func TestBufferedStreamTextFlushesBeforeRawLine(t *testing.T) {
-	t.Run("gemini", func(t *testing.T) {
+	t.Run("antigravity", func(t *testing.T) {
 		var out, tail bytes.Buffer
-		d := newGeminiStreamDecoder(&out, &tail, "", "")
+		d := newAntigravityStreamDecoder(&out, &tail, "", "")
 		lines := []string{
-			`{"type":"message","role":"assistant","content":"hi","delta":true}`,
+			`{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"hi"}}`,
 			`diagnostic`,
-			`{"type":"tool_use","tool_name":"run_shell_command","tool_id":"shell","parameters":{"command":"ls"}}`,
+			`{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"ls"}}}}`,
 		}
 		_, _ = d.Write([]byte(strings.Join(lines, "\n") + "\n"))
 		if out.String() != "✦ hi\ndiagnostic\n⚙ ls\n" {
-			t.Errorf("Gemini raw-line ordering = %q", out.String())
+			t.Errorf("Antigravity raw-line ordering = %q", out.String())
 		}
 		if tail.String() != "hi\ndiagnostic\n" {
-			t.Errorf("Gemini raw-line tail = %q", tail.String())
+			t.Errorf("Antigravity raw-line tail = %q", tail.String())
 		}
 	})
 
@@ -1104,7 +960,7 @@ func TestBufferedStreamTextFlushesBeforeRawLine(t *testing.T) {
 }
 
 func TestProviderStreamDecoderRejectsTruncatedTerminalEvent(t *testing.T) {
-	for _, provider := range []string{"claude", "codex", "gemini", "grok"} {
+	for _, provider := range []string{"antigravity", "claude", "codex", "grok"} {
 		t.Run(provider, func(t *testing.T) {
 			var out, tail bytes.Buffer
 			decoder := newIterationStreamDecoder(provider, &out, &tail, nil, "/workspace", "model", nil)
@@ -1141,11 +997,11 @@ func TestProviderStreamDecoderAnnouncesAnUnreportedModel(t *testing.T) {
 			},
 		},
 		{
-			"gemini",
+			"antigravity",
 			func(out *bytes.Buffer) {
-				d := newGeminiStreamDecoder(out, nil, "", "")
+				d := newAntigravityStreamDecoder(out, nil, "", "")
 				d.identity = announceInto(out)
-				_, _ = d.Write([]byte(`{"type":"init"}` + "\n"))
+				_, _ = d.Write([]byte(`{"event":"init"}` + "\n"))
 			},
 		},
 		{

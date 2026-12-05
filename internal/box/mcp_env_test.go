@@ -63,11 +63,13 @@ func TestMCPAuthenticationRejectsMissingOrBlankFinalValues(t *testing.T) {
 	}
 }
 
-func TestGeminiMCPEnvironmentAtNormalACPAndNestedLaunch(t *testing.T) {
+// agy sends MCP header values as written, so the host fills each ${VAR} into the file it mounts —
+// from what the box itself carries, at a normal, an ACP and a nested launch alike.
+func TestAntigravityMCPEnvironmentAtNormalACPAndNestedLaunch(t *testing.T) {
 	for name, spec := range map[string]RunSpec{
-		"normal": {Agent: "gemini", AgentCommand: true, Cmd: []string{"gemini"}},
-		"ACP":    {Agent: "gemini", ForceNoTTY: true, Cmd: []string{"gemini", "--acp"}},
-		"nested": {Agent: "claude", ConsultLead: "claude", Peers: []agents.Target{{Provider: "gemini"}}, Cmd: []string{"claude"}},
+		"normal": {Agent: "antigravity", AgentCommand: true, Cmd: []string{"agy"}},
+		"ACP":    {Agent: "antigravity", ForceNoTTY: true, Cmd: []string{"agy", "acp"}},
+		"nested": {Agent: "claude", ConsultLead: "claude", Peers: []agents.Target{{Provider: "antigravity"}}, Cmd: []string{"claude"}},
 	} {
 		for _, available := range []bool{false, true} {
 			t.Run(name+"/available="+strconv.FormatBool(available), func(t *testing.T) {
@@ -82,7 +84,15 @@ func TestGeminiMCPEnvironmentAtNormalACPAndNestedLaunch(t *testing.T) {
 				spec.Repo, spec.Image = t.TempDir(), "i"
 				spec.Homes, spec.Quiet, spec.Batch = true, true, true
 				launched := false
-				spec.OnRuntimeLaunch = func() { launched = true }
+				var agyPaths, agyConfigs []string
+				// The config is read as the box gets it: at launch, after the host filled it.
+				spec.OnRuntimeLaunch = func() {
+					launched = true
+					for _, path := range agyPaths {
+						data, _ := os.ReadFile(path)
+						agyConfigs = append(agyConfigs, string(data))
+					}
+				}
 				recorder := filepath.Join(t.TempDir(), "runtime.log")
 				captured := false
 				artifacts := defaultCompositionArtifactOps()
@@ -90,7 +100,14 @@ func TestGeminiMCPEnvironmentAtNormalACPAndNestedLaunch(t *testing.T) {
 					if content == "MCP_TOKEN=scoped-fixture-token\n" {
 						captured = true
 					}
-					return writeTempFile(parent, content)
+					path, err := writeTempFile(parent, content)
+					if strings.Contains(content, `"serverUrl"`) {
+						if strings.Contains(content, "scoped-fixture-token") {
+							t.Errorf("agy's MCP config held the token before the box environment was captured")
+						}
+						agyPaths = append(agyPaths, path)
+					}
+					return path, err
 				}
 				_, err := runWithCompositionArtifacts(cfg, recorderRuntime(t, recorder), spec, artifacts)
 				if available {
@@ -98,8 +115,11 @@ func TestGeminiMCPEnvironmentAtNormalACPAndNestedLaunch(t *testing.T) {
 						t.Fatalf("valid scoped MCP failed: launched=%v captured=%v err=%v", launched, captured, err)
 					}
 					data, readErr := os.ReadFile(recorder)
-					if readErr != nil || strings.Contains(string(data), "scoped-fixture-token") || !strings.Contains(string(data), "/.gemini/settings.json:ro") || !strings.Contains(string(data), spec.Repo+":") {
+					if readErr != nil || strings.Contains(string(data), "scoped-fixture-token") || !strings.Contains(string(data), "/.gemini/config/mcp_config.json:ro") || !strings.Contains(string(data), spec.Repo+":") {
 						t.Fatalf("ordinary projection lost immutable config/repo, or leaked token: %v", readErr)
+					}
+					if len(agyConfigs) != 1 || strings.Contains(agyConfigs[0], "${") || !strings.Contains(agyConfigs[0], `"Authorization": "Bearer scoped-fixture-token"`) {
+						t.Fatalf("agy's MCP config does not carry the box's own value: %q", agyConfigs)
 					}
 					return
 				}
@@ -140,16 +160,44 @@ func TestMCPAuthenticationRejectsBadMetadataAndCaptureFailure(t *testing.T) {
 	}
 }
 
-func TestGeminiMCPDoesNotRestoreAnotherAccountsEnvironmentKey(t *testing.T) {
+func TestAntigravityMCPDoesNotRestoreAnotherAccountsEnvironmentKey(t *testing.T) {
 	// Open: an offline box gets no remote server at all, so there is no token to capture.
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "open"}
-	cfg.SetActiveProfile("gemini", "nondefault")
+	cfg.SetActiveProfile("antigravity", "nondefault")
 	cfg.MCPFile = filepath.Join(t.TempDir(), "mcp.json")
 	writeCopyFixture(t, cfg.MCPFile, `{"mcpServers":{"test":{"url":"https://example.test/mcp","bearer_token_env_var":"GEMINI_API_KEY"}}}`)
 	writeCopyFixture(t, cfg.EnvFile(), "GEMINI_API_KEY=other-account\n")
 	recorder := filepath.Join(t.TempDir(), "runtime.log")
-	_, err := Run(cfg, recorderRuntime(t, recorder), RunSpec{Repo: t.TempDir(), Image: "i", Agent: "gemini", Cmd: []string{"gemini"}, Homes: true, Quiet: true, Batch: true})
+	_, err := Run(cfg, recorderRuntime(t, recorder), RunSpec{Repo: t.TempDir(), Image: "i", Agent: "antigravity", Cmd: []string{"agy"}, Homes: true, Quiet: true, Batch: true})
 	if err == nil || !strings.Contains(err.Error(), "GEMINI_API_KEY") || strings.Contains(err.Error(), "other-account") {
 		t.Fatalf("cross-account MCP environment accepted or exposed: %v", err)
+	}
+}
+
+// resolveMCPMounts fills a config only from the captured box environment: a reference the box does
+// not carry refuses the launch and leaves the file unfilled.
+func TestResolveMCPMountsUsesOnlyTheCapturedBoxEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	template := "{\"mcpServers\":{\"s\":{\"serverUrl\":\"https://x.test/mcp\",\"headers\":{\"Authorization\":\"Bearer ${MCP_TOKEN}\"}}}}\n"
+	config := filepath.Join(dir, "mcp_config.json")
+	writeCopyFixture(t, config, template)
+	captured := filepath.Join(dir, "captured.env")
+	writeCopyFixture(t, captured, "MCP_TOKEN=box-carried-value\n")
+	if err := resolveMCPMounts([]resolvedMCPMount{{path: config, content: template}}, captured); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(config); !strings.Contains(string(data), `"Authorization": "Bearer box-carried-value"`) || strings.Contains(string(data), "${") {
+		t.Fatalf("filled config = %s", data)
+	}
+	writeCopyFixture(t, config, template)
+	writeCopyFixture(t, captured, "OTHER=value\n")
+	if err := resolveMCPMounts([]resolvedMCPMount{{path: config, content: template}}, captured); err == nil || !strings.Contains(err.Error(), "MCP_TOKEN") {
+		t.Fatalf("a reference the box does not carry = %v, want a refusal naming it", err)
+	}
+	if err := resolveMCPMounts([]resolvedMCPMount{{path: config, content: template}}, ""); err == nil {
+		t.Fatal("a reference with no captured environment was filled")
+	}
+	if data, _ := os.ReadFile(config); string(data) != template {
+		t.Fatalf("a refused fill changed the file: %s", data)
 	}
 }

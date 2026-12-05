@@ -3,7 +3,7 @@ name: provider-scripted-e2e
 description: Drive the external Coop CLI through strict runtime/provider fixtures without ambient state
 subsystem: testing
 sources: [Makefile, internal/box/run.go, internal/box/run_test.go, internal/testutil/procharness/harness.go, internal/loop/loop.go, internal/loop/iteration.go, internal/tasks/audit.go, internal/cli/fork_cmd.go, internal/forkctl/meta.go, internal/forkctl/supervise.go, internal/forkctl/merge.go, internal/tasks/lease.go, internal/loop/streamjson.go, internal/loop/telemetry.go, internal/loop/review.go, internal/cli/scripted_process_e2e_test.go, internal/cli/direct_process_e2e_test.go, internal/cli/scripted_fork_process_e2e_test.go, internal/cli/scripted_detached_process_e2e_test.go, internal/cli/scripted_loop_process_e2e_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go, internal/cli/scripted_loop_recovery_process_e2e_test.go, internal/cli/scripted_loop_interleave_process_e2e_test.go, internal/cli/scripted_loop_handoff_telemetry_process_e2e_test.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/scripted_loop_review_process_e2e_test.go, internal/cli/scripted_delegate_process_e2e_test.go, internal/cli/scripted_preset_process_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/cli/testdata/providerfixture/main_test.go, internal/cli/testdata/providerfixture/runtime_state.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/testdata/providerfixture/delegate.go]
-updated: 2026-11-30
+updated: 2026-12-05
 ---
 
 `make provider-scripted-e2e` builds fresh Coop and fixture executables inside a disposable root,
@@ -34,7 +34,7 @@ macOS's `E` flag, printed `?E`) are waited for up to 2 s before they count (`gro
 cancelled run's leader can exit while the rest of its group is still leaving, and a loaded host
 once caught two `docker` fixture processes that way. A survivor that is running or sleeping is
 reported on the first reading. The consult stalls once filed as unexplained
-(a fallback pair after its final grok resume exited 0; `TestProviderScriptedConsultFailureMatrix/gemini`
+(a fallback pair after its final grok resume exited 0; a `TestProviderScriptedConsultFailureMatrix` row
 stuck 19 s in one capture; the 2026-10-10 recovery row whose deadline rows showed the wrapper in its
 capture wait with one capture shell and its `cat` left) have the shape of a capture reader that
 macOS left without its EOF; see [[provider-consult-e2e]]. Consult and delegate peers here run under
@@ -73,9 +73,9 @@ lifeline of the suite's binary remains, or those `ps`/`rm` calls land in the nex
 Fork coverage uses disposable parent and fork repositories to cross the external CLI/runtime
 boundary without a second emulator. It proves fresh, resume, and new sessions; all four native
 launch shapes; provider, account, cwd, and explicit-ID isolation; remembered-provider behavior
-across `--fresh`; task seeding; confirmation; merge; and parent queue reconciliation. Claude,
-Gemini, and Grok use Coop-owned IDs scoped by provider and account. Coop records Codex's native
-post-run ID and later requires that exact account/cwd match; a missing hint starts fresh rather
+across `--fresh`; task seeding; confirmation; merge; and parent queue reconciliation. Claude and
+Grok use Coop-owned IDs scoped by provider and account. Coop records Codex's and Antigravity's
+native post-run ID and later requires that exact account/cwd match; a missing hint starts fresh rather
 than adopting the latest conversation for a cwd. Provider choice
 and Coop-owned IDs must persist before launch. Codex's necessarily post-run write reports partial
 success if its exact native ID cannot persist; it never silently promises resumability. All Coop-owned
@@ -195,6 +195,8 @@ deleted with the test root (`internal/cli/testdata/providerfixture/main.go`,
 `internal/cli/scripted_process_e2e_test.go`).
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI, which names its own conversations: like Codex, its
+  ID is recorded after the run (`antigravityAgent.PresetSessionID` is false).
 - 2026-11-30 — interactive launches run on a pseudo-terminal (`suite.session`) since Coop refuses
   an agent session without one.
 - 2026-11-28 — added the interleaved stuck-queue replay and its `assertQueueMovable` check (task

@@ -207,7 +207,7 @@ func TestUsageGrandTotalFiltersProvidersAndMarksUnknownCoverage(t *testing.T) {
 	rows := []usageCredential{
 		{provider: "codex", value: agents.UsageValue{Available: true, Priced: 1, USD: 3}},
 		{provider: "claude", quotaErr: agents.ErrUsageSignIn},
-		{provider: "gemini", value: agents.UsageValue{Available: true, Priced: 1, USD: 900}},
+		{provider: "antigravity", value: agents.UsageValue{Available: true, Priced: 1, USD: 900}},
 	}
 	for _, tc := range []struct {
 		names []string

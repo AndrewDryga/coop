@@ -2,9 +2,9 @@
 name: box-logins-device-code
 description: "boxed agent logins use device-code/paste flows; browser OAuth hangs in a container"
 scope: box
-sources: [internal/agent/codex.go, internal/agent/claude.go, internal/agent/gemini.go, internal/agent/grok.go, internal/box/run.go, internal/box/login_test.go, internal/box/filtered.go, internal/box/derived_image.go, internal/box/network_bundles.go, internal/box/network_bundles_test.go, internal/cli/commands.go, internal/cli/commands_test.go, internal/cli/launch_box.go]
+sources: [internal/agent/codex.go, internal/agent/claude.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/box/run.go, internal/box/login_test.go, internal/box/filtered.go, internal/box/derived_image.go, internal/box/network_bundles.go, internal/box/network_bundles_test.go, internal/cli/commands.go, internal/cli/commands_test.go, internal/cli/launch_box.go]
 check: "none"
-updated: 2026-10-17
+updated: 2026-12-05
 ---
 
 # Agent logins in the box use device-code flows, not browser OAuth
@@ -19,9 +19,9 @@ hangs.
 - **claude** — `coop login claude` runs `claude auth login`; Claude Code's sign-in is a
   paste-a-code flow, not a localhost redirect, so it works in the box — and unlike a bare
   `claude` it re-authenticates even when you're already logged in.
-- **gemini** — host `coop login gemini` uses a hidden API-key prompt and publishes the selected
-  key into canonical host storage. Do not advise native in-box `/auth` for shared account changes.
-  Existing importable plain OAuth accounts retain their supported brokered native behavior.
+- **antigravity** — `coop login antigravity` runs `agy acp --login`: agy prints a Google link and
+  takes the pasted code, so it works in the box. An API key comes from the coop env file
+  (`GEMINI_API_KEY`); `coop login` has no key prompt.
 - **grok** — `coop login grok` runs `grok login --device-auth`, same shape as codex.
 
 **Why:** a container can't open a browser or receive a localhost OAuth redirect.
@@ -40,6 +40,8 @@ runtime setup rather than starting services or silently changing the admitted po
 can sign in from a project with a service-free policy; never change network posture automatically.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI: `antigravityAgent.Login` is agy's paste-a-code
+  Google sign-in; the API-key prompt is gone.
 - 2026-10-17 — the 2026-08-09 sweep entry names each adapter's `Login()` without line numbers.
 - 2026-10-09 — swept four adapters and host sign-in publication. Corrected Gemini host API-key
   guidance and canonical staging; coding homes contain public selectors, not login authority.

@@ -37,9 +37,9 @@ func TestComposeTarget(t *testing.T) {
 		{agent: "claude", want: "claude"},
 		{agent: "claude", model: "opus-4.8", want: "claude:opus-4.8"},
 		{agent: "claude", effort: "high", credential: "work", want: "claude/high@work"},
-		{agent: "gemini", model: "gemini-3.5-flash@work", want: "gemini:gemini-3.5-flash@work"},
-		{agent: "gemini", model: "gemini-3.5-flash@work", credential: "work", want: "gemini:gemini-3.5-flash@work"},
-		{agent: "gemini", model: "gemini-3.5-flash@work", credential: "personal", wantErr: true},
+		{agent: "antigravity", model: "gemini-3.8-flash@work", want: "antigravity:gemini-3.8-flash@work"},
+		{agent: "antigravity", model: "gemini-3.8-flash@work", credential: "work", want: "antigravity:gemini-3.8-flash@work"},
+		{agent: "antigravity", model: "gemini-3.8-flash@work", credential: "personal", wantErr: true},
 	}
 	for _, c := range cases {
 		got, err := composeTarget(c.agent, c.model, c.effort, c.credential)

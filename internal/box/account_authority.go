@@ -66,13 +66,29 @@ func accountNameValid(name string) bool {
 		filepath.Base(name) == name && !strings.ContainsAny(name, "/\\\x00\r\n") && !filepath.IsAbs(name)
 }
 
+// nativeArtifactNameValid accepts a credential artifact's name as its client lays it out in the home:
+// a file name, or one folder and a file name (Antigravity's antigravity-cli/antigravity-oauth-token).
+// The canonical record keeps artifacts by name inside one document, never as paths.
+func nativeArtifactNameValid(name string) bool {
+	parts := strings.Split(name, "/")
+	if len(parts) > 2 {
+		return false
+	}
+	for _, part := range parts {
+		if !accountNameValid(part) {
+			return false
+		}
+	}
+	return true
+}
+
 func openAccountAuthorityRoot(cfg *config.Config, spec accountAuthoritySpec, account string) (*accountAuthorityRoot, error) {
 	if cfg == nil || !filepath.IsAbs(cfg.ConfigDir) || !accountNameValid(spec.Provider) || !accountNameValid(account) ||
 		len(spec.Files) == 0 || len(spec.Files) > 8 || spec.Inspect == nil {
 		return nil, errors.New("invalid canonical credential selection")
 	}
 	for name, limit := range spec.Files {
-		if !accountNameValid(name) || limit <= 0 || limit > 1<<20 {
+		if !nativeArtifactNameValid(name) || limit <= 0 || limit > 1<<20 {
 			return nil, errors.New("invalid canonical credential declaration")
 		}
 	}

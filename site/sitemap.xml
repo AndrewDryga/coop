@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://coop.dryga.com/</loc></url>
   <url><loc>https://coop.dryga.com/agents.html</loc></url>
+  <url><loc>https://coop.dryga.com/antigravity-cli-sandbox.html</loc></url>
   <url><loc>https://coop.dryga.com/box.html</loc></url>
   <url><loc>https://coop.dryga.com/claude-code-sandbox.html</loc></url>
   <url><loc>https://coop.dryga.com/cli.html</loc></url>
@@ -11,7 +12,6 @@
   <url><loc>https://coop.dryga.com/docs.html</loc></url>
   <url><loc>https://coop.dryga.com/evals.html</loc></url>
   <url><loc>https://coop.dryga.com/forks.html</loc></url>
-  <url><loc>https://coop.dryga.com/gemini-cli-sandbox.html</loc></url>
   <url><loc>https://coop.dryga.com/grok-cli-sandbox.html</loc></url>
   <url><loc>https://coop.dryga.com/install.html</loc></url>
   <url><loc>https://coop.dryga.com/integrations.html</loc></url>

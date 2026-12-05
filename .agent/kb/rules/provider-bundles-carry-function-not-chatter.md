@@ -2,9 +2,9 @@
 name: provider-bundles-carry-function-not-chatter
 description: a provider bundle grants what the client needs to function; the client's own update/telemetry chatter is switched off in the box, never granted and never hidden
 scope: security
-sources: [internal/agent/network_bundle.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/codex_test.go, internal/agent/gemini.go, internal/agent/grok.go, internal/agent/locked_clients_test.go, internal/mcp/mcp.go, internal/cli/provider_network_live_e2e_test.go]
+sources: [internal/agent/network_bundle.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/codex_test.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/agent/locked_clients_test.go, internal/mcp/mcp.go, internal/cli/provider_network_live_e2e_test.go]
 check: "go test ./internal/agent -run 'TestProviderBundlesCarryFunctionNotChatter|TestManagedClientDefaultsAreBoxOnly|TestCodexManagedLayersKeepTheBackgroundServerOff|TestNetworkBundlesChangeOnlyWithANewVersion'"
-updated: 2026-10-19
+updated: 2026-12-05
 ---
 
 # A provider bundle carries function; a managed client's chatter is switched off, not granted or hidden
@@ -40,9 +40,10 @@ talking to itself.
   (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_UPDATES=1`), codex through the generated
   `config.toml` overlay (`check_for_update_on_startup`, `analytics.enabled`, the three `otel.*`
   exporters) and its managed layer's `features.daemon_auto_start = false` (a background server
-  with its own updater), gemini through the generated `settings.json` (`general.enableAutoUpdate`,
-  `general.enableAutoUpdateNotification`, `privacy.usageStatisticsEnabled`) plus
-  `GEMINI_TELEMETRY_ENABLED=false`, grok through `BoxEnv` (`GROK_TELEMETRY_ENABLED=false`).
+  with its own updater), grok through `BoxEnv` (`GROK_TELEMETRY_ENABLED=false`). Antigravity has
+  no such control outside ACP (`agy acp --disable-telemetry`): the read-only locked install stops
+  its updater, its update host is never in a bundle, and its headless telemetry to
+  `play.googleapis.com` is a real refusal in a filtered run.
   `EnsureDefaults` writes the host profile for first-run prompts only; a managed control there
   would be a host edit the user never asked for.
 - Prove the control keeps the login functional on that exact version: inference, the OAuth
@@ -72,6 +73,8 @@ Background: [[restricted-networking]] (bundles are one of five layers),
 [[mcp-authority-projection]] (the overlays are projections of the host profile, never edits).
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI. Recorded that agy has no update or headless
+  telemetry switch (`antigravityAgent.UpdateControls`, `BoxEnv`): filtered runs refuse its telemetry.
 - 2026-10-19 — the version-moves-with-content rule is now checked by
   TestNetworkBundlesChangeOnlyWithANewVersion (added to `check:`), not by the host store.
 - 2026-10-16 — the overlay's update check never reached Codex 0.159.2's background server. Its

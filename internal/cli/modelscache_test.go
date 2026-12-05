@@ -236,9 +236,9 @@ func TestACPModelHandshake(t *testing.T) {
 			want: "opus[1m]",
 		},
 		{
-			agent:  "gemini",
-			result: `{"sessionId":"g1","models":{"availableModels":[{"modelId":"gemini-live","name":"Live"}]}}`,
-			want:   "gemini-live",
+			agent:  "antigravity",
+			result: `{"sessionId":"a1","models":{"availableModels":[{"modelId":"gemini-3.8-flash-high","name":"Gemini 3.8 Flash (High)"}]}}`,
+			want:   "gemini-3.8-flash-high",
 		},
 		{
 			agent:  "grok",
@@ -359,7 +359,7 @@ func fakeACPModelChild(sessionResult json.RawMessage) (*acpproxy.Child, <-chan e
 // for account-scoped providers and writes its result; failure preserves a prior cache;
 // fresh caches avoid discovery without --refresh.
 func TestRefreshModelsUsesACPFetcher(t *testing.T) {
-	for _, agent := range []string{"claude", "gemini", "grok"} {
+	for _, agent := range []string{"antigravity", "claude", "grok"} {
 		t.Run(agent+" success", func(t *testing.T) {
 			a := modelsApp(t)
 			calls := 0
@@ -459,7 +459,7 @@ func TestModelsBacksOffWithTheRecordedCause(t *testing.T) {
 func TestModelsFailureWarnsOnlyTheAffectedAgent(t *testing.T) {
 	a := modelsApp(t)
 	seedModelsCache(t, a.cfg, "claude", time.Now().Add(-30*time.Hour), time.Time{}, "", "still-good")
-	seedModelsCache(t, a.cfg, "gemini", time.Now().Add(-time.Hour), time.Time{}, "", "gemini-fresh-id")
+	seedModelsCache(t, a.cfg, "antigravity", time.Now().Add(-time.Hour), time.Time{}, "", "antigravity-fresh-id")
 	a.acpModels = func(agent string) ([]agents.Model, error) {
 		return nil, errors.New("box down")
 	}
@@ -470,8 +470,8 @@ func TestModelsFailureWarnsOnlyTheAffectedAgent(t *testing.T) {
 	if n := strings.Count(out, "⚠"); n != 3 { // claude (last-known) + codex and grok (no catalog: the box is down)
 		t.Errorf("warnings = %d, want one per affected agent:\n%s", n, out)
 	}
-	gemini := out[strings.Index(out, "Gemini"):]
-	if strings.Contains(gemini[:strings.Index(gemini, "Grok")], "⚠") {
+	antigravity := out[strings.Index(out, "Antigravity"):]
+	if strings.Contains(antigravity[:strings.Index(antigravity, "Claude")], "⚠") {
 		t.Errorf("a fresh agent must not be turned into a warning:\n%s", out)
 	}
 	// The failure is recorded so the next read backs off instead of paying the same timeout.

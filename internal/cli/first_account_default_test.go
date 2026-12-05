@@ -17,21 +17,25 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/nativeauth"
 )
 
-// codexSignInRuntime stands in for the provider's own sign-in: its box run writes a fixture login
-// into the home the sign-in box mounts, as `codex login` does.
-func codexSignInRuntime(t *testing.T, cfg *config.Config, account string) runtime.Runtime {
+// nativeSignInRuntime stands in for the provider's own sign-in: its box run writes a fixture login
+// into the home the sign-in box mounts, as `codex login` or agy's Google sign-in does.
+func nativeSignInRuntime(t *testing.T, cfg *config.Config, agent, account string) runtime.Runtime {
 	t.Helper()
 	fixture := t.TempDir()
-	for name, data := range nativeauth.Files(t, "codex", account) {
-		if err := os.WriteFile(filepath.Join(fixture, name), data, 0o600); err != nil {
+	for name, data := range nativeauth.Files(t, agent, account) {
+		path := filepath.Join(fixture, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	target := ",target=" + cfg.HomeInBox + "/.codex"
+	target := ",target=" + cfg.HomeInBox + "/" + agents.HomeDir(agent)
 	script := "#!/bin/sh\n[ \"$1\" = run ] || exit 0\nfor arg in \"$@\"; do\n  case \"$arg\" in\n" +
 		"    type=bind,source=*" + target + ")\n" +
 		"      src=${arg#type=bind,source=}\n      src=${src%" + target + "}\n" +
-		"      cp " + strconv.Quote(fixture) + "/* \"$src\"/ || exit 1;;\n  esac\ndone\n"
+		"      cp -R " + strconv.Quote(fixture) + "/. \"$src\"/ || exit 1;;\n  esac\ndone\n"
 	shim := filepath.Join(t.TempDir(), "runtime")
 	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -39,14 +43,11 @@ func codexSignInRuntime(t *testing.T, cfg *config.Config, account string) runtim
 	return runtime.Runtime{Name: shim}
 }
 
-// signInTo runs coop login for one named account through the agent's own sign-in path: Gemini
-// reads an API key at the terminal, Codex signs in inside a box.
+// signInTo runs coop login for one named account through the agent's own sign-in, inside a box.
 func signInTo(t *testing.T, cfg *config.Config, agent, account string) string {
 	t.Helper()
 	a := &app{cfg: cfg}
-	if agent == "codex" {
-		a.rt, a.rtSet = codexSignInRuntime(t, cfg, account), true
-	}
+	a.rt, a.rtSet = nativeSignInRuntime(t, cfg, agent, account), true
 	var code int
 	var err error
 	out := captureStderr(t, func() { code, err = a.loginTo(agent, account) })
@@ -61,12 +62,11 @@ func signInTo(t *testing.T, cfg *config.Config, agent, account string) string {
 func TestFirstNamedLoginBecomesTheDefault(t *testing.T) {
 	repo, _ := gitrepo.New(t)
 	t.Chdir(repo)
-	oldRead, oldTTY := readLoginSecret, loginInputIsTerminal
-	readLoginSecret = func(string) ([]byte, error) { return []byte("fixture-api-key"), nil }
+	oldTTY := loginInputIsTerminal
 	loginInputIsTerminal = func() bool { return true }
-	t.Cleanup(func() { readLoginSecret, loginInputIsTerminal = oldRead, oldTTY })
+	t.Cleanup(func() { loginInputIsTerminal = oldTTY })
 
-	for _, agent := range []string{"gemini", "codex"} {
+	for _, agent := range []string{"antigravity", "codex"} {
 		t.Run(agent, func(t *testing.T) {
 			title := titleName(agent)
 			cfg := openNetwork(&config.Config{ConfigDir: filepath.Join(t.TempDir(), "coop"), BaseImage: "coop-box",
@@ -110,9 +110,10 @@ func TestFirstNamedLoginBecomesTheDefault(t *testing.T) {
 	}
 
 	// A first sign-in without a name already lands on the default, so it marks nothing.
-	cfg := &config.Config{ConfigDir: filepath.Join(t.TempDir(), "coop")}
-	out := signInTo(t, cfg, "gemini", "")
-	if strings.Contains(out, "by default") || !strings.HasSuffix(out, "Start Gemini:\n  coop gemini\n") || pathExists(cfg.DefaultsFile()) {
+	cfg := openNetwork(&config.Config{ConfigDir: filepath.Join(t.TempDir(), "coop"), BaseImage: "coop-box",
+		BoxHome: t.TempDir(), HomeInBox: "/home/node", Homes: true})
+	out := signInTo(t, cfg, "antigravity", "")
+	if strings.Contains(out, "by default") || !strings.HasSuffix(out, "Start Antigravity:\n  coop antigravity\n") || pathExists(cfg.DefaultsFile()) {
 		t.Errorf("a first sign-in to the default account changed the default:\n%s", out)
 	}
 }
@@ -134,16 +135,15 @@ func TestUnconfirmedLoginLeavesTheDefault(t *testing.T) {
 // A sign-in to an agent that already has an account, even only one in the environment file,
 // keeps the default it has.
 func TestNamedLoginBesideAnEnvironmentKeyKeepsTheDefault(t *testing.T) {
-	cfg := &config.Config{ConfigDir: t.TempDir()}
+	cfg := openNetwork(&config.Config{ConfigDir: t.TempDir(), BaseImage: "coop-box", BoxHome: t.TempDir(), HomeInBox: "/home/node", Homes: true})
 	if err := os.WriteFile(cfg.EnvFile(), []byte("GEMINI_API_KEY=env-key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldRead, oldTTY := readLoginSecret, loginInputIsTerminal
-	readLoginSecret = func(string) ([]byte, error) { return []byte("fixture-api-key"), nil }
+	oldTTY := loginInputIsTerminal
 	loginInputIsTerminal = func() bool { return true }
-	t.Cleanup(func() { readLoginSecret, loginInputIsTerminal = oldRead, oldTTY })
-	signInTo(t, cfg, "gemini", "work")
-	if got := cfg.DefaultProfileOf("gemini"); got != config.DefaultProfile {
+	t.Cleanup(func() { loginInputIsTerminal = oldTTY })
+	signInTo(t, cfg, "antigravity", "work")
+	if got := cfg.DefaultProfileOf("antigravity"); got != config.DefaultProfile {
 		t.Errorf("a named sign-in beside an environment key moved the default to %q", got)
 	}
 }
@@ -152,21 +152,11 @@ func TestNamedLoginBesideAnEnvironmentKeyKeepsTheDefault(t *testing.T) {
 // never another sign-in — for the bare agent, and for any run that admits its account (loop,
 // editor and fork runs reach it through the network admission).
 func TestRunWithoutADefaultOffersTheSignedInAccounts(t *testing.T) {
-	for _, agent := range []string{"gemini", "codex"} {
+	for _, agent := range []string{"antigravity", "codex"} {
 		t.Run(agent, func(t *testing.T) {
 			cfg := freshConfig(t)
-			signIn := func(account string) {
-				if agent == "gemini" {
-					gemini, _ := agents.Get("gemini")
-					if err := box.SaveHostCredential(cfg, gemini, account, []byte("key")); err != nil {
-						t.Fatal(err)
-					}
-					return
-				}
-				seedNativeFixture(t, cfg, agent, account)
-			}
-			signIn("work")
-			signIn("personal")
+			seedNativeFixture(t, cfg, agent, "work")
+			seedNativeFixture(t, cfg, agent, "personal")
 			setDefault(t, cfg, agent, "gone") // the default's account was deleted by hand
 			want := []string{
 				titleOf(t, agent) + " has no default account",

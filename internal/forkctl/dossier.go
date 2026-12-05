@@ -99,7 +99,7 @@ func isInstructionPath(p, base string) bool {
 	if base == "AGENTS.md" || base == "CLAUDE.md" {
 		return true
 	}
-	for _, d := range []string{".agent", ".claude", ".codex", ".gemini"} {
+	for _, d := range []string{".agent", ".agents", ".claude", ".codex", ".gemini", ".grok"} {
 		if hasSegment(p, d) {
 			return true
 		}

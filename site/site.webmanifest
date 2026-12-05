@@ -1,7 +1,7 @@
 {
   "name": "co:op",
   "short_name": "co:op",
-  "description": "Run Claude Code, Codex, Gemini and Grok in a sandbox that only sees your project.",
+  "description": "Run Claude Code, Codex, Antigravity and Grok in a sandbox that only sees your project.",
   "id": ".",
   "start_url": ".",
   "scope": ".",

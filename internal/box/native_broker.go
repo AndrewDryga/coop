@@ -198,7 +198,7 @@ func (a *nativeRunAccount) epoch() uint64 {
 // A running box starts renewing its access once less than nativeRenewalLead of it is left, so it rides
 // out a provider outage of about 9 minutes: it keeps the access it holds, and its last retry comes 40
 // to 60 s before that access expires. 10 minutes stays well under the shortest access a provider
-// issues, Gemini's hour, which is then renewed after 50 minutes instead of 58. A renewed access only
+// issues, Google's hour, which is then renewed after 50 minutes instead of 58. A renewed access only
 // has to outlast nativeRenewalDeadline, the check every adapter's Renew makes.
 const (
 	nativeRenewalLead     = 10 * time.Minute

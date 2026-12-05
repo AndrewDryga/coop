@@ -2,8 +2,8 @@
 name: usage-recorded-token-value
 description: Usage reports native quota and recorded token value independently; historical account ambiguity and missing tariffs stay explicit
 subsystem: usage
-sources: [internal/agent/usage.go, internal/agent/usage_report.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/box/usage.go, internal/box/native_selection.go, internal/box/run.go, internal/cli/usage.go, internal/cli/usage_reports.go, internal/session/usage.go]
-updated: 2026-11-06
+sources: [internal/agent/usage.go, internal/agent/usage_report.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/box/usage.go, internal/box/native_selection.go, internal/box/run.go, internal/cli/usage.go, internal/cli/usage_reports.go, internal/session/usage.go]
+updated: 2026-12-05
 ---
 
 `coop usage [<provider>[@credential]]` never starts a model run. Local recorded value is not billing;
@@ -17,15 +17,16 @@ skip oversized records without dropping later requests. Snapshot JSON retains a 
 Unchanged transcripts reuse cached token records; see [[usage-history-cache]].
 Quota/report timeouts never cancel a cold local history scan; signals still cancel both.
 `ValueUsageHistory` uses one rolling 30-day window and unrounded, request-ID-deduplicated values.
-Claude message revisions, Codex paired response/cumulative rows, Gemini updates/rewinds and Grok
+Claude message revisions, Codex paired response/cumulative rows, Antigravity transcript model steps
+(keyed by the transcript's first step time and step index) and Grok
 parent/child aggregates have different identity and token inclusion semantics. Grok child usage
 is included only when its parent accounting is demonstrably absent; all Grok history remains
 partial. Unknown model, cache TTL or long-context tariff inputs stay unpriced.
 
 Provider quota is account-wide; the dollar estimate is not. The CLI reads Coop-managed credential
 roots, session-private ACP roots and adapter-declared native host homes (default plus supported
-override). Gemini's override is a parent home and gets `.gemini` appended; the others select the
-provider root. Web/mobile usage and other machines remain outside local coverage. Native records
+override). Antigravity has no override, only `~/.gemini`; the others select the provider root.
+Web/mobile usage and other machines remain outside local coverage. Native records
 without a unique historical managed account owner stay `Unassigned local usage`. Shared/shared
 copies retain one source owner; unique managed account ownership wins, retaining better event
 versions from copied histories. Conflicting named owners stay unassigned. Deduped-away shared rows
@@ -51,8 +52,9 @@ during a turn and implicit defaults remain ambiguous. Old aggregate usage is unp
 never dollars added to overlapping native requests. Custom service roots are not auto-discovered.
 
 Canonical quota reads use the host account authority's Current callback and renewal path for all
-four providers; no quota helper receives a copied refresh grant. Gemini issues native Code Assist
-load/quota requests directly from the host. An account with no canonical record has no quota to read
+four providers; no quota helper receives a copied refresh grant. Antigravity's quota call
+(`antigravityCanonicalQuota`) is still a `QUALIFY:` stub that fails until a live sign-in shows the
+`retrieveUserQuotaSummary` answer; an API-key account reports `API key`. An account with no canonical record has no quota to read
 (the adapters answer `ErrUsageSignIn`), and the caller names `coop login`.
 Encrypted-only legacy caches remain unavailable. API keys have no subscription quota but can have
 valued history. Discovery includes ordinary repository homes and both local and private remote ACP
@@ -76,6 +78,8 @@ discards ordinary quota. Only positive remaining grants contribute reported `end
 This is inspection only: no organization reset route, grant IDs, event properties or redemption.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI: history from agy transcripts
+  (`antigravityUsageHistory`), no home override, and a quota call that is still a `QUALIFY:` stub.
 - 2026-11-06 — the account view now formats credit balances like the summary and lists each
   reported reset expiry once; verified against renderUsage and usageBucketText.
 - 2026-11-04 — removed the Gemini quota container helper (`ReadUsageQuotaNative`, the pinned bundle

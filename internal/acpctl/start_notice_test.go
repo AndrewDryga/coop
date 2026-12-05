@@ -70,7 +70,7 @@ func TestACPStartNotice(t *testing.T) {
 		t.Errorf("the start message must go out once per session, got %s", again)
 	}
 
-	// Gemini and Grok answer session/new with models and no configOptions; their threads hear it too.
+	// Grok answers session/new with models and no configOptions; its threads hear it too.
 	modelsOnly := []byte(`{"jsonrpc":"2.0","id":3,"result":{"sessionId":"G","models":{"currentModelId":"auto","availableModels":[]}}}` + "\n")
 	if n := c.startNoticeFor(modelsOnly); n == nil || !bytes.Contains(n, []byte(`"sessionId":"G"`)) {
 		t.Errorf("a session/new result without configOptions must get the message, got %s", n)

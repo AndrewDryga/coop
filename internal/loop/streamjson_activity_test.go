@@ -100,22 +100,29 @@ func TestCodexStreamActivity(t *testing.T) {
 	}
 }
 
-func TestGeminiStreamActivity(t *testing.T) {
+// agy opens a tool step ACTIVE and closes it DONE or ERROR under its step index. Its echo of the
+// prompt, an error step (the result carries the failure), and steps or events it may add later
+// prove nothing about the model.
+func TestAntigravityStreamActivity(t *testing.T) {
 	var out, tail bytes.Buffer
 	rec := &activityRecorder{}
 	lines := []string{
-		`{"type":"init"}`,
-		`{"type":"message","role":"user","content":"the whole prompt echo"}`,
-		`{"type":"message","role":"assistant","content":"working"}`,
-		`{"type":"tool_use","tool_name":"run_shell_command","tool_id":"g1","parameters":{"command":"make check"}}`,
-		`{"type":"tool_result","tool_id":"g1","status":"success"}`,
-		`{"type":"retry"}`,
-		`{"type":"result","status":"success","stats":{"input_tokens":1,"output_tokens":1,"duration_ms":5}}`,
+		`{"event":"init","conversation_id":"88342547-85d7-4461-8f6d-89890cf60034","init":{"model":"gemini-3.8-flash"}}`,
+		`{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}`,
+		`{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"working"}}`,
+		`{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"make check"}}}}`,
+		`{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"output":"ok"}}}`,
+		`{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"/repo/a.go"}}}}`,
+		`{"event":"step_update","step_update":{"step_index":3,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"output":"no such file"}}}`,
+		`{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"error_message"}}`,
+		`{"event":"step_update","step_update":{"step_index":5,"state":"DONE","step_type":"future_step"}}`,
+		`{"event":"retry"}`,
+		`{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":1,"output_tokens":1}}}`,
 	}
-	feedActivityLines(t, newGeminiStreamDecoder(&out, &tail, "", "m"), rec, lines)
-	want := []string{"bootstrap", "progress", "tool_start:g1", "tool_end:g1", "terminal"}
+	feedActivityLines(t, newAntigravityStreamDecoder(&out, &tail, "/repo", "m"), rec, lines)
+	want := []string{"bootstrap", "progress", "tool_start:2", "tool_end:2", "tool_start:3", "tool_end:3", "terminal"}
 	if !slices.Equal(rec.events, want) {
-		t.Errorf("gemini activity = %v, want %v", rec.events, want)
+		t.Errorf("antigravity activity = %v, want %v", rec.events, want)
 	}
 }
 
@@ -203,13 +210,15 @@ func TestEmptyRecognizedEnvelopesNeverResetActivity(t *testing.T) {
 			`{"type":"item.completed","item":{"type":"agent_message","text":"done"}}`,
 			`{"type":"item.completed","item":{"type":"mcp_tool_call"}}`,
 		}},
-		{"gemini", newGeminiStreamDecoder(&out, &tail, "", "m"), []string{
-			`{"type":"message","role":"assistant"}`,
-			`{"type":"message","role":"assistant","content":""}`,
-			`{"type":"tool_use"}`,
-			`{"type":"tool_use","tool_name":"run_shell_command","parameters":{"command":"make check"}}`,
-			`{"type":"tool_result"}`,
-			`{"type":"tool_result","status":"success"}`,
+		{"antigravity", newAntigravityStreamDecoder(&out, &tail, "", "m"), []string{
+			`{"event":"step_update"}`,
+			`{"event":"step_update","step_update":{"step_type":"agent_response"}}`,
+			`{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":""}}`,
+			`{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}`,
+			`{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE"}}`,
+			`{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"make check"}}}}`,
+			`{"event":"step_update","step_update":{"step_type":"tool","state":"DONE"}}`,
+			`{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}`,
 		}},
 		{"grok", newGrokStreamDecoder(&out, &tail, "", "m"), []string{
 			`{"type":"thought"}`,
@@ -245,7 +254,7 @@ func TestForgedStreamIDsCannotGrowDecoderState(t *testing.T) {
 	claude := newStreamDecoder(&out, &tail, "")
 	codexTools := newCodexStreamDecoder(&out, &tail, "", "m")
 	codexShown := newCodexStreamDecoder(&out, &tail, "", "m")
-	gemini := newGeminiStreamDecoder(&out, &tail, "", "m")
+	antigravity := newAntigravityStreamDecoder(&out, &tail, "", "m")
 	grok := newGrokStreamDecoder(&out, &tail, "", "m")
 	cases := []struct {
 		name    string
@@ -262,9 +271,9 @@ func TestForgedStreamIDsCannotGrowDecoderState(t *testing.T) {
 		{"codex web_search", codexShown, func(i int) string {
 			return fmt.Sprintf(`{"type":"item.started","item":{"id":"forged-%d","type":"web_search","query":"q"}}`, i)
 		}, func() int { return len(codexShown.shown.byID) }},
-		{"gemini tool_use", gemini, func(i int) string {
-			return fmt.Sprintf(`{"type":"tool_use","tool_name":"run_shell_command","tool_id":"forged-%d","parameters":{"command":"make check"}}`, i)
-		}, func() int { return len(gemini.tool.byID) }},
+		{"antigravity tool step", antigravity, func(i int) string {
+			return fmt.Sprintf(`{"event":"step_update","step_update":{"step_index":%d,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"make check"}}}}`, i)
+		}, func() int { return len(antigravity.tool.byID) }},
 		{"grok tool_call", grok, func(i int) string {
 			return fmt.Sprintf(`{"type":"tool_call","toolCallId":"forged-%d","toolName":"run_terminal_command","kind":"execute","status":"pending","rawInput":{"command":"make check"}}`, i)
 		}, func() int { return max(len(grok.tool.byID), len(grok.commands.byID)) }},

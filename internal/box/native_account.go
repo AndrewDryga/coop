@@ -368,12 +368,12 @@ func ensureNativeAccount(ctx context.Context, cfg *config.Config, ag agents.Agen
 	return nil, false, refuseLegacyLogin(cfg, ag, account)
 }
 
-// legacyLoginPresent reports a login that builds before v11 saved: the adapter's marker or Gemini's
-// OAuth grant in profiles/<account>, or a Coop-held API key in host-credentials/<account>.
+// legacyLoginPresent reports a login that builds before v11 saved: the adapter's marker in
+// profiles/<account>, or a Coop-held API key in host-credentials/<account>.
 func legacyLoginPresent(cfg *config.Config, ag agents.Agent, account string) (bool, error) {
 	marker, _ := ag.AuthMarker()
 	home := cfg.AgentProfileDir(ag.Name(), account)
-	paths := []string{filepath.Join(home, marker), filepath.Join(home, "oauth_creds.json")}
+	paths := []string{filepath.Join(home, marker)}
 	if host := ag.HostCredential(); host.Declared() {
 		dir, err := hostCredentialDir(cfg, ag.Name(), account)
 		if err != nil {

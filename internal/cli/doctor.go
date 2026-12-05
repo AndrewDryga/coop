@@ -898,11 +898,11 @@ grants_hidden() {
 ID=credential.own_home    check native_home
 ID=credential.host_grants check grants_hidden
 ID=credential.codex_home  check test ! -e "%[1]s/.codex"
-ID=credential.gemini_home check test ! -e "%[1]s/.gemini"
+ID=credential.antigravity_home check test ! -e "%[1]s/.gemini"
 ID=credential.grok_home   check test ! -e "%[1]s/.grok"
 ID=credential.own_env     check test -z "$ANTHROPIC_API_KEY"
 ID=credential.peer_env    check test -z "$OPENAI_API_KEY"
-ID=credential.peer_alias  check test -z "$GOOGLE_API_KEY"
+ID=credential.antigravity_env check test -z "$GEMINI_API_KEY"
 if mkdir -p "%[1]s/.config/coop-browser-probe" && : > "%[1]s/.config/coop-browser-probe/write"; then
 	rm -rf "%[1]s/.config/coop-browser-probe"
 	echo "RESULT HOME writable"
@@ -932,7 +932,7 @@ func seedDoctorCredentials(credCfg *config.Config) error {
 		ag, _ := agents.Get(name)
 		credFile, _ := ag.AuthMarker()
 		dir := credCfg.AgentDir(name)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, credFile)), 0o700); err != nil {
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(dir, credFile), []byte(`{"token":"hunter2"}`), 0o600); err != nil {
@@ -959,7 +959,7 @@ func seedDoctorCredentials(credCfg *config.Config) error {
 	}
 	// The saved login must beat its own env key. Peer keys, including aliases,
 	// have explicit canaries so the check never depends on the operator's env.
-	return os.WriteFile(credCfg.EnvFile(), []byte("ANTHROPIC_API_KEY=hunter2\nOPENAI_API_KEY=hunter2\nGOOGLE_API_KEY=hunter2\n"), 0o600)
+	return os.WriteFile(credCfg.EnvFile(), []byte("ANTHROPIC_API_KEY=hunter2\nOPENAI_API_KEY=hunter2\nGEMINI_API_KEY=hunter2\n"), 0o600)
 }
 
 // doctorCheckCredAndHomeScope exercises the ordinary launch path with throwaway

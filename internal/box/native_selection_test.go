@@ -69,8 +69,61 @@ func TestNativeCanonicalSelectionIgnoresRetiredProfilesAndHonorsDefaultKey(t *te
 	}
 }
 
+// An API key the env file names belongs to the default account alone: a named account keeps its
+// own key, and damaged canonical authority is never hidden behind the env value.
+func TestAPIKeyAccountsKeepTheirScopeBesideTheDefaultEnvKey(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	ag, _ := agents.Get("antigravity")
+	for account, key := range map[string]string{"personal": "personal-key", "work": "work-key"} {
+		seedAPIKeyAccount(t, cfg, "antigravity", account, key)
+	}
+	if err := cfg.SetDefaultProfile("antigravity", "personal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.EnvFile(), []byte("GEMINI_API_KEY=explicit-default\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for account, want := range map[string]string{"personal": "explicit-default", "work": "work-key"} {
+		selected, found, err := previewNativeAuthority(context.Background(), cfg, ag, account)
+		if err != nil || !found || !selected.state.APIKey || selected.state.AccessToken != want {
+			t.Fatal("account selection escaped its scope", account, err)
+		}
+	}
+	path := filepath.Join(cfg.ConfigDir, "antigravity", "credentials", "personal", "authority.json")
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("authority is not private", err)
+	}
+	if err := os.WriteFile(path, []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := previewNativeAuthority(context.Background(), cfg, ag, "personal"); err == nil {
+		t.Fatal("environment bypassed damaged canonical account")
+	}
+}
+
+// Making a named account the default makes the env file's key its source.
+func TestDefaultChangeReinterpretsAPIKeySource(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	ag, _ := agents.Get("antigravity")
+	seedAPIKeyAccount(t, cfg, "antigravity", "work", "work-key")
+	if err := os.WriteFile(cfg.EnvFile(), []byte("GEMINI_API_KEY=default-env\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	selected, _, err := previewNativeAuthority(context.Background(), cfg, ag, "work")
+	if err != nil || selected.state.AccessToken != "work-key" {
+		t.Fatal("named account used default env", err)
+	}
+	if err := cfg.SetDefaultProfile("antigravity", "work"); err != nil {
+		t.Fatal(err)
+	}
+	selected, _, err = previewNativeAuthority(context.Background(), cfg, ag, "work")
+	if err != nil || selected.state.AccessToken != "default-env" {
+		t.Fatal("explicit default not honored", err)
+	}
+}
+
 func TestNativeEnvironmentOnlyRunsKeepKeysOutOfPublicSeeds(t *testing.T) {
-	for _, tc := range []struct{ provider, key string }{{"claude", "ANTHROPIC_API_KEY"}, {"codex", "OPENAI_API_KEY"}, {"gemini", "GEMINI_API_KEY"}} {
+	for _, tc := range []struct{ provider, key string }{{"claude", "ANTHROPIC_API_KEY"}, {"codex", "OPENAI_API_KEY"}, {"antigravity", "GEMINI_API_KEY"}} {
 		t.Run(tc.provider, func(t *testing.T) {
 			ctx := context.Background()
 			cfg := &config.Config{ConfigDir: t.TempDir(), Egress: "open"}

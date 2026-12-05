@@ -16,6 +16,82 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Antigravity keeps its sign-in one folder down, in antigravity-cli/antigravity-oauth-token. A sign-in
+// imports that nested artifact from the staging home, and custody keeps it by name inside the one
+// authority document: it reads back byte for byte, custody grows no folder of the client's, the rest
+// of the client's folder stays behind, and a later sign-in replaces it the same way.
+func TestNestedNativeArtifactImportsAndRoundTripsThroughCustody(t *testing.T) {
+	ctx := t.Context()
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	ag, _ := agents.Get("antigravity")
+	const name = "antigravity-cli/antigravity-oauth-token"
+	signIn := func(account string) []byte {
+		t.Helper()
+		token := canonicalFixtureFiles(t, "antigravity", account)[name]
+		stage := t.TempDir()
+		if err := os.Chmod(stage, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(stage, "antigravity-cli"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for file, data := range map[string][]byte{name: token, "antigravity-cli/settings.json": []byte(`{"modelProvider":""}`)} {
+			if err := os.WriteFile(filepath.Join(stage, file), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := ImportNativeSignIn(ctx, cfg, "antigravity", "work", stage); err != nil {
+			t.Fatalf("nested sign-in import: %v", err)
+		}
+		return token
+	}
+	check := func(token []byte, epoch uint64) *accountAuthority {
+		t.Helper()
+		record, exists, err := readNativeAccount(ctx, cfg, ag, "work")
+		if err != nil || !exists || record.Selection != "oauth-personal" || record.Epoch != epoch {
+			t.Fatalf("custody read = %+v, %v, %v", record, exists, err)
+		}
+		if len(record.Artifacts) != 1 || strings.TrimSpace(string(record.Artifacts[name])) != string(token) {
+			t.Fatalf("custody artifacts = %q, want only %s as signed in", record.Artifacts, name)
+		}
+		state, err := ag.NativeCredentials().Inspect(record.Artifacts, time.Now())
+		if err != nil || !state.Ready || !state.Refreshable || state.AccountID == "" {
+			t.Fatalf("custody state = %+v, %v", state, err)
+		}
+		return record
+	}
+	first := check(signIn("work"), 1)
+	custody := filepath.Join(cfg.ConfigDir, "antigravity", "credentials", "work")
+	if info, err := os.Stat(filepath.Join(custody, "authority.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("authority is not private: %v %v", info, err)
+	}
+	if _, err := os.Lstat(filepath.Join(custody, "antigravity-cli")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("custody laid the artifact out as a path: %v", err)
+	}
+	if !ProfileCredentialReady(cfg, "antigravity", "work", time.Now()) || ProfileSignIn(cfg, "antigravity", "work", time.Now()) != agents.SignedIn {
+		t.Fatal("the imported sign-in is not ready")
+	}
+	second := check(signIn("renewed"), first.Epoch+1)
+	if string(second.Artifacts[name]) == string(first.Artifacts[name]) {
+		t.Fatal("a second sign-in did not replace the first")
+	}
+}
+
+// A canonical artifact name is a file name or one folder and a file name; anything that could
+// leave the home, or reach deeper into it, is refused.
+func TestNativeArtifactNameValid(t *testing.T) {
+	for _, name := range []string{"auth.json", ".credentials.json", "antigravity-cli/antigravity-oauth-token"} {
+		if !nativeArtifactNameValid(name) {
+			t.Errorf("%q refused", name)
+		}
+	}
+	for _, name := range []string{"", ".", "..", "/abs", "a/b/c", "../escape", "a/..", "a/.", "./a", "a//b", "a/", "/a", `a\b`, "-flag", "a/-flag", "a\x00b", "a/b\nc"} {
+		if nativeArtifactNameValid(name) {
+			t.Errorf("%q accepted", name)
+		}
+	}
+}
+
 func TestNativeAccountSignInRenewalReadinessAndRemoval(t *testing.T) {
 	cfg, staging := &config.Config{ConfigDir: t.TempDir()}, t.TempDir()
 	if err := os.Chmod(staging, 0o700); err != nil {
@@ -234,14 +310,18 @@ func (a nativeRenewalFixtureAgent) NativeCredentials() agents.NativeCredentialSp
 func TestNativeRenewalRecoversMissingAccessDespiteFutureExpiry(t *testing.T) {
 	ctx := context.Background()
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	base, _ := agents.Get("gemini")
+	base, _ := agents.Get("antigravity")
 	deadline := time.Now().Add(time.Minute)
-	grant := map[string]any{"refresh_token": "inert-refresh-grant", "expiry_date": deadline.Add(time.Hour).UnixMilli(), "token_type": "Bearer"}
-	raw, err := json.Marshal(grant)
+	const token = "antigravity-cli/antigravity-oauth-token"
+	grant := map[string]any{"refresh_token": "inert-refresh-grant", "expiry": deadline.Add(time.Hour).UTC().Format(time.RFC3339), "token_type": "Bearer"}
+	signIn := func() ([]byte, error) {
+		return json.Marshal(map[string]any{"token": grant, "auth_method": "consumer", "id_token_email": "inert@example.invalid"})
+	}
+	raw, err := signIn()
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := map[string][]byte{"settings.json": []byte(`{"security":{"auth":{"selectedType":"oauth-personal"}}}`), "google_accounts.json": []byte(`{"active":"inert@example.invalid","old":[]}`), "oauth_creds.json": raw}
+	files := map[string][]byte{token: raw}
 	native := base.NativeCredentials()
 	called := false
 	native.Renew = func(_ context.Context, input map[string][]byte, _ time.Time, retain func([]byte) error) (map[string][]byte, error) {
@@ -250,7 +330,7 @@ func TestNativeRenewalRecoversMissingAccessDespiteFutureExpiry(t *testing.T) {
 			return nil, err
 		}
 		grant["access_token"] = "inert-recovered-access"
-		data, err := json.Marshal(grant)
+		data, err := signIn()
 		if err != nil {
 			return nil, err
 		}
@@ -258,7 +338,7 @@ func TestNativeRenewalRecoversMissingAccessDespiteFutureExpiry(t *testing.T) {
 		for name, value := range input {
 			out[name] = append([]byte(nil), value...)
 		}
-		out["oauth_creds.json"] = data
+		out[token] = data
 		return out, nil
 	}
 	ag := nativeRenewalFixtureAgent{Agent: base, native: native}
@@ -283,8 +363,8 @@ func TestNativeRenewalRecoversMissingAccessDespiteFutureExpiry(t *testing.T) {
 // a running box's renewal lead does not end it early.
 func TestNativeRenewalKeepsAnAccessItCannotRenewUntilTheDeadline(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	ag, _ := agents.Get("gemini")
-	signInInertGemini(t, cfg, ag, "inert-access-only", 5*time.Minute, false)
+	ag, _ := agents.Get("antigravity")
+	signInInertAntigravity(t, cfg, ag, "inert-access-only", 5*time.Minute, false)
 	now := time.Now()
 	if _, err := renewNativeAccount(t.Context(), cfg, ag, "work", now.Add(nativeRenewalLead), now.Add(nativeRenewalDeadline)); err != nil {
 		t.Fatalf("an access with 5 minutes left that cannot be renewed: %v; want it kept in use", err)
@@ -370,11 +450,9 @@ func TestNativeAccountInterruptedFirstSetup(t *testing.T) {
 // it through the provider's own Complete, without contacting the provider.
 func TestNativeAccountCompletesAKeptAnswerThroughTheAdapter(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	ag, _ := agents.Get("gemini")
+	ag, _ := agents.Get("antigravity")
 	files := map[string][]byte{
-		"settings.json":        []byte(`{"security":{"auth":{"selectedType":"oauth-personal"}}}`),
-		"google_accounts.json": []byte(`{"active":"inert@example.invalid","old":[]}`),
-		"oauth_creds.json":     []byte(`{"access_token":"inert-old-access","refresh_token":"inert-refresh-grant","expiry_date":1,"token_type":"Bearer"}`),
+		"antigravity-cli/antigravity-oauth-token": []byte(`{"token":{"access_token":"inert-old-access","refresh_token":"inert-refresh-grant","expiry":"2000-01-01T00:00:00Z","token_type":"Bearer"},"auth_method":"consumer","id_token_email":"inert@example.invalid"}`),
 	}
 	record, err := normalizeNativeAccount(ag, files)
 	if err != nil {

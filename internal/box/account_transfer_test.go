@@ -14,7 +14,7 @@ import (
 )
 
 func TestAccountMoveOffline(t *testing.T) {
-	for _, provider := range []string{"codex", "claude", "gemini", "grok"} {
+	for _, provider := range []string{"codex", "claude", "antigravity", "grok"} {
 		t.Run(provider, func(t *testing.T) {
 			ctx := t.Context()
 			from := &config.Config{ConfigDir: t.TempDir()}

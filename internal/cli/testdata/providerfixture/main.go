@@ -25,6 +25,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/consult"
+	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/preset"
 	"github.com/AndrewDryga/coop/internal/taskchannel"
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
@@ -147,8 +148,8 @@ func main() {
 			exitFixtureAlias("setsid", err)
 		}
 		return
-	} else if slices.Contains(agents.Names(), alias) {
-		if err := serveConsultPeer(root, trace, scenarioPath, alias, os.Args[1:]); err != nil {
+	} else if provider, ok := executableProvider(alias); ok {
+		if err := serveConsultPeer(root, trace, scenarioPath, provider, os.Args[1:]); err != nil {
 			exitFixtureAlias("consult peer", err)
 		}
 		return
@@ -350,7 +351,7 @@ func serveRuntime(root, image, trace, scenarioPath string, args []string) error 
 		cmd.Dir = parsed.Run.HostWorkdir
 		if activeScenario.NativeSession != nil {
 			for _, m := range parsed.Run.Mounts {
-				if m.Target == "/home/node/."+parsed.Run.Provider {
+				if m.Target == "/home/node/"+agents.HomeDir(parsed.Run.Provider) {
 					expected, pathErr := box.NativeHomePath(&config.Config{ConfigDir: filepath.Join(root, "config")}, parsed.Run.Provider, activeScenario.NativeSession.Account, parsed.Run.HostWorkdir, false)
 					if pathErr != nil || m.Source != expected || m.ReadOnly {
 						return errors.New("native session account does not match its mounted home")
@@ -622,6 +623,9 @@ func parseRun(root, image string, args []string, provider string, providerHomes 
 	}
 	if provider == "" {
 		provider = executable
+		if name, ok := executableProvider(executable); ok {
+			provider = name
+		}
 	} else if _, err := providerToken(provider); err != nil {
 		return runCommand{}, err
 	}
@@ -880,7 +884,7 @@ func validateGeneratedReadOnlyMount(root string, run runCommand, m mount, provid
 	if err != nil {
 		return fmt.Errorf("read-only mount source %q is not generated fixture state", m.Source)
 	}
-	providerHome := "/home/node/." + run.Provider
+	providerHome := "/home/node/" + agents.HomeDir(run.Provider)
 	switch {
 	case strings.HasPrefix(name, "coop-decoy-"):
 		if !pathAtOrBelow(run.Workdir, m.Target) {
@@ -938,29 +942,56 @@ func scenarioProviderHomeTarget(target string, providerHomes []string) bool {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return false
 	}
-	first := strings.Split(rel, string(filepath.Separator))[0]
-	if !strings.HasPrefix(first, ".") {
-		return false
-	}
-	provider := strings.TrimPrefix(first, ".")
-	if _, err := providerToken(provider); err != nil {
-		return false
-	}
-	for _, allowed := range providerHomes {
-		if provider == allowed {
-			return true
-		}
-	}
-	return false
+	provider, ok := homeProvider(strings.Split(rel, string(filepath.Separator))[0])
+	return ok && slices.Contains(providerHomes, provider)
 }
 
 func credentialMountProvider(target string) (string, bool) {
 	dir, base := filepath.Split(filepath.Clean(target))
-	if strings.TrimRight(dir, string(filepath.Separator)) != "/home/node" || !strings.HasPrefix(base, ".") {
+	if strings.TrimRight(dir, string(filepath.Separator)) != "/home/node" {
 		return "", false
 	}
-	provider, err := providerToken(strings.TrimPrefix(base, "."))
-	return provider, err == nil
+	return homeProvider(base)
+}
+
+// homeProvider names the provider whose client keeps its home in dir, a folder of the box user's
+// home. A registered client's home is not always "." + its provider's name — Antigravity CLI's is
+// .gemini — and a provider the registry does not know yet keeps that default.
+func homeProvider(dir string) (string, bool) {
+	for _, name := range agents.Names() {
+		if agents.HomeDir(name) == dir {
+			return name, true
+		}
+	}
+	name, ok := strings.CutPrefix(dir, ".")
+	if _, registered := agents.Get(name); !ok || registered {
+		return "", false
+	}
+	_, err := providerToken(name)
+	return name, err == nil
+}
+
+// providerExecutable is the command a provider's client runs as in a box, its pinned CLI's binary,
+// which is not always the provider's name: antigravity runs agy.
+func providerExecutable(provider string) string {
+	if ag, ok := agents.Get(provider); ok {
+		for _, client := range ag.LockedClients(agents.ClientPlatform{OS: "linux", Architecture: "arm64", Libc: "glibc"}) {
+			if client.Client == egress.ClientCLI && client.Binary != "" {
+				return client.Binary
+			}
+		}
+	}
+	return provider
+}
+
+// executableProvider names the provider whose client runs as executable.
+func executableProvider(executable string) (string, bool) {
+	for _, name := range agents.Names() {
+		if providerExecutable(name) == executable {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 func credentialSourceMatches(root, provider, source string, run runCommand) bool {
@@ -1291,8 +1322,8 @@ func readScenario(root, path string) (scenario, error) {
 		return scenario{}, errors.New("scenario cannot set both marker and output")
 	}
 	if s.NativeSession != nil {
-		if s.Provider != "codex" {
-			return scenario{}, errors.New("native_session is supported only for codex")
+		if s.Provider != "codex" && s.Provider != "antigravity" {
+			return scenario{}, errors.New("native_session is supported only for codex and antigravity, which name their own sessions")
 		}
 		account := s.NativeSession.Account
 		if account == "" || account == "." || account == ".." || filepath.Base(account) != account || strings.HasPrefix(account, "-") || !filepath.IsAbs(s.NativeSession.CWD) || len(s.NativeSession.CWD) > 4<<10 {
@@ -1323,12 +1354,15 @@ func readScenario(root, path string) (scenario, error) {
 }
 
 func writeNativeSession(root, provider string, session nativeSession) error {
-	if provider != "codex" {
+	if provider != "codex" && provider != "antigravity" {
 		return fmt.Errorf("native session provider %q is unsupported", provider)
 	}
 	home, err := procharness.CanonicalUnderRoot(root, os.Getenv("COOP_PROVIDER_FIXTURE_NATIVE_HOME"))
 	if err != nil {
 		return err
+	}
+	if provider == "antigravity" {
+		return writeAntigravityLastConversation(home, session)
 	}
 	dir := filepath.Join(home, "sessions", "2026", "07", "16")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -1342,6 +1376,29 @@ func writeNativeSession(root, provider string, session nativeSession) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "fixture-"+session.ID+".jsonl"), append(data, '\n'), 0o600)
+}
+
+// writeAntigravityLastConversation records the session as the conversation agy last ran in its cwd,
+// as agy does when a run ends, keeping the other folders' entries.
+func writeAntigravityLastConversation(home string, session nativeSession) error {
+	path := filepath.Join(home, "antigravity-cli", "cache", "last_conversations.json")
+	last := map[string]string{}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &last); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	last[session.CWD] = session.ID
+	data, err := json.Marshal(last)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o600)
 }
 
 func validateScenarioText(label, value string) error {
@@ -1413,7 +1470,7 @@ func traceEnvironment(env map[string]string) []envTrace {
 func traceableEnvValue(key string) bool {
 	switch key {
 	case "TZ", "TERM", "COOP_PRIMARY", "COOP_PEERS", "COOP_RUN_ID", "COOP_CONSULT_TIMEOUT", "COOP_DELEGATE_TIMEOUT", "COOP_DELEGATE_DEPTH", "FIXTURE_SAFE",
-		"COOP_GEMINI_THINKING", "GEMINI_CLI_SYSTEM_SETTINGS_PATH", "COOP_REVIEW_BASE":
+		"COOP_REVIEW_BASE":
 		return true
 	}
 	if strings.HasPrefix(key, "COOP_CONSULT_") && strings.HasSuffix(key, "_TARGETS") {
@@ -1759,7 +1816,7 @@ func exitFixtureAlias(label string, err error) {
 	fatalf("%s: %v", label, err)
 }
 
-// skillsMountProvider recognizes a shared-skills mount: /home/node/.<provider>/skills.
+// skillsMountProvider recognizes a shared-skills mount: <provider home>/skills.
 func skillsMountProvider(target string) (string, bool) {
 	dir, base := filepath.Split(filepath.Clean(target))
 	if base != "skills" {
@@ -1789,16 +1846,16 @@ func validateSkillsMount(root, provider string, m mount, providerHomes []string)
 // mcpConfigTarget reports whether a box path is a client's MCP configuration.
 func mcpConfigTarget(target string) bool {
 	switch filepath.Base(target) {
-	case ".mcp.json", "config.toml", "settings.json":
+	case ".mcp.json", "config.toml", "mcp_config.json":
 		return true
 	}
 	return false
 }
 
-// mcpServerNames extracts the server names a generated MCP config declares. The three clients use
-// three formats (claude JSON `mcpServers`, codex/grok TOML `[mcp_servers.<name>]`, gemini JSON
-// `mcpServers`), so this reads names rather than parsing each dialect: it is evidence for a test,
-// not a parser anything depends on.
+// mcpServerNames extracts the server names a generated MCP config declares. The clients use two
+// formats (claude and antigravity JSON `mcpServers`, codex/grok TOML `[mcp_servers.<name>]`), so
+// this reads names rather than parsing each dialect: it is evidence for a test, not a parser
+// anything depends on.
 func mcpServerNames(path string) []string {
 	data, err := os.ReadFile(path)
 	if err != nil || len(data) > 1<<20 {

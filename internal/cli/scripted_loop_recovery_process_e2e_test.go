@@ -497,7 +497,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 		taskID := "removed-interrupted-completion"
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("codex", "removed-work-model", "work")
-		review := loopRecoveryTarget("gemini", "removed-review-model", "work")
+		review := loopRecoveryTarget("antigravity", "removed-review-model", "work")
 		writeLoopReviewConfig(t, suite.layout.Repo, []string{review}, nil, nil, 3)
 		scenario := loopRecoveryScenario(taskID, []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},

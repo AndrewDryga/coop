@@ -2,8 +2,8 @@
 name: restricted-networking
 description: the layers between an --egress filtered flag and docker run, where network authority lives, the precedence ladder, and what a filtered run refuses
 subsystem: networking
-sources: [internal/runtime/docker_build.go, internal/box/fork_approvals.go, internal/networkstate/fork_approvals.go, internal/box/build_context_ignore.go, internal/cli/fork_cmd.go, internal/cli/fork_cmd_test.go, internal/box/filtered_test.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_test.go, internal/egress/snapshot.go, internal/networkgateway/controller.go, internal/networkgateway/credential_broker.go, internal/networkgateway/events.go, internal/networkgateway/guard.go, internal/networkview/records.go, internal/networkreport/report.go, internal/networkstate/admission.go, internal/networkstate/authority.go, internal/networkstate/snapshot_retention.go, internal/networkstate/project_anchor.go, internal/networkstate/approval_forget.go, internal/networkstate/old_records.go, internal/networkstate/qualification.go, internal/networkstate/bundles.go, internal/box/network_admission.go, internal/box/network_bundles.go, internal/box/network_approval.go, internal/box/network_forget.go, internal/box/network_setup.go, internal/box/authority_mounts.go, internal/box/credential_broker.go, internal/box/filtered_mounts.go, internal/box/filtered_services.go, internal/box/composecheck.go, internal/box/derived_image.go, internal/box/project_build.go, internal/box/locked_image.go, internal/box/run.go, internal/networkstate/image_files.go, internal/networkstate/image_trees.go, internal/networkstate/project_builds.go, internal/agent/network_bundle.go, internal/agent/locked_clients.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/acpctl/network.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/net_cmd.go, internal/cli/modelscache.go, docs/networking.md, internal/sessionsvc/acp.go, internal/networkstate/approval_generation.go, internal/cli/acp_refresh.go, internal/acpproxy/restarter.go, internal/box/network_transports_live_test.go, Makefile, internal/egress/policy.go, internal/cli/network_flags.go, internal/sessionsvc/network.go, internal/config/config.go, internal/cli/doctor.go, internal/cli/eval_trial.go, internal/cli/eval_loop.go, internal/box/launch_sections.go, internal/networkstate/approval_withdrawal.go, internal/networkstate/execution.go, internal/box/native_open.go, internal/box/native_broker.go, internal/box/filtered.go, internal/networkgateway/service.go, internal/box/mcp_broker.go]
-updated: 2026-11-28
+sources: [internal/runtime/docker_build.go, internal/box/fork_approvals.go, internal/networkstate/fork_approvals.go, internal/box/build_context_ignore.go, internal/cli/fork_cmd.go, internal/cli/fork_cmd_test.go, internal/box/filtered_test.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_test.go, internal/egress/snapshot.go, internal/networkgateway/controller.go, internal/networkgateway/credential_broker.go, internal/networkgateway/events.go, internal/networkgateway/guard.go, internal/networkview/records.go, internal/networkreport/report.go, internal/networkstate/admission.go, internal/networkstate/authority.go, internal/networkstate/snapshot_retention.go, internal/networkstate/project_anchor.go, internal/networkstate/approval_forget.go, internal/networkstate/old_records.go, internal/networkstate/qualification.go, internal/networkstate/bundles.go, internal/box/network_admission.go, internal/box/network_bundles.go, internal/box/network_approval.go, internal/box/network_forget.go, internal/box/network_setup.go, internal/box/authority_mounts.go, internal/box/credential_broker.go, internal/box/filtered_mounts.go, internal/box/filtered_services.go, internal/box/composecheck.go, internal/box/derived_image.go, internal/box/project_build.go, internal/box/locked_image.go, internal/box/run.go, internal/networkstate/image_files.go, internal/networkstate/image_trees.go, internal/networkstate/project_builds.go, internal/agent/network_bundle.go, internal/agent/locked_clients.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/acpctl/network.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/net_cmd.go, internal/cli/modelscache.go, docs/networking.md, internal/sessionsvc/acp.go, internal/networkstate/approval_generation.go, internal/cli/acp_refresh.go, internal/acpproxy/restarter.go, internal/box/network_transports_live_test.go, Makefile, internal/egress/policy.go, internal/cli/network_flags.go, internal/sessionsvc/network.go, internal/config/config.go, internal/cli/doctor.go, internal/cli/eval_trial.go, internal/cli/eval_loop.go, internal/box/launch_sections.go, internal/networkstate/approval_withdrawal.go, internal/networkstate/execution.go, internal/box/native_open.go, internal/box/native_broker.go, internal/box/filtered.go, internal/networkgateway/service.go, internal/box/mcp_broker.go]
+updated: 2026-12-05
 ---
 
 A filtered box — the built-in default, or `coop <agent> --egress filtered` — runs behind a per-run
@@ -220,8 +220,9 @@ from the embedded exact package lock and registry SHA-512 integrity; a native ar
 versioned HTTPS object URL and a Coop-owned SHA-256 digest. The image downloads that object without
 following redirects, verifies the digest before decompression, and only then installs it. One
 physical executable may record both CLI and ACP coverage only when provider, package/artifact,
-launcher argv and environment controls are byte-for-byte identical. Gemini uses this shared npm
-shape; Grok uses the direct checksummed GCS object. A floating installer, downloaded
+launcher argv and environment controls are byte-for-byte identical. Codex and Claude use this
+shared npm shape; Grok uses the direct checksummed GCS object, and Antigravity one named member of a
+checksummed GCS `.tar.gz`. A floating installer, downloaded
 checksum, mismatched platform URL, or two conflicting declarations is not a locked client.
 
 The ordinary base image installs this same closure: `lockedClientParts` renders the client layer
@@ -363,12 +364,13 @@ Traps:
   (`agent/claude.go`, `agent/codex.go`). The client's own release feed, package registry, update
   check and telemetry intake (`raw.githubusercontent.com`, `registry.npmjs.org`, `api.github.com`,
   Datadog, `ab.chatgpt.com`) are switched off box-only instead — Claude through `BoxEnv`, codex
-  through the always-on `config.toml` overlay, gemini through its settings overlay plus
-  `GEMINI_TELEMETRY_ENABLED=false`, grok through `BoxEnv` (`GROK_TELEMETRY_ENABLED=false`, which
+  through the always-on `config.toml` overlay, grok through `BoxEnv` (`GROK_TELEMETRY_ENABLED=false`, which
   also stops its `grok.com` and `api.x.ai` lookups, and `GROK_DISABLE_AUTOUPDATER=1`) — every Coop
   image also carries each client's update controls, homes mounted or not — so a hello-and-exit
   session retains no refusal, and a later deliberate request to one of those hosts is a real refusal
-  nothing suppresses. Bundle content is pinned per `NetworkBundleVersion` by a unit test of the
+  nothing suppresses. Antigravity is the exception: agy has no switch for its updater (the read-only
+  install stops it) or for headless telemetry, so a filtered run refuses and records its
+  `play.googleapis.com` requests. Bundle content is pinned per `NetworkBundleVersion` by a unit test of the
   release (`TestNetworkBundlesChangeOnlyWithANewVersion` in internal/agent): changing a bundle
   without bumping the version fails it, so the version moves with the content (`2026-09-10.1`
   added the proxy). The owner store only validates a selection (`Store.checkBundles`); older builds
@@ -428,6 +430,8 @@ Traps:
 direct runs and remote sessions consume one.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI: its locked client is a `.tar.gz` member, and its
+  headless telemetry is the one recorded refusal a hello-and-exit filtered run keeps.
 - 2026-11-28 — project secrets ride the native broker with their own SecretOrigins leases; linked [[project-secrets]].
 - 2026-11-17 — setup records are marked used by every capture and box start and pruned after a setup once superseded and unused for 90 days (task 2026-11-17-stop-host-setup-records-from-piling-up-until-no).
 - 2026-11-17 — dropped stale client versions (Gemini 0.59.0, Grok 1.0.25; the pins are 0.67.0 and 1.0.77) and added the files the card's named symbols live in to sources (audit K5-4, K5-5; checked internal/agent/gemini.go, grok.go and each symbol with grep).

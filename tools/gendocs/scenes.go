@@ -151,7 +151,7 @@ func provider(slug, name string) string {
 }
 
 var providers = `<ul class="providers" role="list" aria-label="Agents co:op runs">` + provider("claude", "Claude Code") +
-	provider("openai", "Codex") + provider("gemini", "Gemini") + provider("grok", "Grok") + "</ul>"
+	provider("openai", "Codex") + provider("antigravity", "Antigravity") + provider("grok", "Grok") + "</ul>"
 
 // Your own work in the same box (docs/box.md "Project services": coop up; docs/cli.md: coop shell
 // opens in your project inside the box): each command under a note saying what it does.
@@ -406,9 +406,9 @@ var doctorSections = []struct {
 	{"SSH access", []string{"The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)",
 		"A box sees only the keys Coop's SSH agent allows", "A box cannot remove keys from your SSH agent"}},
 	{"Credentials and settings", []string{"Claude's native home is available", "Host account grants stay outside Claude's home",
-		"Codex's native home is hidden from Claude", "Gemini's native home is hidden from Claude",
+		"Codex's native home is hidden from Claude", "Antigravity's native home is hidden from Claude",
 		"Grok's native home is hidden from Claude", "Claude's saved login takes priority over its environment key",
-		"Codex's environment key is hidden from Claude", "Gemini's environment key is hidden from Claude",
+		"Codex's environment key is hidden from Claude", "Antigravity's environment key is hidden from Claude",
 		"The box can write its settings directory"}},
 	{"Fork handoff", []string{".env is absent from the clone", ".envrc is absent from the clone", "Secret directories are absent from the clone",
 		"Private keys are absent from the clone", "Tracked source files are present in the clone",
@@ -457,14 +457,14 @@ var claudeRunScene = `<figure class="window" aria-label="coop claude hides two s
 // What `coop credentials` lists with two Claude accounts and one Codex account (internal/cli/profiles.go):
 // one column width across every agent, and the default marked by a dim word in the last column.
 var credentialsScene = `<figure class="window" aria-label="coop credentials lists two Claude accounts and one Codex account, marks ` +
-	`each agent's default, and says how to sign in to Gemini and Grok">` + windowBar("coop credentials") +
+	`each agent's default, and says how to sign in to Antigravity and Grok">` + windowBar("coop credentials") +
 	term(atShopCopy("coop credentials"), termLine{"strong", "Accounts available to Coop"},
+		blank, termLine{"strong", "Antigravity"}, termLine{"", "  No accounts. Sign in: coop login antigravity"},
 		blank, termLine{"strong", "Claude"},
 		termLine{"", `  work       refreshed 2 hours ago  <span class="dim">default</span>`},
 		termLine{"", "  personal   refreshed 3 days ago"},
 		blank, termLine{"strong", "Codex"},
 		termLine{"", `  work       refreshed yesterday    <span class="dim">default</span>`},
-		blank, termLine{"strong", "Gemini"}, termLine{"", "  No accounts. Sign in: coop login gemini"},
 		blank, termLine{"strong", "Grok"}, termLine{"", "  No accounts. Sign in: coop login grok"}) +
 	"</figure>"
 
@@ -487,7 +487,7 @@ var forkLsScene = `<figure class="window" aria-label="coop fork ls lists three f
 		termLine{"", "    Agent: frontier"}, termLine{"", "    Branch: api"},
 		termLine{"", "    Tasks: 1 in progress · 2 ready to merge"}, termLine{"", "    Changes: +212 −31"},
 		blank, termLine{"", `  <span class="strong">deps</span> · ready to merge · updated 14 minutes ago`},
-		termLine{"", "    Agent: gemini"}, termLine{"", "    Branch: deps"},
+		termLine{"", "    Agent: antigravity"}, termLine{"", "    Branch: deps"},
 		termLine{"", "    Tasks: 3 ready to merge"}, termLine{"", "    Changes: +64 −58"},
 		blank, termLine{"", `  <span class="strong">web</span> · background loop running · updated just now`},
 		termLine{"", "    Agent: codex@work"}, termLine{"", "    Branch: web"},
@@ -624,7 +624,7 @@ var team = `<figure class="scene-card team" data-scene="team" aria-label="The st
 	`<p class="card-title"><span class="prompt">$ </span>coop frontier</p><div class="org">` +
 	seat("claude", "lead", "Opus 5.5", "", "lead") + `<ul class="org-roles" role="list">` +
 	seat("claude", "thinker", "Fable 5.1", "adviser", "") + seat("openai", "critic", "GPT-6 Astra", "adviser", "") +
-	seat("gemini", "fast", "Gemini 3.8 Flash", "editor", "") + "</ul></div></figure>"
+	seat("antigravity", "fast", "Gemini 3.8 Flash", "editor", "") + "</ul></div></figure>"
 
 func service(name, glyph string) string {
 	return `<li class="svc" data-svc="` + name + `">` + glyph + `<span class="svc-name">` + name + `</span><span class="svc-dot"></span></li>`
@@ -646,7 +646,7 @@ var services = `<figure class="scene-card services" data-scene="services" aria-l
 // border, cut from a retina capture at 1178x694, with its two rounded window corners repainted in the
 // bar color, so the page can round them at any size.
 const integrations = `<figure class="zed"><img class="zed-shot" src="assets/img/zed-coop.png" width="589" height="347" ` +
-	`alt="Zed's agent panel running co:op, its provider menu open on Claude Code, Codex, Gemini CLI and Grok, ` +
+	`alt="Zed's agent panel running co:op, its provider menu open on the coding agents co:op runs, ` +
 	`beside menus for the preset, account, model and effort"></figure>`
 
 // The Orchestrator page (tools/site/orchestrator.tpl.html) tells one night of `coop loop` beside a

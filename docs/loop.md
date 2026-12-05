@@ -9,7 +9,7 @@ the [overview](https://coop.dryga.com/docs.html#loop), or use this page for the 
 coop init                 # AGENTS.md, the .agent/ folder and hooks
 coop tasks add "..."      # a task folder in .agent/tasks/00_todo/
 coop loop claude          # a fresh agent per task, then a review
-coop loop codex           # or gemini, grok, or a preset
+coop loop codex           # or antigravity, grok, or a preset
 ```
 
 ## Tasks
@@ -68,7 +68,7 @@ Before starting an agent, the loop claims the next task in `00_todo/` on the hos
 left in `10_in_progress/`. The agent starts with an empty context window and works only on that
 task. This page calls that agent the task's worker.
 
-Start the loop with an agent (`claude`, `codex`, `gemini` or `grok`) or a preset that defines the
+Start the loop with an agent (`claude`, `codex`, `antigravity` or `grok`) or a preset that defines the
 lead agent:
 
 ```bash
@@ -322,8 +322,7 @@ co:op needs [a manual update](../MIGRATING.md#the-sweep-stop-hook-in-older-repos
 | Who commits | How the check runs |
 |---|---|
 | Claude | a Claude hook |
-| any other committer, such as Codex, Grok or `git commit` | the Git hook `.githooks/pre-commit`, through `core.hooksPath` |
-| Gemini CLI | it doesn't: Gemini turns Git hooks off for its commands |
+| any other committer, such as Antigravity, Codex, Grok or `git commit` | the Git hook `.githooks/pre-commit`, through `core.hooksPath` |
 
 Git tracks the hook files, but `core.hooksPath` is local, so run `coop init` in each new clone to
 enable them there. To skip the check for one commit, use `git commit --no-verify`.
@@ -416,9 +415,7 @@ Co-authored-by: coop (claude:opus@work) <noreply@coop.dev>
 Coop-Task: 2026-12-01-fix-login-retries
 ```
 
-A Gemini worker's commits skip Git hooks, so the worker writes the `Coop-Task` trailer as the loop
-asks, and its commits carry no co:op co-author line. If a commit lacks the trailer,
-`tasks_complete` refuses and the worker repairs the commit.
+If a commit lacks the trailer, `tasks_complete` refuses and the worker repairs the commit.
 
 co:op checks each completed task:
 
@@ -613,14 +610,14 @@ They all take tasks from the same queue in your project, called the canonical qu
 assigns each task to one fork:
 
 ```bash
-coop fork perf codex  --loop -d # each fork takes a different task
-coop fork deps gemini --loop -d
-coop fork docs claude --loop -d
+coop fork perf codex       --loop -d # each fork takes a different task
+coop fork deps antigravity --loop -d
+coop fork docs claude      --loop -d
 
-coop tasks watch                # the queue and each fork's task
-coop fork ls                    # state, task, diff and cost
-coop fork logs -f               # follow every fork's log at once
-coop fork stop perf             # stop one fork's loop
+coop tasks watch                     # the queue and each fork's task
+coop fork ls                         # state, task, diff and cost
+coop fork logs -f                    # follow every fork's log at once
+coop fork stop perf                  # stop one fork's loop
 ```
 
 `-d` (`--detach`) runs the loop in the background and saves its output in a private log. Read the

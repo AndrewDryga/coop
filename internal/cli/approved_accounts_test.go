@@ -46,7 +46,7 @@ func TestApprovedAccountInputErrors(t *testing.T) {
 		{"03i-invalid-model", launch("claude:opus:extra")},
 		{"03i-empty-effort", launch("codex/")},
 		{"03i-invalid-effort", launch("codex/HIGH")},
-		{"03i-effort-inexpressible", launch("gemini/medium")},
+		{"03i-effort-inexpressible", launch("claude:claude-haiku-4-5/high")},
 		{"03i-empty-account", launch("claude@")},
 		{"03i-invalid-account", launch("claude@../work")},
 		{"03i-repeated-account-separator", launch("claude@work@personal")},
@@ -82,11 +82,8 @@ func TestApprovedAccountInputErrors(t *testing.T) {
 		// another sign-in; what was typed is fine, so the run fails with 1.
 		{"03i-default-account-missing", func(t *testing.T) error {
 			a := newApp(t)
-			gemini, _ := agents.Get("gemini")
-			if err := box.SaveHostCredential(a.cfg, gemini, "work2", []byte("key")); err != nil {
-				t.Fatal(err)
-			}
-			code, err := a.launchAgent("gemini", nil)
+			signInCred(t, a.cfg, "antigravity", "work2")
+			code, err := a.launchAgent("antigravity", nil)
 			if code != 1 {
 				t.Errorf("a missing default exited %d, want 1", code)
 			}
@@ -488,13 +485,13 @@ func TestApprovedModelMenus(t *testing.T) {
 	t.Run("12-models-examples", func(t *testing.T) {
 		narrow(t)
 		cfg := freshConfig(t)
-		writeModelsCacheFixture(t, cfg, "gemini", modelsCache{
+		writeModelsCacheFixture(t, cfg, "antigravity", modelsCache{
 			AttemptedAt:  time.Now().Add(-5 * time.Minute),
 			AttemptError: "Docker is unavailable.",
 		})
 		a := &app{cfg: cfg, acpModels: noFetch(t)}
 		out := captureStdout(t, func() {
-			if code, err := a.cmdModels([]string{"gemini"}); code != 0 || err != nil {
+			if code, err := a.cmdModels([]string{"antigravity"}); code != 0 || err != nil {
 				t.Fatalf("cmdModels = (%d, %v)", code, err)
 			}
 		})
@@ -559,16 +556,17 @@ func writeAccount(t *testing.T, cfg *config.Config, agent, account, body string)
 		seedNativeFixture(t, cfg, agent, account)
 		return
 	}
-	dir := cfg.AgentProfileDir(agent, account)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	ag, ok := agents.Get(agent)
 	if !ok {
 		t.Fatalf("unknown agent %q", agent)
 	}
 	marker, _ := ag.AuthMarker()
-	if err := os.WriteFile(filepath.Join(dir, marker), []byte(body), 0o600); err != nil {
+	// A marker may sit a folder down, as Antigravity's does.
+	path := filepath.Join(cfg.AgentProfileDir(agent, account), marker)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

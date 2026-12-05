@@ -9,14 +9,16 @@ import (
 	"testing"
 )
 
-// Reduced native fresh/resume captures from 2026-09-13, retained in the peer-usage
-// task's artifacts/gemini-native-shape-3.json and grok-native-shape-1.json.
-// IDs/metadata are omitted and Grok's redacted text deltas replaced with a marker;
-// usage and cost values are unchanged. Neither fixture is a pricing estimate.
-const capturedGeminiConsult = `{"type":"init","model":"auto"}
-{"type":"message","role":"user","content":"previous question"}
-{"type":"message","role":"assistant","content":"COOP_USAGE_PROBE","delta":true}
-{"type":"result","status":"success","stats":{"input_tokens":10866,"input":2985,"cached":7881,"output_tokens":7,"total_tokens":10930,"duration_ms":3962,"tool_calls":0}}`
+// Reduced native captures: Grok's from 2026-09-13, retained in the peer-usage task's
+// artifacts/grok-native-shape-1.json, and agy 1.5.24's scripted stream-json turn from the
+// 2026-12-04 qualification task (artifacts/stream-json-scripted-tool-turn.txt) with its tool steps
+// and init tool list dropped and its reply replaced with the marker. IDs/metadata are omitted and
+// Grok's redacted text deltas replaced with a marker; usage and cost values are unchanged. Neither
+// fixture is a pricing estimate.
+const capturedAntigravityConsult = `{"event":"init","conversation_id":"88342547-85d7-4461-8f6d-89890cf60034","init":{"model":"gemini-3.8-flash","cwd":"/tmp/w","permission_mode":"plan"}}
+{"event":"step_update","step_update":{"conversation_id":"88342547-85d7-4461-8f6d-89890cf60034","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"88342547-85d7-4461-8f6d-89890cf60034","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"COOP_USAGE_PROBE","duration_seconds":0.006910519,"usage":{"input_tokens":600,"output_tokens":30,"thinking_tokens":10,"cache_read_tokens":400,"total_tokens":630}}}
+{"event":"result","result":{"conversation_id":"88342547-85d7-4461-8f6d-89890cf60034","status":"SUCCESS","response":"COOP_USAGE_PROBE","duration_seconds":3.059647449,"num_turns":1,"usage":{"input_tokens":1800,"output_tokens":90,"thinking_tokens":30,"cache_read_tokens":1200,"total_tokens":1890}}}`
 
 const capturedGrokConsult = `{"type":"available_commands","commands":[],"tools":[]}
 {"type":"thought","data":"not reply text"}
@@ -32,14 +34,17 @@ func TestStreamConsultCapturedReplyAndUsage(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq not on PATH")
 	}
+	grokError := `{"type":"error","message":"failed"}` + "\n"
 	for _, tc := range []struct {
-		provider, stream, terminal string
-		in, out                    int
-		cost                       float64
+		provider, stream, terminal, failed string
+		in, out                            int
+		cost                               float64
 	}{
-		{"gemini", capturedGeminiConsult, `{"type":"result","status":"success"}`, 10866, 7, 0},
-		{"grok", capturedGrokConsult, `{"type":"end"}`, 6367, 32, 0.00119612},
-		{"grok", legacyGrokConsult, `{"type":"end"}`, 27280, 187, 0},
+		// agy reports a failed run as its one result event with a status other than SUCCESS.
+		{"antigravity", capturedAntigravityConsult, `{"event":"result","result":{"status":"SUCCESS"}}`,
+			strings.Replace(capturedAntigravityConsult, `"status":"SUCCESS"`, `"status":"ERROR","error":"failed"`, 1), 3000, 90, 0},
+		{"grok", capturedGrokConsult, `{"type":"end"}`, grokError + capturedGrokConsult, 6367, 32, 0.00119612},
+		{"grok", legacyGrokConsult, `{"type":"end"}`, grokError + legacyGrokConsult, 27280, 187, 0},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			ag, _ := Get(tc.provider)
@@ -52,7 +57,7 @@ func TestStreamConsultCapturedReplyAndUsage(t *testing.T) {
 				{"missing terminal", `{"type":"text","data":"partial"}`, false},
 				{"multiple terminals", tc.stream + "\n" + tc.terminal, false},
 				{"after terminal", tc.stream + "\n{}", false},
-				{"error event", `{"type":"error","message":"failed"}` + "\n" + tc.stream, false},
+				{"error event", tc.failed, false},
 				{"malformed", tc.stream + "\nnot-json", false},
 				{"scalar event", "true\n" + tc.stream, false},
 			} {

@@ -1075,7 +1075,7 @@ func savedForkErr(name, kind, saved string, cause error) *ui.UsageError {
 
 // forkLaunchCmd builds the agent command for entering a fork: resume the fork's prior
 // session on re-entry (when one exists), else start fresh. For agents that honor a
-// coop-owned session id (claude/gemini/grok) coop allocates one per (fork, agent, account), persists
+// coop-owned session id (claude/grok) coop allocates one per (fork, agent, account), persists
 // it in the fork's git-excluded .coop state, starts the session under it, and resumes
 // exactly it later — so a loop or consult that shares the cwd can never hijack the
 // "continue". codex can't preset an id, so coop persists the native id it discovers
@@ -1172,7 +1172,7 @@ func uniquelyNewSessionID(before, after []string) string {
 	return newID
 }
 
-// newSessionID returns a random RFC-4122 v4 UUID — the form claude, gemini, and grok require
+// newSessionID returns a random RFC-4122 v4 UUID — the form claude and grok require
 // for --session-id.
 func newSessionID() string {
 	var b [16]byte
@@ -1279,7 +1279,7 @@ func (a *app) forkACP(name string, rest []string) (int, error) {
 	}
 	agent, model, profile, effort := t.Provider, "", "", t.Effort
 	// provider[:model][/effort][@account]: model + single account fold into the session's one-off
-	// selection, applied before acpCommand so gemini's own-binary adapter takes the flag.
+	// selection, applied before acpCommand so an adapter that is its own binary takes the flag.
 	if err := foldTarget(t, "coop fork "+name+" acp", &model, &profile); err != nil {
 		return 2, err
 	}

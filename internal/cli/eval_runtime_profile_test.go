@@ -149,7 +149,7 @@ func TestEvalProfileFixedConfigurationAndProviderOnlyAuthority(t *testing.T) {
 		case "feature":
 			p.Grants[0].Origins[0].Feature = "search"
 		case "other provider":
-			p.Grants[0].Origins[0].Provider = "gemini"
+			p.Grants[0].Origins[0].Provider = "antigravity"
 		case "missing origin":
 			p.Grants[0].Origins = nil
 		case "open":

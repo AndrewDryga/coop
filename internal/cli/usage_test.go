@@ -54,7 +54,7 @@ func TestUsageSignalCancelsLookup(t *testing.T) {
 func TestUsageInterruptedCheckKeepsCache(t *testing.T) {
 	if boxHome := os.Getenv("COOP_USAGE_INTERRUPT_BOX_HOME"); boxHome != "" {
 		t.Setenv("HOME", t.TempDir())
-		for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "GROK_HOME"} {
+		for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"} {
 			t.Setenv(key, "")
 		}
 		t.Setenv("NO_COLOR", "1")
@@ -237,15 +237,15 @@ func TestUsageAlignsEveryFactAndQuietsTheTotal(t *testing.T) {
 		{provider: "codex", account: "work", quotaErr: &agents.SignInError{Need: agents.SignInAgain, Target: "codex@work"}},
 		{provider: "codex", account: "Unattributed ACP", shared: true,
 			value: agents.UsageValue{Available: true, Priced: 1, USD: 0.82}},
-		{provider: "gemini", account: "blitz_ai_studio", quota: agents.UsageQuota{Auth: "API key"},
+		{provider: "antigravity", account: "blitz_ai_studio", quota: agents.UsageQuota{Auth: "API key"},
 			value: agents.UsageValue{Available: true, Priced: 1, USD: 0.48}},
-		{provider: "gemini", account: "personal", quota: agents.UsageQuota{Auth: "API key"},
+		{provider: "antigravity", account: "personal", quota: agents.UsageQuota{Auth: "API key"},
 			value: agents.UsageValue{Available: true, Priced: 1, USD: 2.62}},
 		{provider: "grok", account: "default",
 			value: agents.UsageValue{Available: true, Unpriced: 3},
 			quota: agents.UsageQuota{Note: "shared credit pool", Buckets: []agents.UsageBucket{{Name: "Weekly credits", Used: &used}}}},
 	}
-	names := []string{"codex", "gemini", "grok"}
+	names := []string{"codex", "antigravity", "grok"}
 	var out bytes.Buffer
 	renderUsage(&out, ui.Palette{}, 120, now, names, rows, usageUnlisted{}, false)
 	text := out.String()
@@ -264,7 +264,7 @@ func TestUsageAlignsEveryFactAndQuietsTheTotal(t *testing.T) {
 		at(value, "Σ≈$54.82/30d"),
 		"  Unassigned editor usage" + at(value-25, "Σ≈$0.82/30d"),
 		// Accounts with nothing but a total are one line each, stacked, with no explanation.
-		"Gemini\n  blitz_ai_studio (API key)  Σ≈$0.48/30d\n  personal (API key)" + at(29-20, "Σ≈$2.62/30d"),
+		"Antigravity\n  blitz_ai_studio (API key)  Σ≈$0.48/30d\n  personal (API key)" + at(29-20, "Σ≈$2.62/30d"),
 		"  Subtotal  ≈$55.64/30d partial\n",
 		"  Subtotal  ≈$3.10/30d\n",
 		"Total  ≈$58.74/30d partial\n",
@@ -409,11 +409,11 @@ func TestUsageSummaryKeepsBarsAndOnlyUsefulFacts(t *testing.T) {
 			quota: agents.UsageQuota{Buckets: []agents.UsageBucket{{Name: "Weekly", Used: &full}}}},
 		{provider: "codex", account: "Unattributed ACP", shared: true,
 			value: agents.UsageValue{Available: true, Priced: 1, USD: 0.82, Approximate: true}},
-		{provider: "gemini", account: "api-key", quota: agents.UsageQuota{Auth: "API key"}},
-		{provider: "gemini", account: "vertex", quota: agents.UsageQuota{Auth: "Vertex"}},
+		{provider: "antigravity", account: "api-key", quota: agents.UsageQuota{Auth: "API key"}},
+		{provider: "antigravity", account: "studio", quota: agents.UsageQuota{Auth: "API key"}},
 	}
 	var out bytes.Buffer
-	renderUsage(&out, ui.Palette{}, 120, now, []string{"claude", "codex", "gemini"}, rows, usageUnlisted{}, false)
+	renderUsage(&out, ui.Palette{}, 120, now, []string{"claude", "codex", "antigravity"}, rows, usageUnlisted{}, false)
 	text := out.String()
 	for _, wanted := range []string{"  personal\n", "░░░░░░░░░░    0% used", "██████████  100% used", "Fable", "gpt-reserve · Weekly", "60,412.02 remaining", "Σ≈$406.48/30d", "Unassigned editor usage", "Σ≈$0.82/30d"} {
 		if !strings.Contains(text, wanted) {
@@ -453,9 +453,9 @@ func TestUsageSummaryKeepsBarsAndOnlyUsefulFacts(t *testing.T) {
 			t.Fatalf("percentage is not right-aligned: %q", line)
 		}
 	}
-	gemini := strings.Split(text[strings.Index(text, "Gemini\n"):], "\nTotal  ")[0]
-	if strings.Contains(gemini, "Limits") || strings.Contains(gemini, "Σ") || !strings.HasSuffix(gemini, "Gemini\n  api-key (API key)\n  vertex (Vertex)\n") {
-		t.Fatalf("Gemini sign-ins without limits or pricing are not one plain line each:\n%s", gemini)
+	antigravity := strings.Split(text[strings.Index(text, "Antigravity\n"):], "\nTotal  ")[0]
+	if strings.Contains(antigravity, "Limits") || strings.Contains(antigravity, "Σ") || !strings.HasSuffix(antigravity, "Antigravity\n  api-key (API key)\n  studio (API key)\n") {
+		t.Fatalf("Antigravity sign-ins without limits or pricing are not one plain line each:\n%s", antigravity)
 	}
 	t.Log("\n" + text)
 

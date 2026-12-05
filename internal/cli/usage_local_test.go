@@ -41,7 +41,7 @@ func TestUsageNativeOnlyAndExactAccountExclusion(t *testing.T) {
 func TestUsagePrunesCacheOnlyAfterCheckingEveryProvider(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "GROK_HOME"} {
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"} {
 		t.Setenv(key, "")
 	}
 	t.Setenv("NO_COLOR", "1")
@@ -104,7 +104,7 @@ func TestUsageListingErrorIsPartialAndKeepsCache(t *testing.T) {
 		t.Run(strings.ReplaceAll(locked, "/", "-"), func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
-			for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "GROK_HOME"} {
+			for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"} {
 				t.Setenv(key, "")
 			}
 			t.Setenv("NO_COLOR", "1")
@@ -171,17 +171,17 @@ func TestUsageListingErrorStaysWithItsProvider(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "GROK_HOME"} {
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"} {
 		t.Setenv(key, "")
 	}
 	t.Setenv("NO_COLOR", "1")
 	data := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"requestId":"native","message":{"id":"m","model":"claude-sonnet-4-6","stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":20}}}`, time.Now().UTC().Format(time.RFC3339Nano))
 	usageFixtureFile(t, filepath.Join(home, ".claude", "projects", "p", "s.jsonl"), data)
 	a := &app{cfg: &config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), RuntimeName: "must-not-run"}}
-	// Codex's only account and Gemini's editor homes are in folders that can be searched but not
-	// listed.
+	// Codex's only account and Antigravity's editor homes are in folders that can be searched but
+	// not listed.
 	profiles := filepath.Dir(a.cfg.AgentProfileDir("codex", "work"))
-	homes := filepath.Join(a.cfg.ConfigDir, "gemini", "acp-homes")
+	homes := filepath.Join(a.cfg.ConfigDir, "antigravity", "acp-homes")
 	for _, dir := range []string{a.cfg.AgentProfileDir("codex", "work"), homes} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -198,14 +198,15 @@ func TestUsageListingErrorStaysWithItsProvider(t *testing.T) {
 			t.Fatalf("usage = (%d, %v)", code, err)
 		}
 	})
-	claude, rest, _ := strings.Cut(out, "\nCodex\n")
-	codex, rest, _ := strings.Cut(rest, "\nGemini\n")
-	gemini, grok, _ := strings.Cut(rest, "\nGrok\n")
+	_, rest, _ := strings.Cut(out, "Antigravity\n")
+	antigravity, rest, _ := strings.Cut(rest, "\nClaude\n")
+	claude, rest, _ := strings.Cut(rest, "\nCodex\n")
+	codex, grok, _ := strings.Cut(rest, "\nGrok\n")
 	if want := "  ⚠ Could not list every Codex account, so usage is partial\n    open " + profiles + ": permission denied\n"; codex != want {
 		t.Errorf("Codex block = %q, want only %q", codex, want)
 	}
-	if want := "  No credentials. Sign in: coop login gemini\n\n  ⚠ Could not list every history folder, so usage is partial\n    open " + homes + ": permission denied\n"; gemini != want {
-		t.Errorf("Gemini block = %q, want %q", gemini, want)
+	if want := "  No credentials. Sign in: coop login antigravity\n\n  ⚠ Could not list every history folder, so usage is partial\n    open " + homes + ": permission denied\n"; antigravity != want {
+		t.Errorf("Antigravity block = %q, want %q", antigravity, want)
 	}
 	if !strings.Contains(claude, "Subtotal  ≈$") || strings.Contains(claude, "partial") || strings.Contains(claude, "⚠") || strings.Contains(grok, "⚠") {
 		t.Errorf("one provider's failed listing marked another partial:\n%s", out)
@@ -213,8 +214,8 @@ func TestUsageListingErrorStaysWithItsProvider(t *testing.T) {
 	if code, err := a.cmdUsage([]string{"codex@work"}); code != 1 || err == nil || !strings.Contains(err.Error(), "Could not list every Codex account") {
 		t.Errorf("usage codex@work = (%d, %v); want the listing error", code, err)
 	}
-	if code, err := a.cmdUsage([]string{"gemini@nobody"}); code != 2 || err == nil || !strings.Contains(err.Error(), "No Gemini account named") {
-		t.Errorf("usage gemini@nobody = (%d, %v); want the missing account", code, err)
+	if code, err := a.cmdUsage([]string{"antigravity@nobody"}); code != 2 || err == nil || !strings.Contains(err.Error(), "No Antigravity account named") {
+		t.Errorf("usage antigravity@nobody = (%d, %v); want the missing account", code, err)
 	}
 }
 

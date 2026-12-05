@@ -1,7 +1,7 @@
 // Package mcp turns one shared mcp.json (the standard {"mcpServers": {...}}
 // shape) into each agent's native MCP configuration:
 //
-//   - Gemini: merge the servers into its settings.json (same JSON shape).
+//   - Antigravity: emit its mcp_config.json (serverUrl/command), headers filled at launch.
 //   - Codex/Grok: emit their provider-specific [mcp_servers.*] tables in config.toml.
 //   - ACP:    pass the servers to session/new, which takes them as a parameter.
 //
@@ -12,7 +12,7 @@
 // When shared MCP is active, native MCP declarations are removed or refused so mcp.json remains
 // the only server authority. The same generated files carry the managed-client defaults a box
 // forces — no self-update check, no analytics or telemetry export — so they exist for every
-// codex and gemini box, with or without shared MCP. Output is deterministic (servers sorted by
+// codex box, with or without shared MCP. Output is deterministic (servers sorted by
 // name) so it is stable across runs and easy to test.
 package mcp
 
@@ -53,8 +53,8 @@ const (
 )
 
 // server is the typed view of one entry, sufficient to emit native TOML and the ACP parameter.
-// Headers is the canonical HTTP-auth field every client reads, each in its own spelling: Claude,
-// Gemini and Grok take the values directly, and Codex splits them into a literal table and a
+// Headers is the canonical HTTP-auth field every client reads, each in its own spelling: Claude
+// and Grok expand the values themselves, Antigravity gets them filled at launch, and Codex splits them into a literal table and a
 // variable-name table (writeTOMLRemoteAuth). Type distinguishes "sse" from the "http" default; it
 // is absent on a stdio server and must stay absent in the ACP shape (see acpServer).
 type server struct {
@@ -65,81 +65,6 @@ type server struct {
 	URL               string         `json:"url"`
 	Headers           map[string]any `json:"headers"`
 	BearerTokenEnvVar string         `json:"bearer_token_env_var"`
-}
-
-// GenerateGemini builds the Gemini settings mounted inside a box, preserving the user's
-// settings while forcing box-safe file filtering and the managed-client defaults: no automatic
-// update, no update prompt, no usage statistics (the setting names are the CLI's own —
-// packages/cli/src/config/settingsSchema.ts, all three default to true upstream). A non-empty
-// mcpFile also merges the shared servers; "" leaves the user's mcpServers untouched. existing
-// may be "" or a missing file.
-func GenerateGemini(mcpFile, existing string) (string, []string, error) {
-	settings, err := readJSONObject(existing)
-	if err != nil {
-		return "", nil, err
-	}
-	var requiredEnv []string
-
-	if mcpFile != "" {
-		servers, err := loadServersAny(mcpFile)
-		if err != nil {
-			return "", nil, err
-		}
-		merged, _ := settings["mcpServers"].(map[string]any)
-		if merged == nil {
-			merged = map[string]any{}
-		}
-		for _, name := range sortedKeys(servers) {
-			def := servers[name].(map[string]any) // validated by loadServerViews
-			if raw, present := def["bearer_token_env_var"]; present {
-				ref, ok := raw.(string)
-				if !ok || !validBearerReference(ref) {
-					return "", nil, fmt.Errorf("MCP server %q needs a valid bearer_token_env_var name", name)
-				}
-				if url, ok := def["url"].(string); !ok || strings.TrimSpace(url) == "" {
-					return "", nil, fmt.Errorf("MCP server %q needs a URL for bearer authentication", name)
-				}
-				delete(def, "bearer_token_env_var")
-				nestedObject(def, "headers")["Authorization"] = "Bearer ${" + ref + "}"
-				requiredEnv = append(requiredEnv, ref)
-			}
-			if headers, ok := def["headers"].(map[string]any); ok {
-				names, err := headerEnvNames(name, headers)
-				if err != nil {
-					return "", nil, err
-				}
-				requiredEnv = append(requiredEnv, names...)
-			}
-			merged[name] = def
-		}
-		settings["mcpServers"] = merged
-	}
-
-	nestedObject(nestedObject(settings, "context"), "fileFiltering")["respectGitIgnore"] = false
-	general := nestedObject(settings, "general")
-	general["enableAutoUpdate"] = false
-	general["enableAutoUpdateNotification"] = false
-	nestedObject(settings, "privacy")["usageStatisticsEnabled"] = false
-
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(settings); err != nil {
-		return "", nil, err
-	}
-	sort.Strings(requiredEnv)
-	return buf.String(), slices.Compact(requiredEnv), nil
-}
-
-// nestedObject returns m[key] as an object, replacing anything else with a new one.
-func nestedObject(m map[string]any, key string) map[string]any {
-	child, _ := m[key].(map[string]any)
-	if child == nil {
-		child = map[string]any{}
-		m[key] = child
-	}
-	return child
 }
 
 // CodexManagedDefaults opens every generated config.toml: the managed client never checks for
@@ -200,6 +125,105 @@ func GenerateCodexControllerJob(mcpFile, existing string) (string, []string, err
 // update and telemetry controls are unverified, and an unknown key could refuse the whole file.
 func GenerateGrok(mcpFile, existing string) (string, []string, error) {
 	return generateTOML(mcpFile, existing, managedTOML{}, grokHeaders)
+}
+
+// GenerateAntigravity builds agy's mcp_config.json from the shared servers: serverUrl for a remote
+// server (agy speaks streamable HTTP, not legacy SSE), command/args/env for a local one. agy sends a
+// header value exactly as written — it expands no ${VAR} — so headers keep their references here and
+// the box fills them at launch (ResolveHeaderReferences); the names come back as required env.
+func GenerateAntigravity(mcpFile string) (string, []string, error) {
+	servers, err := loadServersTyped(mcpFile)
+	if err != nil {
+		return "", nil, err
+	}
+	out := map[string]any{}
+	var requiredEnv []string
+	for _, name := range sortedKeys(servers) {
+		s := servers[name]
+		switch {
+		case s.URL != "":
+			if s.Type == "sse" {
+				return "", nil, fmt.Errorf("MCP server %q is declared SSE, which Antigravity CLI does not speak — give it a streamable HTTP url, or remove it from the shared configuration when only Antigravity reads it", name)
+			}
+			def := map[string]any{"serverUrl": s.URL}
+			headers := maps.Clone(s.Headers)
+			if s.BearerTokenEnvVar != "" {
+				if headers == nil {
+					headers = map[string]any{}
+				}
+				headers["Authorization"] = "Bearer ${" + s.BearerTokenEnvVar + "}"
+			}
+			if len(headers) > 0 {
+				names, err := headerEnvNames(name, headers)
+				if err != nil {
+					return "", nil, err
+				}
+				requiredEnv = append(requiredEnv, names...)
+				rendered := map[string]any{}
+				for key, value := range headers {
+					rendered[key] = envValueString(value)
+				}
+				def["headers"] = rendered
+			}
+			out[name] = def
+		case s.Command != "":
+			def := map[string]any{"command": s.Command}
+			if len(s.Args) > 0 {
+				def["args"] = s.Args
+			}
+			if len(s.Env) > 0 {
+				env := map[string]any{}
+				for key, value := range s.Env {
+					env[key] = envValueString(value)
+				}
+				def["env"] = env
+			}
+			out[name] = def
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]any{"mcpServers": out}); err != nil {
+		return "", nil, err
+	}
+	sort.Strings(requiredEnv)
+	return buf.String(), slices.Compact(requiredEnv), nil
+}
+
+// ResolveHeaderReferences fills every ${NAME} in a generated config's header values from lookup, for
+// a client that sends header values as written. A name lookup cannot answer refuses the config: a
+// server must not start with a half-written credential.
+func ResolveHeaderReferences(content string, lookup func(string) (string, bool)) (string, error) {
+	var doc map[string]map[string]map[string]any
+	if err := json.Unmarshal([]byte(content), &doc); err != nil {
+		return "", fmt.Errorf("parse generated MCP config: %w", err)
+	}
+	for _, name := range sortedKeys(doc["mcpServers"]) {
+		headers, _ := doc["mcpServers"][name]["headers"].(map[string]any)
+		for _, key := range sortedKeys(headers) {
+			value, _ := headers[key].(string)
+			var replacements []string
+			for _, reference := range headerReferences(value) {
+				resolved, ok := lookup(reference)
+				if !ok || resolved == "" {
+					return "", fmt.Errorf("MCP server %q header %q needs %s, which this box does not carry", name, key, reference)
+				}
+				replacements = append(replacements, "${"+reference+"}", resolved)
+			}
+			// One pass over the original: a value may itself contain reference syntax.
+			headers[key] = strings.NewReplacer(replacements...).Replace(value)
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
 }
 
 // headerDialect is how one client's config expresses a remote server's HTTP authentication. The
@@ -545,7 +569,7 @@ func resolveHeaderReferences(value string, lookupEnv func(string) (string, bool)
 
 // headerEnvNames lists every ${VARIABLE} one server's headers name, so a launch refuses an
 // unset one and freezes its value instead of the client sending the literal characters upstream
-// (Gemini) or dropping the header (Codex). A reference that is not a usable variable name is
+// (Antigravity, which expands nothing) or dropping the header (Codex). A reference that is not a usable variable name is
 // refused, as Codex refuses it.
 func headerEnvNames(server string, headers map[string]any) ([]string, error) {
 	var names []string
@@ -826,14 +850,6 @@ func tomlValueEqual(a, b reflect.Value) bool {
 	}
 }
 
-func loadServersAny(path string) (map[string]any, error) {
-	servers, _, err := loadServerViews(path)
-	if err != nil {
-		return nil, err
-	}
-	return servers, nil
-}
-
 func loadServersTyped(path string) (map[string]server, error) {
 	_, servers, err := loadServerViews(path)
 	return servers, err
@@ -953,8 +969,8 @@ func bindCoopServer(snapshot []byte, name string, server map[string]any) ([]byte
 	return append(encoded, '\n'), nil
 }
 
-// loadServerViews decodes the shared authority once into both shapes its consumers need. Gemini
-// gets the native JSON object while typed consumers get the projected servers, but every adapter
+// loadServerViews decodes the shared authority once into both shapes its consumers need: the native
+// JSON object and the projected servers, but every adapter
 // crosses the same validation boundary before provider-specific rendering can interpret auth.
 func loadServerViews(path string) (map[string]any, map[string]server, error) {
 	raw, typed, present, err := loadServerViewsOptional(path)
@@ -1148,33 +1164,6 @@ func scalarValue(server, kind, key string, value any) error {
 	default:
 		return fmt.Errorf("MCP server %q %s %q is an object or a list; give it a string value", server, kind, key)
 	}
-}
-
-// readJSONObject reads a JSON object from path. A missing or empty file (or "") yields an empty
-// object — there's nothing to merge onto. Every other read failure and a present-but-malformed file
-// are errors rather than excuses to overwrite the user's settings with generated defaults.
-func readJSONObject(path string) (map[string]any, error) {
-	out := map[string]any{}
-	if path == "" {
-		return out, nil
-	}
-	data, present, err := readConfigFile(path, "native MCP config")
-	if err != nil {
-		return nil, err
-	}
-	if !present {
-		return out, nil // no existing settings → start fresh
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return out, nil // empty file → start fresh
-	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("existing %s is not valid JSON: %w", path, err)
-	}
-	if out == nil {
-		return nil, fmt.Errorf("existing %s must be a JSON object", path)
-	}
-	return out, nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {

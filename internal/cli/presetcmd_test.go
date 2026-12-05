@@ -26,7 +26,7 @@ func presetsRepo(t *testing.T) string {
 		"  prompt: roles/lead.md\n" +
 		"roles:\n" +
 		"  critic: {mode: consult, agent: [codex:gpt-5.6-sol/xhigh, grok:grok-4.5/high]}\n" +
-		"  fast: {mode: delegate, agent: gemini:gemini-3.5-flash, when: [boilerplate, bulk-edits], prompt: roles/fast.md}\n"
+		"  fast: {mode: delegate, agent: antigravity:gemini-3.8-flash, when: [boilerplate, bulk-edits], prompt: roles/fast.md}\n"
 	if err := os.WriteFile(filepath.Join(good, "preset.yaml"), []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ ROLES AVAILABLE TO THE LEAD
            Agent: codex:gpt-5.6-sol/xhigh, grok:grok-4.5/high
 
   fast     Mode: delegate — edits files; never commits; runs one at a time
-           Agent: gemini:gemini-3.5-flash
+           Agent: antigravity:gemini-3.8-flash
            When: boilerplate and bulk edits
            Prompt: .agent/presets/frontier/roles/fast.md
 
@@ -223,7 +223,7 @@ func TestHelpTopicResolutionOrder(t *testing.T) {
 	write(global, "shared", "lead: {agent: codex:gpt-5.6-sol}\n")
 	write(global, "onlyglobal", "lead: {agent: grok:grok-4.5}\n")
 	write(projectRoot, "loop", "lead: {agent: claude:opus}\n")
-	write(projectRoot, "gemini", "lead: {agent: claude:opus}\n")
+	write(projectRoot, "antigravity", "lead: {agent: claude:opus}\n")
 	write(projectRoot, "wrecked", "lead: {agent: claude}\nroles: {x: {mode: nonsense, agent: codex}}\n")
 
 	cfg := &config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), BoxHome: global}
@@ -244,8 +244,8 @@ func TestHelpTopicResolutionOrder(t *testing.T) {
 	if out, code := run("loop"); code != 0 || !strings.Contains(out, "coop loop") || strings.Contains(out, "Run it") {
 		t.Errorf("the loop COMMAND keeps its page against a preset of the same name: (%d)\n%s", code, out)
 	}
-	if out, code := run("gemini"); code != 0 || !strings.Contains(out, "run Gemini in the box") {
-		t.Errorf("the gemini AGENT keeps its page against a preset of the same name: (%d)\n%s", code, out)
+	if out, code := run("antigravity"); code != 0 || !strings.Contains(out, "run Antigravity in the box") {
+		t.Errorf("the antigravity AGENT keeps its page against a preset of the same name: (%d)\n%s", code, out)
 	}
 	if _, code := run("nonsense-name"); code != 2 {
 		t.Errorf("unknown topic = %d, want 2", code)

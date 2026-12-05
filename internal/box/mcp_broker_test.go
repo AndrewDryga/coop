@@ -516,9 +516,11 @@ func TestMCPRoutesAdmitWhatThePinnedClientsSend(t *testing.T) {
 	captured := map[string]map[egress.Client]capture{
 		"claude": {egress.ClientCLI: {"2.1.335", lines, headers}, egress.ClientACP: {"0.114.0", lines, headers}}, // the adapter's SDK claude, 2.1.333
 		// codex-acp drives the same codex, and Coop refuses text before a reference for Codex.
-		"codex":  {egress.ClientCLI: {"0.172.0", []string{"POST /mcp", "GET /mcp", "DELETE /mcp"}, headers[:1]}, egress.ClientACP: {"2.13.0", lines, headers[:1]}},
-		"gemini": {egress.ClientCLI: {"0.72.0", lines, headers}, egress.ClientACP: {"0.72.0", lines, headers}},
-		"grok":   {egress.ClientCLI: {"1.0.100", lines, headers}, egress.ClientACP: {"1.0.100", lines, headers}},
+		"codex": {egress.ClientCLI: {"0.172.0", []string{"POST /mcp", "GET /mcp", "DELETE /mcp"}, headers[:1]}, egress.ClientACP: {"2.13.0", lines, headers[:1]}},
+		"grok":  {egress.ClientCLI: {"1.0.100", lines, headers}, egress.ClientACP: {"1.0.100", lines, headers}},
+		// agy 1.5.24 headless and ACP against a logging server (2026-12-04 qualification). It sends a
+		// header exactly as its file holds it, and Coop writes the stand-in into that file.
+		"antigravity": {egress.ClientCLI: {"1.5.24", lines[:1], headers}, egress.ClientACP: {"1.5.24", lines[:1], headers}},
 	}
 	cfg, spec := brokerFixture(t, "TOKEN=secret\nKEY=secret\nAUTH=secret\n")
 	plan, err := planMCPRoutes(cfg, spec, []byte(`{"mcpServers":{
@@ -680,7 +682,7 @@ func TestOfflineRunLeavesRemoteMCPServersOut(t *testing.T) {
 	rt, boxEnv, calls := envCapturingRuntime(t)
 	claude, _ := agents.Get("claude")
 	spec := RunSpec{Image: "i", Repo: t.TempDir(), Cmd: claude.Interactive(cfg), Agent: "claude", AgentCommand: true, Homes: true,
-		Batch: true, Quiet: true, Peers: []agents.Target{{Provider: "codex"}, {Provider: "gemini"}, {Provider: "grok"}}}
+		Batch: true, Quiet: true, Peers: []agents.Target{{Provider: "codex"}, {Provider: "antigravity"}, {Provider: "grok"}}}
 	artifacts := defaultCompositionArtifactOps()
 	var written []string
 	write := artifacts.writeFile

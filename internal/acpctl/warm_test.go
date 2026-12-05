@@ -46,10 +46,10 @@ func TestWarmPool(t *testing.T) {
 		t.Errorf("refill after checkout should spawn again, got %d", spawns["codex"])
 	}
 	// reap Stops all held boxes and clears the pool.
-	p.Refill("gemini")
+	p.Refill("antigravity")
 	p.Reap()
-	if stopped["codex"] != 1 || stopped["gemini"] != 1 {
-		t.Errorf("reap should Stop every held box: codex=%d gemini=%d", stopped["codex"], stopped["gemini"])
+	if stopped["codex"] != 1 || stopped["antigravity"] != 1 {
+		t.Errorf("reap should Stop every held box: codex=%d antigravity=%d", stopped["codex"], stopped["antigravity"])
 	}
 	if c := p.Checkout("codex", "", "img", ""); c != nil {
 		t.Error("reap should have cleared the pool")
@@ -211,24 +211,24 @@ func TestWarmPoolRebalanceCentresOnTheActiveProvider(t *testing.T) {
 		mu.Unlock()
 		return &acpproxy.Child{Provider: provider, Account: "default", Image: "img", Stop: func() { mu.Lock(); stopped[provider]++; mu.Unlock() }}, nil
 	})
-	p.Rebalance("claude", []string{"codex", "gemini"}) // launch: claude active
-	if spawns["codex"] != 1 || spawns["gemini"] != 1 || spawns["claude"] != 0 {
-		t.Fatalf("launch warmed %v, want codex and gemini only", spawns)
+	p.Rebalance("claude", []string{"codex", "antigravity"}) // launch: claude active
+	if spawns["codex"] != 1 || spawns["antigravity"] != 1 || spawns["claude"] != 0 {
+		t.Fatalf("launch warmed %v, want codex and antigravity only", spawns)
 	}
 	if c := p.Checkout("codex", "default", "img", ""); c == nil { // switch claude → codex, served warm
 		t.Fatal("no warm codex box")
 	}
-	p.Rebalance("codex", []string{"claude", "gemini"})
-	if spawns["claude"] != 1 || spawns["gemini"] != 1 || spawns["codex"] != 1 {
+	p.Rebalance("codex", []string{"claude", "antigravity"})
+	if spawns["claude"] != 1 || spawns["antigravity"] != 1 || spawns["codex"] != 1 {
 		t.Fatalf("after the switch the pool warmed %v, want the provider left (claude) and nothing twice", spawns)
 	}
 	p.Refill("codex") // a spare of the active provider, as a cold switch to a pinned model would leave it
-	p.Rebalance("codex", []string{"claude", "gemini"})
+	p.Rebalance("codex", []string{"claude", "antigravity"})
 	if stopped["codex"] != 1 || p.Checkout("codex", "", "img", "") != nil {
 		t.Fatalf("the active provider's spare was not stopped: stopped=%v", stopped)
 	}
 	p.Reap()
-	if stopped["claude"] != 1 || stopped["gemini"] != 1 {
+	if stopped["claude"] != 1 || stopped["antigravity"] != 1 {
 		t.Fatalf("reap left parked boxes running: stopped=%v", stopped)
 	}
 	// A reaped or disabled pool rebalances to nothing.
@@ -360,7 +360,7 @@ func TestWarmPoolReapStopsEachBoxExactlyOnce(t *testing.T) {
 		return &acpproxy.Child{Stop: func() { mu.Lock(); stopped[provider]++; mu.Unlock() }}, nil
 	})
 	p.Refill("codex")
-	p.Refill("gemini")
+	p.Refill("antigravity")
 
 	var wg sync.WaitGroup
 	for range 2 {
@@ -372,7 +372,7 @@ func TestWarmPoolReapStopsEachBoxExactlyOnce(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if stopped["codex"] != 1 || stopped["gemini"] != 1 {
+	if stopped["codex"] != 1 || stopped["antigravity"] != 1 {
 		t.Fatalf("every held box must be stopped exactly once, got %v", stopped)
 	}
 }
@@ -391,7 +391,7 @@ func TestWarmPoolReapStopsParkedBoxesTogether(t *testing.T) {
 		}}, nil
 	})
 	p.Refill("codex")
-	p.Refill("gemini")
+	p.Refill("antigravity")
 	reaped := make(chan struct{})
 	go func() { p.Reap(); close(reaped) }()
 	select {

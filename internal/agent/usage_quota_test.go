@@ -31,11 +31,6 @@ func TestUsageQuotaDecoders(t *testing.T) {
 			err := json.Unmarshal(data, &raw)
 			return raw.quota(), err
 		}, "pro", "5-hour", ptrUsage(42), "", time.Unix(1790816400, 0)},
-		{"gemini", `{"tier":"Pro","buckets":[{"modelId":"native-model","remainingFraction":0,"remainingAmount":"0","resetTime":"2026-10-05T18:00:00Z"}]}`, func(data []byte) (UsageQuota, error) {
-			var raw geminiQuotaResponse
-			err := json.Unmarshal(data, &raw)
-			return raw.quota(), err
-		}, "Pro", "native-model", ptrUsage(100), "0", time.Date(2026, 10, 5, 18, 0, 0, 0, time.UTC)},
 		{"grok", `{"config":{"creditUsagePercent":37.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-10-05T00:00:00Z"}}}`, func(data []byte) (UsageQuota, error) {
 			var raw grokQuotaResponse
 			err := json.Unmarshal(data, &raw)
@@ -62,13 +57,6 @@ func TestUsageQuotaDecoders(t *testing.T) {
 	}
 	if q := minimal.quota(); len(q.Buckets) != 0 || q.Plan != "plus" {
 		t.Fatalf("missing limits became known: %+v", q)
-	}
-	var unknown geminiQuotaResponse
-	if err := json.Unmarshal([]byte(`{"buckets":[{"remainingFraction":null,"resetTime":"bad"}]}`), &unknown); err != nil {
-		t.Fatal(err)
-	}
-	if b := unknown.quota().Buckets[0]; b.Used != nil || !b.Reset.IsZero() {
-		t.Fatalf("unknown became zero: %+v", b)
 	}
 }
 

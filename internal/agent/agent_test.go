@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -34,8 +33,8 @@ func hasModelFlag(cmd []string) bool {
 func cleanCmdEnv(t *testing.T) {
 	t.Helper()
 	for _, e := range []string{
-		"COOP_CLAUDE_CMD", "COOP_CODEX_CMD", "COOP_GEMINI_CMD", "COOP_GROK_CMD",
-		"COOP_CLAUDE_MODEL", "COOP_CODEX_MODEL", "COOP_GEMINI_MODEL", "COOP_GROK_MODEL",
+		"COOP_ANTIGRAVITY_CMD", "COOP_CLAUDE_CMD", "COOP_CODEX_CMD", "COOP_GROK_CMD",
+		"COOP_ANTIGRAVITY_MODEL", "COOP_CLAUDE_MODEL", "COOP_CODEX_MODEL", "COOP_GROK_MODEL",
 	} {
 		if v, ok := os.LookupEnv(e); ok {
 			os.Unsetenv(e)
@@ -54,6 +53,23 @@ func mustWrite(t *testing.T, path, body string) {
 	}
 }
 
+// allNativeArtifacts reports whether every client a adapter pins, on every platform, is a native
+// binary the image installs read-only — the folder a background updater cannot write.
+func allNativeArtifacts(a Agent) bool {
+	for _, arch := range []string{"amd64", "arm64"} {
+		clients := a.LockedClients(ClientPlatform{OS: "linux", Architecture: arch, Libc: "glibc"})
+		if len(clients) == 0 {
+			return false
+		}
+		for _, client := range clients {
+			if client.NativeArtifact == nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func mustLiveCredentials(t *testing.T, agent Agent) LiveCredentialSpec {
 	t.Helper()
 	return agent.LiveCredentials()
@@ -64,7 +80,10 @@ func TestRegistry(t *testing.T) {
 	if !slices.IsSorted(names) {
 		t.Errorf("Names() = %v, want sorted registry order", names)
 	}
-	for _, name := range []string{"claude", "codex", "gemini", "grok"} {
+	if want := []string{"antigravity", "claude", "codex", "grok"}; !slices.Equal(names, want) {
+		t.Errorf("Names() = %v, want exactly %v", names, want)
+	}
+	for _, name := range []string{"antigravity", "claude", "codex", "grok"} {
 		if !slices.Contains(names, name) {
 			t.Errorf("Names() = %v, missing supported provider %s", names, name)
 		}
@@ -72,8 +91,11 @@ func TestRegistry(t *testing.T) {
 	if !Valid("codex") || Valid("nope") {
 		t.Error("Valid: codex should be valid, nope should not")
 	}
-	if _, ok := Get("gemini"); !ok {
-		t.Error("Get(gemini) missing")
+	if _, ok := Get("antigravity"); !ok {
+		t.Error("Get(antigravity) missing")
+	}
+	if Valid("gemini") {
+		t.Error("Valid(gemini): the removed Gemini CLI adapter is still registered")
 	}
 	if _, ok := Get("nope"); ok {
 		t.Error("Get(nope) should be absent")
@@ -90,10 +112,11 @@ func TestRegistry(t *testing.T) {
 			t.Errorf("%s: Vendor() = %q, want the provider company (e.g. OpenAI)", n, v)
 		}
 	}
-	// Coop qualifies the exact client every box runs, so every adapter must switch its updater off.
+	// Coop qualifies the exact client every box runs, so every adapter must switch its updater off —
+	// or, for a client with no such switch (agy), install a native binary its updater cannot replace.
 	for _, n := range Names() {
 		a, _ := Get(n)
-		if controls := a.UpdateControls(); len(controls.Env) == 0 && len(controls.Files) == 0 {
+		if controls := a.UpdateControls(); len(controls.Env) == 0 && len(controls.Files) == 0 && !allNativeArtifacts(a) {
 			t.Errorf("%s declares no update controls: its client could update itself past the qualified version", n)
 		}
 	}
@@ -144,10 +167,10 @@ func TestCommands(t *testing.T) {
 			[]string{"codex", "--dangerously-bypass-approvals-and-sandbox"},
 			[]string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "go"},
 			[]string{"env", "INITIAL_AGENT_MODE=agent-full-access", "codex-acp"}},
-		{"gemini",
-			[]string{"gemini", "--yolo"},
-			[]string{"gemini", "--yolo", "-p", "go"},
-			[]string{"gemini", "--acp"}},
+		{"antigravity",
+			[]string{"agy", "--dangerously-skip-permissions"},
+			[]string{"agy", "--dangerously-skip-permissions", "-p", "go"},
+			[]string{"agy", "acp", "--disable-telemetry"}},
 		{"grok",
 			[]string{"grok", "--permission-mode", "bypassPermissions"},
 			// -p takes the prompt as its value, so the prompt is last, after the mode flags.
@@ -175,7 +198,7 @@ func TestStreamSpecs(t *testing.T) {
 	}{
 		{"claude", StreamSpec{Format: StreamClaudeJSON, Flags: []string{"--output-format", "stream-json", "--verbose"}}},
 		{"codex", StreamSpec{Format: StreamCodexJSON, Flags: []string{"--json"}, TrailingArgs: 2, ReviewStdoutOnly: true}},
-		{"gemini", StreamSpec{Format: StreamGeminiJSON, Flags: []string{"-o", "stream-json"}, TrailingArgs: 2}},
+		{"antigravity", StreamSpec{Format: StreamAntigravityJSON, Flags: []string{"--output-format", "stream-json"}, TrailingArgs: 2}},
 		// Grok's pinned 1.0.25 streaming-json opens and closes every tool under a toolCallId (the
 		// v0.2.101 CLI emitted only thought/text/end), so its tools suspend the idle deadline too.
 		{"grok", StreamSpec{Format: StreamGrokJSON, Flags: []string{"--output-format", "streaming-json"}, TrailingArgs: 2}},
@@ -200,7 +223,7 @@ func TestModelSelection(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.SetActiveModel("claude", "opus")
 	cfg.SetActiveModel("codex", "gpt-5")
-	cfg.SetActiveModel("gemini", "gemini-2.5-pro")
+	cfg.SetActiveModel("antigravity", "gemini-3.8-flash")
 	cfg.SetActiveModel("grok", "grok-4.5")
 	cases := []struct {
 		name                 string
@@ -209,8 +232,8 @@ func TestModelSelection(t *testing.T) {
 	}{
 		{"claude", []string{"claude", "--dangerously-skip-permissions", "--model", "opus"}, []string{"claude-agent-acp"}, true},
 		{"codex", []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-5"}, []string{"env", "INITIAL_AGENT_MODE=agent-full-access", "codex-acp"}, true},
-		// gemini's ACP is its own binary, so the model rides the ACP command too.
-		{"gemini", []string{"gemini", "--yolo", "--model", "gemini-2.5-pro"}, []string{"gemini", "--acp", "--model", "gemini-2.5-pro"}, true},
+		// agy's ACP takes the model by session/set_model (ACPSessionSettings), never on its command.
+		{"antigravity", []string{"agy", "--dangerously-skip-permissions", "--model", "gemini-3.8-flash"}, []string{"agy", "acp", "--disable-telemetry"}, true},
 		// grok's ACP is its own binary; the model flag goes BEFORE the `stdio` mode.
 		{"grok", []string{"grok", "--permission-mode", "bypassPermissions", "--model", "grok-4.5"}, []string{"grok", "agent", "--model", "grok-4.5", "stdio"}, true},
 	}
@@ -274,7 +297,7 @@ func TestEffortSelection(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.SetActiveEffort("claude", "xhigh")
 	cfg.SetActiveEffort("codex", "high")
-	cfg.SetActiveEffort("gemini", "high") // gemini takes effort from settings → no flag ever appears
+	cfg.SetActiveEffort("antigravity", "high")
 	cfg.SetActiveEffort("grok", "high")
 	cases := []struct {
 		name             string
@@ -282,7 +305,8 @@ func TestEffortSelection(t *testing.T) {
 	}{
 		{"claude", []string{"claude", "--dangerously-skip-permissions", "--effort", "xhigh"}, []string{"claude-agent-acp"}},
 		{"codex", []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "-c", "model_reasoning_effort=high"}, []string{"env", "INITIAL_AGENT_MODE=agent-full-access", "codex-acp"}},
-		{"gemini", []string{"gemini", "--yolo"}, []string{"gemini", "--acp"}}, // effort rides its settings (MCP)
+		// agy takes --effort on its command line; its ACP command carries neither model nor effort.
+		{"antigravity", []string{"agy", "--dangerously-skip-permissions", "--effort", "high"}, []string{"agy", "acp", "--disable-telemetry"}},
 		// grok's ACP is its own binary; the effort flag goes BEFORE the `stdio` mode, like the model.
 		{"grok", []string{"grok", "--permission-mode", "bypassPermissions", "--reasoning-effort", "high"}, []string{"grok", "agent", "--reasoning-effort", "high", "stdio"}},
 	}
@@ -295,7 +319,7 @@ func TestEffortSelection(t *testing.T) {
 			t.Errorf("%s ACP with effort = %v, want %v", c.name, got, c.acp)
 		}
 	}
-	for name, want := range map[string]bool{"claude": true, "codex": true, "gemini": true, "grok": true} {
+	for name, want := range map[string]bool{"antigravity": true, "claude": true, "codex": true, "grok": true} {
 		a, _ := Get(name)
 		if SupportsEffort(a) != want {
 			t.Errorf("SupportsEffort(%s) = %v, want %v", name, SupportsEffort(a), want)
@@ -319,7 +343,7 @@ func TestNativeSubagentCapabilityIsAdapterOwned(t *testing.T) {
 	}{
 		{"claude", ".claude/agents", "coop-thinker.md", true},
 		{"codex", ".codex/agents", "coop-thinker.toml", true},
-		{"gemini", ".gemini/agents", "coop-thinker.md", false},
+		{"antigravity", ".gemini/config/agents", "coop-thinker.md", false},
 		{"grok", ".grok/agents", "coop-thinker.md", true},
 	} {
 		t.Run(test.provider, func(t *testing.T) {
@@ -365,9 +389,6 @@ func TestNativeSubagentCapabilityIsAdapterOwned(t *testing.T) {
 				got.Effort != rendered.Effort || got.Prompt != role.Prompt {
 				t.Fatalf("rendering does not read back as the role: %+v\n%s", got, content)
 			}
-			if test.provider == "gemini" && got.Kind != "local" {
-				t.Fatalf("a Gemini subagent must be local:\n%s", content)
-			}
 		})
 	}
 	grok, _ := Get("grok")
@@ -378,9 +399,14 @@ func TestNativeSubagentCapabilityIsAdapterOwned(t *testing.T) {
 	}
 }
 
+// effortlessAgent is an adapter whose client takes no effort flag: every registered one takes one.
+type effortlessAgent struct{ antigravityAgent }
+
+func (effortlessAgent) Effort() EffortSpec { return EffortSpec{} }
+
 func TestWithEffort(t *testing.T) {
 	claude, _ := Get("claude")
-	gemini, _ := Get("gemini")
+	antigravity, _ := Get("antigravity")
 	codex, _ := Get("codex")
 	grok, _ := Get("grok")
 	if got := withEffort([]string{"claude"}, claude, ""); !slices.Equal(got, []string{"claude"}) {
@@ -389,7 +415,7 @@ func TestWithEffort(t *testing.T) {
 	if got := withEffort([]string{"claude", "--effort", "baked"}, claude, ""); !slices.Equal(got, []string{"claude", "--effort", "baked"}) {
 		t.Errorf("empty resolved effort changed baked command: %v", got)
 	}
-	if got := withEffort([]string{"gemini"}, gemini, "high"); !slices.Equal(got, []string{"gemini"}) {
+	if got := withEffort([]string{"agy"}, effortlessAgent{}, "high"); !slices.Equal(got, []string{"agy"}) {
 		t.Errorf("withEffort for an effortless agent must be a no-op, got %v", got)
 	}
 	for _, tc := range []struct {
@@ -407,6 +433,9 @@ func TestWithEffort(t *testing.T) {
 		{grok, []string{"grok", "--effort", "low"}, []string{"grok", "--effort", "high"}},
 		{grok, []string{"grok", "--effort=low", "--reasoning-effort", "max"}, []string{"grok", "--effort=high"}},
 		{grok, []string{"grok", "--", "--effort", "prompt"}, []string{"grok", "--reasoning-effort", "high", "--", "--effort", "prompt"}},
+		{antigravity, []string{"agy"}, []string{"agy", "--effort", "high"}},
+		{antigravity, []string{"agy", "--effort", "low", "-p", "go"}, []string{"agy", "--effort", "high", "-p", "go"}},
+		{antigravity, []string{"agy", "--effort=low"}, []string{"agy", "--effort=high"}},
 	} {
 		if got := withEffort(tc.baked, tc.a, "high"); !slices.Equal(got, tc.want) {
 			t.Errorf("withEffort(%v) = %v, want %v", tc.baked, got, tc.want)
@@ -425,7 +454,7 @@ func TestEmptyCmdOverrideStillRunnable(t *testing.T) {
 	for _, c := range []struct{ name, env, want string }{
 		{"claude", "COOP_CLAUDE_CMD", "claude"},
 		{"codex", "COOP_CODEX_CMD", "codex"},
-		{"gemini", "COOP_GEMINI_CMD", "gemini"},
+		{"antigravity", "COOP_ANTIGRAVITY_CMD", "agy"},
 		{"grok", "COOP_GROK_CMD", "grok"},
 	} {
 		t.Setenv(c.env, "")
@@ -478,10 +507,10 @@ func TestClaudeMCPConfig(t *testing.T) {
 
 func TestDelegateExecRequestsStructuredUsageOutput(t *testing.T) {
 	wants := map[string][]string{
-		"claude": {"--output-format", "json"},
-		"codex":  {"--json"},
-		"gemini": {"-o", "stream-json"},
-		"grok":   {"--output-format", "streaming-json"},
+		"claude":      {"--output-format", "json"},
+		"codex":       {"--json"},
+		"antigravity": {"--output-format", "stream-json"},
+		"grok":        {"--output-format", "streaming-json"},
 	}
 	for name, fragments := range wants {
 		agent, ok := Get(name)
@@ -546,67 +575,18 @@ func TestResume(t *testing.T) {
 		t.Errorf("claude Resume accepted a session directory: %v", cmd)
 	}
 
-	// gemini resumes the exact id, matched by file content (not "latest").
-	gemini, _ := Get("gemini")
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", "demo", ".project_root"), ws+"\n")
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", "demo", "chats", "session-x.jsonl"),
-		fmt.Sprintf(`{"sessionId":%q,"projectHash":"%x"}`, id, sha256.Sum256([]byte(ws))))
-	if cmd, ok := gemini.Resume(cfg, cfg.AgentDir("gemini"), ws, id); !ok ||
-		!slices.Equal(cmd, []string{"gemini", "--yolo", "--resume", id}) {
-		t.Errorf("gemini Resume = (%v, %v)", cmd, ok)
+	// antigravity resumes the exact conversation agy's own index places in this folder (not "latest").
+	antigravity, _ := Get("antigravity")
+	writeAntigravityIndex(t, cfg.AgentDir("antigravity"), map[string][]string{id: {ws}}, nil)
+	if cmd, ok := antigravity.Resume(cfg, cfg.AgentDir("antigravity"), ws, id); !ok ||
+		!slices.Equal(cmd, []string{"agy", "--dangerously-skip-permissions", "--conversation", id}) {
+		t.Errorf("antigravity Resume = (%v, %v)", cmd, ok)
 	}
-	// gemini's tmp bucket is a version-dependent slug/hash of the path, not the raw basename — so
-	// resume must find the id regardless of the bucket name (a fork named "My.Repo" has the bucket
-	// "my-repo").
-	slugWs := filepath.Join(t.TempDir(), "My.Cool_Repo")
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", "my-cool-repo", ".project_root"), slugWs+"\n")
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", "my-cool-repo", "chats", "s.jsonl"),
-		fmt.Sprintf(`{"sessionId":%q,"projectHash":"%x"}`, id, sha256.Sum256([]byte(slugWs))))
-	if _, ok := gemini.Resume(cfg, cfg.AgentDir("gemini"), slugWs, id); !ok {
-		t.Error("gemini Resume must match a session in a slug-named bucket, not only the raw basename")
+	if cmd, ok := antigravity.Resume(cfg, cfg.AgentDir("antigravity"), ws, "99999999-2222-4333-8444-555555555555"); ok {
+		t.Errorf("antigravity Resume matched an id its index does not hold: %v", cmd)
 	}
-	// gemini 0.46+ also writes 64-char-hash buckets alongside slug ones (seen on real hosts). A
-	// DISTINCT id that lives ONLY in a hash bucket must still resolve — proving the content scan
-	// spans every bucket scheme, not just slugs. (A raw-basename lookup would silently miss it.)
-	hashID := "77777777-2222-4333-8444-555555555555"
-	hashBucket := "00019aef076a44ed361af8d31415c187d0650aad947127fd02c5617717734f4f"
-	hashWs := filepath.Join(t.TempDir(), "hashed-repo")
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", hashBucket, ".project_root"), hashWs+"\n")
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", hashBucket, "chats", "h.jsonl"),
-		fmt.Sprintf(`{"sessionId":%q,"projectHash":"%x"}`, hashID, sha256.Sum256([]byte(hashWs))))
-	if _, ok := gemini.Resume(cfg, cfg.AgentDir("gemini"), hashWs, hashID); !ok {
-		t.Error("gemini Resume must match a session in a 64-char-hash bucket (the gemini 0.46+ scheme)")
-	}
-	if cmd, ok := gemini.Resume(cfg, cfg.AgentDir("gemini"), filepath.Join(t.TempDir(), "wrong-cwd"), id); ok {
-		t.Errorf("gemini Resume matched the same id under another cwd: %v", cmd)
-	}
-	unsupportedGeminiWS := filepath.Join(t.TempDir(), "unsupported-gemini")
-	markerlessID := "66666666-2222-4333-8444-555555555555"
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", "markerless", "chats", "session.jsonl"),
-		fmt.Sprintf(`{"sessionId":%q,"projectHash":"%x"}`, markerlessID, sha256.Sum256([]byte(unsupportedGeminiWS))))
-	if cmd, ok := gemini.Resume(cfg, cfg.AgentDir("gemini"), unsupportedGeminiWS, markerlessID); ok {
-		t.Errorf("gemini Resume accepted a markerless bucket: %v", cmd)
-	}
-	wholeFileID := "33333333-2222-4333-8444-555555555555"
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", "whole-file", ".project_root"), unsupportedGeminiWS+"\n")
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", "whole-file", "chats", "session.json"),
-		fmt.Sprintf(`{"sessionId":%q,"projectHash":"%x"}`, wholeFileID, sha256.Sum256([]byte(unsupportedGeminiWS))))
-	if _, ok := gemini.Resume(cfg, cfg.AgentDir("gemini"), unsupportedGeminiWS, wholeFileID); !ok {
-		t.Error("gemini Resume rejected its supported legacy JSON session")
-	}
-	symlinkID := "22222222-2222-4333-8444-555555555555"
-	outside := filepath.Join(t.TempDir(), "outside.jsonl")
-	mustWrite(t, outside, fmt.Sprintf(`{"sessionId":%q,"projectHash":"%x"}`, symlinkID, sha256.Sum256([]byte(unsupportedGeminiWS))))
-	mustWrite(t, filepath.Join(cfg.AgentDir("gemini"), "tmp", "linked", ".project_root"), unsupportedGeminiWS+"\n")
-	symlink := filepath.Join(cfg.AgentDir("gemini"), "tmp", "linked", "chats", "session.jsonl")
-	if err := os.MkdirAll(filepath.Dir(symlink), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, symlink); err != nil {
-		t.Fatal(err)
-	}
-	if cmd, ok := gemini.Resume(cfg, cfg.AgentDir("gemini"), unsupportedGeminiWS, symlinkID); ok {
-		t.Errorf("gemini Resume followed a provider-created session symlink: %v", cmd)
+	if cmd, ok := antigravity.Resume(cfg, cfg.AgentDir("antigravity"), filepath.Join(t.TempDir(), "wrong-cwd"), id); ok {
+		t.Errorf("antigravity Resume matched the same id under another cwd: %v", cmd)
 	}
 
 	// grok resumes the exact coop-owned id in the matching cwd bucket.
@@ -749,7 +729,7 @@ func TestValidSessionID(t *testing.T) {
 func TestResumeRejectsSymlinkedSessionRoots(t *testing.T) {
 	ws := "/work/repo"
 	id := "019f6a60-a28e-7d22-919c-81f43bef064f"
-	for _, provider := range []string{"claude", "codex", "gemini", "grok"} {
+	for _, provider := range []string{"antigravity", "claude", "codex", "grok"} {
 		t.Run(provider, func(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir()}
 			outside := t.TempDir()
@@ -762,10 +742,10 @@ func TestResumeRejectsSymlinkedSessionRoots(t *testing.T) {
 				rootPath = filepath.Join(cfg.AgentDir(provider), "sessions")
 				mustWrite(t, filepath.Join(outside, "2026", "07", "rollout.jsonl"),
 					`{"type":"session_meta","payload":{"id":"`+id+`","cwd":"`+ws+`","source":"cli"}}`+"\n")
-			case "gemini":
-				rootPath = filepath.Join(cfg.AgentDir(provider), "tmp")
-				mustWrite(t, filepath.Join(outside, "bucket", "chats", "session.jsonl"),
-					fmt.Sprintf(`{"sessionId":%q,"projectHash":"%x"}`, id, sha256.Sum256([]byte(ws))))
+			case "antigravity":
+				rootPath = filepath.Join(cfg.AgentDir(provider), antigravityState)
+				writeAntigravityIndex(t, outside, map[string][]string{id: {ws}}, map[string]string{ws: id})
+				outside = filepath.Join(outside, antigravityState)
 			case "grok":
 				rootPath = filepath.Join(cfg.AgentDir(provider), "sessions")
 				mustWrite(t, filepath.Join(outside, url.PathEscape(ws), id, "summary.json"), `{}`)
@@ -789,8 +769,8 @@ func TestStartSessionAndPreset(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
 	id := "11111111-2222-4333-8444-555555555555"
 
-	// claude/gemini/grok preset a caller-chosen id; codex cannot.
-	for name, want := range map[string]bool{"claude": true, "gemini": true, "grok": true, "codex": false} {
+	// claude/grok preset a caller-chosen id; antigravity and codex cannot.
+	for name, want := range map[string]bool{"claude": true, "grok": true, "antigravity": false, "codex": false} {
 		a, _ := Get(name)
 		if a.PresetSessionID() != want {
 			t.Errorf("%s PresetSessionID = %v, want %v", name, a.PresetSessionID(), want)
@@ -801,18 +781,16 @@ func TestStartSessionAndPreset(t *testing.T) {
 	if cmd := claude.StartSession(cfg, id); !slices.Equal(cmd, []string{"claude", "--dangerously-skip-permissions", "--session-id", id}) {
 		t.Errorf("claude StartSession = %v", cmd)
 	}
-	gemini, _ := Get("gemini")
-	if cmd := gemini.StartSession(cfg, id); !slices.Equal(cmd, []string{"gemini", "--yolo", "--session-id", id}) {
-		t.Errorf("gemini StartSession = %v", cmd)
-	}
 	grok, _ := Get("grok")
 	if cmd := grok.StartSession(cfg, id); !slices.Equal(cmd, []string{"grok", "--permission-mode", "bypassPermissions", "--session-id", id}) {
 		t.Errorf("grok StartSession = %v", cmd)
 	}
-	// codex ignores the id and just starts interactively.
-	codex, _ := Get("codex")
-	if cmd := codex.StartSession(cfg, id); !slices.Equal(cmd, codex.Interactive(cfg)) {
-		t.Errorf("codex StartSession = %v, want Interactive", cmd)
+	// antigravity and codex ignore the id and just start interactively.
+	for _, name := range []string{"antigravity", "codex"} {
+		a, _ := Get(name)
+		if cmd := a.StartSession(cfg, id); !slices.Equal(cmd, a.Interactive(cfg)) {
+			t.Errorf("%s StartSession = %v, want Interactive", name, cmd)
+		}
 	}
 	// Empty id → Interactive for the preset agents too.
 	if cmd := claude.StartSession(cfg, ""); !slices.Equal(cmd, claude.Interactive(cfg)) {
@@ -830,7 +808,6 @@ func TestHeadlessSessionCommands(t *testing.T) {
 	}{
 		{"claude", []string{"claude", "--dangerously-skip-permissions", "--session-id", id, "-p", "review"}, []string{"claude", "--dangerously-skip-permissions", "--resume", id, "-p", "correct"}},
 		{"codex", []string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "review"}, []string{"codex", "exec", "resume", id, "--dangerously-bypass-approvals-and-sandbox", "--", "correct"}},
-		{"gemini", []string{"gemini", "--yolo", "--session-id", id, "-p", "review"}, []string{"gemini", "--yolo", "--resume", id, "-p", "correct"}},
 		{"grok", []string{"grok", "--permission-mode", "bypassPermissions", "--session-id", id, "-p", "review"}, []string{"grok", "--permission-mode", "bypassPermissions", "--resume", id, "-p", "correct"}},
 	}
 	for _, test := range tests {
@@ -847,6 +824,36 @@ func TestHeadlessSessionCommands(t *testing.T) {
 			}
 		})
 	}
+	// agy names its own conversations: a fresh session ignores id (the stream's init event names it),
+	// and a continuation names the recorded one.
+	t.Run("antigravity", func(t *testing.T) {
+		a, _ := Get("antigravity")
+		if got, ok := a.HeadlessSession(cfg, "review", id, false); !ok || !slices.Equal(got, []string{"agy", "--dangerously-skip-permissions", "-p", "review"}) {
+			t.Fatalf("fresh = %v/%v, want agy -p review/true", got, ok)
+		}
+		want := []string{"agy", "--dangerously-skip-permissions", "--conversation", id, "-p", "correct"}
+		if got, ok := a.HeadlessSession(cfg, "correct", id, true); !ok || !slices.Equal(got, want) {
+			t.Fatalf("resume = %v/%v, want %v/true", got, ok, want)
+		}
+		if got, ok := a.HeadlessSession(cfg, "correct", "--last", true); ok || got != nil {
+			t.Fatalf("unsafe resume = %v/%v, want nil/false", got, ok)
+		}
+	})
+}
+
+// safeHomeRelative is a file name in an agent's home, or one folder and a file name: Antigravity keeps
+// its token a folder down (antigravity-cli/antigravity-oauth-token).
+func safeHomeRelative(name string) bool {
+	parts := strings.Split(name, "/")
+	if name == "" || len(parts) > 2 || strings.Contains(name, `\\`) || filepath.IsAbs(name) {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || filepath.Base(part) != part {
+			return false
+		}
+	}
+	return true
 }
 
 func TestMetadata(t *testing.T) {
@@ -858,8 +865,8 @@ func TestMetadata(t *testing.T) {
 			t.Errorf("%s InstructionFile = %q, want one safe basename", name, instruction)
 		}
 		authFile, authEnv := a.AuthMarker()
-		if authFile == "" || filepath.Base(authFile) != authFile || strings.ContainsAny(authFile, `/\\`) || authEnv == "" {
-			t.Errorf("%s AuthMarker = (%q,%q), want a safe basename and env key", name, authFile, authEnv)
+		if !safeHomeRelative(authFile) || authEnv == "" {
+			t.Errorf("%s AuthMarker = (%q,%q), want a safe home-relative name and env key", name, authFile, authEnv)
 		}
 		seen := map[string]bool{}
 		primaryEnvCount := 0
@@ -880,15 +887,9 @@ func TestMetadata(t *testing.T) {
 		if primaryEnvCount != 1 {
 			t.Errorf("%s primary AuthMarker key %q appears %d times in CredentialEnvKeys", name, authEnv, primaryEnvCount)
 		}
-		host := a.HostCredential()
-		hostDeclared := host.Declared()
-		if hostDeclared {
-			if !host.Valid() || !seen[host.EnvKey] {
-				t.Errorf("%s HostCredential is malformed or uses an undeclared credential key", name)
-			}
-			if name != "gemini" {
-				t.Errorf("%s unexpectedly declares a host credential", name)
-			}
+		// Every login is the client's own sign-in or an API key from the coop env file.
+		if a.HostCredential().Declared() {
+			t.Errorf("%s unexpectedly declares a host credential", name)
 		}
 		broker := a.CredentialBroker()
 		if broker.Declared() {
@@ -903,8 +904,8 @@ func TestMetadata(t *testing.T) {
 		artifactSeen := map[string]bool{}
 		primaryFiles := 0
 		for _, artifact := range live.Artifacts {
-			if artifact.Name == "" || filepath.Base(artifact.Name) != artifact.Name || strings.ContainsAny(artifact.Name, `/\\`) || artifactSeen[artifact.Name] {
-				t.Errorf("%s live credentials contain unsafe or duplicate basename %q", name, artifact.Name)
+			if !safeHomeRelative(artifact.Name) || artifactSeen[artifact.Name] {
+				t.Errorf("%s live credentials contain an unsafe or duplicate name %q", name, artifact.Name)
 			}
 			artifactSeen[artifact.Name] = true
 			if artifact.Project == nil {
@@ -920,24 +921,6 @@ func TestMetadata(t *testing.T) {
 		if primaryFiles != 1 {
 			t.Errorf("%s has %d primary credential artifacts, want 1", name, primaryFiles)
 		}
-	}
-}
-
-func TestGeminiCredentialSelectorProjection(t *testing.T) {
-	gemini, _ := Get("gemini")
-	project := mustLiveCredentials(t, gemini).Artifacts[2].Project
-	got, err := project([]byte(`{"security":{"auth":{"selectedType":"oauth-personal","hidden":"drop"},"other":"drop"},"hooks":{"before":"drop"}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `{"security":{"auth":{"selectedType":"oauth-personal"}}}` + "\n"; string(got) != want {
-		t.Errorf("projected settings = %s, want %s", got, want)
-	}
-	if got, err := project([]byte(`{"security":{}}`)); err != nil || got != nil {
-		t.Errorf("missing auth projection = %q, %v; want nil, nil", got, err)
-	}
-	if _, err := project([]byte(`{`)); err == nil {
-		t.Fatal("malformed settings projection succeeded")
 	}
 }
 
@@ -1070,109 +1053,34 @@ func TestCredentialArtifactProjectionUsesExactAccessOnlySchemas(t *testing.T) {
 		})
 	}
 
-	gemini, _ := Get("gemini")
-	for _, artifact := range mustLiveCredentials(t, gemini).Artifacts[:2] {
-		if got, err := artifact.Project([]byte(`{"secret":"HOST_BOUND_CANARY"}`)); err != nil || got != nil {
-			t.Errorf("host-bound Gemini artifact %s projection = %q, %v; want nil", artifact.Name, got, err)
-		}
-	}
 }
 
-// The folder Coop before v11 kept (profiles/<account>/) does not choose Gemini's key: a leftover
-// settings.json, whatever it selects, changes nothing. Without a sign-in marker either key Gemini
-// can auto-detect is offered; with one, a file-backed login gets no env authority.
-func TestGeminiCredentialEnvPrecedence(t *testing.T) {
-	gemini, _ := Get("gemini")
+// Without a sign-in marker agy's one API key is offered; with one, a file-backed login gets no env
+// authority, and filtered networking takes only the API key.
+func TestAntigravityCredentialEnvPrecedence(t *testing.T) {
+	antigravity, _ := Get("antigravity")
 	dir := t.TempDir()
-	check := func(what string) {
-		t.Helper()
-		if got := gemini.ActiveCredentialEnvKeys(dir, false); !slices.Equal(got, gemini.CredentialEnvKeys()) {
-			t.Errorf("%s, no marker: env keys = %v, want %v", what, got, gemini.CredentialEnvKeys())
-		}
-		if got := gemini.ActiveCredentialEnvKeys(dir, true); got != nil {
-			t.Errorf("%s, marker: env keys = %v, want none", what, got)
-		}
-		selection, err := gemini.(NetworkAuthSelector).NetworkAuthSelection(dir, false)
-		if err != nil || selection.EnvKey != "GEMINI_API_KEY" {
-			t.Errorf("%s, no marker: network selection = %+v, %v; want the API key", what, selection, err)
-		}
-		if _, err := gemini.(NetworkAuthSelector).NetworkAuthSelection(dir, true); err == nil {
-			t.Errorf("%s, marker: network selection accepted a stored sign-in", what)
-		}
+	if got := antigravity.ActiveCredentialEnvKeys(dir, false); !slices.Equal(got, []string{"GEMINI_API_KEY"}) {
+		t.Errorf("no marker: env keys = %v, want [GEMINI_API_KEY]", got)
 	}
-	check("no settings file")
-	for _, body := range []string{
-		`{"security":{"auth":{"selectedType":"gemini-api-key"}}}`,
-		`{"security":{"auth":{"selectedType":"vertex-ai"}}}`,
-		`{"security":{"auth":{"selectedType":"oauth-personal"}}}`,
-		`{"security":{"auth":{"selectedType":""}}}`,
-		`{"theme":"dark"}`,
-		`{`,
-	} {
-		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		check("leftover settings " + body)
+	if got := antigravity.ActiveCredentialEnvKeys(dir, true); got != nil {
+		t.Errorf("marker: env keys = %v, want none", got)
 	}
-}
-
-func TestGeminiHostCredentialSelectsAPIKeyWithoutClobberingSettings(t *testing.T) {
-	gemini, _ := Get("gemini")
-	spec := gemini.HostCredential()
-	if !spec.Valid() || spec.EnvKey != "GEMINI_API_KEY" || spec.File != "api-key" {
-		t.Fatalf("Gemini host credential = %#v", spec)
+	selection, err := antigravity.(NetworkAuthSelector).NetworkAuthSelection(dir, false)
+	if err != nil || selection.EnvKey != "GEMINI_API_KEY" || selection.AuthMode != "api-key" {
+		t.Errorf("no marker: network selection = %+v, %v; want the API key", selection, err)
 	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(path, []byte(`{"theme":"dark","security":{"auth":{"selectedType":"oauth-personal","other":true}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := spec.Activate(dir); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var settings map[string]any
-	if err := json.Unmarshal(data, &settings); err != nil {
-		t.Fatal(err)
-	}
-	security := settings["security"].(map[string]any)
-	auth := security["auth"].(map[string]any)
-	if settings["theme"] != "dark" || auth["other"] != true || auth["selectedType"] != "gemini-api-key" {
-		t.Fatalf("Gemini settings were clobbered: %s", data)
-	}
-	if err := os.WriteFile(path, []byte(`{`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := spec.Activate(dir); err == nil {
-		t.Fatal("malformed Gemini settings were overwritten")
-	}
-	outside := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(outside, []byte(`{"theme":"outside"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, path); err != nil {
-		t.Fatal(err)
-	}
-	if err := spec.Activate(dir); err == nil {
-		t.Fatal("linked Gemini settings were followed")
-	}
-	if data, err := os.ReadFile(outside); err != nil || string(data) != `{"theme":"outside"}` {
-		t.Fatalf("linked settings target changed: %q, %v", data, err)
+	if selection, err := antigravity.(NetworkAuthSelector).NetworkAuthSelection(dir, true); err != nil || selection != (NetworkAuthSelection{AuthMode: "access-file"}) {
+		t.Errorf("marker: network selection = %+v, %v; want the signed-in token file", selection, err)
 	}
 }
 
 func TestCLIErrorClassificationIsProviderOwnedAndRedacted(t *testing.T) {
 	cases := map[string]string{
-		"claude": "Not logged in",
-		"codex":  "Authentication required",
-		"gemini": "Manual authorization is required",
-		"grok":   "Not signed in",
+		"claude":      "Not logged in",
+		"codex":       "Authentication required",
+		"antigravity": "error: agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT",
+		"grok":        "Not signed in",
 	}
 	for provider, output := range cases {
 		ag, _ := Get(provider)
@@ -1200,11 +1108,11 @@ func TestMCP(t *testing.T) {
 	if wiring, err := claude.MCP(cfg, "/workspace"); err != nil || len(wiring.Mounts) != 0 || len(wiring.CommandArgs) != 2 {
 		t.Errorf("claude MCP = %v, %v; want command args only (reads mcp.json directly)", wiring, err)
 	}
-	// Gemini, Codex and Grok generate a config file at their native path.
+	// Antigravity, Codex and Grok generate a config file at their native path.
 	for name, boxPath := range map[string]string{
-		"gemini": "/home/node/.gemini/settings.json",
-		"codex":  "/home/node/.codex/config.toml",
-		"grok":   "/home/node/.grok/config.toml",
+		"antigravity": "/home/node/.gemini/config/mcp_config.json",
+		"codex":       "/home/node/.codex/config.toml",
+		"grok":        "/home/node/.grok/config.toml",
 	} {
 		ag, _ := Get(name)
 		wiring, err := ag.MCP(cfg, "/workspace")
@@ -1221,16 +1129,20 @@ func TestMCP(t *testing.T) {
 			if !strings.Contains(wiring.Mounts[0].Content, `[projects."/workspace"]`) {
 				t.Errorf("generated Codex MCP overlay lacks workdir trust:\n%s", wiring.Mounts[0].Content)
 			}
-		case "gemini":
-			var settings map[string]any
-			if err := json.Unmarshal([]byte(wiring.Mounts[0].Content), &settings); err != nil {
-				t.Fatalf("generated Gemini settings: %v", err)
+		case "antigravity":
+			// agy expands no ${VAR}, so only its mount asks the box to fill header references.
+			var config struct {
+				MCPServers map[string]map[string]any `json:"mcpServers"`
 			}
-			security, _ := settings["security"].(map[string]any)
-			folderTrust, _ := security["folderTrust"].(map[string]any)
-			if folderTrust["enabled"] != false {
-				t.Errorf("generated Gemini MCP overlay does not disable folder trust: %+v", settings)
+			if err := json.Unmarshal([]byte(wiring.Mounts[0].Content), &config); err != nil {
+				t.Fatalf("generated Antigravity MCP config: %v", err)
 			}
+			if !wiring.Mounts[0].ResolveEnv || config.MCPServers["x"]["command"] != "y" {
+				t.Errorf("generated Antigravity MCP mount = %+v, want the server and ResolveEnv", wiring.Mounts[0])
+			}
+		}
+		if name != "antigravity" && wiring.Mounts[0].ResolveEnv {
+			t.Errorf("%s MCP mount asks the box to resolve header references its client expands itself", name)
 		}
 	}
 }
@@ -1322,25 +1234,20 @@ func TestClaudeFastTargetPassesFastModeSetting(t *testing.T) {
 	}
 }
 
-// Without shared MCP, claude and grok need no generated file; codex and gemini still get their
+// Without shared MCP, antigravity, claude and grok need no generated file; codex still gets its
 // always-on box overlay, because that is where the managed-client defaults live.
 func TestMCPWithoutSharedSourceBuildsOnlyTheAlwaysOnOverlays(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{ConfigDir: dir, HomeInBox: "/home/node"}
-	for _, name := range []string{"claude", "grok"} {
+	for _, name := range []string{"antigravity", "claude", "grok"} {
 		ag, _ := Get(name)
 		wiring, err := ag.MCP(cfg, "/workspace")
-		if err != nil || len(wiring.Mounts) != 0 || len(wiring.CommandArgs) != 0 || len(wiring.NestedCommandEnv) != 0 {
+		if err != nil || len(wiring.Mounts) != 0 || len(wiring.CommandArgs) != 0 || len(wiring.NestedCommandEnv) != 0 || len(wiring.RequiredEnv) != 0 {
 			t.Errorf("%s MCP without shared source = (%+v, %v), want empty success", name, wiring, err)
 		}
 	}
-	gemini, _ := Get("gemini")
-	wiring, err := gemini.MCP(cfg, "/workspace")
-	if mounts := wiring.Mounts; err != nil || len(mounts) != 1 || mounts[0].BoxPath != "/home/node/.gemini/settings.json" {
-		t.Fatalf("gemini MCP without shared source = (%+v, %v), want always-on settings mount", wiring, err)
-	}
 	codex, _ := Get("codex")
-	wiring, err = codex.MCP(cfg, "/workspace")
+	wiring, err := codex.MCP(cfg, "/workspace")
 	if err != nil || len(wiring.Mounts) != 1 || wiring.Mounts[0].BoxPath != "/home/node/.codex/config.toml" {
 		t.Fatalf("codex MCP without shared source = (%+v, %v), want always-on config.toml mount", wiring, err)
 	}
@@ -1351,9 +1258,9 @@ func TestMCPWithoutSharedSourceBuildsOnlyTheAlwaysOnOverlays(t *testing.T) {
 
 // TestManagedClientDefaultsAreBoxOnly pins the upstream control names each managed client is
 // launched with and proves the host profile is never written on the way: claude's ride the box
-// environment (code.claude.com/docs/en/env-vars), codex's and gemini's the generated overlay
-// (developers.openai.com/codex/config-reference; gemini-cli settingsSchema.ts + docs/cli/telemetry.md),
-// grok's the box environment (read out of the pinned 1.0.25 binary and proved in a filtered run).
+// environment (code.claude.com/docs/en/env-vars), codex's the generated overlay
+// (developers.openai.com/codex/config-reference), grok's the box environment (read out of the pinned
+// 1.0.25 binary and proved in a filtered run). agy has no switch outside ACP: its box env is empty.
 func TestManagedClientDefaultsAreBoxOnly(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{ConfigDir: dir, HomeInBox: "/home/node"}
@@ -1370,9 +1277,9 @@ func TestManagedClientDefaultsAreBoxOnly(t *testing.T) {
 			t.Errorf("claude BoxEnv sets %s: the two documented controls are the whole box-only policy", kv)
 		}
 	}
-	gemini, _ := Get("gemini")
-	if env := gemini.BoxEnv("/home/node"); !slices.Equal(env, []string{"GEMINI_TELEMETRY_ENABLED=false"}) {
-		t.Errorf("gemini BoxEnv = %v, want the telemetry switch only", env)
+	antigravity, _ := Get("antigravity")
+	if env := antigravity.BoxEnv("/home/node"); len(env) != 0 {
+		t.Errorf("antigravity BoxEnv = %v, want none", env)
 	}
 	// GROK_FOLDER_TRUST=0 is the 1.0.77 client's own documented switch: without it the project's
 	// AGENTS.md and .grok/skills never load in the box.
@@ -1384,9 +1291,6 @@ func TestManagedClientDefaultsAreBoxOnly(t *testing.T) {
 	codexConfig := filepath.Join(cfg.AgentDir("codex"), "config.toml")
 	codexHost := "model = \"o3\"\ncheck_for_update_on_startup = true\n\n[analytics]\nenabled = true\n\n[mcp_servers.own]\ncommand = \"keep\"\n"
 	mustWrite(t, codexConfig, codexHost)
-	geminiSettings := filepath.Join(cfg.AgentDir("gemini"), "settings.json")
-	geminiHost := `{"general":{"enableAutoUpdate":true,"vimMode":true},"privacy":{"usageStatisticsEnabled":true},"theme":"dark"}`
-	mustWrite(t, geminiSettings, geminiHost)
 
 	codex, _ := Get("codex")
 	wiring, err := codex.MCP(cfg, "/workspace")
@@ -1408,24 +1312,7 @@ func TestManagedClientDefaultsAreBoxOnly(t *testing.T) {
 		t.Errorf("codex overlay lost the host's model or native MCP server:\n%s", wiring.Mounts[0].Content)
 	}
 
-	wiring, err = gemini.MCP(cfg, "/workspace")
-	if err != nil || len(wiring.Mounts) != 1 {
-		t.Fatalf("gemini MCP = (%+v, %v)", wiring, err)
-	}
-	var geminiBox map[string]any
-	if err := json.Unmarshal([]byte(wiring.Mounts[0].Content), &geminiBox); err != nil {
-		t.Fatalf("gemini overlay is not valid JSON: %v", err)
-	}
-	general, _ := geminiBox["general"].(map[string]any)
-	privacy, _ := geminiBox["privacy"].(map[string]any)
-	if general["enableAutoUpdate"] != false || general["enableAutoUpdateNotification"] != false || privacy["usageStatisticsEnabled"] != false {
-		t.Errorf("gemini overlay does not force the managed defaults:\n%s", wiring.Mounts[0].Content)
-	}
-	if general["vimMode"] != true || geminiBox["theme"] != "dark" {
-		t.Errorf("gemini overlay lost an unrelated host setting:\n%s", wiring.Mounts[0].Content)
-	}
-
-	for path, want := range map[string]string{codexConfig: codexHost, geminiSettings: geminiHost} {
+	for path, want := range map[string]string{codexConfig: codexHost} {
 		if after, err := os.ReadFile(path); err != nil || string(after) != want {
 			t.Errorf("host file %s changed = (%q, %v)", path, after, err)
 		}
@@ -1459,7 +1346,8 @@ func TestEveryAgentReachesTheSharedServersThroughItsSupportedRoutes(t *testing.T
 // `RequestError.invalidRequest("Codex doesn't support MCP SSE transport protocol")`, which fails
 // session/new entirely rather than dropping that one server. Coop refuses first and names it,
 // because "invalid request" at session start names nothing. Every other adapter carries SSE
-// through — Grok speaks it for real, and Claude's and Gemini's clients decide for themselves.
+// through ACP — Grok speaks it for real, Claude's client decides for itself, and Antigravity declares
+// nothing over ACP (its mounted config refuses SSE when it is generated).
 func TestCodexRefusesAnSSEServerBeforeItsACPSessionStarts(t *testing.T) {
 	dir := t.TempDir()
 	mcpFile := filepath.Join(dir, "mcp.json")
@@ -1474,7 +1362,7 @@ func TestCodexRefusesAnSSEServerBeforeItsACPSessionStarts(t *testing.T) {
 		t.Errorf("the refusal does not name the server: %v", err)
 	}
 
-	// Only Claude actually declares servers over ACP; grok and gemini read the mounted config and
+	// Only Claude actually declares servers over ACP; grok and antigravity read the mounted config and
 	// return nil here, so assert what each one really does rather than looping over an empty slice
 	// and calling it coverage.
 	for _, name := range Names() {
@@ -1595,10 +1483,10 @@ func TestClaudeProjectKey(t *testing.T) {
 func TestLogin(t *testing.T) {
 	cfg := &config.Config{}
 	for name, want := range map[string][]string{
-		"claude": {"claude", "auth", "login"},
-		"gemini": {"gemini"},
-		"codex":  {"codex", "login", "--device-auth"},
-		"grok":   {"grok", "login", "--device-auth"},
+		"claude":      {"claude", "auth", "login"},
+		"antigravity": {"agy", "acp", "--login"},
+		"codex":       {"codex", "login", "--device-auth"},
+		"grok":        {"grok", "login", "--device-auth"},
 	} {
 		a, _ := Get(name)
 		if got := a.Login(cfg); !slices.Equal(got, want) {
@@ -1612,10 +1500,10 @@ func TestLogin(t *testing.T) {
 // (the controller itself carries no provider constants).
 func TestACPRateLimitSignalsPinned(t *testing.T) {
 	want := map[string][]ACPSignal{
-		"claude": {{Key: "errorKind", Value: "rate_limit"}},
-		"codex":  {{Value: "usageLimitExceeded"}},
-		"gemini": {{Value: "RESOURCE_EXHAUSTED"}},
-		"grok":   {{Key: "http_status", Value: "402"}},
+		"claude":      {{Key: "errorKind", Value: "rate_limit"}},
+		"codex":       {{Value: "usageLimitExceeded"}},
+		"antigravity": {{Value: "RESOURCE_EXHAUSTED"}},
+		"grok":        {{Key: "http_status", Value: "402"}},
 	}
 	for _, name := range Names() {
 		w, ok := want[name]
@@ -1684,9 +1572,16 @@ func TestACPSessionSettingsAndBoxEnv(t *testing.T) {
 	}) {
 		t.Errorf("codex fast ACPSessionSettings = %v", got)
 	}
-	gemini, _ := Get("gemini")
-	if got := gemini.ACPSessionSettings(target); !slices.Equal(got, []ACPSessionSetting{{Method: ACPSetModel, Value: "model-x"}}) {
-		t.Errorf("gemini ACPSessionSettings = %v", got)
+	// agy takes the model by session/set_model; a target without a model sets nothing.
+	antigravity, _ := Get("antigravity")
+	if got := antigravity.ACPSessionSettings(target); !slices.Equal(got, []ACPSessionSetting{{Method: ACPSetModel, Value: "model-x"}}) {
+		t.Errorf("antigravity ACPSessionSettings = %v", got)
+	}
+	if got := antigravity.ACPSessionSettings(Target{Effort: "high"}); len(got) != 0 {
+		t.Errorf("antigravity ACPSessionSettings without a model = %v, want none", got)
+	}
+	if got := antigravity.BoxEnv("/home/node"); len(got) != 0 {
+		t.Errorf("antigravity BoxEnv = %v, want none", got)
 	}
 	for _, n := range Names() {
 		a, _ := Get(n)

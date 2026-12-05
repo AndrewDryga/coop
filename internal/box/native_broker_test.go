@@ -388,7 +388,7 @@ func TestNativeRunRejectsCanonicalRollbackAndSameRevisionMutation(t *testing.T) 
 	}
 }
 
-// nativeRenewalRun is a run serving one Gemini account whose access expires after the given time, as
+// nativeRenewalRun is a run serving one Antigravity account whose access expires after the given time, as
 // prepare leaves it: the access published and the account's worker started. It returns the run and a
 // reader for the guard's snapshot; answer is as for nativeRenewalAccount.
 func nativeRenewalRun(t *testing.T, expires time.Duration, answer func() (time.Duration, error)) (*nativeRun, func() networkgateway.NativeAccessSnapshot) {
@@ -398,7 +398,7 @@ func nativeRenewalRun(t *testing.T, expires time.Duration, answer func() (time.D
 	return run, snapshot
 }
 
-// nativeRenewalAccount signs the Gemini account "work" in with an access that expires after the given
+// nativeRenewalAccount signs the Antigravity account "work" in with an access that expires after the given
 // time. Each renewal asks answer instead of the provider: it returns how long the access it issues
 // lasts, or the error the renewal fails with. Like every adapter, a renewal refuses an issued access
 // that does not outlast its deadline. A nil answer signs the account in without a refresh grant, so it
@@ -408,7 +408,7 @@ func nativeRenewalRun(t *testing.T, expires time.Duration, answer func() (time.D
 // for its guard's snapshot.
 func nativeRenewalAccount(t *testing.T, expires time.Duration, answer func() (time.Duration, error)) func(time.Duration) (*nativeRun, func() networkgateway.NativeAccessSnapshot) {
 	t.Helper()
-	base, _ := agents.Get("gemini")
+	base, _ := agents.Get("antigravity")
 	native := base.NativeCredentials()
 	complete := native.Complete
 	native.Renew = func(_ context.Context, files map[string][]byte, deadline time.Time, retain func([]byte) error) (map[string][]byte, error) {
@@ -428,7 +428,7 @@ func nativeRenewalAccount(t *testing.T, expires time.Duration, answer func() (ti
 	}
 	ag := nativeRenewalFixtureAgent{Agent: base, native: native}
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	record := signInInertGemini(t, cfg, ag, "inert-first-access", expires, answer != nil)
+	record := signInInertAntigravity(t, cfg, ag, "inert-first-access", expires, answer != nil)
 	runs := 0
 	return func(start time.Duration) (*nativeRun, func() networkgateway.NativeAccessSnapshot) {
 		t.Helper()
@@ -448,7 +448,7 @@ func nativeRenewalAccount(t *testing.T, expires time.Duration, answer func() (ti
 		return run, func() networkgateway.NativeAccessSnapshot {
 			t.Helper()
 			var snapshot networkgateway.NativeAccessSnapshot
-			if err := json.Unmarshal(mustReadFile(t, filepath.Join(run.dir, "gemini.json")), &snapshot); err != nil {
+			if err := json.Unmarshal(mustReadFile(t, filepath.Join(run.dir, "antigravity.json")), &snapshot); err != nil {
 				t.Fatal(err)
 			}
 			return snapshot
@@ -456,20 +456,18 @@ func nativeRenewalAccount(t *testing.T, expires time.Duration, answer func() (ti
 	}
 }
 
-// signInInertGemini signs the Gemini account "work" in on the host, as a completed coop login does,
-// with an access that expires after the given time and, when renewable, a refresh grant. Each sign-in
-// starts a new epoch of the account.
-func signInInertGemini(t *testing.T, cfg *config.Config, ag agents.Agent, access string, expires time.Duration, renewable bool) *accountAuthority {
+// signInInertAntigravity signs the Antigravity account "work" in on the host, as a completed coop
+// login does, with an access that expires after the given time and, when renewable, a refresh grant.
+// Each sign-in starts a new epoch of the account.
+func signInInertAntigravity(t *testing.T, cfg *config.Config, ag agents.Agent, access string, expires time.Duration, renewable bool) *accountAuthority {
 	t.Helper()
 	refresh := ""
 	if renewable {
 		refresh = `"refresh_token":"inert-refresh-grant",`
 	}
 	record, err := normalizeNativeAccount(ag, map[string][]byte{
-		"settings.json":        []byte(`{"security":{"auth":{"selectedType":"oauth-personal"}}}`),
-		"google_accounts.json": []byte(`{"active":"inert@example.invalid","old":[]}`),
-		"oauth_creds.json": fmt.Appendf(nil, `{"access_token":"%s",%s"expiry_date":%d,"token_type":"Bearer"}`,
-			access, refresh, time.Now().Add(expires).UnixMilli()),
+		"antigravity-cli/antigravity-oauth-token": fmt.Appendf(nil, `{"token":{"access_token":"%s",%s"token_type":"Bearer","expiry":%q},"auth_method":"consumer","id_token_email":"inert@example.invalid"}`,
+			access, refresh, time.Now().Add(expires).UTC().Format(time.RFC3339Nano)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -484,7 +482,7 @@ func signInInertGemini(t *testing.T, cfg *config.Config, ag agents.Agent, access
 // or the returned file is closed.
 func holdNativeAccount(t *testing.T, run *nativeRun) *os.File {
 	t.Helper()
-	holder, err := os.OpenFile(filepath.Join(run.cfg.ConfigDir, "gemini", "credentials", "work", ".authority.lock"), os.O_RDWR, 0)
+	holder, err := os.OpenFile(filepath.Join(run.cfg.ConfigDir, "antigravity", "credentials", "work", ".authority.lock"), os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +733,7 @@ func TestNativeBrokerRevokesARemovedAccountWhileARenewalWaits(t *testing.T) {
 		})
 		time.Sleep(10 * time.Second) // renewals fail at 5 s and 10 s; the next waits until 20 s
 		synctest.Wait()
-		if err := RemoveNativeAccount(t.Context(), run.cfg, "gemini", "work"); err != nil {
+		if err := RemoveNativeAccount(t.Context(), run.cfg, "antigravity", "work"); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(5 * time.Second)
@@ -759,7 +757,7 @@ func TestNativeBrokerRevokesANewSignInWhileARenewalWaits(t *testing.T) {
 		})
 		time.Sleep(10 * time.Second) // renewals fail at 5 s and 10 s; the next waits until 20 s
 		synctest.Wait()
-		if signedIn := signInInertGemini(t, run.cfg, run.accounts[0].agent, "inert-second-access", time.Hour, true); signedIn.Epoch == run.accounts[0].record.Epoch {
+		if signedIn := signInInertAntigravity(t, run.cfg, run.accounts[0].agent, "inert-second-access", time.Hour, true); signedIn.Epoch == run.accounts[0].record.Epoch {
 			t.Fatalf("the host sign-in kept epoch %d", signedIn.Epoch)
 		}
 		time.Sleep(5 * time.Second)
@@ -879,7 +877,7 @@ func nativeRetryWait(record *accountAuthority, at time.Time, delay time.Duration
 // writeNativeRetry puts data where the run's account keeps its retry wait.
 func writeNativeRetry(t *testing.T, run *nativeRun, data []byte) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(run.cfg.ConfigDir, "gemini", "credentials", "work", accountRetryName), data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(run.cfg.ConfigDir, "antigravity", "credentials", "work", accountRetryName), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -966,11 +964,11 @@ func TestNativeBrokerRemovalDeletesTheRetryWait(t *testing.T) {
 		})
 		time.Sleep(5 * time.Second) // the first renewal fails and leaves a wait
 		synctest.Wait()
-		wait := filepath.Join(run.cfg.ConfigDir, "gemini", "credentials", "work", accountRetryName)
+		wait := filepath.Join(run.cfg.ConfigDir, "antigravity", "credentials", "work", accountRetryName)
 		if _, err := os.Stat(wait); err != nil {
 			t.Fatalf("a failed exchange left no retry wait: %v", err)
 		}
-		if err := RemoveNativeAccount(t.Context(), run.cfg, "gemini", "work"); err != nil {
+		if err := RemoveNativeAccount(t.Context(), run.cfg, "antigravity", "work"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(wait); !errors.Is(err, os.ErrNotExist) {
@@ -993,7 +991,7 @@ func TestNativeBrokerANewSignInIgnoresTheLastRetryWait(t *testing.T) {
 		time.Sleep(5 * time.Second) // the first renewal fails and asks the account to wait until 10 s
 		synctest.Wait()
 		ag := run.accounts[0].agent
-		signInInertGemini(t, run.cfg, ag, "inert-second-access", 9*time.Minute, true)
+		signInInertAntigravity(t, run.cfg, ag, "inert-second-access", 9*time.Minute, true)
 		now := time.Now()
 		if _, err := renewNativeAccount(t.Context(), run.cfg, ag, "work", now.Add(nativeRenewalLead), now.Add(nativeRenewalDeadline)); err != nil || calls.Load() != 2 {
 			t.Fatalf("renewing the new sign-in at 5 s: %v after %d provider calls; want it renewed, not waiting on the old failure", err, calls.Load())

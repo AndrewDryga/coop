@@ -1,6 +1,6 @@
 
 ✗ Unknown agent "cursor" for "coop models"
 
-      Choose claude, codex, gemini, or grok.
+      Choose antigravity, claude, codex, or grok.
 
   Help: coop help models

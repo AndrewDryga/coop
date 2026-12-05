@@ -11,7 +11,7 @@ site/
   orchestrator.html     the second landing, one night of coop loop (generated: never edit it by hand)
   docs.html             the docs (hand-written, except its generated terminal windows)
   sandbox-guide.html   first sandbox walkthrough (generated from tools/site/sandbox-guide.tpl.html)
-  claude-code-sandbox.html, codex-sandbox.html, gemini-cli-sandbox.html, grok-cli-sandbox.html
+  claude-code-sandbox.html, codex-sandbox.html, antigravity-cli-sandbox.html, grok-cli-sandbox.html
                        provider-specific setup, access checks and first reviewed run
   overnight-guide.html first unattended queue (generated from tools/site/overnight-guide.tpl.html)
   networking.html etc.  references generated from docs/*.md and MIGRATING.md through one shared template

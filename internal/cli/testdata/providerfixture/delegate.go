@@ -292,7 +292,7 @@ func serveDelegatePeer(root, trace, provider string, args []string, delegate del
 		return err
 	}
 	meta := &delegateTrace{Step: stepIndex, Provider: provider, Result: step.Result, Model: invocation.Model, Effort: invocation.Effort, PromptHash: traceValue(invocation.Prompt)}
-	if err := record(root, trace, traceRecord{Source: "delegate-peer", Event: "start", PID: os.Getpid(), ParentPID: os.Getppid(), Argv: traceProviderArgv(append([]string{provider}, args...)), Environment: traceEnvironment(environmentMap(os.Environ())), Delegate: meta}); err != nil {
+	if err := record(root, trace, traceRecord{Source: "delegate-peer", Event: "start", PID: os.Getpid(), ParentPID: os.Getppid(), Argv: traceProviderArgv(append([]string{providerExecutable(provider)}, args...)), Environment: traceEnvironment(environmentMap(os.Environ())), Delegate: meta}); err != nil {
 		return err
 	}
 	if step.Result == "wait" {
@@ -350,13 +350,8 @@ func parseDelegateInvocation(provider string, args []string) (delegateInvocation
 	switch provider {
 	case "claude":
 		return parsePlainDelegateArgs(args, []string{"-p", "--dangerously-skip-permissions", "--output-format", "json"}, "--effort", nil, "--")
-	case "gemini":
-		invocation, err := parsePlainDelegateArgs(args, []string{"--yolo"}, "", []string{"-o", "stream-json"}, "-p")
-		if err != nil {
-			return delegateInvocation{}, err
-		}
-		invocation.Effort, err = geminiSettingsEffort()
-		return invocation, err
+	case "antigravity":
+		return parsePlainDelegateArgs(args, []string{"--dangerously-skip-permissions"}, "--effort", []string{"--output-format", "stream-json"}, "-p")
 	case "grok":
 		return parsePlainDelegateArgs(args, []string{"--permission-mode", "bypassPermissions", "--output-format", "streaming-json"}, "--reasoning-effort", nil, "-p")
 	case "codex":
@@ -429,7 +424,7 @@ func renderDelegateStep(root string, step delegateStep, delegate delegateScenari
 		if err := applyDelegateMutation(step.Result); err != nil {
 			return 1, "", err
 		}
-		fmt.Fprintln(os.Stderr, "usage limit reached")
+		writeLimitNotice(step.Provider)
 		return defaultDelegateExit(step.ExitCode, 75), "", nil
 	case "commit":
 		if err := runFixtureGit("commit", "--allow-empty", "-qm", "fixture delegate commit"); err != nil {
@@ -474,6 +469,9 @@ func renderDelegateStep(root string, step delegateStep, delegate delegateScenari
 	return 1, "", fmt.Errorf("unsupported delegate result %q", step.Result)
 }
 
+// antigravityDelegateConversation is the conversation agy reports for a delegated run.
+const antigravityDelegateConversation = "44444444-5555-4666-8777-888888888888"
+
 func renderDelegateSuccess(provider, reply string) error {
 	encoder := json.NewEncoder(os.Stdout)
 	switch provider {
@@ -485,11 +483,8 @@ func renderDelegateSuccess(provider, reply string) error {
 			return err
 		}
 		return encoder.Encode(map[string]any{"type": "turn.completed", "usage": map[string]int{"input_tokens": 7, "output_tokens": 3, "reasoning_output_tokens": 0}})
-	case "gemini":
-		if err := encoder.Encode(map[string]any{"type": "message", "role": "assistant", "content": reply}); err != nil {
-			return err
-		}
-		return encoder.Encode(map[string]any{"type": "result", "status": "success", "stats": map[string]int{"input_tokens": 7, "input": 7, "cached": 0, "output_tokens": 3}})
+	case "antigravity":
+		return encodeAntigravityTurn(encoder, antigravityDelegateConversation, reply, 7, 3)
 	case "grok":
 		if err := encoder.Encode(map[string]any{"type": "text", "data": reply}); err != nil {
 			return err

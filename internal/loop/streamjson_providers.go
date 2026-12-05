@@ -7,16 +7,13 @@ import (
 	"io"
 	"math"
 	"strings"
-	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 )
 
 const (
-	geminiColorWarning = "Warning: 256-color support not detected. Using a terminal with at least 256-color support is recommended for a better visual experience."
-	geminiYOLOWarning  = "YOLO mode is enabled. All tool calls will be automatically approved."
-	codexRouterError   = "ERROR codex_core::tools::router:"
-	codexStdinBanner   = "Reading additional input from stdin..."
+	codexRouterError = "ERROR codex_core::tools::router:"
+	codexStdinBanner = "Reading additional input from stdin..."
 )
 
 // stderrLineFilter removes provider-specific noise from the live view while preserving every
@@ -26,16 +23,6 @@ type stderrLineFilter struct {
 	buf      []byte
 	dropping bool
 	drop     func([]byte) bool
-}
-
-func newGeminiStderrFilter(out io.Writer) *stderrLineFilter {
-	return &stderrLineFilter{
-		out: out,
-		drop: func(line []byte) bool {
-			text := string(line)
-			return text == geminiColorWarning || text == geminiYOLOWarning
-		},
-	}
 }
 
 func newCodexStderrFilter(out io.Writer) *stderrLineFilter {
@@ -411,204 +398,6 @@ type codexStreamUsage struct {
 	ReasoningOutputTokens int  `json:"reasoning_output_tokens"`
 }
 
-// geminiStreamDecoder renders `gemini -o stream-json` events. Gemini emits assistant text as
-// deltas, so the decoder holds one narration line until the next non-assistant event.
-type geminiStreamDecoder struct {
-	*ndjsonDecoder
-	root             string
-	model            string
-	assistant        boundedNarration
-	tool             boundedLabels
-	last             *iterResult
-	failed           bool
-	sessionID        string
-	blindWaitSeconds int
-}
-
-func newGeminiStreamDecoder(out, tail io.Writer, root, model string) *geminiStreamDecoder {
-	d := &geminiStreamDecoder{root: root, model: model}
-	d.ndjsonDecoder = newNDJSONDecoder(out, tail, d.event)
-	d.ndjsonDecoder.beforeRaw = d.flushAssistant
-	return d
-}
-
-func (d *geminiStreamDecoder) event(raw json.RawMessage) {
-	var ev geminiStreamEvent
-	if json.Unmarshal(raw, &ev) != nil {
-		d.passthrough(raw)
-		return
-	}
-	if ev.Type != "message" || ev.Role != "assistant" {
-		d.flushAssistant()
-	}
-	switch ev.Type {
-	case "init":
-		if agents.ValidSessionID(ev.SessionID) {
-			d.sessionID = ev.SessionID
-		}
-		d.noteBootstrap()
-		d.announceIdentity(d.model)
-	case "message":
-		switch ev.Role {
-		case "assistant":
-			// Gemini streams narration as deltas, so the delta's own text is the whole proof of
-			// model action: a contentless assistant message is an empty envelope, not a turn.
-			if ev.Content != "" {
-				d.noteProgress()
-			}
-			d.assistant.WriteString(ev.Content)
-		case "user":
-			// Gemini echoes the whole prompt as a user message; it is intentionally suppressed —
-			// and being the host's own prompt, it proves nothing about model progress either.
-		default:
-			role := strings.TrimSpace("message " + ev.Role)
-			d.emit(d.palette.Dim("· " + cleanDiagnosticLine(role)))
-		}
-	case "tool_use":
-		// tool_id is the handle the matching tool_result arrives under; without it the pair cannot
-		// be closed, so the event is shown but suspends no deadline.
-		if ev.ToolID != "" {
-			d.noteToolStart(ev.ToolID)
-		}
-		d.toolUse(&ev)
-	case "tool_result":
-		if ev.ToolID != "" {
-			d.noteToolEnd(ev.ToolID)
-		}
-		d.toolResult(&ev)
-	case "result":
-		d.noteTerminal()
-		d.result(&ev)
-	case "error":
-		d.noteTerminal()
-		d.failed = true
-		msg := strings.TrimSpace(ev.Message)
-		if msg == "" {
-			msg = jsonEventMessage(ev.Error)
-		}
-		if msg == "" {
-			msg = "error"
-		}
-		d.emit(d.streamErrorLine(msg))
-		d.toTail(msg)
-		d.toDiagnostic(msg)
-	default:
-		d.emitUnknown(ev.Type)
-	}
-}
-
-func (d *geminiStreamDecoder) flush() {
-	d.ndjsonDecoder.flush()
-	d.flushAssistant()
-}
-
-func (d *geminiStreamDecoder) flushAssistant() {
-	text := strings.TrimSpace(d.assistant.Take())
-	if text == "" {
-		return
-	}
-	d.emitAssistant(text)
-	d.toTail(text)
-}
-
-func (d *geminiStreamDecoder) toolUse(ev *geminiStreamEvent) {
-	name := ev.ToolName
-	label := ""
-	line := ""
-	switch name {
-	case "read_file", "read_many_files":
-		label, line = d.fileToolLine("▸", ev.Parameters.FilePath)
-	case "write_file", "replace", "edit":
-		label, line = d.fileToolLine("✎", ev.Parameters.FilePath)
-	case "run_shell_command":
-		recordBlindWait(d.ndjsonDecoder, &d.blindWaitSeconds, ev.Parameters.Command)
-		label = firstLine(stripLeadingCD(ev.Parameters.Command))
-		line = d.streamToolLine("⚙", label, false)
-	default:
-		label = ev.Parameters.Description
-		line = d.palette.Dim("· " + cleanDiagnosticLine(strings.TrimSpace(name+" "+label)))
-	}
-	d.emit(line)
-	d.tool.set(ev.ToolID, strings.TrimSpace(name+" "+label))
-}
-
-func (d *geminiStreamDecoder) fileToolLine(glyph, path string) (label, line string) {
-	label, inside := repoRel(d.root, path)
-	return label, d.streamToolLine(glyph, label, !inside)
-}
-
-func (d *geminiStreamDecoder) toolResult(ev *geminiStreamEvent) {
-	label := d.tool.take(ev.ToolID)
-	if ev.Status == "success" {
-		return
-	}
-	output := ev.Output
-	if output == "" {
-		output = jsonEventMessage(ev.Error)
-	}
-	d.emit(d.streamFailureLine(label, "", firstLine(output), 0))
-}
-
-func (d *geminiStreamDecoder) result(ev *geminiStreamEvent) {
-	d.last = &iterResult{
-		DurationMS:         ev.Stats.DurationMS,
-		InTok:              ev.Stats.InputTokens,
-		OutTok:             ev.Stats.OutputTokens,
-		SessionID:          d.sessionID,
-		FreshInTok:         ev.Stats.FreshInputTokens,
-		CacheReadTok:       ev.Stats.CachedInputTokens,
-		ReportedOutTok:     intPtr(ev.Stats.OutputTokens),
-		ReportedDurationMS: intPtr(ev.Stats.DurationMS),
-		BlindWaitSeconds:   d.blindWaitSeconds,
-	}
-	dur := (time.Duration(ev.Stats.DurationMS) * time.Millisecond).Round(time.Second)
-	d.emit(d.palette.Dim(fmt.Sprintf("· %s · %s", dur, tokenUsageBreakdown(d.last))))
-	if ev.Status == "success" {
-		return
-	}
-	d.failed = true
-	msg := strings.TrimSpace(ev.Message)
-	if msg == "" {
-		msg = jsonEventMessage(ev.Error)
-	}
-	if msg == "" {
-		msg = ev.Status
-	}
-	d.emit(d.streamErrorLine(msg))
-	d.toTail(msg)
-	d.toDiagnostic(msg)
-}
-
-func (d *geminiStreamDecoder) lastIterResult() *iterResult { return d.last }
-func (d *geminiStreamDecoder) streamOutcome() providerStreamOutcome {
-	return d.outcome(d.failed, d.last)
-}
-
-type geminiStreamEvent struct {
-	Type       string          `json:"type"`
-	Role       string          `json:"role"`
-	Content    string          `json:"content"`
-	ToolName   string          `json:"tool_name"`
-	ToolID     string          `json:"tool_id"`
-	Status     string          `json:"status"`
-	Output     string          `json:"output"`
-	Message    string          `json:"message"`
-	Error      json.RawMessage `json:"error"`
-	SessionID  string          `json:"session_id"`
-	Parameters struct {
-		FilePath    string `json:"file_path"`
-		Command     string `json:"command"`
-		Description string `json:"description"`
-	} `json:"parameters"`
-	Stats struct {
-		InputTokens       int  `json:"input_tokens"`
-		OutputTokens      int  `json:"output_tokens"`
-		DurationMS        int  `json:"duration_ms"`
-		FreshInputTokens  *int `json:"input"`
-		CachedInputTokens *int `json:"cached"`
-	} `json:"stats"`
-}
-
 // grokStreamDecoder renders Grok's streaming-json deltas. Thought tokens stay hidden; text
 // deltas are coalesced into the same narration line used by the other providers. Tools arrive as
 // ACP-shaped tool_call / tool_call_update events paired by toolCallId.
@@ -921,18 +710,4 @@ func intValue(value *int) int {
 		return 0
 	}
 	return *value
-}
-
-func jsonEventMessage(raw json.RawMessage) string {
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return strings.TrimSpace(text)
-	}
-	var obj struct {
-		Message string `json:"message"`
-	}
-	if json.Unmarshal(raw, &obj) == nil {
-		return strings.TrimSpace(obj.Message)
-	}
-	return ""
 }

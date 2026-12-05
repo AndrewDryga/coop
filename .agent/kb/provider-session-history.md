@@ -2,26 +2,26 @@
 name: provider-session-history
 description: Native session layouts, lookup bounds, and the large-history regression contract; the pre-v11 import is gone
 subsystem: testing
-sources: [internal/agent/claude.go, internal/agent/codex.go, internal/agent/gemini.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/history_json.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go]
-updated: 2026-11-23
+sources: [internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_sessions.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go]
+updated: 2026-12-05
 ---
 
 Resume is exact by provider, account, cwd, and canonical UUID. Claude checks one
 `projects/<cwd-key>/<id>.jsonl` path. Codex cannot preset an ID, so it scans bounded first-line
-rollout metadata for an already persisted native ID. Gemini scans version-dependent `tmp` buckets:
-each accepted bucket carries a bounded absolute `.project_root` marker that exactly matches the
-requested workspace. Regular JSON and JSONL chats are supported by the pinned native reader.
-Streaming parsing bounds ownership fields, not the whole conversation, and requires the exact
-session ID and native `sha256(cwd)` project hash. Missing/malformed markers, symlinks and
-oversized ownership metadata fail closed. The cross-bucket scan remains because Gemini
-has used both slug and hash bucket names.
+rollout metadata for an already persisted native ID. Antigravity cannot preset one either: it
+lists the conversations agy's own index (`antigravity-cli/conversation_summaries.db`) places in the
+exact `file://` workspace URI, read from a private, bounded copy of the SQLite file and its WAL so a
+live writer is never locked, plus the folder's last conversation from
+`cache/last_conversations.json`. Every level of the state folder refuses a link
+(`openAntigravityRoot`), and a torn copy reads as no conversations.
 Grok scans cwd buckets and accepts only a regular `summary.json` under the exact session directory.
 
 Direct interactive launches compare session file metadata before starting and after shutdown.
 When one native ID changed, the CLI prints a final Coop resume command. It keeps the target or
-preset and pins the selected default account when it is addressable. Codex uses `resume <id>`; the other
-providers use `--resume <id>`. Codex accepts changed `source:cli` rollouts for the exact cwd.
-Gemini checks the bucket owner, project hash and native filename, and skips subagent sessions.
+preset and pins the selected default account when it is addressable. Codex uses `resume <id>`,
+Antigravity `--conversation <id>`, and Claude and Grok `--resume <id>`. Codex accepts changed
+`source:cli` rollouts for the exact cwd. Antigravity compares its index before and after and adds
+the folder's last conversation, because a continued conversation keeps its ID (`WatchSessions`).
 Grok uses the summary's modification and accepts unmarked legacy and interactive kinds.
 Claude checks the exact project directory. Native instructions still flow from the terminal
 and can name the host CLI. The footer is best-effort for providers whose saved metadata does
@@ -34,6 +34,9 @@ time and allocations diagnostically; it has no machine-sensitive threshold. Do n
 index or cache unless this evidence first demonstrates a real bound the adapters cannot meet.
 
 ## Changelog
+- 2026-12-05 — Gemini CLI replaced by Antigravity CLI: replaced the Gemini bucket scan with agy's
+  conversation index copy and `last_conversations.json` (`antigravity_sessions.go`); dropped
+  history_json.go from sources, which now has no production caller.
 - 2026-11-23 — extended direct-launch resume guidance to Codex, Gemini, and Grok and tested
   replay of the printed command for all four providers.
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K4-7; checked with grep).

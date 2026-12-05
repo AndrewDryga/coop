@@ -218,7 +218,7 @@ func TestApprovedSecretScanHostSurfaces(t *testing.T) {
 func TestApprovedSecretScanFreshProject(t *testing.T) {
 	pinGitConfig(t)
 	repo, _ := gitrepo.New(t)
-	if _, err := scaffold.Init(repo, "", nil, []string{"claude", "codex", "gemini"}); err != nil {
+	if _, err := scaffold.Init(repo, "", nil, []string{"antigravity", "claude", "codex"}); err != nil {
 		t.Fatal(err)
 	}
 	key := filepath.Join(repo, "app.env")
