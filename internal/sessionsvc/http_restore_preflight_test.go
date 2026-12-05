@@ -3,11 +3,14 @@ package sessionsvc
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -241,6 +244,79 @@ func TestCheckpointCredentialRefusalIsDurableAndActionable(t *testing.T) {
 
 // Workspace states the caller can fix were plain errors, so a controller got 500 "internal
 // operation failure" and could not tell them from a worker fault.
+func TestCandidateCheckpointPreflightLeavesRefusedWorkAvailableForCorrection(t *testing.T) {
+	service, _ := newHTTPTestSessionService(t)
+	defer service.Stop()
+	ctx := t.Context()
+	const offer = "record:task_offer:checkpoint-preflight"
+	sess, err := service.CreateRemoteSession(ctx, "preflight-session", service.request(t, offer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err = service.EnsureWorkspaceTask(ctx, "preflight-task", EnsureWorkspaceTaskRequest{
+		SessionID: sess.ID, ExpectedRevision: sess.Revision,
+		Task: tasks.ControllerTaskDraft{OfferRef: offer, Title: "Check saved work", Prompt: "Preserve the work.", SuccessChecks: []string{"work is saved"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := json.RawMessage(`{"type":"object"}`)
+	schemaDigest := sha256.Sum256(schema)
+	store := service.Store()
+	if _, err := store.SubmitTurn(ctx, "preflight-turn", session.SubmitTurnRequest{
+		SessionID: sess.ID, ExpectedRevision: sess.Revision, Prompt: "finish",
+		OutputContract: &session.OutputContract{JSONSchema: schema, SHA256: hex.EncodeToString(schemaDigest[:]), RequireSemanticValidation: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	turn, leased, err := store.LeaseNextTurn(ctx, sess.ID)
+	if err != nil || !leased {
+		t.Fatalf("lease turn: %v, %v", leased, err)
+	}
+	if _, err := store.MarkTurnSendIntent(ctx, sess.ID, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MarkTurnSent(ctx, sess.ID, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	const message = `{"reply":"finished"}`
+	digest := sha256.Sum256([]byte(message))
+	staged, err := store.StageTurnCandidate(ctx, session.StageTurnCandidateRequest{
+		SessionID: sess.ID, TurnID: turn.ID, Message: message, SHA256: hex.EncodeToString(digest[:]), Attempt: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A completed production task lost its checkpoint after candidate acceptance. The marker
+	// is the harmless fixture already used by the final export refusal regression above.
+	secret := "-----BEGIN" + " PRIVATE KEY-----"
+	path := filepath.Join(sess.Workspace, "refused.txt")
+	sessionWorkspaceWrite(t, path, secret)
+	handler := NewHTTPHandler(service.Service)
+	check := func(digest string) *httptest.ResponseRecorder {
+		query := url.Values{"checkpoint_turn": {turn.ID}, "candidate_sha256": {digest}}
+		return sessionHTTPTestRequest(t, handler, http.MethodGet, "/v1/sessions/"+sess.ID+"/changes?"+query.Encode(), "", "", "")
+	}
+	if got := check(strings.Repeat("0", 64)); got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), `"code":"revision_conflict"`) {
+		t.Fatalf("stale candidate = %d %s", got.Code, got.Body.String())
+	}
+	if got := check(staged.CandidateSHA256); got.Code != http.StatusOK || strings.TrimSpace(got.Body.String()) != `{"checkpoint_preflight":"credential_refused"}` {
+		t.Fatalf("expected only the preflight refusal classification, got %d %s", got.Code, got.Body.String())
+	}
+	if saved, err := store.GetTurn(ctx, sess.ID, turn.ID); err != nil || saved.State != session.TurnAwaitingValidation || saved.CandidateSHA256 != staged.CandidateSHA256 {
+		t.Fatalf("preflight changed the candidate: %+v, %v", saved, err)
+	}
+	if saved, err := os.ReadFile(path); err != nil || string(saved) != secret {
+		t.Fatal("preflight changed the workspace")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := check(staged.CandidateSHA256); got.Code != http.StatusOK || strings.TrimSpace(got.Body.String()) != `{"checkpoint_preflight":"clean"}` {
+		t.Fatalf("corrected workspace did not pass preflight: %d %s", got.Code, got.Body.String())
+	}
+}
+
 func TestCheckpointWorkspaceStateRefusalsAreConflictsWithTheirReason(t *testing.T) {
 	commit := func(t *testing.T, workspace, content string) {
 		sessionWorkspaceWrite(t, filepath.Join(workspace, "clash.txt"), content)

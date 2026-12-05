@@ -307,6 +307,55 @@ func (s *Service) executeCheckpointWorkspace(
 	return s.completeWorkspaceCheckpoint(ctx, op, req.SessionID, artifact)
 }
 
+// checkpointCandidatePreflight runs the export scan while the same candidate can still
+// be corrected. The temporary snapshot never becomes a checkpoint or an operation receipt.
+func (s *Service) checkpointCandidatePreflight(ctx context.Context, sessionID, turnID, candidate string) (string, error) {
+	unlock, err := s.lockAndReapAwaitingCandidateRuntime(ctx, sessionID, turnID, candidate)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	sess, err := s.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	job, err := workerproto.DecodeJobSpec(sess.JobDocument)
+	if err != nil || job.Source == nil || sess.RepositoryReadOnly || sess.WorkspaceTask == nil {
+		return "", checkpointRefusal("checkpoint preflight requires a bound writable workspace")
+	}
+	if err := requireSessionWorkspace(sess); err != nil {
+		return "", err
+	}
+	watched, stop, err := s.checkpointDiskContext(ctx, sess.Workspace, 0)
+	if err != nil {
+		return "", err
+	}
+	defer stop()
+	stageRoot := filepath.Join(s.stateRoot, "workspace-checkpoints", ".staging")
+	if err := os.MkdirAll(stageRoot, 0700); err != nil {
+		return "", err
+	}
+	stage, err := os.MkdirTemp(stageRoot, "preflight-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	snapshot, err := buildCheckpointSnapshot(watched, stage, sess, job.Source.RepositoryRef, turnID, func(ctx context.Context) (string, error) {
+		return s.pinCurrentSessionParent(ctx, sess)
+	})
+	if err != nil {
+		var refusal *session.Error
+		if errors.As(err, &refusal) && refusal.Code == session.CodeInvalidSessionState {
+			switch refusal.Detail {
+			case checkpointCredentialDetail, checkpointTaskCredentialDetail, checkpointLFSCredentialDetail:
+				return "credential_refused", nil
+			}
+		}
+		return "", err
+	}
+	return "clean", snapshot.bundle.Close()
+}
+
 func (s *Service) validateCheckpointSession(ctx context.Context, sess session.Session, expectedRevision int64) error {
 	if err := requireSessionWorkspace(sess); err != nil {
 		return err
@@ -335,13 +384,53 @@ func buildWorkspaceCheckpoint(
 	createdAt time.Time,
 	upstreamHead func(context.Context) (string, error),
 ) (workerproto.WorkspaceCheckpoint, workerproto.WorkspaceCheckpointBundleManifest, *os.File, error) {
-	base, err := sessionWorkspaceCommitContext(ctx, sess.Repository, sess.BaseCommit)
+	snapshot, err := buildCheckpointSnapshot(ctx, stage, sess, req.RepositoryRef, operationID, upstreamHead)
 	if err != nil {
 		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
 	}
+	manifest := snapshot.manifest
+	checkpoint := workerproto.WorkspaceCheckpoint{
+		Version: workerproto.WorkspaceCheckpointVersion, CheckpointRef: manifest.CheckpointRef,
+		SessionRef: req.SessionRef, PlacementGeneration: req.PlacementGeneration,
+		RepositoryRef: manifest.RepositoryRef, BaseRevision: manifest.BaseRevision, BranchRef: manifest.BranchRef,
+		CommittedRevision: manifest.CommittedRevision, CandidateTreeSHA256: manifest.CandidateTreeSHA256,
+		Task: workerproto.WorkspaceCheckpointTask{
+			QueueID: manifest.TaskProjection.QueueID, TaskID: manifest.TaskProjection.TaskID, ID: manifest.TaskProjection.ID,
+			State: manifest.TaskProjection.State, Subtasks: snapshot.subtasks, StateSHA256: manifest.TaskProjection.StateSHA256,
+		},
+		Gate:      workerproto.WorkspaceCheckpointGate{Status: "not_run"},
+		Bundle:    snapshot.identity,
+		CreatedAt: createdAt,
+	}
+	if err := checkpoint.Validate(); err != nil {
+		_ = snapshot.bundle.Close()
+		_ = os.Remove(snapshot.bundle.Name())
+		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+	}
+	return checkpoint, manifest, snapshot.bundle, nil
+}
+
+type checkpointSnapshot struct {
+	manifest workerproto.WorkspaceCheckpointBundleManifest
+	identity workerproto.WorkspaceCheckpointBundle
+	bundle   *os.File
+	subtasks []bool
+}
+
+func buildCheckpointSnapshot(
+	ctx context.Context,
+	stage string,
+	sess session.Session,
+	repositoryRef, operationID string,
+	upstreamHead func(context.Context) (string, error),
+) (checkpointSnapshot, error) {
+	base, err := sessionWorkspaceCommitContext(ctx, sess.Repository, sess.BaseCommit)
+	if err != nil {
+		return checkpointSnapshot{}, err
+	}
 	committed, err := sessionWorkspaceCommitContext(ctx, sess.Workspace, "HEAD")
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	if err := verifyUnchangedSessionSubmodules(ctx, sess.Repository, sess.Workspace, committed); err != nil {
 		if errors.Is(err, errSessionSubmodulesChanged) || errors.Is(err, errSessionSubmodulesTooDeep) {
@@ -349,27 +438,27 @@ func buildWorkspaceCheckpoint(
 		} else {
 			err = fmt.Errorf("nested work needs separate custody before checkpoint: %w", err)
 		}
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	branchBytes, truncated, err := runSessionWorkspaceGitWithEnvContext(ctx, sess.Workspace, 257, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if truncated {
 		err = checkpointRefusal("checkpoint branch exceeds its bound")
 	}
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	branch := strings.TrimSpace(string(branchBytes))
 	conflicts, truncated, err := runSessionWorkspaceGitWithEnvContext(ctx, sess.Workspace, 1, nil, "ls-files", "-u", "-z")
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	if truncated || len(conflicts) != 0 {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil,
+		return checkpointSnapshot{},
 			checkpointRefusal("checkpoint workspace contains unresolved Git conflicts")
 	}
 	repository, err := os.CreateTemp(stage, "repository-")
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	defer os.Remove(repository.Name())
 	defer repository.Close()
@@ -419,20 +508,20 @@ func buildWorkspaceCheckpoint(
 		}
 	}
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	size, err := repository.Seek(0, io.SeekCurrent)
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	content := workerproto.WorkspaceCheckpointBundleEntry{Entry: "repository.tar", SHA256: fmt.Sprintf("%x", digest.Sum(nil)), ByteSize: size}
 	untracked, err := checkpointUntrackedFiles(ctx, sess.Workspace, sess.WorkspaceTask.ID)
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	taskProjection, taskBlobs, subtasks, err := checkpointTaskProjection(ctx, sess)
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	candidate := checkpointSHA256(mustCheckpointJSON(struct {
 		Base      string                                     `json:"base"`
@@ -443,40 +532,22 @@ func buildWorkspaceCheckpoint(
 	checkpointRef := "checkpoint:" + checkpointSHA256([]byte(operationID + "\x00" + candidate + "\x00" + taskProjection.StateSHA256))[:32]
 	manifest := workerproto.WorkspaceCheckpointBundleManifest{
 		Version: workerproto.WorkspaceCheckpointVersion, CheckpointRef: checkpointRef,
-		RepositoryRef: req.RepositoryRef, BaseRevision: base, UpstreamRevision: upstream, BranchRef: branch,
+		RepositoryRef: repositoryRef, BaseRevision: base, UpstreamRevision: upstream, BranchRef: branch,
 		CommittedRevision: committed, CandidateTreeSHA256: candidate, Repository: &content, TrackedTree: tree,
 		UntrackedFiles: checkpointEntries(untracked), TaskProjection: taskProjection,
 	}
 	if err := manifest.ValidateForCapture(); err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	manifestBytes, err := json.Marshal(manifest)
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
 	bundle, bundleIdentity, err := writeWorkspaceCheckpointTar(ctx, manifestBytes, repository, content, untracked, taskBlobs)
 	if err != nil {
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
+		return checkpointSnapshot{}, err
 	}
-	checkpoint := workerproto.WorkspaceCheckpoint{
-		Version: workerproto.WorkspaceCheckpointVersion, CheckpointRef: checkpointRef,
-		SessionRef: req.SessionRef, PlacementGeneration: req.PlacementGeneration,
-		RepositoryRef: req.RepositoryRef, BaseRevision: base, BranchRef: branch,
-		CommittedRevision: committed, CandidateTreeSHA256: candidate,
-		Task: workerproto.WorkspaceCheckpointTask{
-			QueueID: taskProjection.QueueID, TaskID: taskProjection.TaskID, ID: taskProjection.ID,
-			State: taskProjection.State, Subtasks: subtasks, StateSHA256: taskProjection.StateSHA256,
-		},
-		Gate:      workerproto.WorkspaceCheckpointGate{Status: "not_run"},
-		Bundle:    bundleIdentity,
-		CreatedAt: createdAt,
-	}
-	if err := checkpoint.Validate(); err != nil {
-		_ = bundle.Close()
-		_ = os.Remove(bundle.Name())
-		return workerproto.WorkspaceCheckpoint{}, workerproto.WorkspaceCheckpointBundleManifest{}, nil, err
-	}
-	return checkpoint, manifest, bundle, nil
+	return checkpointSnapshot{manifest: manifest, identity: bundleIdentity, bundle: bundle, subtasks: subtasks}, nil
 }
 
 // checkpointUntrackedFiles lists the workspace's untracked files, leaving out only what the task

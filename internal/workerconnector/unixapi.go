@@ -145,7 +145,7 @@ func (a *UnixAPI) Forward(ctx context.Context, request Request, body io.Reader) 
 			httpRequest.Header.Set("Prefer", "respond-async")
 		}
 	}
-	if request.Method == http.MethodPost && workspaceRestorePath(httpRequest.URL.Path) {
+	if checkpointRequest(httpRequest) {
 		return a.checkpointAPI.Do(httpRequest)
 	}
 	client := *a.client
@@ -153,13 +153,17 @@ func (a *UnixAPI) Forward(ctx context.Context, request Request, body io.Reader) 
 	return client.Do(httpRequest)
 }
 
-func workspaceRestorePath(path string) bool {
-	path, ok := strings.CutPrefix(path, "/v1/sessions/")
+func checkpointRequest(request *http.Request) bool {
+	path, ok := strings.CutPrefix(request.URL.Path, "/v1/sessions/")
 	if !ok {
 		return false
 	}
-	id, ok := strings.CutSuffix(path, "/workspace/restore")
-	return ok && id != "" && !strings.Contains(id, "/")
+	id, suffix, ok := strings.Cut(path, "/")
+	if !ok || id == "" {
+		return false
+	}
+	return request.Method == http.MethodPost && suffix == "workspace/restore" ||
+		request.Method == http.MethodGet && suffix == "changes" && request.URL.Query().Has("checkpoint_turn")
 }
 
 func (a *UnixAPI) Do(ctx context.Context, request Request) (json.RawMessage, error) {

@@ -1237,10 +1237,24 @@ func (h *sessionHTTPHandler) extendBudget(w http.ResponseWriter, r *http.Request
 }
 
 func (h *sessionHTTPHandler) getChanges(w http.ResponseWriter, r *http.Request, sessionID string) {
-	if !sessionQueryOnly(w, r, "patch_offset", "patch_limit", "verification_turn", "candidate_sha256") {
+	if !sessionQueryOnly(w, r, "patch_offset", "patch_limit", "verification_turn", "checkpoint_turn", "candidate_sha256") {
 		return
 	}
 	query := r.URL.Query()
+	if query.Has("checkpoint_turn") {
+		turn, candidate := query.Get("checkpoint_turn"), query.Get("candidate_sha256")
+		if !validSessionHTTPPathID(turn) || len(candidate) != 64 || len(query) != 2 {
+			writeSessionHTTPError(w, http.StatusBadRequest, "invalid_request", "checkpoint preflight requires a turn and candidate digest without pagination")
+			return
+		}
+		verdict, err := h.service.checkpointCandidatePreflight(r.Context(), sessionID, turn, candidate)
+		if err != nil {
+			writeSessionServiceError(w, err)
+			return
+		}
+		writeSessionJSON(w, http.StatusOK, map[string]string{"checkpoint_preflight": verdict})
+		return
+	}
 	verifyInput := query.Has("verification_turn") || query.Has("candidate_sha256")
 	if verifyInput && (!validSessionHTTPPathID(query.Get("verification_turn")) || len(query.Get("candidate_sha256")) != 64 || len(query) != 2) {
 		writeSessionHTTPError(w, http.StatusBadRequest, "invalid_request", "source verification requires a turn and candidate digest without pagination")
