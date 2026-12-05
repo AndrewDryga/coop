@@ -661,8 +661,6 @@ func grokNativeEffort(effort string) error {
 
 func (grokAgent) AuthMarker() (file, envKey string) { return "auth.json", "XAI_API_KEY" }
 
-func (grokAgent) HostCredential() HostCredentialSpec { return HostCredentialSpec{} }
-
 // CredentialEnvKeys is grok's only token env var (the OIDC/auth-provider vars configure a
 // mechanism, not a token coop scopes).
 func (grokAgent) CredentialEnvKeys() []string { return []string{"XAI_API_KEY"} }

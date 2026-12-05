@@ -373,8 +373,7 @@ func warnRows(headline string, rows ...[2]string) {
 // that's gone). A preset ladder that still names the account is harmless: expandLadder skips a
 // target that isn't signed in.
 func (a *app) removeProfile(agent, name string, yes bool) (int, error) {
-	ag, ok := agents.Get(agent)
-	if !ok {
+	if _, ok := agents.Get(agent); !ok {
 		return 2, unknownAgentErr(agent, "coop credentials")
 	}
 	if err := a.requireProfile(agent, name); err != nil && !box.NativeAccountRemoved(a.cfg, agent, name) {
@@ -414,7 +413,6 @@ func (a *app) removeProfile(agent, name string, yes bool) (int, error) {
 	if err := box.RemoveNativeAccount(context.Background(), a.cfg, agent, name); err != nil {
 		return -1, fmt.Errorf("could not revoke %s account %q before removal: %w", title, name, err)
 	}
-	secretErr := box.RemoveHostCredential(a.cfg, ag, name)
 	profileErr := os.RemoveAll(dir)
 	// Its per-repository session history lives beside the profile, not in it (box/history.go). The
 	// homes are deleted only while no launch is working in one.
@@ -423,7 +421,7 @@ func (a *app) removeProfile(agent, name string, yes bool) (int, error) {
 		historyErr = os.RemoveAll(box.HistoryAccountRoot(a.cfg, agent, name))
 		release()
 	}
-	if err := errors.Join(secretErr, profileErr, historyErr); err != nil {
+	if err := errors.Join(profileErr, historyErr); err != nil {
 		// A partial delete is durable: never claim nothing was removed unless that is proved.
 		return -1, fmt.Errorf("could not finish removing %s account %q: %w", title, name, err)
 	}

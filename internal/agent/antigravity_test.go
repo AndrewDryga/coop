@@ -693,9 +693,6 @@ func TestAntigravityAdapterLayout(t *testing.T) {
 	if spec := antigravity.Effort(); spec.Style != EffortFlagSplit || spec.Flag != "--effort" || spec.Validate != nil {
 		t.Errorf("effort = %+v; agy judges the level itself", spec)
 	}
-	if spec := antigravity.HostCredential(); spec.Declared() {
-		t.Errorf("host credential = %+v, want none", spec)
-	}
 	if file, env := antigravity.AuthMarker(); file != "antigravity-cli/antigravity-oauth-token" || env != "GEMINI_API_KEY" {
 		t.Errorf("auth marker = %q, %q", file, env)
 	}

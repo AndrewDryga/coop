@@ -137,13 +137,6 @@ func TestSignedInAccountBesideOldLoginFilesIsNotRefused(t *testing.T) {
 			marker, _ := ag.AuthMarker()
 			home := cfg.AgentProfileDir(name, "work")
 			old := []string{filepath.Join(home, marker), filepath.Join(home, "oauth_creds.json")}
-			if ag.HostCredential().Declared() {
-				dir, err := hostCredentialDir(cfg, name, "work")
-				if err != nil {
-					t.Fatal(err)
-				}
-				old = append(old, filepath.Join(dir, ag.HostCredential().File))
-			}
 			for _, path := range old {
 				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 					t.Fatal(err)
@@ -157,11 +150,6 @@ func TestSignedInAccountBesideOldLoginFilesIsNotRefused(t *testing.T) {
 			}
 			if _, selected, err := previewNativeAuthority(t.Context(), cfg, ag, "work"); err != nil || !selected {
 				t.Errorf("previewNativeAuthority = %v, %v; want the signed-in account", selected, err)
-			}
-			if ag.HostCredential().Declared() {
-				if _, _, _, err := LoadHostCredential(cfg, ag, "work"); err != nil {
-					t.Errorf("LoadHostCredential = %v", err)
-				}
 			}
 			if !ProfileAuthed(cfg, name, "work") {
 				t.Error("the signed-in account did not count as signed in")

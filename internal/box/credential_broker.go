@@ -268,16 +268,6 @@ func effectiveCredentialEnv(cfg *config.Config, spec RunSpec, agent agents.Agent
 	for key, value := range spec.projectEnv {
 		values[key] = value
 	}
-	profileDir := cfg.AgentProfileDir(name, profile)
-	if hostCredentialSelected(agent, profileDir, markerPresent) {
-		key, value, found, err := LoadHostCredential(cfg, agent, profile)
-		if err != nil {
-			return nil, fmt.Errorf("load %s account %q credential: %w", agent.DisplayName(), profile, err)
-		}
-		if found {
-			values[key] = value
-		}
-	}
 	if profile == cfg.DefaultProfileOf(name) {
 		for key, value := range EnvFileValues(cfg.EnvFile()) {
 			values[key] = value

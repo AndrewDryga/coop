@@ -837,10 +837,7 @@ func validProfileName(name string) bool {
 	return !strings.ContainsAny(name, "/\\")
 }
 
-var (
-	readLoginSecret      = ui.ReadSecret
-	loginInputIsTerminal = func() bool { return ui.IsTerminal(os.Stdin) }
-)
+var loginInputIsTerminal = func() bool { return ui.IsTerminal(os.Stdin) }
 
 // loginTo runs an agent's sign-in flow in the box; its token persists in the agent's
 // config dir for the chosen credential. Shared by `coop login <provider>[@<account>]` and
@@ -884,10 +881,6 @@ func (a *app) loginTo(tool, profile string) (int, error) {
 	}
 	a.cfg.SetActiveProfile(tool, profile)
 	loginHandoff(tool, profile)
-	hostCredential := ag.HostCredential()
-	if hostCredential.Declared() {
-		return a.loginWithHostCredential(ag, profile)
-	}
 	previousLogin := a.loginProvider
 	originalConfig := a.cfg
 	stagingConfig, stagingRoot, err := box.NativeSignInStage(originalConfig)
@@ -954,29 +947,6 @@ func finishLogin(cfg *config.Config, tool, profile string) (int, error) {
 	}
 	loginResult(tool, profile, ready, madeDefault)
 	return 0, nil
-}
-
-func (a *app) loginWithHostCredential(ag agents.Agent, profile string) (int, error) {
-	spec := ag.HostCredential()
-	if !spec.Valid() {
-		return -1, fmt.Errorf("%s has an invalid host credential declaration", ag.DisplayName())
-	}
-	if spec.Instructions != "" {
-		ui.Note("%s\n", spec.Instructions)
-	}
-	secret, err := readLoginSecret(spec.Prompt)
-	if errors.Is(err, ui.ErrCancelled) { // Ctrl-C, or Ctrl-D before anything was typed
-		loginCancelled()
-		return interruptedStatus, nil
-	}
-	if err != nil {
-		return -1, err
-	}
-	defer clear(secret)
-	if err := box.SaveHostCredential(a.cfg, ag, profile, secret); err != nil {
-		return -1, err
-	}
-	return finishLogin(a.cfg, ag.Name(), profile)
 }
 
 // loginHandoff names the sign-in before host setup. Provider guidance belongs at launch.

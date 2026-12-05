@@ -467,5 +467,5 @@ func envKeysOutsideScope(cfg *config.Config, scope []string) map[string]bool {
 // writeMergedEnvFile renders deterministic project defaults followed by the trusted user env.
 // Later duplicate entries win in Docker env files, so agents/env remains authoritative.
 func writeMergedEnvFile(parent string, projectEnv map[string]string, userPath string, drop map[string]bool) (string, error) {
-	return writeComposedEnvFile(parent, projectEnv, nil, userPath, drop)
+	return writeComposedEnvFile(parent, projectEnv, userPath, drop)
 }

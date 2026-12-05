@@ -253,10 +253,6 @@ func (antigravityAgent) AuthMarker() (file, envKey string) {
 	return antigravityTokenFile, "GEMINI_API_KEY"
 }
 
-// HostCredential is zero: coop login antigravity is agy's own Google sign-in, and an API key comes
-// from the coop env file, as for Claude and Codex.
-func (antigravityAgent) HostCredential() HostCredentialSpec { return HostCredentialSpec{} }
-
 // CredentialEnvKeys: agy reads only GEMINI_API_KEY, and only with modelProvider "gemini".
 func (antigravityAgent) CredentialEnvKeys() []string { return []string{"GEMINI_API_KEY"} }
 

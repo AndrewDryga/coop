@@ -2231,10 +2231,8 @@ func prepareBoxEnvFileWithMarkers(cfg *config.Config, spec RunSpec, artifacts co
 			}
 		}
 	}
-	userEnv := map[string]string{}
 	if spec.Homes && fileExists(cfg.EnvFile()) {
 		userEnvFile = cfg.EnvFile()
-		userEnv = EnvFileValues(userEnvFile)
 	}
 	if spec.Login || cfg.Egress == "none" {
 		for _, name := range agents.Names() {
@@ -2245,13 +2243,9 @@ func prepareBoxEnvFileWithMarkers(cfg *config.Config, spec RunSpec, artifacts co
 			}
 		}
 	}
-	profileEnv, err := scopedHostCredentialEnv(cfg, spec, userEnv)
-	if err != nil {
-		return "", "", err
-	}
 	switch {
-	case len(projectEnv) > 0 || len(profileEnv) > 0:
-		p, err := writeComposedEnvFile(artifacts.parent, projectEnv, profileEnv, userEnvFile, drop)
+	case len(projectEnv) > 0:
+		p, err := writeComposedEnvFile(artifacts.parent, projectEnv, userEnvFile, drop)
 		if err != nil {
 			return "", "", fmt.Errorf("prepare project box env: %w", err)
 		}

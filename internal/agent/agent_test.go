@@ -887,10 +887,6 @@ func TestMetadata(t *testing.T) {
 		if primaryEnvCount != 1 {
 			t.Errorf("%s primary AuthMarker key %q appears %d times in CredentialEnvKeys", name, authEnv, primaryEnvCount)
 		}
-		// Every login is the client's own sign-in or an API key from the coop env file.
-		if a.HostCredential().Declared() {
-			t.Errorf("%s unexpectedly declares a host credential", name)
-		}
 		broker := a.CredentialBroker()
 		if broker.Declared() {
 			if !broker.Valid() || !seen[broker.CredentialEnv] {

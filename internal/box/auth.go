@@ -1,7 +1,6 @@
 package box
 
 import (
-	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -221,11 +220,10 @@ func writeFilteredEnvFile(parent, path string, drop map[string]bool) (string, er
 	return writeTempFile(parent, filteredEnvContent(data, drop))
 }
 
-// writeComposedEnvFile renders project defaults, then the selected account's Coop-owned key,
-// then the trusted user env. Provider credentials outside this box's scope are removed from both
-// configurable environment layers; project defaults must not bypass the same boundary as the
-// user's env file. The selected account's host key is handled separately by the broker.
-func writeComposedEnvFile(parent string, projectEnv, profileEnv map[string]string, userPath string, drop map[string]bool) (string, error) {
+// writeComposedEnvFile renders project defaults, then the trusted user env. Provider credentials
+// outside this box's scope are removed from both configurable environment layers; project defaults
+// must not bypass the same boundary as the user's env file.
+func writeComposedEnvFile(parent string, projectEnv map[string]string, userPath string, drop map[string]bool) (string, error) {
 	keys := make([]string, 0, len(projectEnv))
 	for key := range projectEnv {
 		keys = append(keys, key)
@@ -241,17 +239,6 @@ func writeComposedEnvFile(parent string, projectEnv, profileEnv map[string]strin
 		b.WriteString(projectEnv[key])
 		b.WriteByte('\n')
 	}
-	keys = keys[:0]
-	for key := range profileEnv {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		b.WriteString(key)
-		b.WriteByte('=')
-		b.WriteString(profileEnv[key])
-		b.WriteByte('\n')
-	}
 	if userPath != "" {
 		data, err := os.ReadFile(userPath)
 		if err != nil {
@@ -260,43 +247,6 @@ func writeComposedEnvFile(parent string, projectEnv, profileEnv map[string]strin
 		b.WriteString(filteredEnvContent(data, drop))
 	}
 	return writeTempFile(parent, b.String())
-}
-
-// scopedHostCredentialEnv loads only adapter-owned credentials for providers this box was
-// explicitly authorized to run. A provider-wide key for the effective default account retains
-// precedence; named profiles always use their own stored key.
-func scopedHostCredentialEnv(cfg *config.Config, spec RunSpec, userEnv map[string]string) (map[string]string, error) {
-	values := map[string]string{}
-	if spec.Login || cfg.Egress == "none" {
-		return values, nil
-	}
-	for _, name := range credentialScope(cfg, spec) {
-		if spec.native.selected(name) {
-			continue
-		}
-		ag, ok := agents.Get(name)
-		if !ok {
-			continue
-		}
-		profile := cfg.ActiveProfile(name)
-		profileDir := cfg.AgentProfileDir(name, profile)
-		if !hostCredentialSelected(ag, profileDir, profileMarkerPresent(ag, profileDir)) {
-			continue
-		}
-		spec := ag.HostCredential()
-		if profile == cfg.DefaultProfileOf(name) && strings.TrimSpace(userEnv[spec.EnvKey]) != "" {
-			continue
-		}
-		key, value, found, err := LoadHostCredential(cfg, ag, profile)
-		if err != nil {
-			return nil, fmt.Errorf("load %s account %q credential: %w", ag.DisplayName(), profile, err)
-		}
-		if !found {
-			continue
-		}
-		values[key] = value
-	}
-	return values, nil
 }
 
 // envFileBOM is the byte-order mark an editor may write at the start of the env file. Docker drops

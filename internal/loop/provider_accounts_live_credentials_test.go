@@ -146,11 +146,7 @@ func faultAccountLiveCopy(cfg *config.Config, selection liveprovider.Selection, 
 	}
 	marker, _ := ag.AuthMarker()
 	path := filepath.Join(profile, marker)
-	if ag.HostCredential().Declared() && apiKey {
-		if err := box.SaveHostCredential(cfg, ag, selection.Account, []byte(accountLiveInvalidKey)); err != nil {
-			return errors.New("write isolated invalid host key")
-		}
-	} else if _, err := os.Stat(path); err == nil {
+	if _, err := os.Stat(path); err == nil {
 		var value any
 		switch selection.Provider {
 		case "claude":
@@ -216,7 +212,7 @@ func faultAccountLiveCopy(cfg *config.Config, selection liveprovider.Selection, 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return errors.New("inspect isolated credential")
 	}
-	if canonical && !(ag.HostCredential().Declared() && apiKey) {
+	if canonical {
 		if err := box.ImportNativeSignIn(context.Background(), cfg, selection.Provider, selection.Account, profile); err != nil {
 			return errors.New("publish isolated invalid credential")
 		}

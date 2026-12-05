@@ -2001,15 +2001,6 @@ func cleanupProjectedAccount(privateRoot string, target agents.Target) error {
 	if name := provider.InstructionFile(); validArtifactName(name) {
 		err = (&sessionACPProjection{files: []string{filepath.Join(profile, name)}}).remove()
 	}
-	if provider.HostCredential().Declared() {
-		vault := filepath.Join(privateRoot, target.Provider, "host-credentials", account)
-		if pathErr := ensureNoSymlinkPath(vault); pathErr != nil {
-			return errors.Join(err, acpFailure(sessionACPCleanupError, "private host credential account is unsafe"))
-		}
-		if vaultErr := box.RemoveHostCredential(&config.Config{ConfigDir: privateRoot}, provider, account); vaultErr != nil {
-			err = errors.Join(err, acpFailure(sessionACPCleanupError, "projected API key cleanup failed"))
-		}
-	}
 	return err
 }
 
