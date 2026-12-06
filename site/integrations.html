@@ -545,7 +545,9 @@ format. Add your servers to it:</p>
   }
 }
 </code></pre></div>
-<p><code>playwright</code> and <code>github</code> are command servers that run in the box. <code>sentry</code> is a remote server.</p>
+<p><code>playwright</code> and <code>github</code> are command servers that run in the box. <code>sentry</code> is a remote server.
+With filtered networking, a remote server&#39;s <code>url</code> must be a plain <code>https://</code> address on port 443
+(see <a href="networking.html#mcp-servers">MCP servers in filtered runs</a>).</p>
 <h3 id="where-the-file-lives">Where the file lives</h3>
 <p>To use a file other than <code>~/.config/coop/agents/mcp.json</code>, set <code>COOP_MCP_FILE</code> to its absolute
 path:</p>

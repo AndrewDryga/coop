@@ -354,6 +354,10 @@ filtered box. The curated store isn't affected, and an open box downloads your p
 
 ### Filtered runs
 
+A filtered run takes a remote MCP server only when its `url` is a plain `https://` address on port
+443, with no user name, password, query string, fragment or `${…}` variable. Otherwise the launch
+stops and names the server. Change its URL, or start the run with `--egress open`.
+
 Bearer tokens for MCP servers stay outside filtered boxes. When a server in your MCP configuration
 uses `bearer_token_env_var`, as `sentry` does in this `~/.config/coop/agents/mcp.json`, co:op adds
 a route for it to the run's broker:

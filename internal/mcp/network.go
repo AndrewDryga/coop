@@ -36,7 +36,7 @@ func NetworkServers(snapshot []byte) ([]NetworkServer, error) {
 		return nil, err
 	}
 	if len(servers) > 64 {
-		return nil, errors.New("restricted MCP inventory exceeds its server limit")
+		return nil, errors.New("filtered networking takes at most 64 MCP servers")
 	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(snapshot, &root); err != nil {
@@ -85,18 +85,18 @@ func networkServer(name string, server server, raw json.RawMessage) (NetworkServ
 		parsed, err := url.Parse(server.URL)
 		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" ||
 			parsed.RawQuery != "" || parsed.Opaque != "" || parsed.Port() != "" && parsed.Port() != "443" || strings.ContainsAny(server.URL, "${\x00\r\n") {
-			return NetworkServer{}, errors.New("restricted MCP requires a literal HTTPS origin without embedded credentials or query routing")
+			return NetworkServer{}, errors.New("filtered networking takes only a plain https:// URL on port 443, with no user name, password, query string, fragment or ${} variable")
 		}
 		if shape.Transport == "" {
 			shape.Transport = "http"
 		}
 		if shape.Transport != "http" && shape.Transport != "sse" || server.Command != "" {
-			return NetworkServer{}, errors.New("unsupported or ambiguous restricted MCP transport")
+			return NetworkServer{}, errors.New("filtered networking takes a remote server of type http or sse, with a url and no command")
 		}
 		shape.URL = server.URL
 		if server.BearerTokenEnvVar != "" {
 			if !validBearerReference(server.BearerTokenEnvVar) {
-				return NetworkServer{}, errors.New("unsupported restricted MCP bearer reference")
+				return NetworkServer{}, errors.New("bearer_token_env_var must name a variable in capital letters, digits and underscores")
 			}
 			shape.Auth, shape.BearerReference = "bearer-env", server.BearerTokenEnvVar
 		}
@@ -106,11 +106,11 @@ func networkServer(name string, server server, raw json.RawMessage) (NetworkServ
 		}
 	case server.Command != "":
 		if shape.Transport != "" && shape.Transport != "stdio" {
-			return NetworkServer{}, errors.New("unsupported restricted MCP local transport")
+			return NetworkServer{}, errors.New("filtered networking takes a command server of type stdio")
 		}
 		shape.Transport = "stdio"
 	default:
-		return NetworkServer{}, errors.New("restricted MCP server has no usable transport")
+		return NetworkServer{}, errors.New("the server has neither a url nor a command")
 	}
 	return shape, nil
 }
@@ -124,7 +124,7 @@ func literalNetworkDefinition(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err := decoder.Decode(&definition); err != nil {
-		return errors.New("invalid restricted MCP definition")
+		return errors.New("the server's definition is not valid JSON")
 	}
 	at, found := interpolatedAt(definition, "")
 	if !found {

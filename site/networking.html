@@ -567,6 +567,9 @@ without download links, so Codex has nothing to fetch and your account&#39;s plu
 filtered box. The curated store isn&#39;t affected, and an open box downloads your plugins as usual.</p>
 </section><section class="doc-section reference-section" id="mcp-servers"><h2>MCP servers</h2>
 <h3 id="filtered-runs">Filtered runs</h3>
+<p>A filtered run takes a remote MCP server only when its <code>url</code> is a plain <code>https://</code> address on port
+443, with no user name, password, query string, fragment or <code>${…}</code> variable. Otherwise the launch
+stops and names the server. Change its URL, or start the run with <code>--egress open</code>.</p>
 <p>Bearer tokens for MCP servers stay outside filtered boxes. When a server in your MCP configuration
 uses <code>bearer_token_env_var</code>, as <code>sentry</code> does in this <code>~/.config/coop/agents/mcp.json</code>, co:op adds
 a route for it to the run&#39;s broker:</p>

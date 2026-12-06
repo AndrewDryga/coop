@@ -417,6 +417,8 @@ format. Add your servers to it:
 ```
 
 `playwright` and `github` are command servers that run in the box. `sentry` is a remote server.
+With filtered networking, a remote server's `url` must be a plain `https://` address on port 443
+(see [MCP servers in filtered runs](networking.md#mcp-servers)).
 
 ### Where the file lives
 

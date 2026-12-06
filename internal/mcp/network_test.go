@@ -82,7 +82,7 @@ func TestNetworkServersRefuseByServerName(t *testing.T) {
 		},
 		"a url that is not https": {
 			`"qa-http":{"url":"http://mcp.example.com"}`,
-			[]string{`MCP server "qa-http"`, "literal HTTPS origin"},
+			[]string{`MCP server "qa-http"`, "plain https:// URL on port 443"},
 			nil,
 		},
 		"a helper that signs in": {
@@ -92,12 +92,12 @@ func TestNetworkServersRefuseByServerName(t *testing.T) {
 		},
 		"a transport it cannot route": {
 			`"qa-ws":{"type":"websocket","url":"https://mcp.example.com"}`,
-			[]string{`MCP server "qa-ws"`, "transport"},
+			[]string{`MCP server "qa-ws"`, "of type http or sse"},
 			nil,
 		},
 		"a server with nothing to start": {
 			`"qa-empty":{"type":"http"}`,
-			[]string{`MCP server "qa-empty"`, "no usable transport"},
+			[]string{`MCP server "qa-empty"`, "neither a url nor a command"},
 			nil,
 		},
 	} {
