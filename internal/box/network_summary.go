@@ -265,6 +265,13 @@ func networkInstructionNote(policy egress.Snapshot, controllerJob bool) string {
 	b.WriteString("This box can reach ONLY these destinations. Everything else is refused at its boundary,\n")
 	b.WriteString("and a refusal is that rule — not a broken tool, a dead host or a DNS fault. Don't work around it.\n")
 	destinations, omitted := noteDestinations(policy)
+	// A signed-in account's provider is reached through Coop's broker, not a rule, so no grant names
+	// it; without this line the list can be empty and read as "nothing at all".
+	if !slices.ContainsFunc(policy.Grants, func(grant egress.Grant) bool {
+		return slices.ContainsFunc(grant.Origins, func(origin egress.Origin) bool { return origin.Kind == "provider" })
+	}) {
+		destinations = append([]string{"the agent's own provider, which Coop reaches for it"}, destinations...)
+	}
 	for _, line := range destinations {
 		b.WriteString("- " + line + "\n")
 	}

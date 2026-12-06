@@ -200,6 +200,22 @@ func TestInstructionNoteForAControllerJobNamesNoProjectRemedy(t *testing.T) {
 	}
 }
 
+// A brokered account's provider has no grant, so a run with no project rules still lists it, and the
+// list is never empty; a provider bundle in the policy names the provider itself.
+func TestInstructionNoteNamesTheBrokeredProvider(t *testing.T) {
+	note := networkInstructionNote(egress.Snapshot{Mode: egress.Filtered}, false)
+	if !strings.Contains(note, "- the agent's own provider, which Coop reaches for it\n") {
+		t.Errorf("a run with no rules lists nothing it can reach:\n%s", note)
+	}
+	withBundle := networkInstructionNote(egress.Snapshot{Mode: egress.Filtered, Grants: []egress.Grant{
+		{ID: "1", Rule: egress.Rule{To: egress.Destination{Domain: "api.anthropic.com"}, Protocol: "tls", Ports: []int{443}},
+			Origins: []egress.Origin{{Kind: "provider", Provider: "claude"}}},
+	}}, false)
+	if strings.Contains(withBundle, "agent's own provider") || !strings.Contains(withBundle, "claude core endpoints") {
+		t.Errorf("a provider bundle should name the provider once:\n%s", withBundle)
+	}
+}
+
 func TestInstructionNoteIsOnlyForFilteredRuns(t *testing.T) {
 	for _, mode := range []egress.Mode{egress.Open, egress.None, ""} {
 		if note := networkInstructionNote(egress.Snapshot{Mode: mode}, false); note != "" {
