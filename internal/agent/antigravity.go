@@ -217,14 +217,15 @@ func (antigravityAgent) EffortEnv() string { return "" }
 // AGENTS.md itself. It also reads GEMINI.md, so a project needs no second name for the same file.
 func (antigravityAgent) InstructionFile() string { return "AGENTS.md" }
 
-// NativeSubagents: agy loads user subagents from ~/.gemini/config/agents/<name>.md.
+// NativeSubagents: agy loads user subagents from ~/.gemini/config/agents/<name>.md. agy 1.5.24 drops
+// a definition that has a model line, even one naming a catalog model, so a native role runs on the
+// lead's model and effort.
 func (antigravityAgent) NativeSubagents() NativeSubagentSupport {
-	return NativeSubagentSupport{HomeDir: ".gemini/config/agents", Render: renderAntigravitySubagent}
+	return NativeSubagentSupport{HomeDir: ".gemini/config/agents", Render: renderAntigravitySubagent, NoModel: true}
 }
 
 func renderAntigravitySubagent(role NativeSubagent) (filename, content string) {
-	return role.Name + ".md", nativeMarkdown(role.Prompt, [2]string{"name", role.Name},
-		[2]string{"description", role.Description}, [2]string{"model", role.Model})
+	return role.Name + ".md", nativeMarkdown(role.Prompt, [2]string{"name", role.Name}, [2]string{"description", role.Description})
 }
 
 // Scaffold: agy reads a project's skills, subagents and workflows from .agents/.

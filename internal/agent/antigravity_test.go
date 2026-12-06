@@ -702,8 +702,9 @@ func TestAntigravityAdapterLayout(t *testing.T) {
 	if login := antigravity.Login(nil); !slices.Equal(login, []string{"agy", "acp", "--login"}) {
 		t.Errorf("login = %v", login)
 	}
+	// agy drops a definition that names a model, so the file never carries one.
 	file, content := antigravity.NativeSubagents().Render(NativeSubagent{Name: "coop-fast", Description: "Use for: edits.", Model: "gemini-3.8-flash", Prompt: "Be quick."})
-	if file != "coop-fast.md" || !strings.Contains(content, "name: coop-fast\n") || !strings.HasSuffix(content, "Be quick.\n") {
+	if file != "coop-fast.md" || !strings.Contains(content, "name: coop-fast\n") || !strings.HasSuffix(content, "Be quick.\n") || strings.Contains(content, "model") {
 		t.Errorf("subagent %s =\n%s", file, content)
 	}
 }

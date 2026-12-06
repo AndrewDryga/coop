@@ -879,7 +879,9 @@ starting the agent.</p>
 <p>A native role runs inside the lead&#39;s session, so every target in the lead&#39;s list must use that
 role&#39;s provider. If one doesn&#39;t, co:op stops before launch and reports which role to change.
 co:op generates the <code>coop-&lt;role&gt;</code> subagent for any of the four agents, in that agent&#39;s own
-format, from the role&#39;s model, <code>when</code> hints and prompt. The subagent exists only in the box, and
+format, from the role&#39;s model, <code>when</code> hints and prompt. An Antigravity subagent always runs on the
+lead&#39;s model and effort, so co:op stops before launch if its role&#39;s <code>agent:</code> sets either one.
+The subagent exists only in the box, and
 the <code>.gitignore</code> rule from <code>coop init</code> keeps Claude&#39;s generated files out of commits. To use a
 subagent the lead&#39;s agent already has, set <code>subagent: &lt;name&gt;</code>.</p>
 <p><code>coop presets init</code> writes starter prompts to <code>roles/lead.md</code>, <code>roles/thinker.md</code>,

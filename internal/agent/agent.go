@@ -269,6 +269,9 @@ type NativeSubagentSupport struct {
 	HomeDir string
 	Render  func(NativeSubagent) (filename, content string)
 	Effort  func(effort string) error
+	// NoModel marks a format that cannot name a model: the subagent runs on the lead's model, so a
+	// role that sets one is refused.
+	NoModel bool
 }
 
 // anyNativeEffort is the Effort check for a format that carries whatever effort the target itself

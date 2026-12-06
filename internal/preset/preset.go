@@ -586,9 +586,13 @@ func loadRole(name string, y yamlRole, readFile func(string) ([]byte, error)) (R
 			return bad(fmt.Sprintf("%s is native, but %s has no in-session subagents.", role, r.Primary().Provider),
 				"Use mode: consult or delegate.")
 		}
+		if model := r.Primary().Model; model != "" && support.NoModel {
+			return bad(fmt.Sprintf("%s is native with the model %s, but %s subagents run on the lead's model.", role, model, r.Primary().Provider),
+				"Drop :"+model+" from its agent, or use mode: consult or delegate.")
+		}
 		if effort := r.Primary().Effort; effort != "" {
 			if support.Effort == nil {
-				return bad(fmt.Sprintf("%s is native with effort %s, but a %s subagent cannot set its own effort.", role, effort, r.Primary().Provider),
+				return bad(fmt.Sprintf("%s is native with effort %s, but %s subagents cannot set their own effort.", role, effort, r.Primary().Provider),
 					"Drop /"+effort+" from its agent, or use mode: consult or delegate.")
 			}
 			if err := support.Effort(effort); err != nil {

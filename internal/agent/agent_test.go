@@ -339,12 +339,12 @@ func TestNativeSubagentCapabilityIsAdapterOwned(t *testing.T) {
 		Effort: "high", Prompt: "Think hard: say \"why\" first.\n\n- then: the plan"}
 	for _, test := range []struct {
 		provider, home, file string
-		effort               bool
+		effort, model        bool
 	}{
-		{"claude", ".claude/agents", "coop-thinker.md", true},
-		{"codex", ".codex/agents", "coop-thinker.toml", true},
-		{"antigravity", ".gemini/config/agents", "coop-thinker.md", false},
-		{"grok", ".grok/agents", "coop-thinker.md", true},
+		{"claude", ".claude/agents", "coop-thinker.md", true, true},
+		{"codex", ".codex/agents", "coop-thinker.toml", true, true},
+		{"antigravity", ".gemini/config/agents", "coop-thinker.md", false, false},
+		{"grok", ".grok/agents", "coop-thinker.md", true, true},
 	} {
 		t.Run(test.provider, func(t *testing.T) {
 			a, ok := Get(test.provider)
@@ -352,12 +352,15 @@ func TestNativeSubagentCapabilityIsAdapterOwned(t *testing.T) {
 				t.Fatalf("agent %q not registered", test.provider)
 			}
 			support := a.NativeSubagents()
-			if support.Render == nil || support.HomeDir != test.home || (support.Effort != nil) != test.effort {
-				t.Fatalf("native support = home %q, renders %v, carries effort %v", support.HomeDir, support.Render != nil, support.Effort != nil)
+			if support.Render == nil || support.HomeDir != test.home || (support.Effort != nil) != test.effort || support.NoModel == test.model {
+				t.Fatalf("native support = home %q, renders %v, carries effort %v, carries no model %v", support.HomeDir, support.Render != nil, support.Effort != nil, support.NoModel)
 			}
 			rendered := role
 			if !test.effort {
 				rendered.Effort = ""
+			}
+			if !test.model {
+				rendered.Model = ""
 			}
 			file, content := support.Render(rendered)
 			if file != test.file {
@@ -385,7 +388,7 @@ func TestNativeSubagentCapabilityIsAdapterOwned(t *testing.T) {
 				}
 				got.Prompt = strings.TrimSuffix(body, "\n")
 			}
-			if got.Name != role.Name || got.Description != role.Description || got.Model != role.Model ||
+			if got.Name != role.Name || got.Description != role.Description || got.Model != rendered.Model ||
 				got.Effort != rendered.Effort || got.Prompt != role.Prompt {
 				t.Fatalf("rendering does not read back as the role: %+v\n%s", got, content)
 			}
