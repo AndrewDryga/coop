@@ -293,7 +293,8 @@ co:op recording the change. Sign in with `coop login <agent>` instead of passing
 co:op also turns off the agent's own web search and fetch tools in every trial, including in
 consultations and delegated work that co:op manages. Terminal, file and editing tools stay
 available. This is a setting the client follows, not a network block, so it won't stop a model
-from making its own authenticated provider requests. Regular co:op runs keep their web tools.
+from making its own authenticated provider requests. Antigravity has no such setting, so its
+provider broker refuses the web search request instead. Regular co:op runs keep their web tools.
 
 Before any trial starts, co:op saves private copies of the inputs and verifiers that `suite.yaml`
 lists. The run uses those copies, so later edits to the suite can't change its cases or its

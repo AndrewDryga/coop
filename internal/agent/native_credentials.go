@@ -97,6 +97,9 @@ type NativeBrokerRoute struct {
 	SetsPointer, UsesPointer  string
 	// Alias the selected identity in account discovery without changing routing.
 	AccountResponse *NativeBrokerAccountResponse
+	// WebSearch marks a route only the client's web search uses. An eval trial, which must not
+	// search the web, runs without it.
+	WebSearch bool
 }
 
 // Literal object keys for one bounded selected-identity projection, not JSON paths.

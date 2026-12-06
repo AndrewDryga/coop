@@ -149,7 +149,7 @@ func planNativeAccounts(ctx context.Context, cfg *config.Config, rt runtime.Runt
 				seed.Env[key] = value
 			}
 		}
-		routes, err := native.Broker.Routes(record.Selection)
+		routes, err := nativeBrokerRoutes(cfg, native, record.Selection)
 		if err != nil {
 			return nil, err
 		}
@@ -600,6 +600,16 @@ func (r *nativeRun) agentArgs(artifacts compositionArtifactOps) ([]string, error
 		args = append(args, "-e", secret.name+"="+secret.decoy)
 	}
 	return args, nil
+}
+
+// nativeBrokerRoutes are the requests an account's broker forwards in this run. An eval trial must
+// not search the web, so it runs without the routes only a client's web search uses.
+func nativeBrokerRoutes(cfg *config.Config, native agents.NativeCredentialSpec, selection string) ([]agents.NativeBrokerRoute, error) {
+	routes, err := native.Broker.Routes(selection)
+	if err != nil || !cfg.EvalDisableWebTools {
+		return routes, err
+	}
+	return slices.DeleteFunc(routes, func(route agents.NativeBrokerRoute) bool { return route.WebSearch }), nil
 }
 
 func publicDownloadOrigin(routes []agents.NativeBrokerRoute, host string) bool {

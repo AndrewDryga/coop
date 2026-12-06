@@ -307,14 +307,19 @@ const antigravityCodeAssist = "daily-cloudcode-pa.googleapis.com"
 func antigravityBrokerRoutes(selection string) ([]NativeBrokerRoute, error) {
 	switch selection {
 	case antigravityAPIKey:
+		// search_web asks a small model to answer with Google Search grounding in one
+		// generateContent call; every turn of the conversation streams.
 		return []NativeBrokerRoute{{Host: "generativelanguage.googleapis.com", Method: "POST", Path: "/v1beta/models/", Segment: "token",
-			Suffix: ":streamGenerateContent", Query: "alt=sse", Header: "X-Goog-Api-Key"}}, nil
+			Suffix: ":streamGenerateContent", Query: "alt=sse", Header: "X-Goog-Api-Key"},
+			{Host: "generativelanguage.googleapis.com", Method: "POST", Path: "/v1beta/models/", Segment: "token",
+				Suffix: ":generateContent", Header: "X-Goog-Api-Key", WebSearch: true}}, nil
 	case antigravityOAuth:
 		var out []NativeBrokerRoute
 		for _, operation := range antigravityCodeAssistOperations {
 			out = append(out, NativeBrokerRoute{Host: antigravityCodeAssist, Method: "POST", Path: "/v1internal:" + operation, Header: "Authorization", HeaderPrefix: "Bearer "})
 		}
 		out = append(out, NativeBrokerRoute{Host: antigravityCodeAssist, Method: "POST", Path: "/v1internal:streamGenerateContent", Query: "alt=sse", Header: "Authorization", HeaderPrefix: "Bearer "},
+			NativeBrokerRoute{Host: antigravityCodeAssist, Method: "POST", Path: "/v1internal:generateContent", Header: "Authorization", HeaderPrefix: "Bearer ", WebSearch: true},
 			NativeBrokerRoute{Host: "www.googleapis.com", Method: "GET", Path: "/oauth2/v2/userinfo", Header: "Authorization", HeaderPrefix: "Bearer "})
 		return out, nil
 	default:

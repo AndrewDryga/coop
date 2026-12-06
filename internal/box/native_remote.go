@@ -58,7 +58,7 @@ func planRemoteNativeAccounts(ctx context.Context, cfg *config.Config, spec RunS
 				seed.Env[k] = v
 			}
 		}
-		routes, err := native.Broker.Routes(grant.Selection)
+		routes, err := nativeBrokerRoutes(cfg, native, grant.Selection)
 		if err != nil {
 			return nil, err
 		}

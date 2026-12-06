@@ -1189,3 +1189,23 @@ func TestNativeRunRefusesAgysTelemetryHostOnlyInAnOpenBox(t *testing.T) {
 		})
 	}
 }
+
+// An eval trial must not search the web, so its broker forwards none of the requests only a
+// client's web search makes; every other run forwards them, so agy's search_web works.
+func TestNativeBrokerRoutesDropWebSearchOnlyInAnEval(t *testing.T) {
+	antigravity, _ := agents.Get("antigravity")
+	native := antigravity.NativeCredentials()
+	for _, selection := range []string{"oauth-personal", "gemini-api-key"} {
+		for _, eval := range []bool{false, true} {
+			routes, err := nativeBrokerRoutes(&config.Config{EvalDisableWebTools: eval}, native, selection)
+			if err != nil {
+				t.Fatal(err)
+			}
+			search := slices.ContainsFunc(routes, func(route agents.NativeBrokerRoute) bool { return route.WebSearch })
+			stream := slices.ContainsFunc(routes, func(route agents.NativeBrokerRoute) bool { return strings.Contains(route.Path+route.Suffix, "streamGenerateContent") })
+			if search == eval || !stream {
+				t.Errorf("%s eval=%v: web search route %v, conversation route %v", selection, eval, search, stream)
+			}
+		}
+	}
+}

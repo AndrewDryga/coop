@@ -406,7 +406,8 @@ co:op recording the change. Sign in with <code>coop login &lt;agent&gt;</code> i
 <p>co:op also turns off the agent&#39;s own web search and fetch tools in every trial, including in
 consultations and delegated work that co:op manages. Terminal, file and editing tools stay
 available. This is a setting the client follows, not a network block, so it won&#39;t stop a model
-from making its own authenticated provider requests. Regular co:op runs keep their web tools.</p>
+from making its own authenticated provider requests. Antigravity has no such setting, so its
+provider broker refuses the web search request instead. Regular co:op runs keep their web tools.</p>
 <p>Before any trial starts, co:op saves private copies of the inputs and verifiers that <code>suite.yaml</code>
 lists. The run uses those copies, so later edits to the suite can&#39;t change its cases or its
 workload fingerprint. The copies must fit within 2 GiB and 200,000 entries, or co:op refuses the

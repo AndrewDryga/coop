@@ -432,10 +432,13 @@ func TestAntigravityBrokerRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The conversation streams; search_web's one grounded call is a plain generateContent.
 	if want := []NativeBrokerRoute{{Host: "generativelanguage.googleapis.com", Method: "POST", Path: "/v1beta/models/", Segment: "token",
-		Suffix: ":streamGenerateContent", Query: "alt=sse", Header: "X-Goog-Api-Key"}}; !slices.EqualFunc(routes, want, func(a, b NativeBrokerRoute) bool {
+		Suffix: ":streamGenerateContent", Query: "alt=sse", Header: "X-Goog-Api-Key"},
+		{Host: "generativelanguage.googleapis.com", Method: "POST", Path: "/v1beta/models/", Segment: "token",
+			Suffix: ":generateContent", Header: "X-Goog-Api-Key", WebSearch: true}}; !slices.EqualFunc(routes, want, func(a, b NativeBrokerRoute) bool {
 		return a.Host == b.Host && a.Method == b.Method && a.Path == b.Path && a.Segment == b.Segment && a.Suffix == b.Suffix &&
-			a.Query == b.Query && a.Header == b.Header && a.HeaderPrefix == b.HeaderPrefix && !a.CredentialFree
+			a.Query == b.Query && a.Header == b.Header && a.HeaderPrefix == b.HeaderPrefix && !a.CredentialFree && a.WebSearch == b.WebSearch
 	}) {
 		t.Fatalf("API-key routes = %+v", routes)
 	}
@@ -449,7 +452,11 @@ func TestAntigravityBrokerRoutes(t *testing.T) {
 		if route.Header != "Authorization" || route.HeaderPrefix != "Bearer " || route.CredentialFree {
 			t.Errorf("route %s%s does not send the account's bearer: %+v", route.Host, route.Path, route)
 		}
-		paths = append(paths, route.Method+" "+route.Host+route.Path+"?"+route.Query)
+		path := route.Method + " " + route.Host + route.Path + "?" + route.Query
+		if route.WebSearch {
+			path += " (web search)"
+		}
+		paths = append(paths, path)
 	}
 	want := []string{
 		"POST daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist?",
@@ -461,6 +468,7 @@ func TestAntigravityBrokerRoutes(t *testing.T) {
 		"POST daily-cloudcode-pa.googleapis.com/v1internal:listExperiments?",
 		"POST daily-cloudcode-pa.googleapis.com/v1internal:writeTrajectoryAcls?",
 		"POST daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse",
+		"POST daily-cloudcode-pa.googleapis.com/v1internal:generateContent? (web search)",
 		"GET www.googleapis.com/oauth2/v2/userinfo?",
 	}
 	if !slices.Equal(paths, want) {

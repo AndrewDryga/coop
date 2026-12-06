@@ -22,7 +22,8 @@
   Google sign-in or a Gemini API key. Antigravity's telemetry has no off switch outside editor
   sessions, so co:op keeps it from `play.googleapis.com`: filtered networking blocks it, and in open
   networking the provider broker refuses it. `coop usage` shows the
-  Google account's quota and prices the history in Antigravity's transcripts. `coop init` links
+  Google account's quota and prices the history in Antigravity's transcripts. Its `search_web` tool
+  works in a box, and an evaluation trial turns it off. `coop init` links
   `.agents/skills` for Antigravity and no longer creates `GEMINI.md`.
 
 - **Plain `coop acp` tries Antigravity before Codex.** Without a target, an editor session starts
