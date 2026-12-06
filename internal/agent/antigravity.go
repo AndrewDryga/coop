@@ -2,7 +2,10 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -301,7 +304,63 @@ func (antigravityAgent) ACPMCPServers(MCPConfig, string, func(string) (string, b
 	return mcp.SessionServers{}, nil
 }
 
-func (antigravityAgent) EnsureDefaults(*config.Config, string) error { return nil }
+// EnsureDefaults answers agy's first-run screens the way agy suggests: its terminal color scheme
+// (agy's default, which it stores nowhere), the terms accepted, and the mounted repository trusted.
+// agy records the first two as finished onboarding in cache/onboarding.json and the trust in
+// settings.json. The data-use choice on the terms screen lives in the Google account, so skipping
+// the screen leaves that setting as it is.
+func (a antigravityAgent) EnsureDefaults(cfg *config.Config, workdir string) error {
+	return a.RefreshDefaults(cfg, workdir)
+}
+
+// RefreshDefaults fills the same answers before every launch: a fork is a new folder in its
+// project's shared home, which the seed never trusted.
+func (a antigravityAgent) RefreshDefaults(cfg *config.Config, workdir string) error {
+	home, err := cfg.AgentSettingsDir(a.Name())
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(home, antigravityState)
+	onboarding := filepath.Join(dir, "cache", "onboarding.json")
+	om, _, err := readJSONDefaults(onboarding)
+	if err != nil {
+		return err
+	}
+	settings := filepath.Join(dir, "settings.json")
+	sm, _, err := readJSONDefaults(settings)
+	if err != nil {
+		return err
+	}
+	onboarded := ensureTrue(om, "onboardingComplete")
+	if ensureTrue(om, "consumerOnboardingComplete") {
+		onboarded = true
+	}
+	if onboarded {
+		if err := os.MkdirAll(filepath.Dir(onboarding), 0o700); err != nil {
+			return fmt.Errorf("create Antigravity defaults directory: %w", err)
+		}
+		if err := writeJSONFile(onboarding, om, 0o600); err != nil {
+			return err
+		}
+	}
+	if workdir == "" || !ensureAntigravityTrust(sm, workdir) {
+		return nil
+	}
+	return writeJSONFile(settings, sm, 0o600)
+}
+
+// ensureAntigravityTrust adds workdir to settings.json's trustedWorkspaces, keeping every entry
+// already there. It reports whether it added it.
+func ensureAntigravityTrust(m map[string]any, workdir string) bool {
+	trusted, _ := m["trustedWorkspaces"].([]any)
+	for _, entry := range trusted {
+		if entry == workdir {
+			return false
+		}
+	}
+	m["trustedWorkspaces"] = append(trusted, workdir)
+	return true
+}
 func (antigravityAgent) DefaultsPublication(*config.Config) ([]ConfigPublication, error) {
 	return nil, nil
 }

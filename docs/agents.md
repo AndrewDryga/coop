@@ -195,10 +195,13 @@ After you sign in, an agent starts without setup prompts. co:op answers them in 
 | --- | --- |
 | Claude | the theme, and the folder-trust and bypass warnings |
 | Codex | "trust this directory?" |
-| Antigravity | none |
+| Antigravity | the color scheme, the terms of service and folder trust |
 | Grok | folder trust |
 
 co:op marks the mounted repository as trusted because the box limits what the agent can reach.
+For Antigravity it keeps agy's default color scheme and accepts the terms. agy stores the
+data-use choice from its terms screen in your Google account, and co:op leaves that setting
+unchanged.
 
 ## Several accounts and failover
 

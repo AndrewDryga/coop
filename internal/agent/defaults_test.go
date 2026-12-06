@@ -485,3 +485,75 @@ func TestParseJSONDefaultsGuards(t *testing.T) {
 		t.Errorf("valid object = %v, blank %v, %v", values, blank, err)
 	}
 }
+
+// agy's first-run screens are answered with its own suggestions: onboarding finished in
+// cache/onboarding.json, and each folder a launch mounts added to settings.json's trustedWorkspaces.
+func TestAntigravityDefaultsAnswerFirstRunScreens(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	dir := filepath.Join(cfg.AgentDir("antigravity"), "antigravity-cli")
+	onboarding, settings := filepath.Join(dir, "cache", "onboarding.json"), filepath.Join(dir, "settings.json")
+	if err := (antigravityAgent{}).EnsureDefaults(cfg, "/work/app"); err != nil {
+		t.Fatal(err)
+	}
+	o := readJSONMap(t, onboarding)
+	if o["onboardingComplete"] != true || o["consumerOnboardingComplete"] != true {
+		t.Errorf("onboarding.json = %v, want onboarding finished", o)
+	}
+	if s := readJSONMap(t, settings); len(s) != 1 || len(s["trustedWorkspaces"].([]any)) != 1 || s["trustedWorkspaces"].([]any)[0] != "/work/app" {
+		t.Errorf("settings.json = %v, want only the folder trusted", s)
+	}
+	for _, path := range []string{onboarding, settings} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode = %v, %v; want 0600 as agy writes it", path, info, err)
+		}
+	}
+
+	// A fork is a new folder in the same home: it is trusted beside the first, and the launcher's
+	// own keys stay.
+	if err := os.WriteFile(settings, []byte(`{"modelProvider":"gemini","trustedWorkspaces":["/work/app"],"colorScheme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refresher, ok := Agent(antigravityAgent{}).(DefaultsRefresher)
+	if !ok {
+		t.Fatal("Antigravity does not refresh its defaults at launch")
+	}
+	if err := refresher.RefreshDefaults(cfg, "/work/app-forks/qa1"); err != nil {
+		t.Fatal(err)
+	}
+	s := readJSONMap(t, settings)
+	if trusted, _ := s["trustedWorkspaces"].([]any); len(trusted) != 2 || trusted[0] != "/work/app" || trusted[1] != "/work/app-forks/qa1" {
+		t.Errorf("trustedWorkspaces = %v, want the first folder then the fork", s["trustedWorkspaces"])
+	}
+	if s["modelProvider"] != "gemini" || s["colorScheme"] != "dark" {
+		t.Errorf("settings.json lost its own keys: %v", s)
+	}
+
+	// Nothing missing: neither file is rewritten.
+	before := map[string]os.FileInfo{}
+	for _, path := range []string{onboarding, settings} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[path] = info
+	}
+	if err := refresher.RefreshDefaults(cfg, "/work/app-forks/qa1"); err != nil {
+		t.Fatal(err)
+	}
+	for path, info := range before {
+		if after, err := os.Stat(path); err != nil || !os.SameFile(info, after) || !after.ModTime().Equal(info.ModTime()) {
+			t.Errorf("a refresh with nothing missing rewrote %s (%v)", path, err)
+		}
+	}
+
+	// A settings file agy cannot parse is refused, never replaced.
+	if err := os.WriteFile(settings, []byte(`{"trustedWorkspaces":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := refresher.RefreshDefaults(cfg, "/work/other"); err == nil || !strings.Contains(err.Error(), "parse") {
+		t.Errorf("RefreshDefaults over broken JSON = %v, want a parse refusal", err)
+	}
+	if got := readFile(t, settings); got != `{"trustedWorkspaces":` {
+		t.Errorf("a broken settings.json was replaced: %q", got)
+	}
+}
