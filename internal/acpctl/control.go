@@ -2537,8 +2537,9 @@ func (c *Control) synthModelOption(models json.RawMessage, preset, model string)
 
 // retargetModels points a session result's models.currentModelId at the model sessionReady applies
 // next, the way rewriteConfigOptions retargets the model option: an editor without config options
-// reads only this field. Codex's ids carry the effort (gpt-6-luna[high]), and a model change keeps
-// the session's effort when the target names none. nil leaves the field as the adapter sent it.
+// reads only this field. Codex's ids carry the effort (gpt-6-luna[high]) and agy's end with it
+// (gemini-3.8-flash-high); a Codex model change keeps the session's effort when the target names
+// none. nil leaves the field as the adapter sent it.
 func (c *Control) retargetModels(models json.RawMessage) json.RawMessage {
 	if len(models) == 0 {
 		return nil
@@ -2568,7 +2569,7 @@ func (c *Control) retargetModels(models json.RawMessage) json.RawMessage {
 	}
 	wants := []string{target.Model}
 	if effort != "" {
-		wants = []string{target.Model + "[" + effort + "]", target.Model}
+		wants = []string{target.Model + "[" + effort + "]", target.Model + "-" + effort, target.Model}
 	}
 	for _, want := range wants {
 		for _, offered := range state.AvailableModels {

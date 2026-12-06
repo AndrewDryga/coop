@@ -598,6 +598,7 @@ func TestACPControlRetargetsLegacyCurrentModel(t *testing.T) {
 		{"codex keeps the session effort", "codex", "gpt-6-luna", "", codexModels, "gpt-6-luna[low]"},
 		{"codex model it does not list", "codex", "gpt-7", "high", codexModels, "gpt-6.1-sol[low]"},
 		{"antigravity set_model id", "antigravity", "gemini-3.8-flash-high", "", `{"currentModelId":"gemini-3.1-pro-low","availableModels":[{"modelId":"gemini-3.1-pro-low"},{"modelId":"gemini-3.8-flash-high"}]}`, "gemini-3.8-flash-high"},
+		{"antigravity family and effort", "antigravity", "gemini-3.6-flash", "low", `{"currentModelId":"gemini-3.1-pro-low","availableModels":[{"modelId":"gemini-3.1-pro-low"},{"modelId":"gemini-3.6-flash-high"},{"modelId":"gemini-3.6-flash-low"}]}`, "gemini-3.6-flash-low"},
 		{"grok sets no model in session", "grok", "grok-4.5", "", `{"currentModelId":"grok-4.6","availableModels":[{"modelId":"grok-4.5"},{"modelId":"grok-4.6"}]}`, "grok-4.6"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
