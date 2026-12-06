@@ -12,8 +12,9 @@ import (
 )
 
 // RunLFSStatus filters verified hydrated files before applying the caller's output
-// bound. command must emit porcelain-v2 --no-renames -z, and read must use its
-// same trusted index. No repository-defined clean filter runs on the host.
+// bound. The output receives one complete NUL-terminated record per Write.
+// command must emit porcelain-v2 --no-renames -z, and read must use its same
+// trusted index. No repository-defined clean filter runs on the host.
 func RunLFSStatus(ctx context.Context, workspace string, command *exec.Cmd, output io.Writer, read func(int, ...string) ([]byte, error)) error {
 	root, err := os.OpenRoot(workspace)
 	if err != nil {

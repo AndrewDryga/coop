@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/session"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
@@ -914,6 +915,63 @@ func TestSessionWorkspaceDiscardRequiresExactDirtyAndUnmergedAcknowledgement(t *
 	}
 	if err := discardSessionWorkspace(plan); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionWorkspaceDiscardChecksAllLargeStatusRecords(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	created, err := createSessionWorkspace(repo, "discard-large-status")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A session with a large untracked tree could never plan a discard, even
+	// after its owner explicitly accepted losing the work.
+	stem := strings.Repeat("a", 220)
+	for i := range 4600 {
+		sessionWorkspaceWrite(t, filepath.Join(created.Path, fmt.Sprintf("scratch-%s-%05d", stem, i)), "")
+	}
+	status, err := sessionWorkspaceGitResult(created.Path, "status", "--porcelain=v2", "--untracked-files=all", "--no-renames", "--ignore-submodules=all", "-z")
+	if err != nil || len(status) <= sessionWorkspaceGitOutputLimit {
+		t.Fatalf("large status fixture = %d bytes, err=%v", len(status), err)
+	}
+
+	plan, err := planSessionWorkspaceDiscard(repo, created.Path, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Dirty || plan.AcceptedDirty || plan.StatusDigest != sessionWorkspaceStatusDigest([]byte(status)) {
+		t.Fatalf("large status discard plan = %+v", plan)
+	}
+	if err := discardSessionWorkspace(plan); err == nil || !strings.Contains(err.Error(), session.DiscardNeedsAcceptDirty) {
+		t.Fatalf("large unacknowledged dirty discard = %v, want dirty acknowledgement", err)
+	}
+	if !pathExists(created.Path) {
+		t.Fatal("unacknowledged discard removed the workspace")
+	}
+
+	plan, err = planSessionWorkspaceDiscard(repo, created.Path, true, false)
+	if err != nil || !plan.AcceptedDirty {
+		t.Fatalf("large acknowledged discard plan = %+v, err=%v", plan, err)
+	}
+	changed := filepath.Join(created.Path, "zz-added-after-status-limit.txt")
+	sessionWorkspaceWrite(t, changed, "")
+	if err := discardSessionWorkspace(plan); err == nil || !strings.Contains(err.Error(), "workspace HEAD, branch, or status changed") {
+		t.Fatalf("changed large status discard = %v, want stale status", err)
+	}
+	if !pathExists(changed) {
+		t.Fatal("stale discard removed the workspace")
+	}
+
+	if err := os.Remove(changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := discardSessionWorkspace(plan); err != nil {
+		t.Fatalf("acknowledged discard with matching large status = %v", err)
+	}
+	if pathExists(created.Path) {
+		t.Fatal("acknowledged discard left the workspace")
 	}
 }
 

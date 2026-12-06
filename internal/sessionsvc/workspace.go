@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -225,21 +226,25 @@ func runSessionWorkspaceGitWithEnvContext(
 }
 
 func sessionWorkspaceStatusContext(ctx context.Context, workspace string) ([]byte, bool, error) {
+	status := &sessionWorkspaceLimitedWriter{limit: sessionWorkspaceGitOutputLimit}
+	err := streamSessionWorkspaceStatus(ctx, workspace, status)
+	return status.buf.Bytes(), status.truncated, err
+}
+
+func streamSessionWorkspaceStatus(ctx context.Context, workspace string, output io.Writer) error {
 	env := sessionCompanionCheckoutGitEnv()
 	command, err := forkspace.GitCommandWithEnv(ctx, workspace, env,
 		"status", "--porcelain=v2", "--untracked-files=all", "--no-renames", "--ignore-submodules=all", "-z")
 	if err != nil {
-		return nil, false, err
+		return err
 	}
-	status := &sessionWorkspaceLimitedWriter{limit: sessionWorkspaceGitOutputLimit}
-	err = forkspace.RunLFSStatus(ctx, workspace, command, status, func(limit int, args ...string) ([]byte, error) {
+	return forkspace.RunLFSStatus(ctx, workspace, command, output, func(limit int, args ...string) ([]byte, error) {
 		output, truncated, err := runSessionWorkspaceGitWithEnvContext(ctx, workspace, limit, env, args...)
 		if truncated {
 			return nil, errors.New("LFS status read exceeds its bound")
 		}
 		return output, err
 	})
-	return status.buf.Bytes(), status.truncated, err
 }
 
 // The caller just created this private metadata and index. Passing it through
@@ -648,18 +653,21 @@ func sessionWorkspaceChangeFor(status string, path, oldPath []byte) sessionWorks
 	return change
 }
 
-func appendSessionWorkspaceXY(staged, unstaged, conflicts *[]sessionWorkspaceChange, xy string, path, oldPath []byte) error {
+func appendSessionWorkspaceXY(changes *WorkspaceChanges, xy string, path, oldPath []byte) error {
 	if len(xy) != 2 {
 		return fmt.Errorf("malformed Git status code %q", xy)
 	}
+	if changes == nil {
+		return nil
+	}
 	if xy[0] != '.' {
-		*staged = append(*staged, sessionWorkspaceChangeFor(string(xy[0]), path, oldPath))
+		changes.Staged = append(changes.Staged, sessionWorkspaceChangeFor(string(xy[0]), path, oldPath))
 	}
 	if xy[1] != '.' {
-		*unstaged = append(*unstaged, sessionWorkspaceChangeFor(string(xy[1]), path, oldPath))
+		changes.Unstaged = append(changes.Unstaged, sessionWorkspaceChangeFor(string(xy[1]), path, oldPath))
 	}
 	if xy[0] == 'U' || xy[1] == 'U' {
-		*conflicts = append(*conflicts, sessionWorkspaceChangeFor(xy, path, oldPath))
+		changes.Conflicts = append(changes.Conflicts, sessionWorkspaceChangeFor(xy, path, oldPath))
 	}
 	return nil
 }
@@ -669,47 +677,58 @@ func parseSessionWorkspaceStatus(raw []byte) (WorkspaceChanges, error) {
 	records := bytes.Split(raw, []byte{0})
 	for i := 0; i < len(records); i++ {
 		record := records[i]
-		if len(record) == 0 {
-			continue
-		}
-		fields := strings.SplitN(string(record), " ", 9)
-		switch record[0] {
-		case '1':
-			if len(fields) != 9 {
-				return WorkspaceChanges{}, fmt.Errorf("malformed ordinary Git status record")
-			}
-			if err := appendSessionWorkspaceXY(&changes.Staged, &changes.Unstaged, &changes.Conflicts, fields[1], []byte(fields[8]), nil); err != nil {
-				return WorkspaceChanges{}, err
-			}
-		case '2':
-			if len(strings.SplitN(string(record), " ", 10)) != 10 || i+1 >= len(records) || len(records[i+1]) == 0 {
-				return WorkspaceChanges{}, fmt.Errorf("malformed rename Git status record")
-			}
-			fields = strings.SplitN(string(record), " ", 10)
+		var oldPath []byte
+		if len(record) > 0 && record[0] == '2' && i+1 < len(records) {
 			i++
-			if err := appendSessionWorkspaceXY(&changes.Staged, &changes.Unstaged, &changes.Conflicts, fields[1], []byte(fields[9]), records[i]); err != nil {
-				return WorkspaceChanges{}, err
-			}
-		case 'u':
-			fields = strings.SplitN(string(record), " ", 11)
-			if len(fields) != 11 {
-				return WorkspaceChanges{}, fmt.Errorf("malformed unmerged Git status record")
-			}
-			changes.Conflicts = append(changes.Conflicts, sessionWorkspaceChangeFor(fields[1], []byte(fields[10]), nil))
-		case '?':
-			if len(record) < 3 || record[1] != ' ' {
-				return WorkspaceChanges{}, fmt.Errorf("malformed untracked Git status record")
-			}
-			changes.Untracked = append(changes.Untracked, sessionWorkspaceChangeFor("??", record[2:], nil))
-		case '!':
-			// Ignored entries are not requested by this inspection and are not emitted by the
-			// command below. Keep a fail-closed parser if that command is changed later.
-			return WorkspaceChanges{}, errors.New("unexpected ignored Git status record")
-		default:
-			return WorkspaceChanges{}, fmt.Errorf("unknown Git status record %q", record[0])
+			oldPath = records[i]
+		}
+		if err := parseSessionWorkspaceStatusRecord(record, oldPath, &changes); err != nil {
+			return WorkspaceChanges{}, err
 		}
 	}
 	return changes, nil
+}
+
+// A nil changes accumulator validates the record without retaining paths.
+func parseSessionWorkspaceStatusRecord(record, oldPath []byte, changes *WorkspaceChanges) error {
+	if len(record) == 0 {
+		return nil
+	}
+	switch record[0] {
+	case '1':
+		fields := strings.SplitN(string(record), " ", 9)
+		if len(fields) != 9 {
+			return errors.New("malformed ordinary Git status record")
+		}
+		return appendSessionWorkspaceXY(changes, fields[1], []byte(fields[8]), nil)
+	case '2':
+		fields := strings.SplitN(string(record), " ", 10)
+		if len(fields) != 10 || len(oldPath) == 0 {
+			return errors.New("malformed rename Git status record")
+		}
+		return appendSessionWorkspaceXY(changes, fields[1], []byte(fields[9]), oldPath)
+	case 'u':
+		fields := strings.SplitN(string(record), " ", 11)
+		if len(fields) != 11 {
+			return errors.New("malformed unmerged Git status record")
+		}
+		if changes != nil {
+			changes.Conflicts = append(changes.Conflicts, sessionWorkspaceChangeFor(fields[1], []byte(fields[10]), nil))
+		}
+	case '?':
+		if len(record) < 3 || record[1] != ' ' {
+			return errors.New("malformed untracked Git status record")
+		}
+		if changes != nil {
+			changes.Untracked = append(changes.Untracked, sessionWorkspaceChangeFor("??", record[2:], nil))
+		}
+	case '!':
+		// Ignored entries are not requested. Fail closed if that changes.
+		return errors.New("unexpected ignored Git status record")
+	default:
+		return fmt.Errorf("unknown Git status record %q", record[0])
+	}
+	return nil
 }
 
 func parseSessionWorkspaceNameStatus(raw []byte) ([]sessionWorkspaceChange, error) {
@@ -916,6 +935,47 @@ func sessionWorkspaceStatusDigest(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type sessionWorkspaceDiscardStatusWriter struct {
+	digest hash.Hash
+	dirty  bool
+	rename []byte
+}
+
+func (w *sessionWorkspaceDiscardStatusWriter) Write(data []byte) (int, error) {
+	if len(data) == 0 || data[len(data)-1] != 0 {
+		return 0, errors.New("unterminated Git status record")
+	}
+	record := data[:len(data)-1]
+	var err error
+	switch {
+	case w.rename != nil:
+		err = parseSessionWorkspaceStatusRecord(w.rename, record, nil)
+		w.rename = nil
+	case len(record) > 0 && record[0] == '2':
+		w.rename = bytes.Clone(record)
+	default:
+		err = parseSessionWorkspaceStatusRecord(record, nil, nil)
+	}
+	if err != nil {
+		return 0, err
+	}
+	w.dirty = true
+	return w.digest.Write(data)
+}
+
+func sessionWorkspaceDiscardStatus(ctx context.Context, workspace string) (string, bool, error) {
+	// Hash every filtered record, including its NUL, to keep existing plans
+	// comparable without retaining the workspace's file listing.
+	status := &sessionWorkspaceDiscardStatusWriter{digest: sha256.New()}
+	if err := streamSessionWorkspaceStatus(ctx, workspace, status); err != nil {
+		return "", false, err
+	}
+	if status.rename != nil {
+		return "", false, errors.New("malformed rename Git status record")
+	}
+	return hex.EncodeToString(status.digest.Sum(nil)), status.dirty, nil
+}
+
 func planSessionWorkspaceDiscardAtParent(
 	repo, workspace, parent string,
 	acceptDirty, acceptUnmerged bool,
@@ -984,20 +1044,13 @@ func planSessionWorkspaceDiscardAtParent(
 	if err := verifySessionSubmodules(context.Background(), workspace, head); err != nil {
 		return WorkspaceDiscardPlan{}, fmt.Errorf("nested work needs separate custody before discard: %w", err)
 	}
-	statusRaw, truncated, err := sessionWorkspaceStatusContext(context.Background(), workspace)
+	statusDigest, dirty, err := sessionWorkspaceDiscardStatus(context.Background(), workspace)
 	if err != nil {
 		return WorkspaceDiscardPlan{}, fmt.Errorf("inspect discard status: %w", err)
-	}
-	if truncated {
-		return WorkspaceDiscardPlan{}, fmt.Errorf("discard status exceeds %d bytes", sessionWorkspaceGitOutputLimit)
-	}
-	if _, err := parseSessionWorkspaceStatus(statusRaw); err != nil {
-		return WorkspaceDiscardPlan{}, fmt.Errorf("parse discard status: %w", err)
 	}
 	if !forkspace.SamePinned(workspace, info) {
 		return WorkspaceDiscardPlan{}, errors.New("workspace changed while planning discard")
 	}
-	dirty := len(statusRaw) > 0
 	// "Unmerged" means committed work that is not already contained by the parent, matching
 	// `coop fork rm`; a clean fork with valuable commits still requires explicit loss consent.
 	parentHead, err := sessionWorkspaceCommit(repo, parent)
@@ -1016,7 +1069,7 @@ func planSessionWorkspaceDiscardAtParent(
 		Branch:            branch,
 		Head:              head,
 		ParentHead:        parentHead,
-		StatusDigest:      sessionWorkspaceStatusDigest(statusRaw),
+		StatusDigest:      statusDigest,
 		Dirty:             dirty,
 		Unmerged:          unmerged,
 		Running:           forkspace.NeedsStop(repo, name),
@@ -1152,22 +1205,15 @@ func validateSessionWorkspaceDiscardLocked(plan WorkspaceDiscardPlan) (*validate
 	if err := verifySessionSubmodules(context.Background(), plan.Workspace, head); err != nil {
 		return fail(fmt.Errorf("discard plan is stale: nested work changed: %w", err))
 	}
-	statusRaw, truncated, err := sessionWorkspaceStatusContext(context.Background(), plan.Workspace)
+	statusDigest, dirty, err := sessionWorkspaceDiscardStatus(context.Background(), plan.Workspace)
 	if err != nil {
 		return fail(fmt.Errorf("discard plan is stale: status: %w", err))
 	}
-	if truncated {
-		return fail(fmt.Errorf("discard plan is stale: status exceeds %d bytes", sessionWorkspaceGitOutputLimit))
-	}
-	if _, err := parseSessionWorkspaceStatus(statusRaw); err != nil {
-		return fail(fmt.Errorf("discard plan is stale: parse status: %w", err))
-	}
-	dirty := len(statusRaw) > 0
 	unmerged, err := sessionWorkspaceUnmergedFromParent(plan.Repo, plan.Workspace, plan.ParentHead)
 	if err != nil {
 		return fail(fmt.Errorf("discard plan is stale: compare parent: %w", err))
 	}
-	if branch != plan.Branch || head != plan.Head || sessionWorkspaceStatusDigest(statusRaw) != plan.StatusDigest || dirty != plan.Dirty || unmerged != plan.Unmerged {
+	if branch != plan.Branch || head != plan.Head || statusDigest != plan.StatusDigest || dirty != plan.Dirty || unmerged != plan.Unmerged {
 		return fail(errors.New("discard plan is stale: workspace HEAD, branch, or status changed"))
 	}
 	// The workspace still matches the plan, but the plan lacks a loss acknowledgement its work
