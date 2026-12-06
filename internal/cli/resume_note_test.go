@@ -106,9 +106,8 @@ func (f *resumeFixture) sessionFile(name string) (string, string) {
 		return filepath.Join(f.home, "sessions", "2026", "11", "23", "rollout-2026-11-23T10-00-00-"+name),
 			fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q,"source":"cli"}}`, id, f.cwd)
 	case "antigravity":
-		// The conversation agy last ran in the folder; the index rows come from staged.
-		last, _ := json.Marshal(map[string]string{f.cwd: id})
-		return filepath.Join(f.home, "antigravity-cli", "cache", "last_conversations.json"), string(last)
+		// The conversation's own database, which every turn writes; the index rows come from staged.
+		return filepath.Join(f.home, "antigravity-cli", "conversations", id+".db"), "conversation"
 	case "grok":
 		return filepath.Join(f.home, "sessions", url.PathEscape(f.cwd), id, "summary.json"), `{"session_kind":"interactive"}`
 	default:

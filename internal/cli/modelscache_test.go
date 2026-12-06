@@ -238,7 +238,7 @@ func TestACPModelHandshake(t *testing.T) {
 		{
 			agent:  "antigravity",
 			result: `{"sessionId":"a1","models":{"availableModels":[{"modelId":"gemini-3.8-flash-high","name":"Gemini 3.8 Flash (High)"}]}}`,
-			want:   "gemini-3.8-flash-high",
+			want:   "gemini-3.8-flash", // the family a target pairs with an effort
 		},
 		{
 			agent:  "grok",
