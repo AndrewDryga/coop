@@ -53,6 +53,8 @@ type antigravityStreamEvent struct {
 				CommandLine string `json:"CommandLine"`
 				Path        string `json:"Path"`
 				Summary     string `json:"toolSummary"`
+				Server      string `json:"ServerName"`
+				MCPTool     string `json:"ToolName"`
 			} `json:"parameters"`
 			Output string `json:"output"`
 		} `json:"tool_info"`
@@ -142,7 +144,8 @@ func (d *antigravityStreamDecoder) step(ev *antigravityStreamEvent) {
 
 func (d *antigravityStreamDecoder) toolStart(id string, ev *antigravityStreamEvent) {
 	params := ev.Step.Tool.Parameters
-	label, line := "", ""
+	// name prefixes the label a failure line repeats; a label that names its own tool drops it.
+	name, label, line := ev.Step.ToolName, "", ""
 	switch ev.Step.ToolName {
 	case "read_file":
 		label, line = d.fileToolLine("▸", params.Path)
@@ -150,14 +153,31 @@ func (d *antigravityStreamDecoder) toolStart(id string, ev *antigravityStreamEve
 		label, line = d.fileToolLine("✎", params.Path)
 	case "run_command":
 		recordBlindWait(d.ndjsonDecoder, &d.blindWaitSeconds, params.CommandLine)
+		// A role call or a task move reads as it does in a Claude stream.
+		glyph, display, detail, _ := toolDisplay(d.root, "Bash", toolInput{Command: params.CommandLine})
+		if display != "Bash" {
+			name, label, line = display, detail, d.streamNamedToolLine(glyph, display, detail, false)
+			break
+		}
 		label = firstLine(stripLeadingCD(params.CommandLine))
 		line = d.streamToolLine("⚙", label, false)
+	case "call_mcp_tool":
+		// agy calls every MCP tool through this one tool; its parameters name the real one.
+		name, label = "", "tool call"
+		if params.Server != "" && params.MCPTool != "" {
+			label = params.Server + "/" + params.MCPTool
+		}
+		line = d.streamToolLine("⚙", label, false)
+	case "update_steps":
+		// agy's plan, revised at every step: shown, it would bury the work, as Codex's todo list would.
 	default:
 		label = params.Summary
-		line = d.palette.Dim("· " + cleanDiagnosticLine(strings.TrimSpace(ev.Step.ToolName+" "+label)))
+		line = d.palette.Dim("· " + cleanDiagnosticLine(strings.TrimSpace(name+" "+label)))
 	}
-	d.emit(line)
-	d.tool.set(id, strings.TrimSpace(ev.Step.ToolName+" "+label))
+	if line != "" {
+		d.emit(line)
+	}
+	d.tool.set(id, strings.TrimSpace(name+" "+label))
 }
 
 func (d *antigravityStreamDecoder) fileToolLine(glyph, path string) (label, line string) {

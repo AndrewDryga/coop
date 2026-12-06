@@ -204,3 +204,41 @@ func TestAntigravityStreamDecoderErrorResultFails(t *testing.T) {
 		t.Fatalf("an error step alone = outcome %d, output %q; want incomplete and silent", got, out.String())
 	}
 }
+
+// agy calls MCP tools through call_mcp_tool, a role through run_command, and revises its plan with
+// update_steps. The stream names the real MCP tool, shows a role call as Claude's stream does, and
+// hides the plan. The MCP event is the shape agy 1.5.24 sent in a loop on 2026-12-05.
+func TestAntigravityStreamDecoderNamesMCPAndRoleCalls(t *testing.T) {
+	var out, tail bytes.Buffer
+	d := newAntigravityStreamDecoder(&out, &tail, "/tmp/w", "")
+	rec := &activityRecorder{}
+	d.setActivity(rec)
+	const conversation = `"conversation_id":"d350b49c-47a7-4fd6-8ad1-8d40d147f7d0"`
+	writeSplit(t, d, strings.Join([]string{
+		`{"event":"step_update","step_update":{` + conversation + `,"step_index":9,"state":"ACTIVE","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"Arguments":{"id":"2026-12-05-add-tin-txt"},"ServerName":"coop-tasks","ToolName":"tasks_get"}}}}`,
+		`{"event":"step_update","step_update":{` + conversation + `,"step_index":9,"state":"DONE","step_type":"tool","tool_name":"call_mcp_tool","duration_seconds":1.01,"tool_info":{"name":"call_mcp_tool","parameters":{"Arguments":{"id":"2026-12-05-add-tin-txt"},"ServerName":"coop-tasks","ToolName":"tasks_get"},"output":"{}"}}}`,
+		`{"event":"step_update","step_update":{` + conversation + `,"step_index":10,"state":"ACTIVE","step_type":"tool","tool_name":"update_steps","tool_info":{"name":"update_steps","parameters":{"toolSummary":"step 2 of 4"}}}}`,
+		`{"event":"step_update","step_update":{` + conversation + `,"step_index":10,"state":"DONE","step_type":"tool","tool_name":"update_steps","tool_info":{"name":"update_steps","parameters":{"toolSummary":"step 2 of 4"}}}}`,
+		`{"event":"step_update","step_update":{` + conversation + `,"step_index":11,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"coop-consult critic --fresh \"review the plan\""}}}}`,
+		`{"event":"step_update","step_update":{` + conversation + `,"step_index":11,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"coop-consult critic --fresh \"review the plan\""},"output":"ok"}}}`,
+		`{"event":"step_update","step_update":{` + conversation + `,"step_index":12,"state":"ACTIVE","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"Arguments":{},"ServerName":"coop-tasks","ToolName":"tasks_complete"}}}}`,
+		`{"event":"step_update","step_update":{` + conversation + `,"step_index":12,"state":"ERROR","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"Arguments":{},"ServerName":"coop-tasks","ToolName":"tasks_complete"},"output":"missing required fields: id"}}}`,
+	}, "\n")+"\n")
+	d.flush()
+
+	o := stripANSISequences(out.String())
+	for _, want := range []string{"⚙ coop-tasks/tasks_get", "☎ consult → critic", "coop-tasks/tasks_complete", "missing required fields: id"} {
+		if !strings.Contains(o, want) {
+			t.Errorf("rendered output missing %q\n--- got ---\n%s", want, o)
+		}
+	}
+	for _, unwanted := range []string{"call_mcp_tool", "update_steps", "step 2 of 4"} {
+		if strings.Contains(o, unwanted) {
+			t.Errorf("rendered output shows %q\n--- got ---\n%s", unwanted, o)
+		}
+	}
+	// The hidden plan step still opens and closes for the watchdog.
+	if want := []string{"tool_start:9", "tool_end:9", "tool_start:10", "tool_end:10", "tool_start:11", "tool_end:11", "tool_start:12", "tool_end:12"}; !slices.Equal(rec.events, want) {
+		t.Errorf("activity = %v, want %v", rec.events, want)
+	}
+}
