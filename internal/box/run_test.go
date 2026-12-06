@@ -2570,6 +2570,15 @@ func TestInstructionOverrideUsed(t *testing.T) {
 	if x, err := agentBaseInstructions(cfg, "codex", "AGENTS.md", "", false); err != nil || !strings.Contains(x, "SHARED") {
 		t.Errorf("codex (no override) should use the shared file:\n%s", x)
 	}
+	// The empty file a run's mount leaves behind, or one holding only blank lines, is not an
+	// override: the shared file still applies on every later run.
+	for _, stub := range []string{"", " \n\n"} {
+		os.MkdirAll(cfg.AgentDir("antigravity"), 0o755)
+		os.WriteFile(filepath.Join(cfg.AgentDir("antigravity"), "AGENTS.md"), []byte(stub), 0o644)
+		if g, err := agentBaseInstructions(cfg, "antigravity", "AGENTS.md", "", false); err != nil || !strings.Contains(g, "SHARED") {
+			t.Errorf("an empty instruction file %q hid the shared file:\n%s", stub, g)
+		}
+	}
 }
 
 func TestInstructionOverrideIsBoundedNonblockingAndRootConfined(t *testing.T) {

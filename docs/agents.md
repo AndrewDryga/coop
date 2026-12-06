@@ -778,9 +778,10 @@ In the box, each agent reads the shared file at its global instruction path:
 | Antigravity | `~/.gemini/AGENTS.md` |
 | Grok | `~/.grok/AGENTS.md` |
 
-If the repository's provider folder already has its own instruction file, co:op uses that file
-and not the shared one. Edit it to change one repository, or the shared `INSTRUCTIONS.md` to
-change every repository without such a file.
+If the repository's provider folder already has its own instruction file with text in it, co:op
+uses that file and not the shared one. Edit it to change one repository, or the shared
+`INSTRUCTIONS.md` to change every repository without such a file. co:op leaves an empty file
+there after the first run; it doesn't count.
 
 ### Skills and the .agent/ folder
 

@@ -35,6 +35,11 @@
   a sign-in's token hosts, such as `platform.claude.com`, now show as blocked because the host renews
   sign-ins and only `coop login`'s box reaches them.
 
+- **The shared `INSTRUCTIONS.md` applies to every run.** A run mounts the composed instructions
+  over the provider folder's instruction file, which leaves an empty file there, and from the second
+  run in a repository on, that empty file hid `~/.config/coop/agents/INSTRUCTIONS.md` for every
+  agent. An empty or blank file no longer counts as the repository's own.
+
 - **Renamed `coop doctor` checks.** `credential.gemini_home` is now `credential.antigravity_home`,
   and `credential.peer_alias` is replaced by `credential.antigravity_env`, which checks that
   `GEMINI_API_KEY` stays hidden from Claude.

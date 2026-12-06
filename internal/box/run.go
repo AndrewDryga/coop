@@ -2932,7 +2932,9 @@ func agentBaseInstructions(cfg *config.Config, agent, file, notes string, filter
 	if err != nil {
 		return "", fmt.Errorf("read %s instructions: %w", agent, err)
 	}
-	if present {
+	// Each run mounts the composed instructions over this path, so the runtime leaves an empty file
+	// there after the first one. Only a file with text in it is the repository's own.
+	if present && strings.TrimSpace(string(data)) != "" {
 		user = string(data)
 	} else {
 		data, present, err = readOptionalRegularFile(cfg.ConfigDir, filepath.Base(cfg.Instructions()))
