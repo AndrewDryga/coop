@@ -25,9 +25,15 @@
   Google account's quota and prices the history in Antigravity's transcripts. `coop init` links
   `.agents/skills` for Antigravity and no longer creates `GEMINI.md`.
 
-- **Plain `coop acp` tries Antigravity first.** Without a target, an editor session starts the first
-  signed-in provider in Antigravity, Claude, Codex, Grok order. Name a target in the editor entry,
-  like `["acp", "claude"]`, to choose another.
+- **Plain `coop acp` tries Antigravity before Codex.** Without a target, an editor session starts
+  Claude when it is signed in, and otherwise the first signed-in provider in Antigravity, Codex,
+  Grok order. `coop init` names an agent in its loop hint the same way. Name a target in the editor
+  entry, like `["acp", "codex"]`, to choose another.
+
+- **`coop net check` follows each account's sign-in method.** It answers for the hosts a run of the
+  agent's default account reaches: a Gemini API key reaches `generativelanguage.googleapis.com`, and
+  a sign-in's token hosts, such as `platform.claude.com`, now show as blocked because the host renews
+  sign-ins and only `coop login`'s box reaches them.
 
 - **Renamed `coop doctor` checks.** `credential.gemini_home` is now `credential.antigravity_home`,
   and `credential.peer_alias` is replaced by `credential.antigravity_env`, which checks that
