@@ -223,6 +223,7 @@ func TestAntigravityStreamDecoderNamesMCPAndRoleCalls(t *testing.T) {
 		`{"event":"step_update","step_update":{` + conversation + `,"step_index":11,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"coop-consult critic --fresh \"review the plan\""},"output":"ok"}}}`,
 		`{"event":"step_update","step_update":{` + conversation + `,"step_index":12,"state":"ACTIVE","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"Arguments":{},"ServerName":"coop-tasks","ToolName":"tasks_complete"}}}}`,
 		`{"event":"step_update","step_update":{` + conversation + `,"step_index":12,"state":"ERROR","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"Arguments":{},"ServerName":"coop-tasks","ToolName":"tasks_complete"},"output":"missing required fields: id"}}}`,
+		`{"event":"step_update","step_update":{` + conversation + `,"step_index":13,"state":"DONE","step_type":"system_message"}}`,
 	}, "\n")+"\n")
 	d.flush()
 
@@ -232,7 +233,7 @@ func TestAntigravityStreamDecoderNamesMCPAndRoleCalls(t *testing.T) {
 			t.Errorf("rendered output missing %q\n--- got ---\n%s", want, o)
 		}
 	}
-	for _, unwanted := range []string{"call_mcp_tool", "update_steps", "step 2 of 4"} {
+	for _, unwanted := range []string{"call_mcp_tool", "update_steps", "step 2 of 4", "system_message"} {
 		if strings.Contains(o, unwanted) {
 			t.Errorf("rendered output shows %q\n--- got ---\n%s", unwanted, o)
 		}

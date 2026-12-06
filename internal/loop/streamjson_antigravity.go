@@ -104,8 +104,9 @@ func (d *antigravityStreamDecoder) event(raw json.RawMessage) {
 
 func (d *antigravityStreamDecoder) step(ev *antigravityStreamEvent) {
 	switch ev.Step.Type {
-	case "user_input":
-		// The host's own prompt, echoed back: it proves nothing about model progress.
+	case "user_input", "system_message":
+		// The host's own prompt echoed back, or agy's note to the model (a background command has
+		// finished): input to the model, not its work, so neither is shown or proves progress.
 	case "agent_response":
 		if ev.Step.Text != "" {
 			d.noteProgress()

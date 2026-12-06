@@ -587,8 +587,13 @@ func loadRole(name string, y yamlRole, readFile func(string) ([]byte, error)) (R
 				"Use mode: consult or delegate.")
 		}
 		if model := r.Primary().Model; model != "" && support.NoModel {
-			return bad(fmt.Sprintf("%s is native with the model %s, but %s subagents run on the lead's model.", role, model, r.Primary().Provider),
-				"Drop :"+model+" from its agent, or use mode: consult or delegate.")
+			// Name the effort too when the format cannot carry it either, so one edit fixes the role.
+			drop := ":" + model
+			if effort := r.Primary().Effort; effort != "" && support.Effort == nil {
+				drop += "/" + effort
+			}
+			return bad(fmt.Sprintf("%s is native with the model %s, but %s subagents cannot name their own model.", role, model, r.Primary().Provider),
+				"Drop "+drop+" from its agent, or use mode: consult or delegate.")
 		}
 		if effort := r.Primary().Effort; effort != "" {
 			if support.Effort == nil {

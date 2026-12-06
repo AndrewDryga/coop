@@ -247,8 +247,8 @@ func (antigravityAgent) EffortEnv() string { return "" }
 func (antigravityAgent) InstructionFile() string { return "AGENTS.md" }
 
 // NativeSubagents: agy loads user subagents from ~/.gemini/config/agents/<name>.md. agy 1.5.24 drops
-// a definition that has a model line, even one naming a catalog model, so a native role runs on the
-// lead's model and effort.
+// a definition that has a model line, even one naming a catalog model, so the lead chooses the model
+// when it calls the subagent.
 func (antigravityAgent) NativeSubagents() NativeSubagentSupport {
 	return NativeSubagentSupport{HomeDir: ".gemini/config/agents", Render: renderAntigravitySubagent, NoModel: true}
 }
