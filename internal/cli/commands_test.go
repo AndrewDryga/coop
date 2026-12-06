@@ -1590,6 +1590,10 @@ func TestInitActions(t *testing.T) {
 	if got[0].actions[0] != "coop login codex" {
 		t.Errorf("sign-in should name the same agent the loop hint does: %+v", got[0])
 	}
+	// Of several set-up agents, the hint names the default one, not the first in alphabetical order.
+	if got := initActions(cfg, repo, nil, nil, []string{"antigravity", "claude", "codex"}, true); got[2].actions[1] != "coop loop claude" {
+		t.Errorf("the loop hint should name the default agent: %+v", got[2])
+	}
 	// A re-init keeps only the actions real state still needs — no first-run advice.
 	if got := initActions(cfg, repo, nil, nil, []string{"codex"}, false); len(got) != 1 || !strings.HasPrefix(got[0].title, "Sign in") {
 		t.Errorf("re-init actions = %v, want only the sign-in job", titles(got))

@@ -21,7 +21,8 @@ func TestACPAutomaticStartup(t *testing.T) {
 		want      string
 	}{
 		{name: "one signed-in provider", providers: []string{"codex"}, want: "codex@default"},
-		{name: "registry order", providers: []string{"grok", "antigravity", "codex", "claude"}, want: "antigravity@default"},
+		{name: "the default agent first", providers: []string{"grok", "antigravity", "codex", "claude"}, want: "claude@default"},
+		{name: "registry order without the default agent", providers: []string{"grok", "codex", "antigravity"}, want: "antigravity@default"},
 		{name: "unsigned earlier providers", providers: []string{"grok", "codex"}, want: "codex@default"},
 		{name: "marked default account", providers: []string{"codex"}, account: "work", want: "codex@work"},
 	} {

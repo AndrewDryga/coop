@@ -676,7 +676,7 @@ func initActions(cfg *config.Config, repo string, langs, services, agentDirs []s
 	// one story rather than two unrelated suggestions.
 	loopTarget := agents.Default()
 	if len(agentDirs) > 0 {
-		loopTarget = agentDirs[0]
+		loopTarget = agents.FirstChoice(agentDirs)
 	}
 	if len(box.AuthedAgents(cfg)) == 0 {
 		signIn := initAction{title: "Sign in to an agent", actions: []string{"coop login " + loopTarget}}

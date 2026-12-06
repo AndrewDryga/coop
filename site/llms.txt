@@ -2177,9 +2177,10 @@ EDITOR SETUP
 
   Your editor must support ACP, the Agent Client Protocol.
 
-  Without an agent or preset, Coop starts the first signed-in provider in
-  Antigravity, Claude, Codex, Grok order, using its default account. You can
-  change the provider in the editor's Provider menu after connecting.
+  Without an agent or preset, Coop starts Claude when it is signed in, and
+  otherwise the first signed-in provider in Antigravity, Codex, Grok order,
+  using its default account. You can change the provider in the editor's
+  Provider menu after connecting.
   With no provider signed in, run coop login <agent>, then reconnect your
   editor.
 

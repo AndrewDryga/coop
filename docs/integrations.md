@@ -107,8 +107,8 @@ Options go in `args` after the target, like `"--peer", "codex"` in the setup exa
 | `--allow-domain <host>` | Allows TLS to this exact host on port 443. Repeat it for more. |
 | `--egress-rules <path>` | Adds the network rules in this file. |
 
-Without a target, co:op checks Antigravity, Claude, Codex and Grok in that order and starts the
-first signed-in provider on its default account. You can change the provider or choose a preset in the
+Without a target, co:op starts Claude when it is signed in, and otherwise the first signed-in
+provider of Antigravity, Codex and Grok, in that order, on its default account. You can change the provider or choose a preset in the
 toolbar. If no provider is signed in, run `coop login <agent>` and reconnect the editor.
 
 ### Remote repositories

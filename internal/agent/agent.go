@@ -919,6 +919,18 @@ func Get(name string) (Agent, bool) { a, ok := registry[name]; return a, ok }
 // Default is the stable initial provider, independent of registry sorting.
 func Default() string { return (claudeAgent{}).Name() }
 
+// FirstChoice is the agent Coop picks from names when a command names none: the default agent when
+// it is among them, otherwise the first. Listings stay in registry order, which is alphabetical.
+func FirstChoice(names []string) string {
+	if slices.Contains(names, Default()) {
+		return Default()
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
+}
+
 // Valid reports whether name is a known agent.
 func Valid(name string) bool { _, ok := registry[name]; return ok }
 

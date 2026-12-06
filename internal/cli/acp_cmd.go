@@ -69,8 +69,9 @@ func acpCommand(cfg *config.Config, tool string) []string {
 	return nil
 }
 
-// firstSignedInAgent is the provider an editor session starts when nothing names one: the first
-// signed-in provider in registry order. Its failure tells the editor's log how to sign in.
+// firstSignedInAgent is the provider an editor session starts when nothing names one: the default
+// agent when it is signed in, otherwise the first signed-in provider in registry order. Its failure
+// tells the editor's log how to sign in.
 func (a *app) firstSignedInAgent() (string, error) {
 	authed := box.AuthedAgents(a.cfg)
 	if len(authed) == 0 {
@@ -78,7 +79,7 @@ func (a *app) firstSignedInAgent() (string, error) {
 			[2]string{"Sign in:", "coop login <agent>"},
 			[2]string{"", "Then reconnect your editor."})
 	}
-	return authed[0], nil
+	return agents.FirstChoice(authed), nil
 }
 
 // acpOptions are the options coop acp and coop fork <name> acp take, for correcting a near miss.

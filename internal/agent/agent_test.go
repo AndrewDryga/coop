@@ -1672,3 +1672,21 @@ func TestCodexACPResolvesHTTPHeaders(t *testing.T) {
 		})
 	}
 }
+
+// A command that names no agent picks the default one when it is available, whatever its place in
+// the alphabetical registry order, and otherwise the first available.
+func TestFirstChoicePrefersTheDefaultAgent(t *testing.T) {
+	for _, tc := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"antigravity", "claude", "codex", "grok"}, "claude"},
+		{[]string{"antigravity", "codex"}, "antigravity"},
+		{[]string{"grok"}, "grok"},
+		{nil, ""},
+	} {
+		if got := FirstChoice(tc.names); got != tc.want {
+			t.Errorf("FirstChoice(%v) = %q, want %q", tc.names, got, tc.want)
+		}
+	}
+}
