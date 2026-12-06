@@ -448,7 +448,9 @@ update themselves even when their home folders aren&#39;t mounted.</p>
 features. If the agent or your project requests one of these hosts directly, co:op records the
 blocked request as usual, and you can inspect it and approve access.</p>
 <p>Antigravity is the exception: outside editor sessions it sends telemetry to <code>play.googleapis.com</code>.
-Filtered networking blocks these requests and records them. With open networking they reach Google.</p>
+Filtered networking blocks these requests and records them. With open networking the
+<a href="#provider-credentials-stay-outside-the-box">provider broker</a>, which is agy&#39;s proxy, refuses them,
+so the telemetry doesn&#39;t reach Google either.</p>
 <p>Grok may also ask whether it can keep your coding data. That choice is stored on your Grok account,
 not in the box, so co:op doesn&#39;t set it. A box can&#39;t save it either: the
 <a href="#provider-credentials-stay-outside-the-box">provider broker</a> passes only the requests Grok needs

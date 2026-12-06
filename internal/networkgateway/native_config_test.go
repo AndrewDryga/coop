@@ -85,3 +85,35 @@ func TestNativeRunConfigValidatesAccountAndOriginInventory(t *testing.T) {
 		}
 	}
 }
+
+// An open run's plan may name a host the broker refuses outright. It carries nothing to reach the
+// host with, and a filtered launch, which names only reachable hosts, never matches a plan with one.
+func TestNativeRunConfigAcceptsOnlyBareRefusedHosts(t *testing.T) {
+	refused := func(mutate func(*NativeOriginConfig)) NativeRunConfig {
+		run := strings.Repeat("a", 32)
+		origin := NativeOriginConfig{Host: "play.googleapis.com", Refused: true}
+		if mutate != nil {
+			mutate(&origin)
+		}
+		return NativeRunConfig{Version: 1, RunID: run, Accounts: []NativeAccountConfig{{Binding: NativeBrokerBinding{RunID: run, Provider: "antigravity", Account: "selected", Epoch: 1},
+			Origins: []NativeOriginConfig{{Host: "api.example.com", Requests: []NativeBrokerRequestLine{{Method: "GET", Path: "/models", CredentialFree: true}}}, origin}}}}
+	}
+	if err := validateNativeRunConfig(refused(nil), "", nil); err != nil {
+		t.Fatalf("an open plan with a refused host was rejected: %v", err)
+	}
+	if err := validateNativeRunConfig(refused(nil), "", []string{"api.example.com"}); err == nil {
+		t.Fatal("a filtered launch matched a plan with a refused host")
+	}
+	for name, mutate := range map[string]func(*NativeOriginConfig){
+		"requests":        func(o *NativeOriginConfig) { o.Requests = []NativeBrokerRequestLine{{Method: "POST", Path: "/log"}} },
+		"certificate":     func(o *NativeOriginConfig) { o.Certificate = []byte("pem") },
+		"key":             func(o *NativeOriginConfig) { o.Key = []byte("pem") },
+		"account headers": func(o *NativeOriginConfig) { o.AccountHeaders = map[string]string{"X-Account": "a"} },
+		"uncanonical":     func(o *NativeOriginConfig) { o.Host = "Play.googleapis.com" },
+		"duplicate":       func(o *NativeOriginConfig) { o.Host = "api.example.com" },
+	} {
+		if err := validateNativeRunConfig(refused(mutate), "", nil); err == nil {
+			t.Errorf("a refused host with %s was accepted", name)
+		}
+	}
+}

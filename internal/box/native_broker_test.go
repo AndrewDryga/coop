@@ -1142,3 +1142,50 @@ func TestNativeAuthFirstSeedRecoversFromAnInterruption(t *testing.T) {
 		}
 	})
 }
+
+// agy has no switch for its telemetry outside editor sessions, so an open box's broker refuses
+// play.googleapis.com outright. A filtered box leaves it to the policy, which allows it no rule, and
+// its plan names only hosts its launch can reach.
+func TestNativeRunRefusesAgysTelemetryHostOnlyInAnOpenBox(t *testing.T) {
+	for egress, want := range map[string]bool{"filtered": false, "open": true} {
+		t.Run(egress, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), Egress: egress, HomeInBox: "/home/node"}
+			account := cfg.ActiveProfile("antigravity")
+			seedCanonicalFixture(t, cfg, "antigravity", account)
+			repo := t.TempDir()
+			cfg = cfg.WithNativeHomes(map[string]string{"antigravity": scopedFixtureHome(t, cfg, "antigravity", repo, false)})
+			run, err := planNativeRun(t.Context(), cfg, runtime.Runtime{}, RunSpec{Agent: "antigravity", Homes: true, Repo: repo})
+			if err != nil || run == nil {
+				t.Fatal(err)
+			}
+			if err := run.prepare(t.Context(), t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			run.cancel()
+			run.workers.Wait()
+			defer run.close()
+			data, err := os.ReadFile(filepath.Join(run.dir, "config.json"))
+			var plan networkgateway.NativeRunConfig
+			if err != nil || json.Unmarshal(data, &plan) != nil {
+				t.Fatal("invalid native plan", err)
+			}
+			refused := false
+			for _, selected := range plan.Accounts {
+				for _, origin := range selected.Origins {
+					if origin.Refused {
+						if origin.Host != "play.googleapis.com" || len(origin.Requests) != 0 || len(origin.Certificate) != 0 || len(origin.Key) != 0 {
+							t.Errorf("refused origin %+v carries more than its host", origin)
+						}
+						refused = true
+					}
+				}
+			}
+			if refused != want {
+				t.Errorf("plan refuses the telemetry host = %v, want %v", refused, want)
+			}
+			if slices.Contains(run.origins(), "play.googleapis.com") {
+				t.Error("the launch names the refused host as one to reach")
+			}
+		})
+	}
+}

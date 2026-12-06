@@ -20,7 +20,8 @@
   `--conversation <id>`. It writes the shared MCP servers to `~/.gemini/config/mcp_config.json`,
   fills header variables at launch and refuses legacy SSE servers. Filtered networking works with a
   Google sign-in or a Gemini API key. Antigravity's telemetry has no off switch outside editor
-  sessions: filtered networking blocks it, and open networking doesn't. `coop usage` shows the
+  sessions, so co:op keeps it from `play.googleapis.com`: filtered networking blocks it, and in open
+  networking the provider broker refuses it. `coop usage` shows the
   Google account's quota and prices the history in Antigravity's transcripts. `coop init` links
   `.agents/skills` for Antigravity and no longer creates `GEMINI.md`.
 

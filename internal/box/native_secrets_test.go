@@ -317,6 +317,22 @@ func TestRunSecretsMayShareADownloadHostButNotASignInHost(t *testing.T) {
 	}
 }
 
+// A secret cannot name a host the agent's adapter never lets its client reach: an open run's broker
+// would refuse its own plan, so the launch says why first.
+func TestRunSecretsMayNotNameARefusedHost(t *testing.T) {
+	antigravity, _ := agents.Get("antigravity")
+	run := &nativeRun{accounts: []*nativeRunAccount{{agent: antigravity, seed: agents.NativeBrokerSeed{Env: map[string]string{}},
+		routes: []agents.NativeBrokerRoute{{Host: "generativelanguage.googleapis.com"}}}}}
+	parsed, err := egress.ParseRequestLine("POST https://play.googleapis.com/log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = checkRunSecrets(&config.Config{}, RunSpec{native: run}, []nativeRunSecret{{name: "TELEMETRY_TOKEN", lines: []egress.RequestLine{parsed}}})
+	if err == nil || !strings.Contains(err.Error(), "play.googleapis.com, a host Coop never lets Antigravity CLI reach") {
+		t.Fatalf("a secret on a refused host = %v", err)
+	}
+}
+
 // Git over HTTPS to github.com takes the decoy of the one secret whose lines there are git's smart
 // HTTP paths; any other line, host or a second owner leaves git without a credential.
 func TestGitHubCredentialPicksTheOneSecretThatOwnsGit(t *testing.T) {

@@ -259,7 +259,9 @@ features. If the agent or your project requests one of these hosts directly, co:
 blocked request as usual, and you can inspect it and approve access.
 
 Antigravity is the exception: outside editor sessions it sends telemetry to `play.googleapis.com`.
-Filtered networking blocks these requests and records them. With open networking they reach Google.
+Filtered networking blocks these requests and records them. With open networking the
+[provider broker](#provider-credentials-stay-outside-the-box), which is agy's proxy, refuses them,
+so the telemetry doesn't reach Google either.
 
 Grok may also ask whether it can keep your coding data. That choice is stored on your Grok account,
 not in the box, so co:op doesn't set it. A box can't save it either: the

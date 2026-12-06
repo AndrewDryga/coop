@@ -720,6 +720,7 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 		return err
 	}
 	plan := networkgateway.NativeRunConfig{Version: 1, RunID: r.runID, Downloads: r.downloads()}
+	var refused []string // one account declares a host, as the plan's hosts may not repeat
 	for _, account := range r.accounts {
 		state, err := account.inspect(account.record)
 		if err != nil {
@@ -768,6 +769,14 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 			}
 			selected.Origins = append(selected.Origins, networkgateway.NativeOriginConfig{Host: host, Certificate: certificate, Key: private, Requests: lines,
 				AccountHeaders: realHeaders, ClientAccountHeaders: publicHeaders})
+		}
+		// An open run's broker is the proxy every proxy-aware client in the box uses, so it refuses
+		// the hosts the adapter never lets its client reach. A filtered run's policy keeps them out.
+		for _, host := range account.agent.NativeCredentials().Broker.RefusedHosts {
+			if !r.filtered && !slices.Contains(refused, host) {
+				refused = append(refused, host)
+				selected.Origins = append(selected.Origins, networkgateway.NativeOriginConfig{Host: host, Refused: true})
+			}
 		}
 		plan.Accounts = append(plan.Accounts, selected)
 		if account.remote != nil {

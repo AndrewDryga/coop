@@ -57,6 +57,8 @@ type NativeOriginConfig struct {
 	Requests             []NativeBrokerRequestLine
 	AccountHeaders       map[string]string
 	ClientAccountHeaders map[string]string
+	// Refused is a host the broker refuses outright; it carries no certificate, key or request.
+	Refused bool `json:",omitempty"`
 }
 
 func readNativeDocument(ctx context.Context, name string, value any) error {
@@ -153,9 +155,16 @@ func validateNativeRunConfig(config NativeRunConfig, runID string, origins []str
 		providers[binding.Provider] = true
 		for _, origin := range account.Origins {
 			host, err := egress.NormalizeDomain(origin.Host, false)
-			if err != nil || host != origin.Host || slices.Contains(seen, host) || len(origin.Requests) == 0 || len(origin.Requests) > 128 {
+			declared := len(origin.Requests) > 0 && len(origin.Requests) <= 128
+			if origin.Refused {
+				declared = len(origin.Requests) == 0 && len(origin.Certificate) == 0 && len(origin.Key) == 0 &&
+					len(origin.AccountHeaders) == 0 && len(origin.ClientAccountHeaders) == 0
+			}
+			if err != nil || host != origin.Host || slices.Contains(seen, host) || !declared {
 				return Failure("native_broker_configuration_invalid")
 			}
+			// A refused host counts among the plan's hosts, and a filtered launch names none, so a
+			// filtered plan that carried one would not match it: there the policy keeps the host out.
 			seen = append(seen, host)
 		}
 	}
@@ -294,6 +303,10 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 	for _, account := range r.config.Accounts {
 		var origins []NativeBrokerOrigin
 		for _, origin := range account.Origins {
+			if origin.Refused {
+				origins = append(origins, NativeBrokerOrigin{Host: origin.Host, Refused: true})
+				continue
+			}
 			certificate, err := tls.X509KeyPair(origin.Certificate, origin.Key)
 			if err != nil {
 				return Failure("native_broker_configuration_invalid")
@@ -577,7 +590,9 @@ func RunNativeBroker(ctx context.Context, in io.Reader, out io.Writer) error {
 		dial: map[string]func(context.Context, string, string) (net.Conn, error){}}
 	for _, account := range plan.Accounts {
 		for _, origin := range account.Origins {
-			runtime.dial[origin.Host] = (&net.Dialer{}).DialContext
+			if !origin.Refused {
+				runtime.dial[origin.Host] = (&net.Dialer{}).DialContext
+			}
 		}
 	}
 	for _, download := range plan.Downloads {

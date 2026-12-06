@@ -41,7 +41,10 @@ func (antigravityAgent) NativeCredentials() NativeCredentialSpec {
 			{Name: "api-key", Limit: 4 << 10, Import: importNativeAPIKey, AccessOnly: importNativeAPIKey},
 		},
 		Inspect: inspectAntigravityNative, Renew: renewAntigravityNative, Complete: completeAntigravityNative,
-		Broker: NativeBrokerSpec{Seed: seedAntigravityBroker, Routes: antigravityBrokerRoutes, Check: checkAntigravityBroker},
+		// agy posts Clearcut telemetry to play.googleapis.com on every headless run and has no switch
+		// for it outside `agy acp`, so an open run's broker refuses the host.
+		Broker: NativeBrokerSpec{Seed: seedAntigravityBroker, Routes: antigravityBrokerRoutes, Check: checkAntigravityBroker,
+			RefusedHosts: []string{"play.googleapis.com"}},
 	}
 }
 

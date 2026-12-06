@@ -230,6 +230,9 @@ type NativeBrokerOrigin struct {
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	// OrdinaryDecision reports the run's non-broker policy for public-only download origins.
 	OrdinaryDecision func(port int) egress.Decision
+	// Refused marks a host the adapter never lets the client reach, such as a telemetry intake the
+	// client cannot be told to skip. It is refused before any connection, so it carries nothing else.
+	Refused bool
 }
 
 type nativeBrokerRoute struct {
@@ -244,6 +247,7 @@ type nativeBrokerOrigin struct {
 	transport            *http.Transport
 	publicOnly           bool
 	ordinary             func(port int) egress.Decision
+	refused              bool
 }
 
 type NativeBroker struct {
@@ -297,6 +301,18 @@ func NewNativeBroker(parent context.Context, binding NativeBrokerBinding, origin
 	}
 	for _, declared := range origins {
 		host, err := egress.NormalizeDomain(declared.Host, false)
+		if declared.Refused {
+			if err != nil || host != declared.Host || declared.DialContext != nil || declared.Relay != nil || len(declared.Requests) != 0 ||
+				len(declared.Certificate.Certificate) != 0 || len(declared.AccountHeaders) != 0 || len(declared.ClientAccountHeaders) != 0 ||
+				declared.OrdinaryDecision != nil {
+				return fail()
+			}
+			if _, duplicate := b.origins[host]; duplicate {
+				return fail()
+			}
+			b.origins[host] = nativeBrokerOrigin{refused: true}
+			continue
+		}
 		if err != nil || host != declared.Host || declared.DialContext == nil || len(declared.Requests) == 0 ||
 			len(declared.Certificate.Certificate) == 0 || declared.Certificate.PrivateKey == nil {
 			return fail()
@@ -597,6 +613,13 @@ func (b *NativeBroker) current() (NativeAccessSnapshot, error) {
 }
 
 func (b *NativeBroker) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	// A refused host is answered before anything else, whatever the method or port, so no tunnel,
+	// upstream or fallback proxy sees it. Only an open run refuses hosts, and its broker records no
+	// events, so this answer is the whole record.
+	if b.origins[proxyTargetHost(request)].refused {
+		http.Error(w, "provider host refused", http.StatusForbidden)
+		return
+	}
 	if request.Method != http.MethodConnect {
 		b.fallback.ServeHTTP(w, request)
 		return
@@ -878,6 +901,17 @@ func readBoundedNativeBody(body io.Reader, limit int64) ([]byte, error) {
 	return raw, nil
 }
 
+// proxyTargetHost is the host a proxy request is for, lowercased and without a trailing dot so a
+// spelling cannot slip past a refused host. The server sets request.Host from a CONNECT's authority
+// and from a plain request's absolute URL alike.
+func proxyTargetHost(request *http.Request) string {
+	target := request.Host
+	if host, _, err := net.SplitHostPort(target); err == nil {
+		target = host
+	}
+	return strings.TrimSuffix(strings.ToLower(target), ".")
+}
+
 // refuse answers 403 and records the refusal beside the gateway's own, so a provider refused here
 // shows in the run's evidence and `coop net blocked`, not only in the agent's log. Each check has its
 // own reason, and the record names the request by its class (NativeRequestClass).
@@ -974,7 +1008,9 @@ func (b *NativeBroker) finishProtected() {
 			_ = conn.Close()
 		}
 		for _, origin := range b.origins {
-			origin.transport.CloseIdleConnections()
+			if origin.transport != nil { // a refused origin has none
+				origin.transport.CloseIdleConnections()
+			}
 		}
 		// Shut protected traffic first: a blocked log sink must not delay
 		// revocation. Never log raw errors, account identifiers or documents.

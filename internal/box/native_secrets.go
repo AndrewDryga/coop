@@ -90,6 +90,13 @@ func checkRunSecrets(cfg *config.Config, spec RunSpec, secrets []nativeRunSecret
 					return fmt.Errorf("the secret %s names %s, which belongs to the agent's provider; Coop's sign-in broker already handles it", name, host)
 				}
 			}
+			for _, account := range spec.native.accountsOrNone() {
+				for _, host := range account.agent.NativeCredentials().Broker.RefusedHosts {
+					if egress.MatchesDomain(line.Host, host) {
+						return fmt.Errorf("the secret %s names %s, a host Coop never lets %s reach", name, host, account.agent.DisplayName())
+					}
+				}
+			}
 		}
 	}
 	return nil

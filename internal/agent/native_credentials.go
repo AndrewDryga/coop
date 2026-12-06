@@ -72,6 +72,10 @@ type NativeBrokerSpec struct {
 	Seed                func(string) (NativeBrokerSeed, error)
 	Routes              func(string) ([]NativeBrokerRoute, error)
 	Check               func(map[string][]byte, NativeBrokerSeed) error
+	// RefusedHosts are hosts an open run's broker refuses outright when the client asks its proxy
+	// for them, such as a telemetry intake the client has no switch for. A filtered run's policy
+	// already allows them no rule.
+	RefusedHosts []string
 }
 type NativeBrokerSeed struct {
 	StorageHostname, StorageUsername string
