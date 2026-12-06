@@ -1202,7 +1202,9 @@ func TestNativeBrokerRoutesDropWebSearchOnlyInAnEval(t *testing.T) {
 				t.Fatal(err)
 			}
 			search := slices.ContainsFunc(routes, func(route agents.NativeBrokerRoute) bool { return route.WebSearch })
-			stream := slices.ContainsFunc(routes, func(route agents.NativeBrokerRoute) bool { return strings.Contains(route.Path+route.Suffix, "streamGenerateContent") })
+			stream := slices.ContainsFunc(routes, func(route agents.NativeBrokerRoute) bool {
+				return strings.Contains(route.Path+route.Suffix, "streamGenerateContent")
+			})
 			if search == eval || !stream {
 				t.Errorf("%s eval=%v: web search route %v, conversation route %v", selection, eval, search, stream)
 			}

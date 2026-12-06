@@ -117,7 +117,9 @@ func TestNativeRuntimeRefusesAPlannedHostAcrossChainedBrokers(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fallback atomic.Int64
-	noUpstream := func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no upstream in this test") }
+	noUpstream := func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("no upstream in this test")
+	}
 	runtime := &nativeRunRuntime{config: config,
 		fallback: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fallback.Add(1); _, _ = io.WriteString(w, "ordinary") }),
 		dial:     map[string]func(context.Context, string, string) (net.Conn, error){"first.example": noUpstream, "second.example": noUpstream},
