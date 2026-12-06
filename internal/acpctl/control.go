@@ -608,6 +608,7 @@ func (c *Control) lineToEditor(line []byte) (out []byte, restart bool) {
 	}
 	// A rate-limit error → rotate to a free account (or wait for the nearest reset) and re-send the
 	// prompt transparently; maybeRotate also drops any buffered rate-limit notice for that turn.
+	line = c.reportedTurnLimit(line)
 	if rewritten, rotated := c.maybeRotate(line); rotated {
 		return rewritten, true
 	}
@@ -1431,6 +1432,42 @@ func authenticationError(line []byte) bool {
 		}
 	})
 	return foundExact || foundMessage
+}
+
+// reportedTurnLimit turns a turn that ended normally after the adapter reported a usage limit in a
+// message chunk (agy's "⚠ agent executor error: … RESOURCE_EXHAUSTED") into the JSON-RPC error a
+// limit is from every other adapter, so maybeRotate handles it the same way. The chunk gate held that
+// chunk because it reads as a limit; only the adapter's own failure report is turned, never an answer
+// that merely mentions a quota.
+func (c *Control) reportedTurnLimit(line []byte) []byte {
+	id := terminalResponseID(line)
+	if id == "" || bytes.Contains(line, []byte(`"error"`)) {
+		return line
+	}
+	c.mu.Lock()
+	session, provider := c.promptSession[id], c.lead
+	held := c.heldChunk[session]
+	c.mu.Unlock()
+	ag, _ := agents.Get(provider)
+	reporter, ok := ag.(agents.ACPTurnErrorReporter)
+	if !ok || session == "" || len(held) == 0 {
+		return line
+	}
+	for _, chunk := range bytes.Split(held, []byte("\n")) {
+		_, text, ok := agentChunk(chunk)
+		if !ok || !reporter.ACPTurnError(text) || !ladder.DetectLimit(text, time.Now()).Limited {
+			continue
+		}
+		out, err := json.Marshal(struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Error   any             `json:"error"`
+		}{"2.0", json.RawMessage(id), map[string]any{"code": -32603, "message": strings.TrimSpace(text)}})
+		if err == nil {
+			return append(out, '\n')
+		}
+	}
+	return line
 }
 
 // takeHeld returns and clears a session's buffered limit/auth notice (empty when none).

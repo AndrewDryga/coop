@@ -132,6 +132,12 @@ func (antigravityAgent) ACPMissingTranscript(nativeID, detail string) bool {
 	return detail == "Session not found: "+nativeID
 }
 
+// ACPTurnError: agy 1.5.24 reports a failed turn as one message chunk, "⚠ agent executor error: …",
+// and then ends the turn with end_turn instead of answering the prompt with an error.
+func (antigravityAgent) ACPTurnError(text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(text), "⚠ agent executor error:")
+}
+
 // ACPRateLimitSignals: a quota hit is the Google API status RESOURCE_EXHAUSTED.
 func (antigravityAgent) ACPRateLimitSignals() []ACPSignal {
 	return []ACPSignal{{Value: "RESOURCE_EXHAUSTED"}}

@@ -108,6 +108,13 @@ type DefaultsRefresher interface {
 	RefreshDefaults(cfg *config.Config, workdir string) error
 }
 
+// ACPTurnErrorReporter is the optional capability for an ACP adapter that reports a failed turn in a
+// message chunk and then ends the turn normally, instead of answering the prompt with an error. The
+// controller treats such a report that names a usage limit as the limit error other adapters send.
+type ACPTurnErrorReporter interface {
+	ACPTurnError(text string) bool
+}
+
 // HomeDirer is the optional capability for an adapter whose client keeps its home under a folder
 // other than "." + Name(): Antigravity CLI always uses ~/.gemini.
 type HomeDirer interface {
