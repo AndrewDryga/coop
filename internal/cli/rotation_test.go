@@ -449,3 +449,30 @@ func TestOneOffLadder(t *testing.T) {
 		t.Error("empty account after @ should error")
 	}
 }
+
+// A loop.yaml work.agent ladder whose first entry has no signed-in account starts on the next entry
+// that has one and names the skipped entry with its sign-in command; a ladder with no usable entry
+// still stops before any work, naming the sign-in.
+func TestWorkLadderStartsOnTheFirstRunnableEntry(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	signInCred(t, cfg, "antigravity", config.DefaultProfile)
+	ladder := []agents.Target{{Provider: "claude"}, {Provider: "antigravity", Model: "gemini-3.6-flash", Effort: "low"}}
+	runnable, err := expandLadder(cfg, "claude", ladder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agent string
+	warned := captureStderr(t, func() { agent = startOnRunnableRung(ladder, runnable, "claude") })
+	if agent != "antigravity" {
+		t.Errorf("the loop starts on %q, want antigravity", agent)
+	}
+	if !strings.Contains(warned, "Skipping claude in .agent/loop.yaml's work.agent: no signed-in account") || !strings.Contains(warned, "coop login claude") {
+		t.Errorf("the skipped entry was not named with its sign-in:\n%s", warned)
+	}
+	if quiet := captureStderr(t, func() { startOnRunnableRung(ladder[1:], runnable, "antigravity") }); quiet != "" {
+		t.Errorf("a ladder with nothing skipped printed:\n%s", quiet)
+	}
+	if _, err := expandLadder(&config.Config{ConfigDir: t.TempDir()}, "claude", ladder); err == nil || !strings.Contains(err.Error(), "coop login claude") {
+		t.Errorf("a ladder with no usable entry = %v, want the sign-in command", err)
+	}
+}

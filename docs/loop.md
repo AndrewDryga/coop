@@ -486,7 +486,7 @@ a starter file with every setting commented out.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `work.agent` | none | The models that work the tasks when `coop loop` gets no target or preset. A target or preset you pass replaces it. |
+| `work.agent` | none | The models that work the tasks when `coop loop` gets no target or preset. A target or preset you pass replaces it. The loop skips an entry with no signed-in account, names it with its sign-in command, and stops before any work when no entry has one. |
 | `signoff.agent` | the work agent | The final review's models. |
 | `between.agent`, `verify.agent` | the `signoff` agent | Those steps' models. |
 | `signoff.prompt` | none | Checks added to the built-in final review. co:op reopens a task that fails one, as it does for a built-in check. |

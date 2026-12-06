@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -183,6 +184,9 @@ func (a *app) cmdLoop(args []string) (int, error) {
 	rot, err := a.buildRotation(agent, rungs)
 	if err != nil {
 		return -1, err
+	}
+	if len(workLadder) > 0 && p == nil {
+		agent = startOnRunnableRung(workLadder, rot.Targets(), agent)
 	}
 	peers, err := a.resolvePeersForLeads(loopCommand, peerVals, rot.Targets())
 	if err != nil {
@@ -365,6 +369,22 @@ func (a *app) loopctl() *loop.Control {
 		SignUnpushed:     a.signUnpushed,
 		BuildRotation:    a.buildRotation,
 	})
+}
+
+// startOnRunnableRung returns the provider a work.agent ladder's loop starts on: the rotation's first
+// rung. The rotation leaves out an entry with no signed-in account, so a ladder whose first entry
+// is one starts on the next, and each left-out entry is named with the command that signs it in.
+func startOnRunnableRung(ladder, runnable []agents.Target, agent string) string {
+	if len(runnable) == 0 {
+		return agent
+	}
+	for _, rung := range ladder {
+		if !slices.ContainsFunc(runnable, func(target agents.Target) bool { return target.Provider == rung.Provider }) {
+			ui.Warn("Skipping %s in .agent/loop.yaml's work.agent: no signed-in account. Sign in: %s",
+				agents.DisplayTarget(rung.String()), agents.LoginCommand(rung.Provider))
+		}
+	}
+	return runnable[0].Provider
 }
 
 // resolveWorkAgent turns a .agent/loop.yaml work.agent ladder into the lead agent, an optional
