@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -177,21 +178,46 @@ func (antigravityAgent) ProducesSession(args []string) bool {
 	return true
 }
 
+// WatchSessions finds the conversations a run wrote by stamping the conversations/<id>.db file agy
+// keeps for each before and after it: one the run began is not listed before, and one it continued
+// has changed. A run that wrote nothing lists nothing, even though the folder has a last conversation.
 func (antigravityAgent) WatchSessions(home, cwd string) func() []string {
-	before := antigravitySessionIDs(home, cwd)
+	before := antigravitySessionStamps(home, cwd)
 	return func() []string {
-		var out []string
-		for _, id := range antigravitySessionIDs(home, cwd) {
-			if !slices.Contains(before, id) {
-				out = append(out, id)
+		var written []string
+		for id, stamp := range antigravitySessionStamps(home, cwd) {
+			if old, seen := before[id]; !seen || old != stamp {
+				written = append(written, id)
 			}
 		}
-		// A continued conversation keeps its ID; the folder's last one is the run's.
-		if last := antigravityLastConversation(home, cwd); last != "" && !slices.Contains(out, last) {
-			out = append(out, last)
-		}
-		return out
+		slices.Sort(written)
+		return written
 	}
+}
+
+// antigravitySessionStamps maps each conversation agy lists for cwd to the size and modification time
+// of its database and non-empty write-ahead log, which change with every turn. The box writes these
+// files, so only regular files count and nothing in them is read.
+func antigravitySessionStamps(home, cwd string) map[string]string {
+	ids := antigravitySessionIDs(home, cwd)
+	stamps := make(map[string]string, len(ids))
+	root, err := openAntigravityRoot(home, "conversations")
+	if err == nil {
+		defer root.Close()
+	}
+	for _, id := range ids {
+		var stamp strings.Builder
+		for _, name := range []string{id + ".db", id + ".db-wal"} {
+			if err != nil {
+				break
+			}
+			if info, statErr := root.Lstat(name); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				fmt.Fprintf(&stamp, "%s:%d:%d ", name, info.Size(), info.ModTime().UnixNano())
+			}
+		}
+		stamps[id] = stamp.String()
+	}
+	return stamps
 }
 
 // Login is agy's own Google sign-in: it prints a link and takes the pasted code, so it works in a box.

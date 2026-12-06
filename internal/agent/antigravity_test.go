@@ -596,16 +596,36 @@ func TestAntigravitySessions(t *testing.T) {
 		t.Fatal("Resume took a non-UUID id")
 	}
 
-	// A new conversation and a continued one (the folder's last) are both the run's.
-	watch := antigravity.(interface {
-		WatchSessions(home, cwd string) func() []string
-	}).WatchSessions(home, ws)
-	if got := watch(); !slices.Equal(got, []string{lastOnly}) {
-		t.Fatalf("watch before any run = %v, want only the folder's last conversation", got)
+	// A run that wrote nothing lists nothing, though the folder has a last conversation; a new
+	// conversation and a continued one are both the run's.
+	conversation := func(id, content string) {
+		mustWriteSessionHistory(t, filepath.Join(home, antigravityState, "conversations", id+".db"), content)
 	}
+	conversation(mine, "turn 1")
+	conversation(lastOnly, "turn 1")
+	watcher := antigravity.(interface {
+		WatchSessions(home, cwd string) func() []string
+	})
+	if got := watcher.WatchSessions(home, ws)(); len(got) != 0 {
+		t.Fatalf("watch of a run that wrote nothing = %v, want none", got)
+	}
+	watch := watcher.WatchSessions(home, ws)
 	writeAntigravityRows(t, home, map[string]string{fresh: antigravityWorkspaceURIs(ws)}, map[string]string{ws: mine})
+	conversation(mine, "turn 1, turn 2")
 	if got := watch(); !slices.Equal(got, []string{fresh, mine}) {
 		t.Fatalf("watch after a run = %v, want the new and the continued conversation", got)
+	}
+	// A conversation file that is a link is never followed, so a write to its target is not the run's.
+	target := filepath.Join(home, antigravityState, "conversations", "x.db")
+	mustWriteSessionHistory(t, target, "turn 1")
+	link := filepath.Join(home, antigravityState, "conversations", shared+".db")
+	if err := os.Symlink("x.db", link); err != nil {
+		t.Fatal(err)
+	}
+	watch = watcher.WatchSessions(home, ws)
+	mustWriteSessionHistory(t, target, "turn 1, turn 2")
+	if got := watch(); len(got) != 0 {
+		t.Fatalf("watch after a write through a link = %v, want none", got)
 	}
 
 	// Coop reads a private copy of agy's index: a link in its place is refused, and so is a linked
