@@ -158,8 +158,12 @@ func TestProviderScriptedNativeRoleRunsInEveryProvidersSession(t *testing.T) {
 				t.Fatalf("%s hosts no native roles", provider)
 			}
 			name := "native-" + provider
+			target := agents.Target{Provider: provider, Model: "composition-native-" + provider}
+			if support.NoModel { // the lead picks the model when it calls the subagent
+				target.Model = ""
+			}
 			writePresetRolePreset(t, suite.layout.Repo, name, compositionTarget(provider, "native-lead"), []preset.Role{{
-				Name: "thinker", Mode: preset.ModeNative, Targets: []agents.Target{{Provider: provider, Model: "composition-native-" + provider}},
+				Name: "thinker", Mode: preset.ModeNative, Targets: []agents.Target{target},
 				PromptText: "Deterministic native persona.",
 			}})
 			result, trace := suite.session(t, []string{name}, processScenario(provider, nil, 0, ""))

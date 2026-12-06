@@ -28,7 +28,8 @@ func TestScriptedACPAutomaticStartup(t *testing.T) {
 		switchTo  string
 	}{
 		{name: "one provider", providers: []string{"codex"}, lead: "codex"},
-		{name: "all providers", providers: []string{"grok", "antigravity", "codex", "claude"}, lead: "antigravity", switchTo: "codex"},
+		{name: "all providers", providers: []string{"grok", "antigravity", "codex", "claude"}, lead: "claude", switchTo: "codex"},
+		{name: "no default agent", providers: []string{"grok", "codex", "antigravity"}, lead: "antigravity", switchTo: "codex"},
 		{name: "earlier provider unsigned", providers: []string{"grok", "claude"}, lead: "claude", switchTo: "grok"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
