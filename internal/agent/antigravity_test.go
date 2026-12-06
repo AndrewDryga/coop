@@ -985,3 +985,32 @@ func TestAntigravityIndexReadsAnUncheckpointedLog(t *testing.T) {
 		t.Fatalf("conversations = %v, want the one only the log holds", got)
 	}
 }
+
+// The catalog lists the families a target pairs with an effort: from agy's model option when it sends
+// one (an API key's eight families), and otherwise folded from its per-effort models list (a free
+// sign-in's one family). Both replies are the shapes agy 1.5.24 sent on 2026-12-05.
+func TestAntigravityModelCatalogListsFamilies(t *testing.T) {
+	parse := antigravityAgent{}.ModelCatalog().ParseACP
+	ids := func(models []Model) []string {
+		var out []string
+		for _, model := range models {
+			out = append(out, model.ID)
+		}
+		return out
+	}
+	apiKey := `{"sessionId":"s","models":{"currentModelId":"gemini-3.1-pro-low","availableModels":[{"modelId":"gemini-3.8-flash-high"},{"modelId":"gemini-3.8-flash-low"},{"modelId":"gemini-3.1-pro-low"}]},` +
+		`"configOptions":[{"id":"model","type":"select","currentValue":"gemini-3.1-pro","options":[{"value":"gemini-3.8-flash","name":"Gemini 3.8 Flash"},{"value":"gemini-3.1-pro","name":"Gemini 3.1 Pro"}]},` +
+		`{"id":"thought_level","type":"select","currentValue":"low","options":[{"value":"low"},{"value":"high"}]}]}`
+	if got := ids(parse(json.RawMessage(apiKey))); !slices.Equal(got, []string{"gemini-3.8-flash", "gemini-3.1-pro"}) {
+		t.Errorf("API-key catalog = %v, want the model option's families", got)
+	}
+	signIn := `{"sessionId":"s","models":{"currentModelId":"gemini-4-hydrogen-high","availableModels":[{"modelId":"gemini-4-hydrogen-high","name":"Gemini 4 Hydrogen (High)"},` +
+		`{"modelId":"gemini-4-hydrogen-xhigh"},{"modelId":"gemini-4-hydrogen-medium"},{"modelId":"gemini-4-hydrogen-low"}]},` +
+		`"configOptions":[{"id":"thought_level","type":"select","currentValue":"high","options":[{"value":"low"},{"value":"high"}]}]}`
+	if got := ids(parse(json.RawMessage(signIn))); !slices.Equal(got, []string{"gemini-4-hydrogen"}) {
+		t.Errorf("sign-in catalog = %v, want the one family", got)
+	}
+	if got := parse(json.RawMessage(`{"models":`)); len(got) != 0 {
+		t.Errorf("a broken reply lists %v", got)
+	}
+}

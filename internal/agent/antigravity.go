@@ -262,13 +262,26 @@ func (antigravityAgent) Scaffold() ScaffoldSpec {
 	return ScaffoldSpec{Project: ScaffoldLayout{Dir: ".agents"}}
 }
 
+// ModelCatalog lists agy's model families, the IDs a target pairs with an effort. agy's model option
+// names them; it sends none when the account has one family, and then its models list names each
+// family once per effort, which the catalog folds back into the family.
 func (antigravityAgent) ModelCatalog() ModelCatalogSpec {
 	return ModelCatalogSpec{ParseACP: func(raw json.RawMessage) []Model {
+		if families := ParseACPModelConfig(raw); len(families) > 0 {
+			return families
+		}
 		var doc acpModelCatalog
 		if json.Unmarshal(raw, &doc) != nil {
 			return nil
 		}
-		return ParseACPAvailableModels(doc.Models)
+		var families []Model
+		for _, model := range ParseACPAvailableModels(doc.Models) {
+			family := antigravityModelFamily(model.ID)
+			if !slices.ContainsFunc(families, func(m Model) bool { return m.ID == family }) {
+				families = append(families, Model{ID: family})
+			}
+		}
+		return families
 	}}
 }
 
