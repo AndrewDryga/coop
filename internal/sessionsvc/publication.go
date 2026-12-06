@@ -113,7 +113,10 @@ func (s *Service) publicationCandidate(ctx context.Context, intent workerproto.P
 	if err != nil {
 		return "", err
 	}
-	override := intent.Request.Mode == "existing_pull_request" && intent.Request.CheckOverride && review.onlyLocalCheckBlocked()
+	override := intent.Request.CheckOverride
+	if override && (intent.Request.Mode != "existing_pull_request" || !review.onlyLocalCheckBlocked()) {
+		return "", &session.Error{Code: session.CodeInvalidRequest, Detail: "this approval requires a local check as the only publication blocker"}
+	}
 	if review.JobDigest != intent.JobDigest || review.CandidateHead != intent.Request.CandidateHead ||
 		review.CandidateTree != intent.Request.CandidateTree || !review.CandidateRetained ||
 		review.CandidateTree == review.ParentTree || review.Rebase != ReviewRebaseClean || len(review.PolicyFindings) != 0 ||

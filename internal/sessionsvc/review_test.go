@@ -1196,6 +1196,17 @@ func TestExistingPullPublishOfAnUncheckedReviewNamesTheCheck(t *testing.T) {
 		t.Fatalf("unchecked existing PR publish = %v, want a refusal that names the check", err)
 	}
 	checked = true
+	review, err := service.RunReview(t.Context(), "review-green", RunReviewRequest{SessionID: sess.ID, ExpectedRevision: sess.Revision, ParentHead: selected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.publicationCandidate(t.Context(), workerproto.PublishIntent{
+		SessionID: sess.ID, ReviewOperationID: review.OperationID, JobDigest: review.JobDigest,
+		Request: workerproto.PublishRequest{Mode: "existing_pull_request", CheckOverride: true, ExpectedHead: selected, CandidateHead: review.CandidateHead, CandidateTree: review.CandidateTree},
+	})
+	if session.CodeOf(err) != session.CodeInvalidRequest {
+		t.Fatalf("green review should use the ordinary checked path: %v", err)
+	}
 	if err := publish("moved-head", base); session.CodeOf(err) != session.CodeInvalidRequest || !strings.Contains(err.Error(), "not based on its authorized head") {
 		t.Fatalf("existing PR publish on another head = %v, want the head refusal", err)
 	}
