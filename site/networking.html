@@ -375,7 +375,8 @@ Docker CLI 27.5.1 with Buildx 0.20.1 is a supported pairing for a DinD daemon ru
 <p>co:op refuses any other flag and quotes it in the error. co:op&#39;s own tracking labels take
 precedence over your labels with the same key.</p>
 </section><section class="doc-section reference-section" id="provider-access"><h2>Provider access</h2>
-<p>Each agent gets access to the provider endpoints its client needs:</p>
+<p>Each agent gets access to the provider endpoints its client needs, for the account&#39;s sign-in
+method:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Provider access table"><table class="ref">
 <thead>
 <tr>
@@ -386,22 +387,24 @@ precedence over your labels with the same key.</p>
 <tbody>
 <tr>
 <td><code>coop claude</code></td>
-<td><code>api.anthropic.com</code>, <code>platform.claude.com</code> (the OAuth refresh) and <code>mcp-proxy.anthropic.com</code> (the claude.ai connectors a login has on by default)</td>
+<td><code>api.anthropic.com</code>, <code>mcp-proxy.anthropic.com</code> (the claude.ai connectors a login has on by default) and <code>downloads.claude.ai</code> (the plugin marketplace). An API-key account reaches no connectors</td>
 </tr>
 <tr>
 <td><code>coop codex</code></td>
-<td><code>chatgpt.com</code> and <code>auth.openai.com</code>. An API-key account uses <code>api.openai.com</code></td>
+<td><code>chatgpt.com</code>. An API-key account also uses <code>api.openai.com</code></td>
 </tr>
 <tr>
 <td><code>coop antigravity</code></td>
-<td><code>daily-cloudcode-pa.googleapis.com</code>, <code>www.googleapis.com</code> and <code>oauth2.googleapis.com</code> (sign-in). A Gemini API key uses <code>generativelanguage.googleapis.com</code></td>
+<td><code>daily-cloudcode-pa.googleapis.com</code> and <code>www.googleapis.com</code>. A Gemini API key uses <code>generativelanguage.googleapis.com</code> instead</td>
 </tr>
 <tr>
 <td><code>coop grok</code></td>
-<td><code>cli-chat-proxy.grok.com</code>, <code>code.grok.com</code> and <code>auth.x.ai</code> (the OAuth refresh)</td>
+<td><code>cli-chat-proxy.grok.com</code> and <code>code.grok.com</code></td>
 </tr>
 </tbody>
 </table></div></div>
+<p>co:op renews sign-ins on the host, so a run never reaches the token hosts (<code>platform.claude.com</code>,
+<code>auth.openai.com</code>, <code>oauth2.googleapis.com</code>, <code>auth.x.ai</code>). The box of <code>coop login</code> reaches them.</p>
 <p><code>coop net check api.anthropic.com</code> shows which agent&#39;s provider access allows a host:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Provider access code example" tabindex="0"><code class="language-text">✓ api.anthropic.com:443 is allowed by Claude&#39;s provider access.
 </code></pre></div>

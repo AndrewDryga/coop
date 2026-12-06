@@ -361,3 +361,42 @@ func TestIgnoredHostEgressIsNamed(t *testing.T) {
 		}
 	}
 }
+
+// The hosts a diagnostic says an agent brings are the ones its account's run reaches: a brokered
+// account's served hosts for its sign-in method, and the agent's own bundle for any other account.
+func TestProviderAccessRulesFollowTheAccountsSignInMethod(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	domains := func(provider string) []string {
+		t.Helper()
+		rules, err := ProviderAccessRules(t.Context(), cfg, provider, egress.ClientCLI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, rule := range rules {
+			if rule.Protocol != "tls" || !slices.Equal(rule.Ports, []int{443}) {
+				t.Errorf("%s rule %+v is not TLS on 443", provider, rule)
+			}
+			out = append(out, rule.To.Domain)
+		}
+		return out
+	}
+	ag, _ := agents.Get("antigravity")
+	bundle, err := ag.NetworkBundle(agents.NetworkBundleInput{Client: egress.ClientCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var signIn []string
+	for _, rule := range bundle.Core {
+		signIn = append(signIn, rule.To.Domain)
+	}
+	if got := domains("antigravity"); !slices.Equal(got, signIn) {
+		t.Errorf("an agent with no account brings %v, want its bundle %v", got, signIn)
+	}
+	if err := os.WriteFile(cfg.EnvFile(), []byte("GEMINI_API_KEY=key-only\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := domains("antigravity"); !slices.Equal(got, []string{"generativelanguage.googleapis.com"}) {
+		t.Errorf("an API-key account brings %v, want only the Gemini API", got)
+	}
+}

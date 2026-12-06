@@ -176,6 +176,33 @@ func NetworkTargetBundle(ctx context.Context, cfg *config.Config, target agents.
 	return ag.NetworkBundle(input)
 }
 
+// ProviderAccessRules are the hosts a new filtered run of provider's active account reaches with no
+// project rule. A native account reaches only the hosts its broker serves for the account's sign-in
+// method; any other account brings the agent's own bundle. It reads no credential bytes.
+func ProviderAccessRules(ctx context.Context, cfg *config.Config, provider string, client egress.Client) ([]egress.Rule, error) {
+	ag, ok := agents.Get(provider)
+	if !ok {
+		return nil, errors.New("unknown provider")
+	}
+	routes := ag.NativeCredentials().Broker.Routes
+	selection, native, err := previewNativeAuthority(ctx, cfg.NativeAuthorityConfig(), ag, cfg.ActiveProfile(provider))
+	if err != nil || !native || routes == nil {
+		bundle, err := ag.NetworkBundle(agents.NetworkBundleInput{Client: client})
+		return bundle.Core, err
+	}
+	served, err := routes(selection.state.Selection)
+	if err != nil {
+		return nil, err
+	}
+	var rules []egress.Rule
+	for _, route := range served {
+		if !slices.ContainsFunc(rules, func(rule egress.Rule) bool { return rule.To.Domain == route.Host }) {
+			rules = append(rules, egress.Rule{To: egress.Destination{Domain: route.Host}, Protocol: "tls", Ports: []int{443}})
+		}
+	}
+	return rules, nil
+}
+
 // brokeredProviders classifies every account one policy covers — the same accounts its bundles
 // derive from: a loop's every rung, an ACP session's every offered account, else a provider's
 // active one — and names the providers whose accounts are API keys the broker serves.

@@ -361,14 +361,10 @@ func (a *app) netCheckCurrent(opts netDiagnosticOptions) (int, error) {
 	}
 	bundles := map[string]egress.Bundle{}
 	for _, name := range agents.Names() {
-		agent, ok := agents.Get(name)
-		if !ok {
-			continue
-		}
-		// An agent without a qualified provider bundle brings no access; it
-		// simply does not answer here.
-		if bundle, err := agent.NetworkBundle(agents.NetworkBundleInput{Client: egress.ClientCLI}); err == nil {
-			bundles[name] = bundle
+		// The hosts an agent brings depend on its account's sign-in method. An agent whose access
+		// cannot be derived brings none; it simply does not answer here.
+		if rules, err := box.ProviderAccessRules(context.Background(), a.cfg, name, egress.ClientCLI); err == nil {
+			bundles[name] = egress.Bundle{Core: rules}
 		}
 	}
 	answer := netCurrentCheck(access, opts.policy.Domain, opts.policy.Port, bundles)

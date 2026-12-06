@@ -222,14 +222,18 @@ precedence over your labels with the same key.
 
 ## Provider access
 
-Each agent gets access to the provider endpoints its client needs:
+Each agent gets access to the provider endpoints its client needs, for the account's sign-in
+method:
 
 | Agent | Hosts a filtered run reaches |
 | --- | --- |
-| `coop claude` | `api.anthropic.com`, `platform.claude.com` (the OAuth refresh) and `mcp-proxy.anthropic.com` (the claude.ai connectors a login has on by default) |
-| `coop codex` | `chatgpt.com` and `auth.openai.com`. An API-key account uses `api.openai.com` |
-| `coop antigravity` | `daily-cloudcode-pa.googleapis.com`, `www.googleapis.com` and `oauth2.googleapis.com` (sign-in). A Gemini API key uses `generativelanguage.googleapis.com` |
-| `coop grok` | `cli-chat-proxy.grok.com`, `code.grok.com` and `auth.x.ai` (the OAuth refresh) |
+| `coop claude` | `api.anthropic.com`, `mcp-proxy.anthropic.com` (the claude.ai connectors a login has on by default) and `downloads.claude.ai` (the plugin marketplace). An API-key account reaches no connectors |
+| `coop codex` | `chatgpt.com`. An API-key account also uses `api.openai.com` |
+| `coop antigravity` | `daily-cloudcode-pa.googleapis.com` and `www.googleapis.com`. A Gemini API key uses `generativelanguage.googleapis.com` instead |
+| `coop grok` | `cli-chat-proxy.grok.com` and `code.grok.com` |
+
+co:op renews sign-ins on the host, so a run never reaches the token hosts (`platform.claude.com`,
+`auth.openai.com`, `oauth2.googleapis.com`, `auth.x.ai`). The box of `coop login` reaches them.
 
 `coop net check api.anthropic.com` shows which agent's provider access allows a host:
 
