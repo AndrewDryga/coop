@@ -40,13 +40,13 @@ func validateNativeOverrides(cfg *config.Config, spec RunSpec, ag agents.Agent) 
 // wins over stale environment input, and a login only older builds saved is refused.
 func previewNativeAuthority(ctx context.Context, cfg *config.Config, ag agents.Agent, account string) (nativeSelection, bool, error) {
 	cfg = cfg.NativeAuthorityConfig()
-	record, canonical, err := readNativeAccount(ctx, cfg, ag, account)
+	record, canonical, err := readActiveNativeAccount(ctx, cfg, ag, account)
 	selected := nativeSelection{record: record, canonical: canonical}
 	if err != nil {
 		return selected, canonical, err
 	}
 	if canonical && (record == nil || record.Revoked) {
-		return selected, true, errors.New("native account is removed or needs host recovery")
+		return selected, true, removedAccountError(cfg, ag, account, errors.New("native account is removed or needs host recovery"))
 	}
 	if !canonical {
 		if err := refuseLegacyLogin(cfg, ag, account); err != nil {

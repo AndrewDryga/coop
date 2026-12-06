@@ -48,7 +48,7 @@ func ExportAccount(ctx context.Context, cfg *config.Config, provider, account, i
 		return "", "", errors.New("choose a Codex or Claude account for Ryker")
 	}
 	cfg = cfg.NativeAuthorityConfig()
-	before, exists, err := readNativeAccount(ctx, cfg, ag, account)
+	before, exists, err := readActiveNativeAccount(ctx, cfg, ag, account)
 	if err != nil {
 		return "", "", err
 	}
@@ -91,7 +91,9 @@ func ExportAccount(ctx context.Context, cfg *config.Config, provider, account, i
 	}
 	defer root.close()
 	defer lock.Close()
-	if current != nil && current.Revoked {
+	// A removal whose key line was added again is an env file account here, as at launch.
+	revived := current != nil && current.Revoked && current.EnvKeyRemoved && len(AccountEnvKeys(cfg, provider, account)) > 0
+	if current != nil && current.Revoked && !revived {
 		if current.Transfer != nil && current.Transfer.Receiver == accountTransferHeader(invitation).KeyID {
 			if err := root.dir().Sync(); err != nil {
 				return "", "", err
@@ -102,7 +104,7 @@ func ExportAccount(ctx context.Context, cfg *config.Config, provider, account, i
 	}
 	var state agents.NativeCredentialState
 	var files map[string][]byte
-	if current != nil {
+	if current != nil && !revived {
 		if refusedIn(root.path, current) {
 			return "", "", errors.New("the provider declined this sign-in")
 		}
@@ -278,7 +280,8 @@ func (r *AccountReceiver) ImportAs(ctx context.Context, cfg *config.Config, prov
 	if current != nil && !current.Revoked {
 		return ErrImportOccupied
 	}
-	if current == nil {
+	// An env file key takes the name too, also beside a removal whose key line was added again.
+	if current == nil || current.EnvKeyRemoved {
 		if _, found, err := nativeEnvironment(cfg.NativeAuthorityConfig(), ag, alias, agents.NativeCredentialState{}); err != nil || found {
 			return ErrImportOccupied
 		}

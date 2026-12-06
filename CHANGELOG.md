@@ -41,6 +41,12 @@
   run in a repository on, that empty file hid `~/.config/coop/agents/INSTRUCTIONS.md` for every
   agent. An empty or blank file no longer counts as the repository's own.
 
+- **Removing an API-key account removes its key line.** `coop credentials <agent> default rm` now
+  deletes the provider's key lines from `agents/env` with the account, and the question names them.
+  Before, the line stayed and the removed account ignored it, so every run failed. A key added
+  later runs again. An account an earlier build removed this way names the line, and running `rm`
+  once more finishes the removal.
+
 - **Renamed `coop doctor` checks.** `credential.gemini_home` is now `credential.antigravity_home`,
   and `credential.peer_alias` is replaced by `credential.antigravity_env`, which checks that
   `GEMINI_API_KEY` stays hidden from Claude.

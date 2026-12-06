@@ -134,10 +134,51 @@ func (root *accountAuthorityRoot) holdsOnlyUnpublished() (bool, error) {
 	return true, nil
 }
 
+// readActiveNativeAccount is readNativeAccount for the question of what an account runs on. A removal
+// that also deleted the account's env file key reads as no record once a key line is back: that line
+// was added after the removal, so the account runs on it as any env file account does. A removal an
+// older build made, which left its key line behind, still reads as removed.
+func readActiveNativeAccount(ctx context.Context, cfg *config.Config, ag agents.Agent, account string) (*accountAuthority, bool, error) {
+	record, exists, err := readNativeAccount(ctx, cfg, ag, account)
+	if err == nil && exists && record.Revoked && record.EnvKeyRemoved && len(AccountEnvKeys(cfg, ag.Name(), account)) > 0 {
+		return nil, false, nil
+	}
+	return record, exists, err
+}
+
+// AccountEnvKeys are the provider's API key variables that have a line in the env file, whatever its
+// value, when account is the default account, the only one that reads them.
+func AccountEnvKeys(cfg *config.Config, provider, account string) []string {
+	cfg = cfg.NativeAuthorityConfig()
+	ag, ok := agents.Get(provider)
+	if !ok || account != cfg.DefaultProfileOf(provider) {
+		return nil
+	}
+	lines := envFileLineKeys(cfg.EnvFile())
+	var keys []string
+	for _, key := range ag.CredentialEnvKeys() {
+		if lines[key] {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// removedAccountError refuses a removed account. One an older build removed while its API key line
+// stayed in the env file names that line and the command that finishes the removal.
+func removedAccountError(cfg *config.Config, ag agents.Agent, account string, fallback error) error {
+	keys := AccountEnvKeys(cfg, ag.Name(), account)
+	if len(keys) == 0 {
+		return fallback
+	}
+	return fmt.Errorf("%s account %q was removed, so Coop ignores %s in %s; run coop credentials %s %s rm to finish removing it, then add the key again to use it",
+		ag.DisplayName(), account, strings.Join(keys, " and "), cfg.NativeAuthorityConfig().EnvFile(), ag.Name(), account)
+}
+
 func nativeAccountReady(cfg *config.Config, ag agents.Agent, account string, now time.Time) (bool, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	record, exists, err := readNativeAccount(ctx, cfg, ag, account)
+	record, exists, err := readActiveNativeAccount(ctx, cfg, ag, account)
 	if exists && accountBusy(err) {
 		// Another process held the account longer than a status check waits: a renewal asking its
 		// provider, a sign-in or a removal. That says nothing against the sign-in, so it reads as
@@ -233,7 +274,8 @@ func normalizeNativeAccount(ag agents.Agent, files map[string][]byte) (*accountA
 }
 
 // RemoveNativeAccount advances the epoch before any history is deleted. Existing
-// broker snapshots can no longer be renewed for the removed identity.
+// broker snapshots can no longer be renewed for the removed identity. The default account's API key
+// lines in the env file, which it runs on, are deleted with it.
 func RemoveNativeAccount(ctx context.Context, cfg *config.Config, provider, account string) error {
 	return removeNativeAuthority(ctx, cfg, provider, account)
 }
@@ -250,12 +292,25 @@ func removeNativeAuthority(ctx context.Context, cfg *config.Config, provider, ac
 	}
 	defer root.close()
 	defer lock.Close()
-	if current == nil || !current.Revoked {
-		epoch := uint64(1)
-		if current != nil {
-			epoch = current.Epoch + 1
+	// The default account runs on the provider's key lines, so they go with it: every line naming one
+	// of its keys, whatever its value, and first, under the account's lock, so the record that says
+	// they went is never beside one. A removal an older build made without deleting them is published
+	// again. Any other account never read them, so its removal touches none and says nothing of them.
+	isDefault := account == cfg.NativeAuthorityConfig().DefaultProfileOf(provider)
+	if isDefault && len(AccountEnvKeys(cfg, provider, account)) > 0 {
+		if err := RemoveEnvFileKeys(cfg.NativeAuthorityConfig().EnvFile(), ag.CredentialEnvKeys()); err != nil {
+			return fmt.Errorf("remove %s from the env file: %w", strings.Join(ag.CredentialEnvKeys(), " and "), err)
 		}
-		if _, _, err := root.publish(spec, account, current, &accountAuthority{Epoch: epoch, Revoked: true}); err != nil {
+	}
+	if current == nil || !current.Revoked || isDefault && !current.EnvKeyRemoved {
+		next := &accountAuthority{Epoch: 1, Revoked: true, EnvKeyRemoved: isDefault}
+		if current != nil {
+			next.Epoch = current.Epoch + 1
+			if current.Revoked {
+				next.Transfer = current.Transfer // a moved account keeps its receipt
+			}
+		}
+		if _, _, err := root.publish(spec, account, current, next); err != nil {
 			return err
 		}
 	}
@@ -284,7 +339,7 @@ func NativeAccountRemoved(cfg *config.Config, provider, account string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	record, exists, err := readNativeAccount(ctx, cfg, ag, account)
+	record, exists, err := readActiveNativeAccount(ctx, cfg, ag, account)
 	return err == nil && exists && record != nil && record.Revoked
 }
 
@@ -361,7 +416,7 @@ func PrepareNativeAccount(ctx context.Context, cfg *config.Config, provider, acc
 // v11 saved in the account's older folders and nothing converted.
 func ensureNativeAccount(ctx context.Context, cfg *config.Config, ag agents.Agent, account string) (*accountAuthority, bool, error) {
 	cfg = cfg.NativeAuthorityConfig()
-	record, exists, err := readNativeAccount(ctx, cfg, ag, account)
+	record, exists, err := readActiveNativeAccount(ctx, cfg, ag, account)
 	if exists || err != nil {
 		return record, exists, err
 	}

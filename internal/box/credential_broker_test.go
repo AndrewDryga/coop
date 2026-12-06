@@ -459,12 +459,19 @@ func TestCredentialBrokerRefusesUnsupportedAlternateAndStoredAPIKeys(t *testing.
 		if err := RemoveNativeAccount(t.Context(), cfg, "codex", "default"); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(cfg.EnvFile(), []byte("OPENAI_API_KEY=stale-env-secret\n"), 0600); err != nil {
+		if next, err := planNativeAccounts(t.Context(), cfg, runtime.Runtime{}, spec, false); err == nil || next != nil {
+			t.Fatal("a removed account still runs")
+		}
+		// The removal took the account's env key lines with it, so a key added afterwards is a new
+		// credential, and the default account runs on it.
+		if err := os.WriteFile(cfg.EnvFile(), []byte("OPENAI_API_KEY=added-env-secret\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if next, err := planNativeAccounts(t.Context(), cfg, runtime.Runtime{}, spec, false); err == nil || next != nil {
-			t.Fatal("env resurrected removed account")
+		next, err := planNativeAccounts(t.Context(), cfg, runtime.Runtime{}, spec, false)
+		if err != nil || next == nil || next.accounts[0].ephemeral == nil {
+			t.Fatal("a key added after the removal does not run", err)
 		}
+		assertNativePublicSeed(t, next.accounts[0].seed, "added-env-secret")
 	})
 }
 

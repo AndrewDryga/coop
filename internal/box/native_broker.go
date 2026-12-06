@@ -97,7 +97,7 @@ func planNativeAccounts(ctx context.Context, cfg *config.Config, rt runtime.Runt
 			return nil, err
 		}
 		if exists && record.Revoked {
-			return nil, fmt.Errorf("%s account %q was removed; use coop login", provider, account)
+			return nil, removedAccountError(cfg, ag, account, fmt.Errorf("%s account %q was removed; use coop login", provider, account))
 		}
 		if exists {
 			// A failed renewal here stops the launch, so renew only an access that would not cover the
@@ -219,14 +219,22 @@ func renewalLead(state agents.NativeCredentialState, now time.Time) time.Duratio
 // lead of now, which is the only step that contacts the provider.
 func (r *nativeRun) refresh(ctx context.Context, account *nativeRunAccount, now time.Time, renew bool, lead time.Duration) (*accountAuthority, error) {
 	if account.ephemeral != nil {
-		_, exists, err := readNativeAccount(ctx, r.cfg, account.agent, account.account)
+		// The run's key is the env file's at launch: a removal, or a different key in its place,
+		// ends the run's access.
+		_, exists, err := readActiveNativeAccount(ctx, r.cfg, account.agent, account.account)
+		if err == nil && !exists {
+			var current agents.NativeCredentialState
+			var found bool
+			current, found, err = nativeEnvironment(r.cfg, account.agent, account.account, agents.NativeCredentialState{})
+			exists = !found || current.AccessToken != account.ephemeral.AccessToken
+		}
 		if err != nil || exists {
 			return nil, errors.New("environment account authority changed; restart with the selected host account")
 		}
 		return account.record, nil
 	}
 	if !renew {
-		record, _, err := readNativeAccount(ctx, r.cfg, account.agent, account.account)
+		record, _, err := readActiveNativeAccount(ctx, r.cfg, account.agent, account.account)
 		return record, err
 	}
 	return renewNativeAccount(ctx, r.cfg, account.agent, account.account, now.Add(lead), now.Add(nativeRenewalDeadline))

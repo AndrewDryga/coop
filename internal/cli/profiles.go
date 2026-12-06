@@ -395,9 +395,15 @@ func (a *app) removeProfile(agent, name string, yes bool) (int, error) {
 		}
 	}
 	dir := a.cfg.AgentProfileDir(agent, name)
+	// The default account runs on the provider's API key lines in the env file, so removing it
+	// deletes them too (box.RemoveNativeAccount), and the question says so.
+	keys, envFile := box.AccountEnvKeys(a.cfg, agent, name), a.cfg.NativeAuthorityConfig().EnvFile()
 	// Account-independent editor homes survive removal and account switches. --yes has already
 	// answered, so it prints no question.
-	if !yes {
+	if !yes && len(keys) > 0 {
+		ui.Note("Permanently delete %s account %q, the %s line in %s\nand its ordinary repository history? Editor conversations will be kept.\n",
+			title, name, strings.Join(keys, " and "), envFile)
+	} else if !yes {
 		ui.Note("Permanently delete %s account %q along with its saved login\nand ordinary repository history? Editor conversations will be kept.\n", title, name)
 	}
 	if err := ui.DestroyGate("Continue", yes); err != nil {
@@ -429,6 +435,10 @@ func (a *app) removeProfile(agent, name string, yes bool) (int, error) {
 		if err := a.cfg.SetDefaultProfile(agent, config.DefaultProfile); err != nil {
 			return -1, fmt.Errorf("removed %s account %q, but could not clear it as the default: %w", title, name, err)
 		}
+	}
+	if len(keys) > 0 {
+		ui.OK("Deleted %s account %q and its %s line", title, name, strings.Join(keys, " and "))
+		return 0, nil
 	}
 	ui.OK("Deleted %s account %q", title, name)
 	return 0, nil

@@ -37,7 +37,7 @@ func EffectiveProfiles(cfg *config.Config, agent string) ([]string, error) {
 		profiles = slices.DeleteFunc(profiles, func(account string) bool {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			record, exists, err := readNativeAccount(ctx, cfg, ag, account)
+			record, exists, err := readActiveNativeAccount(ctx, cfg, ag, account)
 			return err == nil && exists && record.Revoked
 		})
 	}
@@ -210,7 +210,7 @@ func ProfileTokenMtime(cfg *config.Config, agent, profile string) (time.Time, bo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if _, exists, err := readNativeAccount(ctx, cfg, ag, profile); exists {
+	if _, exists, err := readActiveNativeAccount(ctx, cfg, ag, profile); exists {
 		// A record another process holds, as a renewal does while its provider answers, is still
 		// dated by its file, which publication replaces whole: a listing need not wait it out.
 		if err != nil && !accountBusy(err) {

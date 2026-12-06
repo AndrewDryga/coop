@@ -1,6 +1,8 @@
 package box
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -331,6 +333,56 @@ func envFileValues(data []byte) map[string]string {
 		}
 	}
 	return values
+}
+
+// RemoveEnvFileKeys deletes the lines of the env file at path that set one of keys, whether as
+// KEY=value or as a bare KEY passed through from the host's environment. Every other line, comment
+// and the file's mode stay as they were. A missing file has nothing to remove.
+func RemoveEnvFileKeys(path string, keys []string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		name, _, _ := strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, envFileBOM)), "=")
+		if !slices.Contains(keys, strings.TrimSpace(name)) {
+			kept = append(kept, line)
+		}
+	}
+	return config.WriteFileAtomicMode(path, []byte(strings.Join(kept, "")), info.Mode().Perm())
+}
+
+// envFileLineKeys are the variables the env file at path has a line for, as KEY=value or as a bare
+// KEY, whatever the value.
+func envFileLineKeys(path string) map[string]bool {
+	keys := map[string]bool{}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return keys
+	}
+	for _, line := range strings.Split(strings.TrimPrefix(string(data), envFileBOM), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, _, _ := strings.Cut(line, "=")
+		if name = strings.TrimSpace(name); name != "" {
+			keys[name] = true
+		}
+	}
+	return keys
 }
 
 // envFileKeys is EnvFileValues reduced to the keys whose effective value is non-empty — the

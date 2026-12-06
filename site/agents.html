@@ -388,6 +388,8 @@ echo &#39;GEMINI_API_KEY=AIza…&#39;   &gt;&gt; ~/.config/coop/agents/env
 <p>Antigravity reads only <code>GEMINI_API_KEY</code>. co:op treats <code>GOOGLE_API_KEY</code> as an ordinary variable and
 passes it to every box, so keep it out of the env file. Vertex AI and Gemini Enterprise accounts
 aren&#39;t supported.</p>
+<p>A key is its provider&#39;s default account. <code>coop credentials &lt;agent&gt; default rm</code> removes that account
+and deletes the provider&#39;s key lines from the env file. Add a key line again to use a key later.</p>
 <p>Subscription and OAuth accounts use the same broker as API keys, in loops, peers, presets, editor
 sessions and remote sessions. You can switch between API-key and subscription accounts across
 runs, and neither account&#39;s credentials enter the box.</p>

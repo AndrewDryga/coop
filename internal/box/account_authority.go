@@ -33,11 +33,14 @@ type accountAuthority struct {
 	Imported     string             `json:"imported,omitempty"`
 	Transfer     *sealedAccountMove `json:"transfer,omitempty"`
 	Revoked      bool               `json:"revoked"`
-	Renewal      string             `json:"renewal,omitempty"`
-	Migration    string             `json:"migration,omitempty"`
-	Selection    string             `json:"selection,omitempty"`
-	Principal    string             `json:"principal,omitempty"`
-	Artifacts    map[string][]byte  `json:"artifacts,omitempty"`
+	// EnvKeyRemoved marks a removal that also deleted the account's API key lines from the env file,
+	// so a key line found there now was added after it, and the account runs on that key again.
+	EnvKeyRemoved bool              `json:"env_key_removed,omitempty"`
+	Renewal       string            `json:"renewal,omitempty"`
+	Migration     string            `json:"migration,omitempty"`
+	Selection     string            `json:"selection,omitempty"`
+	Principal     string            `json:"principal,omitempty"`
+	Artifacts     map[string][]byte `json:"artifacts,omitempty"`
 }
 
 // Adapters provide the complete credential-only inventory and identity validation, and Complete
@@ -255,6 +258,9 @@ func validateAccountAuthority(spec accountAuthoritySpec, account string, record 
 	}
 	if record.Transfer != nil && (!record.Revoked || !record.Transfer.valid()) {
 		return errors.New("invalid encrypted transfer receipt")
+	}
+	if record.EnvKeyRemoved && !record.Revoked {
+		return errors.New("only a removal can record removing the env file key")
 	}
 	if record.Revoked {
 		if len(record.Artifacts) != 0 || record.Selection != "" || record.Principal != "" {

@@ -774,7 +774,8 @@ Usage: coop credentials <agent> <account> rm [--yes]
 OPTIONS
   -y, --yes  skip confirmation
 
-  Removes the saved login and its ordinary repository history.
+  Removes the saved login and its ordinary repository history. Removing the
+  default account also deletes the provider's API key lines from agents/env.
   Account-independent editor conversations are kept.
   Choose another default before removing the current default account, unless
   it is the last one.

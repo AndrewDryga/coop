@@ -630,3 +630,31 @@ func modelList(ids ...string) []agents.Model {
 	}
 	return out
 }
+
+// An account that is only the env file's API key is removed with its key line, and both the question
+// and the result name that line, so nothing is left behind that the account would ignore.
+func TestRemovingAnEnvKeyAccountNamesItsKeyLine(t *testing.T) {
+	cfg := freshConfig(t)
+	if err := os.WriteFile(cfg.EnvFile(), []byte("GEMINI_API_KEY=only-key\nOTHER=kept\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: cfg}
+	question := captureStderr(t, func() { _, _ = a.removeProfile("antigravity", "default", false) })
+	if !strings.Contains(question, `Permanently delete Antigravity account "default", the GEMINI_API_KEY line in `+cfg.EnvFile()) {
+		t.Errorf("the question does not name the key line:\n%s", question)
+	}
+	if got, _ := os.ReadFile(cfg.EnvFile()); !strings.Contains(string(got), "GEMINI_API_KEY") {
+		t.Fatal("an unconfirmed removal deleted the key line")
+	}
+	out := captureStderr(t, func() {
+		if code, err := a.removeProfile("antigravity", "default", true); code != 0 || err != nil {
+			t.Fatalf("removeProfile = (%d, %v)", code, err)
+		}
+	})
+	if !strings.Contains(out, `Deleted Antigravity account "default" and its GEMINI_API_KEY line`) {
+		t.Errorf("the result does not name the key line:\n%s", out)
+	}
+	if got, _ := os.ReadFile(cfg.EnvFile()); string(got) != "OTHER=kept\n" {
+		t.Errorf("env file = %q, want only the other line", got)
+	}
+}
