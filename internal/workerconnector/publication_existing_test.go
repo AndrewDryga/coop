@@ -18,7 +18,7 @@ import (
 )
 
 func TestExistingPullPublicationPreservesTheAuthorsWorkAndMetadata(t *testing.T) {
-	for _, scenario := range []string{"success", "escaped_body", "new_commit", "deleted_branch", "changed_base", "revoked", "changed_after_push", "unverified_after_push", "lagging_pull", "stale_pull", "flaky_read", "cancelled_wait", "unrelated_candidate", "attempted_revoked", "attempted_newer", "marker_failure", "malformed_marker", "missing_marker_version", "unknown_marker_version"} {
+	for _, scenario := range []string{"success", "approved_check_override", "escaped_body", "new_commit", "deleted_branch", "changed_base", "revoked", "changed_after_push", "unverified_after_push", "lagging_pull", "stale_pull", "flaky_read", "cancelled_wait", "unrelated_candidate", "attempted_revoked", "attempted_newer", "marker_failure", "malformed_marker", "missing_marker_version", "unknown_marker_version"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			publishCtx, stop := context.WithCancel(ctx)
@@ -55,6 +55,7 @@ func TestExistingPullPublicationPreservesTheAuthorsWorkAndMetadata(t *testing.T)
 				Repository: workerproto.RepositoryIdentity{RepositoryRef: "repo:example", GitHubRepository: "example/repo", GitHubRepositoryID: 42},
 				Request: workerproto.PublishRequest{Mode: "existing_pull_request", AuthorizationRef: "approval", CandidateHead: head, CandidateTree: tree,
 					Branch: "human/change", BaseBranch: "main", ExpectedHead: expected, PullRequestNumber: 7, Title: "Unused title", Body: "Unused body"}}
+			intent.Request.CheckOverride = scenario == "approved_check_override"
 			if scenario == "escaped_body" {
 				intent.Request.Body = strings.Repeat("<", 32<<10)
 			}
@@ -207,7 +208,7 @@ func TestExistingPullPublicationPreservesTheAuthorsWorkAndMetadata(t *testing.T)
 			}
 			remoteHead, _ := sourceGitValue(ctx, remote, "", "file", "rev-parse", "--verify", "refs/heads/human/change")
 			switch scenario {
-			case "success", "escaped_body", "changed_after_push", "unverified_after_push", "lagging_pull", "stale_pull", "flaky_read":
+			case "success", "approved_check_override", "escaped_body", "changed_after_push", "unverified_after_push", "lagging_pull", "stale_pull", "flaky_read":
 				status, wantReads := "published", int32(3)
 				switch scenario {
 				case "changed_after_push":

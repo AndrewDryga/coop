@@ -10,6 +10,7 @@ import (
 // branch update. Credentials and product-specific approval rules live in the controller.
 type PublishRequest struct {
 	Mode              string `json:"mode,omitempty"`
+	CheckOverride     bool   `json:"check_override,omitempty"`
 	AuthorizationRef  string `json:"authorization_ref"`
 	CandidateHead     string `json:"candidate_head"`
 	CandidateTree     string `json:"candidate_tree"`
@@ -24,6 +25,9 @@ type PublishRequest struct {
 func (r PublishRequest) Validate() error {
 	if r.Mode != "" && r.Mode != "existing_pull_request" {
 		return errors.New("invalid publication mode")
+	}
+	if r.CheckOverride && r.Mode != "existing_pull_request" {
+		return errors.New("a check override requires an existing pull request")
 	}
 	if r.Mode == "existing_pull_request" && (r.PullRequestNumber <= 0 || r.ExpectedHead == "") {
 		return errors.New("existing pull request publication needs an exact target and head")

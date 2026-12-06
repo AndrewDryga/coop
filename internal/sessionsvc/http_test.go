@@ -127,8 +127,11 @@ func TestDocsSessionHTTPCapabilitiesAdvertiseSupportedVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	versions, ok := document["repository_freshness_receipt_versions"].([]any)
-	if !ok || len(document) != 12 || len(versions) != 1 || versions[0] != float64(2) {
+	if !ok || len(document) != 13 || len(versions) != 1 || versions[0] != float64(2) {
 		t.Fatalf("capabilities = %#v", document)
+	}
+	if override, ok := document["existing_pr_check_override_versions"].([]any); !ok || len(override) != 1 || override[0] != float64(1) {
+		t.Fatalf("existing PR check override versions = %#v", override)
 	}
 	if secrets, ok := document["project_secrets_versions"].([]any); !ok || len(secrets) != 1 || secrets[0] != float64(1) {
 		t.Fatalf("capabilities do not prove project secrets: %#v", document)

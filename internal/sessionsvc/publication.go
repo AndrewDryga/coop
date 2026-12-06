@@ -113,14 +113,15 @@ func (s *Service) publicationCandidate(ctx context.Context, intent workerproto.P
 	if err != nil {
 		return "", err
 	}
+	override := intent.Request.Mode == "existing_pull_request" && intent.Request.CheckOverride && review.onlyLocalCheckBlocked()
 	if review.JobDigest != intent.JobDigest || review.CandidateHead != intent.Request.CandidateHead ||
 		review.CandidateTree != intent.Request.CandidateTree || !review.CandidateRetained ||
 		review.CandidateTree == review.ParentTree || review.Rebase != ReviewRebaseClean || len(review.PolicyFindings) != 0 ||
-		review.Gate == ReviewGateFailed {
+		(review.Gate == ReviewGateFailed && !override) {
 		return "", &session.Error{Code: session.CodeInvalidRequest, Detail: "review is not an exact shareable candidate"}
 	}
 	if intent.Request.Mode == "existing_pull_request" {
-		if review.Gate != ReviewGatePassed || !review.Publishable {
+		if !override && (review.Gate != ReviewGatePassed || !review.Publishable) {
 			return "", &session.Error{Code: session.CodeInvalidRequest, Detail: "existing PR publication requires a publishable review whose check passed"}
 		}
 		if review.ParentHead != intent.Request.ExpectedHead || review.Source == nil || review.Source.SelectedCommit != intent.Request.ExpectedHead {
@@ -143,6 +144,25 @@ func (s *Service) publicationCandidate(ctx context.Context, intent workerproto.P
 		}
 	}
 	return directory, nil
+}
+
+// A controller can approve handing one local check to the PR's CI. Keep the
+// complete original review, including its failed result, as the evidence.
+func (review ReviewDossier) onlyLocalCheckBlocked() bool {
+	if review.Publishable || len(review.NotPublishableReasons) != 1 {
+		return false
+	}
+	reason := review.NotPublishableReasons[0]
+	switch review.Gate {
+	case ReviewGateFailed:
+		return reason == "gate_failed"
+	case ReviewGateNone:
+		return reason == "gate_not_configured"
+	case ReviewGateStartupError:
+		return reason == "gate_startup_error"
+	default:
+		return false
+	}
 }
 
 // errPublishSessionBusy reports a publication left running because its session's runtime was

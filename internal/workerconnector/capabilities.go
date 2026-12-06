@@ -23,8 +23,9 @@ type sessionCapabilities struct {
 	// forwards an api_request GET to.
 	SessionEvidenceVersions []int `json:"session_evidence_versions,omitempty"`
 	// ReviewCommitMessageVersions proves a review accepts the controller's commit message.
-	ReviewCommitMessageVersions   []int `json:"review_commit_message_versions,omitempty"`
-	ExistingPRPublicationVersions []int `json:"existing_pr_publication_versions,omitempty"`
+	ReviewCommitMessageVersions     []int `json:"review_commit_message_versions,omitempty"`
+	ExistingPRPublicationVersions   []int `json:"existing_pr_publication_versions,omitempty"`
+	ExistingPRCheckOverrideVersions []int `json:"existing_pr_check_override_versions,omitempty"`
 	// CheckpointUpstreamVersions proves restore reads a checkpoint's upstream_revision.
 	CheckpointUpstreamVersions []int `json:"checkpoint_upstream_versions,omitempty"`
 	// FastTargetVersions proves a job target may carry +fast.
@@ -100,6 +101,9 @@ func readCapabilities(ctx context.Context, api API) ([]workerproto.Capability, b
 	}
 	if proves(document.ExistingPRPublicationVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "existing-pr-publication", Version: "1"})
+	}
+	if proves(document.ExistingPRCheckOverrideVersions, 1) {
+		result = append(result, workerproto.Capability{Name: "existing-pr-check-override", Version: "1"})
 	}
 	if proves(document.CheckpointUpstreamVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "checkpoint-upstream", Version: "1"})
