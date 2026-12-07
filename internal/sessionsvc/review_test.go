@@ -1196,7 +1196,88 @@ func TestExistingPullPublishOfAnUncheckedReviewNamesTheCheck(t *testing.T) {
 		t.Fatalf("unchecked existing PR publish = %v, want a refusal that names the check", err)
 	}
 	checked = true
+	review, err := service.RunReview(t.Context(), "review-green", RunReviewRequest{SessionID: sess.ID, ExpectedRevision: sess.Revision, ParentHead: selected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.publicationCandidate(t.Context(), workerproto.PublishIntent{
+		SessionID: sess.ID, ReviewOperationID: review.OperationID, JobDigest: review.JobDigest,
+		Request: workerproto.PublishRequest{Mode: "existing_pull_request", CheckOverride: true, ExpectedHead: selected, CandidateHead: review.CandidateHead, CandidateTree: review.CandidateTree},
+	})
+	if session.CodeOf(err) != session.CodeInvalidRequest {
+		t.Fatalf("green review should use the ordinary checked path: %v", err)
+	}
 	if err := publish("moved-head", base); session.CodeOf(err) != session.CodeInvalidRequest || !strings.Contains(err.Error(), "not based on its authorized head") {
 		t.Fatalf("existing PR publish on another head = %v, want the head refusal", err)
+	}
+}
+
+// A missing check once stranded an otherwise retained fix on its worker. An
+// explicit controller decision may hand that one check to CI on the same PR.
+func TestApprovedExistingPRMayHandItsOnlyFailedOrMissingCheckToCI(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "default")
+	base := gitOut(repo, "rev-parse", "HEAD")
+	git("checkout", "-qb", "human-pr")
+	git("commit", "--allow-empty", "-qm", "human change")
+	selected := gitOut(repo, "rev-parse", "HEAD")
+	var gate ReviewGateResult
+	service := newReviewTestService(t, repo, 1<<20, ReviewGateFunc(func(context.Context, ReviewGateRequest) (ReviewGateResult, error) {
+		return gate, nil
+	}))
+	defer service.Stop()
+	service.pullSource(t, repo, 42, selected, base, base)
+	sess := createReviewSession(t, service, "approved-check")
+	sessionWorkspaceWrite(t, filepath.Join(sess.Workspace, "fix.txt"), "selected fix\n")
+	sessionWorkspaceGit(t, sess.Workspace, "add", "fix.txt")
+	sessionWorkspaceGit(t, sess.Workspace, "commit", "-qm", "selected fix")
+
+	for _, tc := range []struct {
+		name   string
+		result ReviewGateResult
+	}{
+		{"missing", ReviewGateResult{}},
+		{"failed", ReviewGateResult{Configured: true}},
+		{"unavailable", ReviewGateResult{StartupError: "check runner unavailable"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gate = tc.result
+			review, err := service.RunReview(t.Context(), "review-"+tc.name, RunReviewRequest{SessionID: sess.ID, ExpectedRevision: sess.Revision, ParentHead: selected})
+			if err != nil || !review.CandidateRetained || review.Publishable {
+				t.Fatalf("expected a retained review with an unsuccessful check: %+v, %v", review, err)
+			}
+			req := workerproto.PublishRequest{Mode: "existing_pull_request", AuthorizationRef: "approval:one", CandidateHead: review.CandidateHead, CandidateTree: review.CandidateTree, Branch: "human-pr", BaseBranch: "main", ExpectedHead: selected, PullRequestNumber: 42, Title: "Selected fix", Body: "Selected fix"}
+			intent := workerproto.PublishIntent{SessionID: sess.ID, ReviewOperationID: review.OperationID, JobDigest: review.JobDigest, Request: req}
+			if _, err := service.publicationCandidate(t.Context(), intent); err == nil {
+				t.Fatal("an ordinary grant accepted a blocked change")
+			}
+			intent.Request.CheckOverride = true
+			if dir, err := service.publicationCandidate(t.Context(), intent); err != nil || dir == "" {
+				t.Fatalf("approved push must use the retained candidate: %v", err)
+			}
+			intent.Request.ExpectedHead = base
+			if _, err := service.publicationCandidate(t.Context(), intent); err == nil {
+				t.Fatal("approval transferred to a different head")
+			}
+		})
+	}
+}
+
+func TestCIHandoffRequiresTheSoleReasonToMatchTheLocalCheck(t *testing.T) {
+	for _, tc := range []struct {
+		gate    ReviewGateStatus
+		reasons []string
+	}{
+		{ReviewGateFailed, []string{"gate_failed", "gate_modified_candidate"}},
+		{ReviewGateFailed, []string{"gate_not_configured"}},
+		{ReviewGateNone, []string{"source_moved"}},
+		{ReviewGateNotRun, []string{"rebase_conflict"}},
+		{ReviewGatePassed, []string{"policy_findings"}},
+		{ReviewGateStartupError, nil},
+	} {
+		review := ReviewDossier{Gate: tc.gate, NotPublishableReasons: tc.reasons}
+		if review.onlyLocalCheckBlocked() {
+			t.Fatalf("cannot hand review %s %v to CI", tc.gate, tc.reasons)
+		}
 	}
 }

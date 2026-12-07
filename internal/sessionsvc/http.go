@@ -324,8 +324,9 @@ type sessionCapabilitiesDTO struct {
 	SessionEvidenceVersions []int `json:"session_evidence_versions"`
 	// ReviewCommitMessageVersions proves a review accepts commit_message, so a controller names
 	// the reviewed change only to a daemon that would not refuse the field.
-	ReviewCommitMessageVersions   []int `json:"review_commit_message_versions"`
-	ExistingPRPublicationVersions []int `json:"existing_pr_publication_versions"`
+	ReviewCommitMessageVersions     []int `json:"review_commit_message_versions"`
+	ExistingPRPublicationVersions   []int `json:"existing_pr_publication_versions"`
+	ExistingPRCheckOverrideVersions []int `json:"existing_pr_check_override_versions"`
 	// CheckpointUpstreamVersions proves restore reads a bundle manifest's upstream_revision, so a
 	// controller sends a checkpoint that names one only to a worker that can restore it.
 	CheckpointUpstreamVersions []int `json:"checkpoint_upstream_versions"`
@@ -417,6 +418,7 @@ func (h *sessionHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			SessionEvidenceVersions:            []int{workerproto.SessionEvidenceVersion},
 			ReviewCommitMessageVersions:        []int{1},
 			ExistingPRPublicationVersions:      []int{1},
+			ExistingPRCheckOverrideVersions:    []int{1},
 			CheckpointUpstreamVersions:         []int{1},
 			FastTargetVersions:                 []int{1},
 			ProjectSecretsVersions:             []int{1},

@@ -844,6 +844,7 @@ use up one of those review attempts.
   "session_evidence_versions": [1],
   "review_commit_message_versions": [1],
   "existing_pr_publication_versions": [1],
+  "existing_pr_check_override_versions": [1],
   "checkpoint_upstream_versions": [1],
   "fast_target_versions": [1]
 }
@@ -991,6 +992,7 @@ version. If the connector can't verify a capability, it leaves it out of the nex
 | `job-preset:1` | `job_preset_versions: [1]` |
 | `review-commit-message:1` | `review_commit_message_versions: [1]` |
 | `existing-pr-publication:1` | `existing_pr_publication_versions: [1]` |
+| `existing-pr-check-override:1` | `existing_pr_check_override_versions: [1]` |
 | `checkpoint-upstream:1` | `checkpoint_upstream_versions: [1]` |
 | `project-secrets:1` | `project_secrets_versions: [1]` |
 | `fast-target:1` | `fast_target_versions: [1]` |
@@ -2012,11 +2014,10 @@ same granted project toolchain or worker-configured image as the turns. Without 
 it continues to use the worker-configured image, or co:op's client image for a filtered job.
 
 The check can create ignored build files in its temporary checkout. If it changes the reviewed
-source, the result can't be published. The worker also refuses to publish a review whose check
-failed. A review with no configured check, or with a check that couldn't start, reports
-`publishable: false`, but the worker still publishes it as a new draft PR when your controller
-grants that. This lets a person approve sharing a draft that was never checked. Updating an
-existing PR always needs a passed check.
+source, the result can't be published. A failed check blocks automatic publication. A review with
+no configured check, or with a check that couldn't start, reports `publishable: false`. The
+controller may grant publication of that unchecked change to a new draft PR. On an existing PR,
+a controller can explicitly authorize handing a failed or unavailable check to repository CI.
 
 When your controller authorizes publication, the change may edit CI workflows. Running repository
 checks is part of the authorized task and doesn't need a separate human approval. The scan still
@@ -2222,8 +2223,11 @@ Publish to a new branch. A PR of the App's own that someone closed still refuses
 
 To update an existing PR owned by a person, send `mode: "existing_pull_request"`, its exact number,
 branch, base branch and `expected_head`. This requires a review whose `parent_head` equals both that
-expected head and the job's selected commit, with a passed check and a publishable candidate. The
-worker proves the candidate descends from it, renews the controller grant after preparation, checks
+expected head and the job's selected commit. An ordinary request requires a passed check. A worker
+advertising `existing-pr-check-override:1` also accepts `check_override: true` on this request when
+the controller grants that exact push. The reviewed candidate must be retained and its only
+blocker must be a failed, unconfigured or unavailable local check. The review preserves its original
+result. The worker proves the candidate descends from the selected commit, renews the controller grant after preparation, checks
 the PR again, and pushes with an explicit lease for that exact old commit. A newer or deleted branch
 is never overwritten. This mode never creates a PR or changes its title, body or draft state.
 `title` and `body` remain required bounded strings in the request but are unused in this mode.
