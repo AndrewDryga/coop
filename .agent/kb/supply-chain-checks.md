@@ -53,6 +53,9 @@ Node24/Bookworm; the gateway retains its Envoy digest and installs exact patched
 from a dated snapshot. Updating one base image cannot patch the other image's OS packages.
 
 ## Changelog
+- 2026-12-07 — approved the exception for CVE-2026-140229 in npm 12.2.3's bundled tar 7.5.22
+  through December 31. npm has no compatible release with the fix, and substituting tar 8.1.4
+  breaks `npm pack`. The image report still lists the advisory.
 - 2026-12-03 — CVE-2026-140230 and CVE-2026-140231 affect the same npm-bundled tar 7.5.22, taking the list to 19 through December 31. Replacing it with tar 8.1.1 breaks ordinary npm pack, ci and diff operations.
 - 2026-12-02 — the scanner's database gained fixed versions for 16 more advisories in the same tar
   7.5.22 (CVE-2026-140234 to CVE-2026-140251; fixes in tar 7.5.24, 8.0.0 and 8.0.2), and they
