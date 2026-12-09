@@ -96,6 +96,16 @@ func sitePages(root string, generated map[string]string) (map[string]string, err
 		return nil, err
 	}
 	maps.Copy(pages, references)
+	for _, page := range docsPages {
+		if page.Published == "" {
+			continue
+		}
+		path := filepath.Join("site", page.Slug+".html")
+		pages[path], err = articleMetadata(pages[path], page)
+		if err != nil {
+			return nil, err
+		}
+	}
 	search, err := searchIndex(pages)
 	if err != nil {
 		return nil, err

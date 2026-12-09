@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/yuin/goldmark"
@@ -27,6 +29,8 @@ type docsPage struct {
 	Parent string
 	// Source is the Markdown a generated page comes from. A page without one has a template of its own.
 	Source, Description string
+	// Reviewed article dates from public source history.
+	Published, Modified string
 	// Keywords are words readers search for that the page itself doesn't use.
 	Keywords string
 }
@@ -36,23 +40,23 @@ type docsPage struct {
 // pages generated from Markdown. Prose stays in the sources; a new page needs an entry here.
 var docsPages = []docsPage{
 	{Group: "Get started", Slug: "docs", Label: "Overview"},
-	{Group: "Get started", Slug: "install", Label: "Install", Source: "docs/install.md", Description: "Install co:op on macOS or Linux, check your Docker setup, and verify the release before you run a coding agent."},
-	{Group: "Get started", Slug: "sandbox-guide", Label: "First sandbox run"},
-	{Group: "Get started", Slug: "claude-code-sandbox", Label: "Claude Code", Parent: "sandbox-guide"},
-	{Group: "Get started", Slug: "codex-sandbox", Label: "Codex CLI", Parent: "sandbox-guide"},
-	{Group: "Get started", Slug: "antigravity-cli-sandbox", Label: "Antigravity CLI", Parent: "sandbox-guide"},
-	{Group: "Get started", Slug: "grok-cli-sandbox", Label: "Grok CLI", Parent: "sandbox-guide"},
-	{Group: "Get started", Slug: "overnight-guide", Label: "First overnight run"},
+	{Group: "Get started", Slug: "install", Label: "Install", Source: "docs/install.md", Description: "Install co:op on macOS or Linux, check your Docker setup, and verify the release before you run a coding agent.", Published: "2026-11-04", Modified: "2026-12-02"},
+	{Group: "Get started", Slug: "sandbox-guide", Label: "First sandbox run", Published: "2026-10-21", Modified: "2026-12-05"},
+	{Group: "Get started", Slug: "claude-code-sandbox", Label: "Claude Code", Parent: "sandbox-guide", Published: "2026-11-02", Modified: "2026-12-05"},
+	{Group: "Get started", Slug: "codex-sandbox", Label: "Codex CLI", Parent: "sandbox-guide", Published: "2026-11-02", Modified: "2026-12-05"},
+	{Group: "Get started", Slug: "antigravity-cli-sandbox", Label: "Antigravity CLI", Parent: "sandbox-guide", Published: "2026-12-05", Modified: "2026-12-05"},
+	{Group: "Get started", Slug: "grok-cli-sandbox", Label: "Grok CLI", Parent: "sandbox-guide", Published: "2026-11-02", Modified: "2026-12-05"},
+	{Group: "Get started", Slug: "overnight-guide", Label: "First overnight run", Published: "2026-10-21", Modified: "2026-12-01"},
 	{Group: "Sandbox", Slug: "box", Label: "Files, images and services", Source: "docs/box.md", Description: "Control visible files, prepare a project image, and run databases and development servers for your agent."},
-	{Group: "Sandbox", Slug: "secrets", Label: "Secrets", Source: "docs/secrets.md", Description: "Hide .env files and private keys, scan your code for exposed secrets, and let an agent call an approved API without seeing its token.", Keywords: "dotenv env api key token credentials fake value"},
-	{Group: "Sandbox", Slug: "networking", Label: "Networking", Source: "docs/networking.md", Description: "Choose which sites your coding agent can reach. Check a network rule before starting a session and see which connections co:op blocked.", Keywords: "allowlist whitelist firewall"},
-	{Group: "Sandbox", Slug: "coding-agent-sandboxes", Label: "Compare agent sandboxes", Source: "docs/coding-agent-sandboxes.md", Description: "Compare the native sandboxes in Claude Code, Codex and Grok. See how co:op protects your files and controls network access for every agent it runs."},
-	{Group: "Agents", Slug: "agents", Label: "Accounts, models, presets", Source: "docs/agents.md", Description: "Choose the agent, account and model for a co:op session. Save a lead agent and its helper roles as a preset you start with one command."},
-	{Group: "Agents", Slug: "integrations", Label: "Editors and MCP", Source: "docs/integrations.md", Description: "Run an agent from your editor and connect it to MCP servers. See which tools run on your computer and which run inside the sandbox."},
+	{Group: "Sandbox", Slug: "secrets", Label: "Secrets", Source: "docs/secrets.md", Description: "Hide .env files and private keys, scan your code for exposed secrets, and let an agent call an approved API without seeing its token.", Keywords: "dotenv env api key token credentials fake value", Published: "2026-11-30", Modified: "2026-12-02"},
+	{Group: "Sandbox", Slug: "networking", Label: "Networking", Source: "docs/networking.md", Description: "Choose which sites your coding agent can reach. Check a network rule before starting a session and see which connections co:op blocked.", Keywords: "allowlist whitelist firewall", Published: "2026-10-21", Modified: "2026-12-06"},
+	{Group: "Sandbox", Slug: "coding-agent-sandboxes", Label: "Compare agent sandboxes", Source: "docs/coding-agent-sandboxes.md", Description: "Compare the native sandboxes in Claude Code, Codex and Grok. See how co:op protects your files and controls network access for every agent it runs.", Published: "2026-11-24", Modified: "2026-12-05"},
+	{Group: "Agents", Slug: "agents", Label: "Accounts, models, presets", Source: "docs/agents.md", Description: "Choose the agent, account and model for a co:op session. Save a lead agent and its helper roles as a preset you start with one command.", Published: "2026-10-21", Modified: "2026-12-06"},
+	{Group: "Agents", Slug: "integrations", Label: "Editors and MCP", Source: "docs/integrations.md", Description: "Run an agent from your editor and connect it to MCP servers. See which tools run on your computer and which run inside the sandbox.", Published: "2026-10-21", Modified: "2026-12-06"},
 	{Group: "Agents", Slug: "usage-reports", Label: "Usage and billing", Source: "docs/usage-reports.md", Description: "Compare co:op’s local usage estimates with your provider’s billing reports. See which numbers come from the provider and which co:op estimates."},
-	{Group: "Hand off work", Slug: "loop", Label: "Task queues and loops", Source: "docs/loop.md", Description: "Give a coding agent a queue of tasks to work through unattended. See when co:op pauses for a decision and how to review the finished work."},
-	{Group: "Hand off work", Slug: "forks", Label: "Forks and review", Source: "docs/forks.md", Description: "Let a coding agent work in a separate copy of your project. Review its diff, run the project checks and merge the changes you want."},
-	{Group: "Hand off work", Slug: "evals", Label: "Evaluations", Source: "docs/evals.md", Description: "Give each coding agent the same bug report and grade its fix with a test it can’t change. See how a CLI regression slipped past four passing tests."},
+	{Group: "Hand off work", Slug: "loop", Label: "Task queues and loops", Source: "docs/loop.md", Description: "Give a coding agent a queue of tasks to work through unattended. See when co:op pauses for a decision and how to review the finished work.", Published: "2026-10-21", Modified: "2026-12-06"},
+	{Group: "Hand off work", Slug: "forks", Label: "Forks and review", Source: "docs/forks.md", Description: "Let a coding agent work in a separate copy of your project. Review its diff, run the project checks and merge the changes you want.", Published: "2026-10-21", Modified: "2026-12-02"},
+	{Group: "Hand off work", Slug: "evals", Label: "Evaluations", Source: "docs/evals.md", Description: "Give each coding agent the same bug report and grade its fix with a test it can’t change. See how a CLI regression slipped past four passing tests.", Published: "2026-10-21", Modified: "2026-12-06"},
 	{Group: "Reference", Slug: "cli", Label: "Commands", Source: "docs/cli.md", Description: "Find the co:op command for starting a sandbox, checking network access, reviewing a fork or running an agent through a task queue."},
 	{Group: "Reference", Slug: "configuration", Label: "Configuration", Source: "docs/configuration.md", Description: "Find the settings for your co:op project, see which environment variables override them, and look up an exit code when a command fails."},
 	{Group: "Reference", Slug: "session-api", Label: "Worker API", Source: "docs/session-api.md", Description: "Connect a worker to co:op, start an agent session and follow its turns. Use the worker API to collect results and publish completed work."},
@@ -794,4 +798,51 @@ func insideTableCell(node *dom.Node) bool {
 		}
 	}
 	return false
+}
+
+// articleMetadata adds schema without rewriting the page's rendered markup.
+func articleMetadata(source string, page docsPage) (string, error) {
+	published, err := time.Parse(time.DateOnly, page.Published)
+	if err != nil {
+		return "", fmt.Errorf("%s publication date: %w", page.Slug, err)
+	}
+	modified, err := time.Parse(time.DateOnly, page.Modified)
+	if err != nil {
+		return "", fmt.Errorf("%s modification date: %w", page.Slug, err)
+	}
+	if modified.Before(published) {
+		return "", fmt.Errorf("%s modification precedes publication", page.Slug)
+	}
+	doc, err := dom.Parse(strings.NewReader(source))
+	if err != nil {
+		return "", err
+	}
+	var heading, description string
+	walkDOM(doc, func(node *dom.Node) {
+		if node.Type == dom.ElementNode && node.Data == "h1" {
+			heading = strings.Join(strings.Fields(nodeText(node)), " ")
+		}
+		if node.Type == dom.ElementNode && node.Data == "meta" && domAttr(node, "name") == "description" {
+			description = domAttr(node, "content")
+		}
+	})
+	if heading == "" || description == "" || strings.Count(source, "</head>") != 1 {
+		return "", fmt.Errorf("%s is missing article metadata", page.Slug)
+	}
+	canonical := "https://" + siteHost + "/" + page.Slug + ".html"
+	data, err := json.Marshal(map[string]any{
+		"@context": "https://schema.org", "@type": "TechArticle",
+		"@id": canonical + "#article", "mainEntityOfPage": canonical,
+		"headline": heading, "description": description,
+		"datePublished": page.Published, "dateModified": page.Modified,
+		"author":     map[string]string{"@type": "Organization", "name": "co:op", "url": "https://" + siteHost + "/"},
+		"publisher":  map[string]string{"@type": "Organization", "name": "co:op", "url": "https://" + siteHost + "/"},
+		"inLanguage": "en",
+	})
+	if err != nil {
+		return "", err
+	}
+	metadata := fmt.Sprintf("<meta property=%q content=%q>\n<meta property=%q content=%q>\n<script type=%q>%s</script>\n",
+		"article:published_time", page.Published, "article:modified_time", page.Modified, "application/ld+json", data)
+	return strings.Replace(source, "</head>", metadata+"</head>", 1), nil
 }
