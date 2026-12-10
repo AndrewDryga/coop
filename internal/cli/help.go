@@ -695,13 +695,14 @@ Start an agent: coop claude`,
 
 	"usage": `coop usage: show limits and a 30-day API estimate
 
-Usage: coop usage [<agent>[@<account>]]
+Usage: coop usage [<agent>[@<account>]] [--json]
 
   Shows your accounts' limits, then a 30-day estimate (≈$.../30d) of what your
   recorded activity would cost at standard API prices, subscription use
   included. The estimate reads Coop and native CLI history on this computer
   and is not a bill. Add @account, as in coop usage codex@work, to see all
-  of that account's limits and the history its estimate reads.
+  of that account's limits and the history its estimate reads. --json
+  prints the same for a program.
 
 EXAMPLES
   coop usage
@@ -724,8 +725,8 @@ Guide:       https://coop.dryga.com/usage-reports.html`,
 	"credentials": `coop credentials: show and manage your agent accounts
 
 Usage:
-  coop credentials                            show all accounts
-  coop credentials <agent>                    show one agent's accounts
+  coop credentials [--json]                   show all accounts
+  coop credentials <agent> [--json]           show one agent's accounts
   coop credentials <agent> <account> import   receive an encrypted bundle
   coop credentials <agent> <account> export   make a bundle for a receive code
   coop credentials <agent> <account>          show an account
@@ -1088,6 +1089,7 @@ OPTIONS
   --approach <text>    describe how to tackle the work
   --subtask <text>     add a checklist item; repeat for more items
   --not-before <time>  keep it from starting before this RFC 3339 time
+  --json               print the new task's id, path and state as JSON
 
   New tasks use the task.md Template in the selected queue's README.md,
   including its checklist. Each subproject uses its own README.md.
@@ -1388,6 +1390,7 @@ OPTIONS
   --acceptance <text>  describe the intended result
   --approach <text>    describe a possible approach
   --subtask <text>     add a checklist item; repeat for more items
+  --json               print the new idea's id, path and state as JSON
 
   Without the text options, Coop creates a template for you to fill in.
   If you use any text option, include --context, --acceptance and --approach.
@@ -2032,7 +2035,7 @@ EXAMPLES
 Usage: coop net [<command>]
 
 ACCESS: control what new runs can reach
-  coop net                  show this project's current access
+  coop net [--json]         show this project's current access
   coop approve              review and approve requested access
   coop net check <url>      check access
   coop net forget           withdraw this project's network approval

@@ -888,6 +888,22 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 <td>The selected files and the reason for each.</td>
 </tr>
 <tr>
+<td><code>coop net --json</code></td>
+<td>What a new run in this project may reach, and whether runs wait for an approval.</td>
+</tr>
+<tr>
+<td><code>coop credentials [&lt;agent&gt;] --json</code></td>
+<td>Each agent&#39;s accounts and whether each is signed in.</td>
+</tr>
+<tr>
+<td><code>coop usage [&lt;agent&gt;[@&lt;account&gt;]] --json</code></td>
+<td>Each account&#39;s limits and its 30-day estimate.</td>
+</tr>
+<tr>
+<td><code>coop tasks add … --json</code>, <code>coop backlog add … --json</code></td>
+<td>The new task&#39;s <code>id</code>, <code>path</code> to its <code>task.md</code>, and <code>state</code>.</td>
+</tr>
+<tr>
 <td><code>coop net runs</code>, <code>inspect</code>, <code>check</code>, <code>blocked</code> or <code>watch</code> with <code>--json</code></td>
 <td>That view&#39;s records. <code>watch</code> prints one record per update.</td>
 </tr>
@@ -1018,6 +1034,20 @@ present.</p>
 <p>With <code>--gate</code>, the checks&#39; output also goes to stderr as it is printed. Only the end of a very long
 output is kept in <code>output</code>, and <code>output_truncated</code> is then <code>true</code>. The exit code is the same as
 without <code>--json</code>.</p>
+<p><code>coop net --json</code> has <code>mode</code> (<code>filtered</code>, <code>open</code> or <code>none</code>), <code>source</code> (what set it: <code>approval</code>,
+<code>host</code> for <code>COOP_EGRESS</code>, <code>project</code> or <code>default</code>), <code>summary</code> (the sentence <code>coop net</code> prints),
+<code>approved_rules</code> (in the form <code>box.egress_rules</code> takes), <code>approved_secrets</code> (names only),
+<code>approved_ssh</code> (<code>host</code>, <code>port</code>, <code>user</code>) and, when new runs wait for <code>coop approve</code>, <code>pending</code> with
+its <code>headline</code>, <code>reason</code>, <code>remedy</code>, <code>refused</code> (true when the request itself must change) and the
+rules it would <code>add</code> and <code>remove</code>.</p>
+<p><code>coop credentials --json</code> lists <code>agents</code>, each with its <code>accounts</code>: <code>account</code>, <code>default</code>,
+<code>sign_in</code> (<code>ok</code>, <code>not_signed_in</code> or <code>sign_in_again</code>), <code>login</code> (the command that fixes a sign-in
+that is not <code>ok</code>), <code>source</code> (<code>stored</code>, or <code>environment</code> for a key in the environment file) and
+<code>refreshed_at</code>. It never contains a key or a token.</p>
+<p><code>coop usage --json</code> lists <code>accounts</code>, each with <code>agent</code>, <code>account</code>, <code>plan</code>, <code>limits</code> (<code>name</code>,
+<code>used_percent</code>, <code>remaining</code>, <code>resets_at</code>, <code>available</code>), <code>limits_error</code> when the provider&#39;s limits
+could not be read, and <code>spend_30_days</code> (<code>usd</code>, <code>available</code>, <code>partial</code>, <code>approximate</code>). Provider
+billing reports are not in it.</p>
 <p>For the route in <a href="#path-routed-context">path-routed context</a>,
 <code>coop context portal/lib/user.ex --json</code> prints:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="JSON output code example" tabindex="0" data-copy-source=""><code class="language-json">{

@@ -1,0 +1,95 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/egress"
+)
+
+// netAccessJSON is coop net --json: what a new run in this project may reach, and whether one can
+// start, as values.
+type netAccessJSON struct {
+	Version int    `json:"version"`
+	Project string `json:"project"`
+	// Mode is filtered, open or none (offline). Source is what set it: approval, host (COOP_EGRESS),
+	// project (project.yaml) or default.
+	Mode    egress.Mode `json:"mode"`
+	Source  string      `json:"source"`
+	Summary string      `json:"summary"` // the sentence coop net prints
+	// Widening is the warning a launch prints when COOP_EGRESS allows more than the project asks.
+	Widening string               `json:"widening,omitempty"`
+	Rules    []egress.Rule        `json:"approved_rules"`
+	Secrets  []string             `json:"approved_secrets,omitempty"` // names; their request lines stay in coop net
+	SSH      []netApprovedSSHJSON `json:"approved_ssh,omitempty"`
+	Pending  *netPendingJSON      `json:"pending,omitempty"`
+	// ServicesNeedRules is set when the project's services need network rules nobody asked for yet,
+	// which refuses every launch.
+	ServicesNeedRules string `json:"services_need_rules,omitempty"`
+}
+
+type netApprovedSSHJSON struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	User string `json:"user,omitempty"` // empty is any user
+}
+
+// netPendingJSON is a request no approval covers: new runs refuse until coop approve settles it.
+type netPendingJSON struct {
+	Headline string `json:"headline"`
+	Reason   string `json:"reason"`
+	Remedy   string `json:"remedy"`
+	// Refused is set when coop approve refuses the request itself, so project.yaml must change first.
+	Refused       bool          `json:"refused"`
+	RequestedMode egress.Mode   `json:"requested_mode,omitempty"`
+	Add           []egress.Rule `json:"add,omitempty"`
+	Remove        []egress.Rule `json:"remove,omitempty"`
+}
+
+func netSourceWord(source string) string {
+	switch source {
+	case box.AccessFromApproval:
+		return "approval"
+	case box.AccessFromHost:
+		return "host"
+	case box.AccessFromProject:
+		return "project"
+	}
+	return "default"
+}
+
+func printNetAccessJSON(repo string, access box.NetworkAccess, services *box.ServicesNeedRules) error {
+	doc := netAccessJSON{
+		Version: 1, Project: repo, Mode: access.Mode, Source: netSourceWord(access.Source),
+		Summary: netModeExplanation(access.Mode, access.Source), Widening: access.Widening, Rules: []egress.Rule{},
+	}
+	if access.Approval != nil {
+		if access.Mode == egress.Filtered && access.Approval.Envelope != nil {
+			doc.Rules = access.Approval.Envelope
+		}
+		for _, grant := range access.Approval.SSH {
+			doc.SSH = append(doc.SSH, netApprovedSSHJSON{Host: grant.Host, Port: grant.Port, User: grant.User})
+		}
+	}
+	doc.Secrets = slices.Sorted(maps.Keys(access.ApprovedSecrets))
+	if access.Pending != nil {
+		headline, remedy := netPendingWords(access)
+		doc.Pending = &netPendingJSON{
+			Headline: headline, Reason: access.Pending.Sentence(), Remedy: remedy, Refused: access.Refused != nil,
+			RequestedMode: access.RequestedMode, Add: access.Add, Remove: access.Remove,
+		}
+	}
+	if services != nil {
+		doc.ServicesNeedRules = services.Headline()
+	}
+	body, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, string(body))
+	return err
+}

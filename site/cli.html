@@ -483,8 +483,8 @@ ACCOUNTS
 
 Show accounts:  coop credentials
 Start an agent: coop claude</code></pre></div></section><section class="doc-section reference-section" id="coop-credentials-show-and-manage-your-agent-accounts"><h2>coop credentials: show and manage your agent accounts</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop credentials: show and manage your agent accounts code example" tabindex="0"><code>Usage:
-  coop credentials                            show all accounts
-  coop credentials &lt;agent&gt;                    show one agent&#39;s accounts
+  coop credentials [--json]                   show all accounts
+  coop credentials &lt;agent&gt; [--json]           show one agent&#39;s accounts
   coop credentials &lt;agent&gt; &lt;account&gt; import   receive an encrypted bundle
   coop credentials &lt;agent&gt; &lt;account&gt; export   make a bundle for a receive code
   coop credentials &lt;agent&gt; &lt;account&gt;          show an account
@@ -586,13 +586,14 @@ FAILOVER
 
 For more details see:
   coop help presets
-  coop help loop</code></pre></div></section><section class="doc-section reference-section" id="coop-usage-show-limits-and-a-30-day-api-estimate"><h2>coop usage: show limits and a 30-day API estimate</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop usage: show limits and a 30-day API estimate code example" tabindex="0"><code>Usage: coop usage [&lt;agent&gt;[@&lt;account&gt;]]
+  coop help loop</code></pre></div></section><section class="doc-section reference-section" id="coop-usage-show-limits-and-a-30-day-api-estimate"><h2>coop usage: show limits and a 30-day API estimate</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop usage: show limits and a 30-day API estimate code example" tabindex="0"><code>Usage: coop usage [&lt;agent&gt;[@&lt;account&gt;]] [--json]
 
   Shows your accounts&#39; limits, then a 30-day estimate (≈$.../30d) of what your
   recorded activity would cost at standard API prices, subscription use
   included. The estimate reads Coop and native CLI history on this computer
   and is not a bill. Add @account, as in coop usage codex@work, to see all
-  of that account&#39;s limits and the history its estimate reads.
+  of that account&#39;s limits and the history its estimate reads. --json
+  prints the same for a program.
 
 EXAMPLES
   coop usage
@@ -765,6 +766,7 @@ OPTIONS
   --approach &lt;text&gt;    describe how to tackle the work
   --subtask &lt;text&gt;     add a checklist item; repeat for more items
   --not-before &lt;time&gt;  keep it from starting before this RFC 3339 time
+  --json               print the new task&#39;s id, path and state as JSON
 
   New tasks use the task.md Template in the selected queue&#39;s README.md,
   including its checklist. Each subproject uses its own README.md.
@@ -1001,6 +1003,7 @@ OPTIONS
   --acceptance &lt;text&gt;  describe the intended result
   --approach &lt;text&gt;    describe a possible approach
   --subtask &lt;text&gt;     add a checklist item; repeat for more items
+  --json               print the new idea&#39;s id, path and state as JSON
 
   Without the text options, Coop creates a template for you to fill in.
   If you use any text option, include --context, --acceptance and --approach.
@@ -1541,7 +1544,7 @@ OPTIONS
 See current access: coop net</code></pre></div></section><section class="doc-section reference-section" id="coop-net-control-network-access-and-see-what-happened"><h2>coop net: control network access and see what happened</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net: control network access and see what happened code example" tabindex="0"><code>Usage: coop net [&lt;command&gt;]
 
 ACCESS: control what new runs can reach
-  coop net                  show this project&#39;s current access
+  coop net [--json]         show this project&#39;s current access
   coop approve              review and approve requested access
   coop net check &lt;url&gt;      check access
   coop net forget           withdraw this project&#39;s network approval

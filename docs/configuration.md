@@ -408,6 +408,10 @@ Most commands that change state report success or failure through exit codes, no
 | `coop fork ls --json` | Each workspace (`name`, `path`), its published URLs and each fork's `status`. |
 | `coop fork review <name> --json` | The fork's review: commits, files, findings, the project's checks and the diff. |
 | `coop context --json` | The selected files and the reason for each. |
+| `coop net --json` | What a new run in this project may reach, and whether runs wait for an approval. |
+| `coop credentials [<agent>] --json` | Each agent's accounts and whether each is signed in. |
+| `coop usage [<agent>[@<account>]] --json` | Each account's limits and its 30-day estimate. |
+| `coop tasks add … --json`, `coop backlog add … --json` | The new task's `id`, `path` to its `task.md`, and `state`. |
 | `coop net runs`, `inspect`, `check`, `blocked` or `watch` with `--json` | That view's records. `watch` prints one record per update. |
 | `coop net export <run>` | A run's network record, always as JSON. |
 | `coop sessions doctor --json`, `coop sessions quiescence --json` | The session service's check, and its queued and running work. |
@@ -453,6 +457,23 @@ present.
 With `--gate`, the checks' output also goes to stderr as it is printed. Only the end of a very long
 output is kept in `output`, and `output_truncated` is then `true`. The exit code is the same as
 without `--json`.
+
+`coop net --json` has `mode` (`filtered`, `open` or `none`), `source` (what set it: `approval`,
+`host` for `COOP_EGRESS`, `project` or `default`), `summary` (the sentence `coop net` prints),
+`approved_rules` (in the form `box.egress_rules` takes), `approved_secrets` (names only),
+`approved_ssh` (`host`, `port`, `user`) and, when new runs wait for `coop approve`, `pending` with
+its `headline`, `reason`, `remedy`, `refused` (true when the request itself must change) and the
+rules it would `add` and `remove`.
+
+`coop credentials --json` lists `agents`, each with its `accounts`: `account`, `default`,
+`sign_in` (`ok`, `not_signed_in` or `sign_in_again`), `login` (the command that fixes a sign-in
+that is not `ok`), `source` (`stored`, or `environment` for a key in the environment file) and
+`refreshed_at`. It never contains a key or a token.
+
+`coop usage --json` lists `accounts`, each with `agent`, `account`, `plan`, `limits` (`name`,
+`used_percent`, `remaining`, `resets_at`, `available`), `limits_error` when the provider's limits
+could not be read, and `spend_30_days` (`usd`, `available`, `partial`, `approximate`). Provider
+billing reports are not in it.
 
 For the route in [path-routed context](#path-routed-context),
 `coop context portal/lib/user.ex --json` prints:

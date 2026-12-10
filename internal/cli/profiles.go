@@ -28,11 +28,16 @@ import (
 // A leading verb (`default|rm|model …`) reads as an unknown agent: the path grammar above is the
 // only spelling for an edit.
 func (a *app) cmdCredentials(args []string) (int, error) {
-	// A dash word is an option, never an agent, account or action. The one option is --yes after
-	// rm, which profilePath checks.
+	// --json lists for a program: coop credentials [<agent>] --json.
+	asJSON := false
+	if n := len(args); n > 0 && n <= 2 && args[n-1] == "--json" {
+		asJSON, args = true, args[:n-1]
+	}
+	// A dash word is an option, never an agent, account or action. The options are --json above and
+	// --yes after rm, which profilePath checks.
 	for i, arg := range args {
 		if strings.HasPrefix(arg, "-") && (i < 3 || args[2] != "rm") {
-			return 2, unknownOptionErr(arg, "coop credentials", nil)
+			return 2, unknownOptionErr(arg, "coop credentials", []string{"--json"})
 		}
 	}
 	if len(args) > 0 {
@@ -61,6 +66,9 @@ func (a *app) cmdCredentials(args []string) (int, error) {
 	blocks := make([]accountBlock, 0, len(names))
 	for _, agent := range names {
 		blocks = append(blocks, a.accountBlock(agent))
+	}
+	if asJSON {
+		return 0, printCredentialsJSON(blocks)
 	}
 	// One width per column across EVERY block, so `default` starts at the same visible column
 	// down the whole listing. The warning marker is part of the fact it leads, so it is measured
@@ -149,6 +157,10 @@ type accountRow struct {
 	issue     bool
 	remedy    string
 	isDefault bool
+	// The same facts as values, for coop credentials --json.
+	signIn    agents.SignIn
+	env       bool      // its key is in the environment file, not a stored sign-in
+	refreshed time.Time // when its token material last changed; zero when unknown
 }
 
 // accountBlock reads one agent's accounts. Being listed here already says an account is usable,
@@ -177,13 +189,16 @@ func (a *app) accountBlock(agent string) accountBlock {
 		row := accountRow{profile: p, isDefault: p == def}
 		switch need := box.ProfileSignIn(a.cfg, agent, p, time.Now()); {
 		case need != agents.SignedIn:
-			row.fact, row.issue, row.remedy = "⚠ "+need.Label(), true, agents.LoginCommand(agent+"@"+p)
+			row.fact, row.issue, row.remedy, row.signIn = "⚠ "+need.Label(), true, agents.LoginCommand(agent+"@"+p), need
 		case a.envBackedAccount(agent, p):
 			// An env key has no token file to date; saying when it was "refreshed" would be
 			// inventing an mtime, so name the authority instead.
-			row.fact = "environment file"
+			row.fact, row.env = "environment file", true
 		default:
 			row.fact = "refreshed " + a.credentialAge(agent, p)
+			if at, ok := box.ProfileTokenMtime(a.cfg, agent, p); ok {
+				row.refreshed = at
+			}
 		}
 		block.rows = append(block.rows, row)
 	}

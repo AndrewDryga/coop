@@ -25,7 +25,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-const usageSyntax = "coop usage [<agent>[@<account>]]"
+const usageSyntax = "coop usage [<agent>[@<account>]] [--json]"
 
 type usageCredential struct {
 	provider, account string
@@ -61,6 +61,10 @@ func usageSelector(args []string) (agents.Target, error) {
 }
 
 func (a *app) cmdUsage(args []string) (int, error) {
+	asJSON := false
+	if n := len(args); n > 0 && args[n-1] == "--json" {
+		asJSON, args = true, args[:n-1]
+	}
 	target, err := usageSelector(args)
 	if err != nil {
 		return 2, err
@@ -187,12 +191,19 @@ func (a *app) cmdUsage(args []string) (int, error) {
 		rows = slices.DeleteFunc(rows, func(row usageCredential) bool { return row.shared || row.account != target.Account() })
 	}
 	details := target.Account() != ""
-	renderUsage(os.Stdout, ui.For(os.Stdout), ui.TermWidth(os.Stdout), time.Now(), names, rows, unlisted, details)
-	<-reportsDone
-	renderUsageReports(os.Stdout, ui.For(os.Stdout), ui.TermWidth(os.Stdout), reports, reportErr)
-	if footer := usageFooter(details, retained, unattributed, retainedErr); len(footer) > 0 {
-		fmt.Println()
-		fmt.Println(strings.Join(footer, "\n"))
+	if asJSON {
+		<-reportsDone
+		if err := printUsageJSON(rows, unlisted); err != nil {
+			return 1, err
+		}
+	} else {
+		renderUsage(os.Stdout, ui.For(os.Stdout), ui.TermWidth(os.Stdout), time.Now(), names, rows, unlisted, details)
+		<-reportsDone
+		renderUsageReports(os.Stdout, ui.For(os.Stdout), ui.TermWidth(os.Stdout), reports, reportErr)
+		if footer := usageFooter(details, retained, unattributed, retainedErr); len(footer) > 0 {
+			fmt.Println()
+			fmt.Println(strings.Join(footer, "\n"))
+		}
 	}
 	// Inspection succeeds when it can show any usable quota or native history. Individual errors
 	// stay inline; a total lookup failure is nonzero, not a fabricated empty successful report.

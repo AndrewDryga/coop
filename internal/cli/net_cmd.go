@@ -63,6 +63,9 @@ func (a *app) cmdNet(args []string) (int, error) {
 	if len(args) == 0 {
 		return a.cmdNetAccess()
 	}
+	if len(args) == 1 && args[0] == "--json" {
+		return a.netAccess(true)
+	}
 	verb, rest := args[0], args[1:]
 	switch verb {
 	case "setup":
@@ -83,8 +86,8 @@ func (a *app) cmdNet(args []string) (int, error) {
 	case "recover":
 		return a.cmdNetRecover(rest)
 	default:
-		if strings.HasPrefix(verb, "-") { // bare `coop net` takes no options
-			return 2, unknownOptionErr(verb, "coop net", nil)
+		if strings.HasPrefix(verb, "-") { // bare `coop net` takes only --json
+			return 2, unknownOptionErr(verb, "coop net", []string{"--json"})
 		}
 		return 2, unknownSubcommandErr("net", verb, netCommands)
 	}
@@ -332,7 +335,10 @@ func withNetSetupSignals(setup func(context.Context) error) error {
 
 // ---------------------------------------------------------------- access ----
 
-func (a *app) cmdNetAccess() (int, error) {
+func (a *app) cmdNetAccess() (int, error) { return a.netAccess(false) }
+
+// netAccess is coop net, as text or, for a program, as JSON (printNetAccessJSON).
+func (a *app) netAccess(asJSON bool) (int, error) {
 	repo, err := netProject(a.cfg.RepoOverride)
 	if err != nil {
 		return 1, err
@@ -349,6 +355,9 @@ func (a *app) cmdNetAccess() (int, error) {
 		if services, err = box.ProjectServicesRefusal(ctx, a.cfg, repo); err != nil {
 			return 1, err
 		}
+	}
+	if asJSON {
+		return 0, printNetAccessJSON(repo, access, services)
 	}
 	p := ui.For(os.Stdout)
 	return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetAccess(b, p, access, services) })

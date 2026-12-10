@@ -3,6 +3,7 @@ package tasks
 import (
 	"bufio"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -436,6 +437,9 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 	for _, s := range taskSections {
 		sectionByFlag[s.flag] = s.heading
 	}
+	// --json reports the new task for a program: its id, task.md and state, on stdout.
+	asJSON := slices.Contains(args, "--json")
+	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--json" })
 	var titleWords, subtasks []string
 	values := map[string]string{}
 	structured := false
@@ -550,6 +554,9 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 		return -1, err
 	}
 	printQueueSetup(root, setup)
+	if asJSON {
+		return 0, printAddedTask(id, filepath.Join(root, state, id, "task.md"), state)
+	}
 	if state == StateBacklog {
 		// A saved idea reports what was saved and where; only the unfilled scaffold asks for notes,
 		// because only it has placeholders left to replace.
@@ -4355,4 +4362,24 @@ func lintTaskQueue(root string, known map[string]bool) (int, error) {
 	}
 	ui.Error("Found %s", ui.Count(len(findings), "task-file issue"))
 	return 1, nil
+}
+
+// printAddedTask is coop tasks add --json and coop backlog add --json: the new task as a program
+// reads it. state is the folder it was created in: todo, or backlog for an idea.
+func printAddedTask(id, path, state string) error {
+	word := "todo"
+	if state == StateBacklog {
+		word = "backlog"
+	}
+	body, err := json.MarshalIndent(struct {
+		Version int    `json:"version"`
+		ID      string `json:"id"`
+		Path    string `json:"path"`
+		State   string `json:"state"`
+	}{1, id, path, word}, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, string(body))
+	return err
 }
