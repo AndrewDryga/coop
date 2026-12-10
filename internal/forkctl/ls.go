@@ -229,6 +229,17 @@ func (c *Control) forkLsJSON(repo string) (int, error) {
 		Problems            []string         `json:"problems,omitempty"`
 		LoopError           string           `json:"loop_error,omitempty"`
 		LaunchWait          []string         `json:"launch_wait,omitempty"` // what a "launch-wait" fork's box waits for
+		// The facts the text listing prints, as values, so a tool never parses the listing.
+		Agent       string         `json:"agent,omitempty"` // the saved target, agent[:model][@account]
+		Branch      string         `json:"branch,omitempty"`
+		Insertions  int            `json:"insertions"`
+		Deletions   int            `json:"deletions"`
+		Uncommitted bool           `json:"uncommitted"`
+		UpdatedAt   *time.Time     `json:"updated_at,omitempty"`
+		Phases      forkJSONPhases `json:"phases"`
+		StartError  string         `json:"start_error,omitempty"`
+		LastLoop    string         `json:"last_loop,omitempty"`
+		Cost        float64        `json:"reported_cost_usd,omitempty"`
 	}
 	type workspace struct {
 		Name     string            `json:"name"`
@@ -266,6 +277,19 @@ func (c *Control) forkLsJSON(repo string) (int, error) {
 			DetachedRunning:     s.Running, DetachedSystem: s.Elsewhere,
 			WorkspaceReserved: s.Reserved, Candidate: s.Ready,
 			Landing: s.Landing, CleanupPending: s.Cleanup, Legacy: s.Legacy, Isolated: s.Isolated, Problems: s.Problems,
+			Branch: s.Branch, Insertions: s.Ins, Deletions: s.Del, Uncommitted: s.Dirty,
+			Phases:     forkJSONPhases{InProgress: s.Doing, Reviewing: s.Reviewing, Ready: s.ReadyTasks, Blocked: s.Blocked},
+			StartError: s.StartError, Cost: s.Cost,
+		}
+		if s.Agent != "?" {
+			status.Agent = s.Agent
+		}
+		if !s.UpdatedAt.IsZero() {
+			at := s.UpdatedAt.UTC()
+			status.UpdatedAt = &at
+		}
+		if s.stateCell() == "idle" {
+			status.LastLoop = s.LoopEnd
 		}
 		if s.stateCell() == "failed" {
 			status.LoopError = s.LoopError
@@ -291,12 +315,29 @@ func (c *Control) forkLsJSON(repo string) (int, error) {
 	return 0, nil
 }
 
-// forkBranch / forkUpdated read a fork's state for `coop fork ls`.
+// forkJSONPhases counts a fork's tasks by the phase its own records give each one. The status's
+// tasks counts fold reviewing and ready into done; these keep a passed review apart.
+type forkJSONPhases struct {
+	InProgress int `json:"in_progress"`
+	Reviewing  int `json:"reviewing"`
+	Ready      int `json:"ready"`
+	Blocked    int `json:"blocked"`
+}
+
+// forkBranch / forkUpdatedAt read a fork's state for `coop fork ls`.
 // They run against an agent-controlled tree (post-work), so they use the hardened
 // helpers — `diff`/`log` would otherwise fire a planted core.fsmonitor or diff.external.
 func forkBranch(ws string) string { return forkspace.GitOut(ws, "rev-parse", "--abbrev-ref", "HEAD") }
 
-func forkUpdated(repo, ws string) string {
+// forkUpdated is when a fork last did something, as the listing says it.
+func forkUpdated(at time.Time) string {
+	if at.IsZero() {
+		return "—"
+	}
+	return ui.Ago(at)
+}
+
+func forkUpdatedAt(repo, ws string) time.Time {
 	// Show the fork's OWN latest activity. A fresh fork has no commit, so `git log -1` would report
 	// the base commit it inherited from the clone — misreading a seconds-old fork as hours/days stale
 	// (and a truly idle fork as fresh). So its own commits count only beyond the base, and so does the
@@ -331,8 +372,5 @@ func forkUpdated(repo, ws string) string {
 	if fi, err := os.Lstat(forkspace.LogPath(repo, filepath.Base(ws))); err == nil {
 		later(fi.ModTime())
 	}
-	if latest.IsZero() {
-		return "—"
-	}
-	return ui.Ago(latest)
+	return latest
 }

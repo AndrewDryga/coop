@@ -899,6 +899,67 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 </table></div></div>
 <p>In <code>coop fork ls --json</code>, the URLs are in <code>serve</code>, keyed by box port, and <code>services</code>, keyed by
 <code>&lt;service&gt;:&lt;port&gt;</code>, each present only when the workspace publishes one.</p>
+<p>Each fork&#39;s <code>status</code> also carries what the listing prints:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="JSON output table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Field</th>
+<th scope="col">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>state</code></td>
+<td>One word: <code>idle</code>, <code>running</code>, <code>ready</code>, <code>changed</code>, <code>conflict</code>, <code>failed</code> and others.</td>
+</tr>
+<tr>
+<td><code>agent</code></td>
+<td>The saved target, such as <code>codex:gpt-6/high@work</code>.</td>
+</tr>
+<tr>
+<td><code>branch</code></td>
+<td>The fork&#39;s branch.</td>
+</tr>
+<tr>
+<td><code>insertions</code>, <code>deletions</code></td>
+<td>Lines its commits add and remove.</td>
+</tr>
+<tr>
+<td><code>uncommitted</code></td>
+<td>The fork has work that is not committed. A merge leaves it behind.</td>
+</tr>
+<tr>
+<td><code>updated_<wbr/>at</code></td>
+<td>When the fork last did something, in UTC. Absent when nothing recorded it.</td>
+</tr>
+<tr>
+<td><code>tasks</code></td>
+<td>Its tasks by state. Reviewed tasks count as <code>done</code>.</td>
+</tr>
+<tr>
+<td><code>phases</code></td>
+<td>Its tasks by the phase of the fork&#39;s work: <code>in_<wbr/>progress</code>, <code>reviewing</code>, <code>ready</code> (passed review) and <code>blocked</code>.</td>
+</tr>
+<tr>
+<td><code>start_<wbr/>error</code></td>
+<td>Why its first start stopped before the agent ran.</td>
+</tr>
+<tr>
+<td><code>loop_<wbr/>error</code></td>
+<td>Why its loop stopped, when <code>state</code> is <code>failed</code>.</td>
+</tr>
+<tr>
+<td><code>last_<wbr/>loop</code></td>
+<td>Why its last loop took no task, when <code>state</code> is <code>idle</code>.</td>
+</tr>
+<tr>
+<td><code>reported_<wbr/>cost_<wbr/>usd</code></td>
+<td>What its loops reported spending. Absent when none was reported.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A field the listing would leave out is absent, except the counts and flags, which are always
+present.</p>
 <p>For the route in <a href="#path-routed-context">path-routed context</a>,
 <code>coop context portal/lib/user.ex --json</code> prints:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="JSON output code example" tabindex="0" data-copy-source=""><code class="language-json">{

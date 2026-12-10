@@ -3,6 +3,7 @@ package forkctl
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -13,6 +14,7 @@ import (
 // assignment, sandbox-activity, and Git records without relying on an agent-writable queue copy.
 type forkStatus struct {
 	Name, Agent, Branch, Updated string
+	UpdatedAt                    time.Time // when the fork last did something; zero when nothing recorded it
 	Running                      bool
 	Elsewhere                    string // the system that started the background loop, when another OS did
 	Cleanup                      bool
@@ -155,12 +157,14 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 		}
 	}
 	cost, _ := c.host.forkCost(ws)
+	updatedAt := forkUpdatedAt(repo, ws)
 	launchWait, launchWaiting := forkspace.LaunchWaits(repo, name)
 	return forkStatus{
 		Name:                name,
 		Agent:               agent,
 		Branch:              forkBranch(ws),
-		Updated:             forkUpdated(repo, ws),
+		Updated:             forkUpdated(updatedAt),
+		UpdatedAt:           updatedAt,
 		Running:             running,
 		Elsewhere:           elsewhere,
 		Cleanup:             cleanup,

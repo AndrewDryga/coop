@@ -414,6 +414,26 @@ Most commands that change state report success or failure through exit codes, no
 In `coop fork ls --json`, the URLs are in `serve`, keyed by box port, and `services`, keyed by
 `<service>:<port>`, each present only when the workspace publishes one.
 
+Each fork's `status` also carries what the listing prints:
+
+| Field | Value |
+|---|---|
+| `state` | One word: `idle`, `running`, `ready`, `changed`, `conflict`, `failed` and others. |
+| `agent` | The saved target, such as `codex:gpt-6/high@work`. |
+| `branch` | The fork's branch. |
+| `insertions`, `deletions` | Lines its commits add and remove. |
+| `uncommitted` | The fork has work that is not committed. A merge leaves it behind. |
+| `updated_at` | When the fork last did something, in UTC. Absent when nothing recorded it. |
+| `tasks` | Its tasks by state. Reviewed tasks count as `done`. |
+| `phases` | Its tasks by the phase of the fork's work: `in_progress`, `reviewing`, `ready` (passed review) and `blocked`. |
+| `start_error` | Why its first start stopped before the agent ran. |
+| `loop_error` | Why its loop stopped, when `state` is `failed`. |
+| `last_loop` | Why its last loop took no task, when `state` is `idle`. |
+| `reported_cost_usd` | What its loops reported spending. Absent when none was reported. |
+
+A field the listing would leave out is absent, except the counts and flags, which are always
+present.
+
 For the route in [path-routed context](#path-routed-context),
 `coop context portal/lib/user.ex --json` prints:
 

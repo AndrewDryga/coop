@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -208,5 +209,75 @@ func TestForkLsJSONIncludesForkStatus(t *testing.T) {
 	if len(got.Workspaces) != 2 || got.Workspaces[1].Name != "legacy" || got.Workspaces[1].Status == nil ||
 		got.Workspaces[1].Status.State != "legacy" || !got.Workspaces[1].Status.Legacy {
 		t.Fatalf("legacy fork JSON status = %+v", got.Workspaces)
+	}
+}
+
+// Every fact the listing prints for a fork is in its JSON status as a value: a tool reads the agent,
+// branch, size of the change, uncommitted work and last activity without parsing the listing.
+func TestForkLsJSONCarriesTheListingsFacts(t *testing.T) {
+	repo := initRepo(t)
+	ws, err := forkspace.Setup(repo, "facts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := forkspace.LockState(repo, "facts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = forkspace.EnsureGenerationLocked(repo, "facts")
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveForkAgent(ws, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveForkTarget(ws, "codex:gpt-6/high@work"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "new.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, ws, "add", "new.txt")
+	git(t, ws, "commit", "-qm", "add new.txt")
+	if err := os.WriteFile(filepath.Join(ws, "scratch.txt"), []byte("not committed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &Control{cfg: &config.Config{RepoOverride: repo}}
+	text, _, raw := listForkStatus(t, c, "facts")
+	var status struct {
+		Agent       string     `json:"agent"`
+		Branch      string     `json:"branch"`
+		Insertions  int        `json:"insertions"`
+		Deletions   int        `json:"deletions"`
+		Uncommitted bool       `json:"uncommitted"`
+		UpdatedAt   *time.Time `json:"updated_at"`
+		Phases      *struct {
+			InProgress int `json:"in_progress"`
+			Reviewing  int `json:"reviewing"`
+			Ready      int `json:"ready"`
+			Blocked    int `json:"blocked"`
+		} `json:"phases"`
+	}
+	if err := json.Unmarshal([]byte(raw), &status); err != nil {
+		t.Fatalf("bad status json: %v\n%s", err, raw)
+	}
+	if !strings.Contains(text, "Agent: "+status.Agent) || status.Agent != "codex:gpt-6/high@work" {
+		t.Errorf("agent = %q, want the saved target the listing shows:\n%s", status.Agent, text)
+	}
+	if !strings.Contains(text, "Branch: "+status.Branch) || status.Branch == "" {
+		t.Errorf("branch = %q, want the one the listing shows:\n%s", status.Branch, text)
+	}
+	if status.Insertions != 2 || status.Deletions != 0 || !status.Uncommitted || !strings.Contains(text, "Changes: +2 −0 · uncommitted changes") {
+		t.Errorf("changes = +%d −%d uncommitted=%v, want +2 −0 with uncommitted work as listed:\n%s", status.Insertions, status.Deletions, status.Uncommitted, text)
+	}
+	if status.UpdatedAt == nil || time.Since(*status.UpdatedAt) > time.Minute || status.UpdatedAt.Location() != time.UTC {
+		t.Errorf("updated_at = %v, want a UTC time within the last minute", status.UpdatedAt)
+	}
+	if status.Phases == nil {
+		t.Errorf("phases missing from %s", raw)
+	}
+	if strings.Contains(raw, `"reported_cost_usd"`) || strings.Contains(raw, `"start_error"`) || strings.Contains(raw, `"last_loop"`) {
+		t.Errorf("a fact nobody recorded is present: %s", raw)
 	}
 }

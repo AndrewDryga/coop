@@ -108,7 +108,9 @@ func TestForkLsNamesTheSystemThatStartedALoop(t *testing.T) {
 	const wantStatus = `{"state":"elsewhere","tasks":{"todo":0,"in_progress":0,"done":0,"blocked":0},` +
 		`"active_sandboxes":0,"parked_sandboxes":0,"cleanup_sandboxes":0,"unverified_sandboxes":%d,` +
 		`"detached_running":false,"detached_system":%q,"workspace_reserved":false,"candidate":false,` +
-		`"landing":false,"cleanup_pending":false,"legacy_generation":false,"isolated":false%s}`
+		`"landing":false,"cleanup_pending":false,"legacy_generation":false,"isolated":false%s,` +
+		`"insertions":0,"deletions":0,"uncommitted":false,"updated_at":%s,` +
+		`"phases":{"in_progress":0,"reviewing":0,"ready":0,"blocked":0}}`
 	for _, tc := range []struct {
 		name string
 		pid  int
@@ -139,6 +141,10 @@ func TestForkLsNamesTheSystemThatStartedALoop(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := &Control{cfg: &config.Config{RepoOverride: repo}}
+			updatedAt, err := json.Marshal(lastWeek.UTC())
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			text, stderr, status := listForkStatus(t, c, "perf")
 			if text != wantText {
@@ -147,7 +153,7 @@ func TestForkLsNamesTheSystemThatStartedALoop(t *testing.T) {
 			if stderr != "" {
 				t.Errorf("fork ls reported a problem:\n%s", stderr)
 			}
-			if want := fmt.Sprintf(wantStatus, 0, system, ""); status != want {
+			if want := fmt.Sprintf(wantStatus, 0, system, "", updatedAt); status != want {
 				t.Errorf("fork ls --json status =\n%s\nwant\n%s", status, want)
 			}
 
@@ -176,7 +182,7 @@ func TestForkLsNamesTheSystemThatStartedALoop(t *testing.T) {
 			if !strings.Contains(stderr, cause) {
 				t.Errorf("fork ls did not report %q:\n%s", cause, stderr)
 			}
-			if want := fmt.Sprintf(wantStatus, 1, system, `,"problems":[`+strconv.Quote(cause)+`]`); status != want {
+			if want := fmt.Sprintf(wantStatus, 1, system, `,"problems":[`+strconv.Quote(cause)+`]`, updatedAt); status != want {
 				t.Errorf("fork ls --json status beside the loop's sandbox =\n%s\nwant\n%s", status, want)
 			}
 		})

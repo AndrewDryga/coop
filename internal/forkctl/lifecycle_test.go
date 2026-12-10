@@ -830,7 +830,7 @@ func TestForkUpdatedShowsOwnActivityNotInheritedBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("forkspace.Setup: %v", err)
 	}
-	if got := forkUpdated(repo, ws); got != "just now" {
+	if got := forkUpdated(forkUpdatedAt(repo, ws)); got != "just now" {
 		t.Errorf("fresh fork UPDATED = %q, want its creation (just now), not the inherited 2020 base commit", got)
 	}
 	// Its own commit is what should show once it works, in the same words as the clone's age: a
@@ -840,7 +840,7 @@ func TestForkUpdatedShowsOwnActivityNotInheritedBase(t *testing.T) {
 	}
 	git(t, ws, "add", "-A")
 	git(t, ws, "commit", "-qm", "fork work")
-	if got := forkUpdated(repo, ws); got != "just now" {
+	if got := forkUpdated(forkUpdatedAt(repo, ws)); got != "just now" {
 		t.Errorf("fork with its own commit should show that commit's recent time as just now, got %q", got)
 	}
 }
@@ -865,11 +865,11 @@ func TestForkLsShowsLastSessionAndSavedTarget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := forkUpdated(repo, ws); got != "3 hours ago" {
+	if got := forkUpdated(forkUpdatedAt(repo, ws)); got != "3 hours ago" {
 		t.Fatalf("UPDATED of a fork untouched since its creation = %q, want 3 hours ago", got)
 	}
 	NoteForkStart(ws, false, true, nil) // an interactive session ended
-	if got := forkUpdated(repo, ws); got != "just now" {
+	if got := forkUpdated(forkUpdatedAt(repo, ws)); got != "just now" {
 		t.Errorf("UPDATED right after a session that committed nothing = %q, want just now", got)
 	}
 	c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
