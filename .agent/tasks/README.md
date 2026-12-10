@@ -250,8 +250,13 @@ to a one-line pointer. Write it with `/spec`. Small tasks don't need one.
 
 ## screenshots/ · artifacts/ · tmp/ (optional, git-ignored)
 
-`screenshots/` is the common visual deliverable (a UI change, a before/after). `artifacts/` holds
-other durable evidence a reviewer or future maintainer needs: repros, captured data, the logs that
+`screenshots/` is the common visual deliverable. For a change a person can see (a page, a window, a
+terminal screen), save two pictures of the same view: `screenshots/before-<what>.png` before you
+edit and `screenshots/after-<what>.png` once it works. Give both the same `<what>`, window size,
+page and scroll position, so a tool can pair them and compare them pixel by pixel. A change that
+adds a view has no before picture: save only `after-<what>.png`.
+
+`artifacts/` holds other durable evidence a reviewer or future maintainer needs: repros, captured data, the logs that
 prove a check ran. Both remain with the task in `99_done/` until a human prunes the archive, so
 keep evidence there, not what a build can recreate: for a binary, a release tarball, a toolchain
 or an environment, record the commit, sha256 and build command in `log.md` instead.

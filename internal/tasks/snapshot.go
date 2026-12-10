@@ -56,11 +56,34 @@ type ProjectTaskSnapshot struct {
 	Executions   []forkspace.ExecutionObservation `json:"executions,omitempty"`
 	// WaitsOn and NotBefore are the task's waits as its task.md writes them (wait.go), met or not:
 	// the reader compares them with the other tasks and with generated_at.
-	WaitsOn     string    `json:"waits_on,omitempty"`
-	NeedsHost   string    `json:"needs_host,omitempty"`
-	NotBefore   time.Time `json:"not_before,omitzero"`
-	Item        Item      `json:"-"`
+	WaitsOn   string    `json:"waits_on,omitempty"`
+	NeedsHost string    `json:"needs_host,omitempty"`
+	NotBefore time.Time `json:"not_before,omitzero"`
+	// Screenshots are the names of the pictures in the task's screenshots/ folder, sorted, so a
+	// tool can pair before-<what> with after-<what> without reading the folder itself.
+	Screenshots []string `json:"screenshots,omitempty"`
+	Item        Item     `json:"-"`
 	ownerRecord *TaskOwnerRecord
+}
+
+// taskScreenshots lists the picture files directly in a task's screenshots/ folder, by name. A task
+// without the folder has none. Only regular files count: a link could name anything on the host.
+func taskScreenshots(dir string) []string {
+	entries, err := os.ReadDir(filepath.Join(dir, "screenshots"))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(entry.Name())) {
+		case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+			names = append(names, entry.Name())
+		}
+	}
+	return names // os.ReadDir sorts by name
 }
 
 type ProjectForkSnapshot struct {
@@ -232,6 +255,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 				Queue: root, QueueLabel: label, QueueID: queueID,
 				ID: item.ID, Title: item.Title, State: StateLabel(item.State), Path: item.Dir, Item: item,
 				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore, NeedsHost: item.NeedsHost,
+				Screenshots: taskScreenshots(item.Dir),
 			}
 			key := snapshotTaskKey("", "", root, item.ID)
 			// The item was just read from this tree, so its owner record is checked against it

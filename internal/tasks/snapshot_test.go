@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -251,5 +252,41 @@ func TestProjectSnapshotReadsEachQueueOnceHoweverManyTasksAreOwned(t *testing.T)
 	}
 	if reads := taskTreeReads.Load() - before; reads != 1 {
 		t.Fatalf("an unread queue was read %d times", reads)
+	}
+}
+
+// A task's pictures are listed by name, so a tool can pair before-<what> with after-<what>. Only
+// picture files directly in screenshots/ count: not a note, a folder, or a link to elsewhere.
+func TestProjectSnapshotListsATasksScreenshots(t *testing.T) {
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(repo, ".agent", "tasks")
+	taskForLease(t, root, StateTodo, "with-pictures")
+	taskForLease(t, root, StateTodo, "without")
+	shots := filepath.Join(root, StateTodo, "with-pictures", "screenshots")
+	if err := os.MkdirAll(filepath.Join(shots, "old.png"), 0o755); err != nil { // a folder named like a picture
+		t.Fatal(err)
+	}
+	for _, name := range []string{"before-login.png", "after-login.png", "wide.JPG", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(shots, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/etc/hosts", filepath.Join(shots, "link.png")); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := ReadProjectSnapshot(repo, []string{root})
+	got := map[string][]string{}
+	for _, task := range snapshot.Tasks {
+		got[task.ID] = task.Screenshots
+	}
+	want := []string{"after-login.png", "before-login.png", "wide.JPG"}
+	if !slices.Equal(got["with-pictures"], want) {
+		t.Errorf("screenshots = %v, want %v", got["with-pictures"], want)
+	}
+	if got["without"] != nil {
+		t.Errorf("a task with no screenshots/ folder lists %v", got["without"])
 	}
 }
