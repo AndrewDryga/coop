@@ -1,0 +1,334 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+const statusSyntax = "coop status --json [--watch]"
+
+// statusJSON is coop status --json: what a program supervising this project reads, in one call.
+// Each part is the document of the command that shows it to a person, so the two cannot drift.
+// Account usage is left out because reading it takes seconds: coop usage --json.
+type statusJSON struct {
+	Version     int       `json:"version"`
+	Project     string    `json:"project"`
+	GeneratedAt time.Time `json:"generated_at"`
+	// Queues and Tasks are coop tasks watch --json's.
+	Queues []tasks.ProjectQueueSnapshot `json:"queues"`
+	Tasks  []tasks.ProjectTaskSnapshot  `json:"tasks"`
+	// Forks is coop fork ls --json's, without Compose service URLs.
+	Forks any `json:"forks"`
+	// Runs are the boxes running now and who works in each.
+	Runs   []statusRun   `json:"runs"`
+	Branch *statusBranch `json:"branch,omitempty"`
+	// Network is coop net --json's.
+	Network *netAccessJSON `json:"network,omitempty"`
+	Checks  statusChecks   `json:"checks"`
+	// Accounts is coop credentials --json's.
+	Accounts credentialsJSON `json:"accounts"`
+	// Problems are the parts that could not be read; the rest of the document still stands.
+	Problems []string `json:"problems,omitempty"`
+}
+
+// statusRun is one running box: what kind it is, what it works on, and who works in it.
+type statusRun struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"` // local-loop, fork-loop, interactive, acp, review, gate…
+	Role      string    `json:"role"`
+	Workspace string    `json:"workspace"`
+	Fork      string    `json:"fork,omitempty"`
+	Task      string    `json:"task,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	// WaitingForServices: the box waits for another box to finish starting the project's services.
+	WaitingForServices bool `json:"waiting_for_services,omitempty"`
+	// Who works in it, when the box recorded it (forkspace.ExecutionFacts).
+	Agent  string                         `json:"agent,omitempty"`
+	Target string                         `json:"target,omitempty"`
+	Stage  string                         `json:"stage,omitempty"`
+	Roles  []forkspace.ExecutionFactsRole `json:"roles,omitempty"`
+}
+
+// statusBranch is the checked-out branch and the commits its upstream does not have.
+type statusBranch struct {
+	Name     string         `json:"name"`
+	Upstream string         `json:"upstream,omitempty"` // empty when it tracks nothing
+	Ahead    []statusCommit `json:"ahead"`
+}
+
+type statusCommit struct {
+	ID          string    `json:"id"`
+	Subject     string    `json:"subject"`
+	Signed      bool      `json:"signed"`
+	CommittedAt time.Time `json:"committed_at"`
+}
+
+// statusChecks is the command a fork's merge runs as the project's checks, as coop resolves it.
+type statusChecks struct {
+	Configured bool   `json:"configured"`
+	Command    string `json:"command,omitempty"`
+}
+
+func (a *app) cmdStatus(args []string) (int, error) {
+	asJSON, watch := false, false
+	for _, arg := range args {
+		switch arg {
+		case "--json":
+			asJSON = true
+		case "--watch":
+			watch = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return 2, unknownOptionErr(arg, "coop status", []string{"--json", "--watch"})
+			}
+			return 2, ui.UnexpectedArgument(arg, "coop status", statusSyntax)
+		}
+	}
+	if !asJSON {
+		return 2, &ui.UsageError{
+			Headline: `"coop status" prints JSON for programs`,
+			Cause:    "Add --json. To read the same yourself: coop tasks, coop fork ls and coop net.",
+			Rows:     [][2]string{{"Usage:", statusSyntax}},
+		}
+	}
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err != nil {
+		return -1, err
+	}
+	if !watch {
+		body, err := json.MarshalIndent(a.statusDocument(repo), "", "  ")
+		if err != nil {
+			return 1, err
+		}
+		fmt.Println(string(body))
+		return 0, nil
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return a.watchStatus(ctx, repo, 2*time.Second)
+}
+
+// watchStatus prints the status as one line, then again each time it changes, until ctx ends or
+// the reader goes away. Each line is the whole document, so a reader that missed one loses nothing.
+//
+// Reading the whole project takes seconds in a large one, so every tick it first compares the
+// times of what a change touches (statusStamp) and reads again only when one moved, or when
+// statusRefresh has passed, for the changes no folder time shows, such as a ticked subtask.
+func (a *app) watchStatus(ctx context.Context, repo string, every time.Duration) (int, error) {
+	var last []byte
+	var stamp string
+	var readAt time.Time
+	for {
+		if now := statusStamp(repo, a.statusQueues(repo)); now != stamp || time.Since(readAt) >= statusRefresh {
+			stamp, readAt = now, time.Now()
+			doc := a.statusDocument(repo)
+			// The time it was made changes every time, so it is left out of the comparison.
+			made := doc.GeneratedAt
+			doc.GeneratedAt = time.Time{}
+			key, err := json.Marshal(doc)
+			if err != nil {
+				return 1, err
+			}
+			if !bytes.Equal(key, last) {
+				last = key
+				doc.GeneratedAt = made
+				line, err := json.Marshal(doc)
+				if err != nil {
+					return 1, err
+				}
+				if _, err := os.Stdout.Write(append(line, '\n')); err != nil {
+					if errors.Is(err, syscall.EPIPE) {
+						return 0, nil // the reader stopped reading
+					}
+					return 1, err
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil
+		case <-time.After(every):
+		}
+	}
+}
+
+// statusRefresh is how often --watch reads the whole project even when no stamp moved.
+const statusRefresh = 30 * time.Second
+
+// statusStamp is the modification times of what a change to the status touches: the task queue
+// folders (a task added or moved), the fork records and running-box folders (a fork or box
+// starting or ending), each fork's own Git log (its commits), the branch's Git refs and log (a
+// commit, a sign, a push) and the project file (its checks and network rules).
+func statusStamp(repo string, roots []string) string {
+	var b strings.Builder
+	b.WriteString(tasks.QueueStamps(roots))
+	stamp := func(path string) {
+		if info, err := os.Stat(path); err == nil {
+			fmt.Fprintf(&b, "%s %d %d\n", path, info.ModTime().UnixNano(), info.Size())
+		}
+	}
+	state := forkspace.StateDir(repo)
+	for _, path := range []string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")} {
+		stamp(path)
+	}
+	names, _ := forkspace.Names(repo)
+	for _, name := range names {
+		stamp(filepath.Join(forkspace.Workspace(repo, name), ".git", "logs", "HEAD"))
+	}
+	if gitDir := forkspace.GitOut(repo, "rev-parse", "--absolute-git-dir"); gitDir != "" {
+		for _, path := range []string{"HEAD", "packed-refs", filepath.Join("logs", "HEAD"), "refs/heads", "refs/remotes"} {
+			stamp(filepath.Join(gitDir, path))
+		}
+	}
+	return b.String()
+}
+
+// statusQueues is the queue folders coop tasks watch reads: COOP_TASKS, else the project's own
+// and its subprojects'.
+func (a *app) statusQueues(repo string) []string {
+	rels, err := tasks.TaskQueues(a.cfg, repo, nil)
+	if err != nil {
+		return nil
+	}
+	roots := make([]string, 0, len(rels))
+	for _, rel := range rels {
+		if filepath.IsAbs(rel) {
+			roots = append(roots, filepath.Clean(rel))
+		} else {
+			roots = append(roots, filepath.Join(repo, rel))
+		}
+	}
+	return roots
+}
+
+// statusDocument reads the project once. A part that cannot be read is named in Problems and left
+// empty, so one failure never hides the rest.
+func (a *app) statusDocument(repo string) statusJSON {
+	doc := statusJSON{Version: 1, Project: repo, GeneratedAt: time.Now().UTC(), Runs: []statusRun{}}
+	problem := func(part string, err error) {
+		doc.Problems = append(doc.Problems, part+": "+err.Error())
+	}
+	if _, err := tasks.TaskQueues(a.cfg, repo, nil); err != nil {
+		problem("tasks", err)
+	}
+	snapshot := tasks.ReadProjectSnapshot(repo, a.statusQueues(repo))
+	doc.Queues, doc.Tasks = snapshot.Queues, snapshot.Tasks
+	doc.Problems = append(doc.Problems, snapshot.Problems...)
+	facts := forkspace.ReadExecutionFacts(repo)
+	for _, observation := range snapshot.Executions {
+		if !observation.Running {
+			continue
+		}
+		record := observation.Record
+		run := statusRun{
+			ID: record.ID, Kind: string(record.Kind), Role: string(record.Role), Workspace: record.Workspace,
+			StartedAt: record.StartedAt.UTC(), WaitingForServices: observation.WaitingForServices,
+		}
+		if record.Fork != nil {
+			run.Fork = record.Fork.Name
+		}
+		if record.Task != nil {
+			run.Task = record.Task.ID
+		}
+		if f, ok := facts[record.ID]; ok {
+			run.Agent, run.Target, run.Stage, run.Roles = f.Agent, f.Target, f.Stage, f.Roles
+		}
+		doc.Runs = append(doc.Runs, run)
+	}
+	if forks, err := a.forkctl().ForkStatuses(repo, false); err != nil {
+		problem("forks", err)
+	} else {
+		doc.Forks = forks["workspaces"]
+		if more, ok := forks["problems"].([]string); ok {
+			doc.Problems = append(doc.Problems, more...)
+		}
+	}
+	doc.Branch = statusBranchOf(repo)
+	if access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo); err != nil {
+		problem("network", err)
+	} else {
+		var services *box.ServicesNeedRules
+		if access.Pending == nil {
+			services, _ = box.ProjectServicesRefusal(context.Background(), a.cfg, repo)
+		}
+		network := netAccessDocument(repo, access, services)
+		doc.Network = &network
+	}
+	if command, err := a.forkctl().MergeGateCommand(repo); err != nil {
+		problem("checks", err)
+	} else {
+		doc.Checks = statusChecks{Configured: command != "", Command: command}
+	}
+	var blocks []accountBlock
+	for _, agent := range agents.Names() {
+		blocks = append(blocks, a.accountBlock(agent))
+	}
+	doc.Accounts = credentialsDocument(blocks)
+	return doc
+}
+
+// statusBranchOf is the checked-out branch and what its upstream lacks, newest first, at most 200
+// commits. A commit is signed when it carries a signature header, as coop sign decides it.
+func statusBranchOf(repo string) *statusBranch {
+	name := forkspace.GitOut(repo, "rev-parse", "--abbrev-ref", "HEAD")
+	if name == "" {
+		return nil
+	}
+	branch := &statusBranch{Name: name, Ahead: []statusCommit{}}
+	branch.Upstream = forkspace.GitOut(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+	if branch.Upstream == "" {
+		return branch
+	}
+	branch.Ahead = parseRawLog(forkspace.GitOut(repo, "log", "-n", "200", "--pretty=raw", "@{upstream}..HEAD"))
+	return branch
+}
+
+// parseRawLog reads git log --pretty=raw: each commit's header, a blank line, then its message
+// indented by four spaces.
+func parseRawLog(raw string) []statusCommit {
+	commits := []statusCommit{}
+	var current *statusCommit
+	inHeader := false
+	for _, line := range strings.Split(raw, "\n") {
+		if id, ok := strings.CutPrefix(line, "commit "); ok {
+			commits = append(commits, statusCommit{ID: strings.Fields(id + " ")[0]})
+			current, inHeader = &commits[len(commits)-1], true
+			continue
+		}
+		if current == nil {
+			continue
+		}
+		switch {
+		case inHeader && line == "":
+			inHeader = false
+		case inHeader && (strings.HasPrefix(line, "gpgsig ") || strings.HasPrefix(line, "gpgsig-sha256 ")):
+			current.Signed = true
+		case inHeader && strings.HasPrefix(line, "committer "):
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				if secs, err := strconv.ParseInt(fields[len(fields)-2], 10, 64); err == nil {
+					current.CommittedAt = time.Unix(secs, 0).UTC()
+				}
+			}
+		case !inHeader && current.Subject == "" && strings.HasPrefix(line, "    "):
+			current.Subject = strings.TrimPrefix(line, "    ")
+		}
+	}
+	return commits
+}

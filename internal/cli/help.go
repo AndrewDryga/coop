@@ -205,6 +205,7 @@ func renderMenu(p ui.Palette, cfg *config.Config, ref bool) string {
 	row("coop help acp", "connect Coop to your editor")
 	row("coop help sessions", "let other apps start and manage agents")
 	row("coop help prompt", "add Coop status to your shell prompt or tmux")
+	row("coop help status", "read this project's state from a program")
 	row("coop help completion", "enable tab completion in Bash or Zsh")
 
 	// The closing actions belong to no section, so they start at column zero.
@@ -272,7 +273,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"secrets", "secrets find", "secrets ls", "secrets add", "secrets rm", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
 	"acp", "sessions", "sessions doctor", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
-	"prompt", "completion")
+	"prompt", "status", "completion")
 
 // manualPage is one command's page for the manual, in plain text: run and fork have their own
 // renderers, a registered agent's page is generated from its adapter, and everything else is its
@@ -627,6 +628,28 @@ HOW IT WORKS
 AUTOMATIC SIGNING
   When commit.gpgsign is enabled, Coop signs commits after ordinary agent runs
   and loop cycles. Fork commits are signed when you merge the fork.`,
+	"status": `coop status: print this project's state as JSON for a program
+
+Usage: coop status --json [--watch]
+
+OPTIONS
+  --json   print the state; it is required, because the output is for programs
+  --watch  keep running: print the state as one line, then again each time it
+           changes, until stopped
+
+  The state is the project's task queues and tasks, its forks, the boxes
+  running now and who works in each, the branch's unpushed commits, what new
+  runs may reach, the command a merge runs as the project's checks, and the
+  accounts. Each part has the fields of that command's own --json form.
+  Account usage is not included, because reading it takes seconds: use
+  coop usage --json.
+
+EXAMPLES
+  coop status --json
+  coop status --json --watch
+
+For people: coop tasks, coop fork ls and coop net`,
+
 	"prompt": `coop prompt: print a short project status for your shell or tmux
 
 Usage:

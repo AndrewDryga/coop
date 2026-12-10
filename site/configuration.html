@@ -904,6 +904,10 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 <td>The new task&#39;s <code>id</code>, <code>path</code> to its <code>task.md</code>, and <code>state</code>.</td>
 </tr>
 <tr>
+<td><code>coop status --json [--watch]</code></td>
+<td>This project&#39;s whole state in one document. <code>--watch</code> prints it again each time it changes.</td>
+</tr>
+<tr>
 <td><code>coop net runs</code>, <code>inspect</code>, <code>check</code>, <code>blocked</code> or <code>watch</code> with <code>--json</code></td>
 <td>That view&#39;s records. <code>watch</code> prints one record per update.</td>
 </tr>
@@ -1048,6 +1052,26 @@ that is not <code>ok</code>), <code>source</code> (<code>stored</code>, or <code
 <code>used_percent</code>, <code>remaining</code>, <code>resets_at</code>, <code>available</code>), <code>limits_error</code> when the provider&#39;s limits
 could not be read, and <code>spend_30_days</code> (<code>usd</code>, <code>available</code>, <code>partial</code>, <code>approximate</code>). Provider
 billing reports are not in it.</p>
+<p><code>coop status --json</code> is for a program that supervises a project, such as an editor panel or a
+dashboard: one read instead of one per command. It has <code>queues</code> and <code>tasks</code> (as in
+<code>coop tasks watch --json</code>), <code>forks</code> (the <code>workspaces</code> of <code>coop fork ls --json</code>, without Compose
+service URLs), <code>runs</code>, <code>branch</code>, <code>network</code> (the <code>coop net --json</code> document), <code>checks</code>
+(<code>configured</code> and the <code>command</code> a merge runs) and <code>accounts</code> (the <code>coop credentials --json</code>
+document). A part that could not be read is left out and named in <code>problems</code>. Account usage is not
+in it, because reading it takes seconds.</p>
+<p>Each of <code>runs</code> is a box running now: its <code>id</code>, <code>kind</code> (<code>local-loop</code>, <code>fork-loop</code>, <code>interactive</code>,
+<code>acp</code>, <code>review</code>, <code>gate</code> and others), <code>workspace</code>, <code>fork</code>, <code>task</code>, <code>started_at</code> and, when the box
+runs an agent, who works in it: <code>agent</code>, <code>target</code> (<code>agent:model/effort@account</code>), <code>stage</code> (<code>work</code>
+or <code>review</code>, for a loop&#39;s box) and <code>roles</code>, each with its <code>name</code>, <code>mode</code> (<code>consult</code>, <code>delegate</code> or
+<code>native</code>) and <code>target</code>.</p>
+<p><code>branch</code> is the checked-out branch, its <code>upstream</code>, and <code>ahead</code>: the commits the upstream does not
+have, newest first, each with <code>id</code>, <code>subject</code>, <code>signed</code> and <code>committed_at</code>. A commit counts as
+signed when it carries a signature, as <code>coop sign</code> decides.</p>
+<p>With <code>--watch</code>, each line is a whole document, printed when anything in it changed. Every two
+seconds it checks the times of the task queue folders, the fork and running-box records, each
+fork&#39;s and the branch&#39;s Git log and refs, and <code>.agent/project.yaml</code>, and reads the project again
+when one moved. It also reads it every 30 seconds, for changes no folder time shows, such as a
+ticked subtask.</p>
 <p>For the route in <a href="#path-routed-context">path-routed context</a>,
 <code>coop context portal/lib/user.ex --json</code> prints:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="JSON output code example" tabindex="0" data-copy-source=""><code class="language-json">{

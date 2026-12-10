@@ -47,6 +47,15 @@ func signInWord(s agents.SignIn) string {
 }
 
 func printCredentialsJSON(blocks []accountBlock) error {
+	body, err := json.MarshalIndent(credentialsDocument(blocks), "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, string(body))
+	return err
+}
+
+func credentialsDocument(blocks []accountBlock) credentialsJSON {
 	doc := credentialsJSON{Version: 1, Agents: []credentialsAgentJS{}}
 	for _, block := range blocks {
 		entry := credentialsAgentJS{Agent: block.agent, Accounts: []credentialsAccountJS{}, MissingDefault: block.missingDefault}
@@ -69,10 +78,5 @@ func printCredentialsJSON(blocks []accountBlock) error {
 		}
 		doc.Agents = append(doc.Agents, entry)
 	}
-	body, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(os.Stdout, string(body))
-	return err
+	return doc
 }

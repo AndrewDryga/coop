@@ -412,6 +412,7 @@ Most commands that change state report success or failure through exit codes, no
 | `coop credentials [<agent>] --json` | Each agent's accounts and whether each is signed in. |
 | `coop usage [<agent>[@<account>]] --json` | Each account's limits and its 30-day estimate. |
 | `coop tasks add … --json`, `coop backlog add … --json` | The new task's `id`, `path` to its `task.md`, and `state`. |
+| `coop status --json [--watch]` | This project's whole state in one document. `--watch` prints it again each time it changes. |
 | `coop net runs`, `inspect`, `check`, `blocked` or `watch` with `--json` | That view's records. `watch` prints one record per update. |
 | `coop net export <run>` | A run's network record, always as JSON. |
 | `coop sessions doctor --json`, `coop sessions quiescence --json` | The session service's check, and its queued and running work. |
@@ -474,6 +475,30 @@ that is not `ok`), `source` (`stored`, or `environment` for a key in the environ
 `used_percent`, `remaining`, `resets_at`, `available`), `limits_error` when the provider's limits
 could not be read, and `spend_30_days` (`usd`, `available`, `partial`, `approximate`). Provider
 billing reports are not in it.
+
+`coop status --json` is for a program that supervises a project, such as an editor panel or a
+dashboard: one read instead of one per command. It has `queues` and `tasks` (as in
+`coop tasks watch --json`), `forks` (the `workspaces` of `coop fork ls --json`, without Compose
+service URLs), `runs`, `branch`, `network` (the `coop net --json` document), `checks`
+(`configured` and the `command` a merge runs) and `accounts` (the `coop credentials --json`
+document). A part that could not be read is left out and named in `problems`. Account usage is not
+in it, because reading it takes seconds.
+
+Each of `runs` is a box running now: its `id`, `kind` (`local-loop`, `fork-loop`, `interactive`,
+`acp`, `review`, `gate` and others), `workspace`, `fork`, `task`, `started_at` and, when the box
+runs an agent, who works in it: `agent`, `target` (`agent:model/effort@account`), `stage` (`work`
+or `review`, for a loop's box) and `roles`, each with its `name`, `mode` (`consult`, `delegate` or
+`native`) and `target`.
+
+`branch` is the checked-out branch, its `upstream`, and `ahead`: the commits the upstream does not
+have, newest first, each with `id`, `subject`, `signed` and `committed_at`. A commit counts as
+signed when it carries a signature, as `coop sign` decides.
+
+With `--watch`, each line is a whole document, printed when anything in it changed. Every two
+seconds it checks the times of the task queue folders, the fork and running-box records, each
+fork's and the branch's Git log and refs, and `.agent/project.yaml`, and reads the project again
+when one moved. It also reads it every 30 seconds, for changes no folder time shows, such as a
+ticked subtask.
 
 For the route in [path-routed context](#path-routed-context),
 `coop context portal/lib/user.ex --json` prints:

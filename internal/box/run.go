@@ -173,6 +173,7 @@ type RunSpec struct {
 	ActivityRole             forkspace.ExecutionRole
 	ActivityTask             *forkspace.ExecutionTaskRef
 	ActivitySource           string
+	ActivityStage            string // a loop's box: work or review, for coop status (forkspace.ExecutionFacts)
 	ActivityReservationOwner string
 	SessionStoreID           string // authenticated session daemon's stable owner namespace
 	activityID               string
@@ -1820,6 +1821,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return finish(-1, fmt.Errorf("publish sandbox activity: %w", err))
 		}
 		spec.activityID = execution.ID
+		if spec.Agent != "" {
+			// Who works in the box, for coop status. It describes and decides nothing, so a box
+			// whose facts could not be written still runs.
+			_ = forkspace.WriteExecutionFacts(spec.ActivityRepo, executionFacts(cfg, spec, execution.ID))
+			facts := execution.ID
+			defer forkspace.RemoveExecutionFacts(spec.ActivityRepo, facts)
+		}
 		if filtered == nil {
 			// As finish ends it: a filtered run's record ends only in its own teardown, once the
 			// network cleanup has confirmed the workload gone.
@@ -3622,6 +3630,32 @@ func modelEnvArgs(cfg *config.Config, spec RunSpec, scope []string) []string {
 		}
 	}
 	return args
+}
+
+// executionFacts says who works in the box id: the lead as agent:model/effort@account, its stage,
+// and each role its preset gives it, or each --peer, with the mode the role works in.
+func executionFacts(cfg *config.Config, spec RunSpec, id string) forkspace.ExecutionFacts {
+	lead := scopedTarget(cfg, nil, spec.Agent)
+	if account := cfg.ActiveProfile(spec.Agent); account != "" {
+		lead.Accounts = []string{account}
+	}
+	facts := forkspace.ExecutionFacts{ID: id, Agent: spec.Agent, Target: lead.String(), Stage: spec.ActivityStage}
+	if spec.Preset != nil {
+		for i := range spec.Preset.Roles {
+			role := &spec.Preset.Roles[i]
+			target := ""
+			if rungs := resolvedRoleTargets(cfg, role); len(rungs) > 0 {
+				target = rungs[0].String()
+			}
+			facts.Roles = append(facts.Roles, forkspace.ExecutionFactsRole{Name: role.Name, Mode: role.Mode, Target: target})
+		}
+		return facts
+	}
+	// A --peer is a read-only consult peer, named after its agent.
+	for _, peer := range spec.Peers {
+		facts.Roles = append(facts.Roles, forkspace.ExecutionFactsRole{Name: peer.Provider, Mode: "consult", Target: scopedTarget(cfg, spec.Peers, peer.Provider).String()})
+	}
+	return facts
 }
 
 // scopedTarget is the model and effort a scoped agent runs at: an explicit peer target's :model

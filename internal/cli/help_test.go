@@ -503,7 +503,7 @@ var wantManualOrder = []string{
 	"secrets", "secrets find", "secrets ls", "secrets add", "secrets rm", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
 	"acp", "sessions", "sessions doctor", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
-	"prompt", "completion",
+	"prompt", "status", "completion",
 }
 
 // The manual presents every page in the approved order, each behind the same separator.

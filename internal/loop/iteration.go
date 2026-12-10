@@ -332,7 +332,7 @@ func (c *Control) runIterationWithMode(ctx context.Context, repo, img, agent, fo
 	code, err = c.runBox(box.RunSpec{
 		Image: img, Repo: repo, Cmd: cmd, Agent: agent, Batch: true, LoopPresentation: !recovery.reuseServices, Quiet: recovery.reuseServices, ForkName: forkName, ForkOwner: c.forkOwner, ForkGeneration: c.forkGeneration, ConsultLead: lead, Peers: attemptPeers, Preset: attemptPreset, RunID: c.runID, AssignedTask: stampedTask, TaskTools: taskTools, FormatCorrection: recovery.formatCorrection, ReuseServices: recovery.reuseServices,
 		ForkWorker: c.forkWorker, ActivityRepo: c.activityRepo, ActivityKind: c.activityKind,
-		ActivityTask: c.iterationActivityTask(assignedTask), ActivitySource: c.runID,
+		ActivityTask: c.iterationActivityTask(assignedTask), ActivitySource: c.runID, ActivityStage: iterationStage(windowMode),
 		AgentCommand:         agentCommand,
 		SuperviseDescendants: true,
 		RepoReadOnly:         repoReadOnly,
@@ -536,4 +536,13 @@ func (c *Control) agentLoopCmd(agent, prompt string) []string {
 		return ag.Headless(c.cfg, prompt)
 	}
 	return append([]string{agent}, prompt)
+}
+
+// iterationStage is what a loop's box does, in the word coop status uses: it makes the change, or
+// reviews one.
+func iterationStage(mode completionWindowMode) string {
+	if mode == completionWindowReview {
+		return "review"
+	}
+	return "work"
 }

@@ -178,13 +178,31 @@ func forkProblem(name, cause, action string) {
 // generation) so it never reproduces coop's host-port hash. Each URL is keyed on the WORKSPACE
 // path, so a fork's URLs are its own — matching what that fork's box publishes.
 func (c *Control) forkLsJSON(repo string) (int, error) {
-	p, err := project.Load(repo)
+	payload, err := c.ForkStatuses(repo, true)
 	if err != nil {
 		return -1, err
 	}
+	b, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return 1, err
+	}
+	fmt.Println(string(b))
+	return 0, nil
+}
+
+// ForkStatuses is the coop fork ls --json document: the root workspace, then each fork with its
+// status, and the problems reading them. services adds each workspace's Compose service URLs,
+// which asks the container runtime, so coop status, which reads often, leaves them out.
+func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, error) {
+	p, err := project.Load(repo)
+	if err != nil {
+		return nil, err
+	}
 	// Sidecar URLs need the runtime for `docker compose config`; detect it best-effort (fork ls is
 	// otherwise pure-local, so no runtime → serve URLs still list, service URLs just don't).
-	_ = c.ensureRuntime()
+	if services {
+		_ = c.ensureRuntime()
+	}
 	serveURLs := func(ws string) map[string]string {
 		if len(p.Serve.Ports) == 0 {
 			return nil
@@ -199,7 +217,7 @@ func (c *Control) forkLsJSON(repo string) (int, error) {
 	// file, and stay best-effort (no docker / parse error → omitted, never an error).
 	svcURLs := func(ws string) map[string]string {
 		cf := box.ComposeFileAt(ws, p.ComposeRel())
-		if cf == "" {
+		if cf == "" || !services {
 			return nil
 		}
 		m := map[string]string{}
@@ -254,7 +272,7 @@ func (c *Control) forkLsJSON(repo string) (int, error) {
 	nameSet := map[string]bool{}
 	lifecycleNames, err := forkspace.LifecycleNames(repo)
 	if err != nil {
-		return -1, err
+		return nil, err
 	}
 	for _, name := range lifecycleNames {
 		nameSet[name] = true
@@ -307,12 +325,7 @@ func (c *Control) forkLsJSON(repo string) (int, error) {
 	if len(problems) > 0 {
 		payload["problems"] = problems
 	}
-	b, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return 1, err
-	}
-	fmt.Println(string(b))
-	return 0, nil
+	return payload, nil
 }
 
 // forkJSONPhases counts a fork's tasks by the phase its own records give each one. The status's

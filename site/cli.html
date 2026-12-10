@@ -197,6 +197,7 @@
 <li><a href="#coop-sessions-connect-run-a-worker-for-a-remote-controller">coop sessions connect</a></li>
 <li><a href="#coop-sessions-fleet-manage-a-local-worker-fleet">coop sessions fleet</a></li>
 <li><a href="#coop-prompt-print-a-short-project-status-for-your-shell-or-tmux">coop prompt</a></li>
+<li><a href="#coop-status-print-this-projects-state-as-json-for-a-program">coop status</a></li>
 <li><a href="#coop-completion-print-shell-integration-for-bash-or-zsh">coop completion</a></li>
 </ul></nav>
       </details>
@@ -281,6 +282,7 @@ INTEGRATIONS: use Coop with other tools and your shell
   coop help acp                     connect Coop to your editor
   coop help sessions                let other apps start and manage agents
   coop help prompt                  add Coop status to your shell prompt or tmux
+  coop help status                  read this project&#39;s state from a program
   coop help completion              enable tab completion in Bash or Zsh
 
 Help and examples: coop help &lt;command&gt;
@@ -2109,7 +2111,25 @@ TMUX
   set -g status-right &#39;#(cd &#34;#{pane_current_path}&#34; &amp;&amp; coop prompt)&#39;
 
 SHELL PROMPTS
-  Run coop prompt from your prompt&#39;s custom-command configuration.</code></pre></div></section><section class="doc-section reference-section" id="coop-completion-print-shell-integration-for-bash-or-zsh"><h2>coop completion: print shell integration for Bash or Zsh</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop completion: print shell integration for Bash or Zsh code example" tabindex="0"><code>Usage:
+  Run coop prompt from your prompt&#39;s custom-command configuration.</code></pre></div></section><section class="doc-section reference-section" id="coop-status-print-this-projects-state-as-json-for-a-program"><h2>coop status: print this project&#39;s state as JSON for a program</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop status: print this project&#39;s state as JSON for a program code example" tabindex="0"><code>Usage: coop status --json [--watch]
+
+OPTIONS
+  --json   print the state; it is required, because the output is for programs
+  --watch  keep running: print the state as one line, then again each time it
+           changes, until stopped
+
+  The state is the project&#39;s task queues and tasks, its forks, the boxes
+  running now and who works in each, the branch&#39;s unpushed commits, what new
+  runs may reach, the command a merge runs as the project&#39;s checks, and the
+  accounts. Each part has the fields of that command&#39;s own --json form.
+  Account usage is not included, because reading it takes seconds: use
+  coop usage --json.
+
+EXAMPLES
+  coop status --json
+  coop status --json --watch
+
+For people: coop tasks, coop fork ls and coop net</code></pre></div></section><section class="doc-section reference-section" id="coop-completion-print-shell-integration-for-bash-or-zsh"><h2>coop completion: print shell integration for Bash or Zsh</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop completion: print shell integration for Bash or Zsh code example" tabindex="0"><code>Usage:
   coop completion &lt;bash|zsh&gt;
 
 BASH

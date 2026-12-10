@@ -63,6 +63,15 @@ func netSourceWord(source string) string {
 }
 
 func printNetAccessJSON(repo string, access box.NetworkAccess, services *box.ServicesNeedRules) error {
+	body, err := json.MarshalIndent(netAccessDocument(repo, access, services), "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, string(body))
+	return err
+}
+
+func netAccessDocument(repo string, access box.NetworkAccess, services *box.ServicesNeedRules) netAccessJSON {
 	doc := netAccessJSON{
 		Version: 1, Project: repo, Mode: access.Mode, Source: netSourceWord(access.Source),
 		Summary: netModeExplanation(access.Mode, access.Source), Widening: access.Widening, Rules: []egress.Rule{},
@@ -86,10 +95,5 @@ func printNetAccessJSON(repo string, access box.NetworkAccess, services *box.Ser
 	if services != nil {
 		doc.ServicesNeedRules = services.Headline()
 	}
-	body, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(os.Stdout, string(body))
-	return err
+	return doc
 }

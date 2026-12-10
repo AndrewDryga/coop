@@ -81,6 +81,7 @@ INTEGRATIONS: use Coop with other tools and your shell
   coop help acp                     connect Coop to your editor
   coop help sessions                let other apps start and manage agents
   coop help prompt                  add Coop status to your shell prompt or tmux
+  coop help status                  read this project's state from a program
   coop help completion              enable tab completion in Bash or Zsh
 
 Help and examples: coop help <command>
@@ -2456,6 +2457,30 @@ TMUX
 
 SHELL PROMPTS
   Run coop prompt from your prompt's custom-command configuration.
+
+==============================================================================
+
+coop status: print this project's state as JSON for a program
+
+Usage: coop status --json [--watch]
+
+OPTIONS
+  --json   print the state; it is required, because the output is for programs
+  --watch  keep running: print the state as one line, then again each time it
+           changes, until stopped
+
+  The state is the project's task queues and tasks, its forks, the boxes
+  running now and who works in each, the branch's unpushed commits, what new
+  runs may reach, the command a merge runs as the project's checks, and the
+  accounts. Each part has the fields of that command's own --json form.
+  Account usage is not included, because reading it takes seconds: use
+  coop usage --json.
+
+EXAMPLES
+  coop status --json
+  coop status --json --watch
+
+For people: coop tasks, coop fork ls and coop net
 
 ==============================================================================
 
