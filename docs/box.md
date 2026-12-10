@@ -391,7 +391,7 @@ secret file by default.
 | From Claude’s Bash tool | Built-in sandbox | co:op with filtered networking |
 |---|---|---|
 | Read the README | 21 bytes | 21 bytes |
-| Read `.env.coop-demo` | 20 bytes | Operation not permitted |
+| Read `.env.coop-demo` | 20 bytes | Permission denied |
 | Reach example.com | Blocked | Blocked |
 | Connect to the Mac’s SSH agent | Operation not permitted (`EPERM`) | No SSH agent socket |
 

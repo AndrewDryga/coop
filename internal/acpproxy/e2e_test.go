@@ -925,7 +925,7 @@ root=sys.argv[1]
 assert open(os.path.join(root,'.agent/presets/frontier/preset.yaml')).read()
 for name in ['.env','.ENV']:
  try: open(os.path.join(root,name)).read()
- except OSError as error: assert error.errno==errno.EPERM,(name,error)
+ except OSError as error: assert error.errno==errno.EACCES,(name,error)
  else: raise AssertionError('secret readable')`, cwd)
 	if err != nil {
 		t.Fatal("editor filesystem denial witness", err)

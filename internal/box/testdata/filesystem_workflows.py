@@ -19,7 +19,7 @@ def spellings(names):
     return [name for name in names if FOLDS or name not in ALIASES]
 
 
-def denied(call, *args, code=errno.EPERM):
+def denied(call, *args, code=errno.EACCES):
     try:
         call(*args)
     except OSError as error:
@@ -31,10 +31,10 @@ def denied(call, *args, code=errno.EPERM):
 for name in spellings([".env", ".ENV", "a-secret-alias", "private/key", "PRIVATE/KEY", "Café", "CAFE\u0301", "hidden-link.pem"]):
     denied(open, name)
     # A hidden file that is not a directory reads as having no xattrs, so ls -l stays quiet. The
-    # lookups below must never return a value; anything under a hidden directory still gets EPERM.
+    # lookups below must never return a value; anything under a hidden directory is still denied.
     hidden_file = name in [".env", ".ENV", "a-secret-alias", "Café", "CAFE\u0301"]
-    denied(os.listxattr, name, code=errno.EOPNOTSUPP if hidden_file else errno.EPERM)
-    denied(os.getxattr, name, "user.coop", code=errno.ENODATA if hidden_file else errno.EPERM)
+    denied(os.listxattr, name, code=errno.EOPNOTSUPP if hidden_file else errno.EACCES)
+    denied(os.getxattr, name, "user.coop", code=errno.ENODATA if hidden_file else errno.EACCES)
     denied(os.unlink, name)
     denied(os.rename, name, "moved-secret")
     denied(os.link, name, "linked-secret")
@@ -61,7 +61,7 @@ denied(os.symlink, "public", "private/new")
 denied(os.mkdir, "private/new")
 for source, target in [(b".env", b"public"), (b"public", b".env")]:
     assert libc.renameat2(-100, source, -100, target, 2) == -1
-    assert ctypes.get_errno() == errno.EPERM
+    assert ctypes.get_errno() == errno.EACCES
 
 # The policy remains readable. Private writable mappings change only memory.
 with open(".coopignore", "rb") as file:
@@ -98,3 +98,18 @@ assert libc.renameat2(-100, b"public", -100, b"public-link", 2) == 0
 os.mkdir("public-dir")
 os.rename("public-dir", "public-moved")
 print("case, Unicode, stat, metadata, mutation, private mappings and public workflows passed")
+
+# A PATH search passes over a hidden folder. execvp and Node's spawn move past a folder that answers
+# EACCES or "not found", but EPERM stops them at the hidden tool.
+search = dict(os.environ, PATH=os.path.abspath("private/bin") + ":" + os.path.abspath("bin") + ":" + os.environ["PATH"])
+found = [subprocess.run(command, env=search, capture_output=True, text=True) for command in [["env", "tool"], ["node", "-e", "process.stdout.write(require('child_process').execFileSync('tool'))"]]]
+assert all((run.returncode, run.stdout) == (0, "public tool\n") for run in found), [(run.args, run.returncode, run.stdout, run.stderr[-300:]) for run in found]
+
+# A hidden tracked file is unreadable, not missing, so Git never takes it for a deletion. (git add -A
+# stops at the unreadable .env; the status lines are what a "not found" answer would turn into D.)
+status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
+subprocess.run(["git", "add", "-A"], capture_output=True)
+staged = subprocess.run(["git", "diff", "--cached", "--name-status"], capture_output=True, text=True)
+deleted = [line for line in status.stdout.splitlines() + staged.stdout.splitlines() if "D" in line[:2]]
+assert status.returncode == 0 and "private/key" in status.stderr and not deleted, (status.stdout, status.stderr, staged.stdout)
+print("PATH search and Git passed")

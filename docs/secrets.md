@@ -467,7 +467,7 @@ host.
 
 With eBPF protection, the box can't read or change a secret, including through another letter
 case, an equivalent Unicode spelling, a symlink or an existing hardlink. Each attempt returns
-`Operation not permitted`. The box also can't connect to a Unix socket in a hidden folder, such as
+`Permission denied`. The box also can't connect to a Unix socket in a hidden folder, such as
 one another container serves from the project. Public files stay writable, ordinary public
 hardlinks work, and `.coopignore` is readable but can't be changed.
 
@@ -552,7 +552,7 @@ runs, it checks every file the box opens against the built-in list. As a result:
   overwrite, truncate or delete such a file, so installers and key generators keep working. The
   box can't read the file, rename it, or rename another file to a matching filename. So a tool in
   the box that saves a new secret by writing a temporary file and renaming it fails with
-  `Operation not permitted`. Writing the file directly under its final name works.
+  `Permission denied`. Writing the file directly under its final name works.
 - Inside a hidden folder, the box can't create a file or folder, or move a file in.
 - Restart the affected agent or service after you change `.coopignore`, create a file that only
   `.coopignore` hides, create a hidden folder, mark an already-public file or folder as secret, or

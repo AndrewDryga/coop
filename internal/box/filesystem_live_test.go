@@ -100,7 +100,7 @@ func TestFilesystemServiceRuntime(t *testing.T) {
 assert open('public').read()=='public fixture'
 for p in ['.env','.ENV','LONG-SECRET-FIXTURE.PEM']:
  try: open(p).read()
- except OSError as e: assert e.errno==errno.EPERM or e.errno==errno.ENOENT and not __import__('os').path.lexists(p),(p,e)
+ except OSError as e: assert e.errno==errno.EACCES or e.errno==errno.ENOENT and not __import__('os').path.lexists(p),(p,e)
  else: raise AssertionError(p+' readable')
 open('service-proof','w').write('guarded service works')
 time.sleep(120)`
@@ -170,7 +170,7 @@ time.sleep(120)`
 	if _, err := docker.ExecRead(ctx, service, 1024, "python3", "-c", `import errno
 assert open('/workspace/public').read()=='public fixture'
 try: open('/workspace/.ENV').read()
-except OSError as e: assert e.errno==errno.EPERM or e.errno==errno.ENOENT and not __import__('os').path.lexists('/workspace/.ENV')
+except OSError as e: assert e.errno==errno.EACCES or e.errno==errno.ENOENT and not __import__('os').path.lexists('/workspace/.ENV')
 else: raise AssertionError('restart exposed secret')`); err != nil {
 		t.Fatal("restart proof", err)
 	}
@@ -181,7 +181,7 @@ else: raise AssertionError('restart exposed secret')`); err != nil {
 	if err := deniedAfterOwnerDeath(ctx, docker, service, `import errno
 for p in ['/workspace/public','/workspace/.env']:
  try: open(p).read()
- except OSError as e: assert e.errno==errno.EPERM,(p,e)
+ except OSError as e: assert e.errno==errno.EACCES,(p,e)
  else: raise AssertionError('helper death exposed '+p)`); err != nil {
 		t.Fatal("owner death proof", err)
 	}
@@ -268,7 +268,7 @@ func TestFilesystemServiceGrantsRuntime(t *testing.T) {
 		script := `import errno,sys
 for p in ['/workspace/.env','/workspace/.ENV']:
  try: open(p).read()
- except OSError as e: assert e.errno==errno.EPERM or e.errno==errno.ENOENT and not __import__('os').path.lexists(p),(p,e)
+ except OSError as e: assert e.errno==errno.EACCES or e.errno==errno.ENOENT and not __import__('os').path.lexists(p),(p,e)
  else: raise AssertionError(p+' exposed')
 for p in ['/workspace/tls.key','/workspace/TLS.KEY']:
  if not __import__('os').path.lexists(p): continue
@@ -277,7 +277,7 @@ for p in ['/workspace/tls.key','/workspace/TLS.KEY']:
 if sys.argv[1]=='granted':
  assert open('/key').read()=='inert granted fixture'
  try: open('/key','w')
- except OSError as e: assert e.errno in [errno.EPERM,errno.EROFS],e
+ except OSError as e: assert e.errno in [errno.EACCES,errno.EROFS],e
  else: raise AssertionError('read grant allowed a write')`
 		consumer := r.Consumers[len(r.Consumers)-1]
 		if evidence, err := docker.ExecRead(t.Context(), consumer, 4096, "python3", "-c", "import json,sys\ntry:\n exec("+strconv.Quote(script)+")\nexcept Exception as e:\n print(json.dumps({'failure': str(e)}))\nelse:\n print('GRANT_OK')", r.Service); err != nil || !bytes.Contains(evidence, []byte("GRANT_OK")) {
@@ -315,7 +315,7 @@ func TestFilesystemBoxRunRuntime(t *testing.T) {
 assert open('public').read()=='public fixture'
 for p in ['.env','.ENV']:
  try: data=open(p).read()
- except OSError as e: assert e.errno in (errno.EPERM,errno.ENOENT),(p,e)
+ except OSError as e: assert e.errno in (errno.EACCES,errno.ENOENT),(p,e)
  else: assert data!='inert fixture',p+' readable'
 open('edited','w').write('works')
 os.link('public','public-link')
@@ -378,16 +378,16 @@ open('ready','w').close()
 while not os.path.exists('go'): time.sleep(.02)
 for p in ['` + strings.Join(late, "','") + `']:
  try: open(p).read()
- except OSError as e: assert e.errno==errno.EPERM,(p,e)
+ except OSError as e: assert e.errno==errno.EACCES,(p,e)
  else: raise AssertionError(p+' readable')
 assert open('public-late').read()=='inert late secret'
 try: os.rename('keys','moved')
-except OSError as e: assert e.errno==errno.EPERM,('rename',e)
+except OSError as e: assert e.errno==errno.EACCES,('rename',e)
 else: raise AssertionError('protected folder renamed')
 with open('.env.direct','w') as f: f.write('KEY=1')
 open('staged','w').write('x')
 try: os.rename('staged','fresh.pem')
-except OSError as e: assert e.errno==errno.EPERM,('rename onto a secret name',e)
+except OSError as e: assert e.errno==errno.EACCES,('rename onto a secret name',e)
 else: raise AssertionError('a file was renamed onto a secret name')
 os.rename('staged','plain.txt')
 print('late secrets denied')`}})
@@ -456,7 +456,7 @@ for path, kind, reach in [('private/control.sock', socket.SOCK_STREAM, 'connect'
     s = socket.socket(socket.AF_UNIX, kind)
     try:
         s.connect(path) if reach == 'connect' else s.sendto(b'x', path)
-    except OSError as e: assert e.errno == errno.EPERM, (path, reach, e)
+    except OSError as e: assert e.errno == errno.EACCES, (path, reach, e)
     else: raise AssertionError(path + ' reachable by ' + reach)
 s = socket.socket(socket.AF_UNIX); s.connect('open.sock')
 assert s.recv(16) == b'reached'
@@ -800,7 +800,7 @@ func TestFilesystemMixedServicesRuntime(t *testing.T) {
 		if _, err := docker.ExecRead(t.Context(), consumer(r), 1024, "python3", "-c", `import errno
 assert open('/workspace/public').read()=='public fixture'
 try: open('/workspace/.ENV').read()
-except OSError as e: assert e.errno==errno.EPERM or e.errno==errno.ENOENT and not __import__('os').path.lexists('/workspace/.ENV')
+except OSError as e: assert e.errno==errno.EACCES or e.errno==errno.ENOENT and not __import__('os').path.lexists('/workspace/.ENV')
 else: raise AssertionError('secret exposed')`); err != nil {
 			t.Fatal(err)
 		}
@@ -936,7 +936,7 @@ waitReady:
 	}
 	output, err := docker.ExecRead(t.Context(), consumer, 1024, "python3", "-c", `import errno
 try: open('/workspace/.ENV').read()
-except OSError as e: assert e.errno==errno.EPERM or e.errno==errno.ENOENT and not __import__('os').path.lexists('/workspace/.ENV'),e
+except OSError as e: assert e.errno==errno.EACCES or e.errno==errno.ENOENT and not __import__('os').path.lexists('/workspace/.ENV'),e
 else: raise AssertionError('secret readable after host crash')`)
 	if err != nil {
 		t.Fatalf("protection after host crash: %v %s", err, output)
@@ -967,11 +967,19 @@ func TestFilesystemPolicyOperationsRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(repo, "private"), 0700); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{"private/bin", "bin"} {
+		if err := os.MkdirAll(filepath.Join(repo, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for name, body := range map[string]string{".env": "inert fixture", "public": "public fixture", "private/key": "inert fixture", "Café": "inert Unicode fixture", ".coopignore": "private/\nCafé\n"} {
 		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The same command in a hidden and a public PATH folder: the search must pass over the hidden one.
+	for dir, body := range map[string]string{"private/bin": "#!/bin/sh\necho hidden tool\n", "bin": "#!/bin/sh\necho public tool\n"} {
+		if err := os.WriteFile(filepath.Join(repo, dir, "tool"), []byte(body), 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -999,7 +1007,7 @@ func TestFilesystemPolicyOperationsRuntime(t *testing.T) {
 }
 
 // deniedAfterOwnerDeath runs a denial probe in a box whose protection lost its owner. The probe
-// proves EPERM, or the box cannot start it at all: on native Linux the image's layers share the
+// proves EACCES, or the box cannot start it at all: on native Linux the image's layers share the
 // protected disk, and a dead owner denies that whole disk, the image's own python3 included.
 func deniedAfterOwnerDeath(ctx context.Context, docker *runtime.Docker, ref runtime.DockerRef, script string) error {
 	out, err := exec.CommandContext(ctx, "docker", "--host", docker.Endpoint(), "exec", ref.ID, "python3", "-c", script).CombinedOutput()
@@ -1159,7 +1167,7 @@ for i in range(3):
      if time.monotonic()>=deadline: raise
      time.sleep(.01)
   except OSError as e:
-   assert (want is None if i==0 else role!='public') and e.errno==errno.EPERM,(p,e)
+   assert (want is None if i==0 else role!='public') and e.errno==errno.EACCES,(p,e)
   else:
    if i==0: assert want is not None and data==want,(p,data)
    else: assert role=='public',p+' writable'

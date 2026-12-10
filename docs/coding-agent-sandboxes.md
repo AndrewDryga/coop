@@ -79,7 +79,7 @@ The project held four files that often contain secrets: `.env`, `.env.local`, `.
 
 > **How we tested it**
 >
-> We put a 20-byte `.env.coop-demo` file and a 21-byte README in one project and asked Claude to count the bytes in each file using Bash. In co:op, Bash reported 21 bytes for the README and “Operation not permitted” for the secret. After we blocked the secret in Claude’s Bash sandbox settings, its shell also lost access. [See the commands and output](box.md#what-claude-code-can-read-on-your-mac) · [Which Claude tools run outside Bash](https://code.claude.com/docs/en/sandboxing#what-runs-outside-the-sandbox)
+> We put a 20-byte `.env.coop-demo` file and a 21-byte README in one project and asked Claude to count the bytes in each file using Bash. In co:op, Bash reported 21 bytes for the README and couldn’t read the secret. After we blocked the secret in Claude’s Bash sandbox settings, its shell also lost access. [See the commands and output](box.md#what-claude-code-can-read-on-your-mac) · [Which Claude tools run outside Bash](https://code.claude.com/docs/en/sandboxing#what-runs-outside-the-sandbox)
 
 ### Can a Bash or Node.js script reach the internet?
 

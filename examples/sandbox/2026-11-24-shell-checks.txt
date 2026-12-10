@@ -78,3 +78,24 @@ No SSH agent socket
 co:op network receipt for the website check:
 example.com:443 was blocked
 No approved rule allowed this TLS connection.
+
+
+Update, December 10, 2026
+
+co:op now refuses a hidden file with "Permission denied" (EACCES) instead of
+"Operation not permitted" (EPERM). The co:op file check was run again with
+coop run and offline networking, without Claude Code, on the same Mac.
+
+co:op v16.2.2-28-g8ac7d242, before the change
+
+$ wc -c README.md .env.coop-demo
+21 README.md
+21 total
+wc: .env.coop-demo: Operation not permitted
+
+co:op built from 6b53fc26 with the change
+
+$ wc -c README.md .env.coop-demo
+21 README.md
+21 total
+wc: .env.coop-demo: Permission denied

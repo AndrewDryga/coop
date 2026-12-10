@@ -51,6 +51,13 @@
   and `credential.peer_alias` is replaced by `credential.antigravity_env`, which checks that
   `GEMINI_API_KEY` stays hidden from Claude.
 
+- **Hidden files now answer `Permission denied`.** With eBPF protection, the box used to get
+  `Operation not permitted` (`EPERM`) for a hidden file or folder, and that error ends a command
+  search. When a folder on `PATH` inside a hidden folder held a command with the same name,
+  `pnpm exec`, Node's `child_process.spawn` and `env` failed instead of running the next match on
+  `PATH`. The box now gets `EACCES`, which these searches skip. Hidden files stay exactly as
+  protected as before.
+
 ## 16.2.2
 
 - **Semantic repairs keep the caller's corrections across retries.** The model receives the full

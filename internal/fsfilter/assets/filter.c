@@ -52,9 +52,13 @@ extern void bpf_task_release(struct task_struct *) __attribute__((section(".ksym
  * truncate, a metadata change, a create or a remove. Only these reach a file named like a secret that
  * the launch did not capture (see access). */
 #define BLIND 8
-/* Hook verdicts beyond allow (1) and deny (0): deny with ENODATA or EOPNOTSUPP instead of EPERM. */
+/* Hook verdicts beyond allow (1) and deny (0): deny with ENODATA or EOPNOTSUPP instead of EACCES. */
 #define QUIET_NODATA 2
 #define QUIET_NOTSUP 3
+/* A deny is -EACCES, as AppArmor, SELinux and Landlock answer. A PATH search (execvp, Node's spawn)
+ * moves past a folder that answers EACCES or "not found", but stops at EPERM, so EPERM from a hidden
+ * folder on PATH would end the search there. */
+#define DENIED -13
 #define MAX_DEPTH 128
 /* The Unicode compiler proves every stage expands at most two runes per input
  * byte. Components are at most 255 bytes; keep task storage below 8 KiB. */
@@ -440,15 +444,15 @@ INLINE int opened(unsigned int flags, int truncates) {
         if (prior) return prior; \
         long governed = under_cgroup(&scope, 0); \
         if (!governed) return 0; \
-        if (governed < 0) return -1; \
+        if (governed < 0) return DENIED; \
         u32 zero = 0; u32 *level = lookup(&dispatch, &zero); \
-        if (!level || *level < 2 || *level >= 64) return -1; \
+        if (!level || *level < 2 || *level >= 64) return DENIED; \
         u64 id = ancestor_cgroup(*level); \
-        if (!id) return -1; \
+        if (!id) return DENIED; \
         struct policy policy = {lookup(&objects, &id), lookup(&paths, &id), lookup(&devices, &id), lookup(&config, &id), id}; \
-        if (!policy.objects || !policy.paths || !policy.devices || !policy.config) return -1; \
+        if (!policy.objects || !policy.paths || !policy.devices || !policy.config) return DENIED; \
         int verdict = check_##name(ctx, &policy); \
-        return verdict == QUIET_NODATA ? -61 : verdict == QUIET_NOTSUP ? -95 : verdict ? 0 : -1; \
+        return verdict == QUIET_NODATA ? -61 : verdict == QUIET_NOTSUP ? -95 : verdict ? 0 : DENIED; \
     } \
     static int check_##name(u64 *ctx, struct policy *policy)
 HOOK(file_open, 1) { struct file *f = (void *)ctx[0]; return file_access(f, opened(f->f_flags, 1), policy); }
@@ -479,9 +483,9 @@ HOOK(inode_getattr, 1) {
     struct path *p = (void *)ctx[0]; struct inode *inode = p->dentry->d_inode;
     return access(p->dentry, inode && (inode->i_mode & 0170000) != 0040000 ? STAT : 0, policy);
 }
-/* ls -l asks for the ACL and label xattrs of every name it lists, and EPERM on one hidden file
+/* ls -l asks for the ACL and label xattrs of every name it lists, and a deny on one hidden file
  * fails the whole listing. A hidden non-directory therefore reads as having no xattrs. Nothing is
- * ever returned, and the file is no more readable than before. Everything else still gets EPERM. */
+ * ever returned, and the file is no more readable than before. Everything else is still denied. */
 INLINE int xattr_read(struct dentry *d, int quiet, struct policy *policy) {
     if (access(d, 0, policy)) return 1;
     struct inode *inode = d->d_inode;

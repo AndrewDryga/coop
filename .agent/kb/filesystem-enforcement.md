@@ -3,7 +3,7 @@ name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
 sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-11-27
+updated: 2026-12-10
 ---
 
 ## Selection and policy
@@ -149,7 +149,11 @@ counts from the loader's hook table (`GUARDS`). A new hook goes at the END of `h
 loader table (plus the test copy in filesystem_controller_test.go and filter_test.go's BLIND lists), and
 its new length joins `hookGenerations`: records an earlier release wrote must still validate, or the
 controller scan fails every launch and recovery can't retire them with their own image. Global attachments apply
-only to the frozen cgroup parent and its descendants. Secret reads, xattr/ACL/`fileattr` metadata
+only to the frozen cgroup parent and its descendants. Every deny is EACCES (`DENIED` in filter.c), not
+EPERM: a PATH search (glibc/musl execvp, libuv's spawn in Node) moves past a folder that answers
+EACCES or a "not found" error but stops at EPERM, which ended `pnpm exec` and `env tool`. A
+"not found" answer was rejected: stat and readdir still show hidden names, and Git would read a
+tracked file under a hidden folder as deleted. Secret reads, xattr/ACL/`fileattr` metadata
 and endpoint mutations are denied; .coopignore is readable but cannot be changed, including through
 aliases. A file the launch did not capture but whose name is on the built-in list (reason 6) can be
 created, written, truncated or removed (BLIND), never read, linked or renamed to: `inode_rename`
@@ -169,7 +173,7 @@ are denied. A hidden directory beside the `.tf` still fails. Measured: 1,000 cov
 GNU `ls -l` also asks for xattrs/ACLs of each name, so on a hidden non-directory `inode_getxattr` and
 `inode_get_acl` answer ENODATA and `inode_listxattr` answers EOPNOTSUPP (a list call has no "no such
 attribute"; gnulib treats ENODATA there as a real error) via `xattr_read` and the QUIET_* verdicts. Hidden
-directories, anything below them and a dead owner keep EPERM, and set/remove stay EPERM. `inode_readlink`
+directories, anything below them and a dead owner stay denied, and set/remove stay denied. `inode_readlink`
 keeps the read rule, so a hidden symlink shows no target (`ls -l` on one still errors). `find` stays clean.
 Private writable mappings of read-only policy are allowed because they cannot change host bytes.
 
@@ -310,6 +314,8 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
 
+- 2026-12-10 — denies return EACCES instead of EPERM so PATH searches pass over hidden folders;
+  `TestFilesystemPolicyOperationsRuntime` pins `env` and Node's spawn plus Git's no-deletion view.
 - 2026-11-27 — after review of the entry below: the listener's stop is deferred before the
   admission's own deferred close, so the signals keep waking coop until the owner is retired on
   every return path; a retirement that fails now counts as a failed teardown, so a signalled run

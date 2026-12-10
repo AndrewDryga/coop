@@ -246,7 +246,7 @@
 </table></div></div>
 <details class="guide-detail">
 <summary><strong>How we tested it</strong></summary><div>
-<p>We put a 20-byte <code>.env.coop-demo</code> file and a 21-byte README in one project and asked Claude to count the bytes in each file using Bash. In co:op, Bash reported 21 bytes for the README and “Operation not permitted” for the secret. After we blocked the secret in Claude’s Bash sandbox settings, its shell also lost access. <a href="box.html#what-claude-code-can-read-on-your-mac">See the commands and output</a> · <a href="https://code.claude.com/docs/en/sandboxing#what-runs-outside-the-sandbox" target="_blank" rel="nofollow noopener">Which Claude tools run outside Bash</a></p>
+<p>We put a 20-byte <code>.env.coop-demo</code> file and a 21-byte README in one project and asked Claude to count the bytes in each file using Bash. In co:op, Bash reported 21 bytes for the README and couldn’t read the secret. After we blocked the secret in Claude’s Bash sandbox settings, its shell also lost access. <a href="box.html#what-claude-code-can-read-on-your-mac">See the commands and output</a> · <a href="https://code.claude.com/docs/en/sandboxing#what-runs-outside-the-sandbox" target="_blank" rel="nofollow noopener">Which Claude tools run outside Bash</a></p>
 </div></details>
 <h3 id="can-a-bash-or-nodejs-script-reach-the-internet">Can a Bash or Node.js script reach the internet?</h3>
 <p>We requested the headers from <code>https://example.com/</code> with curl and with Node’s built-in <code>fetch</code>.</p>

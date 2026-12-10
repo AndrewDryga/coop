@@ -304,7 +304,7 @@ func filesystemNormalizerPolicy(secret string) fsfilter.Policy {
 	return fsfilter.Policy{Profile: fsfilter.Profile{Fold: true, Normalize: true}, Entries: []fsfilter.Entry{{Path: secret, Flags: fsfilter.Secret}}}
 }
 
-const filesystemNormalizerPrelude = "import errno,os\ndef deny(p,op):\n try: op(p)\n except OSError as e: assert e.errno==errno.EPERM,(p,e)\n else: raise AssertionError('allowed '+p)\n"
+const filesystemNormalizerPrelude = "import errno,os\ndef deny(p,op):\n try: op(p)\n except OSError as e: assert e.errno==errno.EACCES,(p,e)\n else: raise AssertionError('allowed '+p)\n"
 
 func filesystemNormalizerExec(t *testing.T, a *filesystemAdmission, ref runtime.DockerRef, script string) {
 	t.Helper()

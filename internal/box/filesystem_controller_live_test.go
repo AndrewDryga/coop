@@ -142,7 +142,7 @@ func TestFilesystemSharedControllerRuntime(t *testing.T) {
 secret='/workspace/.ENV' if os.path.lexists('/workspace/.ENV') else '/workspace/.env'
 for path,allowed in [(secret,%s),('/workspace/public',%s)]:
  try: open(path).read()
- except OSError as e: assert not allowed and e.errno==errno.EPERM,(path,e)
+ except OSError as e: assert not allowed and e.errno==errno.EACCES,(path,e)
  else: assert allowed,path
 print('POLICY_OK')`, map[bool]string{true: "True", false: "False"}[secret], map[bool]string{true: "True", false: "False"}[public])
 		if !public {
