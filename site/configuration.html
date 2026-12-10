@@ -880,6 +880,10 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 <td>Each workspace (<code>name</code>, <code>path</code>), its published URLs and each fork&#39;s <code>status</code>.</td>
 </tr>
 <tr>
+<td><code>coop fork review &lt;name&gt; --json</code></td>
+<td>The fork&#39;s review: commits, files, findings, the project&#39;s checks and the diff.</td>
+</tr>
+<tr>
 <td><code>coop context --json</code></td>
 <td>The selected files and the reason for each.</td>
 </tr>
@@ -960,6 +964,60 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 </table></div></div>
 <p>A field the listing would leave out is absent, except the counts and flags, which are always
 present.</p>
+<p><code>coop fork review &lt;name&gt; --json</code> prints one document with <code>&#34;version&#34;: 1</code>:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="JSON output table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Field</th>
+<th scope="col">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fork</code>, <code>into</code>, <code>isolated</code></td>
+<td>The fork, the branch it merges into, and whether it is isolated.</td>
+</tr>
+<tr>
+<td><code>commits</code></td>
+<td>The fork&#39;s own commits, each with <code>id</code> and <code>subject</code>.</td>
+</tr>
+<tr>
+<td><code>insertions</code>, <code>deletions</code></td>
+<td>The size of the change.</td>
+</tr>
+<tr>
+<td><code>files</code></td>
+<td>Each changed file: <code>status</code> (<code>A</code>, <code>M</code>, <code>D</code>, <code>R</code>…), <code>path</code>, <code>group</code> (<code>config</code>, <code>code</code>, <code>tests</code> or <code>docs</code>), and <code>insertions</code> and <code>deletions</code> unless it is binary.</td>
+</tr>
+<tr>
+<td><code>notes</code></td>
+<td>The agent&#39;s notes for each task: <code>task_<wbr/>id</code>, <code>title</code>, <code>notes</code>. The agent wrote them.</td>
+</tr>
+<tr>
+<td><code>attention</code></td>
+<td><code>merge_<wbr/>blocked</code>: what the merge policy refuses. <code>review</code>: files to read before running commands that use them, with <code>path</code> and <code>reason</code>.</td>
+</tr>
+<tr>
+<td><code>uncommitted</code></td>
+<td>The fork has work its commits leave out.</td>
+</tr>
+<tr>
+<td><code>reported_<wbr/>cost_<wbr/>usd</code></td>
+<td>What its loops reported spending, when they reported it.</td>
+</tr>
+<tr>
+<td><code>checks</code></td>
+<td><code>configured</code>; <code>command</code>, as co:op resolves it (<code>COOP_<wbr/>GATE</code>, else <code>gate:</code>); <code>state</code>: <code>not_<wbr/>run</code>, <code>not_<wbr/>configured</code>, <code>passed</code>, <code>failed</code>, <code>changed_<wbr/>files</code> or <code>conflict</code>; <code>changed_<wbr/>files</code> for <code>changed_<wbr/>files</code>; and <code>output</code>, what the checks printed, when they ran.</td>
+</tr>
+<tr>
+<td><code>diff</code></td>
+<td>The unified diff. <code>--stat</code> leaves it out.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>With <code>--gate</code>, the checks&#39; output also goes to stderr as it is printed. Only the end of a very long
+output is kept in <code>output</code>, and <code>output_truncated</code> is then <code>true</code>. The exit code is the same as
+without <code>--json</code>.</p>
 <p>For the route in <a href="#path-routed-context">path-routed context</a>,
 <code>coop context portal/lib/user.ex --json</code> prints:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="JSON output code example" tabindex="0" data-copy-source=""><code class="language-json">{

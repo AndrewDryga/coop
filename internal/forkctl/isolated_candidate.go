@@ -639,8 +639,11 @@ func (c *Control) gateIsolatedCandidate(repo, img string, candidate isolatedCand
 	} else {
 		green, err = c.runGateBoundary(repo, dir, img, review, repo)
 	}
-	if err != nil || !green {
+	if err != nil {
 		return errors.Join(errors.New("isolated candidate gate failed; parent and model source unchanged"), err)
+	}
+	if !green {
+		return errIsolatedGateRed
 	}
 	state, err := captureIsolatedParent(dir)
 	if err != nil || state.Head != candidate.head || state.Tree != candidate.tree {
@@ -648,6 +651,10 @@ func (c *Control) gateIsolatedCandidate(repo, img string, candidate isolatedCand
 	}
 	return candidate.validateSource(repo)
 }
+
+// errIsolatedGateRed is an isolated candidate whose checks ran and failed, as opposed to checks
+// that could not run.
+var errIsolatedGateRed = errors.New("isolated candidate gate failed; parent and model source unchanged")
 
 // mkdirStateTemp makes a new owner-only folder in the fork records through that folder's own
 // handle, never by name, and returns its path.

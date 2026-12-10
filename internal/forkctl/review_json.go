@@ -1,0 +1,202 @@
+package forkctl
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+)
+
+// reviewJSON is coop fork review --json: what the review prints, as values, so a tool reads a fork
+// without parsing the dossier. version changes only when a field changes meaning or goes away.
+type reviewJSON struct {
+	Version     int                 `json:"version"`
+	Fork        string              `json:"fork"`
+	Into        string              `json:"into"`
+	Isolated    bool                `json:"isolated"`
+	Commits     []reviewJSONCommit  `json:"commits"`
+	Insertions  int                 `json:"insertions"`
+	Deletions   int                 `json:"deletions"`
+	Files       []reviewJSONFile    `json:"files"`
+	Notes       []reviewJSONNote    `json:"notes,omitempty"`
+	Attention   reviewJSONAttention `json:"attention"`
+	Uncommitted bool                `json:"uncommitted"`
+	Cost        float64             `json:"reported_cost_usd,omitempty"`
+	Checks      reviewJSONChecks    `json:"checks"`
+	// Diff is the unified diff the review shows; --stat leaves it out.
+	Diff *string `json:"diff,omitempty"`
+}
+
+type reviewJSONCommit struct {
+	ID      string `json:"id"`
+	Subject string `json:"subject"`
+}
+
+type reviewJSONFile struct {
+	Status string `json:"status"` // A, M, D, R, C or T, as git --name-status gives it
+	Path   string `json:"path"`
+	// Group is where the review files it: config (instructions and build settings), code, tests
+	// or docs.
+	Group string `json:"group"`
+	// The counts are absent for a binary file.
+	Insertions *int `json:"insertions,omitempty"`
+	Deletions  *int `json:"deletions,omitempty"`
+}
+
+type reviewJSONNote struct {
+	TaskID string `json:"task_id"`
+	Title  string `json:"title"`
+	Notes  string `json:"notes"` // the agent wrote these
+}
+
+// reviewJSONAttention is what the review asks a person to look at before merging.
+type reviewJSONAttention struct {
+	// MergeBlocked are findings of the project's merge policy: coop fork merge refuses the change.
+	MergeBlocked []string `json:"merge_blocked,omitempty"`
+	// Review are files a person should read before running commands that use them.
+	Review []reviewJSONFinding `json:"review,omitempty"`
+}
+
+type reviewJSONFinding struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// reviewJSONChecks is the project's checks for this review. State is one of not_run (--gate was
+// not given), not_configured, passed, failed, changed_files (they passed and changed files they
+// should only read) or conflict (the fork does not rebase onto the branch, so they did not run).
+type reviewJSONChecks struct {
+	Configured   bool     `json:"configured"`
+	Command      string   `json:"command,omitempty"` // as coop resolves it: COOP_GATE, else gate: in project.yaml
+	State        string   `json:"state"`
+	ChangedFiles []string `json:"changed_files,omitempty"`
+	// Output is what the checks printed, both streams in order, when they ran. A long output keeps
+	// its end, and OutputTruncated says so.
+	Output          string `json:"output,omitempty"`
+	OutputTruncated bool   `json:"output_truncated,omitempty"`
+}
+
+func (o forkReviewGateOutcome) jsonState() string {
+	switch o {
+	case forkReviewGateNone:
+		return "not_configured"
+	case forkReviewGateGreen:
+		return "passed"
+	case forkReviewGateRed:
+		return "failed"
+	case forkReviewGateConflict:
+		return "conflict"
+	case forkReviewGateChanged:
+		return "changed_files"
+	}
+	return "not_run"
+}
+
+func dossierGroup(title string) string {
+	switch title {
+	case dossierConfig:
+		return "config"
+	case dossierTests:
+		return "tests"
+	case dossierDocs:
+		return "docs"
+	}
+	return "code"
+}
+
+// gateTail keeps the end of what the checks print, up to max bytes, and copies everything to
+// a person's terminal as it arrives, so a --json review still shows its progress on stderr.
+type gateTail struct {
+	mu        sync.Mutex
+	max       int
+	buf       []byte
+	truncated bool
+	echo      io.Writer
+}
+
+func newGateTail(max int, echo io.Writer) *gateTail { return &gateTail{max: max, echo: echo} }
+
+func (t *gateTail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.echo != nil {
+		_, _ = t.echo.Write(p)
+	}
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.max; over > 0 {
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+		t.truncated = true
+	}
+	return len(p), nil
+}
+
+func (t *gateTail) text() (string, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf), t.truncated
+}
+
+// gateOutputMax is how much of the checks' output a --json review keeps: the end, where a
+// failure is.
+const gateOutputMax = 256 << 10
+
+// reviewJSONOut is what printReviewJSON needs beside the brief.
+type reviewJSONOut struct {
+	isolated    bool
+	uncommitted bool
+	cost        float64
+	command     []string
+	output      *gateTail
+	diffRepo    string // where to read the diff, "" with --stat
+	ref         string
+}
+
+func printReviewJSON(b forkBrief, out reviewJSONOut) error {
+	doc := reviewJSON{
+		Version: 1, Fork: b.name, Into: b.into, Isolated: out.isolated,
+		Commits: []reviewJSONCommit{}, Insertions: b.ins, Deletions: b.del, Files: []reviewJSONFile{},
+		Uncommitted: out.uncommitted, Cost: out.cost,
+		Checks: reviewJSONChecks{Configured: len(out.command) > 0, Command: shellLine(out.command), State: b.gate.outcome.jsonState(), ChangedFiles: b.gate.changed},
+	}
+	for _, commit := range b.commits {
+		doc.Commits = append(doc.Commits, reviewJSONCommit{ID: commit.id, Subject: commit.subject})
+	}
+	for _, section := range b.sections {
+		for _, f := range section.files {
+			file := reviewJSONFile{Status: f.status, Path: f.path, Group: dossierGroup(section.title)}
+			if f.adds >= 0 {
+				adds, dels := f.adds, f.dels
+				file.Insertions, file.Deletions = &adds, &dels
+			}
+			doc.Files = append(doc.Files, file)
+		}
+	}
+	for _, note := range b.notes {
+		doc.Notes = append(doc.Notes, reviewJSONNote{TaskID: note.ID, Title: note.Title, Notes: note.Notes})
+	}
+	doc.Attention.MergeBlocked = b.blocked
+	for _, f := range b.review {
+		doc.Attention.Review = append(doc.Attention.Review, reviewJSONFinding{Path: f.path, Reason: f.reason})
+	}
+	ran := b.gate.outcome == forkReviewGateGreen || b.gate.outcome == forkReviewGateRed || b.gate.outcome == forkReviewGateChanged
+	if out.output != nil && ran {
+		doc.Checks.Output, doc.Checks.OutputTruncated = out.output.text()
+	}
+	if out.diffRepo != "" {
+		diff, err := forkspace.GitOutput(out.diffRepo, "diff", "--no-ext-diff", "--no-color", "HEAD..."+out.ref)
+		if err != nil {
+			return fmt.Errorf("read the fork's diff: %w", err)
+		}
+		doc.Diff = &diff
+	}
+	body, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, strings.TrimRight(string(body), "\n"))
+	return err
+}

@@ -95,6 +95,9 @@ type Control struct {
 	// blankBeforeRebase is a blank line coop fork merge --yes owes its header, printed with
 	// "Rebasing onto" (noteRebasing) so a refusal before any rebase, which brings its own, has one.
 	blankBeforeRebase bool
+	// gateOutput, when set, receives what the project's checks print, both streams, instead of the
+	// terminal: coop fork review --json puts it in the review.
+	gateOutput io.Writer
 }
 
 // New binds a control plane to the caller's config and its runtime as detected SO FAR — the zero

@@ -554,6 +554,9 @@ func (c *Control) runGateBoundary(gateRepo, treeDir, img string, review bool, is
 		Homes:     c.cfg.Homes, Network: c.cfg.Network, Cache: c.cfg.Cache,
 		ActivityRepo: gateRepo, ActivityKind: activityKind,
 	}
+	if c.gateOutput != nil {
+		spec.Stdout, spec.Stderr = c.gateOutput, c.gateOutput
+	}
 	capture, err := box.AdmitNetwork(c.cfg, c.rt, spec, box.NetworkAdmission{ProjectBuild: box.RebuildApproved})
 	if err != nil {
 		return false, err

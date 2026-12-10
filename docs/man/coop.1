@@ -1463,12 +1463,14 @@ OPTIONS
   --tool  open the diff with your global Git diff tool
   --open  open the fork in your editor
   --gate  test the fork after rebasing a temporary copy onto your current branch
+  --json  print the review as JSON, with the diff unless --stat is given
 
   Shows commits, the agent's task notes and changes that need your attention.
   Counts and diffs include committed changes only. Uncommitted fork work gets
   a warning. Open the fork, commit intended files, then review again.
   --gate leaves the fork and your working tree unchanged. It cannot be used
-  with --open.
+  with --open. With --json, the checks' output goes into the JSON and to
+  stderr as it is printed. --json cannot be used with --tool or --open.
 
   Coop reviews an isolated fork's saved private commits even when your main
   checkout has uncommitted changes. --open and COOP_REVIEW_CMD use a private
@@ -1479,6 +1481,7 @@ OPTIONS
 EXAMPLES
   coop fork review myfork
   coop fork review myfork --stat --gate
+  coop fork review myfork --json --gate
 
 Merge after review: coop fork merge myfork
 

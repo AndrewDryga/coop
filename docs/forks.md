@@ -424,6 +424,7 @@ These flags change how you review:
 | `--tool` | Opens each changed file in your GUI difftool. |
 | `--open` | Opens the fork in your editor. For an isolated fork, the editor gets a private copy of the committed files. |
 | `--gate` | Rebases a temporary copy of the fork onto your branch, then runs your `gate:` command in a box on that copy. The command may write Git-ignored build output. The check fails if the command changes HEAD, changes a tracked file or adds a file that Git doesn't ignore. |
+| `--json` | Prints the review as JSON for a program: commits, files, findings, the checks and the diff. See [JSON output](configuration.md#json-output). |
 
 ```bash
 coop fork review api --stat --gate  # the summary and your checks

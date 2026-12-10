@@ -226,7 +226,7 @@ func TestIsolatedReviewKeepsCanonicalAgentNotes(t *testing.T) {
 		t.Fatalf("review notes suffix=%+v, %v", got, err)
 	}
 	out := captureStdout(t, func() {
-		code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, true, false, false, false)
+		code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, true, false, false, false, nil)
 		if err != nil || code != 0 {
 			t.Fatalf("review: %d, %v", code, err)
 		}
@@ -243,7 +243,7 @@ func TestIsolatedReviewKeepsCanonicalAgentNotes(t *testing.T) {
 		t.Fatalf("unreviewed notes=%+v %v", got, err)
 	}
 	out = captureStdout(t, func() {
-		code, err := emptyControl.forkReviewIsolated(emptyRepo, emptyWS, emptyIdentity.Name, emptyIdentity, true, false, false, false)
+		code, err := emptyControl.forkReviewIsolated(emptyRepo, emptyWS, emptyIdentity.Name, emptyIdentity, true, false, false, false, nil)
 		if err != nil || code != 0 {
 			t.Fatalf("empty review: %d %v", code, err)
 		}
@@ -279,7 +279,7 @@ func TestIsolatedReviewToolMatchesTheOrdinaryReview(t *testing.T) {
 	isolatedTestCommit(t, ws, "new.txt", "incoming\n")
 	notes := captureStderr(t, func() {
 		captureStdout(t, func() {
-			if code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, false, true, false, false); code != 0 || err != nil {
+			if code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, false, true, false, false, nil); code != 0 || err != nil {
 				t.Fatalf("review --tool = (%d, %v)", code, err)
 			}
 		})
@@ -293,7 +293,7 @@ func TestIsolatedReviewToolMatchesTheOrdinaryReview(t *testing.T) {
 	git(t, repo, "config", "--global", "difftool.prompt", "false")
 	captureStderr(t, func() {
 		captureStdout(t, func() {
-			if code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, true, true, false, false); code != 0 || err != nil {
+			if code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, true, true, false, false, nil); code != 0 || err != nil {
 				t.Fatalf("review --stat --tool = (%d, %v)", code, err)
 			}
 		})
@@ -340,7 +340,7 @@ func TestForkReviewShowsEveryTasksNotesWithoutTheTemplate(t *testing.T) {
 	}
 	repo, ws, _, identity, c := prepareForkTaskCandidateMode(t, "isolated-notes-many", true, true, fill, "task-a", "task-b", "task-c")
 	out := captureStdout(t, func() {
-		code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, true, false, false, false)
+		code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, true, false, false, false, nil)
 		if err != nil || code != 0 {
 			t.Fatalf("review: %d, %v", code, err)
 		}
@@ -983,7 +983,7 @@ func TestIsolatedReviewToolsUseRetainedCommittedCustody(t *testing.T) {
 					"pwd > '" + comparison + "'; git diff --name-only HEAD...\"$COOP_REVIEW_REF\" > '" + diff + "'"
 			}
 			out := captureStdout(t, func() {
-				code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, false, false, editor, false)
+				code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, false, false, editor, false, nil)
 				if code != 0 || err != nil {
 					t.Fatalf("review tool: %d, %v", code, err)
 				}
@@ -1266,7 +1266,7 @@ func TestIsolatedDirtyParentAllowsCommittedReviewButNotPublication(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := c.forkReviewIsolated(repo, ws, "isolated", identity, true, false, false, false)
+	code, err := c.forkReviewIsolated(repo, ws, "isolated", identity, true, false, false, false, nil)
 	if err != nil || code != 0 {
 		t.Fatalf("read-only review rejected shared owner work: %d, %v", code, err)
 	}

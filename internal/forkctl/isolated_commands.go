@@ -165,7 +165,9 @@ func ordinaryForkHasNothingToLand(repo, name string) (bool, error) {
 	return !summary.Active(), nil
 }
 
-func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.Identity, stat, tool, open, gate bool) (int, error) {
+// output is set for --json, which prints the review as JSON (printReviewJSON) instead of the dossier.
+func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.Identity, stat, tool, open, gate bool, output *gateTail) (int, error) {
+	asJSON := output != nil
 	unlock, err := lockForkForMerge(repo, name)
 	if err != nil {
 		return 1, err
@@ -193,7 +195,9 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		}
 		if img == "" {
 			outcome = forkReviewGateNone
-		} else if err := c.gateIsolatedCandidate(repo, img, candidate, true); err != nil {
+		} else if err := c.gateIsolatedCandidate(repo, img, candidate, true); errors.Is(err, errIsolatedGateRed) && asJSON {
+			outcome = forkReviewGateRed // the review reports red checks; it is the checks that could not run that fail it
+		} else if err != nil {
 			return 1, err
 		} else {
 			outcome = forkReviewGateGreen
@@ -210,6 +214,25 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 	into := strings.TrimPrefix(candidate.parent.Target, "refs/heads/")
 	if into == "" {
 		into = "detached parent " + candidate.parent.Head
+	}
+	if asJSON {
+		brief, err := readForkBrief(candidate.dir, repo, into, "HEAD.."+ref, name, ref, forkReviewGate{outcome: outcome, configured: len(configured) > 0})
+		if err != nil {
+			return 1, err
+		}
+		uncommitted, err := observed(ws, "status", "--porcelain", "--untracked-files=all")
+		if err != nil {
+			return 1, err
+		}
+		cost, _ := c.host.forkCost(ws)
+		out := reviewJSONOut{isolated: true, uncommitted: uncommitted != "", cost: cost, command: configured, output: output, ref: ref}
+		if !stat {
+			out.diffRepo = candidate.dir
+		}
+		if err := printReviewJSON(brief, out); err != nil {
+			return 1, err
+		}
+		return outcome.exitCode(), nil
 	}
 	if err := c.forkBriefAt(candidate.dir, repo, into, "HEAD.."+ref, name, ref, forkReviewGate{outcome: outcome, configured: len(configured) > 0}); err != nil {
 		return 1, err

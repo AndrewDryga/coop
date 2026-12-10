@@ -549,6 +549,10 @@ merged. To include them, open the fork, commit the work you want, then review ag
 <td><code>--gate</code></td>
 <td>Rebases a temporary copy of the fork onto your branch, then runs your <code>gate:</code> command in a box on that copy. The command may write Git-ignored build output. The check fails if the command changes HEAD, changes a tracked file or adds a file that Git doesn&#39;t ignore.</td>
 </tr>
+<tr>
+<td><code>--json</code></td>
+<td>Prints the review as JSON for a program: commits, files, findings, the checks and the diff. See <a href="configuration.html#json-output">JSON output</a>.</td>
+</tr>
 </tbody>
 </table></div></div>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Review code example" tabindex="0"><code class="language-bash">coop fork review api --stat --gate  # the summary and your checks

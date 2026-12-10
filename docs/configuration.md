@@ -406,6 +406,7 @@ Most commands that change state report success or failure through exit codes, no
 |---|---|
 | `coop tasks watch --json` | One snapshot of the project's tasks and activity. |
 | `coop fork ls --json` | Each workspace (`name`, `path`), its published URLs and each fork's `status`. |
+| `coop fork review <name> --json` | The fork's review: commits, files, findings, the project's checks and the diff. |
 | `coop context --json` | The selected files and the reason for each. |
 | `coop net runs`, `inspect`, `check`, `blocked` or `watch` with `--json` | That view's records. `watch` prints one record per update. |
 | `coop net export <run>` | A run's network record, always as JSON. |
@@ -433,6 +434,25 @@ Each fork's `status` also carries what the listing prints:
 
 A field the listing would leave out is absent, except the counts and flags, which are always
 present.
+
+`coop fork review <name> --json` prints one document with `"version": 1`:
+
+| Field | Value |
+|---|---|
+| `fork`, `into`, `isolated` | The fork, the branch it merges into, and whether it is isolated. |
+| `commits` | The fork's own commits, each with `id` and `subject`. |
+| `insertions`, `deletions` | The size of the change. |
+| `files` | Each changed file: `status` (`A`, `M`, `D`, `R`…), `path`, `group` (`config`, `code`, `tests` or `docs`), and `insertions` and `deletions` unless it is binary. |
+| `notes` | The agent's notes for each task: `task_id`, `title`, `notes`. The agent wrote them. |
+| `attention` | `merge_blocked`: what the merge policy refuses. `review`: files to read before running commands that use them, with `path` and `reason`. |
+| `uncommitted` | The fork has work its commits leave out. |
+| `reported_cost_usd` | What its loops reported spending, when they reported it. |
+| `checks` | `configured`; `command`, as co:op resolves it (`COOP_GATE`, else `gate:`); `state`: `not_run`, `not_configured`, `passed`, `failed`, `changed_files` or `conflict`; `changed_files` for `changed_files`; and `output`, what the checks printed, when they ran. |
+| `diff` | The unified diff. `--stat` leaves it out. |
+
+With `--gate`, the checks' output also goes to stderr as it is printed. Only the end of a very long
+output is kept in `output`, and `output_truncated` is then `true`. The exit code is the same as
+without `--json`.
 
 For the route in [path-routed context](#path-routed-context),
 `coop context portal/lib/user.ex --json` prints:

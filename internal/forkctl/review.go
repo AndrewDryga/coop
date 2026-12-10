@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -124,7 +123,7 @@ func prepareForkReviewCandidate(repo, ws, name string) (c forkReviewCandidate, e
 
 func (c *Control) ForkReview(args []string) (int, error) {
 	const usage = "coop fork review <name> [<options>]"
-	stat, tool, open, gate := false, false, false, false
+	stat, tool, open, gate, asJSON := false, false, false, false, false
 	var pos []string
 	for _, x := range args {
 		switch x {
@@ -136,9 +135,11 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			open = true
 		case "--gate":
 			gate = true
+		case "--json":
+			asJSON = true
 		default:
 			if strings.HasPrefix(x, "-") {
-				return 2, ui.UnknownOptionAmong(x, "coop fork review", []string{"--stat", "--tool", "--open", "--gate"})
+				return 2, ui.UnknownOptionAmong(x, "coop fork review", []string{"--stat", "--tool", "--open", "--gate", "--json"})
 			}
 			pos = append(pos, x)
 		}
@@ -158,6 +159,23 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		conflict.Cause = "Use --gate with --stat or --tool, so Coop can remove the review's temporary copy reliably."
 		return 2, conflict
 	}
+	for _, option := range []struct {
+		flag string
+		set  bool
+	}{{"--tool", tool}, {"--open", open}} {
+		if flag := option.flag; asJSON && option.set {
+			conflict := ui.ConflictingOptions("--json", flag, "coop fork review")
+			conflict.Cause = "--json prints the review for a program to read; " + flag + " opens it for a person."
+			return 2, conflict
+		}
+	}
+	// With --json the checks' output goes into the review it prints, and to stderr as it arrives.
+	var output *gateTail
+	if asJSON {
+		output = newGateTail(gateOutputMax, os.Stderr)
+		c.gateOutput = output
+		defer func() { c.gateOutput = nil }()
+	}
 	repo, err := box.ResolveRepo(c.cfg.RepoOverride)
 	if err != nil {
 		return -1, err
@@ -169,7 +187,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if identity, isolated, err := isolatedForkIdentity(repo, name); err != nil {
 		return 1, err
 	} else if isolated {
-		return c.forkReviewIsolated(repo, ws, name, identity, stat, tool, open, gate)
+		return c.forkReviewIsolated(repo, ws, name, identity, stat, tool, open, gate, output)
 	}
 	gateCommand, err := c.gateFor(repo)
 	if err != nil {
@@ -249,6 +267,21 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	uncommitted, err := forkspace.GitOutErr(ws, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return -1, fmt.Errorf("inspect fork worktree: %w", err)
+	}
+	if asJSON {
+		brief, err := readForkBrief(reviewRepo, repo, gitBranch(repo), commits, name, ref, forkReviewGate{outcome: outcome, configured: gateConfigured, changed: changed})
+		if err != nil {
+			return -1, err
+		}
+		cost, _ := c.host.forkCost(ws)
+		out := reviewJSONOut{uncommitted: uncommitted != "", cost: cost, command: gateCommand, output: output, ref: ref}
+		if !stat {
+			out.diffRepo = reviewRepo
+		}
+		if err := printReviewJSON(brief, out); err != nil {
+			return -1, err
+		}
+		return outcome.exitCode(), nil
 	}
 	// Into names the parent's branch: in the gated copy HEAD is detached, so it could only say "HEAD".
 	if err := c.forkBriefAt(reviewRepo, repo, gitBranch(repo), commits, name, ref,
@@ -419,45 +452,58 @@ func (c *Control) runReviewCmd(repo, ws, name, ref string) (int, error) {
 // the commits range listed as the fork's own commits (a range of repo's history); authority is the
 // project whose fork records hold the task notes.
 func (c *Control) forkBriefAt(repo, authority, into, commits, name, ref string, gate forkReviewGate) error {
-	p := ui.For(os.Stdout)
-	say := func(format string, a ...any) { fmt.Printf(format+"\n", a...) }
-	ins, del := forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", "HEAD..."+ref))
-	changes, err := readForkChanges(repo, ref)
+	b, err := readForkBrief(repo, authority, into, commits, name, ref, gate)
 	if err != nil {
 		return err
+	}
+	b.print()
+	return nil
+}
+
+// forkBrief is what the review dossier says, read once, so the printed dossier and coop fork review
+// --json are the same facts.
+type forkBrief struct {
+	name, into string
+	commits    []briefCommit
+	ins, del   int
+	notes      []tasks.ForkTaskNote
+	blocked    []string // findings of the merge policy, which blocks the merge
+	review     []briefFinding
+	sections   []dossierSection
+	hasChanges bool
+	gate       forkReviewGate
+}
+
+type briefCommit struct{ id, short, subject string }
+
+type briefFinding struct{ path, reason string }
+
+func readForkBrief(repo, authority, into, commits, name, ref string, gate forkReviewGate) (forkBrief, error) {
+	b := forkBrief{name: name, into: into, gate: gate}
+	b.ins, b.del = forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", "HEAD..."+ref))
+	changes, err := readForkChanges(repo, ref)
+	if err != nil {
+		return b, err
 	}
 	rawCounts, err := forkspace.GitOutput(repo, "diff", "--numstat", "-z", "HEAD..."+ref)
 	if err != nil {
-		return err
+		return b, err
 	}
 	counts, err := gitdiff.Numstat(rawCounts)
 	if err != nil {
-		return err
+		return b, err
 	}
-	ahead, _ := strconv.Atoi(forkspace.GitOut(repo, "rev-list", "--count", commits))
-	say("Changes in fork %s", name)
-	say("  Into: %s", into)
-	say("  %s · %s · +%d −%d", ui.Count(ahead, "commit"), ui.Count(len(changes), "file"), ins, del)
-	if log := forkspace.GitOut(repo, "log", "--oneline", "--no-decorate", commits); log != "" {
-		say("")
-		say("Commits")
-		say("%s", indent(log))
-	}
-	notes, err := tasks.ForkTaskNotes(authority, name, 12)
-	if err != nil {
-		return err
-	}
-	// A task without notes is omitted: an empty section is not evidence, and the commits above
-	// already say what landed. The agent wrote the notes, so they are escaped like its file names.
-	if len(notes) != 0 {
-		say("")
-		say("Agent's notes")
-		for _, note := range notes {
-			say("%s", indent(ui.SafeInline(note.Title)+":"))
-			say("%s", indent(indent(safeLines(note.Notes))))
+	// One commit per line: full id, short id and subject, split on a byte no subject contains.
+	for _, line := range strings.Split(forkspace.GitOut(repo, "log", "--no-decorate", "--format=%H%x1f%h%x1f%s", commits), "\n") {
+		if f := strings.SplitN(line, "\x1f", 3); len(f) == 3 {
+			b.commits = append(b.commits, briefCommit{id: f[0], short: f[1], subject: f[2]})
 		}
 	}
-	if len(changes) != 0 { // the sections below are diff-derived; an empty diff has nothing to map
+	if b.notes, err = tasks.ForkTaskNotes(authority, name, 12); err != nil {
+		return b, err
+	}
+	b.hasChanges = len(changes) != 0
+	if b.hasChanges { // the sections below are diff-derived; an empty diff has nothing to map
 		// The SAME scan `coop fork merge` enforces — surfaced here so findings appear at review,
 		// not as a failed merge. Only a deny-policy hit actually blocks; a host-executed file is
 		// advisory, and calling it blocked would send a reviewer to --force it never needed.
@@ -465,21 +511,59 @@ func (c *Control) forkBriefAt(repo, authority, into, commits, name, ref string, 
 		if scanErr != nil {
 			warns = append(warns, "Coop could not check these changes: "+scanErr.Error())
 		}
-		surfaces := configuredSurfaces(repo).Findings(changes)
-		if len(warns) > 0 || len(surfaces) > 0 {
-			cause := append([]string{}, warns...)
-			for _, f := range surfaces {
-				cause = append(cause, ui.SafeInline(f.Path)+"\n  "+f.Reason)
+		b.blocked = warns
+		for _, f := range configuredSurfaces(repo).Findings(changes) {
+			b.review = append(b.review, briefFinding{path: f.Path, reason: f.Reason})
+		}
+		b.sections = classifyChanged(changes, counts)
+	}
+	return b, nil
+}
+
+// print writes the review dossier.
+func (b forkBrief) print() {
+	p := ui.For(os.Stdout)
+	say := func(format string, a ...any) { fmt.Printf(format+"\n", a...) }
+	name, into, gate := b.name, b.into, b.gate
+	files := 0
+	for _, sec := range b.sections {
+		files += len(sec.files)
+	}
+	say("Changes in fork %s", name)
+	say("  Into: %s", b.into)
+	say("  %s · %s · +%d −%d", ui.Count(len(b.commits), "commit"), ui.Count(files, "file"), b.ins, b.del)
+	if len(b.commits) != 0 {
+		say("")
+		say("Commits")
+		for _, commit := range b.commits {
+			say("  %s %s", commit.short, commit.subject)
+		}
+	}
+	// A task without notes is omitted: an empty section is not evidence, and the commits above
+	// already say what landed. The agent wrote the notes, so they are escaped like its file names.
+	if len(b.notes) != 0 {
+		say("")
+		say("Agent's notes")
+		for _, note := range b.notes {
+			say("%s", indent(ui.SafeInline(note.Title)+":"))
+			say("%s", indent(indent(safeLines(note.Notes))))
+		}
+	}
+	if b.hasChanges {
+		if len(b.blocked) > 0 || len(b.review) > 0 {
+			cause := append([]string{}, b.blocked...)
+			for _, f := range b.review {
+				cause = append(cause, ui.SafeInline(f.path)+"\n  "+f.reason)
 			}
 			row := [2]string{"Review the diff before running commands that use these files.", ""}
-			if len(warns) > 0 {
+			if len(b.blocked) > 0 {
 				row = [2]string{"Merge is blocked by the project's merge policy:", "coop help fork merge"}
 			}
 			say("%s", ui.AlertBlock(p, "This change needs your review before merging", strings.Join(cause, "\n"), row))
 		}
 		say("")
 		say("Files")
-		for _, sec := range classifyChanged(changes, counts) {
+		for _, sec := range b.sections {
 			if sec.title != "" {
 				say("%s", indent(sec.title+":"))
 			}
@@ -516,5 +600,4 @@ func (c *Control) forkBriefAt(repo, authority, into, commits, name, ref string, 
 			"Project checks did not run.",
 			[2]string{"Open the fork:", "coop fork open " + name}))
 	}
-	return nil
 }
