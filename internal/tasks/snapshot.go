@@ -63,19 +63,31 @@ type ProjectTaskSnapshot struct {
 	// "<what>/v1.png" for a view's folder, so a tool need not read the folder itself.
 	Screenshots []string `json:"screenshots,omitempty"`
 	// Priority is "high" or "low" as task.md writes it, and "" for a normal task.
-	Priority    string        `json:"priority"`
-	Labels      []string      `json:"labels"`
-	Subtasks    []TaskSubtask `json:"subtasks"`
-	UpdatedAt   time.Time     `json:"updated_at"`         // Item.Updated
-	Decision    *TaskDecision `json:"decision,omitempty"` // a blocked task's question
-	Item        Item          `json:"-"`
-	ownerRecord *TaskOwnerRecord
+	Priority  string        `json:"priority"`
+	Labels    []string      `json:"labels"`
+	Subtasks  []TaskSubtask `json:"subtasks"`
+	UpdatedAt time.Time     `json:"updated_at"`         // Item.Updated
+	Decision  *TaskDecision `json:"decision,omitempty"` // a blocked task's question
+	// ClosingCommits are a done task's commits with its Coop-Task trailer, newest first. coop
+	// status fills them; coop tasks watch leaves them out.
+	ClosingCommits []ClosingCommit `json:"closing_commits,omitempty"`
+	Item           Item            `json:"-"`
+	ownerRecord    *TaskOwnerRecord
 }
 
 // TaskSubtask is one checkbox of a task's subtask list.
 type TaskSubtask struct {
 	Done bool   `json:"done"`
 	Text string `json:"text"`
+}
+
+// ClosingCommit is one commit that names a task in its Coop-Task trailer, with the lines it added
+// and removed.
+type ClosingCommit struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
 }
 
 // TaskDecision is what a blocked task's decision.md asks, and whether a person answered it.

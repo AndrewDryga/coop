@@ -42,6 +42,8 @@ type statusJSON struct {
 	// Runs are the boxes running now and who works in each.
 	Runs   []statusRun   `json:"runs"`
 	Branch *statusBranch `json:"branch,omitempty"`
+	// Worktree is set when the project is a linked Git worktree.
+	Worktree *statusWorktree `json:"worktree,omitempty"`
 	// Network is coop net --json's.
 	Network *netAccessJSON `json:"network,omitempty"`
 	Checks  statusChecks   `json:"checks"`
@@ -435,6 +437,8 @@ func (a *app) statusDocument(repo string) statusJSON {
 		}
 	}
 	doc.Branch = statusBranchOf(repo)
+	doc.Worktree = statusWorktreeOf(repo)
+	statusClosingCommits(repo, doc.Tasks)
 	if access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo); err != nil {
 		problem("network", err)
 	} else {

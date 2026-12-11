@@ -494,7 +494,14 @@ in it, because reading it takes seconds.
 Each task also has `priority` (`high`, `low`, or empty for a normal task), `labels`, `subtasks`
 (each with `done` and `text`), `updated_at` (the `updated:` time in its `task.md`, or the time
 `task.md` or `decision.md` last changed when it has none) and, when it is blocked, `decision`:
-its `question`, `why` and whether it is `answered`.
+its `question`, `why` and whether it is `answered`. A done task has `closing_commits`: the commits
+whose `Coop-Task:` trailer names it, newest first, each with `sha`, `subject`, and the lines
+`added` and `removed`. They are read from the newest 300 such commits, for the 50 done tasks
+committed last.
+
+When the project is a linked Git worktree, `worktree` has `worktree_of` (the main repository's
+folder), `dirty` (it has uncommitted changes or new files) and `unpushed`: the commits, each with
+`sha` and `subject`, that its upstream lacks, or without one, the remote's default branch.
 
 Each of `runs` is a box running now: its `id`, `kind` (`local-loop`, `fork-loop`, `interactive`,
 `acp`, `review`, `gate` and others), `workspace`, `fork`, `task`, `started_at` and, when the box

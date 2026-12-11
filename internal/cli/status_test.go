@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
 // A commit is signed when its header carries a signature, as coop sign decides; a message line
@@ -116,6 +120,65 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &doc); err != nil || doc["version"] != float64(1) {
 			t.Errorf("a line is not one status document: %v\n%s", err, line)
 		}
+	}
+}
+
+// A done task lists the commits that name it in their Coop-Task trailer, with their line counts,
+// even when it was marked done after the HEAD the log was first read at. A linked worktree says
+// whose it is, whether it has changes, and what its upstream lacks.
+func TestStatusClosingCommitsAndWorktree(t *testing.T) {
+	repo := initRepo(t)
+	upstream := filepath.Join(t.TempDir(), "up.git")
+	git(t, repo, "init", "-q", "--bare", upstream)
+	git(t, repo, "remote", "add", "origin", upstream)
+	git(t, repo, "push", "-q", "-u", "origin", "main")
+	if err := os.WriteFile(filepath.Join(repo, "c.txt"), []byte("1\n2\n3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "c.txt")
+	git(t, repo, "commit", "-qm", "Add c\n\nCoop-Task: the-task")
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	snapshot := func(state string) []tasks.ProjectTaskSnapshot {
+		return []tasks.ProjectTaskSnapshot{{ID: "the-task", State: state}, {ID: "other", State: "done"}}
+	}
+	list := snapshot("in_progress")
+	statusClosingCommits(repo, list)
+	if list[0].ClosingCommits != nil {
+		t.Errorf("a task in progress lists closing commits %v", list[0].ClosingCommits)
+	}
+	list = snapshot("done") // the same HEAD, the task now done
+	statusClosingCommits(repo, list)
+	want := []tasks.ClosingCommit{{SHA: head, Subject: "Add c", Added: 3}}
+	if !slices.Equal(list[0].ClosingCommits, want) || list[1].ClosingCommits != nil {
+		t.Errorf("closing commits = %+v / %+v, want %+v", list[0].ClosingCommits, list[1].ClosingCommits, want)
+	}
+
+	if statusWorktreeOf(repo) != nil {
+		t.Error("the main checkout reads as a linked worktree")
+	}
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, repo, "worktree", "add", "-q", "-b", "side", linked, "origin/main")
+	git(t, linked, "branch", "-q", "--set-upstream-to=origin/main")
+	if err := os.WriteFile(filepath.Join(linked, "d.txt"), []byte("d\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, linked, "add", "d.txt")
+	git(t, linked, "commit", "-qm", "Add d")
+	wt := statusWorktreeOf(linked)
+	if wt == nil {
+		t.Fatal("a linked worktree has no worktree facts")
+	}
+	if real, _ := filepath.EvalSymlinks(repo); wt.WorktreeOf != repo && wt.WorktreeOf != real {
+		t.Errorf("worktree_of = %q, want %q", wt.WorktreeOf, repo)
+	}
+	if wt.Dirty || len(wt.Unpushed) != 1 || wt.Unpushed[0].Subject != "Add d" {
+		t.Errorf("worktree = %+v", wt)
+	}
+	if err := os.WriteFile(filepath.Join(linked, "e.txt"), []byte("e\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !statusWorktreeOf(linked).Dirty {
+		t.Error("an untracked file does not make the worktree dirty")
 	}
 }
 

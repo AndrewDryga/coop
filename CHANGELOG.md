@@ -4,6 +4,12 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop status --json` names the commits that closed each task, and a worktree's state.** A done
+  task lists its `closing_commits` from their `Coop-Task:` trailer, with the lines each added and
+  removed. A project that is a linked Git worktree has `worktree`: the repository it belongs to,
+  whether it is `dirty`, and its `unpushed` commits. `--watch` reads the Git log for them once per
+  commit.
+
 - **`coop status --watch` sees a network approval at once.** `coop approve` and `coop net forget`
   change no file the watch checked, so their effect showed only at the next timed reread, up to
   five minutes later.
