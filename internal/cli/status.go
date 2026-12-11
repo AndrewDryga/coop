@@ -328,8 +328,9 @@ const (
 // statusStamp is the modification times of what a change to the status touches: the task queue
 // folders (a task added or moved), each open task's task.md and decision.md (a ticked subtask, an
 // answer), the fork records and running-box folders (a fork or box starting or ending), each
-// fork's own Git log (its commits), the branch's Git refs and log (a commit, a sign, a push) and
-// the project file (its checks and network rules). gitDir is the project's Git folder when the
+// fork's own Git log (its commits), the branch's Git refs and log (a commit, a sign, a push), the
+// project file (its checks and network rules) and the project's network approval records (an
+// approve or a forget, which change no file in the project but its marker). gitDir is the project's Git folder when the
 // caller already knows it; "" asks git.
 func statusStamp(repo string, roots []string, gitDir string) string {
 	var b strings.Builder
@@ -342,6 +343,9 @@ func statusStamp(repo string, roots []string, gitDir string) string {
 	}
 	state := forkspace.StateDir(repo)
 	for _, path := range []string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")} {
+		stamp(path)
+	}
+	for _, path := range box.NetworkApprovalFiles(repo) {
 		stamp(path)
 	}
 	names, _ := forkspace.Names(repo)

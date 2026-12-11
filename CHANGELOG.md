@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop status --watch` sees a network approval at once.** `coop approve` and `coop net forget`
+  change no file the watch checked, so their effect showed only at the next timed reread, up to
+  five minutes later.
+
 - **`coop status --json` gives each task's header, subtasks and question, and the backlog.** Each
   task has `priority`, `labels`, `subtasks` (`done`, `text`), `updated_at` and, when blocked,
   `decision` (`question`, `why`, `answered`). The new `backlog` lists each idea with its `labels`

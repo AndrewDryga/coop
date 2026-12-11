@@ -119,6 +119,42 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 	}
 }
 
+// An approval changes no file in the project but its marker, and a program waiting on the network
+// review must see it at the next tick, not at the next timed reread.
+func TestStatusWatchPrintsOnApproval(t *testing.T) {
+	repo := initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yaml := "box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: example.com}\n      protocol: tls\n      ports: [443]\n"
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := openForkApprovalSnapshotStore(t)
+	a := &app{cfg: freshConfig(t)}
+	a.cfg.RepoOverride = repo
+	ctx, cancel := context.WithCancel(context.Background())
+	out := captureStdout(t, func() {
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			approveForkApprovalSnapshotProject(t, store, repo)
+			time.Sleep(300 * time.Millisecond)
+			cancel()
+		}()
+		if code, err := a.watchStatus(ctx, func() []string { return []string{repo} }, 50*time.Millisecond); code != 0 || err != nil {
+			t.Errorf("watch = (%d, %v)", code, err)
+		}
+	})
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("watch printed %d lines over an approval, want the first and one after it:\n%s", len(lines), out)
+	}
+	if !strings.Contains(lines[0], `"pending"`) || strings.Contains(lines[1], `"pending"`) {
+		t.Errorf("the approval did not clear the pending review:\n%s", out)
+	}
+}
+
 // A push replaces refs/remotes/<remote>/<branch>. The watch must see it, also for a branch
 // whose name has a slash.
 func TestStatusStampSeesAPushedBranch(t *testing.T) {

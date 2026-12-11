@@ -389,9 +389,23 @@ func (s *Store) projectIdentity(project string) (string, string, os.FileInfo, er
 // files an approval and the path that finds it can never drift apart. It takes
 // an already-canonical path: what makes an id is that path alone, so a record
 // stays findable whatever happens to owner.key.
-func (s *Store) projectKey(canonical string) string {
+func (s *Store) projectKey(canonical string) string { return projectRecordID(canonical) }
+
+func projectRecordID(canonical string) string {
 	sum := sha256.Sum256([]byte("project-v2\x00" + canonical))
 	return hex.EncodeToString(sum[:])
+}
+
+// ApprovalChangeFiles are the store's files an approval change for the project at canonical
+// rewrites: its approval, its withdrawal and the host's approval counter. A poller compares their
+// times to notice an approve or a forget without opening the store.
+func ApprovalChangeFiles(path, canonical string) []string {
+	id := projectRecordID(canonical)
+	return []string{
+		filepath.Join(path, approvalRecord(id)),
+		filepath.Join(path, withdrawalRecord(id)),
+		filepath.Join(path, approvalGenerationRecord),
+	}
 }
 
 func approvalRecord(id string) string { return "approval-" + id + ".json" }

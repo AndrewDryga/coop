@@ -491,6 +491,21 @@ func canonicalProjectDir(repo string) (string, error) {
 	return canonical, nil
 }
 
+// NetworkApprovalFiles are the files an approval or a forget for the project at repo rewrites: its
+// records in the network store, the host's approval counter, and the marker in the project folder.
+// None when the store or the folder cannot be found.
+func NetworkApprovalFiles(repo string) []string {
+	root, err := NetworkStatePath()
+	if err != nil {
+		return nil
+	}
+	canonical, err := canonicalProjectDir(repo)
+	if err != nil {
+		return nil
+	}
+	return append(networkstate.ApprovalChangeFiles(root, canonical), filepath.Join(canonical, networkstate.ProjectApprovalMarker))
+}
+
 // ignoredHostEgress names a COOP_EGRESS a saved approval outranked. Someone who set offline must not
 // believe a run is offline while it reaches its approved sites.
 func ignoredHostEgress(input networkstate.Admission, mode egress.Mode) string {

@@ -509,7 +509,7 @@ signed when it carries a signature, as `coop sign` decides.
 With `--watch`, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task's `task.md`, `decision.md`
 and `screenshots/`, each backlog idea's `task.md`, the fork and running-box records, each fork's and the branch's Git log and refs,
-and `.agent/project.yaml`, and reads the project again when one moved. For changes no file time
+`.agent/project.yaml` and the project's network approval, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.
 
