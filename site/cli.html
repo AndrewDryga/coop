@@ -132,6 +132,7 @@
 <li><a href="#coop-tasks-unblock-record-a-decision-and-return-a-task-to-todo">coop tasks unblock</a></li>
 <li><a href="#coop-tasks-park-set-a-todo-or-blocked-task-aside-in-the-backlog">coop tasks park</a></li>
 <li><a href="#coop-tasks-done-move-completed-work-to-the-archive">coop tasks done</a></li>
+<li><a href="#coop-tasks-edit-set-a-tasks-priority-and-labels">coop tasks edit</a></li>
 <li><a href="#coop-tasks-path-print-a-tasks-folder-path">coop tasks path</a></li>
 <li><a href="#coop-tasks-queues-print-task-queue-paths">coop tasks queues</a></li>
 <li><a href="#coop-tasks-decisions-show-questions-waiting-for-your-answer">coop tasks decisions</a></li>
@@ -689,6 +690,7 @@ WORK
   unblock &lt;id&gt; [&#34;&lt;answer&gt;&#34;]  record a decision and return the task to todo
   park &lt;id&gt; [&#34;&lt;reason&gt;&#34;]     set a todo or blocked task aside in the backlog
   done &lt;id&gt;                  move completed work to the archive
+  edit &lt;id&gt;                  set a task&#39;s priority and labels
 
 REVIEW
   watch           watch task progress
@@ -769,6 +771,8 @@ OPTIONS
   --approach &lt;text&gt;    describe how to tackle the work
   --subtask &lt;text&gt;     add a checklist item; repeat for more items
   --not-before &lt;time&gt;  keep it from starting before this RFC 3339 time
+  --priority &lt;level&gt;   high or low; the loop takes high tasks first
+  --label &lt;name&gt;       add a label; repeat for more labels
   --json               print the new task&#39;s id, path and state as JSON
 
   New tasks use the task.md Template in the selected queue&#39;s README.md,
@@ -918,7 +922,22 @@ OPTIONS
   at a terminal.
 
 EXAMPLES
-  coop tasks done login-retries</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-path-print-a-tasks-folder-path"><h2>coop tasks path: print a task&#39;s folder path</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks path: print a task&#39;s folder path code example" tabindex="0"><code>Usage: coop tasks path &lt;id&gt; [--tasks &lt;path&gt;]...
+  coop tasks done login-retries</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-edit-set-a-tasks-priority-and-labels"><h2>coop tasks edit: set a task&#39;s priority and labels</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks edit: set a task&#39;s priority and labels code example" tabindex="0"><code>Usage: coop tasks edit &lt;id&gt; [--tasks &lt;path&gt;]... [&lt;options&gt;]
+
+OPTIONS
+  --priority &lt;level&gt;  high, normal or low; normal removes the priority line
+  --label &lt;name&gt;      add a label; repeat for more labels
+  --no-label &lt;name&gt;   remove a label; repeat for more labels
+  --json              print the task&#39;s id, path, state, priority and labels
+                      as JSON
+
+  Edit rewrites the priority, labels and updated lines of task.md and keeps
+  the rest of the file. It also edits an idea in the backlog. A completed
+  task cannot be edited. A label uses letters, digits, and - _ . / only.
+
+EXAMPLES
+  coop tasks edit login-retries --priority high
+  coop tasks edit login-retries --label ui --no-label backend</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-path-print-a-tasks-folder-path"><h2>coop tasks path: print a task&#39;s folder path</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks path: print a task&#39;s folder path code example" tabindex="0"><code>Usage: coop tasks path &lt;id&gt; [--tasks &lt;path&gt;]...
 
 EXAMPLES
   coop tasks path login-retries</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-queues-print-task-queue-paths"><h2>coop tasks queues: print task queue paths</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks queues: print task queue paths code example" tabindex="0"><code>Usage: coop tasks queues [--held | --waiting] [--tasks &lt;path&gt;]...
@@ -1006,6 +1025,8 @@ OPTIONS
   --acceptance &lt;text&gt;  describe the intended result
   --approach &lt;text&gt;    describe a possible approach
   --subtask &lt;text&gt;     add a checklist item; repeat for more items
+  --priority &lt;level&gt;   high or low
+  --label &lt;name&gt;       add a label; repeat for more labels
   --json               print the new idea&#39;s id, path and state as JSON
 
   Without the text options, Coop creates a template for you to fill in.

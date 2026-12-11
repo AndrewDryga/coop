@@ -4,6 +4,12 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop tasks edit <id>` sets a task's priority and labels.** `--priority high|normal|low`,
+  `--label <name>` and `--no-label <name>` rewrite only those lines and `updated:` in `task.md`;
+  the rest of the file stays as it was. It works on an idea in the backlog too, refuses a completed
+  task, and `--json` prints the result. `coop tasks add` and `coop backlog add` take
+  `--priority high|low` and `--label <name>` as well.
+
 - **`coop net watch --all-projects --json` follows every project's runs in one stream.** It
   includes runs that start after the watch began. Each line is one run's inspection with `run_id`,
   `project_name` and `project_path`, printed when the run's record changes, so an open

@@ -60,7 +60,7 @@ The task's state is the directory that holds it:
 
 The numeric prefix sorts `ls` in lifecycle order, and `coop tasks` shows the states without it.
 Tasks run in folder order. To move a task ahead or back, add `priority: high` or `priority: low`
-to its frontmatter.
+to its frontmatter, or run `coop tasks edit <id> --priority high`.
 
 ## Run the loop
 

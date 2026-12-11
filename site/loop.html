@@ -197,7 +197,7 @@ The task&#39;s state is the directory that holds it:</p>
 </table></div></div>
 <p>The numeric prefix sorts <code>ls</code> in lifecycle order, and <code>coop tasks</code> shows the states without it.
 Tasks run in folder order. To move a task ahead or back, add <code>priority: high</code> or <code>priority: low</code>
-to its frontmatter.</p>
+to its frontmatter, or run <code>coop tasks edit &lt;id&gt; --priority high</code>.</p>
 </section><section class="doc-section reference-section" id="run-the-loop"><h2>Run the loop</h2>
 <p>Before starting an agent, the loop claims the next task in <code>00_todo/</code> on the host, or resumes one
 left in <code>10_in_progress/</code>. The agent starts with an empty context window and works only on that

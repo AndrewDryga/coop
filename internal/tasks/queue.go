@@ -449,7 +449,7 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 			return tasksLintAll(repo, rels)
 		case "decisions":
 			return tasksDecisionsAll(repo, rels, rest[1:])
-		case "claim", "release", "lease", "block", "unblock", "park", "done", "path", "rm":
+		case "claim", "release", "lease", "block", "unblock", "park", "done", "edit", "path", "rm":
 			return tasksAcrossQueues(repo, rels, sub, rest)
 		case "":
 			return tasksListAll(repo, rels, nil)
@@ -671,6 +671,17 @@ func tasksAcrossQueues(repo string, rels []string, sub string, rest []string) (i
 			return 2, err
 		}
 		id = parsed.id
+	case "edit":
+		// edit's options take values, and an idea in a backlog can be edited too.
+		parsed, err := parseEditArgs(args)
+		if err != nil {
+			return 2, err
+		}
+		rel, err := editQueueOf(repo, rels, parsed.id)
+		if err != nil {
+			return lookupExit(err), err
+		}
+		return CmdTasksFolder(repo, filepath.Join(repo, rel), rest)
 	default:
 		for _, x := range args {
 			if !strings.HasPrefix(x, "-") {

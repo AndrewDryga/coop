@@ -165,6 +165,8 @@ func CmdTasksFolder(repo, root string, rest []string) (int, error) {
 			fromFork:   fromFork,
 			project:    repo,
 		})
+	case "edit":
+		return tasksFolderEdit(root, args)
 	case "path":
 		return tasksFolderPath(root, args)
 	case "rm":
@@ -179,7 +181,7 @@ func CmdTasksFolder(repo, root string, rest []string) (int, error) {
 // TasksVerbs are the canonical `coop tasks` subcommands (primary spellings, no aliases): the single
 // source for the unknown-subcommand suggester and isTasksSubcommand, so the two can't drift. `watch`
 // belongs here even though CmdTasks (not CmdTasksFolder) handles it — a mistype of it should suggest it.
-var TasksVerbs = []string{"ls", "lint", "add", "claim", "release", "lease", "block", "unblock", "park", "done", "watch", "queues", "path", "rm", "decisions"}
+var TasksVerbs = []string{"ls", "lint", "add", "claim", "release", "lease", "block", "unblock", "park", "done", "edit", "watch", "queues", "path", "rm", "decisions"}
 
 // isTasksSubcommand reports whether s names a `coop tasks` subcommand. CmdTasks uses it to catch
 // `coop tasks --tasks <sub>`, where --tasks swallows the subcommand as a queue path.
@@ -374,7 +376,7 @@ var addOptions = func() []string {
 	for _, s := range taskSections {
 		out = append(out, "--"+s.flag)
 	}
-	return append(out, "--subtask")
+	return append(out, "--subtask", "--priority", "--label")
 }()
 
 // sectionsFilled reports whether every required section came from structured flags.
@@ -445,6 +447,7 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 	structured := false
 	// --not-before is for a task only: an idea in the backlog has no start to hold back.
 	options, notBefore := addOptions, ""
+	var header taskHeader
 	var startAt time.Time
 	if state == StateTodo {
 		options = append(slices.Clone(addOptions), "--not-before")
@@ -463,8 +466,13 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 			return 2, unknownOptionErr(a, "coop "+cmdLabel, options)
 		}
 		example := `"<text>"`
-		if flag == "not-before" {
+		switch flag {
+		case "not-before":
 			example = notBeforeExample
+		case "priority":
+			example = "high"
+		case "label":
+			example = "ui"
 		}
 		example = fmt.Sprintf(`coop %s "Fix login retries" --%s %s`, cmdLabel, flag, example)
 		if !hasEq {
@@ -494,6 +502,26 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 					fmt.Sprintf(`coop %s "Fix login retries" --not-before %s`, cmdLabel, ahead))
 			}
 			notBefore, startAt = val, at
+			continue
+		}
+		// Priority and labels are header lines, not text, so they do not make the task structured.
+		if flag == "priority" {
+			if header.priority != "" {
+				return 2, ui.RepeatedOption("--priority", "coop "+cmdLabel)
+			}
+			if val != "high" && val != "low" {
+				return 2, invalidPriority(val, "coop "+cmdLabel, "high or low; leave the option out for normal", example)
+			}
+			header.priority = val
+			continue
+		}
+		if flag == "label" {
+			if !validLabel(val) {
+				return 2, invalidLabel(val, "--label", "coop "+cmdLabel, example)
+			}
+			if !slices.Contains(header.labels, val) {
+				header.labels = append(header.labels, val)
+			}
 			continue
 		}
 		heading := sectionByFlag[flag]
@@ -546,7 +574,8 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 			}
 		}
 	}
-	id, setup, err := createTaskFolder(project, root, state, slug, title, values, subtasks, notBefore)
+	header.notBefore = notBefore
+	id, setup, err := createTaskFolder(project, root, state, slug, title, values, subtasks, header)
 	if err != nil {
 		if exists := (taskExistsError{}); errors.As(err, &exists) {
 			return 1, exists.refusal(root, cmdLabel)
@@ -619,9 +648,9 @@ func (e taskExistsError) refusal(root, cmdLabel string) *ui.UsageError {
 // made first: `add` is how a project starts tasks before coop init, and how a secondary --tasks queue
 // starts. In project it gets coop init's queue part, the README.md task.md points to and the
 // .gitignore lines that keep task folders out of Git; setup says what that wrote. The text is checked
-// before any of it, so a refused add leaves no empty queue behind for `coop loop` to take. notBefore
-// is the task's not_before time as typed, or "".
-func createTaskFolder(project, root, state, slug, title string, values map[string]string, subtasks []string, notBefore string) (string, scaffold.QueueSetup, error) {
+// before any of it, so a refused add leaves no empty queue behind for `coop loop` to take. header
+// holds the not_before, priority and labels lines written with task.md.
+func createTaskFolder(project, root, state, slug, title string, values map[string]string, subtasks []string, header taskHeader) (string, scaffold.QueueSetup, error) {
 	var setup scaffold.QueueSetup
 	if err := checkTaskText(title, subtasks); err != nil {
 		return "", setup, err
@@ -643,7 +672,7 @@ func createTaskFolder(project, root, state, slug, title string, values map[strin
 		return "", setup, err
 	}
 	defer queue.Close()
-	id, err := createTaskFolderIn(queue, state, slug, title, values, subtasks, notBefore)
+	id, err := createTaskFolderIn(queue, state, slug, title, values, subtasks, header)
 	return id, setup, err
 }
 
@@ -666,9 +695,9 @@ func printQueueSetup(root string, setup scaffold.QueueSetup) {
 // also creates through, so every path creates the same files with the same collision rule. Each
 // state folder must be a real folder, and the task folder and its files are made through queue,
 // never by name: a box can swap a state folder for a link to another project's, or plant a link in
-// the new folder before its files are written. A notBefore is written with task.md, never added
-// after it, so no loop can take the task in between.
-func createTaskFolderIn(queue *os.Root, state, slug, title string, values map[string]string, subtasks []string, notBefore string) (string, error) {
+// the new folder before its files are written. The header lines are written with task.md, never
+// added after it, so no loop can take the task in between.
+func createTaskFolderIn(queue *os.Root, state, slug, title string, values map[string]string, subtasks []string, header taskHeader) (string, error) {
 	id := time.Now().Format("2006-01-02") + "-" + slug
 	template, err := loadTaskTemplate(queue)
 	if err != nil {
@@ -678,9 +707,7 @@ func createTaskFolderIn(queue *os.Root, state, slug, title string, values map[st
 	if err != nil {
 		return "", err
 	}
-	if notBefore != "" {
-		files["task.md"] = withFrontmatterField(files["task.md"], notBeforeField, notBefore)
-	}
+	files["task.md"] = header.apply(files["task.md"])
 	// An id is a stable, unique handle, so reject a collision in ANY state — the four lifecycle dirs
 	// AND xx_backlog — else a re-add (or a promote) would make two folders share an id, and
 	// FindTask/findBacklogTask would silently shadow one.
