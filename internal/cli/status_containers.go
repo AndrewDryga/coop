@@ -65,14 +65,15 @@ func statusContainersRead(rt runtime.Runtime, wantUse bool) ([]runtime.ListedCon
 	c := &statusContainerCache
 	c.Lock()
 	defer c.Unlock()
-	if time.Since(c.at) < statusContainerTTL && (c.use != nil || !wantUse || c.err != nil) {
-		return c.listed, c.use, c.err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), statusContainerTimeout)
 	defer cancel()
-	c.at, c.use = time.Now(), nil
-	c.listed, c.err = rt.RunningContainersLabeled(ctx, box.ContainerLabelKeys, box.ContainerLabelNames...)
-	if c.err == nil && wantUse {
+	if time.Since(c.at) >= statusContainerTTL {
+		c.at, c.use = time.Now(), nil
+		c.listed, c.err = rt.RunningContainersLabeled(ctx, box.ContainerLabelKeys, box.ContainerLabelNames...)
+	}
+	// A reader with no run asks for no use. One with a run that comes next adds the use to the
+	// same listing instead of listing again.
+	if c.err == nil && wantUse && c.use == nil {
 		ids := make([]string, len(c.listed))
 		for i, listed := range c.listed {
 			ids[i] = listed.ID

@@ -217,11 +217,46 @@ func fakeRuntimeScript(t *testing.T, ps, stats string) string {
 		}
 	}
 	script := filepath.Join(dir, "docker")
-	body := "#!/bin/sh\ncase \"$1\" in\nps) cat '" + filepath.Join(dir, "ps") + "' ;;\nstats) cat '" + filepath.Join(dir, "stats") + "' ;;\nesac\n"
+	body := "#!/bin/sh\necho \"$1\" >> '" + filepath.Join(dir, "calls") + "'\ncase \"$1\" in\nps) cat '" + filepath.Join(dir, "ps") + "' ;;\nstats) cat '" + filepath.Join(dir, "stats") + "' ;;\nesac\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return script
+}
+
+// Every project of a pass shares one container listing, and resource use is read once and only
+// for a reader that has a run: with real containers that call alone takes seconds.
+func TestStatusContainersAreReadOncePerPass(t *testing.T) {
+	script := fakeRuntimeScript(t, `["boxid","name","","box"`+strings.Repeat(`,""`, len(box.ContainerLabelNames)-1)+"]\n", `["boxid","2.50%","10MiB / 1GiB"]`+"\n")
+	rt := runtime.Runtime{Name: script}
+	calls := func() string {
+		data, _ := os.ReadFile(filepath.Join(filepath.Dir(script), "calls"))
+		return strings.Join(strings.Fields(string(data)), " ")
+	}
+	reset := func() {
+		statusContainerCache.Lock()
+		statusContainerCache.at = time.Time{}
+		statusContainerCache.Unlock()
+		_ = os.Remove(filepath.Join(filepath.Dir(script), "calls"))
+	}
+	reset()
+	for range 3 { // three projects with no run
+		if _, use, err := statusContainersRead(rt, false); err != nil || use != nil {
+			t.Fatalf("a read with no run = (%v, %v)", use, err)
+		}
+	}
+	if got := calls(); got != "ps" {
+		t.Errorf("three projects with no run made the calls %q, want one ps", got)
+	}
+	// A project with a run comes after one without, then two more with runs.
+	for range 3 {
+		if _, use, err := statusContainersRead(rt, true); err != nil || use["boxid"].CPUPercent != 2.5 {
+			t.Fatalf("a read with a run = (%v, %v)", use, err)
+		}
+	}
+	if got := calls(); got != "ps stats" {
+		t.Errorf("the pass made the calls %q, want one ps and one stats", got)
+	}
 }
 
 // A done task lists the commits that name it in their Coop-Task trailer, with their line counts,
