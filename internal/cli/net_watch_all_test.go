@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -100,6 +101,47 @@ func TestWatchAllProjectsStreamsEveryRunWithItsProject(t *testing.T) {
 	want := []string{"a@alpha sent 10", "a@alpha sent 20", "b@beta sent 5", "a@alpha final"}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A run whose summary or evidence cannot be read once is read again on the next tick, not dropped.
+func TestWatchAllProjectsRetriesARunItCouldNotRead(t *testing.T) {
+	const id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tick := make(chan time.Time, 3)
+	for range cap(tick) {
+		tick <- time.Unix(0, 0)
+	}
+	step := -1
+	var out bytes.Buffer
+	code, err := runNetWatchAll(netWatchAllDeps{
+		ctx: ctx, tick: tick, now: time.Now, out: &out,
+		ids: func() ([]string, error) {
+			step++
+			if step == cap(tick) {
+				cancel()
+			}
+			return []string{id}, nil
+		},
+		run: func(string) (networkstate.ExecutionSummary, error) {
+			if step == 0 {
+				return networkstate.ExecutionSummary{}, errors.New("mid-write")
+			}
+			return networkstate.ExecutionSummary{ID: id, Project: "/work/alpha"}, nil
+		},
+		read: func(string, time.Time) (networkstate.Inspection, error) {
+			if step == 1 {
+				return networkstate.Inspection{}, errors.New("mid-write")
+			}
+			return networkstate.Inspection{Freshness: networkstate.FreshnessFresh, Revision: 1}, nil
+		},
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("runNetWatchAll = (%d, %v)", code, err)
+	}
+	if !strings.Contains(out.String(), `"run_id":"`+id+`"`) {
+		t.Fatalf("the run was dropped after a failed read; stream:\n%s", out.String())
 	}
 }
 

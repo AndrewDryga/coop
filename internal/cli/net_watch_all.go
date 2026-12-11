@@ -115,7 +115,7 @@ type netWatchedRun struct {
 // until its reader goes away. Like one run's watch it prints a run when its evidence changed, so an
 // open connection's byte counts arrive as often as its gateway records them, and it prints a run's
 // last line when its final record exists, then stops reading that run. A run whose record cannot be
-// read is left out, as coop net runs counts it apart.
+// read is read again on the next tick.
 func runNetWatchAll(d netWatchAllDeps) (int, error) {
 	known := map[string]bool{}
 	watched := map[string]*netWatchedRun{}
@@ -130,16 +130,20 @@ func runNetWatchAll(d netWatchAllDeps) (int, error) {
 			if known[id] {
 				continue
 			}
-			known[id] = true
 			summary, err := d.run(id)
+			if err != nil {
+				continue // read again on the next tick: the record may be mid-write
+			}
+			known[id] = true
 			// A run that finished before the watch began has nothing more to show. One recorded since
 			// is shown even if it already finished between two polls.
-			if err != nil || first && summary.Final {
+			if first && summary.Final {
 				continue
 			}
 			watched[id] = &netWatchedRun{project: summary.Project}
 		}
 		maps.DeleteFunc(known, func(id string, _ bool) bool { return !listed[id] })
+		maps.DeleteFunc(watched, func(id string, _ *netWatchedRun) bool { return !listed[id] })
 		return nil
 	}
 	poll := func() error {
@@ -148,8 +152,7 @@ func runNetWatchAll(d netWatchAllDeps) (int, error) {
 			run := watched[id]
 			current, err := d.read(id, now)
 			if err != nil {
-				delete(watched, id)
-				continue
+				continue // read again on the next tick; a run whose record is gone leaves at discovery
 			}
 			final := current.Receipt != nil
 			if run.previous == nil || netEvidenceChanged(*run.previous, current) || final {
