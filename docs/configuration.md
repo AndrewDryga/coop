@@ -520,6 +520,10 @@ stages it finished before this box started, and `reported_cost_usd` once a provi
 cost. Before the run's first stage finished they are absent, not zero. A background loop's own
 process is listed there too, with `kind` `local-loop` and `role` `detached-worker`.
 
+One `coop acp` process keeps several boxes: the one the editor talks to and a warm one for each
+other provider. Each of them has the same `session`, and `label` when the session was started
+with `coop acp --label <text>`. Runs of other kinds have neither.
+
 `loop` is the project's background loop (`coop loop -d`), left out when none has run: `running`,
 `pid`, `started_at` and `log`, the file `coop loop logs` prints. Once it ended, `running` is false
 and it adds `ended_at`, `exit_code` (as listed in `coop help loop`) and, when it failed or was

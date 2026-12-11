@@ -430,9 +430,12 @@ func TestForkACPRunsTheForksSavedPreset(t *testing.T) {
 		if !slices.Equal(inner[:3], []string{"fork", "perf", "acp"}) || slices.ContainsFunc(inner, func(arg string) bool { return strings.HasPrefix(arg, "claude") }) {
 			t.Errorf("child argv = %q, want the fork's acp with its target left to the environment", inner)
 		}
+		if !slices.Contains(inner, "--label=Zed, perf") {
+			t.Errorf("child argv = %q, want the session's label", inner)
+		}
 		return 0, nil
 	}
-	if code, err := b.forkACP("perf", []string{"--egress", "open"}); code != 0 || err != nil || !called {
+	if code, err := b.forkACP("perf", []string{"--label", "Zed, perf", "--egress", "open"}); code != 0 || err != nil || !called {
 		t.Fatalf("coop fork perf acp = (%d, %v, supervised=%v), want the preset session", code, err, called)
 	}
 	if b.preset == nil || b.preset.Name != "frontier" || b.cfg.ActiveProfile("claude") != "default" {

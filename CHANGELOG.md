@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop acp --label <text>` and `coop fork <name> acp --label <text>` name an editor session, with 1 to 40 printable characters. `coop status --json` gives every box of one editor session the same `session` and, when the session was named, its `label`, so a program can list the session once instead of one row for each box.
 - An editor's box that a session takes in its first seconds is now reported as in use. `coop status` listed it as `warm` for its whole life, because the role change came before the box had written its record and was dropped.
 - A loop worker can close a task whose one commit is already in history below `HEAD`, with `tasks_complete` and outcome `already_satisfied`, when it changed nothing. Before, such a task was blocked again after every answer and only a person could close it. A task a final review reopened still needs that review.
 - `coop fork review --json` lists the fork's uncommitted work in `uncommitted_files`, each with its `git status` letters and path, up to 200.

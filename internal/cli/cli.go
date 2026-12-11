@@ -72,6 +72,7 @@ type app struct {
 	acpRefresh          *acpNetworkRefresh                           // a filtered `coop acp` session's move onto newly approved policies; set before serving
 	acpServe            *acpServeRouter                              // an editor session's stable serve ports, forwarded to its live box
 	acpBoxWait          *acpBoxWait                                  // an editor session's wait for a project box that cannot start yet; set before serving
+	acpLabel            string                                       // this editor session's --label, for coop status
 	acpPeers            []agents.Target                              // exact ad-hoc peers whose accounts a filtered ACP supervisor freezes for its children
 	acpBrokeredMCP      []string                                     // MCP servers the session's boxes reach through the credential broker, named in each thread's network notice
 	acpNetworkTargets   []agents.Target                              // exact provider/accounts admitted at startup, including optional warm/probe choices; never re-derived

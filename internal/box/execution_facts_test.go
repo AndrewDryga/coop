@@ -32,6 +32,9 @@ func TestExecutionFactsNameTheLeadAndItsRoles(t *testing.T) {
 	if len(facts.Roles) != 1 || facts.Roles[0].Name != "claude" || facts.Roles[0].Mode != "consult" {
 		t.Errorf("peer roles = %+v", facts.Roles)
 	}
+	if facts.Session != "" || facts.Label != "" {
+		t.Errorf("a box of no editor session names %+v", facts)
+	}
 	if facts.TokensIn != nil || facts.TokensOut != nil || facts.ReportedCostUSD != nil {
 		t.Errorf("a box with no run usage shows %+v", facts)
 	}
@@ -39,5 +42,9 @@ func TestExecutionFactsNameTheLeadAndItsRoles(t *testing.T) {
 	facts = executionFacts(cfg, RunSpec{Agent: "codex", ActivityUsage: &forkspace.RunUsage{TokensIn: 7, TokensOut: 3, ReportedCostUSD: &cost}}, "id")
 	if facts.TokensIn == nil || *facts.TokensIn != 7 || facts.TokensOut == nil || *facts.TokensOut != 3 || facts.ReportedCostUSD == nil || *facts.ReportedCostUSD != 1.5 {
 		t.Errorf("usage facts = %+v", facts)
+	}
+	facts = executionFacts(cfg, RunSpec{Agent: "codex", ActivitySession: "acp-0123456789abcdef", ActivityLabel: "Zed, coop"}, "id")
+	if facts.Session != "acp-0123456789abcdef" || facts.Label != "Zed, coop" {
+		t.Errorf("an editor session's facts = %+v", facts)
 	}
 }

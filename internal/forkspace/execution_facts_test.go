@@ -62,3 +62,48 @@ func TestExecutionFactsLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An editor session's facts carry its session and label, and facts written before those fields
+// existed still read, with both empty.
+func TestExecutionFactsSessionAndLabel(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(TestExecutionRegistryRootEnv, t.TempDir())
+	begin := func() ExecutionRecord {
+		t.Helper()
+		execution, err := BeginExecution(repo, ExecutionSpec{Kind: ExecutionACP, Role: ExecutionRoleActive, Workspace: repo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = EndExecution(repo, execution) })
+		return execution
+	}
+	named, old := begin(), begin()
+	if err := WriteExecutionFacts(repo, ExecutionFacts{ID: named.ID, Agent: "claude", Session: "acp-0123456789abcdef", Label: "Zed, coop"}); err != nil {
+		t.Fatal(err)
+	}
+	root, err := OpenStateRoot(repo, executionFactsFolder, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := root.Create(old.ID + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"version":1,"id":"` + old.ID + `","agent":"claude","target":"claude:opus"}`)
+	_ = f.Close()
+	_ = root.Close()
+	got := ReadExecutionFacts(repo)
+	if f := got[named.ID]; f.Session != "acp-0123456789abcdef" || f.Label != "Zed, coop" {
+		t.Errorf("an editor session's facts = %+v", f)
+	}
+	if f, ok := got[old.ID]; !ok || f.Target != "claude:opus" || f.Session != "" || f.Label != "" {
+		t.Errorf("facts from before the fields = %+v (read: %v)", f, ok)
+	}
+	// The registry's own record is unchanged, so a Coop from before the fields still reads it.
+	if observations, problems := Executions(repo); len(problems) != 0 || len(observations) != 2 {
+		t.Fatalf("the registry = %v %v", observations, problems)
+	}
+}

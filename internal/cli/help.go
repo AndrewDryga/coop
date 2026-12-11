@@ -330,6 +330,10 @@ const sshOptionRow = `  --ssh <host>[:<port>]  let ssh sign in to this host with
 // without @account (resolvePeerTargets refuses one): peers share the run's accounts.
 const peerOptionRow = `  --peer <target>        start a read-only peer agent (no @account); repeatable`
 
+// acpLabelOptionRow is the one description of --label, for coop acp and a fork's.
+const acpLabelOptionRow = `  --label <text>         name this editor session (1 to 40 characters); coop
+                         status --json shows it on each of its boxes`
+
 // networkModeRows explains the --egress values on the pages that start a plain box.
 const networkModeRows = `  filtered  allow only what approved network rules permit (default)
   open      allow unrestricted internet access
@@ -909,6 +913,7 @@ EDITOR SETUP
 
 OPTIONS
 ` + peerOptionRow + `
+` + acpLabelOptionRow + `
 
 ` + networkOptionRows + `
 
@@ -1490,6 +1495,7 @@ Usage: coop fork <name> acp [<target>] [<options>]
 
 OPTIONS
 ` + peerOptionRow + `
+` + acpLabelOptionRow + `
 ` + networkOptionRows + `
 
   Without a target, Coop starts the target the fork was made with or last

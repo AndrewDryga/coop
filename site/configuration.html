@@ -1100,6 +1100,9 @@ or <code>review</code>, for a loop&#39;s box) and <code>roles</code>, each with 
 stages it finished before this box started, and <code>reported_cost_usd</code> once a provider reported a
 cost. Before the run&#39;s first stage finished they are absent, not zero. A background loop&#39;s own
 process is listed there too, with <code>kind</code> <code>local-loop</code> and <code>role</code> <code>detached-worker</code>.</p>
+<p>One <code>coop acp</code> process keeps several boxes: the one the editor talks to and a warm one for each
+other provider. Each of them has the same <code>session</code>, and <code>label</code> when the session was started
+with <code>coop acp --label &lt;text&gt;</code>. Runs of other kinds have neither.</p>
 <p><code>loop</code> is the project&#39;s background loop (<code>coop loop -d</code>), left out when none has run: <code>running</code>,
 <code>pid</code>, <code>started_at</code> and <code>log</code>, the file <code>coop loop logs</code> prints. Once it ended, <code>running</code> is false
 and it adds <code>ended_at</code>, <code>exit_code</code> (as listed in <code>coop help loop</code>) and, when it failed or was

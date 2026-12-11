@@ -63,6 +63,9 @@ func (a *app) superviseForkACP(repo, workspace, name string, target agents.Targe
 	for _, peer := range peers {
 		inner = append(inner, "--peer", peer.String())
 	}
+	if a.acpLabel != "" {
+		inner = append(inner, "--label="+a.acpLabel) // one token: a label may begin with a dash
+	}
 	networkArgs, err := a.network.args()
 	if err != nil {
 		return 2, err

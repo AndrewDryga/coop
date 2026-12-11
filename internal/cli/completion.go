@@ -159,6 +159,9 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) > 3 && prev[2] == "acp" && prev[len(prev)-1] == "--peer" {
 			return a.targetCandidates(cur, true, false)
 		}
+		if len(prev) > 3 && prev[2] == "acp" && prev[len(prev)-1] == "--label" {
+			return nil // the label is the person's own words
+		}
 		if len(prev) >= 4 && prev[2] == "acp" {
 			return appendCompletionCandidates(acpOptions)
 		}
@@ -232,6 +235,9 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		}
 		if len(prev) > 1 && prev[len(prev)-1] == "--egress" {
 			return []string{"filtered", "open", "offline"}
+		}
+		if len(prev) > 1 && prev[len(prev)-1] == "--label" {
+			return nil // the label is the person's own words
 		}
 		if len(prev) > 1 {
 			return appendCompletionCandidates(acpOptions)

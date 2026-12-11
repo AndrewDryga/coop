@@ -1467,6 +1467,8 @@ Usage: coop fork <name> acp [<target>] [<options>]
 
 OPTIONS
   --peer <target>        start a read-only peer agent (no @account); repeatable
+  --label <text>         name this editor session (1 to 40 characters); coop
+                         status --json shows it on each of its boxes
   --egress <mode>        network access: filtered (default), open or offline
   --allow-domain <host>  allow TLS to this exact host on port 443; repeatable
   --egress-rules <path>  add the network rules in this file
@@ -2251,6 +2253,8 @@ EDITOR SETUP
 
 OPTIONS
   --peer <target>        start a read-only peer agent (no @account); repeatable
+  --label <text>         name this editor session (1 to 40 characters); coop
+                         status --json shows it on each of its boxes
 
   --egress <mode>        network access: filtered (default), open or offline
   --allow-domain <host>  allow TLS to this exact host on port 443; repeatable

@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/acpctl"
 	"github.com/AndrewDryga/coop/internal/acpproxy"
@@ -83,7 +85,57 @@ func (a *app) firstSignedInAgent() (string, error) {
 }
 
 // acpOptions are the options coop acp and coop fork <name> acp take, for correcting a near miss.
-var acpOptions = []string{"--peer", "--egress", "--allow-domain", "--egress-rules"}
+var acpOptions = []string{"--peer", "--label", "--egress", "--allow-domain", "--egress-rules"}
+
+// acpLabelMax keeps a session's label to one short line of a session list.
+const acpLabelMax = 40
+
+// extractACPLabel takes --label out of args: the name a person or an app gives this editor session,
+// which coop status --json shows on each of the session's boxes. It goes into a terminal and into
+// other programs' lists, so it is one short printable line.
+func extractACPLabel(command string, args []string) (label string, rest []string, err error) {
+	example := command + ` --label "Zed, coop"`
+	seen := false
+	for i := 0; i < len(args); i++ {
+		v, n, ok, verr := flagValue(args, i, "--label")
+		if !ok {
+			rest = append(rest, args[i])
+			continue
+		}
+		if verr != nil {
+			return "", nil, ui.MissingOptionValue("--label", command, example)
+		}
+		if seen {
+			return "", nil, ui.RepeatedOption("--label", command)
+		}
+		if !validACPLabel(v) {
+			return "", nil, ui.InvalidOptionValue(v, "--label", command,
+				fmt.Sprintf("Use 1 to %d printable characters on one line, with no control characters.", acpLabelMax), example)
+		}
+		label, seen = v, true
+		i += n - 1
+	}
+	return label, rest, nil
+}
+
+func validACPLabel(label string) bool {
+	if label == "" || !utf8.ValidString(label) || utf8.RuneCountInString(label) > acpLabelMax {
+		return false
+	}
+	return !strings.ContainsFunc(label, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+// acpSessionID names the editor session this child's box belongs to, or "" outside one. It is the
+// id of the supervisor that started the child, which every box of that supervisor receives
+// (spawnBox), in the form coop net runs shows as session_id. A model probe has a supervisor of its
+// own and is nobody's editor session.
+func acpSessionID() string {
+	id := os.Getenv("COOP_ACP_SUPERVISOR")
+	if id == "" || forkspace.ExecutionRole(os.Getenv("COOP_ACP_ACTIVITY_ROLE")) == forkspace.ExecutionRoleProbe {
+		return ""
+	}
+	return "acp-" + id
+}
 
 // cmdACP runs the box as an ACP agent over stdio: the repo mounts at its real
 // host path (so the editor's absolute paths resolve, and the session history
@@ -96,11 +148,17 @@ func (a *app) cmdACP(args []string) (int, error) {
 	// supervises; the INNER (COOP_ACP_INNER=1) runs the box.
 	inner := args // the args the supervisor re-execs as `coop acp <inner>`; the inner re-parses them
 	innerProcess := os.Getenv("COOP_ACP_INNER") != ""
+	// The label comes off before every other option, in both processes, so no other parser reads
+	// its text. The outer refuses a bad one before anything starts; the inner records it on its box.
+	label, args, err := extractACPLabel("coop acp", args)
+	if err != nil {
+		return 2, err
+	}
 	// coop's own network flags come off first, in BOTH processes: the outer admits
 	// with them, and the inner strips them again so the leftover check below still
 	// sees only the who slot. The inner never admits — its authority arrives from
 	// the supervisor as a proved reference.
-	args, err := a.takeNetworkFlags(args)
+	args, err = a.takeNetworkFlags(args)
 	if err != nil {
 		return 2, err
 	}
@@ -409,9 +467,10 @@ func (a *app) cmdACP(args []string) (int, error) {
 		ConsultLead:  lead, Peers: peers, Preset: a.preset, Quiet: true,
 		ExtraArgs:    extra,
 		ActivityRepo: activityRepo, ActivityKind: forkspace.ExecutionACP,
-		ActivityRole:   forkspace.ExecutionRole(os.Getenv("COOP_ACP_ACTIVITY_ROLE")),
-		ActivitySource: os.Getenv("COOP_ACP_SUPERVISOR"),
-		Homes:          a.cfg.Homes, Network: a.cfg.Network, Cache: a.cfg.Cache,
+		ActivityRole:    forkspace.ExecutionRole(os.Getenv("COOP_ACP_ACTIVITY_ROLE")),
+		ActivitySource:  os.Getenv("COOP_ACP_SUPERVISOR"),
+		ActivitySession: acpSessionID(), ActivityLabel: label,
+		Homes: a.cfg.Homes, Network: a.cfg.Network, Cache: a.cfg.Cache,
 	}
 	spec.HandshakeOnly = os.Getenv(acpHandshakeEnv) == "1"
 	spec.OnServiceLaunchWait, spec.OnOwnBoxesHoldLaunch = acpLaunchWaitReporter()

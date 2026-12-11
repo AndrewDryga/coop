@@ -1239,6 +1239,10 @@ func (a *app) forkACP(name string, rest []string) (int, error) {
 		return -1, err
 	}
 	repositoryReadOnly := os.Getenv("COOP_SESSION_REPOSITORY_READ_ONLY") == "1"
+	// As in cmdACP: off before every other option, so no other parser reads its text.
+	if a.acpLabel, rest, err = extractACPLabel("coop fork "+name+" acp", rest); err != nil {
+		return 2, err
+	}
 	if rest, err = a.takeNetworkFlags(rest); err != nil {
 		return 2, err
 	}
@@ -1413,6 +1417,7 @@ func (a *app) forkACP(name string, rest []string) (int, error) {
 			}
 			return os.Getenv("COOP_ACP_SUPERVISOR")
 		}(),
+		ActivitySession: acpSessionID(), ActivityLabel: a.acpLabel,
 		RunID: sessionsvc.RunIDFromEnv(), CompanionRepositories: companionRepositories,
 		MCPHandoffID: acpMCPIDFromEnv(),
 		ExtraArgs:    sessionOutputArgs, SessionOutputRoot: sessionOutputRoot,
