@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop fork review --json` lists the fork's uncommitted work in `uncommitted_files`, each with its `git status` letters and path, up to 200.
+- `coop status` reads the runtime's container list once for every project of a pass. A project with a running box that was read after one without no longer lists the containers again.
 - `coop status --json` and `coop tasks watch --json` give each task that is not done a `standing`: the section `coop tasks` lists it in, a `reason` such as `working` or `claim_ended`, the agent on it, since when, and the commands that move a stopped task on.
 - **Coop is built with Go 1.27.5 and golang.org/x/net 0.64.0.** They fix published advisories that
   coop could reach, among them excessive allocations when net/http parses a media type

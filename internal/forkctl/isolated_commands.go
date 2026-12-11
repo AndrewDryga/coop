@@ -225,7 +225,7 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 			return 1, err
 		}
 		cost, _ := c.host.forkCost(ws)
-		out := reviewJSONOut{isolated: true, uncommitted: uncommitted != "", cost: cost, command: configured, output: output, ref: ref}
+		out := reviewJSONOut{isolated: true, uncommitted: uncommitted, cost: cost, command: configured, output: output, ref: ref}
 		if !stat {
 			out.diffRepo = candidate.dir
 		}

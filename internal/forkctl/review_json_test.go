@@ -3,7 +3,10 @@ package forkctl
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -159,5 +162,56 @@ func TestIsolatedForkReviewJSONReportsFailedChecks(t *testing.T) {
 	})
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "isolated candidate gate failed") {
 		t.Errorf("text review with failing checks = (%d, %v), want the existing refusal", code, err)
+	}
+}
+
+// A person deciding whether to merge or discard a fork needs to see which files its commits
+// leave out, not only that some exist.
+func TestForkReviewJSONListsUncommittedFiles(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	repo, ws := setupReviewGateFork(t, false)
+	t.Setenv("TMPDIR", t.TempDir())
+	review := func() (doc struct {
+		Uncommitted bool                    `json:"uncommitted"`
+		Files       []reviewJSONUncommitted `json:"uncommitted_files"`
+		Truncated   bool                    `json:"uncommitted_truncated"`
+	}) {
+		c := &Control{cfg: &config.Config{RepoOverride: repo, BaseImage: "gate-image"}, rt: runtime.Runtime{Name: "true"}}
+		out := captureStdout(t, func() {
+			if code, err := c.ForkReview([]string{"perf", "--json", "--stat"}); code != 0 || err != nil {
+				t.Fatalf("ForkReview = (%d, %v)", code, err)
+			}
+		})
+		if !strings.Contains(out, `"uncommitted_files": [`) {
+			t.Fatalf("uncommitted_files is not a list:\n%s", out)
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	if doc := review(); doc.Uncommitted || len(doc.Files) != 0 {
+		t.Errorf("clean fork = %+v", doc)
+	}
+	for name, text := range map[string]string{"fork.txt": "changed\n", "staged.txt": "new\n", "loose.txt": "new\n"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, ws, "add", "staged.txt")
+	doc := review()
+	want := []reviewJSONUncommitted{{"M", "fork.txt"}, {"A", "staged.txt"}, {"??", "loose.txt"}}
+	if !doc.Uncommitted || doc.Truncated || !reflect.DeepEqual(doc.Files, want) {
+		t.Errorf("uncommitted files = %+v, want %+v", doc, want)
+	}
+
+	var many strings.Builder
+	for i := 0; i < uncommittedFilesMax+5; i++ {
+		fmt.Fprintf(&many, "?? f%d\n", i)
+	}
+	if files, truncated := uncommittedFiles(many.String()); len(files) != uncommittedFilesMax || !truncated {
+		t.Errorf("a long list kept %d entries, truncated=%v", len(files), truncated)
 	}
 }

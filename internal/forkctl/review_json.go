@@ -28,10 +28,42 @@ type reviewJSON struct {
 	Tasks       []reviewJSONTask    `json:"tasks,omitempty"`
 	Attention   reviewJSONAttention `json:"attention"`
 	Uncommitted bool                `json:"uncommitted"`
-	Cost        float64             `json:"reported_cost_usd,omitempty"`
-	Checks      reviewJSONChecks    `json:"checks"`
+	// UncommittedFiles is that work as git status lists it, up to uncommittedFilesMax entries.
+	UncommittedFiles     []reviewJSONUncommitted `json:"uncommitted_files"`
+	UncommittedTruncated bool                    `json:"uncommitted_truncated,omitempty"`
+	Cost                 float64                 `json:"reported_cost_usd,omitempty"`
+	Checks               reviewJSONChecks        `json:"checks"`
 	// Diff is the unified diff the review shows; --stat leaves it out.
 	Diff *string `json:"diff,omitempty"`
+}
+
+// reviewJSONUncommitted is one line of git status --porcelain: its two status letters with the
+// blanks removed ("M", "A", "??", "MM"…) and the path as git wrote it.
+type reviewJSONUncommitted struct {
+	Status string `json:"status"`
+	Path   string `json:"path"`
+}
+
+// uncommittedFilesMax bounds the list: a fork that left a build folder untracked has thousands.
+const uncommittedFilesMax = 200
+
+// uncommittedFiles reads git status --porcelain output.
+func uncommittedFiles(porcelain string) (files []reviewJSONUncommitted, truncated bool) {
+	files = []reviewJSONUncommitted{}
+	for _, line := range strings.Split(porcelain, "\n") {
+		// The callers trim the output, which costs the first line its leading blank.
+		if len(line) > 2 && line[2] != ' ' {
+			line = " " + line
+		}
+		if len(line) < 4 {
+			continue
+		}
+		if len(files) == uncommittedFilesMax {
+			return files, true
+		}
+		files = append(files, reviewJSONUncommitted{Status: strings.ReplaceAll(line[:2], " ", ""), Path: line[3:]})
+	}
+	return files, false
 }
 
 type reviewJSONCommit struct {
@@ -159,7 +191,7 @@ const gateOutputMax = 256 << 10
 // reviewJSONOut is what printReviewJSON needs beside the brief.
 type reviewJSONOut struct {
 	isolated    bool
-	uncommitted bool
+	uncommitted string // git status --porcelain of the fork's folder
 	cost        float64
 	command     []string
 	output      *gateTail
@@ -171,9 +203,10 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 	doc := reviewJSON{
 		Version: 1, Fork: b.name, Into: b.into, Isolated: out.isolated,
 		Commits: []reviewJSONCommit{}, Insertions: b.ins, Deletions: b.del, Files: []reviewJSONFile{},
-		Uncommitted: out.uncommitted, Cost: out.cost,
+		Uncommitted: out.uncommitted != "", Cost: out.cost,
 		Checks: reviewJSONChecks{Configured: len(out.command) > 0, Command: shellLine(out.command), State: b.gate.outcome.jsonState(), ChangedFiles: b.gate.changed},
 	}
+	doc.UncommittedFiles, doc.UncommittedTruncated = uncommittedFiles(out.uncommitted)
 	for _, commit := range b.commits {
 		doc.Commits = append(doc.Commits, reviewJSONCommit{ID: commit.id, Subject: commit.subject})
 	}

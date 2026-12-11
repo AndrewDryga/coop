@@ -453,6 +453,7 @@ present.
 | `tasks` | Each done task of the work: `task_id`, `title`, `dir` (its folder in the fork's copy of the queue), `screenshots` (relative to `dir/screenshots`) and `artifacts` (relative to `dir/artifacts`). |
 | `attention` | `merge_blocked`: what the merge policy refuses. `review`: files to read before running commands that use them, with `path` and `reason`. |
 | `uncommitted` | The fork has work its commits leave out. |
+| `uncommitted_files` | That work as `git status` lists it, each with `status` (`M`, `A`, `D`, `??` for a new file…) and `path`. At most 200; `uncommitted_truncated` is true when there are more. |
 | `reported_cost_usd` | What its loops reported spending, when they reported it. |
 | `checks` | `configured`; `command`, as co:op resolves it (`COOP_GATE`, else `gate:`); `state`: `not_run`, `not_configured`, `passed`, `failed`, `changed_files` or `conflict`; `changed_files` for `changed_files`; and `output`, what the checks printed, when they ran. |
 | `diff` | The unified diff. `--stat` leaves it out. |

@@ -294,7 +294,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			return -1, err
 		}
 		cost, _ := c.host.forkCost(ws)
-		out := reviewJSONOut{uncommitted: uncommitted != "", cost: cost, command: gateCommand, output: output, ref: ref}
+		out := reviewJSONOut{uncommitted: uncommitted, cost: cost, command: gateCommand, output: output, ref: ref}
 		if !stat {
 			out.diffRepo = reviewRepo
 		}
