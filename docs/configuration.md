@@ -473,7 +473,7 @@ that is not `ok`), `source` (`stored`, or `environment` for a key in the environ
 
 `coop usage --json` lists `accounts`, each with `agent`, `account`, `plan`, `limits` (`name`,
 `used_percent`, `remaining`, `resets_at`, `available`), `limits_error` when the provider's limits
-could not be read, and `spend_30_days` (`usd`, `available`, `partial`, `approximate`). Provider
+could not be read, `login` (the command that fixes the sign-in, when that is why) and `spend_30_days` (`usd`, `available`, `partial`, `approximate`). Provider
 billing reports are not in it.
 
 `coop status --json` is for a program that supervises a project, such as an editor panel or a

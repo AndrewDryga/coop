@@ -1050,7 +1050,7 @@ that is not <code>ok</code>), <code>source</code> (<code>stored</code>, or <code
 <code>refreshed_at</code>. It never contains a key or a token.</p>
 <p><code>coop usage --json</code> lists <code>accounts</code>, each with <code>agent</code>, <code>account</code>, <code>plan</code>, <code>limits</code> (<code>name</code>,
 <code>used_percent</code>, <code>remaining</code>, <code>resets_at</code>, <code>available</code>), <code>limits_error</code> when the provider&#39;s limits
-could not be read, and <code>spend_30_days</code> (<code>usd</code>, <code>available</code>, <code>partial</code>, <code>approximate</code>). Provider
+could not be read, <code>login</code> (the command that fixes the sign-in, when that is why) and <code>spend_30_days</code> (<code>usd</code>, <code>available</code>, <code>partial</code>, <code>approximate</code>). Provider
 billing reports are not in it.</p>
 <p><code>coop status --json</code> is for a program that supervises a project, such as an editor panel or a
 dashboard: one read instead of one per command. It has <code>queues</code> and <code>tasks</code> (as in

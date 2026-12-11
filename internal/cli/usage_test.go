@@ -520,3 +520,17 @@ func TestUsageHelpPromisesWhatTheAccountViewShows(t *testing.T) {
 		t.Errorf("coop help usage promises what an account view does not show:\n%s", commandHelp["usage"])
 	}
 }
+
+// A limits lookup that a sign-in would fix gives the login command in its own field.
+func TestUsageJSONSplitsTheSignInFromTheReason(t *testing.T) {
+	reason, login := usageLimitsError(&agents.SignInError{Need: agents.SignInAgain, Target: "codex@work", Err: errors.New("token refused")})
+	if reason != "Sign in again: token refused" || login != "coop login codex@work" {
+		t.Fatalf("sign-in error = (%q, %q)", reason, login)
+	}
+	if reason, login := usageLimitsError(errors.New("usage lookup was stopped")); reason != "usage lookup was stopped" || login != "" {
+		t.Fatalf("other error = (%q, %q)", reason, login)
+	}
+	if reason, login := usageLimitsError(nil); reason != "" || login != "" {
+		t.Fatalf("no error = (%q, %q)", reason, login)
+	}
+}

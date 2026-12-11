@@ -2,9 +2,12 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
+
+	agents "github.com/AndrewDryga/coop/internal/agent"
 )
 
 // usageJSON is coop usage --json: each account's limits as its provider reports them and what its
@@ -29,8 +32,11 @@ type usageAccountJSON struct {
 	// ResetCredits is how many limit resets the account can still use, when its provider has them.
 	ResetCredits *usageResetsJSON `json:"reset_credits,omitempty"`
 	// LimitsError is why the provider's limits could not be read.
-	LimitsError string         `json:"limits_error,omitempty"`
-	Spend       usageSpendJSON `json:"spend_30_days"`
+	LimitsError string `json:"limits_error,omitempty"`
+	// Login is the command that fixes a sign-in that kept the limits from being read, as in
+	// coop credentials --json.
+	Login string         `json:"login,omitempty"`
+	Spend usageSpendJSON `json:"spend_30_days"`
 }
 
 type usageLimitJSON struct {
@@ -57,6 +63,23 @@ type usageSpendJSON struct {
 	Unpriced    int     `json:"unpriced_requests,omitempty"`
 }
 
+// usageLimitsError splits a failed limits lookup into its reason and, when a sign-in would fix it,
+// the login command, so a program does not parse the remedy out of the prose.
+func usageLimitsError(err error) (reason, login string) {
+	if err == nil {
+		return "", ""
+	}
+	var signIn *agents.SignInError
+	if !errors.As(err, &signIn) {
+		return err.Error(), ""
+	}
+	reason = signIn.Need.Label()
+	if signIn.Err != nil {
+		reason += ": " + signIn.Err.Error()
+	}
+	return reason, agents.LoginCommand(signIn.Target)
+}
+
 func printUsageJSON(rows []usageCredential, unlisted usageUnlisted) error {
 	doc := usageJSON{Version: 1, Accounts: []usageAccountJSON{}}
 	for _, row := range rows {
@@ -76,9 +99,7 @@ func printUsageJSON(rows []usageCredential, unlisted usageUnlisted) error {
 		if resets := row.quota.Resets; resets != nil {
 			account.ResetCredits = &usageResetsJSON{Available: resets.Available, Expirations: resets.Expirations}
 		}
-		if row.quotaErr != nil {
-			account.LimitsError = row.quotaErr.Error()
-		}
+		account.LimitsError, account.Login = usageLimitsError(row.quotaErr)
 		doc.Accounts = append(doc.Accounts, account)
 	}
 	for _, failures := range []map[string]error{unlisted.history, unlisted.accounts} {
