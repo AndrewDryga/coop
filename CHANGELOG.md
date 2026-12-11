@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- An editor's box that a session takes in its first seconds is now reported as in use. `coop status` listed it as `warm` for its whole life, because the role change came before the box had written its record and was dropped.
 - A loop worker can close a task whose one commit is already in history below `HEAD`, with `tasks_complete` and outcome `already_satisfied`, when it changed nothing. Before, such a task was blocked again after every answer and only a person could close it. A task a final review reopened still needs that review.
 - `coop fork review --json` lists the fork's uncommitted work in `uncommitted_files`, each with its `git status` letters and path, up to 200.
 - `coop status` reads the runtime's container list once for every project of a pass. A project with a running box that was read after one without no longer lists the containers again.
