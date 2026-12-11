@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Coop is built with Go 1.27.5 and golang.org/x/net 0.64.0.** They fix published advisories that
+  coop could reach, among them excessive allocations when net/http parses a media type
+  (GO-2026-7037) and GO-2026-7051 in x/net. The network and filesystem helper images build with them
+  too, so filtered projects may ask for `coop net setup` once.
+
 - **`coop status --json` lists each running box's containers.** Each run has `containers`: the
   box, its services, file helpers, task tools and network gateway, with their role, published
   ports, CPU and memory. `stray_containers` lists the ones whose box is gone. A program no longer
