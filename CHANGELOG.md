@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop models --json` and `coop presets --json` print for programs.** The models list gives each
+  agent's model ids, whether they are a current list, the default model and the reasoning efforts
+  Coop knows. The presets list gives every preset a run here can use, project and global, with its
+  `preset.yaml` path, lead targets and roles, or the reason it cannot run.
+
 - **`coop status --json --all-projects` covers every project.** co:op now records each project a
   command works on, and this prints the status of all of them, the most recently used first. With
   `--watch`, one process follows them all and prints a project's line when that project changed.

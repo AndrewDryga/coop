@@ -29,9 +29,9 @@ var modelMenuWidth = func() int { return ui.TermWidth(os.Stdout) }
 
 // modelsOptions and modelsUsage are this command's own grammar: the options a correction may
 // suggest, and the syntax a rejected argument is measured against.
-var modelsOptions = []string{"--refresh"}
+var modelsOptions = []string{"--refresh", "--json"}
 
-const modelsUsage = "coop models [<agent>] [--refresh]"
+const modelsUsage = "coop models [<agent>] [--refresh] [--json]"
 
 // cmdModels is the model MENU: one title-cased block per agent listing the ids you can put in a
 // target, then how to start that agent with a model and where models are configured to stay. coop
@@ -41,14 +41,16 @@ const modelsUsage = "coop models [<agent>] [--refresh]"
 // Keeping it current is coop's job, not a chore it teaches the user: every invocation refreshes,
 // in parallel, only the catalogs it is about to render that are missing or older than
 // modelsRefreshAfter, and announces any fetch before waiting. `--refresh` forces the same fetch now,
-// ignoring both freshness and the failure backoff.
+// ignoring both freshness and the failure backoff. `--json` prints the same blocks for a program.
 func (a *app) cmdModels(args []string) (int, error) {
-	refresh := false
+	refresh, asJSON := false, false
 	var rest []string
 	for _, arg := range args {
 		switch {
 		case arg == "--refresh":
 			refresh = true
+		case arg == "--json":
+			asJSON = true
 		case strings.HasPrefix(arg, "-"):
 			// A dash-led token is an OPTION this command doesn't have, not an agent name —
 			// classifying it here is what makes the correction point at --refresh.
@@ -68,13 +70,17 @@ func (a *app) cmdModels(args []string) (int, error) {
 		}
 	}
 	causes := a.refreshDueCatalogs(names, refresh)
+	if asJSON {
+		return 0, a.printModelsJSON(names, causes)
+	}
 	p := ui.For(os.Stdout) // stdout view — gate color on stdout so a pipe stays clean
 	width := modelMenuWidth() - utf8.RuneCountInString(modelIndent)
 	example := ""
 	for _, agent := range names {
 		ag, _ := agents.Get(agent)
 		cause, failed := causes[agent]
-		ids, issue, why := a.modelMenuEntry(agent, ag, cause, failed)
+		menu := a.modelMenuEntry(agent, ag, cause, failed)
+		ids, issue, why := menu.ids, menu.issue, menu.why
 		fmt.Println(p.Bold(titleName(agent)))
 		// Wrap the PLAIN ids, then style the separator — ANSI must never count toward a width.
 		for _, row := range wrapModelIDs(ids, width) {
@@ -176,21 +182,37 @@ func (a *app) agentModels(agent string, ag agents.Agent) ([]string, bool) {
 // could not (cause is its reason, "" when the error says nothing useful) — so a forced refresh
 // that fails is never silent, even over a list still inside its refresh age. A catalog that is
 // current and was not just refused says nothing: upkeep that worked is not news.
-func (a *app) modelMenuEntry(agent string, ag agents.Agent, cause string, failed bool) (ids []string, issue, why string) {
+func (a *app) modelMenuEntry(agent string, ag agents.Agent, cause string, failed bool) modelMenu {
 	mc, _ := loadModelsCache(a.cfg, agent)
 	now := time.Now()
 	ids, cached := modelChoices(mc, ag, now)
-	if !failed && mc.current(now) {
-		return ids, "", ""
-	}
-	issue = "Could not refresh. Showing example models"
+	menu := modelMenu{ids: ids, list: "examples"}
 	if cached {
-		issue = "Could not refresh. Showing the list saved " + ui.Ago(mc.FetchedAt)
+		menu.list, menu.fetchedAt = "saved", mc.FetchedAt
+	}
+	if !failed && mc.current(now) {
+		menu.list = "catalog"
+		return menu
+	}
+	menu.issue = "Could not refresh. Showing example models"
+	if cached {
+		menu.issue = "Could not refresh. Showing the list saved " + ui.Ago(mc.FetchedAt)
 	}
 	if cause == "" {
 		cause = mc.AttemptError // an earlier failure, still inside its retry window
 	}
-	return ids, issue, cause
+	menu.why = cause
+	return menu
+}
+
+// modelMenu is one agent's block as data, which the menu and --json both render. list names the
+// kind of ids: "catalog" (fetched and current), "saved" (an older fetched list, fetchedAt) or
+// "examples" (the ids bundled with this release). issue and why are the menu's warning, if any.
+type modelMenu struct {
+	ids        []string
+	list       string
+	fetchedAt  time.Time
+	issue, why string
 }
 
 // refreshDueCatalogs brings the catalogs cmdModels is about to render up to date, and returns the

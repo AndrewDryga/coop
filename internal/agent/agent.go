@@ -86,6 +86,9 @@ type EffortSpec struct {
 	Aliases    []string
 	Assignment string
 	Settings   bool
+	// Levels are the efforts Coop knows the agent takes, for a program to offer; nil when the
+	// agent's own CLI judges the level.
+	Levels []string
 	// Validate refuses an effort the agent cannot express for model, naming the choices that work.
 	// Nil passes every level through for the agent's own CLI to judge. A Settings agent needs it:
 	// its CLI never sees the level, so a bad one would otherwise be silently dropped.

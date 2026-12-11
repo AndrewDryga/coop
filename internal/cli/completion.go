@@ -312,17 +312,22 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 			return []string{"default", "rm", "export", "import"}
 		}
 		return []string{"import"}
-	case "login", "models":
+	case "login":
 		if len(prev) == 1 {
 			return agents.Names()
 		}
+	case "models":
+		if len(prev) == 1 {
+			return appendCompletionCandidates(agents.Names(), modelsOptions)
+		}
+		return modelsOptions
 	case "completion":
 		if len(prev) == 1 {
 			return []string{"bash", "zsh"}
 		}
 	case "presets":
 		if len(prev) == 1 {
-			return appendCompletionCandidates([]string{"init"}, a.presetCandidates())
+			return appendCompletionCandidates([]string{"init", "--json"}, a.presetCandidates())
 		}
 	case "sessions":
 		if len(prev) == 1 {

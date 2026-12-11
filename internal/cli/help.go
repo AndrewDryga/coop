@@ -830,12 +830,13 @@ Remove account: coop help credentials rm`,
 	"models": `coop models: list models available to each agent
 
 Usage:
-  coop models [antigravity|claude|codex|grok] [--refresh]
+  coop models [antigravity|claude|codex|grok] [--refresh] [--json]
 
 LIST MODELS
   coop models                   all agents
   coop models claude            Claude only
   coop models claude --refresh  refresh Claude models list now
+  coop models --json            print the lists and known efforts for scripts
 
 USE A MODEL
   Put :model after the agent name. This works anywhere Coop accepts a target.
@@ -970,7 +971,7 @@ Learn how presets work: coop help presets`,
 	"presets": `coop presets: configure multiple models and providers to work together
 
 Usage:
-  coop presets                      list presets
+  coop presets [--json]             list project and global presets
   coop presets <name>               show a preset
   coop presets <name> --export-job  export a global preset for a controller
   coop presets init [<name>]        create a preset (default: frontier)

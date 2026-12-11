@@ -786,7 +786,7 @@ func (claudeAgent) ModelEnv() string { return "ANTHROPIC_MODEL" }
 
 // Effort: Claude Code takes --effort <level> (low/medium/high/xhigh/max) on its command.
 func (claudeAgent) Effort() EffortSpec {
-	return EffortSpec{Flag: "--effort", Validate: validateClaudeEffort}
+	return EffortSpec{Flag: "--effort", Levels: claudeEfforts, Validate: validateClaudeEffort}
 }
 
 // claudeEfforts are the levels the pinned Claude Code lists for --effort (2.1.335). It only warns

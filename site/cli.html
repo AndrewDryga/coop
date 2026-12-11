@@ -537,12 +537,13 @@ Remove account: coop help credentials rm</code></pre></div></section><section cl
 EXAMPLES
   coop credentials codex build import
   coop credentials codex work export</code></pre></div></section><section class="doc-section reference-section" id="coop-models-list-models-available-to-each-agent"><h2>coop models: list models available to each agent</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop models: list models available to each agent code example" tabindex="0"><code>Usage:
-  coop models [antigravity|claude|codex|grok] [--refresh]
+  coop models [antigravity|claude|codex|grok] [--refresh] [--json]
 
 LIST MODELS
   coop models                   all agents
   coop models claude            Claude only
   coop models claude --refresh  refresh Claude models list now
+  coop models --json            print the lists and known efforts for scripts
 
 USE A MODEL
   Put :model after the agent name. This works anywhere Coop accepts a target.
@@ -628,7 +629,7 @@ EXAMPLES
   coop presets init review
 
 Learn how presets work: coop help presets</code></pre></div></section><section class="doc-section reference-section" id="coop-presets-configure-multiple-models-and-providers-to-work-together"><h2>coop presets: configure multiple models and providers to work together</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop presets: configure multiple models and providers to work together code example" tabindex="0"><code>Usage:
-  coop presets                      list presets
+  coop presets [--json]             list project and global presets
   coop presets &lt;name&gt;               show a preset
   coop presets &lt;name&gt; --export-job  export a global preset for a controller
   coop presets init [&lt;name&gt;]        create a preset (default: frontier)

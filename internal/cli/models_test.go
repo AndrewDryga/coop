@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -215,5 +216,61 @@ func TestProbeBoxRuntimeNamesTheRuntimeLikeOtherCommands(t *testing.T) {
 	var fetch modelFetchError
 	if err := a.probeBoxRuntime(); !errors.As(err, &fetch) || fetch.cause != "Docker is unavailable." {
 		t.Errorf("probeBoxRuntime = %v, want the cause \"Docker is unavailable.\"", err)
+	}
+}
+
+// coop models --json prints the menu's blocks for a program: every agent with its ids, which kind
+// of list they are, the standing default, and the efforts Coop knows. A failed refresh says why;
+// an unknown option or agent is still refused.
+func TestModelsJSON(t *testing.T) {
+	a := modelsApp(t)
+	t.Setenv("COOP_CLAUDE_MODEL", "fable")
+	raw := captureStdout(t, func() {
+		if code, err := a.cmdModels([]string{"--json"}); code != 0 || err != nil {
+			t.Fatalf("cmdModels(--json) = (%d, %v)", code, err)
+		}
+	})
+	var doc modelsJSON
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, raw)
+	}
+	if doc.Version != 1 || len(doc.Agents) != len(agents.Names()) {
+		t.Fatalf("doc = %+v, want version 1 and every agent", doc)
+	}
+	byAgent := map[string]modelsAgentJS{}
+	for _, entry := range doc.Agents {
+		byAgent[entry.Agent] = entry
+		if len(entry.Models) == 0 || entry.List != "examples" || entry.RefreshError == "" || !entry.Effort {
+			t.Errorf("%s = %+v, want example ids, the refresh failure and effort", entry.Agent, entry)
+		}
+	}
+	claude := byAgent["claude"]
+	if claude.DefaultModel != "fable" || strings.Join(claude.Efforts, ",") != "low,medium,high,xhigh,max" {
+		t.Errorf("claude = %+v, want its default and known efforts", claude)
+	}
+	if codex := byAgent["codex"]; codex.Efforts != nil {
+		t.Errorf("codex efforts = %v, want none: its CLI judges the level", codex.Efforts)
+	}
+
+	// A fetched catalog is reported as one, with its time.
+	a.acpModels = func(string) ([]agents.Model, error) { return []agents.Model{{ID: "claude-live"}}, nil }
+	raw = captureStdout(t, func() {
+		if code, err := a.cmdModels([]string{"claude", "--json", "--refresh"}); code != 0 || err != nil {
+			t.Fatalf("cmdModels(claude --json --refresh) = (%d, %v)", code, err)
+		}
+	})
+	doc = modelsJSON{}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, raw)
+	}
+	if len(doc.Agents) != 1 || doc.Agents[0].List != "catalog" || doc.Agents[0].FetchedAt == nil ||
+		strings.Join(doc.Agents[0].Models, ",") != "claude-live" || doc.Agents[0].RefreshError != "" {
+		t.Errorf("fetched claude = %+v, want the current catalog", doc.Agents)
+	}
+
+	for _, args := range [][]string{{"--jsn"}, {"borg", "--json"}} {
+		if code, err := a.cmdModels(args); code != 2 || err == nil {
+			t.Errorf("cmdModels(%v) = (%d, %v), want (2, error)", args, code, err)
+		}
 	}
 }

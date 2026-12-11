@@ -648,3 +648,58 @@ func TestPresetJobExportReadsOnlyTheConfiguredGlobalRecipe(t *testing.T) {
 		t.Fatalf("export changed the global recipe: %s", raw)
 	}
 }
+
+// coop presets --json lists every preset a run here can name, project and global, with where it
+// lives and what it runs; a broken preset carries its problem instead of being dropped.
+func TestCmdPresetsJSON(t *testing.T) {
+	repo := presetsRepo(t)
+	global := t.TempDir()
+	t.Setenv("COOP_PRESETS_DIR", global)
+	for name, spec := range map[string]string{
+		"review":   "lead: {agent: codex/high}\nroles:\n  reader: {mode: consult, agent: claude:opus}\n",
+		"frontier": "lead: {agent: grok}\n", // shadowed by the project's frontier
+	} {
+		dir := filepath.Join(global, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "preset.yaml"), []byte(spec), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+	raw := captureStdout(t, func() {
+		if code, err := a.cmdPresets([]string{"--json"}); code != 0 || err != nil {
+			t.Fatalf("cmdPresets(--json) = (%d, %v)", code, err)
+		}
+	})
+	var doc presetsJSON
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, raw)
+	}
+	if doc.Version != 1 || len(doc.Presets) != 3 {
+		t.Fatalf("doc = %s, want broken, frontier and review", raw)
+	}
+	broken, frontier, review := doc.Presets[0], doc.Presets[1], doc.Presets[2]
+	repo, err := filepath.EvalSymlinks(repo) // the repository resolves to its real path (macOS /private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if broken.Name != "broken" || !strings.Contains(broken.Error, "The lead needs an agent.") || broken.Lead != nil ||
+		broken.Path != filepath.Join(repo, ".agent", "presets", "broken", "preset.yaml") {
+		t.Errorf("broken = %+v, want its path and problem", broken)
+	}
+	if frontier.Source != "project" || strings.Join(frontier.Lead, ",") != "claude:claude-fable-5@work,codex:gpt-5.6-sol/xhigh" ||
+		len(frontier.Roles) != 2 || frontier.Roles[1].Name != "fast" || frontier.Roles[1].Mode != "delegate" || frontier.Error != "" {
+		t.Errorf("frontier = %+v, want the project preset with its roles", frontier)
+	}
+	if review.Source != "global" || review.Path != filepath.Join(global, "review", "preset.yaml") ||
+		strings.Join(review.Lead, ",") != "codex/high" || len(review.Roles) != 1 ||
+		strings.Join(review.Roles[0].Targets, ",") != "claude:opus" {
+		t.Errorf("review = %+v, want the global preset", review)
+	}
+
+	if code, err := a.cmdPresets([]string{"frontier", "--json"}); code != 2 || err == nil {
+		t.Errorf("presets <name> --json = (%d, %v), want a usage error", code, err)
+	}
+}

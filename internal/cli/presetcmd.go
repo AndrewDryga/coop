@@ -34,6 +34,9 @@ func (a *app) cmdPresets(args []string) (int, error) {
 	if len(args) > 0 && args[0] == "init" {
 		return a.presetsInit(repo, args[1:])
 	}
+	if len(args) == 1 && args[0] == "--json" {
+		return 0, a.printPresetsJSON(repo)
+	}
 	for i, arg := range args {
 		if i > 0 || strings.HasPrefix(arg, "-") { // a dash word is an option, never a preset's name
 			return 2, extraArgErr(arg, "coop presets", "coop presets [init] [<preset>]", nil)
