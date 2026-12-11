@@ -68,7 +68,8 @@
 - **`coop loop --task <id>` works the tasks you name.** The loop works only those tasks, in the
   order given, and then pauses as `--max-tasks` does. Repeat the option for more. It refuses a task
   that is done, blocked or unknown before any box starts, and can't be combined with `--max-tasks`
-  or `--review-only`.
+  or `--review-only`. While an earlier loop's final review covers a task you did not name, it is
+  refused and names the command that finishes that review.
 
 - **`coop net blocked --json` includes the rule to add** in `fix`, the same entry the command
   prints for a person.

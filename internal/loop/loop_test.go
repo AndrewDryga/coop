@@ -123,6 +123,19 @@ func TestLoopTaskLimitCountsSettledTasks(t *testing.T) {
 }
 
 // A --task run works its chosen tasks in the order given and nothing else.
+// A pending review of the named tasks only is part of the --task run; one that covers another task
+// would make the run work it, so the run is refused and pointed at the command that finishes it.
+func TestChosenTasksRefusedWhileAReviewCoversAnotherTask(t *testing.T) {
+	if err := refuseReviewOutsideChosen([]string{"a"}, []string{"a", "b"}, "coop loop claude"); err != nil {
+		t.Fatalf("a review of a named task refused the run: %v", err)
+	}
+	err := refuseReviewOutsideChosen([]string{"a", "p"}, []string{"a"}, "coop loop claude")
+	var usage *ui.UsageError
+	if !errors.As(err, &usage) || !strings.Contains(usage.Cause, "covers p,") || usage.Rows[0][1] != "coop loop claude" {
+		t.Fatalf("refusal = %#v", err)
+	}
+}
+
 func TestChosenTasksAreWorkedInOrderAndNothingElse(t *testing.T) {
 	limit := chooseTasks([]string{"second", "first"})
 	if !limit.enabled() || limit.nextChosen() != "second" || limit.exhausted() {

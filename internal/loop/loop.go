@@ -852,6 +852,13 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		completedThisRun[id] = true
 	}
 	resumingPendingReview := len(pendingReview.Subjects) > 0
+	// A pending final review is worked before anything else. A --task run whose review covers a
+	// task it does not name would work that task first, so it waits until the review is settled.
+	if limit.only {
+		if err := refuseReviewOutsideChosen(pendingReviewIDs(pendingReview), spec.OnlyTasks, continueCmd); err != nil {
+			return 1, err
+		}
+	}
 	pendingReopened := pendingReviewIDs(pendingReview, tasks.PendingReviewReopened)
 	earlierReopened := slices.Clone(pendingReopened) // reopened by an earlier run's review
 	announcePendingFinalReview(

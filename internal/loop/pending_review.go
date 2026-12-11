@@ -211,6 +211,18 @@ func withoutReviewIDs(all, excluded []string) []string {
 	return out
 }
 
+// refuseReviewOutsideChosen refuses a --task run while a pending final review covers a task the run
+// does not name: that review runs first, so the run would work the task.
+func refuseReviewOutsideChosen(pending, chosen []string, continueCmd string) error {
+	other := slices.DeleteFunc(slices.Clone(pending), func(id string) bool { return slices.Contains(chosen, id) })
+	if len(other) == 0 {
+		return nil
+	}
+	return ui.CommandFailed("A final review from an earlier loop is still pending",
+		fmt.Sprintf("It covers %s, which --task does not name, and it runs before the named tasks.", strings.Join(other, ", ")),
+		[2]string{"Finish the review:", strings.TrimSpace(continueCmd)})
+}
+
 func announcePendingFinalReview(ids []string, continueCommand string) {
 	if len(ids) == 0 {
 		return
