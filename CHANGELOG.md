@@ -15,6 +15,11 @@
   that is done, blocked or unknown before any box starts, and can't be combined with `--max-tasks`
   or `--review-only`.
 
+- **`coop fork review` says why it cannot read an older-format fork.** A fork folder with no branch
+  named after the fork failed with only "git fetch: exit status 128". It now names the cause and
+  the commands to see its commits, keep them on a branch, or delete the fork. A fetch that fails
+  for another reason shows Git's own message.
+
 - **`coop status --watch` sees a push at once.** It printed a pushed branch as still ahead until
   the next timed reread.
 

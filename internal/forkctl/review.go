@@ -24,7 +24,27 @@ import (
 // rebase is not a fast-forward of the prior review ref. --no-tags, because Git otherwise copies
 // every tag the box made on that history into the parent, where a build or `git push --tags` uses it.
 func gitFetchInto(repo, ws, name string) error {
-	return forkspace.GitRun(repo, "fetch", "--quiet", "--no-tags", ws, "+"+name+":review/"+name)
+	if err := requireForkBranch(ws, name); err != nil {
+		return err
+	}
+	_, err := forkspace.GitOutput(repo, "fetch", "--quiet", "--no-tags", ws, "+"+name+":review/"+name)
+	return err
+}
+
+// requireForkBranch refuses a fork folder with no branch named after the fork. An older fork
+// format made the folder a Git worktree of the project on a detached HEAD, and Git's own refusal
+// to fetch it does not say that.
+func requireForkBranch(ws, name string) error {
+	if _, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); err == nil {
+		return nil
+	}
+	return ui.CommandFailed(
+		fmt.Sprintf("Fork %q has no branch named %s", name, name),
+		"Its folder is in an older fork format, so Coop cannot read its commits.",
+		[2]string{"Its commits:", shellLine([]string{"git", "-C", ws, "log", "--oneline", "-5"})},
+		[2]string{"Keep its work on a branch:", shellLine([]string{"git", "-C", ws, "switch", "-c", name})},
+		[2]string{"Or delete the fork:", "coop fork rm " + name},
+	)
 }
 
 // forkReviewCandidate is a disposable, rebased view of a fork. base remains the parent commit the
