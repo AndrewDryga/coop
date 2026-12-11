@@ -72,6 +72,10 @@ type statusRun struct {
 	Target string                         `json:"target,omitempty"`
 	Stage  string                         `json:"stage,omitempty"`
 	Roles  []forkspace.ExecutionFactsRole `json:"roles,omitempty"`
+	// A loop box's run usage over the stages finished before it started (forkspace.ExecutionFacts).
+	TokensIn        *int     `json:"tokens_in,omitempty"`
+	TokensOut       *int     `json:"tokens_out,omitempty"`
+	ReportedCostUSD *float64 `json:"reported_cost_usd,omitempty"`
 }
 
 // statusLoop is a background loop: running, or ended with ExitCode (coop help loop lists them) and,
@@ -460,6 +464,7 @@ func (a *app) statusDocument(repo string) statusJSON {
 		}
 		if f, ok := facts[record.ID]; ok {
 			run.Agent, run.Target, run.Stage, run.Roles = f.Agent, f.Target, f.Stage, f.Roles
+			run.TokensIn, run.TokensOut, run.ReportedCostUSD = f.TokensIn, f.TokensOut, f.ReportedCostUSD
 		}
 		doc.Runs = append(doc.Runs, run)
 	}

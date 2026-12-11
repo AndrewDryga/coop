@@ -173,7 +173,8 @@ type RunSpec struct {
 	ActivityRole             forkspace.ExecutionRole
 	ActivityTask             *forkspace.ExecutionTaskRef
 	ActivitySource           string
-	ActivityStage            string // a loop's box: work or review, for coop status (forkspace.ExecutionFacts)
+	ActivityStage            string              // a loop's box: work or review, for coop status (forkspace.ExecutionFacts)
+	ActivityUsage            *forkspace.RunUsage // a loop's box: the run's usage before it, for coop status
 	ActivityReservationOwner string
 	SessionStoreID           string // authenticated session daemon's stable owner namespace
 	activityID               string
@@ -3640,6 +3641,10 @@ func executionFacts(cfg *config.Config, spec RunSpec, id string) forkspace.Execu
 		lead.Accounts = []string{account}
 	}
 	facts := forkspace.ExecutionFacts{ID: id, Agent: spec.Agent, Target: lead.String(), Stage: spec.ActivityStage}
+	if usage := spec.ActivityUsage; usage != nil {
+		in, out := usage.TokensIn, usage.TokensOut
+		facts.TokensIn, facts.TokensOut, facts.ReportedCostUSD = &in, &out, usage.ReportedCostUSD
+	}
 	if spec.Preset != nil {
 		for i := range spec.Preset.Roles {
 			role := &spec.Preset.Roles[i]

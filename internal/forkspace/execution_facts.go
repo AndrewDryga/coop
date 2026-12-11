@@ -23,6 +23,18 @@ type ExecutionFacts struct {
 	Target string               `json:"target,omitempty"`
 	Stage  string               `json:"stage,omitempty"` // work or review, for a loop's box
 	Roles  []ExecutionFactsRole `json:"roles,omitempty"`
+	// The loop run's usage over the stages it finished before this box started, as the stages'
+	// result events reported it. Absent until a stage finished, and the cost absent until a stage
+	// reported one.
+	TokensIn        *int     `json:"tokens_in,omitempty"`
+	TokensOut       *int     `json:"tokens_out,omitempty"`
+	ReportedCostUSD *float64 `json:"reported_cost_usd,omitempty"`
+}
+
+// RunUsage is a loop run's usage so far, as ExecutionFacts carries it.
+type RunUsage struct {
+	TokensIn, TokensOut int
+	ReportedCostUSD     *float64
 }
 
 // ExecutionFactsRole is one role the lead can hand work to: its name as the preset writes it, its

@@ -188,6 +188,7 @@ func (c *Control) recordStage(repo, run, stage, outcome string, tgt agents.Targe
 	cnt, _, _ := tasks.QueueProgress(hosts)
 	rec := buildStageRecord(run, stage, outcome, c.version, tgt, start, time.Now(), exit, retries, reopened, headBefore, forkspace.GitOut(repo, "rev-parse", "HEAD"), cnt, finished, gateFiles)
 	rec.NetworkRunID = c.net.runID()
+	c.addUsage(res)
 	if res != nil { // the box run's result-event tally (nil for stages that had no stream-json result)
 		rec.CostUSD, rec.InTok, rec.OutTok = res.CostUSD, res.InTok, res.OutTok
 		rec.FreshInTok, rec.CacheWriteTok, rec.CacheReadTok = res.FreshInTok, res.CacheWriteTok, res.CacheReadTok

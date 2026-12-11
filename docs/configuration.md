@@ -508,8 +508,10 @@ Each of `runs` is a box running now: its `id`, `kind` (`local-loop`, `fork-loop`
 `acp`, `review`, `gate` and others), `workspace`, `fork`, `task`, `started_at` and, when the box
 runs an agent, who works in it: `agent`, `target` (`agent:model/effort@account`), `stage` (`work`
 or `review`, for a loop's box) and `roles`, each with its `name`, `mode` (`consult`, `delegate` or
-`native`) and `target`. A background loop's own process is listed there too, with `kind`
-`local-loop` and `role` `detached-worker`.
+`native`) and `target`. A loop's box also has the run's `tokens_in` and `tokens_out` over the
+stages it finished before this box started, and `reported_cost_usd` once a provider reported a
+cost. Before the run's first stage finished they are absent, not zero. A background loop's own
+process is listed there too, with `kind` `local-loop` and `role` `detached-worker`.
 
 `loop` is the project's background loop (`coop loop -d`), left out when none has run: `running`,
 `pid`, `started_at` and `log`, the file `coop loop logs` prints. Once it ended, `running` is false

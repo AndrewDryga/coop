@@ -123,6 +123,44 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 	}
 }
 
+// A running loop box reports the run's tokens and cost from its facts, and a box with none shows
+// none rather than zero.
+func TestStatusRunsReportUsage(t *testing.T) {
+	repo := initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv(forkspace.TestExecutionRegistryRootEnv, t.TempDir())
+	used, err := forkspace.BeginExecution(repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionLocalLoop, Role: forkspace.ExecutionRoleSandbox, Workspace: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = forkspace.EndExecution(repo, used) })
+	fresh, err := forkspace.BeginExecution(repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionLocalLoop, Role: forkspace.ExecutionRoleSandbox, Workspace: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = forkspace.EndExecution(repo, fresh) })
+	in, out, cost := 1200, 300, 0.42
+	if err := forkspace.WriteExecutionFacts(repo, forkspace.ExecutionFacts{ID: used.ID, Agent: "claude", TokensIn: &in, TokensOut: &out, ReportedCostUSD: &cost}); err != nil {
+		t.Fatal(err)
+	}
+	if err := forkspace.WriteExecutionFacts(repo, forkspace.ExecutionFacts{ID: fresh.ID, Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: freshConfig(t)}
+	doc := a.statusDocument(repo)
+	byID := map[string]string{}
+	for _, run := range doc.Runs {
+		body, _ := json.Marshal(run)
+		byID[run.ID] = string(body)
+	}
+	if got := byID[used.ID]; !strings.Contains(got, `"tokens_in":1200,"tokens_out":300,"reported_cost_usd":0.42`) {
+		t.Errorf("a box after a finished stage = %s", got)
+	}
+	if got := byID[fresh.ID]; got == "" || strings.Contains(got, "tokens_") || strings.Contains(got, "cost") {
+		t.Errorf("a box before any finished stage = %q", got)
+	}
+}
+
 // A done task lists the commits that name it in their Coop-Task trailer, with their line counts,
 // even when it was marked done after the HEAD the log was first read at. A linked worktree says
 // whose it is, whether it has changes, and what its upstream lacks.

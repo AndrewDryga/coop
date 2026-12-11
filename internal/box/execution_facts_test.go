@@ -5,6 +5,7 @@ import (
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/preset"
 )
 
@@ -30,5 +31,13 @@ func TestExecutionFactsNameTheLeadAndItsRoles(t *testing.T) {
 	facts = executionFacts(cfg, RunSpec{Agent: "codex", Peers: []agents.Target{{Provider: "claude"}}}, "id")
 	if len(facts.Roles) != 1 || facts.Roles[0].Name != "claude" || facts.Roles[0].Mode != "consult" {
 		t.Errorf("peer roles = %+v", facts.Roles)
+	}
+	if facts.TokensIn != nil || facts.TokensOut != nil || facts.ReportedCostUSD != nil {
+		t.Errorf("a box with no run usage shows %+v", facts)
+	}
+	cost := 1.5
+	facts = executionFacts(cfg, RunSpec{Agent: "codex", ActivityUsage: &forkspace.RunUsage{TokensIn: 7, TokensOut: 3, ReportedCostUSD: &cost}}, "id")
+	if facts.TokensIn == nil || *facts.TokensIn != 7 || facts.TokensOut == nil || *facts.TokensOut != 3 || facts.ReportedCostUSD == nil || *facts.ReportedCostUSD != 1.5 {
+		t.Errorf("usage facts = %+v", facts)
 	}
 }

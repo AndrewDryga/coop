@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop status --json` shows a loop's tokens and cost so far.** Each box of a running loop has
+  the run's `tokens_in`, `tokens_out` and `reported_cost_usd` over the stages it finished, as the
+  providers reported them.
+
 - **`coop loop -d` runs the loop in the background.** It returns at once and needs no terminal.
   Follow the output with `coop loop logs --follow` and stop it with `coop loop stop`. `coop status
   --json` shows it in a new `loop` field: running, or its exit status and error once it ended, such

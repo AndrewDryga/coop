@@ -538,6 +538,7 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	// measurable. Best-effort throughout; a telemetry hiccup never touches the work.
 	runid := randid.Hex(8)
 	c.runID = runid
+	c.usage = nil
 	c.loopNote = nil
 	if !candidatePass { // a candidate pass holds no task, so it leaves the last run's note
 		c.loopNote = tasks.NoteLoopRun(hosts, runid)

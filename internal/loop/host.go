@@ -14,6 +14,7 @@ package loop
 import (
 	"io"
 	"os"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -116,6 +117,10 @@ type Control struct {
 	streamOff      bool   // an open failure disables best-effort tracing for the rest of the run
 	reuseServices  bool   // the current work box may inspect the unchanged run-owned stack without another Compose up
 	startRecorded  bool   // the first box launch has created the start record coop eval asked for (or tried to)
+	// usage totals the stages this run finished (recordStage), nil before the first, so each next
+	// box's facts can show it in coop status. usageMu guards it: stages may end side by side.
+	usage   *forkspace.RunUsage
+	usageMu sync.Mutex
 
 	// loopNote is what coop tasks watch reads about this run beside its leases: a stop, a limit wait.
 	loopNote *tasks.LoopNote
@@ -129,6 +134,43 @@ type Control struct {
 	boxRun func(box.RunSpec) (int, error)
 }
 
+// usageSoFar is a copy of the run's usage total, nil before a stage finished.
+func (c *Control) usageSoFar() *forkspace.RunUsage {
+	c.usageMu.Lock()
+	defer c.usageMu.Unlock()
+	if c.usage == nil {
+		return nil
+	}
+	usage := *c.usage
+	if usage.ReportedCostUSD != nil {
+		cost := *usage.ReportedCostUSD
+		usage.ReportedCostUSD = &cost
+	}
+	return &usage
+}
+
+// addUsage counts a finished stage's result into the run's total. The cost counts only when the
+// provider reported one, so a run on a provider that never does shows no cost rather than $0.
+func (c *Control) addUsage(res *iterResult) {
+	if res == nil {
+		return
+	}
+	c.usageMu.Lock()
+	defer c.usageMu.Unlock()
+	if c.usage == nil {
+		c.usage = &forkspace.RunUsage{}
+	}
+	c.usage.TokensIn += res.InTok
+	c.usage.TokensOut += res.OutTok
+	if validReportedCost(res.ReportedCostUSD) || res.CostUSD > 0 {
+		cost := res.CostUSD
+		if c.usage.ReportedCostUSD != nil {
+			cost += *c.usage.ReportedCostUSD
+		}
+		c.usage.ReportedCostUSD = &cost
+	}
+}
+
 // runBox launches one of this run's boxes. Every loop launch goes through here,
 // which is what makes "admit once, run many" a property of the code rather than
 // a convention: the frozen capture and the report hook are attached in ONE place,
@@ -137,6 +179,7 @@ func (c *Control) runBox(spec box.RunSpec) (int, error) {
 	spec.CapturedEgress = c.capture
 	spec.OnNetworkReport = c.net.record
 	spec.ReuseServices = spec.ReuseServices || c.reuseServices
+	spec.ActivityUsage = c.usageSoFar()
 	if path := c.cfg.EvalLoopStartedFile; path != "" {
 		launch := spec.OnRuntimeLaunch
 		spec.OnRuntimeLaunch = func() {
