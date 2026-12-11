@@ -4,6 +4,12 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop loop -d` runs the loop in the background.** It returns at once and needs no terminal.
+  Follow the output with `coop loop logs --follow` and stop it with `coop loop stop`. `coop status
+  --json` shows it in a new `loop` field: running, or its exit status and error once it ended, such
+  as network access it could not ask you to approve. A second loop in the same checkout is refused,
+  as before.
+
 - **`coop tasks edit <id>` sets a task's priority and labels.** `--priority high|normal|low`,
   `--label <name>` and `--no-label <name>` rewrite only those lines and `updated:` in `task.md`;
   the rest of the file stays as it was. It works on an idea in the backlog too, refuses a completed

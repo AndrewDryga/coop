@@ -508,7 +508,13 @@ Each of `runs` is a box running now: its `id`, `kind` (`local-loop`, `fork-loop`
 `acp`, `review`, `gate` and others), `workspace`, `fork`, `task`, `started_at` and, when the box
 runs an agent, who works in it: `agent`, `target` (`agent:model/effort@account`), `stage` (`work`
 or `review`, for a loop's box) and `roles`, each with its `name`, `mode` (`consult`, `delegate` or
-`native`) and `target`.
+`native`) and `target`. A background loop's own process is listed there too, with `kind`
+`local-loop` and `role` `detached-worker`.
+
+`loop` is the project's background loop (`coop loop -d`), left out when none has run: `running`,
+`pid`, `started_at` and `log`, the file `coop loop logs` prints. Once it ended, `running` is false
+and it adds `ended_at`, `exit_code` (as listed in `coop help loop`) and, when it failed or was
+refused, `error`, the reason its log ends with.
 
 `branch` is the checked-out branch, its `upstream`, and `ahead`: the commits the upstream does not
 have, newest first, each with `id`, `subject`, `signed` and `committed_at`. A commit counts as

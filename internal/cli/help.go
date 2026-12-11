@@ -641,7 +641,8 @@ OPTIONS
                   only this one
 
   The state is the project's task queues and tasks, its forks, the boxes
-  running now and who works in each, the branch's unpushed commits, what new
+  running now and who works in each, its background loop (coop loop -d)
+  and how it ended, the branch's unpushed commits, what new
   runs may reach, the command a merge runs as the project's checks, and the
   accounts. Each part has the fields of that command's own --json form.
   Account usage is not included, because reading it takes seconds: use
@@ -1773,6 +1774,8 @@ FALSE POSITIVES
 	"loop": `coop loop: let agents work through your task queue
 
 Usage: coop loop [<target|preset>] [<options>]
+       coop loop logs [--follow]
+       coop loop stop
 
 HOW IT WORKS
   A fresh agent works on each task, then a final review checks the work and
@@ -1794,6 +1797,7 @@ OPTIONS
   --no-preflight         skip that check
   --no-mcp               run without configured MCP servers
   --debug-on-fail        open a box shell after a failure; retry when you exit
+  -d, --detach           run the loop in the background
 ` + networkOptionRows + `
 
   --max-tasks pauses before the final review. The limit must be positive.
@@ -1814,6 +1818,16 @@ STOP AND CONTINUE
   Press it again to stop immediately. Run the same command to continue.
   Without a terminal, SIGINT does the same. SIGTERM and SIGHUP stop immediately.
   For a background fork loop: coop fork stop <name>
+
+RUN IN THE BACKGROUND
+  coop loop claude -d       start the loop and return at once
+  coop loop logs --follow   follow its output
+  coop loop stop            stop it immediately
+
+  A background loop never asks for input. Anything that needs you, such as
+  network access to approve, stops it. coop status --json shows it running,
+  or its exit status and error once it ends. One loop runs per checkout,
+  in the background or not.
 
 CONFIGURE STEPS: .agent/loop.yaml
   preflight  optional queue check before starting

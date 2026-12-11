@@ -26,7 +26,7 @@ const (
 )
 
 var loopOptions = []string{
-	"--tasks", "--task", "--peer", "--review-task", "--review-only", "--max-tasks", "--preflight", "--no-preflight", "--no-mcp", "--debug-on-fail",
+	"--tasks", "--task", "--peer", "--review-task", "--review-only", "--max-tasks", "--preflight", "--no-preflight", "--no-mcp", "--debug-on-fail", "--detach",
 	"--egress", "--allow-domain", "--egress-rules",
 }
 
@@ -86,6 +86,25 @@ func parseLoopArgs(args []string, def bool) (t agents.Target, hasTarget bool, pr
 }
 
 func (a *app) cmdLoop(args []string) (int, error) {
+	if len(args) > 0 {
+		switch args[0] {
+		case "logs":
+			return a.cmdLoopLogs(args[1:])
+		case "stop":
+			return a.cmdLoopStop(args[1:])
+		}
+	}
+	args, detach, worker := takeDetachOptions(args)
+	if worker {
+		return a.runLoopWorker(args)
+	}
+	return a.startLoop(args, detach)
+}
+
+// startLoop runs `coop loop`, or with detach checks everything a run checks first and then starts
+// it in the background (detachLoop).
+func (a *app) startLoop(args []string, detach bool) (int, error) {
+	workerArgs := slices.Clone(args) // what a background worker re-parses: everything but -d
 	// The launch's own egress flags, stripped before the loop's grammar sees them
 	// and resolved ONCE by loop.Control.Run — every iteration of the drain then
 	// runs under the same frozen policy.
@@ -128,6 +147,9 @@ func (a *app) cmdLoop(args []string) (int, error) {
 	t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, err := parseLoopArgs(rest, lc.Preflight.Enabled)
 	if err != nil {
 		return 2, err
+	}
+	if detach && debugOnFail { // the shell it opens needs a terminal, which a background loop has not
+		return 2, ui.ConflictingOptions("--detach", "--debug-on-fail", loopCommand)
 	}
 	// --no-mcp: this one run mounts no MCP anywhere (the committed form is loop.yaml `mcp: false`,
 	// honored inside loop.Control.Run so fork loops get it too). Blanking MCPFile is the single switch
@@ -242,6 +264,12 @@ func (a *app) cmdLoop(args []string) (int, error) {
 	continueCmd, err := loopContinueCommand(t, hasTarget, presetName, flags, peers, options, a.network)
 	if err != nil {
 		return 2, err
+	}
+	if detach {
+		return a.detachLoop(repo, box.RunSpec{
+			Repo: repo, Image: img, Agent: agent, Preset: a.preset, Peers: peers,
+			Homes: a.cfg.Homes, Network: a.cfg.Network, Cache: a.cfg.Cache, NetworkAdmission: true,
+		}, workerArgs)
 	}
 	return a.loopctl().Run(loop.RunSpec{ // local loop: no fork label, no fork owner
 		Repo: repo, Image: img, Agent: agent,

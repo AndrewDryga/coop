@@ -104,6 +104,93 @@ func TestProviderScriptedDetachedForkLifecycle(t *testing.T) {
 	})
 }
 
+// coop loop -d runs the project's own loop in the background: it returns once the worker is
+// recorded, refuses a second loop in the checkout, shows in coop status --json with its box's task
+// and stage, and coop loop stop ends it and leaves the note of how it ended.
+func TestProviderScriptedDetachedLoopLifecycle(t *testing.T) {
+	suite := newDirectProcessSuite(t)
+	provider := suite.providers[0]
+	resetLoopProcessRepo(t, suite)
+	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
+	repo := suite.layout.Repo
+	taskID := "background-task-" + provider
+	target := loopRecoveryTarget(provider, "background-model-"+provider, "work")
+	seedLoopProcessTask(t, repo, taskID)
+	suite.reset(t, loopProcessScenario{
+		Version: 6, Provider: provider, ProviderHomes: agents.Names(),
+		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{{Target: target, Stage: "work", Result: "wait"}}},
+	})
+
+	started := runDetachedCLI(t, suite, repo, suite.env, "loop", target, "--task", taskID, "--no-preflight", "--no-mcp", "-d")
+	if started.Err != nil || started.ExitCode != 0 || !strings.Contains(started.Stderr, "Started the loop in the background") ||
+		!strings.Contains(started.Stderr, "coop loop stop") {
+		t.Fatalf("start background loop = exit %d err %v\nstdout:\n%s\nstderr:\n%s\ntrace:\n%s", started.ExitCode, started.Err, started.Stdout, started.Stderr, readProcessFile(t, suite.layout.Trace))
+	}
+	t.Cleanup(func() { _ = runDetachedCLI(t, suite, repo, suite.env, "loop", "stop") })
+	ready := awaitProcessEventCount(t, suite.layout.Trace, "provider", "ready", 1)
+
+	duplicate := runDetachedCLI(t, suite, repo, suite.env, "loop", target, "--no-preflight", "--no-mcp", "-d")
+	if duplicate.ExitCode != 1 || !strings.Contains(duplicate.Stderr, "already running") {
+		t.Fatalf("second background start = exit %d err %v\nstderr:\n%s", duplicate.ExitCode, duplicate.Err, duplicate.Stderr)
+	}
+	foreground := runDetachedCLI(t, suite, repo, suite.env, "loop", target, "--no-preflight", "--no-mcp")
+	if foreground.ExitCode != 1 || !strings.Contains(foreground.Stderr, "already working") {
+		t.Fatalf("foreground start beside it = exit %d err %v\nstderr:\n%s", foreground.ExitCode, foreground.Err, foreground.Stderr)
+	}
+	if got := countProcessEvents(readProcessTrace(t, suite.layout.Trace), "provider", "ready"); got != 1 {
+		t.Fatalf("refused starts reached the provider: %d ready events", got)
+	}
+
+	type statusDoc struct {
+		Runs []struct {
+			Kind  string `json:"kind"`
+			Role  string `json:"role"`
+			Task  string `json:"task"`
+			Stage string `json:"stage"`
+		} `json:"runs"`
+		Loop *struct {
+			Running  bool `json:"running"`
+			ExitCode *int `json:"exit_code"`
+		} `json:"loop"`
+	}
+	readStatus := func() statusDoc {
+		t.Helper()
+		result := runDetachedCLI(t, suite, repo, suite.env, "status", "--json")
+		var doc statusDoc
+		if result.ExitCode != 0 || json.Unmarshal([]byte(result.Stdout), &doc) != nil {
+			t.Fatalf("status = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
+		}
+		return doc
+	}
+	doc := readStatus()
+	worker, working := false, false
+	for _, run := range doc.Runs {
+		worker = worker || (run.Kind == "local-loop" && run.Role == "detached-worker")
+		working = working || (run.Kind == "local-loop" && run.Task == taskID && run.Stage == "work")
+	}
+	if doc.Loop == nil || !doc.Loop.Running || !worker || !working {
+		t.Fatalf("status while running = %+v", doc)
+	}
+
+	stopped := runDetachedCLI(t, suite, repo, suite.env, "loop", "stop")
+	if stopped.ExitCode != 0 || !strings.Contains(stopped.Stderr, "Stopped the background loop") {
+		t.Fatalf("stop = exit %d err %v\nstderr:\n%s", stopped.ExitCode, stopped.Err, stopped.Stderr)
+	}
+	awaitProcessGone(t, ready.PID)
+	doc = readStatus()
+	if doc.Loop == nil || doc.Loop.Running || doc.Loop.ExitCode == nil || len(doc.Runs) != 0 {
+		t.Fatalf("status after stop = %+v", doc)
+	}
+	logs := runDetachedCLI(t, suite, repo, suite.env, "loop", "logs")
+	if logs.ExitCode != 0 || !strings.Contains(logs.Stdout, "Task 1 - Attempt 1") {
+		t.Fatalf("logs = exit %d\nstdout:\n%s\nstderr:\n%s", logs.ExitCode, logs.Stdout, logs.Stderr)
+	}
+	again := runDetachedCLI(t, suite, repo, suite.env, "loop", "stop")
+	if again.ExitCode != 0 || !strings.Contains(again.Stderr, "No background loop is running") {
+		t.Fatalf("second stop = exit %d\nstderr:\n%s", again.ExitCode, again.Stderr)
+	}
+}
+
 func TestProviderScriptedDetachedPresetLifecycle(t *testing.T) {
 	suite := newDirectProcessSuite(t)
 	resetForkProcessRepo(t, suite)

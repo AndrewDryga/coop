@@ -2284,6 +2284,9 @@ func TestLoopReportsUsageBeforeRuntimeDiscovery(t *testing.T) {
 		{[]string{"loop", "--max-tasks", "x"}, "Use a whole number greater than 0."},
 		{[]string{"loop", "--max-tasks", "0"}, "Use a whole number greater than 0."},
 		{[]string{"loop", "nope:target"}, `Unknown agent "nope:target"`},
+		{[]string{"loop", "codex", "-d", "--debug-on-fail"}, `Cannot combine "--detach" and "--debug-on-fail"`},
+		{[]string{"loop", "stop", "now"}, `Unexpected argument "now"`},
+		{[]string{"loop", "logs", "--tail"}, `--tail`},
 	} {
 		code, err := a().dispatch(c.args)
 		if code != 2 || err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "runtime") {

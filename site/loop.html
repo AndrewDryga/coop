@@ -111,6 +111,7 @@
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#tasks">Tasks</a></li>
 <li><a href="#run-the-loop">Run the loop</a></li>
+<li class="reference-subsection"><a href="#run-the-loop-in-the-background">Run the loop in the background</a></li>
 <li class="reference-subsection"><a href="#when-a-task-needs-your-decision">When a task needs your decision</a></li>
 <li class="reference-subsection"><a href="#tasks-that-wait">Tasks that wait</a></li>
 <li><a href="#exit-codes">Exit codes</a></li>
@@ -257,6 +258,10 @@ coop loop claude --preflight    # first unblock answered tasks
 <td><code>--debug-on-fail</code></td>
 <td>Opens a shell in the box after a failure, in a terminal, and retries when you exit.</td>
 </tr>
+<tr>
+<td><code>-d</code>, <code>--detach</code></td>
+<td>Runs the loop in the background. See <a href="#run-the-loop-in-the-background">background loops</a>.</td>
+</tr>
 </tbody>
 </table></div></div>
 <p>The network options (<code>--egress</code>, <code>--allow-domain</code>, <code>--egress-rules</code>) work as for any run. See
@@ -268,6 +273,19 @@ task. A rate limit doesn&#39;t count as a failed attempt.</p>
 replaces the whole iteration command and turns off every other step: preflight, the review after
 each task, the final review and verify. Pass an agent or preset anyway: the box starts with that
 agent&#39;s account and network settings.</p>
+<h3 id="run-the-loop-in-the-background">Run the loop in the background</h3>
+<p><code>-d</code> starts the loop without a terminal and returns at once. The command first makes the checks a
+loop start makes, so a refusal still prints where you typed it.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run the loop in the background code example" tabindex="0"><code class="language-bash">coop loop claude --task 2026-12-01-fix-login-retries -d
+coop loop logs --follow   # its output; without --follow, what it printed so far
+coop loop stop            # stops it at once, removing its box first
+</code></pre></div>
+<p>A background loop never asks for input. When something needs you, such as network access or build
+files to approve, the loop stops and says why in its log. <code>coop status --json</code> shows the loop in
+its <code>loop</code> field: <code>running</code> while it works, and <code>exit_code</code> and <code>error</code> once it ended. Its boxes are
+listed in <code>runs</code>, with their task and stage, as a foreground loop&#39;s are. One loop runs per
+checkout, so a second start, in the background or not, is refused while one runs. <code>--debug-on-fail</code>
+needs a terminal and can&#39;t be combined with <code>-d</code>.</p>
 <h3 id="when-a-task-needs-your-decision">When a task needs your decision</h3>
 <p>When the worker can&#39;t continue without you, it blocks the task with a question, the options and
 its recommendation, and the loop continues with the other tasks. The task moves to <code>50_blocked/</code>

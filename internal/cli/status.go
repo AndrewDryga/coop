@@ -40,7 +40,10 @@ type statusJSON struct {
 	// Forks is coop fork ls --json's, without Compose service URLs.
 	Forks any `json:"forks"`
 	// Runs are the boxes running now and who works in each.
-	Runs   []statusRun   `json:"runs"`
+	Runs []statusRun `json:"runs"`
+	// Loop is the project's background loop (coop loop -d): the one running now, else how the last
+	// one ended. Its boxes are in Runs, as a foreground loop's are.
+	Loop   *statusLoop   `json:"loop,omitempty"`
 	Branch *statusBranch `json:"branch,omitempty"`
 	// Worktree is set when the project is a linked Git worktree.
 	Worktree *statusWorktree `json:"worktree,omitempty"`
@@ -69,6 +72,38 @@ type statusRun struct {
 	Target string                         `json:"target,omitempty"`
 	Stage  string                         `json:"stage,omitempty"`
 	Roles  []forkspace.ExecutionFactsRole `json:"roles,omitempty"`
+}
+
+// statusLoop is a background loop: running, or ended with ExitCode (coop help loop lists them) and,
+// when it failed or was refused, Error, the reason its log ends with.
+type statusLoop struct {
+	Running   bool       `json:"running"`
+	PID       int        `json:"pid"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	ExitCode  *int       `json:"exit_code,omitempty"`
+	Error     string     `json:"error,omitempty"`
+	Log       string     `json:"log"`
+}
+
+// statusLoopOf is the project's background loop, or nil when none has run.
+func statusLoopOf(repo string) (*statusLoop, error) {
+	loops, problems := forkspace.BackgroundLoops(repo)
+	if len(problems) > 0 {
+		return nil, errors.Join(problems...)
+	}
+	log := forkspace.LoopLogPath(repo)
+	for _, observation := range loops {
+		if observation.Running {
+			return &statusLoop{Running: true, PID: observation.Record.PID, StartedAt: observation.Record.StartedAt.UTC(), Log: log}, nil
+		}
+	}
+	exit, ok, err := forkspace.ReadLoopExit(repo)
+	if err != nil || !ok {
+		return nil, err
+	}
+	ended := exit.EndedAt.UTC()
+	return &statusLoop{PID: exit.PID, StartedAt: exit.StartedAt.UTC(), EndedAt: &ended, ExitCode: &exit.ExitCode, Error: exit.Error, Log: log}, nil
 }
 
 // statusBranch is the checked-out branch and the commits its upstream does not have.
@@ -427,6 +462,11 @@ func (a *app) statusDocument(repo string) statusJSON {
 			run.Agent, run.Target, run.Stage, run.Roles = f.Agent, f.Target, f.Stage, f.Roles
 		}
 		doc.Runs = append(doc.Runs, run)
+	}
+	if background, err := statusLoopOf(repo); err != nil {
+		problem("loop", err)
+	} else {
+		doc.Loop = background
 	}
 	if forks, err := a.forkctl().ForkStatuses(repo, false); err != nil {
 		problem("forks", err)

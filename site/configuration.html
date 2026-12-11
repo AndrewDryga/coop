@@ -1086,7 +1086,12 @@ folder), <code>dirty</code> (it has uncommitted changes or new files) and <code>
 <code>acp</code>, <code>review</code>, <code>gate</code> and others), <code>workspace</code>, <code>fork</code>, <code>task</code>, <code>started_at</code> and, when the box
 runs an agent, who works in it: <code>agent</code>, <code>target</code> (<code>agent:model/effort@account</code>), <code>stage</code> (<code>work</code>
 or <code>review</code>, for a loop&#39;s box) and <code>roles</code>, each with its <code>name</code>, <code>mode</code> (<code>consult</code>, <code>delegate</code> or
-<code>native</code>) and <code>target</code>.</p>
+<code>native</code>) and <code>target</code>. A background loop&#39;s own process is listed there too, with <code>kind</code>
+<code>local-loop</code> and <code>role</code> <code>detached-worker</code>.</p>
+<p><code>loop</code> is the project&#39;s background loop (<code>coop loop -d</code>), left out when none has run: <code>running</code>,
+<code>pid</code>, <code>started_at</code> and <code>log</code>, the file <code>coop loop logs</code> prints. Once it ended, <code>running</code> is false
+and it adds <code>ended_at</code>, <code>exit_code</code> (as listed in <code>coop help loop</code>) and, when it failed or was
+refused, <code>error</code>, the reason its log ends with.</p>
 <p><code>branch</code> is the checked-out branch, its <code>upstream</code>, and <code>ahead</code>: the commits the upstream does not
 have, newest first, each with <code>id</code>, <code>subject</code>, <code>signed</code> and <code>committed_at</code>. A commit counts as
 signed when it carries a signature, as <code>coop sign</code> decides.</p>

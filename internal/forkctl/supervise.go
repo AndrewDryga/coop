@@ -375,6 +375,13 @@ func removeCommand(path string) string {
 	return shellLine([]string{"rm", "--", path})
 }
 
+// StreamLog prints one log to w, following it when follow, and reports whether there was one: the
+// way coop fork logs prints a single fork's, for coop loop logs.
+func StreamLog(path string, follow bool, w io.Writer) (bool, error) {
+	var mu sync.Mutex
+	return streamLog(path, "", follow, w, &mu)
+}
+
 // logChunkLimit bounds how much of one log line streamLog holds. A longer line prints in pieces, so
 // a line that never ends cannot use up memory.
 const logChunkLimit = 64 << 10

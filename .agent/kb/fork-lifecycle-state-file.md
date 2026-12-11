@@ -2,8 +2,8 @@
 name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
-sources: [internal/forkspace/state_root.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
-updated: 2026-11-29
+sources: [internal/forkspace/state_root.go, internal/forkspace/loop_background.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
+updated: 2026-12-11
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
@@ -374,7 +374,18 @@ none of the successful copies or snapshot syncs lost a file. These bounded probe
 every interleaving safe: repeated omission across source hashes and copy was not observed.
 Keep the snapshot and digest checks; concurrent changes can require retrying the capture.
 
+## The project's own background loop is not this file
+
+`coop loop -d` (`internal/cli/loop_background.go`) has no `.pid` file and no lifecycle lock. Its
+worker's first act is an execution record (`local-loop`, `detached-worker`, workspace = the
+checkout), which is its pid+start token for `coop loop stop`, its row in `coop status --json`
+`runs`, and what refuses a second background start before the worker holds the checkout lock
+(`forkspace.BackgroundLoops`). Its log and the note of how it ended (`@loop.log`,
+`@loop.exit.json`) sit in the same records folder; `@` keeps them out of every fork-name scan.
+The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
+
 ## Changelog
+- 2026-12-11 — added the background-loop section (`coop loop -d`): execution record, not a pid file.
 - 2026-11-29 — measured task registry and projection readers on direct btrfs; locked the three
   pending-review scans and their writers, recorded by-name owners, immutable assignment indexes,
   private-snapshot sync and the limits of the copy measurements (task

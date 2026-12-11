@@ -90,6 +90,7 @@ coop loop claude --preflight    # first unblock answered tasks
 | `--peer <target>` | Starts a read-only peer the lead can ask. See [second opinions](agents.md#second-opinions). |
 | `--no-mcp` | Runs without your MCP servers. |
 | `--debug-on-fail` | Opens a shell in the box after a failure, in a terminal, and retries when you exit. |
+| `-d`, `--detach` | Runs the loop in the background. See [background loops](#run-the-loop-in-the-background). |
 
 The network options (`--egress`, `--allow-domain`, `--egress-rules`) work as for any run. See
 [networking](networking.md).
@@ -102,6 +103,24 @@ To run a custom command for each task, set `work.command` in `.agent/loop.yaml`.
 replaces the whole iteration command and turns off every other step: preflight, the review after
 each task, the final review and verify. Pass an agent or preset anyway: the box starts with that
 agent's account and network settings.
+
+### Run the loop in the background
+
+`-d` starts the loop without a terminal and returns at once. The command first makes the checks a
+loop start makes, so a refusal still prints where you typed it.
+
+```bash
+coop loop claude --task 2026-12-01-fix-login-retries -d
+coop loop logs --follow   # its output; without --follow, what it printed so far
+coop loop stop            # stops it at once, removing its box first
+```
+
+A background loop never asks for input. When something needs you, such as network access or build
+files to approve, the loop stops and says why in its log. `coop status --json` shows the loop in
+its `loop` field: `running` while it works, and `exit_code` and `error` once it ended. Its boxes are
+listed in `runs`, with their task and stage, as a foreground loop's are. One loop runs per
+checkout, so a second start, in the background or not, is refused while one runs. `--debug-on-fail`
+needs a terminal and can't be combined with `-d`.
 
 ### When a task needs your decision
 

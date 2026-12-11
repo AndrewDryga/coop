@@ -196,10 +196,17 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 	case "loop":
 		if len(prev) == 1 {
 			return appendCompletionCandidates(
+				[]string{"logs", "stop"},
 				a.targetCandidates(cur, true, true),
 				a.presetCandidates(),
 				loopOptions,
-			) // `coop loop [<target|preset>]`
+			) // `coop loop [<target|preset>]`, `coop loop logs`, `coop loop stop`
+		}
+		if prev[1] == "logs" {
+			return []string{"--follow"}
+		}
+		if prev[1] == "stop" {
+			return nil
 		}
 		if len(prev) > 1 && prev[len(prev)-1] == "--max-tasks" {
 			return []string{"1", "2", "3", "5"}

@@ -70,3 +70,16 @@ func lockLoopCheckout(cfg *config.Config, repo string) (release, markStopping fu
 		return nil, nil, fmt.Errorf("another coop loop is already working %s%s — two loops in one checkout reject each other's work; wait for it to finish, or run this one in a fork: coop fork <name> <target|preset> -d", checkout, holder)
 	}
 }
+
+// CheckCheckoutFree refuses as a loop start does while another loop works repo's checkout, and
+// waits as one does for a loop that is stopping; it keeps nothing held. A background start (coop
+// loop -d) calls it so the refusal is printed where the command was typed; its worker's own loop
+// start is still the authority.
+func CheckCheckoutFree(cfg *config.Config, repo string) error {
+	release, _, err := lockLoopCheckout(cfg, repo)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
+}
