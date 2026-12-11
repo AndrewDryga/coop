@@ -1044,6 +1044,9 @@ without <code>--json</code>.</p>
 <code>approved_ssh</code> (<code>host</code>, <code>port</code>, <code>user</code>) and, when new runs wait for <code>coop approve</code>, <code>pending</code> with
 its <code>headline</code>, <code>reason</code>, <code>remedy</code>, <code>refused</code> (true when the request itself must change) and the
 rules it would <code>add</code> and <code>remove</code>.</p>
+<p>When a command run with <code>--json</code> fails, it prints one object on stdout,
+<code>{&#34;error&#34;: {&#34;headline&#34;, &#34;cause&#34;, &#34;rows&#34;, &#34;exit_code&#34;}}</code>, and exits with that code. <code>rows</code> are
+<code>[label, command]</code> pairs. The message for a person still goes to stderr.</p>
 <p><code>coop credentials --json</code> lists <code>agents</code>, each with its <code>accounts</code>: <code>account</code>, <code>default</code>,
 <code>sign_in</code> (<code>ok</code>, <code>not_signed_in</code> or <code>sign_in_again</code>), <code>login</code> (the command that fixes a sign-in
 that is not <code>ok</code>), <code>source</code> (<code>stored</code>, or <code>environment</code> for a key in the environment file) and

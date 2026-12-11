@@ -466,6 +466,10 @@ without `--json`.
 its `headline`, `reason`, `remedy`, `refused` (true when the request itself must change) and the
 rules it would `add` and `remove`.
 
+When a command run with `--json` fails, it prints one object on stdout,
+`{"error": {"headline", "cause", "rows", "exit_code"}}`, and exits with that code. `rows` are
+`[label, command]` pairs. The message for a person still goes to stderr.
+
 `coop credentials --json` lists `agents`, each with its `accounts`: `account`, `default`,
 `sign_in` (`ok`, `not_signed_in` or `sign_in_again`), `login` (the command that fixes a sign-in
 that is not `ok`), `source` (`stored`, or `environment` for a key in the environment file) and

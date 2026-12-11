@@ -7,6 +7,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -136,6 +137,7 @@ func Main(argv []string) int {
 		}
 		return reportExit(1, err)
 	}
+	jsonErrors = wantsJSON(argv)
 	box.ResolveBaseImage(cfg)
 	cfg.EnsureSettingsGitignore()
 	cfg.MoveLocalRecords()
@@ -248,6 +250,11 @@ func cmdVersion(args []string, cfg *config.Config) int {
 func reportExit(code int, err error) int {
 	if err != nil {
 		usage := asUsage(err)
+		defer func() {
+			if jsonErrors && !errors.Is(err, ui.ErrReported) {
+				printJSONError(usage, err, code)
+			}
+		}()
 		switch {
 		case usage != nil:
 			ui.PrintUsageError(usage)
@@ -269,6 +276,48 @@ func reportExit(code int, err error) int {
 		code = 1
 	}
 	return code
+}
+
+// jsonErrors is set for a command run with --json: its failure is also printed on stdout as one
+// JSON object, so a program reads why it failed without parsing the block meant for a person.
+var jsonErrors bool
+
+// wantsJSON reports --json among coop's own arguments: an argument after -- belongs to the agent.
+func wantsJSON(argv []string) bool {
+	for _, arg := range argv {
+		if arg == "--" {
+			return false
+		}
+		if arg == "--json" {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonError is the object a --json command prints on stdout when it fails.
+type jsonError struct {
+	Error jsonErrorBody `json:"error"`
+}
+
+type jsonErrorBody struct {
+	Headline string      `json:"headline"`
+	Cause    string      `json:"cause,omitempty"`
+	Rows     [][2]string `json:"rows,omitempty"` // label, then the command or sentence
+	ExitCode int         `json:"exit_code"`
+}
+
+func printJSONError(usage *ui.UsageError, err error, code int) {
+	body := jsonErrorBody{Headline: safeErrorText(err), ExitCode: code}
+	if usage != nil {
+		body.Headline, body.Cause, body.Rows = usage.Headline, usage.Cause, usage.Rows
+	}
+	if body.ExitCode <= 0 {
+		body.ExitCode = 1
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false) // rows hold commands such as coop fork <name>
+	_ = enc.Encode(jsonError{Error: body})
 }
 
 // safeErrorText is err's message with the text a box could have chosen escaped: an error can quote

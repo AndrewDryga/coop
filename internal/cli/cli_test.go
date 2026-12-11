@@ -719,3 +719,25 @@ func TestForkHelpTemplate(t *testing.T) {
 		t.Errorf("fork help should end with its own pointer:\n%s", s)
 	}
 }
+
+func TestJSONErrorIsPrintedForAJSONCommand(t *testing.T) {
+	if !wantsJSON([]string{"fork", "review", "x", "--json"}) || wantsJSON([]string{"run", "claude", "--", "--json"}) || wantsJSON([]string{"status"}) {
+		t.Fatal("wantsJSON must see --json among coop's own arguments only")
+	}
+	jsonErrors = true
+	t.Cleanup(func() { jsonErrors = false })
+	out := captureStdout(t, func() {
+		reportExit(0, ui.CommandFailed("Cannot read it", "Because.", [2]string{"Fix it:", "coop fix <name>"}))
+	})
+	want := `{"error":{"headline":"Cannot read it","cause":"Because.","rows":[["Fix it:","coop fix <name>"]],"exit_code":1}}` + "\n"
+	if out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+	out = captureStdout(t, func() { reportExit(1, errors.New("plain failure")) })
+	if !strings.Contains(out, `"headline":"plain failure"`) || !strings.Contains(out, `"exit_code":1`) {
+		t.Fatalf("plain error stdout = %q", out)
+	}
+	if out = captureStdout(t, func() { reportExit(1, ui.ErrReported) }); out != "" {
+		t.Fatalf("an error already reported printed %q", out)
+	}
+}

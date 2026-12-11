@@ -15,6 +15,10 @@
   that is done, blocked or unknown before any box starts, and can't be combined with `--max-tasks`
   or `--review-only`.
 
+- **A failing `--json` command prints its error as JSON.** It prints one object,
+  `{"error": {"headline", "cause", "rows", "exit_code"}}`, on stdout, and still prints the message
+  for a person on stderr.
+
 - **`coop fork <name> <target> -d --task <id>` takes only the tasks you name.** As with
   `coop loop --task`, a done, blocked or unknown ID is refused before the fork starts.
 
