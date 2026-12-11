@@ -97,7 +97,7 @@ const openTaskStampScan = 512
 
 // OpenTaskStamps fingerprints what changes inside a task that is not done: its task.md (a ticked
 // subtask), its decision.md (a question or its answer) and its screenshots folder with each
-// view's folder in it (a new picture). The backlog drawer is stamped as one folder. With
+// view's folder in it (a new picture). The backlog drawer is stamped with each idea's task.md. With
 // QueueStamps a poller sees every change to the open work without reading the archive.
 func OpenTaskStamps(hosts []string) string {
 	var b strings.Builder
@@ -113,6 +113,12 @@ func OpenTaskStamps(hosts []string) string {
 	}
 	for _, root := range hosts {
 		stampPath(&b, filepath.Join(root, StateBacklog))
+		// An idea's retitled or relabeled task.md changes no folder.
+		for _, name := range names(filepath.Join(root, StateBacklog)) {
+			if info, err := os.Stat(filepath.Join(root, StateBacklog, name, "task.md")); err == nil {
+				fmt.Fprintf(&b, "%s %d %d\n", filepath.Join(root, StateBacklog, name, "task.md"), info.ModTime().UnixNano(), info.Size())
+			}
+		}
 		for _, state := range []string{StateTodo, StateInProgress, StateBlocked} {
 			for _, name := range names(filepath.Join(root, state)) {
 				task := filepath.Join(root, state, name)

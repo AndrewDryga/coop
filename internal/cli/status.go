@@ -35,6 +35,8 @@ type statusJSON struct {
 	// Queues and Tasks are coop tasks watch --json's.
 	Queues []tasks.ProjectQueueSnapshot `json:"queues"`
 	Tasks  []tasks.ProjectTaskSnapshot  `json:"tasks"`
+	// Backlog is the ideas in each queue's backlog drawer.
+	Backlog []tasks.ProjectBacklogItem `json:"backlog"`
 	// Forks is coop fork ls --json's, without Compose service URLs.
 	Forks any `json:"forks"`
 	// Runs are the boxes running now and who works in each.
@@ -396,6 +398,9 @@ func (a *app) statusDocument(repo string) statusJSON {
 	snapshot := tasks.ReadProjectSnapshot(repo, a.statusQueues(repo))
 	doc.Queues, doc.Tasks = snapshot.Queues, snapshot.Tasks
 	doc.Problems = append(doc.Problems, snapshot.Problems...)
+	backlog, unread := tasks.ReadProjectBacklog(a.statusQueues(repo))
+	doc.Backlog = backlog
+	doc.Problems = append(doc.Problems, unread...)
 	facts := forkspace.ReadExecutionFacts(repo)
 	for _, observation := range snapshot.Executions {
 		if !observation.Running {

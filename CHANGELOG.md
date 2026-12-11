@@ -4,6 +4,12 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop status --json` gives each task's header, subtasks and question, and the backlog.** Each
+  task has `priority`, `labels`, `subtasks` (`done`, `text`), `updated_at` and, when blocked,
+  `decision` (`question`, `why`, `answered`). The new `backlog` lists each idea with its `labels`
+  and `updated_at`. A program no longer reads `task.md` or `decision.md` for them, and `--watch`
+  also sees an idea edited.
+
 - **`coop models --json` and `coop presets --json` print for programs.** The models list gives each
   agent's model ids, whether they are a current list, the default model and the reasoning efforts
   Coop knows. The presets list gives every preset a run here can use, project and global, with its

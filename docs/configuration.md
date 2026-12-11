@@ -484,11 +484,17 @@ billing reports are not in it.
 `coop status --json` is for a program that supervises a project, such as an editor panel or a
 dashboard: one read instead of one per command. It has `queues` and `tasks` (as in
 `coop tasks watch --json`; a task with pictures in its `screenshots/` folder lists them in
-`screenshots`, as `<view>/<file>` for a view's folder), `forks` (the `workspaces` of
+`screenshots`, as `<view>/<file>` for a view's folder), `backlog` (each idea's `queue`, `id`,
+`title`, `labels` and `updated_at`), `forks` (the `workspaces` of
 `coop fork ls --json`, without Compose service URLs), `runs`, `branch`, `network` (the `coop net --json` document), `checks`
 (`configured` and the `command` a merge runs) and `accounts` (the `coop credentials --json`
 document). A part that could not be read is left out and named in `problems`. Account usage is not
 in it, because reading it takes seconds.
+
+Each task also has `priority` (`high`, `low`, or empty for a normal task), `labels`, `subtasks`
+(each with `done` and `text`), `updated_at` (the `updated:` time in its `task.md`, or the time
+`task.md` or `decision.md` last changed when it has none) and, when it is blocked, `decision`:
+its `question`, `why` and whether it is `answered`.
 
 Each of `runs` is a box running now: its `id`, `kind` (`local-loop`, `fork-loop`, `interactive`,
 `acp`, `review`, `gate` and others), `workspace`, `fork`, `task`, `started_at` and, when the box
@@ -502,7 +508,7 @@ signed when it carries a signature, as `coop sign` decides.
 
 With `--watch`, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task's `task.md`, `decision.md`
-and `screenshots/`, the fork and running-box records, each fork's and the branch's Git log and refs,
+and `screenshots/`, each backlog idea's `task.md`, the fork and running-box records, each fork's and the branch's Git log and refs,
 and `.agent/project.yaml`, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.

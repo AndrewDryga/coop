@@ -57,8 +57,12 @@ type Item struct {
 	SubtaskLabels []string // SubtaskLabels[i] is the text of Subtasks[i]; empty for an Item built in memory
 	HasDecision   bool     // a decision.md is present (must hold iff State == blocked)
 	Priority      string   // frontmatter `priority:` as written, "" without one; see priorityRank
+	Labels        []string // frontmatter `labels:`, sanitized like the title
 	WaitsOn       string   // frontmatter `waits_on:`, the task id this one must not start before (wait.go)
 	NeedsHost     string   // frontmatter `needs_host:`, why a host session must resume this task
+	// Updated is frontmatter `updated:` when it is an RFC 3339 time, else the later modification
+	// time of task.md and decision.md: when the task last changed.
+	Updated time.Time
 	// NotBefore is frontmatter `not_before:`, the time this task must not start before (wait.go).
 	// Zero without one, and for a value that is not an RFC 3339 time: a typo must not hide a task
 	// for good, so such a task does not wait, and coop tasks lint names the value.
@@ -343,11 +347,13 @@ func parseTaskFolder(dir, state string) (Item, bool, error) {
 
 // parseTaskFolderIn is parseTaskFolder for a task folder the caller already opened as root.
 func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
-	if _, err := root.Lstat("task.md"); errors.Is(err, os.ErrNotExist) {
+	info, err := root.Lstat("task.md")
+	if errors.Is(err, os.ErrNotExist) {
 		return Item{}, false, nil
 	} else if err != nil {
 		return Item{}, false, fmt.Errorf("inspect task.md: %w", err)
 	}
+	modified := info.ModTime()
 	data, err := ReadTaskMetadataFile(root, "task.md")
 	if err != nil {
 		return Item{}, false, fmt.Errorf("read task.md: %w", err)
@@ -364,7 +370,10 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 	}
 	title = sanitizeCell(title) // task.md can be agent-authored — keep control chars/ANSI out of output
 	hasDecision := false
-	if _, err := root.Lstat("decision.md"); err == nil {
+	if info, err := root.Lstat("decision.md"); err == nil {
+		if info.ModTime().After(modified) {
+			modified = info.ModTime()
+		}
 		if _, err := ReadTaskMetadataFile(root, "decision.md"); err != nil {
 			return Item{}, false, fmt.Errorf("read decision.md: %w", err)
 		}
@@ -374,6 +383,16 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 	}
 	subtasks, labels := scanSubtasks(body)
 	notBefore, _ := parseNotBefore(fields[notBeforeField]) // zero when it does not parse: see Item.NotBefore
+	updated, err := time.Parse(time.RFC3339, fields["updated"])
+	if err != nil {
+		updated = modified
+	}
+	var taskLabels []string
+	for _, label := range FrontmatterList(content, "labels") {
+		if label = sanitizeCell(label); label != "" {
+			taskLabels = append(taskLabels, label)
+		}
+	}
 	return Item{
 		ID:            id,
 		Title:         title,
@@ -383,6 +402,8 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 		SubtaskLabels: labels,
 		HasDecision:   hasDecision,
 		Priority:      fields["priority"],
+		Labels:        taskLabels,
+		Updated:       updated,
 		WaitsOn:       sanitizeCell(strings.TrimSpace(fields[waitsOnField])),
 		NeedsHost:     sanitizeCell(strings.TrimSpace(fields[needsHostField])),
 		NotBefore:     notBefore,

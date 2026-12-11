@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 )
@@ -303,5 +304,90 @@ func TestProjectSnapshotListsATasksScreenshots(t *testing.T) {
 	}
 	if got["without"] != nil {
 		t.Errorf("a task with no screenshots/ folder lists %v", got["without"])
+	}
+}
+
+// A reader gets each task's header, checkboxes and question from the snapshot, so it need not parse
+// task.md or decision.md itself; the backlog comes with them.
+func TestProjectSnapshotReportsTaskFieldsDecisionAndBacklog(t *testing.T) {
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(repo, ".agent", "tasks")
+	write := func(rel, body string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("50_blocked/parked/task.md", "---\nid: parked\ntitle: Parked\npriority: high\nlabels: [ui, \"api\"]\nupdated: 2026-12-10T23:55:08-06:00\n---\n\n- [x] First\n- [ ] Second\n")
+	write("50_blocked/parked/decision.md", RenderDecision("parked", Decision{Question: "Which store?", Why: "Two fit.", Options: []string{"A", "B"}, Recommendation: "A"}))
+	write("00_todo/plain/task.md", "# Plain\n")
+	write("xx_backlog/idea/task.md", "---\ntitle: An idea\nlabels:\n  - later\nupdated: 2026-12-01T10:00:00Z\n---\n")
+
+	snapshot := ReadProjectSnapshot(repo, []string{root})
+	byID := map[string]ProjectTaskSnapshot{}
+	for _, task := range snapshot.Tasks {
+		byID[task.ID] = task
+	}
+	parked := byID["parked"]
+	if parked.Priority != "high" || !slices.Equal(parked.Labels, []string{"ui", "api"}) {
+		t.Errorf("priority %q labels %v", parked.Priority, parked.Labels)
+	}
+	if want := []TaskSubtask{{true, "First"}, {false, "Second"}}; !slices.Equal(parked.Subtasks, want) {
+		t.Errorf("subtasks = %v, want %v", parked.Subtasks, want)
+	}
+	if want := time.Date(2026, 12, 11, 5, 55, 8, 0, time.UTC); !parked.UpdatedAt.Equal(want) {
+		t.Errorf("updated_at = %v, want %v", parked.UpdatedAt, want)
+	}
+	if d := parked.Decision; d == nil || d.Question != "Which store?" || d.Why != "Two fit." || d.Answered {
+		t.Errorf("decision = %+v", d)
+	}
+	answered := strings.Replace(RenderDecision("parked", Decision{Question: "Q", Why: "W", Options: []string{"A"}, Recommendation: "A"}),
+		decisionResolutionLine, decisionResolutionPrefix+" use A\n", 1)
+	write("50_blocked/parked/decision.md", answered)
+	if d := taskDecision(parked.Item); d == nil || !d.Answered {
+		t.Errorf("an answered decision reads as %+v", d)
+	}
+	plain := byID["plain"]
+	if plain.Priority != "" || plain.Labels == nil || len(plain.Labels) != 0 || plain.Subtasks == nil || plain.Decision != nil {
+		t.Errorf("plain task = priority %q labels %#v subtasks %#v decision %v", plain.Priority, plain.Labels, plain.Subtasks, plain.Decision)
+	}
+	if plain.UpdatedAt.IsZero() { // no header: task.md's own time
+		t.Error("a task with no updated: header has no updated_at")
+	}
+
+	backlog, problems := ReadProjectBacklog([]string{root})
+	if len(problems) != 0 || len(backlog) != 1 {
+		t.Fatalf("backlog = %+v, problems %v", backlog, problems)
+	}
+	idea := backlog[0]
+	if idea.ID != "idea" || idea.Title != "An idea" || !slices.Equal(idea.Labels, []string{"later"}) ||
+		!idea.UpdatedAt.Equal(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("idea = %+v", idea)
+	}
+}
+
+// A watch sees an idea's task.md change even though its folder does not.
+func TestOpenTaskStampsSeeABacklogIdeaEdit(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, StateBacklog, "idea", "task.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("# One\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := OpenTaskStamps([]string{root})
+	if err := os.WriteFile(path, []byte("# Renamed idea\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if OpenTaskStamps([]string{root}) == before {
+		t.Error("stamps did not move when an idea's task.md changed")
 	}
 }
