@@ -142,6 +142,8 @@ func (a *app) cmdStatus(args []string) (int, error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, gone := untilReaderGone(ctx)
+	defer gone()
 	return a.watchStatus(ctx, projects, 2*time.Second)
 }
 

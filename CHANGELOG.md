@@ -15,6 +15,10 @@
   that is done, blocked or unknown before any box starts, and can't be combined with `--max-tasks`
   or `--review-only`.
 
+- **`coop status --watch` and `coop net watch` stop when no one reads them.** A watch whose parent
+  process exited, or whose output pipe was closed, kept running until it next had a line to write.
+  It now stops within two seconds.
+
 - **`coop fork review --json` lists each task's folder, screenshots and artifacts** in `tasks`.
 
 - **A failing `--json` command prints its error as JSON.** It prints one object,

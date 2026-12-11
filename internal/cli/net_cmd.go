@@ -1360,6 +1360,8 @@ func netWatch(evidence *networkstate.Evidence, id string, asJSON bool) (int, err
 	// leaves the evidence and the run exactly as they were.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, gone := untilReaderGone(ctx)
+	defer gone()
 	ticker := time.NewTicker(netWatchPoll)
 	defer ticker.Stop()
 	return runNetWatch(netWatchDeps{
