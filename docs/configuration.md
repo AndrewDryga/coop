@@ -495,7 +495,13 @@ in it, because reading it takes seconds.
 Each task also has `priority` (`high`, `low`, or empty for a normal task), `labels`, `subtasks`
 (each with `done` and `text`), `updated_at` (the `updated:` time in its `task.md`, or the time
 `task.md` or `decision.md` last changed when it has none) and, when it is blocked, `decision`:
-its `question`, `why` and whether it is `answered`. A done task has `closing_commits`: the commits
+its `question`, `why` and whether it is `answered`. A task that is not done has `standing`, which
+is where `coop tasks` lists it: its `section` (`now`, `stopped`, `needs_you`, `up_next`, or `merge`
+for a task its fork's merge stands for), a `reason` such as `working`, `claim_ended`,
+`worker_gone`, `usage_limit` or `decision_pending`, the `agent` on it, `since` (when that began;
+for a stopped task, when its files last changed), `fix` (the commands that move a stopped task on,
+in order) and the `failure` a stopped fork loop reported. `coop tasks watch --json` has the same
+`standing`. A done task has `closing_commits`: the commits
 whose `Coop-Task:` trailer names it, newest first, each with `sha`, `subject`, and the lines
 `added` and `removed`. They are read from the newest 300 such commits, for the 50 done tasks
 committed last.

@@ -68,6 +68,8 @@ type ProjectTaskSnapshot struct {
 	Subtasks  []TaskSubtask `json:"subtasks"`
 	UpdatedAt time.Time     `json:"updated_at"`         // Item.Updated
 	Decision  *TaskDecision `json:"decision,omitempty"` // a blocked task's question
+	// Standing is where coop tasks puts a task that is not done, and why.
+	Standing *TaskStanding `json:"standing,omitempty"`
 	// ClosingCommits are a done task's commits with its Coop-Task trailer, newest first. coop
 	// status fills them; coop tasks watch leaves them out.
 	ClosingCommits []ClosingCommit `json:"closing_commits,omitempty"`

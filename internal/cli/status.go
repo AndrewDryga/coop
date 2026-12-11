@@ -444,7 +444,9 @@ func (a *app) statusDocument(repo string) statusJSON {
 	if _, err := tasks.TaskQueues(a.cfg, repo, nil); err != nil {
 		problem("tasks", err)
 	}
-	snapshot := tasks.ReadProjectSnapshot(repo, a.statusQueues(repo))
+	queues := a.statusQueues(repo)
+	snapshot := tasks.ReadProjectSnapshot(repo, queues)
+	snapshot.FillStandings(queues)
 	doc.Queues, doc.Tasks = snapshot.Queues, snapshot.Tasks
 	doc.Problems = append(doc.Problems, snapshot.Problems...)
 	backlog, unread := tasks.ReadProjectBacklog(a.statusQueues(repo))

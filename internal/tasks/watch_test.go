@@ -908,6 +908,28 @@ func TestTaskWatchOmitsClaimProcessIDs(t *testing.T) {
 				if len(snapshot.Tasks) != 1 || snapshot.Tasks[0].Owner != TaskOwnerLabel(record) {
 					t.Errorf("watch changed diagnostic ownership: %+v", snapshot.Tasks)
 				}
+				// The JSON says what the board says: the same section, a stable reason, and the command.
+				if len(snapshot.Tasks) == 1 {
+					standing := snapshot.Tasks[0].Standing
+					want := TaskStanding{Section: "now", Reason: "working", Agent: who, Fix: []string{}}
+					switch {
+					case state == StateTodo:
+						want = TaskStanding{Section: "up_next", Reason: "queued", Fix: []string{}}
+					case process == "stopped":
+						want = TaskStanding{Section: "stopped", Reason: "claim_ended", Agent: who, Fix: []string{"coop tasks release " + id}}
+					}
+					if standing == nil {
+						t.Fatalf("watch --json has no standing: %+v", snapshot.Tasks[0])
+					}
+					if state != StateTodo && standing.Since.IsZero() {
+						t.Errorf("standing has no since: %+v", standing)
+					}
+					got := *standing
+					got.Since = time.Time{}
+					if !reflect.DeepEqual(got, want) {
+						t.Errorf("standing = %+v, want %+v", got, want)
+					}
+				}
 				if got, owned := taskOwned(t, root, id); !owned || !reflect.DeepEqual(got, before) {
 					t.Errorf("watch changed stored ownership: %+v, owned=%t", got, owned)
 				}

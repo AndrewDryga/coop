@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop status --json` and `coop tasks watch --json` give each task that is not done a `standing`: the section `coop tasks` lists it in, a `reason` such as `working` or `claim_ended`, the agent on it, since when, and the commands that move a stopped task on.
 - **Coop is built with Go 1.27.5 and golang.org/x/net 0.64.0.** They fix published advisories that
   coop could reach, among them excessive allocations when net/http parses a media type
   (GO-2026-7037) and GO-2026-7051 in x/net. The network and filesystem helper images build with them

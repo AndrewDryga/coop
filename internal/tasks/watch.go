@@ -84,6 +84,129 @@ type forkMerge struct {
 	ins, del int
 }
 
+// taskMerge is every task of a snapshot as the board reads it, in the snapshot's order, with the
+// forks whose finished work stands as one merge row.
+type taskMerge struct {
+	merged      []mergedTask
+	merges      []*forkMerge
+	folded      map[*forkMerge]int
+	mergeQueues map[*forkMerge][]string
+	doneToday   map[string]int // by queue label, for the per-source lines
+}
+
+// mergeTasks reads who holds each task of snapshot and whether that holder is alive. The board and
+// each task's standing in JSON both come from it, so they cannot disagree.
+func mergeTasks(repo string, roots []string, snapshot ProjectSnapshot, now time.Time) taskMerge {
+	merged := make([]mergedTask, 0, len(snapshot.Tasks))
+	showQueues := len(snapshot.Queues) > 1
+	project := filepath.Base(snapshot.Repository)
+	liveForks := liveForkGenerations(snapshot.Forks)
+	forkSystems := map[forkspace.Identity]string{}
+	loopErrors := map[forkspace.Identity]string{}
+	merging := map[forkspace.Identity]*forkMerge{}
+	var merges []*forkMerge
+	for _, fork := range snapshot.Forks {
+		if fork.Identity != nil && fork.DetachedSystem != "" {
+			forkSystems[*fork.Identity] = fork.DetachedSystem
+		}
+		if fork.Identity != nil && fork.LoopError != "" {
+			loopErrors[*fork.Identity] = fork.LoopError
+		}
+		if fork.Identity != nil && (fork.Candidate || fork.PendingLand) {
+			ws := forkspace.Workspace(repo, fork.Name)
+			merge := &forkMerge{fork: fork.Name, dir: ws, tasks: fork.candidateTasks, landing: fork.PendingLand, since: fork.candidateAt}
+			if merge.landing {
+				merge.since = fork.landingAt
+			}
+			merging[*fork.Identity] = merge
+			merges = append(merges, merge)
+		}
+	}
+	blockedForks := map[forkspace.Identity]bool{}
+	for _, task := range snapshot.Tasks {
+		if task.Fork != nil && task.Phase == ForkAssignmentBlocked {
+			blockedForks[*task.Fork] = true
+		}
+	}
+	folded := map[*forkMerge]int{}
+	mergeQueues := map[*forkMerge][]string{}
+	forkTargets := readForkTargets(snapshot)
+	doneToday := map[string]int{}
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	claims, waiting := claimRanks(snapshot.Tasks, roots)
+	for _, task := range snapshot.Tasks {
+		m := mergedTask{Item: task.Item, phase: task.Phase, claimRank: claims[task.Item.Dir], waiting: waiting[task.Item.Dir]}
+		if task.Item.State != StateTodo && task.ownerRecord != nil && task.ownerRecord.Kind != TaskOwnerFork {
+			record := *task.ownerRecord
+			m.owner = taskOwnerLabel(record, false)
+			m.live = record.ActorPID == 0 || ownerProcessLive(record)
+			m.agent, m.since = record.User, record.ClaimedAt
+			if record.Actor != "" {
+				m.agent = record.Actor
+			}
+			if target := knownTarget(record.ActorTarget, ""); target != "" { // an agent session's claim
+				m.agent = target
+			}
+			if claimantElsewhere(record) {
+				m.system = processidentity.System(record.ActorStart)
+			}
+			if !m.live {
+				// The claim says when it was made, not when its session ended: the task's own
+				// files are the last sign anyone worked on it.
+				m.since = lastTouched(task.Item)
+			}
+		}
+		if showQueues {
+			m.queue = queueName(task.QueueLabel, project)
+		}
+		if task.Loop != nil {
+			m.stoppedByYou, m.limitUntil = !task.Loop.StoppedAt.IsZero(), task.Loop.UsageLimitUntil
+		}
+		m.startingServices = executionsWaitingForServices(task.Executions)
+		if task.Fork != nil {
+			m.fork = task.Fork.Name
+			m.live = liveForks[*task.Fork] || executionsRunning(task.Executions)
+			m.system = forkSystems[*task.Fork]
+			m.agent = forkTargets.of(repo, *task.Fork)
+			m.forkBlocked = blockedForks[*task.Fork] && m.phase != ForkAssignmentBlocked
+			if task.ownerRecord != nil && task.ownerRecord.Fork != nil {
+				m.since = task.ownerRecord.Fork.UpdatedAt
+				if projection := task.ownerRecord.Fork.Projection; projection != "" && m.live {
+					m.lease = observeLeaseAt(projection, task.Item.ID, now)
+				}
+			}
+			if merge := merging[*task.Fork]; merge != nil && (m.phase == ForkAssignmentReady || m.phase == ForkAssignmentReviewing) {
+				m.folded = true
+				folded[merge]++
+				if m.queue != "" && !slices.Contains(mergeQueues[merge], m.queue) {
+					mergeQueues[merge] = append(mergeQueues[merge], m.queue)
+				}
+			}
+			if task.Item.State == StateInProgress && classifyTask(m).section == sectionStopped {
+				m.stopReason = forkStopReason(repo, task.Fork.Name, loopErrors[*task.Fork], m.stoppedByYou)
+				m.approve = box.ApproveCommand(repo, forkspace.Workspace(repo, task.Fork.Name))
+				m.build = box.BuildCommand(repo, forkspace.Workspace(repo, task.Fork.Name))
+			}
+		} else if task.Item.State == StateInProgress {
+			m.lease = observeTaskLease(task.Item, now)
+			if m.owner == "" && m.lease.State == leaseUnleased {
+				m.agent, m.since = goneWorker(task.Item)
+			}
+		}
+		switch task.Item.State {
+		case StateBlocked:
+			m.since = folderChanged(task.Item.Dir)
+			m.answered = answeredDecision(task.Item)
+		case StateDone:
+			if m.doneToday = changedSince(task.Item.Dir, midnight); m.doneToday {
+				doneToday[task.QueueLabel]++
+			}
+		}
+		merged = append(merged, m)
+	}
+	return taskMerge{merged: merged, merges: merges, folded: folded, mergeQueues: mergeQueues, doneToday: doneToday}
+}
+
 // TasksWatch is the live `coop tasks watch` board: every task across the configured queue(s) AND
 // any active fork, merged into one view and deduped by id — so you see the whole backlog and who's
 // on what (in progress with the fork that claimed it, then todo, blocked), refreshed in place.
@@ -100,114 +223,12 @@ func TasksWatch(host Host, repo string, rels []string, jsonOutput ...bool) (int,
 	}
 	read := func() boardRead {
 		snapshot := ReadProjectSnapshot(repo, roots)
-		merged := make([]mergedTask, 0, len(snapshot.Tasks))
-		showQueues := len(snapshot.Queues) > 1
 		project := filepath.Base(snapshot.Repository)
-		liveForks := liveForkGenerations(snapshot.Forks)
-		forkSystems := map[forkspace.Identity]string{}
-		loopErrors := map[forkspace.Identity]string{}
-		merging := map[forkspace.Identity]*forkMerge{}
-		var merges []*forkMerge
-		for _, fork := range snapshot.Forks {
-			if fork.Identity != nil && fork.DetachedSystem != "" {
-				forkSystems[*fork.Identity] = fork.DetachedSystem
-			}
-			if fork.Identity != nil && fork.LoopError != "" {
-				loopErrors[*fork.Identity] = fork.LoopError
-			}
-			if fork.Identity != nil && (fork.Candidate || fork.PendingLand) {
-				ws := forkspace.Workspace(repo, fork.Name)
-				merge := &forkMerge{fork: fork.Name, dir: ws, tasks: fork.candidateTasks, landing: fork.PendingLand, since: fork.candidateAt}
-				if merge.landing {
-					merge.since = fork.landingAt
-				}
-				merge.ins, merge.del = forkspace.WorkspaceChanges(ws)
-				merging[*fork.Identity] = merge
-				merges = append(merges, merge)
-			}
-		}
-		blockedForks := map[forkspace.Identity]bool{}
-		for _, task := range snapshot.Tasks {
-			if task.Fork != nil && task.Phase == ForkAssignmentBlocked {
-				blockedForks[*task.Fork] = true
-			}
-		}
-		folded := map[*forkMerge]int{}
-		mergeQueues := map[*forkMerge][]string{}
-		forkTargets := readForkTargets(snapshot)
-		now := time.Now()
-		doneToday := map[string]int{} // by queue label, for the per-source lines
-		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-		claims, waiting := claimRanks(snapshot.Tasks, roots)
-		for _, task := range snapshot.Tasks {
-			m := mergedTask{Item: task.Item, phase: task.Phase, claimRank: claims[task.Item.Dir], waiting: waiting[task.Item.Dir]}
-			if task.Item.State != StateTodo && task.ownerRecord != nil && task.ownerRecord.Kind != TaskOwnerFork {
-				record := *task.ownerRecord
-				m.owner = taskOwnerLabel(record, false)
-				m.live = record.ActorPID == 0 || ownerProcessLive(record)
-				m.agent, m.since = record.User, record.ClaimedAt
-				if record.Actor != "" {
-					m.agent = record.Actor
-				}
-				if target := knownTarget(record.ActorTarget, ""); target != "" { // an agent session's claim
-					m.agent = target
-				}
-				if claimantElsewhere(record) {
-					m.system = processidentity.System(record.ActorStart)
-				}
-				if !m.live {
-					// The claim says when it was made, not when its session ended: the task's own
-					// files are the last sign anyone worked on it.
-					m.since = lastTouched(task.Item)
-				}
-			}
-			if showQueues {
-				m.queue = queueName(task.QueueLabel, project)
-			}
-			if task.Loop != nil {
-				m.stoppedByYou, m.limitUntil = !task.Loop.StoppedAt.IsZero(), task.Loop.UsageLimitUntil
-			}
-			m.startingServices = executionsWaitingForServices(task.Executions)
-			if task.Fork != nil {
-				m.fork = task.Fork.Name
-				m.live = liveForks[*task.Fork] || executionsRunning(task.Executions)
-				m.system = forkSystems[*task.Fork]
-				m.agent = forkTargets.of(repo, *task.Fork)
-				m.forkBlocked = blockedForks[*task.Fork] && m.phase != ForkAssignmentBlocked
-				if task.ownerRecord != nil && task.ownerRecord.Fork != nil {
-					m.since = task.ownerRecord.Fork.UpdatedAt
-					if projection := task.ownerRecord.Fork.Projection; projection != "" && m.live {
-						m.lease = observeLeaseAt(projection, task.Item.ID, now)
-					}
-				}
-				if merge := merging[*task.Fork]; merge != nil && (m.phase == ForkAssignmentReady || m.phase == ForkAssignmentReviewing) {
-					m.folded = true
-					folded[merge]++
-					if m.queue != "" && !slices.Contains(mergeQueues[merge], m.queue) {
-						mergeQueues[merge] = append(mergeQueues[merge], m.queue)
-					}
-				}
-				if task.Item.State == StateInProgress && classifyTask(m).section == sectionStopped {
-					m.stopReason = forkStopReason(repo, task.Fork.Name, loopErrors[*task.Fork], m.stoppedByYou)
-					m.approve = box.ApproveCommand(repo, forkspace.Workspace(repo, task.Fork.Name))
-					m.build = box.BuildCommand(repo, forkspace.Workspace(repo, task.Fork.Name))
-				}
-			} else if task.Item.State == StateInProgress {
-				m.lease = observeTaskLease(task.Item, now)
-				if m.owner == "" && m.lease.State == leaseUnleased {
-					m.agent, m.since = goneWorker(task.Item)
-				}
-			}
-			switch task.Item.State {
-			case StateBlocked:
-				m.since = folderChanged(task.Item.Dir)
-				m.answered = answeredDecision(task.Item)
-			case StateDone:
-				if m.doneToday = changedSince(task.Item.Dir, midnight); m.doneToday {
-					doneToday[task.QueueLabel]++
-				}
-			}
-			merged = append(merged, m)
+		tm := mergeTasks(repo, roots, snapshot, time.Now())
+		snapshot.setStandings(tm.merged)
+		merged, merges, folded, mergeQueues, doneToday := tm.merged, tm.merges, tm.folded, tm.mergeQueues, tm.doneToday
+		for _, merge := range merges {
+			merge.ins, merge.del = forkspace.WorkspaceChanges(merge.dir)
 		}
 		// Each source line describes today's work like the header: the live queue plus what finished
 		// today, never the archive.
@@ -846,6 +867,7 @@ type taskRow struct {
 	tone     rowTone
 	paused   bool     // a Stopped row a person stopped on purpose: a dim marker, nothing failed
 	waits    bool     // a Needs you row waiting on another task's decision: it has no age of its own
+	reason   string   // the state as one stable word for JSON, which carries no sentence
 	fixVerb  string   // what the commands do: "resume", "fix" or "free"
 	fix      []string // the complete commands, in order
 	// others is what the stopped rows sharing this fix have in common, in plain words, for the line
@@ -858,16 +880,16 @@ type taskRow struct {
 // its process, the fork's phase, its loop and the failure the loop recorded or logged.
 func classifyTask(m mergedTask) taskRow {
 	if m.NeedsHost != "" && (m.State == StateTodo || m.State == StateInProgress) {
-		return taskRow{section: sectionNeedsYou, state: "host session: " + m.NeedsHost, hostWait: true}
+		return taskRow{section: sectionNeedsYou, state: "host session: " + m.NeedsHost, hostWait: true, reason: "host_session"}
 	}
 	switch m.State {
 	case StateTodo:
-		return taskRow{section: sectionUpNext}
+		return taskRow{section: sectionUpNext, reason: "queued"}
 	case StateBlocked:
 		if m.answered {
-			return taskRow{section: sectionNeedsYou, state: "answered, not yet resumed"}
+			return taskRow{section: sectionNeedsYou, state: "answered, not yet resumed", reason: "answered"}
 		}
-		return taskRow{section: sectionNeedsYou, state: "decision pending"}
+		return taskRow{section: sectionNeedsYou, state: "decision pending", reason: "decision_pending"}
 	case StateInProgress:
 	default:
 		return taskRow{section: sectionHidden}
@@ -879,21 +901,21 @@ func classifyTask(m mergedTask) taskRow {
 	case m.startingServices:
 		return startingServicesRow
 	case m.lease.State == leaseBusy:
-		return taskRow{section: sectionNow, state: workingFor(m.lease.Held)}
+		return taskRow{section: sectionNow, state: workingFor(m.lease.Held), reason: "working"}
 	case m.lease.State == leaseStalled:
 		// A held lock means its process still exists; only its heartbeat went quiet.
-		return taskRow{section: sectionNow, state: "no heartbeat for " + shortElapsed(m.lease.Quiet), tone: toneWaiting}
+		return taskRow{section: sectionNow, state: "no heartbeat for " + shortElapsed(m.lease.Quiet), tone: toneWaiting, reason: "no_heartbeat"}
 	case m.owner != "" && m.system != "":
-		return taskRow{section: sectionNow, state: "running on " + m.system}
+		return taskRow{section: sectionNow, state: "running on " + m.system, reason: "running_elsewhere"}
 	case m.owner != "" && m.live:
-		return taskRow{section: sectionNow, state: workingFor(sinceOrZero(m.since))}
+		return taskRow{section: sectionNow, state: workingFor(sinceOrZero(m.since)), reason: "working"}
 	case m.owner != "":
 		// Nothing records when the session ended; the task's files say how long nobody touched it.
 		state := "claim held by a session that has ended"
 		if !m.since.IsZero() {
 			state += " · idle for " + shortElapsed(sinceOrZero(m.since))
 		}
-		return taskRow{section: sectionStopped, state: state, tone: toneStopped,
+		return taskRow{section: sectionStopped, state: state, tone: toneStopped, reason: "claim_ended",
 			fixVerb: "free", fix: []string{"coop tasks release " + m.ID}}
 	case m.limitUntil.After(time.Now()):
 		return usageLimitRow(m.limitUntil)
@@ -904,21 +926,21 @@ func classifyTask(m mergedTask) taskRow {
 	if !m.since.IsZero() {
 		state += " " + shortElapsed(sinceOrZero(m.since)) + " ago"
 	}
-	return taskRow{section: sectionStopped, state: state, tone: toneStopped, fixVerb: "resume", fix: []string{"coop loop"}, others: "with no worker"}
+	return taskRow{section: sectionStopped, state: state, tone: toneStopped, fixVerb: "resume", fix: []string{"coop loop"}, others: "with no worker", reason: "worker_gone"}
 }
 
 // startingServicesRow is a task whose box waits for the project's service launch lock: other boxes
 // are starting services or hold the lock, and it goes on by itself once they let go.
-var startingServicesRow = taskRow{section: sectionNow, state: "waiting to start its services", tone: toneWaiting}
+var startingServicesRow = taskRow{section: sectionNow, state: "waiting to start its services", tone: toneWaiting, reason: "starting_services"}
 
 // usageLimitRow is a task whose loop waits out a usage limit until until, then goes on by itself.
 func usageLimitRow(until time.Time) taskRow {
-	return taskRow{section: sectionNow, state: "usage limit, back in " + shortElapsed(time.Until(until)), tone: toneWaiting}
+	return taskRow{section: sectionNow, state: "usage limit, back in " + shortElapsed(time.Until(until)), tone: toneWaiting, reason: "usage_limit"}
 }
 
 // stoppedByYouRow is a task a person stopped the loop on, and the command that starts it again.
 func stoppedByYouRow(restart string) taskRow {
-	return taskRow{section: sectionStopped, state: "stopped by you", paused: true, fixVerb: "resume", fix: []string{restart}, others: "stopped by you"}
+	return taskRow{section: sectionStopped, state: "stopped by you", paused: true, fixVerb: "resume", fix: []string{restart}, others: "stopped by you", reason: "stopped_by_you"}
 }
 
 // classifyForkTask places a task a fork holds. A task in the fork's merge candidate shows only as
@@ -927,11 +949,11 @@ func stoppedByYouRow(restart string) taskRow {
 func classifyForkTask(m mergedTask) taskRow {
 	switch {
 	case m.folded:
-		return taskRow{section: sectionHidden}
+		return taskRow{section: sectionHidden, reason: "in_merge"}
 	case m.phase == ForkAssignmentBlocked:
-		return taskRow{section: sectionNeedsYou, state: "decision pending"}
+		return taskRow{section: sectionNeedsYou, state: "decision pending", reason: "decision_pending"}
 	case m.system != "":
-		return taskRow{section: sectionNow, state: "running on " + m.system}
+		return taskRow{section: sectionNow, state: "running on " + m.system, reason: "running_elsewhere"}
 	case m.live:
 		// Between two of its loop's iterations the task reads paused; the lease the loop holds on its
 		// copy of the task says it is being worked.
@@ -939,28 +961,28 @@ func classifyForkTask(m mergedTask) taskRow {
 		case m.startingServices:
 			return startingServicesRow
 		case m.phase == ForkAssignmentReviewing:
-			return taskRow{section: sectionNow, state: "final review" + forElapsed(m.since)}
+			return taskRow{section: sectionNow, state: "final review" + forElapsed(m.since), reason: "final_review"}
 		case m.lease.State == leaseBusy:
-			return taskRow{section: sectionNow, state: workingFor(m.lease.Held)}
+			return taskRow{section: sectionNow, state: workingFor(m.lease.Held), reason: "working"}
 		case m.lease.State == leaseStalled:
-			return taskRow{section: sectionNow, state: "no heartbeat for " + shortElapsed(m.lease.Quiet), tone: toneWaiting}
+			return taskRow{section: sectionNow, state: "no heartbeat for " + shortElapsed(m.lease.Quiet), tone: toneWaiting, reason: "no_heartbeat"}
 		case m.limitUntil.After(time.Now()):
 			return usageLimitRow(m.limitUntil)
 		case m.phase == ForkAssignmentWorking:
-			return taskRow{section: sectionNow, state: workingFor(sinceOrZero(m.since))}
+			return taskRow{section: sectionNow, state: workingFor(sinceOrZero(m.since)), reason: "working"}
 		}
-		return taskRow{section: sectionNow, state: string(m.phase) + forElapsed(m.since)}
+		return taskRow{section: sectionNow, state: string(m.phase) + forElapsed(m.since), reason: string(m.phase)}
 	case m.forkBlocked && (m.phase == ForkAssignmentReady || m.phase == ForkAssignmentReviewing):
 		// The loop finished this task, then stopped for a decision on another of the fork's tasks:
 		// nothing failed, and answering that decision is what moves this one on.
-		return taskRow{section: sectionNeedsYou, state: "done in fork " + m.fork + ", waiting for the fork's other task", waits: true}
+		return taskRow{section: sectionNeedsYou, state: "done in fork " + m.fork + ", waiting for the fork's other task", waits: true, reason: "waits_on_fork_decision"}
 	case m.stoppedByYou && m.stopReason == "":
 		row := stoppedByYouRow("coop fork " + m.fork + " --loop -d")
 		row.others = "in fork " + m.fork
 		return row
 	}
 	state, failure, verb, fix := forkStopNext(m.fork, m.approve, m.build, m.stopReason)
-	return taskRow{section: sectionStopped, state: state, failure: failure, tone: toneStopped, fixVerb: verb, fix: fix, others: "in fork " + m.fork}
+	return taskRow{section: sectionStopped, reason: forkStopWord(verb, fix, failure, m.stopReason), state: state, failure: failure, tone: toneStopped, fixVerb: verb, fix: fix, others: "in fork " + m.fork}
 }
 
 // forkStopNext turns why a fork's loop ended into the state a person reads and the complete set of
@@ -997,6 +1019,71 @@ func forkStopNext(fork, approve, build, reason string) (state, failure, verb str
 		return clause, "", "resume", []string{restart}
 	}
 	return "loop failed", reason, "resume", []string{restart}
+}
+
+// forkStopWord names what forkStopNext found as one stable word.
+func forkStopWord(verb string, fix []string, failure, reason string) string {
+	switch {
+	case reason == "":
+		return "loop_ended"
+	case verb == "fix" && strings.HasPrefix(fix[0], "coop login"):
+		return "sign_in_refused"
+	case verb == "fix" && failure != "":
+		return "build_refused"
+	case verb == "fix" && strings.Contains(reason, "has not been approved"):
+		return "network_not_approved"
+	case verb == "fix":
+		return "build_needed"
+	case failure == "":
+		return "start_refused"
+	}
+	return "loop_failed"
+}
+
+// TaskStanding is where the board puts a task and why, for a reader of the JSON.
+type TaskStanding struct {
+	// Section is now, stopped, needs_you, up_next, or merge for a task its fork's merge stands for.
+	Section string `json:"section"`
+	Reason  string `json:"reason"`
+	// Agent is who works the task or last did. System is the other operating system it runs on.
+	Agent  string `json:"agent,omitempty"`
+	System string `json:"system,omitempty"`
+	// Since is when this standing began; for a stopped task, when its files last changed.
+	Since   time.Time `json:"since,omitzero"`
+	Fix     []string  `json:"fix"` // the complete commands that move a stopped task on, in order
+	Failure string    `json:"failure,omitempty"`
+}
+
+// setStandings gives each task that is not done its standing. merged is mergeTasks of s, which
+// keeps the order of s.Tasks.
+func (s *ProjectSnapshot) setStandings(merged []mergedTask) {
+	sections := map[boardSection]string{sectionNow: "now", sectionStopped: "stopped", sectionNeedsYou: "needs_you", sectionUpNext: "up_next", sectionHidden: "merge"}
+	for i, m := range merged {
+		if m.State == StateDone {
+			continue
+		}
+		row := classifyTask(m)
+		standing := &TaskStanding{Section: sections[row.section], Reason: row.reason, Agent: m.agent, System: m.system,
+			Since: m.since.UTC(), Fix: nonNil(row.fix), Failure: row.failure}
+		switch m.lease.State {
+		case leaseBusy:
+			standing.Since = s.GeneratedAt.Add(-m.lease.Held)
+			if agent := knownTarget(m.lease.Target, m.lease.Provider); agent != "" {
+				standing.Agent = agent
+			}
+		case leaseStalled:
+			standing.Since = s.GeneratedAt.Add(-m.lease.Quiet)
+		}
+		if m.since.IsZero() && m.lease.State != leaseBusy && m.lease.State != leaseStalled {
+			standing.Since = time.Time{}
+		}
+		s.Tasks[i].Standing = standing
+	}
+}
+
+// FillStandings gives each task that is not done its standing on the board.
+func (s *ProjectSnapshot) FillStandings(roots []string) {
+	s.setStandings(mergeTasks(s.Repository, roots, *s, time.Now()).merged)
 }
 
 func workingFor(d time.Duration) string {
