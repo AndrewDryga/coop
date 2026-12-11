@@ -43,6 +43,8 @@ func (a *app) cmdNetWatchAll(args []string) (int, error) {
 	// its evidence as they were.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, gone := untilReaderGone(ctx)
+	defer gone()
 	ticker := time.NewTicker(netWatchPoll)
 	defer ticker.Stop()
 	// A host with no filtered run yet has no evidence folder. The watch waits for the first run to

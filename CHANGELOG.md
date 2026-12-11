@@ -33,6 +33,7 @@
   includes runs that start after the watch began. Each line is one run's inspection with `run_id`,
   `project_name` and `project_path`, printed when the run's record changes, so an open
   connection's byte counts arrive about once a second. A program no longer needs one watch per run.
+  It stops when no one reads it.
 
 - **`coop net`, `coop approve` and `coop status` answer quickly on a host with many runs.** Each
   project lookup checks every run record for one an older coop wrote. It now reads only the first
