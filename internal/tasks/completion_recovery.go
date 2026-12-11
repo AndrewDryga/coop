@@ -3,8 +3,11 @@ package tasks
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
 // NoChangeCompletionAuthority is host evidence for work that landed while a task waited.
@@ -28,14 +31,28 @@ func (a NoChangeCompletionAuthority) RecordLoopCommit(repo, head, id string) err
 // after an unbound code commit would hide its diff from the next attempt's gate/signoff audit.
 // A raw walk also prevents a graft, shallow boundary, or replacement from hiding an old binding.
 func UncommittedCompletionCanRetry(repo, base, head, id string, baseline *CheckoutSnapshot, authority NoChangeCompletionAuthority) bool {
-	return NoChangeCompletionAllowed(repo, base, head, id, baseline, authority) == nil
+	return noChangeCompletion(repo, base, head, id, baseline, authority, false) == nil
 }
 
 // NoChangeCompletionAllowed proves that a no-change conclusion did not smuggle code or history
 // changes into completion. Pre-existing unrelated checkout state is allowed when unchanged — which
 // means UNCHANGED IN CONTENT: baseline is a CheckoutSnapshot, not a status listing, because an
 // agent that inherits a dirty file can rewrite it without moving a single status label.
+//
+// A task that already has its one commit may close this way too, when that commit was in history
+// before the attempt and is not HEAD: nothing else can close it without a person, since a new
+// binding would be a second one and amending an older commit rewrites the branch. The loop records
+// such a close for the final review, as it does implemented work, so a commit nobody reviewed is
+// not closed unseen. Two cases keep their own way on: a binding at HEAD closes by crash recovery's
+// amend, and a task a final review holds closes under that review's authority.
 func NoChangeCompletionAllowed(repo, base, head, id string, baseline *CheckoutSnapshot, authority NoChangeCompletionAuthority) error {
+	return noChangeCompletion(repo, base, head, id, baseline, authority, true)
+}
+
+// noChangeCompletion is NoChangeCompletionAllowed. Without bound it refuses every task that has a
+// binding, which is what a retry of a refused ordinary completion needs: that retry moves the
+// attempt's base, and a binding means there is work the next attempt must not lose sight of.
+func noChangeCompletion(repo, base, head, id string, baseline *CheckoutSnapshot, authority NoChangeCompletionAuthority, bound bool) error {
 	if base == "" || baseline == nil || baseline.head != base {
 		return errors.New("no-change completion has no matching first-attempt baseline")
 	}
@@ -43,14 +60,20 @@ func NoChangeCompletionAllowed(repo, base, head, id string, baseline *CheckoutSn
 	if err != nil {
 		return fmt.Errorf("inspect no-change history: %w", err)
 	}
+	var bindings []string
 	for _, commit := range commits {
 		if commit.taskBindingInvalid {
 			return errors.New("no-change completion found invalid task history")
 		}
 		for _, value := range commit.taskValues {
 			if value == id || strings.HasPrefix(value, id+" ") || strings.HasPrefix(value, id+"\t") {
-				return errors.New("task already has a commit binding, so outcome is refused: close it with a normal completion, calling tasks_complete without outcome")
+				bindings = append(bindings, commit.sha)
 			}
+		}
+	}
+	if len(bindings) > 0 {
+		if err := boundNoChangeAllowed(repo, base, head, id, bindings, authority, bound); err != nil {
+			return err
 		}
 	}
 	if base != head {
@@ -78,6 +101,35 @@ func NoChangeCompletionAllowed(repo, base, head, id string, baseline *CheckoutSn
 		return errors.New("no-change completion HEAD moved while inspecting the checkout")
 	}
 	return baseline.unchangedExceptCommitted(repo, current)
+}
+
+// boundNoChangeAllowed judges a no-change close of a task whose history already binds it.
+func boundNoChangeAllowed(repo, base, head, id string, bindings []string, authority NoChangeCompletionAuthority, bound bool) error {
+	const normal = "close it with a normal completion, calling tasks_complete without outcome"
+	if !bound || len(bindings) != 1 {
+		return errors.New("task already has a commit binding, so outcome is refused: " + normal)
+	}
+	if bindings[0] == head {
+		return errors.New("task's commit is HEAD, so outcome is refused: amend it with a Coop-Recovery trailer as crash recovery says, then " + normal)
+	}
+	if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", bindings[0], base); err != nil {
+		// Git exits 1 for "not an ancestor"; anything else is a history it could not read.
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return fmt.Errorf("compare task %s's commit with the attempt's start: %w", id, err)
+		}
+		return errors.New("task's commit was made during this attempt, so outcome is refused: " + normal)
+	}
+	// Every queue is asked: a review record of the same id in another queue refuses too, which is
+	// the safe way to be wrong about two tasks sharing an id.
+	for _, root := range authority.QueueRoots {
+		if _, pending, err := readPendingReviewRecord(root, id); err != nil {
+			return fmt.Errorf("read the review record of task %s: %w", id, err)
+		} else if pending {
+			return errors.New("a final review holds this task, so outcome is refused: " + normal)
+		}
+	}
+	return nil
 }
 
 func (a NoChangeCompletionAuthority) acceptedCommits() (map[string]string, error) {

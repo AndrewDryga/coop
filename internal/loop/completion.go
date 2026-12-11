@@ -67,13 +67,13 @@ func checkAssignedCompletion(repo, base, id string, reopen *tasks.AuditReopenRec
 	// Counted in HEAD's history, not base's: an earlier attempt refused for two bound commits whose
 	// follow-up this attempt made unbound, as that refusal said, has one left, and the fold is the way on.
 	if bound := tasks.CommitsForTask(repo, head, id); len(bound) == 1 && len(tasks.CommitsForTask(repo, base+".."+head, id)) == 0 {
-		return fmt.Errorf("%w: %s", errCompletionBinding, boundReworkRecovery(repo, id, bound[0]))
+		return fmt.Errorf("%w: %s", errCompletionBinding, boundReworkRecovery(repo, id, bound[0], base == head))
 	}
 	cause := ""
 	if problems := tasks.UnbindableTaskProblems(repo, base, head, missing, touched); len(problems) > 0 {
 		cause = " (" + strings.Join(problems, "; ") + ")"
 	}
-	return fmt.Errorf("%w%s: exactly one new and reachable Coop-Task: %s binding is required; commit the verified implementation work, or repair its missing trailer without including unrelated staged work; never add a second binding or rewrite an older task commit. If existing implementation already satisfies the task, retry tasks_complete with outcome already_satisfied; an investigation may use could_not_reproduce or wont_fix. Include concrete reason and evidence after required verification. No-change completion requires unchanged uncommitted content, no existing task binding, and only independently accepted other-task commits since its first attempt. Do not create an empty commit; human decisions use tasks_block", errCompletionBinding, cause, id)
+	return fmt.Errorf("%w%s: exactly one new and reachable Coop-Task: %s binding is required; commit the verified implementation work, or repair its missing trailer without including unrelated staged work; never add a second binding or rewrite an older task commit. If existing implementation already satisfies the task, retry tasks_complete with outcome already_satisfied; an investigation may use could_not_reproduce or wont_fix. Include concrete reason and evidence after required verification. No-change completion requires unchanged uncommitted content, no task binding made in this attempt or at HEAD, and only independently accepted other-task commits since its first attempt. Do not create an empty commit; human decisions use tasks_block", errCompletionBinding, cause, id)
 }
 
 // boundReworkRecovery answers a task that was bound before this attempt and gained no binding in it:
@@ -82,7 +82,14 @@ func checkAssignedCompletion(repo, base, id string, reopen *tasks.AuditReopenRec
 // and two forks stopped for a person this way, so it names the shape that passes: the rework folded
 // into the bound commit, while nothing but that rework sits after it. The fold rewrites that commit,
 // so for one a remote-tracking or parent branch may already have, it says to block for a person.
-func boundReworkRecovery(repo, id, bound string) string {
+func boundReworkRecovery(repo, id, bound string, unchanged bool) string {
+	// A no-change outcome closes the task when this attempt committed nothing and the bound commit
+	// is below HEAD (tasks.NoChangeCompletionAllowed). At HEAD it is refused, and so is any attempt
+	// that committed.
+	atHead := forkspace.GitOut(repo, "rev-parse", "--verify", bound+"^{commit}") == forkspace.GitOut(repo, "rev-parse", "--verify", "HEAD^{commit}")
+	if unchanged && !atHead {
+		return fmt.Sprintf("task %[1]s already has its bound commit %[2]s from before this attempt, below HEAD, so no new commit binds it and %[2]s must never be amended or rebased. This attempt committed nothing: when the work in %[2]s is verified, retry tasks_complete with outcome already_satisfied, naming that commit in reason and evidence. If it needs a change, block the task with tasks_block", id, bound)
+	}
 	if tasks.BoundCommitPublished(repo, bound) {
 		return fmt.Sprintf("task %[1]s already has its bound commit %[2]s from before this attempt, so outcome is refused and a commit after it does not bind. That commit is already on a remote-tracking or parent branch, or Coop could not tell, so it is shared history: never reset, amend or rebase it. Block the task with tasks_block, saying its rework needs a person to decide how to bind it", id, bound)
 	}

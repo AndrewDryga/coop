@@ -641,6 +641,8 @@ Coop-Task: 2026-12-01-fix-login-retries
 <code>already_satisfied</code>, <code>could_not_reproduce</code> or <code>wont_fix</code>.</li>
 <li>That commit is in the current iteration&#39;s commit range and is the only match reachable from
 <code>HEAD</code>. A second matching commit returns the task to in progress.</li>
+<li>A task whose one commit is already in history, below <code>HEAD</code>, closes with <code>already_satisfied</code>
+when the worker changed nothing. A task a final review reopened does not.</li>
 <li>No worker added a trailer for another task or rewrote another task&#39;s commit. co:op checks every
 attempt, including failed attempts, before it allows a retry.</li>
 </ul>

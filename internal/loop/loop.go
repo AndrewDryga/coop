@@ -1548,12 +1548,15 @@ reviewAgain:
 					}
 				}
 			}
-			noChangeAccepted := false
+			// boundNoChange: the no-change close is over the task's one older commit. It owes the
+			// final review like implemented work: nothing else has to have reviewed that commit.
+			noChangeAccepted, boundNoChange := false, false
 			if assignedCompletion != nil {
 				missing, _ = tasks.CompletionUnbindableTasks(repo, iterHead, headAfter, finished, lease.Reopen, touched)
 				if claim := completionClaim.Load(); claim != nil && claim.NoChange() && checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority) == nil {
 					missing = slices.DeleteFunc(missing, func(id string) bool { return id == assigned.Item.ID })
 					noChangeAccepted = true
+					boundNoChange = len(tasks.CommitsForTask(repo, headAfter, assigned.Item.ID)) > 0
 				}
 			}
 			if len(missing) > 0 {
@@ -1668,7 +1671,7 @@ reviewAgain:
 					return 1, errors.Join(fmt.Errorf("%w — completion was not accepted; fix the obstruction and re-run `coop loop`", cleanupErr), releaseErr)
 				}
 				var receiptErr error
-				if len(custom) == 0 && !noChangeAccepted {
+				if len(custom) == 0 && (!noChangeAccepted || boundNoChange) {
 					receiptErr = lease.MarkCompletedForReview(repo, assignedCompletion.Item, reviewPlan, iterHead == headAfter)
 				} else {
 					receiptErr = lease.MarkCompleted(assignedCompletion.Item.Dir)

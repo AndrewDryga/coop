@@ -3,7 +3,7 @@ name: loop-resume-never-rewrites-history
 description: a leaked box descendant un-completes committed work; resuming it later must never amend a non-HEAD commit, because that reparents the whole branch and cannot pass validation
 subsystem: loop
 sources: [internal/tasks/audit.go, internal/tasks/committed_block.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/loop/completion.go, internal/loop/iteration.go, internal/loop/prompts.go, internal/loop/ratelimit.go, internal/loop/loop.go, internal/box/supervisor/main.go, internal/box/run.go]
-updated: 2026-11-29
+updated: 2026-12-11
 ---
 A completed, committed task can land back in the queue with its work already in history. The chain,
 observed twice in emisar on 2026-08-01:
@@ -29,12 +29,21 @@ Step 4 is safe ONLY while that commit is still HEAD. Deeper it is a trap, which 
   OTHER tasks' `Coop-Task` trailers, so `unbindableTasks` hits its `!allowed[id] && inRange` guard and
   rejects the whole completion — which restores the task and re-jams the loop on the next iteration.
 
-So when the binding is not HEAD, the resume line says STOP and routes to `coop tasks block`.
+So when the binding is not HEAD, the resume line says STOP: never amend. The worker verifies the
+commit's work and, when nothing is left to change, closes with outcome `already_satisfied`; when
+something is, it blocks the task.
 
-**Do not bypass the existing binding with a no-change outcome.** For this already-bound
-interrupted task, a zero-new-commit close requires FRESH host audit authority. Explicit no-change
-outcomes reject a task with an existing binding, so forged task prose claiming a reopen cannot
-buy one. The e2e
+**A no-change outcome closes a bound task only over an older commit.** `boundNoChangeAllowed`
+(completion_recovery.go) accepts the outcome when the task has exactly one binding, that commit was
+in history before the attempt, it is not HEAD, the checkout is unchanged, and no final review holds
+the task (no pending-review record, and the loop refuses the outcome under `lease.Reopen`). The
+owner chose this on 2026-12-11: such a task had no way on but a person, and a worker that may close
+an unbound task as already satisfied gains nothing by closing a bound one. Unlike other no-change
+outcomes it owes the final review (`boundNoChange` in loop.go calls `MarkCompletedForReview`): the
+commit may be one whose run died before its review, or one the worker itself buried under a later
+commit in an earlier run. A binding at HEAD still takes crash recovery's amend, which puts the
+commit in the attempt's range. A move to `99_done/` without the outcome and
+without a commit still fails closed. The e2e
 `verification-only audit re-close needs fresh host authority` guards exactly that, and relaxing the
 range check breaks it. `Coop-Recovery` is never parsed by any code — it exists only to make an
 in-range commit exist.
@@ -119,7 +128,7 @@ A task may already be satisfied, or an investigation may conclude `could_not_rep
 `wont_fix`. The assigned agent calls `tasks_complete` with that explicit outcome (`already_satisfied`
 for existing implementation), concrete `reason` and `evidence` after required verification. It
 does not fabricate an empty task commit. The host requires unchanged task-attempt history and
-checkout/index state, with no existing binding for this task. Unchanged pre-existing unrelated
+checkout/index state, and no binding for this task except one older commit (above). Unchanged pre-existing unrelated
 work is allowed — UNCHANGED IN CONTENT, which `git status` cannot establish. Its lines carry a path
 and a state, so an agent that inherits a dirty or staged file can rewrite those bytes, leave the line
 reading exactly as before, and claim it changed nothing; both the pre-move and post-exit checks
@@ -162,6 +171,9 @@ parent (a root commit, an unreadable log) leaves the variable unset rather than 
 ## Changelog
 - 2026-11-29 — foreign unleased completion recovery preserves the independently valid assigned close;
   checked the loop's audit, finalization and review path and retained historical recovery guards.
+- 2026-12-11 — a no-change outcome may close a task over its one older commit; protectorate's
+  September task was blocked again after every answer (task
+  2026-12-11-let-a-person-s-answer-close-a-task-whose-commit).
 - 2026-11-20 — the fold advice blocks for a person instead when the bound commit is published or
   Coop cannot tell (task 2026-11-20-make-the-fold-advice-for-a-task-s-bound-commit-s).
 - 2026-11-20 — following "make the follow-up unbound" in the next attempt was refused with no way

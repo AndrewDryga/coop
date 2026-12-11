@@ -4507,10 +4507,18 @@ func resumeLine(id string, commits []string, atHead bool) string {
 	// HEAD. Deeper, the same instruction reparents every descendant — it rewrote a whole 286-commit
 	// branch once — and the result can never pass validation anyway, because the reparented
 	// descendants carry OTHER tasks' trailers and trip the foreign-binding guard.
-	return line + " STOP — that bound commit is NOT HEAD: amending or rewriting it would reparent every " +
-		"commit after it and rewrite the branch. Never do that, by rebase, cherry-pick, or plumbing. " +
-		"Neither recipe is workable here, so move this task's folder into 50_blocked/ and record in its " +
-		"decision.md which case applies and what you verified, so a human can finish it. Then stop."
+	stop := line + " STOP — that bound commit is NOT HEAD: amending or rewriting it would reparent every " +
+		"commit after it and rewrite the branch. Never do that, by rebase, cherry-pick, or plumbing. "
+	if len(commits) != 1 {
+		// Nothing closes a task with two bindings: an outcome needs exactly one.
+		return stop + "Neither recipe is workable here, so move this task's folder into 50_blocked/ and record in its " +
+			"decision.md which case applies and what you verified, so a human can finish it. Then stop."
+	}
+	return stop + "Neither recipe is workable here. If the work in that commit meets the acceptance criteria and nothing " +
+		"is left to change, commit nothing and close the task with tasks_complete, outcome already_satisfied, " +
+		"naming that commit and what you verified in reason and evidence. If it needs any change, move this " +
+		"task's folder into 50_blocked/ and record in its decision.md which case applies and what you " +
+		"verified, so a human can finish it. Then stop."
 }
 
 // boundTaskCommitIsHead reports whether the task's single bound commit is HEAD itself. Only then is

@@ -443,6 +443,8 @@ co:op checks each completed task:
   `already_satisfied`, `could_not_reproduce` or `wont_fix`.
 - That commit is in the current iteration's commit range and is the only match reachable from
   `HEAD`. A second matching commit returns the task to in progress.
+- A task whose one commit is already in history, below `HEAD`, closes with `already_satisfied`
+  when the worker changed nothing. A task a final review reopened does not.
 - No worker added a trailer for another task or rewrote another task's commit. co:op checks every
   attempt, including failed attempts, before it allows a retry.
 

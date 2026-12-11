@@ -28,7 +28,7 @@ import (
 func TestLoopCompletionMCPRepair(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
-	for _, scenario := range []string{"same session", "explicit no change", "no change after refusal", "edit after no-change completion", "resume after exit", "unconfirmed commit", "failed move", "unfinished checklist", "two correction cap", "unsupported session", "abnormal exit"} {
+	for _, scenario := range []string{"same session", "explicit no change", "no change over an older commit", "no change after refusal", "edit after no-change completion", "resume after exit", "unconfirmed commit", "failed move", "unfinished checklist", "two correction cap", "unsupported session", "abnormal exit"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
 			repo, git := gitrepo.New(t)
@@ -36,10 +36,16 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 			git("add", ".gitignore")
 			git("commit", "-m", "base")
 			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			id := "decision"
+			if scenario == "no change over an older commit" {
+				// Committed long ago, with other work on top: no new commit can bind it.
+				git("commit", "--allow-empty", "-m", "Decide\n\nCoop-Task: "+id)
+				git("commit", "--allow-empty", "-m", "later work")
+			}
+			start := forkspace.GitOut(repo, "rev-parse", "HEAD")
 			if scenario == "edit after no-change completion" {
 				writeTaskFile(t, filepath.Join(repo, "inherited.txt"), "inherited work\n")
 			}
-			id := "decision"
 			writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, id, "task.md"), "# Decision\n- [x] required acceptance checks passed\n")
 			writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, id, "state.md"), "# State — Decision\n\n**Status:** in progress\n**Done so far:** verified\n**Next action:** complete\n**Traps:** none\n")
 			writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, id, "log.md"), "# Log — Decision\n\n- Verified the required acceptance checks.\n")
@@ -112,7 +118,7 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 					return result
 				}
 				request("initialize", map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "0"}})
-				noChange := scenario == "explicit no change" || scenario == "edit after no-change completion"
+				noChange := scenario == "explicit no change" || scenario == "edit after no-change completion" || scenario == "no change over an older commit"
 				complete := func() map[string]any {
 					args := map[string]any{"id": id, "unrun_checks": []string{}}
 					if noChange {
@@ -230,15 +236,22 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 				return
 			}
 			wantAttempts := 2
-			if scenario == "same session" || scenario == "explicit no change" || scenario == "no change after refusal" {
+			if scenario == "same session" || scenario == "explicit no change" || scenario == "no change after refusal" || scenario == "no change over an older commit" {
 				wantAttempts = 1
 			}
 			if code != 0 || err != nil || attempts != wantAttempts {
 				t.Fatalf("MCP loop = %d, %v, %d attempts; want 0, nil, %d", code, err, attempts, wantAttempts)
 			}
-			if scenario == "explicit no change" || scenario == "no change after refusal" {
-				if head := forkspace.GitOut(repo, "rev-parse", "HEAD"); head != base {
-					t.Fatalf("no-change completion advanced HEAD: %s -> %s", base, head)
+			if scenario == "no change over an older commit" {
+				// The commit nobody reviewed in this run still owes the final review.
+				cohort, err := tasks.LoadPendingReviews(repo, []string{filepath.Join(repo, tasksRoot)})
+				if err != nil || len(cohort.Subjects) != 1 || cohort.Subjects[0].Task.Ref.ID != id {
+					t.Fatalf("the close over an older commit owes no final review: %+v, %v", cohort.Subjects, err)
+				}
+			}
+			if scenario == "explicit no change" || scenario == "no change after refusal" || scenario == "no change over an older commit" {
+				if head := forkspace.GitOut(repo, "rev-parse", "HEAD"); head != start {
+					t.Fatalf("no-change completion advanced HEAD: %s -> %s", start, head)
 				}
 				log, err := os.ReadFile(filepath.Join(repo, tasksRoot, stateDone, id, "log.md"))
 				if err != nil || !strings.Contains(string(log), "The existing base implementation meets the task.") || !strings.Contains(string(log), "The required checklist and focused inspection passed.") {
@@ -593,6 +606,33 @@ func TestBoundReworkOnAPublishedCommitSaysToBlock(t *testing.T) {
 	for _, rewrite := range []string{"reset --soft", "--amend", "Coop-Recovery"} {
 		if strings.Contains(err.Error(), rewrite) {
 			t.Errorf("published bound rework refusal still offers a rewrite (%q): %v", rewrite, err)
+		}
+	}
+}
+
+// A task committed long ago, with other work above its commit, has no commit to add and none to
+// amend. A worker that tried a normal completion without committing is told the call that closes it.
+func TestBoundTaskBelowHeadIsSentToTheNoChangeOutcome(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-q", "-m", "Ship it\n\nCoop-Task: task")
+	bound := forkspace.GitOut(repo, "rev-parse", "--short", "HEAD")
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	git("commit", "--allow-empty", "-q", "-m", "later work")
+	base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	err := checkAssignedCompletion(repo, base, "task", nil, nil)
+	if !errors.Is(err, errCompletionBinding) {
+		t.Fatalf("a completion with no commit passed: %v", err)
+	}
+	for _, want := range []string{bound + " from before this attempt, below HEAD", "retry tasks_complete with outcome already_satisfied", "block the task with tasks_block"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal lacks %q: %v", want, err)
+		}
+	}
+	for _, rewrite := range []string{"reset --soft", "--amend", "Coop-Recovery"} {
+		if strings.Contains(err.Error(), rewrite) {
+			t.Errorf("refusal offers a rewrite (%q): %v", rewrite, err)
 		}
 	}
 }
