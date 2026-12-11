@@ -116,15 +116,19 @@ func ReapOrphanChannels(ctx context.Context, rt runtime.Runtime, workspace strin
 
 // startTaskChannel creates the volume, launches the helper on it, and serves task tools over the
 // helper's stdio until close. It returns once the helper reports its socket bound, so the box
-// launched next finds the socket already listening. owner is the volume's LabelHost value, the host
+// launched next finds the socket already listening. serves is the execution ID of the box the helper
+// serves, as its LabelServes value; "" for a box with no execution record. owner is the volume's LabelHost value, the host
 // process whose death makes it an orphan (ReapOrphanChannels); "" leaves it unlabeled, and so
 // never swept, as a box with no provable supervisor is.
-func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, runID, owner string, server TaskToolServer, script string) (*helperChannel, error) {
+func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, runID, serves, owner string, server TaskToolServer, script string) (*helperChannel, error) {
 	args := []string{"run", "--rm", "-i", "--network", "none", "--user", "root",
 		"--name", volume, "--label", LabelKey + "=" + LabelTaskChannel}
 	if runID != "" {
 		// The loop's cancel backstop removes everything carrying its run id.
 		args = append(args, "--label", LabelRun+"="+runID)
+	}
+	if serves != "" {
+		args = append(args, "--label", LabelServes+"="+serves)
 	}
 	if rt.SupportsRunLimits() {
 		args = append(args, "--cap-drop", "ALL", "--security-opt", "no-new-privileges")

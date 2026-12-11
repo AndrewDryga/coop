@@ -3,7 +3,7 @@ name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
 sources: [internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-11-30
+updated: 2026-12-11
 ---
 
 A loop work box is told to change task state through the `coop-tasks` MCP server (nine tools:
@@ -79,6 +79,13 @@ inspection, so there the sweep does nothing. A channel that cannot start fails t
 editor as any child startup failure does (the proxy's respawn limit, the cause in the agent log); a
 session whose tools cannot be set up (a bad `COOP_TASKS`, an unreadable claimant) starts without
 them and warns.
+
+**The helper names its box with `coop.serves=<execution id>`.** The helper container
+(`coop-tasks-<id>`, `coop=task-channel`) starts right after `box.Run` records the box's execution,
+so it carries the ID the box carries as `coop.execution` (`LabelServes`; absent for a box with no
+execution record). It is a key of its own on purpose: `RemoveByLabel` and `AgentContainerByLabel`
+act on `coop.execution` and `coop.network.run`, and would then match the helper as the box. No
+cleanup reads `coop.serves`.
 
 Helper stdout is a caller-owned os.Pipe, not Cmd.StdoutPipe: background Cmd.Wait may reap before
 the caller reads the final frames and must not close that reader. The parent closes its write
@@ -248,6 +255,8 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+- 2026-12-11 — the task channel now starts after the box's execution record (and so after the SSH
+  channel), and its helper carries `coop.serves=<execution id>`.
 - 2026-11-30 — launches with approved box.ssh (or --ssh) start the SSH channel after the task
   channel and mount it read-only (`sshAccess.boxArgs`, ssh_access.go). Unlike the task volume, a
   run's `coop-ssh-` volume is the ONLY one its mounts may name: `validateAuthorityMounts` refuses

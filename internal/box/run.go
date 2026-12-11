@@ -53,6 +53,10 @@ const (
 	LabelRun            = "coop.run"             // value=<loop run id>, so cancellation reaps the daemon-owned box
 	LabelExecution      = "coop.execution"       // exact host activity record; runtime cleanup never guesses by kind/name
 	LabelNetworkRun     = "coop.network.run"     // a filtered run's gateway containers and volumes: value=<network run id>
+	// LabelServes is the execution ID of the box a helper serves, so a reader can pair the two. It is
+	// its own key because cleanup reads LabelExecution and LabelNetworkRun: a helper carrying either
+	// would be removed or matched as the box itself.
+	LabelServes = "coop.serves"
 	// LabelNetworkSupervisor names the coop process that runs a filtered run's gateway resources:
 	// <pid>:<start token>:<host>, as its execution record does.
 	LabelNetworkSupervisor = "coop.network.supervisor"
@@ -1657,25 +1661,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	}
 
-	// The task channel is a runtime side effect too, so it starts only now — and before the box,
-	// which must find the socket already listening.
-	if spec.TaskTools != nil {
-		script, err := writeTaskChannelScript(artifacts)
-		if err != nil {
-			return -1, err
-		}
-		tmpFiles = append(tmpFiles, script)
-		channelCtx := spec.Ctx
-		if channelCtx == nil {
-			channelCtx = context.Background()
-		}
-		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
-		channel, err = startTaskChannel(channelCtx, rt, spec.Image, spec.taskVolume, spec.RunID, owner, spec.TaskTools, script)
-		if err != nil {
-			return -1, err
-		}
-	}
-	// The SSH channel likewise. Its helper runs coop's own relay from the gateway image: a filtered
+	// The SSH channel is a runtime side effect too, so it starts only now. Its helper runs coop's own relay from the gateway image: a filtered
 	// run's qualified one, or the one an open run's brokers use. Its log is named for the filtered
 	// run's record, so the two are read and removed together.
 	if spec.ssh.active() {
@@ -1833,6 +1819,24 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			// As finish ends it: a filtered run's record ends only in its own teardown, once the
 			// network cleanup has confirmed the workload gone.
 			spec.lifeline.execution(spec.ActivityRepo, execution.ID)
+		}
+	}
+	// The task channel starts once the box's execution is recorded, so its helper can name the box
+	// it serves, and before the box, which must find the socket already listening.
+	if spec.TaskTools != nil {
+		script, err := writeTaskChannelScript(artifacts)
+		if err != nil {
+			return finish(-1, err)
+		}
+		tmpFiles = append(tmpFiles, script)
+		channelCtx := spec.Ctx
+		if channelCtx == nil {
+			channelCtx = context.Background()
+		}
+		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
+		channel, err = startTaskChannel(channelCtx, rt, spec.Image, spec.taskVolume, spec.RunID, spec.activityID, owner, spec.TaskTools, script)
+		if err != nil {
+			return finish(-1, err)
 		}
 	}
 	if filtered != nil {

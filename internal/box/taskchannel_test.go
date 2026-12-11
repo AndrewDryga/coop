@@ -140,7 +140,7 @@ func TestTaskChannelServesTheBoxAndTearsDownAfterTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	volume := NewTaskChannelVolume()
-	channel, err := startTaskChannel(context.Background(), rt, "coop-box", volume, "run-1", "", echoServer{}, script)
+	channel, err := startTaskChannel(context.Background(), rt, "coop-box", volume, "run-1", "exec-1", "", echoServer{}, script)
 	if err != nil {
 		t.Fatalf("startTaskChannel: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestTaskChannelServesTheBoxAndTearsDownAfterTheRun(t *testing.T) {
 			runLine = line
 		}
 	}
-	for _, want := range []string{"--rm -i --network none --user root --name " + volume, "--label coop=task-channel", "--label coop.run=run-1", "-v " + volume + ":/coop/tasks", ":/coop/mux.js:ro --entrypoint node coop-box /coop/mux.js /coop/tasks/mcp.sock"} {
+	for _, want := range []string{"--rm -i --network none --user root --name " + volume, "--label coop=task-channel", "--label coop.run=run-1", "--label coop.serves=exec-1", "-v " + volume + ":/coop/tasks", ":/coop/mux.js:ro --entrypoint node coop-box /coop/mux.js /coop/tasks/mcp.sock"} {
 		if !strings.Contains(runLine, want) {
 			t.Fatalf("helper run line lacks %q: %s", want, runLine)
 		}
@@ -219,7 +219,7 @@ func TestTaskChannelFailsClosedWhenTheHelperDies(t *testing.T) {
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := startTaskChannel(context.Background(), runtime.Runtime{Name: script}, "img", "coop-tasks-dead", "", "", echoServer{}, filepath.Join(dir, "mux.js"))
+	_, err := startTaskChannel(context.Background(), runtime.Runtime{Name: script}, "img", "coop-tasks-dead", "", "", "", echoServer{}, filepath.Join(dir, "mux.js"))
 	if err == nil || !strings.Contains(err.Error(), "helper exited before its socket was ready") || !strings.Contains(err.Error(), "no such image") {
 		t.Fatalf("err = %v", err)
 	}

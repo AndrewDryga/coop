@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **A box's task tools container names its box.** It carries `coop.serves=<execution id>`, the
+  value the box carries as `coop.execution`, so `docker ps` pairs the two.
+
 - **`coop status --json` shows a loop's tokens and cost so far.** Each box of a running loop has
   the run's `tokens_in`, `tokens_out` and `reported_cost_usd` over the stages it finished, as the
   providers reported them.

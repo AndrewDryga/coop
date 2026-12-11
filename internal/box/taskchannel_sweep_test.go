@@ -73,7 +73,7 @@ func TestTaskChannelVolumeCarriesItsOwner(t *testing.T) {
 	owner := liveSupervisorLabel(t, t.TempDir())
 	for _, label := range []string{owner, ""} {
 		volume := NewTaskChannelVolume()
-		_, _ = startTaskChannel(context.Background(), rt, "img", volume, "", label, echoServer{}, filepath.Join(t.TempDir(), "mux.js"))
+		_, _ = startTaskChannel(context.Background(), rt, "img", volume, "", "", label, echoServer{}, filepath.Join(t.TempDir(), "mux.js"))
 		create := ""
 		for _, line := range strings.Split(fakeRuntimeEvents(t), "\n") {
 			if strings.HasPrefix(line, "volume create") && strings.HasSuffix(line, volume) {
