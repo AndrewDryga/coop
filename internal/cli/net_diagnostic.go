@@ -887,9 +887,6 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 	fmt.Fprintf(w, "\nThen run:\n  %s\n", p.Cyan("coop approve"))
 }
 
-// netSSHEntry is the box.ssh entry that would have let the gateway's SSH route take these
-// refusals, when every one of them is an SSH host box.ssh did not list: its host, and its port
-// when that is not 22. Anything else (a private address, a bad request) is no entry to add.
 // netFix is an entry to add to File under Key, then approve with Then. Likely is set when the
 // record shows only a lookup, so the rule assumes how the name was used.
 type netFix struct {
@@ -923,6 +920,9 @@ func netExplanationFix(explanation netExplanation) *netFix {
 	return nil
 }
 
+// netSSHEntry is the box.ssh entry that would have let the gateway's SSH route take these
+// refusals, when every one of them is an SSH host box.ssh did not list: its host, and its port
+// when that is not 22. Anything else (a private address, a bad request) is no entry to add.
 func netSSHEntry(explanation netExplanation) string {
 	name, port := "", 0
 	for _, cause := range explanation.Causes {
