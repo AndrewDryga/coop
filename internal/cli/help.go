@@ -1763,6 +1763,7 @@ OPTIONS
   --review-only          finish the final review an earlier run left pending,
                          then stop without starting other tasks
   --max-tasks <n>        pause after N tasks finish or become blocked
+  --task <id>            work only this task, then pause; repeat for more
   --preflight            before starting, resolve answered decisions and
                          release stale claims
   --no-preflight         skip that check
@@ -1771,6 +1772,8 @@ OPTIONS
 ` + networkOptionRows + `
 
   --max-tasks pauses before the final review. The limit must be positive.
+  --task takes a whole task ID in Todo or In progress. The tasks run in the
+  order given, and the run pauses before the final review.
   --review-only still works the tasks that review reopens. Its exit status
   reports that review alone, not the tasks left in the queue.
   --debug-on-fail opens a shell only when running in a terminal.

@@ -222,6 +222,10 @@ coop loop claude --preflight    # first unblock answered tasks
 <td>Pauses after <code>n</code> tasks finish or become blocked, before the final review.</td>
 </tr>
 <tr>
+<td><code>--task &lt;id&gt;</code></td>
+<td>Works only this task, then pauses as <code>--max-tasks</code> does. Repeat it for more; they run in the order given. The task must be in Todo or In progress. A final review an earlier run left pending is finished first. Can&#39;t be combined with <code>--max-tasks</code> or <code>--review-only</code>.</td>
+</tr>
+<tr>
 <td><code>--preflight</code></td>
 <td>Before work starts, returns blocked tasks whose <code>decision.md</code> has an answer to todo, and releases claims held by processes that have exited. It does no task work, makes no commits, and leaves tasks you parked with <code>coop tasks park</code> in the backlog.</td>
 </tr>

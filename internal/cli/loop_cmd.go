@@ -26,7 +26,7 @@ const (
 )
 
 var loopOptions = []string{
-	"--tasks", "--peer", "--review-task", "--review-only", "--max-tasks", "--preflight", "--no-preflight", "--no-mcp", "--debug-on-fail",
+	"--tasks", "--task", "--peer", "--review-task", "--review-only", "--max-tasks", "--preflight", "--no-preflight", "--no-mcp", "--debug-on-fail",
 	"--egress", "--allow-domain", "--egress-rules",
 }
 
@@ -106,6 +106,11 @@ func (a *app) cmdLoop(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	onlyTasks, rest, err := extractRepeatable(loopCommand, rest, "--task",
+		loopCommand+" --task <id> [--task <id>...]", loopCommand+" --task my-task")
+	if err != nil {
+		return 2, err
+	}
 	_, err = resolvePeerTargets(loopCommand, peerVals, agents.Names())
 	if err != nil {
 		return 2, err
@@ -167,6 +172,16 @@ func (a *app) cmdLoop(args []string) (int, error) {
 		return 2, err
 	}
 	if code, err := resolveReviewTasks(repo, queues, reviewTasks, flags); err != nil {
+		return code, err
+	}
+	// --task names the work, so a count of tasks or a run that takes none contradicts it.
+	if len(onlyTasks) > 0 && maxTasks > 0 {
+		return 2, ui.ConflictingOptions("--task", "--max-tasks", loopCommand)
+	}
+	if len(onlyTasks) > 0 && reviewOnly {
+		return 2, ui.ConflictingOptions("--task", "--review-only", loopCommand)
+	}
+	if code, err := resolveOnlyTasks(repo, queues, onlyTasks); err != nil {
 		return code, err
 	}
 	// The rotation ladder: the positional target (its model + account ladder) wins; else the
@@ -232,6 +247,7 @@ func (a *app) cmdLoop(args []string) (int, error) {
 		Repo: repo, Image: img, Agent: agent,
 		Rotation: rot, Queues: queues, Preset: a.preset, Peers: peers,
 		DebugOnFail: debugOnFail, Preflight: preflight, MaxTasks: maxTasks,
+		OnlyTasks:   onlyTasks,
 		ReviewTasks: reviewTasks,
 		ReviewOnly:  reviewOnly,
 		Continue:    continueCmd,
@@ -287,9 +303,63 @@ func resolveReviewTasks(repo string, queues, ids, taskFlags []string) (int, erro
 	return 0, nil
 }
 
+// resolveOnlyTasks checks every --task ID before the loop prepares anything: each must name one
+// task in Todo or In progress in the selected queues, by its whole ID, and be given once.
+func resolveOnlyTasks(repo string, queues, ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	found := map[string][]tasks.Item{}
+	for _, queue := range queues {
+		items, err := tasks.ReadTaskTree(filepath.Join(repo, queue))
+		if err != nil {
+			return 1, err
+		}
+		for _, item := range items {
+			found[item.ID] = append(found[item.ID], item)
+		}
+	}
+	help := [2]string{"Help:", ui.HelpCommand(loopCommand)}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			return 2, &ui.UsageError{Headline: fmt.Sprintf("Task %q is given to --task more than once", id), Rows: [][2]string{help}}
+		}
+		seen[id] = true
+		switch matches := found[id]; {
+		case len(matches) > 1:
+			return 2, &ui.UsageError{
+				Headline: fmt.Sprintf("Task %q is in more than one task queue", id),
+				Cause:    "Choose its queue with --tasks <path>.",
+				Rows:     [][2]string{help},
+			}
+		case len(matches) == 0:
+			rows := [][2]string{{"See the tasks:", "coop tasks"}, help}
+			// --task takes a whole ID, unlike coop tasks, so name the one a part of it fits.
+			var fits []string
+			for full, items := range found {
+				if id != "" && strings.Contains(full, id) && (items[0].State == tasks.StateTodo || items[0].State == tasks.StateInProgress) {
+					fits = append(fits, full)
+				}
+			}
+			if len(fits) == 1 {
+				rows = append([][2]string{{"Use its whole ID:", "--task " + fits[0]}}, rows...)
+			}
+			return 2, &ui.UsageError{Headline: fmt.Sprintf("No task matches %q", id), Rows: rows}
+		case matches[0].State != tasks.StateTodo && matches[0].State != tasks.StateInProgress:
+			return 2, &ui.UsageError{
+				Headline: fmt.Sprintf("Task %q is %s", id, strings.ReplaceAll(tasks.StateLabel(matches[0].State), "_", " ")),
+				Cause:    "A loop works tasks in Todo or In progress.",
+				Rows:     [][2]string{{"See the tasks:", "coop tasks"}, help},
+			}
+		}
+	}
+	return 0, nil
+}
+
 // loopContinueCommand is the command that resumes this run, for the reports that tell the reader
 // how to carry on. It repeats the who-runs positional and every option the user typed that changes
-// what the loop does: queues, peers, the given options and the network flags. --max-tasks and
+// what the loop does: queues, peers, the given options and the network flags. --max-tasks, --task and
 // --review-only describe THIS invocation, and repeating one would suggest continuing means stopping
 // early again; a --review-task import is already part of the pending final review the next loop
 // resumes.

@@ -204,6 +204,9 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) > 1 && prev[len(prev)-1] == "--max-tasks" {
 			return []string{"1", "2", "3", "5"}
 		}
+		if len(prev) > 1 && prev[len(prev)-1] == "--task" { // a loop works Todo and In progress only
+			return a.taskIDs(tasks.StateTodo, tasks.StateInProgress)
+		}
 		if len(prev) > 1 && prev[len(prev)-1] == "--peer" {
 			return a.targetCandidates(cur, true, false)
 		}

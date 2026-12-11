@@ -10,6 +10,11 @@
   A watch also sees a ticked subtask or an answered decision at once, and rereads a project with
   no running box every five minutes instead of every 30 seconds.
 
+- **`coop loop --task <id>` works the tasks you name.** The loop works only those tasks, in the
+  order given, and then pauses as `--max-tasks` does. Repeat the option for more. It refuses a task
+  that is done, blocked or unknown before any box starts, and can't be combined with `--max-tasks`
+  or `--review-only`.
+
 - **`coop status --watch` sees a push at once.** It printed a pushed branch as still ahead until
   the next timed reread.
 

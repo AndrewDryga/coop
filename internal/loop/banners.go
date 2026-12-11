@@ -313,12 +313,22 @@ func CannotStartYetLine(hosts []string) (line string, count int, err error) {
 	return early.line(time.Now()), len(early.dirs), nil
 }
 
+// printChosenUnstarted closes a --task run in which no chosen task could start.
+func printChosenUnstarted(limit loopTaskLimit) {
+	ui.Failure("None of the requested tasks could start", "",
+		[2]string{"Not started:", strings.Join(limit.unstarted, ", ")},
+		[2]string{"See the tasks:", "coop tasks"})
+}
+
 // printTaskLimitReached closes an intentional --max-tasks pause. It is a success, not a
 // verification: the final review has not run, and the report says exactly that.
 func printTaskLimitReached(limit loopTaskLimit, continueCmd string) {
 	ui.Note("")
 	if limit.settled >= limit.max {
 		ui.Note("Paused after %d of %d requested %s", limit.settled, limit.max, taskNoun(limit.max))
+	} else if limit.only {
+		ui.Note("Paused after %d of %d requested %s", limit.settled, limit.max, taskNoun(limit.max))
+		ui.Note("  Not started: %s", strings.Join(limit.unstarted, ", "))
 	} else {
 		ui.Note("Paused after %s — no more tasks are ready", ui.Count(limit.settled, "task"))
 	}

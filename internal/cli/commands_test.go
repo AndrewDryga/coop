@@ -2773,6 +2773,55 @@ func nullStdin(t *testing.T) *os.File {
 }
 
 // --review-task takes a whole ID; a part of one is answered with the ID it fits.
+// --task names the work, so a mistyped, finished or parked task is refused before anything starts.
+func TestLoopResolvesChosenTasksBeforeStarting(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
+	signInCred(t, cfg, "claude", "default")
+	for _, task := range []struct{ state, id string }{
+		{tasks.StateTodo, "2026-11-03-next"},
+		{tasks.StateInProgress, "2026-11-02-open"},
+		{tasks.StateDone, "2026-11-01-shipped"},
+		{tasks.StateBlocked, "2026-11-04-parked"},
+	} {
+		dir := filepath.Join(cfg.RepoOverride, ".agent/tasks", task.state, task.id)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "task.md"), []byte("# "+task.id+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"unknown", []string{"claude", "--task", "nosuch"}, "No task matches \"nosuch\""},
+		{"part of an ID", []string{"claude", "--task", "next"}, "--task 2026-11-03-next"},
+		{"done", []string{"claude", "--task", "2026-11-01-shipped"}, "Task \"2026-11-01-shipped\" is done"},
+		{"blocked", []string{"claude", "--task", "2026-11-04-parked"}, "Task \"2026-11-04-parked\" is blocked"},
+		{"twice", []string{"claude", "--task", "2026-11-03-next", "--task", "2026-11-03-next"}, "more than once"},
+		{"with a count", []string{"claude", "--task", "2026-11-03-next", "--max-tasks", "2"}, "--max-tasks"},
+		{"with review only", []string{"claude", "--task", "2026-11-03-next", "--review-only"}, "--review-only"},
+		{"no value", []string{"claude", "--task"}, "--task"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, err := (&app{cfg: cfg}).cmdLoop(tc.args)
+			if code != 2 || err == nil {
+				t.Fatalf("cmdLoop(%q) = (%d, %v), want exit 2", tc.args, code, err)
+			}
+			if got := usageBlock(t, err); !strings.Contains(got, tc.want) {
+				t.Fatalf("refusal =\n%s\nwant it to hold %q", got, tc.want)
+			}
+		})
+	}
+	for _, ids := range [][]string{{"2026-11-03-next"}, {"2026-11-02-open", "2026-11-03-next"}} {
+		if code, err := resolveOnlyTasks(cfg.RepoOverride, []string{".agent/tasks"}, ids); code != 0 || err != nil {
+			t.Errorf("resolveOnlyTasks(%q) = (%d, %v), want accepted", ids, code, err)
+		}
+	}
+}
+
 func TestLoopReviewTaskNamesTheWholeID(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
 	signInCred(t, cfg, "claude", "default")

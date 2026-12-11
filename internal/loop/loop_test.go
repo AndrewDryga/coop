@@ -122,6 +122,78 @@ func TestLoopTaskLimitCountsSettledTasks(t *testing.T) {
 	}
 }
 
+// A --task run works its chosen tasks in the order given and nothing else.
+func TestChosenTasksAreWorkedInOrderAndNothingElse(t *testing.T) {
+	limit := chooseTasks([]string{"second", "first"})
+	if !limit.enabled() || limit.nextChosen() != "second" || limit.exhausted() {
+		t.Fatalf("new run = (enabled=%v, next=%q, exhausted=%v), want the first chosen task", limit.enabled(), limit.nextChosen(), limit.exhausted())
+	}
+	limit.assign("/queue", "second", "Second task")
+	if reached, err := limit.observe(map[string]string{"second": stateDone, "first": stateTodo, "other": stateTodo}); reached || err != nil || limit.settled != 1 {
+		t.Fatalf("first chosen task done = (reached=%v, err=%v, settled=%d), want 1 of 2", reached, err, limit.settled)
+	}
+	if got := limit.nextChosen(); got != "first" || limit.scope() != "" || limit.exhausted() {
+		t.Fatalf("next = %q scope = %q, want the other chosen task and never \"other\"", got, limit.scope())
+	}
+	limit.assign("/queue", "first", "First task")
+	if reached, err := limit.observe(map[string]string{"first": stateBlocked, "other": stateTodo}); !reached || err != nil || limit.settled != 2 {
+		t.Fatalf("last chosen task blocked = (reached=%v, err=%v, settled=%d), want the run to end", reached, err, limit.settled)
+	}
+	if limit.nextChosen() != "" {
+		t.Fatalf("chosen tasks left = %q, want none", limit.nextChosen())
+	}
+}
+
+// A chosen task that cannot start ends the run without taking any other task, and is reported.
+func TestChosenTaskThatCannotStartEndsTheRun(t *testing.T) {
+	limit := chooseTasks([]string{"held"})
+	limit.deferChosen(limit.nextChosen())
+	if !limit.exhausted() || limit.nextChosen() != "" || limit.settled != 0 || strings.Join(limit.unstarted, ",") != "held" {
+		t.Fatalf("after the only chosen task was refused = (exhausted=%v, next=%q, settled=%d, unstarted=%v)", limit.exhausted(), limit.nextChosen(), limit.settled, limit.unstarted)
+	}
+	if plain := (loopTaskLimit{max: 1}); plain.exhausted() {
+		t.Fatal("a --max-tasks run with nothing selected is not a finished --task run")
+	}
+}
+
+// A chosen task that waits on a later chosen task is tried again after that one settles. Only a
+// full round of refusals ends the run.
+func TestChosenTaskThatCannotStartYetIsTriedAfterTheOthers(t *testing.T) {
+	limit := chooseTasks([]string{"waits", "ready", "held"})
+	limit.deferChosen("waits")
+	if got := limit.nextChosen(); got != "ready" || limit.exhausted() {
+		t.Fatalf("next = %q, want the ready task", got)
+	}
+	limit.assign("/queue", "ready", "Ready")
+	if reached, err := limit.observe(map[string]string{"ready": stateDone, "waits": stateTodo, "held": stateTodo}); reached || err != nil {
+		t.Fatalf("ready done = (reached=%v, err=%v)", reached, err)
+	}
+	limit.deferChosen("held") // another agent holds it
+	if got := limit.nextChosen(); got != "waits" {
+		t.Fatalf("next = %q, want the task that waited", got)
+	}
+	limit.assign("/queue", "waits", "Waits")
+	if reached, err := limit.observe(map[string]string{"waits": stateDone, "held": stateTodo}); reached || err != nil || limit.settled != 2 {
+		t.Fatalf("waits done = (reached=%v, err=%v, settled=%d), want 2 of 3", reached, err, limit.settled)
+	}
+	limit.deferChosen("held")
+	if !limit.exhausted() || strings.Join(limit.unstarted, ",") != "held" {
+		t.Fatalf("after a full round of refusals = (exhausted=%v, unstarted=%v), want the run to end with held unstarted", limit.exhausted(), limit.unstarted)
+	}
+}
+
+// A chosen task its worker handed back to wait goes behind the chosen tasks that are ready.
+func TestChosenTaskHandedBackGoesToTheEnd(t *testing.T) {
+	limit := chooseTasks([]string{"waits", "ready"})
+	limit.assign("/queue", "waits", "Waits")
+	if reached, err := limit.observe(map[string]string{"waits": stateTodo, "ready": stateTodo}); reached || err != nil || limit.settled != 0 {
+		t.Fatalf("handed back = (reached=%v, err=%v, settled=%d), want not counted", reached, err, limit.settled)
+	}
+	if got := limit.nextChosen(); got != "ready" || limit.exhausted() {
+		t.Fatalf("next = %q, want the ready task before the one that waits", got)
+	}
+}
+
 func TestLoopTaskLimitRejectsLostSelection(t *testing.T) {
 	limit := loopTaskLimit{max: 1}
 	limit.assign("/queue", "missing", "Missing task")

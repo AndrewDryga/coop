@@ -62,7 +62,15 @@ func loopInterruptInfo(lines ...string) {
 }
 
 type loopTaskLimit struct {
-	max          int
+	max int
+	// chosen is the tasks a --task run still has to work, in the order given. only is set for such
+	// a run: it takes no task outside the list, and it ends when the list is empty.
+	chosen []string
+	only   bool
+	// refused counts the chosen tasks in a row that could not start; a settled task resets it.
+	// unstarted is the chosen tasks the run gave up on, for the closing report.
+	refused      int
+	unstarted    []string
 	settled      int
 	currentID    string
 	currentRoot  string
@@ -90,6 +98,46 @@ func (l *loopTaskLimit) clearSelection() {
 	l.currentRoot, l.currentID, l.currentTitle = "", "", ""
 }
 
+// chooseTasks limits the run to these tasks: it works each once, then pauses like --max-tasks.
+func chooseTasks(ids []string) loopTaskLimit {
+	return loopTaskLimit{max: len(ids), chosen: append([]string(nil), ids...), only: true}
+}
+
+// nextChosen is the chosen task to assign when none is selected, or "".
+func (l *loopTaskLimit) nextChosen() string {
+	if len(l.chosen) == 0 {
+		return ""
+	}
+	return l.chosen[0]
+}
+
+// dropChosen takes a task off the list: it settled, or it cannot be worked now.
+func (l *loopTaskLimit) dropChosen(id string) {
+	for i, chosen := range l.chosen {
+		if chosen == id {
+			l.chosen = append(l.chosen[:i:i], l.chosen[i+1:]...)
+			return
+		}
+	}
+}
+
+// deferChosen moves a chosen task that cannot start now to the end of the list: a task ahead of
+// it may be what it waits on. Once every remaining task was refused in a row, none can start in
+// this run, and they all leave the list.
+func (l *loopTaskLimit) deferChosen(id string) {
+	l.dropChosen(id)
+	l.chosen = append(l.chosen, id)
+	l.refused++
+	if l.refused >= len(l.chosen) {
+		l.unstarted, l.chosen = append(l.unstarted, l.chosen...), nil
+	}
+}
+
+// exhausted reports a --task run with no chosen task left to work or to wait on.
+func (l *loopTaskLimit) exhausted() bool {
+	return l.only && l.currentID == "" && len(l.chosen) == 0
+}
+
 // observe counts the selected task only after its post-iteration audit has left it done or blocked.
 // A reopened task stays selected; reaching the limit retains the last task for the closing banner.
 func (l *loopTaskLimit) observe(snapshot map[string]string) (bool, error) {
@@ -102,7 +150,13 @@ func (l *loopTaskLimit) observe(snapshot map[string]string) (bool, error) {
 	}
 	if state == tasks.StateTodo {
 		// Its worker handed it back to wait for another task (tasks_wait). It did not settle, so it
-		// does not count, but the run may take other work meanwhile.
+		// does not count, but the run may take other work meanwhile. A chosen task goes to the end
+		// of the list, behind the chosen tasks that are ready.
+		if l.only {
+			id := l.currentID
+			l.dropChosen(id)
+			l.chosen = append(l.chosen, id)
+		}
 		l.clearSelection()
 		return false, nil
 	}
@@ -110,7 +164,9 @@ func (l *loopTaskLimit) observe(snapshot map[string]string) (bool, error) {
 		return false, nil
 	}
 	l.settled++
+	l.refused = 0
 	l.lastTitle, l.lastState = l.currentTitle, state
+	l.dropChosen(l.currentID)
 	if l.settled >= l.max {
 		return true, nil
 	}
@@ -332,6 +388,9 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		return 2, offlineLoopRefusal(agent)
 	}
 	limit := loopTaskLimit{max: maxTasks}
+	if len(spec.OnlyTasks) > 0 {
+		limit = chooseTasks(spec.OnlyTasks)
+	}
 	// A run with no actionable work and no review to settle is a pure host-side no-op: it does not
 	// need an image, must not launch a configured preflight agent, and has no review verdict to
 	// claim. Its built-in preflight may first unblock answered decisions, since that is host-only
@@ -856,7 +915,7 @@ reviewAgain:
 				if limitErr != nil {
 					return 1, limitErr
 				}
-				if reached {
+				if reached || limit.exhausted() {
 					break
 				}
 			}
@@ -867,6 +926,9 @@ reviewAgain:
 			// Select and host-claim one authoritative task before the box starts. The returned task
 			// drives both the banner and prompt, so the model cannot guess a different "next" task.
 			onlyID := limit.scope()
+			if onlyID == "" && !resumingPendingReview && !reviewingReservedQueue {
+				onlyID = limit.nextChosen() // a --task run takes its chosen tasks and no other
+			}
 			if onlyID == "" && (resumingPendingReview || reviewingReservedQueue) && len(pendingReopened) > 0 {
 				onlyID = pendingReopened[0]
 			}
@@ -885,6 +947,11 @@ reviewAgain:
 				return 1, assignErr
 			}
 			if assignment.Outcome == tasks.AssignmentUnavailable {
+				if chosen := limit.nextChosen(); chosen != "" && limit.scope() == "" && onlyID == chosen {
+					// Another agent holds the chosen task. The run tries the other chosen tasks first.
+					limit.deferChosen(chosen)
+					continue
+				}
 				printBusyQueue(assignment.Busy)
 				if onlyID != "" || len(custom) > 0 || len(completedThisRun) == 0 ||
 					assignment.Busy.Owned+assignment.Busy.Busy+assignment.Busy.Stalled == 0 ||
@@ -905,6 +972,12 @@ reviewAgain:
 			if assignment.Outcome == tasks.AssignmentDrained {
 				if limit.scope() != "" {
 					continue // the selected task settled between scans; observe and count its final state
+				}
+				if chosen := limit.nextChosen(); chosen != "" && onlyID == chosen {
+					// The chosen task cannot start now: it is blocked, done, not yet due, or it
+					// waits on a task. The run goes on to the next chosen task, or ends.
+					limit.deferChosen(chosen)
+					continue
 				}
 				if (resumingPendingReview || reviewingReservedQueue) && len(pendingReopened) > 0 && onlyID == pendingReopened[0] {
 					// The reopened subject is no longer workable, typically parked in 50_blocked/ for a
@@ -1905,6 +1978,10 @@ reviewAgain:
 				return 1, err
 			}
 			resumeDebt := len(pendingReview.Subjects) > 0
+			if limit.only && limit.settled == 0 && !resumeDebt {
+				c.closeWith(func() { printChosenUnstarted(limit) })
+				return 1, nil
+			}
 			if limit.settled == 0 && !resumeDebt {
 				early, err := readNotYetDue(hosts)
 				if err != nil {

@@ -81,6 +81,7 @@ coop loop claude --preflight    # first unblock answered tasks
 | Option | What it does |
 |---|---|
 | `--max-tasks <n>` | Pauses after `n` tasks finish or become blocked, before the final review. |
+| `--task <id>` | Works only this task, then pauses as `--max-tasks` does. Repeat it for more; they run in the order given. The task must be in Todo or In progress. A final review an earlier run left pending is finished first. Can't be combined with `--max-tasks` or `--review-only`. |
 | `--preflight` | Before work starts, returns blocked tasks whose `decision.md` has an answer to todo, and releases claims held by processes that have exited. It does no task work, makes no commits, and leaves tasks you parked with `coop tasks park` in the backlog. |
 | `--no-preflight` | Skips that check when `loop.yaml` turns it on. |
 | `--review-only` | Finishes a final review an earlier run left pending, then stops. See [exit codes](#exit-codes). |

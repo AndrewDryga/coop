@@ -215,6 +215,7 @@ type RunSpec struct {
 	DebugOnFail bool     // open a shell in the box after a failed iteration
 	Preflight   bool     // run the pre-flight probe before the first work iteration
 	MaxTasks    int      // stop after this many settled tasks, 0 for the whole queue
+	OnlyTasks   []string // work only these tasks, in this order, then pause as MaxTasks does
 	ReviewTasks []string // explicitly import these receipt-valid archived tasks into final review
 	// ReviewOnly settles the pending final review, rework of the tasks it reopens included, and
 	// stops: the run takes no other task and runs no pre-flight. With no review pending it needs no

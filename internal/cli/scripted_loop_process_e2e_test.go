@@ -120,6 +120,35 @@ func TestProviderScriptedLoopProcess(t *testing.T) {
 			})
 		}
 	})
+	t.Run("a chosen task runs and the task ahead of it stays", func(t *testing.T) {
+		resetLoopProcessRepo(t, suite)
+		t.Cleanup(func() { logLoopProcessFailure(t, suite) })
+		// The queue's own order would take "aaa-ahead" first.
+		ahead, taskID := "aaa-ahead", "zzz-chosen"
+		seedLoopProcessTask(t, suite.layout.Repo, ahead)
+		seedLoopProcessTask(t, suite.layout.Repo, taskID)
+		target := "codex:loop-model/high@work"
+		suite.reset(t, loopProcessScenario{
+			Version: 6, Provider: "codex", ProviderHomes: agents.Names(),
+			Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{{Target: target, Stage: "work", Result: "complete"}}},
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), scriptedLoopBudget(t, suite))
+		result := procharness.Run(ctx, procharness.Command{
+			Path: suite.coopBin,
+			Args: []string{"loop", target, "--task", taskID, "--no-preflight", "--no-mcp"},
+			Dir:  suite.layout.Repo, Env: suite.env, MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+		})
+		cancel()
+		if result.Err != nil || result.ExitCode != 0 || !strings.Contains(result.Stderr, "Paused after 1 of 1 requested task") {
+			t.Fatalf("coop loop --task = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
+		}
+		if !pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateDone, taskID)) {
+			t.Fatalf("the chosen task was not completed\nstderr:\n%s", result.Stderr)
+		}
+		if !pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateTodo, ahead)) {
+			t.Fatalf("the task ahead of the chosen one left Todo\nstderr:\n%s", result.Stderr)
+		}
+	})
 	t.Run("background handoffs restore completion and keep explicit telemetry", func(t *testing.T) {
 		resetLoopProcessRepo(t, suite)
 		t.Cleanup(func() { logLoopProcessFailure(t, suite) })
