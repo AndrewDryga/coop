@@ -262,10 +262,11 @@ to a one-line pointer. Write it with `/spec`. Small tasks don't need one.
 ## screenshots/ · artifacts/ · tmp/ (optional, git-ignored)
 
 `screenshots/` is the common visual deliverable. For a change a person can see (a page, a window, a
-terminal screen), save two pictures of the same view: `screenshots/before-<what>.png` before you
-edit and `screenshots/after-<what>.png` once it works. Give both the same `<what>`, window size,
-page and scroll position, so a tool can pair them and compare them pixel by pixel. A change that
-adds a view has no before picture: save only `after-<what>.png`.
+terminal screen), give each view its own folder, `screenshots/<what>/`. Save `before.png` there
+before you edit and `v1.png` once it works. After each later change to that view save the next
+number (`v2.png`, `v3.png`) and keep the earlier ones: the highest number is the current result.
+Use the same window size, page and scroll position for every picture in a folder, so a tool can
+compare them pixel by pixel. A view the change adds has no `before.png`.
 
 `artifacts/` holds other durable evidence a reviewer or future maintainer needs: repros, captured data, the logs that
 prove a check ran. Both remain with the task in `99_done/` until a human prunes the archive, so

@@ -478,9 +478,9 @@ billing reports are not in it.
 
 `coop status --json` is for a program that supervises a project, such as an editor panel or a
 dashboard: one read instead of one per command. It has `queues` and `tasks` (as in
-`coop tasks watch --json`; a task with pictures in its `screenshots/` folder lists their names in
-`screenshots`), `forks` (the `workspaces` of `coop fork ls --json`, without Compose
-service URLs), `runs`, `branch`, `network` (the `coop net --json` document), `checks`
+`coop tasks watch --json`; a task with pictures in its `screenshots/` folder lists them in
+`screenshots`, as `<view>/<file>` for a view's folder), `forks` (the `workspaces` of
+`coop fork ls --json`, without Compose service URLs), `runs`, `branch`, `network` (the `coop net --json` document), `checks`
 (`configured` and the `command` a merge runs) and `accounts` (the `coop credentials --json`
 document). A part that could not be read is left out and named in `problems`. Account usage is not
 in it, because reading it takes seconds.

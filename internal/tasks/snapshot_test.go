@@ -269,6 +269,21 @@ func TestProjectSnapshotListsATasksScreenshots(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(shots, "old.png"), 0o755); err != nil { // a folder named like a picture
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(shots, "login", "deeper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"login/before.png", "login/v1.png", "login/v2.png", "login/notes.txt", "login/deeper/v1.png"} {
+		if err := os.WriteFile(filepath.Join(shots, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "v1.png"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(shots, "linked")); err != nil { // a linked folder is not read
+		t.Fatal(err)
+	}
 	for _, name := range []string{"before-login.png", "after-login.png", "wide.JPG", "notes.txt"} {
 		if err := os.WriteFile(filepath.Join(shots, name), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
@@ -282,7 +297,7 @@ func TestProjectSnapshotListsATasksScreenshots(t *testing.T) {
 	for _, task := range snapshot.Tasks {
 		got[task.ID] = task.Screenshots
 	}
-	want := []string{"after-login.png", "before-login.png", "wide.JPG"}
+	want := []string{"after-login.png", "before-login.png", "login/before.png", "login/v1.png", "login/v2.png", "wide.JPG"}
 	if !slices.Equal(got["with-pictures"], want) {
 		t.Errorf("screenshots = %v, want %v", got["with-pictures"], want)
 	}

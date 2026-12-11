@@ -59,31 +59,51 @@ type ProjectTaskSnapshot struct {
 	WaitsOn   string    `json:"waits_on,omitempty"`
 	NeedsHost string    `json:"needs_host,omitempty"`
 	NotBefore time.Time `json:"not_before,omitzero"`
-	// Screenshots are the names of the pictures in the task's screenshots/ folder, sorted, so a
-	// tool can pair before-<what> with after-<what> without reading the folder itself.
+	// Screenshots are the pictures in the task's screenshots/ folder, as "<what>/before.png" and
+	// "<what>/v1.png" for a view's folder, so a tool need not read the folder itself.
 	Screenshots []string `json:"screenshots,omitempty"`
 	Item        Item     `json:"-"`
 	ownerRecord *TaskOwnerRecord
 }
 
-// taskScreenshots lists the picture files directly in a task's screenshots/ folder, by name. A task
-// without the folder has none. Only regular files count: a link could name anything on the host.
+// taskScreenshots lists the pictures in a task's screenshots/ folder: the files directly in it by
+// name, and the files of each folder in it as "<folder>/<name>", where a folder holds one view's
+// before.png and numbered versions. A task without the folder has none. Only regular files and
+// real folders count: a link could name anything on the host.
 func taskScreenshots(dir string) []string {
-	entries, err := os.ReadDir(filepath.Join(dir, "screenshots"))
+	root := filepath.Join(dir, "screenshots")
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil
 	}
 	var names []string
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() {
+	for _, entry := range entries { // os.ReadDir sorts by name
+		if entry.Type().IsRegular() && isPicture(entry.Name()) {
+			names = append(names, entry.Name())
 			continue
 		}
-		switch strings.ToLower(filepath.Ext(entry.Name())) {
-		case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-			names = append(names, entry.Name())
+		if !entry.IsDir() {
+			continue
+		}
+		inner, err := os.ReadDir(filepath.Join(root, entry.Name()))
+		if err != nil {
+			continue
+		}
+		for _, file := range inner {
+			if file.Type().IsRegular() && isPicture(file.Name()) {
+				names = append(names, entry.Name()+"/"+file.Name())
+			}
 		}
 	}
-	return names // os.ReadDir sorts by name
+	return names
+}
+
+func isPicture(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	}
+	return false
 }
 
 type ProjectForkSnapshot struct {

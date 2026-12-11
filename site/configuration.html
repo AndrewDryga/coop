@@ -1054,9 +1054,9 @@ could not be read, and <code>spend_30_days</code> (<code>usd</code>, <code>avail
 billing reports are not in it.</p>
 <p><code>coop status --json</code> is for a program that supervises a project, such as an editor panel or a
 dashboard: one read instead of one per command. It has <code>queues</code> and <code>tasks</code> (as in
-<code>coop tasks watch --json</code>; a task with pictures in its <code>screenshots/</code> folder lists their names in
-<code>screenshots</code>), <code>forks</code> (the <code>workspaces</code> of <code>coop fork ls --json</code>, without Compose
-service URLs), <code>runs</code>, <code>branch</code>, <code>network</code> (the <code>coop net --json</code> document), <code>checks</code>
+<code>coop tasks watch --json</code>; a task with pictures in its <code>screenshots/</code> folder lists them in
+<code>screenshots</code>, as <code>&lt;view&gt;/&lt;file&gt;</code> for a view&#39;s folder), <code>forks</code> (the <code>workspaces</code> of
+<code>coop fork ls --json</code>, without Compose service URLs), <code>runs</code>, <code>branch</code>, <code>network</code> (the <code>coop net --json</code> document), <code>checks</code>
 (<code>configured</code> and the <code>command</code> a merge runs) and <code>accounts</code> (the <code>coop credentials --json</code>
 document). A part that could not be read is left out and named in <code>problems</code>. Account usage is not
 in it, because reading it takes seconds.</p>

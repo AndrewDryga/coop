@@ -4,9 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
-- **Before and after screenshots have fixed names.** Agents are told to save
-  `screenshots/before-<what>.png` and `screenshots/after-<what>.png` at the same window size, page
-  and scroll position, and `coop status --json` lists each task's `screenshots`.
+- **Screenshots of a change have a fixed layout.** Agents are told to give each view a folder,
+  `screenshots/<what>/`, with `before.png` and then `v1.png`, `v2.png` for each later result, all at
+  the same window size, page and scroll position. `coop status --json` lists each task's
+  `screenshots`.
 - **Antigravity CLI replaces Gemini CLI.** The new `antigravity` agent runs Google's Antigravity
   CLI (`agy`) 1.5.24: `coop antigravity`, `antigravity@work`, `antigravity:gemini-4-hydrogen/high`
   and `--peer antigravity`. The `gemini` agent is removed with no alias, and co:op reads none of its
