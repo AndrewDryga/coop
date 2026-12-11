@@ -240,6 +240,22 @@ func TestParseForkCreatePeer(t *testing.T) {
 	}
 }
 
+func TestParseForkCreateTask(t *testing.T) {
+	fa, err := parseForkCreate([]string{"perf", "claude", "-d", "--task", "b", "--task", "a"})
+	if err != nil || !slices.Equal(fa.only, []string{"b", "a"}) {
+		t.Errorf("parseForkCreate --task = ({only:%v}, %v), want [b a]", fa.only, err)
+	}
+	if _, err := parseForkCreate([]string{"perf", "claude", "--task", "a"}); err == nil {
+		t.Error("parseForkCreate: --task without --loop must error")
+	}
+	if _, err := parseForkCreate([]string{"perf", "claude", "--loop", "--task"}); err == nil {
+		t.Error("parseForkCreate: a valueless --task must error")
+	}
+	if got, err := forkLoopContinueCommand("perf", "", agents.Target{Provider: "claude"}, nil, nil, true, []string{"b", "a"}, true, networkFlags{}); err != nil || !strings.Contains(got, "--stop-after-review --task b --task a") {
+		t.Errorf("continue command = %q, %v; want it to repeat --task in order", got, err)
+	}
+}
+
 // TestParseForkCreateTarget: the positional target's :model and @account fold into forkArgs;
 // --model/--credential are not fork flags — they error as unknown args.
 func TestParseForkCreateTarget(t *testing.T) {
@@ -1755,7 +1771,7 @@ func TestForkLoopContinueCommandUsesSelectedTargetOrPreset(t *testing.T) {
 		{name: "api-fix", preset: "frontier", tasks: []string{"/repo/apps/customer portal/.agent/tasks", "/repo/.agent/tasks"}, network: networkFlags{Mode: &filtered},
 			want: "coop fork api-fix frontier --loop --tasks '/repo/apps/customer portal/.agent/tasks' --tasks /repo/.agent/tasks --egress filtered"},
 	} {
-		if got, err := forkLoopContinueCommand(tc.name, tc.preset, target, tc.tasks, tc.peers, tc.stopAfterReview, tc.detached, tc.network); err != nil || got != tc.want {
+		if got, err := forkLoopContinueCommand(tc.name, tc.preset, target, tc.tasks, tc.peers, tc.stopAfterReview, nil, tc.detached, tc.network); err != nil || got != tc.want {
 			t.Errorf("forkLoopContinueCommand(%q, %q, %q) = %q (%v), want %q", tc.name, tc.preset, tc.tasks, got, err, tc.want)
 		}
 	}

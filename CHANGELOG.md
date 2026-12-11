@@ -15,6 +15,9 @@
   that is done, blocked or unknown before any box starts, and can't be combined with `--max-tasks`
   or `--review-only`.
 
+- **`coop fork <name> <target> -d --task <id>` takes only the tasks you name.** As with
+  `coop loop --task`, a done, blocked or unknown ID is refused before the fork starts.
+
 - **`coop usage --json` gives the sign-in command in `login`.** `limits_error` no longer carries it,
   matching `coop credentials --json`.
 

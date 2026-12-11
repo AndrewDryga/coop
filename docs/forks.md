@@ -88,6 +88,7 @@ coop fork logs api -f          # follow its log
 |---|---|
 | `--loop` | Works through the project's task queue. |
 | `-d`, `--detach` | Runs the loop in the background. It implies `--loop`. |
+| `--task <id>` | Takes only this project task. Repeat it for more; they are taken in the order given. With `--stop-after-review`, the fork stops after that task. |
 | `--stop-after-review` | Stops once a task passes review. See [Merge each task as it passes review](#merge-each-task-as-it-passes-review). |
 | `-t`, `--tasks <path>` | Chooses a task queue, even one outside the project. Repeat it for more. |
 | `--peer <target>` | Starts a read-only peer the agent can ask. The target has no `@account`. Repeat it for more. |

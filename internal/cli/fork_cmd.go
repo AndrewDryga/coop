@@ -112,6 +112,7 @@ LOOP OPTIONS
                          repeat for more queues
 ` + peerOptionRow + `
   --stop-after-review    stop once a task passes review, ready to merge
+  --task <id>            take only this project task; repeat for more
 
   Each fork receives one project task at a time. Its task is completed in the
   project queue when you merge the reviewed work. Stopping keeps it resumable.
@@ -281,6 +282,8 @@ type forkArgs struct {
 	// stopAfterReview (--stop-after-review) stops the loop once a task passes review, before it takes
 	// another, so the reviewed work can be merged.
 	stopAfterReview bool
+	// only (--task, repeatable) is the project tasks the fork's loop may take, in order.
+	only []string
 }
 
 const (
@@ -349,6 +352,12 @@ func parseForkCreate(args []string) (forkArgs, error) {
 			fa.loop = true
 		case x == "--stop-after-review":
 			fa.stopAfterReview = true
+		case x == "--task":
+			if i+1 >= len(rest) || strings.HasPrefix(rest[i+1], "-") {
+				return fa, ui.MissingOptionValue("--task", "coop fork", "coop fork myfork claude -d --task 2026-12-01-fix-login")
+			}
+			i++
+			fa.only = append(fa.only, rest[i])
 		case x == "--tasks", x == "-t":
 			if i+1 >= len(rest) || strings.HasPrefix(rest[i+1], "-") {
 				return fa, ui.MissingOptionValue("--tasks", "coop fork", forkTasksExample)
@@ -388,6 +397,9 @@ func parseForkCreate(args []string) (forkArgs, error) {
 	}
 	if !fa.loop && fa.stopAfterReview {
 		return fa, ui.OptionNeedsAnother("--stop-after-review", "--loop", "coop fork")
+	}
+	if !fa.loop && len(fa.only) > 0 {
+		return fa, ui.OptionNeedsAnother("--task", "--loop", "coop fork")
 	}
 	if fa.cont && fa.newSession {
 		return fa, ui.ConflictingOptions("--continue", "--new", "coop fork")
@@ -896,8 +908,18 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 		}
 		switch {
 		case fa.worker:
-			return a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, true)
+			return a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, fa.only, true)
 		case fa.detach:
+			// The worker checks --task again; checking here too refuses a wrong ID in the terminal.
+			if len(fa.only) > 0 {
+				queues, err := forkCanonicalQueues(repo, fa.tasks)
+				if err != nil {
+					return 2, err
+				}
+				if code, err := resolveOnlyTasks(repo, queues, fa.only); err != nil {
+					return code, err
+				}
+			}
 			if err := a.preflightForkLoop(box.RunSpec{
 				Repo: ws, Image: img, Agent: fa.agent, Preset: a.preset, Peers: peers,
 				Homes: a.cfg.Homes, Network: a.cfg.Network, Cache: a.cfg.Cache, NetworkAdmission: true,
@@ -915,14 +937,17 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			if fa.stopAfterReview {
 				flags = append([]string{"--stop-after-review"}, flags...)
 			}
+			for i := len(fa.only) - 1; i >= 0; i-- {
+				flags = append([]string{"--task", fa.only[i]}, flags...)
+			}
 			// coop fork stop repeats this when it stops the worker, which nothing else could tell it.
-			continueCmd, argErr := a.forkLoopContinue(fa.name, fa.agent, fa.model, fa.effort, fa.credential, fa.tasks, peers, fa.stopAfterReview, true, fa.network)
+			continueCmd, argErr := a.forkLoopContinue(fa.name, fa.agent, fa.model, fa.effort, fa.credential, fa.tasks, peers, fa.stopAfterReview, fa.only, true, fa.network)
 			if argErr != nil {
 				return 2, argErr
 			}
 			return fc.DetachForkLoop(repo, fa.name, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, fa.preset, fa.peers, flags, continueCmd, forkIdentity)
 		default:
-			return a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, false)
+			return a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, fa.only, false)
 		}
 	}
 	// Until an agent runs in a fork, a start that stops short (an account that cannot be used, an image
@@ -1527,7 +1552,7 @@ func pathsOverlap(left, right string) bool {
 // positional, -d for a loop that runs in the background, each queue --tasks chose, in order (absolute,
 // as the loop runs on them, so they mean the same queues from any folder), the peers,
 // --stop-after-review and the network flags; without --tasks the fork takes every project queue.
-func forkLoopContinueCommand(name, presetName string, target agents.Target, queues []string, peers []agents.Target, stopAfterReview, detached bool, network networkFlags) (string, error) {
+func forkLoopContinueCommand(name, presetName string, target agents.Target, queues []string, peers []agents.Target, stopAfterReview bool, only []string, detached bool, network networkFlags) (string, error) {
 	continueArg := target.String()
 	if presetName != "" {
 		continueArg = presetName
@@ -1545,17 +1570,20 @@ func forkLoopContinueCommand(name, presetName string, target agents.Target, queu
 	if stopAfterReview {
 		command += " --stop-after-review"
 	}
+	for _, id := range only {
+		command += " --task " + shellWord(id)
+	}
 	return withNetworkArgs(command, network)
 }
 
 // forkLoopContinue is forkLoopContinueCommand for this fork loop: led by the preset it runs under,
 // else by its target with the one-off model, effort and account.
-func (a *app) forkLoopContinue(name, agent, model, effort, credential string, queues []string, peers []agents.Target, stopAfterReview, detached bool, network networkFlags) (string, error) {
+func (a *app) forkLoopContinue(name, agent, model, effort, credential string, queues []string, peers []agents.Target, stopAfterReview bool, only []string, detached bool, network networkFlags) (string, error) {
 	presetName := ""
 	if a.preset != nil {
 		presetName = a.preset.Name
 	}
-	return forkLoopContinueCommand(name, presetName, forkTarget(agent, model, effort, credential), queues, peers, stopAfterReview, detached, network)
+	return forkLoopContinueCommand(name, presetName, forkTarget(agent, model, effort, credential), queues, peers, stopAfterReview, only, detached, network)
 }
 
 // runForkLoop schedules against the parent project's canonical queue and materializes only its one
@@ -1569,7 +1597,7 @@ func (a *app) forkLoopContinue(name, agent, model, effort, credential string, qu
 // ladder when neither flag is given; consult opts each iteration into peer consultation.
 // stopAfterReview takes no new task once the fork holds a reviewed one: the loop publishes what it
 // has and stops, ready to merge.
-func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent string, queues []string, credential, model, effort string, peers []agents.Target, network networkFlags, stopAfterReview, detached bool) (code int, err error) {
+func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent string, queues []string, credential, model, effort string, peers []agents.Target, network networkFlags, stopAfterReview bool, only []string, detached bool) (code int, err error) {
 	name := identity.Name
 	controllerRole := forkspace.ExecutionRoleController
 	if detached {
@@ -1596,6 +1624,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 	if err != nil {
 		return -1, err
 	}
+	if code, err := resolveOnlyTasks(repo, authorityQueues, only); err != nil {
+		return code, err
+	}
 	img := box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
 	var sink io.Writer
 	if !detached {
@@ -1620,7 +1651,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 	if err != nil {
 		return -1, fmt.Errorf("fork %s: %w", name, err)
 	}
-	continueCmd, err := a.forkLoopContinue(name, agent, model, effort, credential, queues, peers, stopAfterReview, detached, network)
+	continueCmd, err := a.forkLoopContinue(name, agent, model, effort, credential, queues, peers, stopAfterReview, only, detached, network)
 	if err != nil {
 		return 2, err
 	}
@@ -1736,6 +1767,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				Provider: agent, Target: target,
 			},
 			StopAfterReview: stopAfterReview,
+			Only:            only,
 		})
 		if err != nil {
 			return 1, err

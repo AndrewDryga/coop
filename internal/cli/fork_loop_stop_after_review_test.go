@@ -84,7 +84,7 @@ func TestForkLoopStopsAfterReviewReadyToMerge(t *testing.T) {
 			var stderr string
 			stdout := captureStdout(t, func() {
 				stderr = captureStderr(t, func() {
-					code, err = a.runForkLoop(repo, ws, identity, "claude", nil, "", "", "", nil, networkFlags{}, tc.stopAfterReview, false)
+					code, err = a.runForkLoop(repo, ws, identity, "claude", nil, "", "", "", nil, networkFlags{}, tc.stopAfterReview, nil, false)
 				})
 			})
 			output := stdout + stderr

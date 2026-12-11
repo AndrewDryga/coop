@@ -311,7 +311,11 @@ func resolveOnlyTasks(repo string, queues, ids []string) (int, error) {
 	}
 	found := map[string][]tasks.Item{}
 	for _, queue := range queues {
-		items, err := tasks.ReadTaskTree(filepath.Join(repo, queue))
+		root := queue
+		if !filepath.IsAbs(root) {
+			root = filepath.Join(repo, queue)
+		}
+		items, err := tasks.ReadTaskTree(root)
 		if err != nil {
 			return 1, err
 		}

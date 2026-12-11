@@ -215,6 +215,10 @@ coop fork logs api -f          # follow its log
 <td>Runs the loop in the background. It implies <code>--loop</code>.</td>
 </tr>
 <tr>
+<td><code>--task &lt;id&gt;</code></td>
+<td>Takes only this project task. Repeat it for more; they are taken in the order given. With <code>--stop-after-review</code>, the fork stops after that task.</td>
+</tr>
+<tr>
 <td><code>--stop-after-review</code></td>
 <td>Stops once a task passes review. See <a href="#merge-each-task-as-it-passes-review">Merge each task as it passes review</a>.</td>
 </tr>

@@ -28,6 +28,9 @@ type ForkAssignmentRequest struct {
 	// StopAfterReview takes no new task once the fork holds one that passed review, so the fork
 	// finishes what it holds and publishes it for merging (coop fork --stop-after-review).
 	StopAfterReview bool
+	// Only limits the new tasks the fork may take to these IDs, in this order (coop fork --task).
+	// Tasks the fork already holds are unaffected.
+	Only []string
 }
 
 type ForkAssignment struct {
@@ -127,6 +130,15 @@ func forkAssignmentCandidates(hosts []string) (owned, unowned []QueuedTask, fore
 	return owned, unowned, foreign, nil
 }
 
+// onlyChosenTasks keeps the candidates a --task run named, in the order they were named.
+func onlyChosenTasks(candidates []QueuedTask, ids []string) []QueuedTask {
+	kept := slices.DeleteFunc(candidates, func(candidate QueuedTask) bool { return !slices.Contains(ids, candidate.Item.ID) })
+	sort.SliceStable(kept, func(i, j int) bool {
+		return slices.Index(ids, kept[i].Item.ID) < slices.Index(ids, kept[j].Item.ID)
+	})
+	return kept
+}
+
 // AssignForkTask acquires or resumes exactly one durable canonical assignment. The returned short
 // lease is held only while the caller materializes/reconciles the projection; model and Git work
 // happen later under the durable owner record, never under this flock.
@@ -188,6 +200,9 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 		owned, unowned, foreign, err := forkAssignmentCandidates(hosts)
 		if err != nil {
 			return ForkAssignment{}, err
+		}
+		if len(request.Only) > 0 {
+			unowned = onlyChosenTasks(unowned, request.Only)
 		}
 		var candidates []QueuedTask
 		reviewed := false

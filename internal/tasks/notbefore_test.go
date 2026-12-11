@@ -564,3 +564,12 @@ func TestWaitingTaskFoldersListTasksThatCannotStartYet(t *testing.T) {
 		t.Errorf("waiting after the time = %q\nwant %q", got, want)
 	}
 }
+
+// A fork given --task takes only those tasks, in the order named.
+func TestOnlyChosenTasksKeepsTheNamedOnesInOrder(t *testing.T) {
+	candidates := []QueuedTask{{Item: Item{ID: "a"}}, {Item: Item{ID: "b"}}, {Item: Item{ID: "c"}}}
+	got := onlyChosenTasks(candidates, []string{"c", "a"})
+	if len(got) != 2 || got[0].Item.ID != "c" || got[1].Item.ID != "a" {
+		t.Fatalf("onlyChosenTasks = %+v, want c then a", got)
+	}
+}

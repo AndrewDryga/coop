@@ -1401,6 +1401,7 @@ LOOP OPTIONS
                          repeat for more queues
   --peer <target>        start a read-only peer agent (no @account); repeatable
   --stop-after-review    stop once a task passes review, ready to merge
+  --task <id>            take only this project task; repeat for more
 
   Each fork receives one project task at a time. Its task is completed in the
   project queue when you merge the reviewed work. Stopping keeps it resumable.
