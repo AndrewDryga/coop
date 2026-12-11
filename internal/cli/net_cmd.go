@@ -76,6 +76,9 @@ func (a *app) cmdNet(args []string) (int, error) {
 	case "runs":
 		return a.cmdNetRuns(rest)
 	case "inspect", "watch":
+		if verb == "watch" && slices.Contains(rest, "--all-projects") {
+			return a.cmdNetWatchAll(rest)
+		}
 		return a.cmdNetRun(verb, rest)
 	case "export":
 		return a.cmdNetExport(rest)
@@ -1139,13 +1142,16 @@ type netRunOptions struct {
 
 func parseNetRunArgs(verb string, args []string) (netRunOptions, error) {
 	var opts netRunOptions
-	command := "coop net " + verb
+	command, options := "coop net "+verb, []string{"--json"}
+	if verb == "watch" {
+		options = append(options, "--all-projects")
+	}
 	for _, arg := range args {
 		switch {
 		case arg == "--json":
 			opts.json = true
 		case strings.HasPrefix(arg, "-"):
-			return opts, unknownOptionErr(arg, command, []string{"--json"})
+			return opts, unknownOptionErr(arg, command, options)
 		case opts.id != "":
 			return opts, ui.UnexpectedArgument(arg, command, command+" [<run>] [--json]")
 		default:

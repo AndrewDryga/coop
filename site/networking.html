@@ -134,6 +134,7 @@
 <li><a href="#observed-versus-counted">Observed versus counted</a></li>
 <li class="reference-subsection"><a href="#why-a-connection-was-blocked">Why a connection was blocked</a></li>
 <li><a href="#runs-checks-and-exports">Runs, checks and exports</a></li>
+<li class="reference-subsection"><a href="#follow-runs-as-they-happen">Follow runs as they happen</a></li>
 <li class="reference-subsection"><a href="#how-long-records-are-kept">How long records are kept</a></li>
 <li class="reference-subsection"><a href="#check-a-destination-before-a-run">Check a destination before a run</a></li>
 <li class="reference-subsection"><a href="#export-a-runs-record">Export a run&#39;s record</a></li>
@@ -1139,6 +1140,22 @@ coop net runs --all-projects   # every project&#39;s runs on this host
 with every run command. A run ID is looked up among the runs of every project on this machine, so
 a short prefix can match runs from other projects too. If a prefix matches more than one run, co:op
 refuses it and shows the longer prefixes you can use.</p>
+<h3 id="follow-runs-as-they-happen">Follow runs as they happen</h3>
+<p><code>coop net watch [&lt;run&gt;]</code> follows one run: it prints new connections, blocks and alerts as they are
+recorded, then the run&#39;s final report. Without a run ID it picks this project&#39;s only unfinished
+run. With <code>--json</code> it prints the run&#39;s inspection, as <code>coop net inspect --json</code> shows it, each time
+it changes.</p>
+<p><code>coop net watch --all-projects --json</code> follows every project&#39;s runs in one stream, including runs
+that start after it began. Each line is one run&#39;s inspection with <code>run_id</code>, <code>project_name</code> and
+<code>project_path</code> added. It starts with the runs that are still unfinished and prints a run again
+whenever its record changes. An open connection&#39;s <code>sent_bytes</code> and <code>received_bytes</code> grow while it is
+open, about once a second, and a run&#39;s last line has its <code>receipt</code>. A run that finished before the
+watch began is not printed; <code>coop net runs --all-projects --json</code> lists those. The watch runs until
+you stop it, and on a host with no filtered run yet it waits for the first one.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Follow runs as they happen code example" tabindex="0"><code class="language-bash">coop net watch                          # this project&#39;s unfinished run
+coop net watch e644f07a --json          # one run, as JSON
+coop net watch --all-projects --json    # every project&#39;s runs
+</code></pre></div>
 <h3 id="how-long-records-are-kept">How long records are kept</h3>
 <p>co:op keeps a finished run&#39;s record for 90 days after it ends. If cleanup is still pending, co:op
 keeps the record until cleanup finishes. A worker session&#39;s runs are kept for as long as the

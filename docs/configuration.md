@@ -414,6 +414,7 @@ Most commands that change state report success or failure through exit codes, no
 | `coop tasks add … --json`, `coop backlog add … --json` | The new task's `id`, `path` to its `task.md`, and `state`. |
 | `coop status --json [--watch] [--all-projects]` | This project's whole state in one document. `--watch` prints it again each time it changes. `--all-projects` covers every project Coop was run in. |
 | `coop net runs`, `inspect`, `check`, `blocked` or `watch` with `--json` | That view's records. `watch` prints one record per update. |
+| `coop net watch --all-projects --json` | One record per update of every project's runs, including runs that start later, each with `run_id`, `project_name` and `project_path`. |
 | `coop net export <run>` | A run's network record, always as JSON. |
 | `coop sessions doctor --json`, `coop sessions quiescence --json` | The session service's check, and its queued and running work. |
 

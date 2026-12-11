@@ -892,6 +892,27 @@ with every run command. A run ID is looked up among the runs of every project on
 a short prefix can match runs from other projects too. If a prefix matches more than one run, co:op
 refuses it and shows the longer prefixes you can use.
 
+### Follow runs as they happen
+
+`coop net watch [<run>]` follows one run: it prints new connections, blocks and alerts as they are
+recorded, then the run's final report. Without a run ID it picks this project's only unfinished
+run. With `--json` it prints the run's inspection, as `coop net inspect --json` shows it, each time
+it changes.
+
+`coop net watch --all-projects --json` follows every project's runs in one stream, including runs
+that start after it began. Each line is one run's inspection with `run_id`, `project_name` and
+`project_path` added. It starts with the runs that are still unfinished and prints a run again
+whenever its record changes. An open connection's `sent_bytes` and `received_bytes` grow while it is
+open, about once a second, and a run's last line has its `receipt`. A run that finished before the
+watch began is not printed; `coop net runs --all-projects --json` lists those. The watch runs until
+you stop it, and on a host with no filtered run yet it waits for the first one.
+
+```bash
+coop net watch                          # this project's unfinished run
+coop net watch e644f07a --json          # one run, as JSON
+coop net watch --all-projects --json    # every project's runs
+```
+
 ### How long records are kept
 
 co:op keeps a finished run's record for 90 days after it ends. If cleanup is still pending, co:op

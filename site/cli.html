@@ -1647,17 +1647,23 @@ EXIT STATUS
   0  a recorded block was found
   1  no recorded block matched, or the search could not finish
   2  invalid arguments</code></pre></div></section><section class="doc-section reference-section" id="coop-net-watch-follow-a-runs-network-activity"><h2>coop net watch: follow a run&#39;s network activity</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net watch: follow a run&#39;s network activity code example" tabindex="0"><code>Usage: coop net watch [&lt;run&gt;] [--json]
+       coop net watch --all-projects --json
 
 OPTIONS
-  --json  stream one JSON record per update
+  --json          stream one JSON record per update
+  --all-projects  follow every project&#39;s runs, including runs that start later
 
   Without an ID, selects this project&#39;s only unfinished run.
   Shows new connections, blocks and problems, then the final report.
 
+  With --all-projects, each record also has run_id, project_name and
+  project_path. It needs --json.
+
   Press Ctrl-C to stop watching. The run continues.
 
 EXAMPLES
-  coop net watch e644f07a</code></pre></div></section><section class="doc-section reference-section" id="coop-net-export-export-a-runs-network-record"><h2>coop net export: export a run&#39;s network record</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net export: export a run&#39;s network record code example" tabindex="0"><code>Usage: coop net export &lt;run&gt; [--include-addresses]
+  coop net watch e644f07a
+  coop net watch --all-projects --json</code></pre></div></section><section class="doc-section reference-section" id="coop-net-export-export-a-runs-network-record"><h2>coop net export: export a run&#39;s network record</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net export: export a run&#39;s network record code example" tabindex="0"><code>Usage: coop net export &lt;run&gt; [--include-addresses]
 
 OPTIONS
   --include-addresses  include remote hostnames and IP addresses

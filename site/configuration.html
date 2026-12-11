@@ -912,6 +912,10 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 <td>That view&#39;s records. <code>watch</code> prints one record per update.</td>
 </tr>
 <tr>
+<td><code>coop net watch --all-projects --json</code></td>
+<td>One record per update of every project&#39;s runs, including runs that start later, each with <code>run_<wbr/>id</code>, <code>project_<wbr/>name</code> and <code>project_<wbr/>path</code>.</td>
+</tr>
+<tr>
 <td><code>coop net export &lt;run&gt;</code></td>
 <td>A run&#39;s network record, always as JSON.</td>
 </tr>
@@ -1062,11 +1066,22 @@ billing reports are not in it.</p>
 <p><code>coop status --json</code> is for a program that supervises a project, such as an editor panel or a
 dashboard: one read instead of one per command. It has <code>queues</code> and <code>tasks</code> (as in
 <code>coop tasks watch --json</code>; a task with pictures in its <code>screenshots/</code> folder lists them in
-<code>screenshots</code>, as <code>&lt;view&gt;/&lt;file&gt;</code> for a view&#39;s folder), <code>forks</code> (the <code>workspaces</code> of
+<code>screenshots</code>, as <code>&lt;view&gt;/&lt;file&gt;</code> for a view&#39;s folder), <code>backlog</code> (each idea&#39;s <code>queue</code>, <code>id</code>,
+<code>title</code>, <code>labels</code> and <code>updated_at</code>), <code>forks</code> (the <code>workspaces</code> of
 <code>coop fork ls --json</code>, without Compose service URLs), <code>runs</code>, <code>branch</code>, <code>network</code> (the <code>coop net --json</code> document), <code>checks</code>
 (<code>configured</code> and the <code>command</code> a merge runs) and <code>accounts</code> (the <code>coop credentials --json</code>
 document). A part that could not be read is left out and named in <code>problems</code>. Account usage is not
 in it, because reading it takes seconds.</p>
+<p>Each task also has <code>priority</code> (<code>high</code>, <code>low</code>, or empty for a normal task), <code>labels</code>, <code>subtasks</code>
+(each with <code>done</code> and <code>text</code>), <code>updated_at</code> (the <code>updated:</code> time in its <code>task.md</code>, or the time
+<code>task.md</code> or <code>decision.md</code> last changed when it has none) and, when it is blocked, <code>decision</code>:
+its <code>question</code>, <code>why</code> and whether it is <code>answered</code>. A done task has <code>closing_commits</code>: the commits
+whose <code>Coop-Task:</code> trailer names it, newest first, each with <code>sha</code>, <code>subject</code>, and the lines
+<code>added</code> and <code>removed</code>. They are read from the newest 300 such commits, for the 50 done tasks
+committed last.</p>
+<p>When the project is a linked Git worktree, <code>worktree</code> has <code>worktree_of</code> (the main repository&#39;s
+folder), <code>dirty</code> (it has uncommitted changes or new files) and <code>unpushed</code>: the commits, each with
+<code>sha</code> and <code>subject</code>, that its upstream lacks, or without one, the remote&#39;s default branch.</p>
 <p>Each of <code>runs</code> is a box running now: its <code>id</code>, <code>kind</code> (<code>local-loop</code>, <code>fork-loop</code>, <code>interactive</code>,
 <code>acp</code>, <code>review</code>, <code>gate</code> and others), <code>workspace</code>, <code>fork</code>, <code>task</code>, <code>started_at</code> and, when the box
 runs an agent, who works in it: <code>agent</code>, <code>target</code> (<code>agent:model/effort@account</code>), <code>stage</code> (<code>work</code>
@@ -1077,8 +1092,8 @@ have, newest first, each with <code>id</code>, <code>subject</code>, <code>signe
 signed when it carries a signature, as <code>coop sign</code> decides.</p>
 <p>With <code>--watch</code>, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task&#39;s <code>task.md</code>, <code>decision.md</code>
-and <code>screenshots/</code>, the fork and running-box records, each fork&#39;s and the branch&#39;s Git log and refs,
-and <code>.agent/project.yaml</code>, and reads the project again when one moved. For changes no file time
+and <code>screenshots/</code>, each backlog idea&#39;s <code>task.md</code>, the fork and running-box records, each fork&#39;s and the branch&#39;s Git log and refs,
+<code>.agent/project.yaml</code> and the project&#39;s network approval, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.</p>
 <p>With <code>--all-projects</code>, the document is <code>version</code>, <code>generated_at</code> and <code>projects</code>: the status

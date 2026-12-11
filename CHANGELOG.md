@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop net watch --all-projects --json` follows every project's runs in one stream.** It
+  includes runs that start after the watch began. Each line is one run's inspection with `run_id`,
+  `project_name` and `project_path`, printed when the run's record changes, so an open
+  connection's byte counts arrive about once a second. A program no longer needs one watch per run.
+
 - **`coop net`, `coop approve` and `coop status` answer quickly on a host with many runs.** Each
   project lookup checks every run record for one an older coop wrote. It now reads only the first
   fields of each record, several records at a time, and once per command instead of once per lookup.

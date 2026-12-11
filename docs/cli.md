@@ -1843,17 +1843,23 @@ EXIT STATUS
 coop net watch: follow a run's network activity
 
 Usage: coop net watch [<run>] [--json]
+       coop net watch --all-projects --json
 
 OPTIONS
-  --json  stream one JSON record per update
+  --json          stream one JSON record per update
+  --all-projects  follow every project's runs, including runs that start later
 
   Without an ID, selects this project's only unfinished run.
   Shows new connections, blocks and problems, then the final report.
+
+  With --all-projects, each record also has run_id, project_name and
+  project_path. It needs --json.
 
   Press Ctrl-C to stop watching. The run continues.
 
 EXAMPLES
   coop net watch e644f07a
+  coop net watch --all-projects --json
 
 ==============================================================================
 

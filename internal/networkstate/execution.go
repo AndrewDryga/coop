@@ -533,37 +533,34 @@ func (e *Evidence) ExecutionInventory() (ExecutionPage, error) {
 	return e.executions("", 0)
 }
 
-func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
-	if after != "" && !lowerHex(after, 32) {
-		return ExecutionPage{}, errors.New("invalid network execution cursor")
-	}
+// ExecutionIDs lists the ids of the retained run records, sorted, without reading any record: a
+// watch polls it to see a run start.
+func (e *Evidence) ExecutionIDs() ([]string, error) {
+	ids, _, err := e.executionNames()
+	return ids, err
+}
+
+// executionNames lists the run records' ids, sorted, and the names in the run records' pattern that
+// name no run.
+func (e *Evidence) executionNames() (ids, invalid []string, err error) {
 	dir, err := e.files.root.Open(".")
 	if err != nil {
-		return ExecutionPage{}, err
+		return nil, nil, err
 	}
 	defer dir.Close()
-	var page ExecutionPage
-	var ids []string
 	for {
 		names, err := dir.Readdirnames(100)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return page, err
+			return nil, nil, err
 		}
 		for _, name := range names {
 			if !strings.HasPrefix(name, "execution-") || !strings.HasSuffix(name, ".json") {
 				continue
 			}
-			id := strings.TrimSuffix(strings.TrimPrefix(name, "execution-"), ".json")
-			if !lowerHex(id, 32) {
-				// Every page lists the whole folder, so only the first counts a name no run has.
-				if after == "" {
-					page.Incomplete, page.Unreadable = true, page.Unreadable+1
-					page.UnreadableNames = append(page.UnreadableNames, name)
-				}
-				continue
-			}
-			if id > after {
+			if id := strings.TrimSuffix(strings.TrimPrefix(name, "execution-"), ".json"); lowerHex(id, 32) {
 				ids = append(ids, id)
+			} else {
+				invalid = append(invalid, name)
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -571,6 +568,28 @@ func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
 		}
 	}
 	slices.Sort(ids)
+	return ids, invalid, nil
+}
+
+func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
+	if after != "" && !lowerHex(after, 32) {
+		return ExecutionPage{}, errors.New("invalid network execution cursor")
+	}
+	all, invalid, err := e.executionNames()
+	if err != nil {
+		return ExecutionPage{}, err
+	}
+	var page ExecutionPage
+	// Every page lists the whole folder, so only the first counts a name no run has.
+	if after == "" && len(invalid) != 0 {
+		page.Incomplete, page.Unreadable, page.UnreadableNames = true, len(invalid), invalid
+	}
+	var ids []string
+	for _, id := range all {
+		if id > after {
+			ids = append(ids, id)
+		}
+	}
 	if limit > 0 && len(ids) > limit {
 		ids, page.Next = ids[:limit], ids[limit-1]
 	}
