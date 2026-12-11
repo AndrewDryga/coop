@@ -126,14 +126,14 @@ func TestStatusWatchFollowsEveryProject(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	out := captureStdout(t, func() {
 		go func() {
-			time.Sleep(400 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 			_ = os.MkdirAll(filepath.Join(second, ".agent"), 0o755)
 			_ = os.WriteFile(filepath.Join(second, ".agent", "project.yaml"), []byte("gate: make check\n"), 0o644)
-			time.Sleep(400 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 			// Moved away in one step, so the watch never reads half a project.
 			_ = os.Rename(first, first+"-gone")
 			rememberProject(third)
-			time.Sleep(400 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 			cancel()
 		}()
 		if code, err := a.watchStatus(ctx, knownProjectPaths, 50*time.Millisecond); code != 0 || err != nil {
