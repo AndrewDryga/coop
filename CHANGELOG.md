@@ -15,6 +15,8 @@
   that is done, blocked or unknown before any box starts, and can't be combined with `--max-tasks`
   or `--review-only`.
 
+- **`coop fork review --json` lists each task's folder, screenshots and artifacts** in `tasks`.
+
 - **A failing `--json` command prints its error as JSON.** It prints one object,
   `{"error": {"headline", "cause", "rows", "exit_code"}}`, on stdout, and still prints the message
   for a person on stderr.

@@ -487,6 +487,7 @@ type forkBrief struct {
 	commits    []briefCommit
 	ins, del   int
 	notes      []tasks.ForkTaskNote
+	tasks      []tasks.ForkReviewedTask
 	blocked    []string // findings of the merge policy, which blocks the merge
 	review     []briefFinding
 	sections   []dossierSection
@@ -520,6 +521,9 @@ func readForkBrief(repo, authority, into, commits, name, ref string, gate forkRe
 		}
 	}
 	if b.notes, err = tasks.ForkTaskNotes(authority, name, 12); err != nil {
+		return b, err
+	}
+	if b.tasks, err = tasks.ForkReviewedTasks(authority, name); err != nil {
 		return b, err
 	}
 	b.hasChanges = len(changes) != 0

@@ -1677,3 +1677,27 @@ func TestForkMergeAllDispatchesMixedForksAndStopsAtRefusal(t *testing.T) {
 		})
 	}
 }
+
+// fork review --json lists each reviewed task's folder, screenshots and artifacts.
+func TestForkReviewJSONListsEachTasksPicturesAndArtifacts(t *testing.T) {
+	fill := func(t *testing.T, dir string) {
+		t.Helper()
+		writeTaskFile(t, filepath.Join(dir, "screenshots", "board", "before.png"), "png")
+		writeTaskFile(t, filepath.Join(dir, "artifacts", "run", "log.txt"), "log")
+	}
+	repo, _, _, identity, _ := prepareForkTaskCandidateMode(t, "isolated-pictures", true, true, fill, "task-a")
+	b, err := readForkBrief(repo, repo, "main", "HEAD..HEAD", identity.Name, "HEAD", forkReviewGate{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.tasks) != 1 || b.tasks[0].Item.ID != "task-a" {
+		t.Fatalf("reviewed tasks = %+v, want task-a", b.tasks)
+	}
+	dir := b.tasks[0].Item.Dir
+	if got := strings.Join(tasks.TaskScreenshots(dir), ","); got != "board/before.png" {
+		t.Errorf("screenshots = %v", got)
+	}
+	if got := strings.Join(tasks.TaskArtifacts(dir), ","); got != "run/log.txt" {
+		t.Errorf("artifacts = %v", got)
+	}
+}

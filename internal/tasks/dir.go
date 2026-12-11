@@ -789,6 +789,63 @@ func QueueCounts(dir string) (TaskCounts, string, error) {
 	return counts, active, nil
 }
 
+// ForkReviewedTask is one done task of a fork's reviewed candidate: its folder in the fork's
+// execution projection, and the project's own title for it.
+type ForkReviewedTask struct {
+	Item  Item
+	Title string
+}
+
+// ForkReviewedTasks lists the done tasks of a fork's reviewed candidate, read through the generation
+// registry, because a fork owns no copy of the .agent/tasks tree.
+func ForkReviewedTasks(repo, name string) ([]ForkReviewedTask, error) {
+	identity, ok, err := forkspace.ReadGeneration(repo, name)
+	if err != nil || !ok {
+		return nil, err
+	}
+	assignments, err := ForkAssignments(repo, identity)
+	if err != nil {
+		return nil, err
+	}
+	var found []ForkReviewedTask
+	for _, assignment := range assignments {
+		owner := assignment.Record.Fork
+		if owner.Phase != ForkAssignmentReviewing && owner.Phase != ForkAssignmentReady {
+			continue
+		}
+		item, ok, err := CurrentTask(owner.Projection, assignment.Item.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok && item.State == StateDone {
+			found = append(found, ForkReviewedTask{Item: item, Title: assignment.Item.Title})
+		}
+	}
+	return found, nil
+}
+
+// TaskScreenshots is the pictures in a task folder's screenshots/, as coop status --json lists them.
+func TaskScreenshots(dir string) []string { return taskScreenshots(dir) }
+
+// TaskArtifacts is the regular files under a task folder's artifacts/, as paths relative to it.
+// Links are left out: one could name anything on the host.
+func TaskArtifacts(dir string) []string {
+	root := filepath.Join(dir, "artifacts")
+	var files []string
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if entry.Type().IsRegular() {
+			if rel, relErr := filepath.Rel(root, path); relErr == nil {
+				files = append(files, filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	return files
+}
+
 // ForkTaskNote is what the worker of one task in a fork's reviewed candidate wrote in its log.md.
 type ForkTaskNote struct {
 	ID    string
@@ -801,11 +858,7 @@ type ForkTaskNote struct {
 // with the last n lines of its log.md, oldest log first. A task whose log holds nothing past Coop's
 // own template and notes is left out.
 func ForkTaskNotes(repo, name string, n int) ([]ForkTaskNote, error) {
-	identity, ok, err := forkspace.ReadGeneration(repo, name)
-	if err != nil || !ok {
-		return nil, err
-	}
-	assignments, err := ForkAssignments(repo, identity)
+	reviewed, err := ForkReviewedTasks(repo, name)
 	if err != nil {
 		return nil, err
 	}
@@ -814,18 +867,8 @@ func ForkTaskNotes(repo, name string, n int) ([]ForkTaskNote, error) {
 		written time.Time
 	}
 	var found []notedTask
-	for _, assignment := range assignments {
-		owner := assignment.Record.Fork
-		if owner.Phase != ForkAssignmentReviewing && owner.Phase != ForkAssignmentReady {
-			continue
-		}
-		item, ok, err := CurrentTask(owner.Projection, assignment.Item.ID)
-		if err != nil {
-			return nil, err
-		}
-		if !ok || item.State != StateDone {
-			continue
-		}
+	for _, task := range reviewed {
+		item := task.Item
 		info, err := os.Lstat(filepath.Join(item.Dir, "log.md"))
 		if err != nil || !info.Mode().IsRegular() {
 			continue
@@ -840,7 +883,7 @@ func ForkTaskNotes(repo, name string, n int) ([]ForkTaskNote, error) {
 			continue
 		}
 		if notes := workerNotes(string(data), n); notes != "" {
-			found = append(found, notedTask{ForkTaskNote{ID: item.ID, Title: assignment.Item.Title, Notes: notes}, info.ModTime()})
+			found = append(found, notedTask{ForkTaskNote{ID: item.ID, Title: task.Title, Notes: notes}, info.ModTime()})
 		}
 	}
 	slices.SortFunc(found, func(a, b notedTask) int {

@@ -3,6 +3,7 @@ package forkctl
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/AndrewDryga/coop/internal/tasks"
 	"io"
 	"os"
 	"strings"
@@ -14,15 +15,17 @@ import (
 // reviewJSON is coop fork review --json: what the review prints, as values, so a tool reads a fork
 // without parsing the dossier. version changes only when a field changes meaning or goes away.
 type reviewJSON struct {
-	Version     int                 `json:"version"`
-	Fork        string              `json:"fork"`
-	Into        string              `json:"into"`
-	Isolated    bool                `json:"isolated"`
-	Commits     []reviewJSONCommit  `json:"commits"`
-	Insertions  int                 `json:"insertions"`
-	Deletions   int                 `json:"deletions"`
-	Files       []reviewJSONFile    `json:"files"`
-	Notes       []reviewJSONNote    `json:"notes,omitempty"`
+	Version    int                `json:"version"`
+	Fork       string             `json:"fork"`
+	Into       string             `json:"into"`
+	Isolated   bool               `json:"isolated"`
+	Commits    []reviewJSONCommit `json:"commits"`
+	Insertions int                `json:"insertions"`
+	Deletions  int                `json:"deletions"`
+	Files      []reviewJSONFile   `json:"files"`
+	Notes      []reviewJSONNote   `json:"notes,omitempty"`
+	// Tasks is each done task of the reviewed work, with its folder in the fork's copy of the queue.
+	Tasks       []reviewJSONTask    `json:"tasks,omitempty"`
 	Attention   reviewJSONAttention `json:"attention"`
 	Uncommitted bool                `json:"uncommitted"`
 	Cost        float64             `json:"reported_cost_usd,omitempty"`
@@ -45,6 +48,15 @@ type reviewJSONFile struct {
 	// The counts are absent for a binary file.
 	Insertions *int `json:"insertions,omitempty"`
 	Deletions  *int `json:"deletions,omitempty"`
+}
+
+type reviewJSONTask struct {
+	TaskID string `json:"task_id"`
+	Title  string `json:"title"`
+	Dir    string `json:"dir"` // absolute
+	// Screenshots and Artifacts are relative to Dir/screenshots and Dir/artifacts.
+	Screenshots []string `json:"screenshots,omitempty"`
+	Artifacts   []string `json:"artifacts,omitempty"`
 }
 
 type reviewJSONNote struct {
@@ -174,6 +186,12 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 			}
 			doc.Files = append(doc.Files, file)
 		}
+	}
+	for _, task := range b.tasks {
+		doc.Tasks = append(doc.Tasks, reviewJSONTask{
+			TaskID: task.Item.ID, Title: task.Title, Dir: task.Item.Dir,
+			Screenshots: tasks.TaskScreenshots(task.Item.Dir), Artifacts: tasks.TaskArtifacts(task.Item.Dir),
+		})
 	}
 	for _, note := range b.notes {
 		doc.Notes = append(doc.Notes, reviewJSONNote{TaskID: note.ID, Title: note.Title, Notes: note.Notes})

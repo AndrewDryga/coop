@@ -449,6 +449,7 @@ present.
 | `insertions`, `deletions` | The size of the change. |
 | `files` | Each changed file: `status` (`A`, `M`, `D`, `R`…), `path`, `group` (`config`, `code`, `tests` or `docs`), and `insertions` and `deletions` unless it is binary. |
 | `notes` | The agent's notes for each task: `task_id`, `title`, `notes`. The agent wrote them. |
+| `tasks` | Each done task of the work: `task_id`, `title`, `dir` (its folder in the fork's copy of the queue), `screenshots` (relative to `dir/screenshots`) and `artifacts` (relative to `dir/artifacts`). |
 | `attention` | `merge_blocked`: what the merge policy refuses. `review`: files to read before running commands that use them, with `path` and `reason`. |
 | `uncommitted` | The fork has work its commits leave out. |
 | `reported_cost_usd` | What its loops reported spending, when they reported it. |
