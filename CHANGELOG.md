@@ -20,6 +20,9 @@
   that is done, blocked or unknown before any box starts, and can't be combined with `--max-tasks`
   or `--review-only`.
 
+- **`coop net blocked --json` includes the rule to add** in `fix`, the same entry the command
+  prints for a person.
+
 - **`coop status --watch` and `coop net watch` stop when no one reads them.** A watch whose parent
   process exited, or whose output pipe was closed, kept running until it next had a line to write.
   It now stops within two seconds.

@@ -865,7 +865,9 @@ Then run:
 ```
 
 With `--run`, you can supply an exact event ID instead of a host. When no recorded block matches,
-the command says so and exits `1`, as `grep` does.
+the command says so and exits `1`, as `grep` does. With `--json`, the entry it shows is in `fix`:
+`file`, `key` (`box.egress_rules` or `box.ssh`), `yaml`, `likely` (true when the record shows
+only a lookup, so the rule assumes TLS on port 443) and `then` (`coop approve`).
 
 ## Runs, checks and exports
 

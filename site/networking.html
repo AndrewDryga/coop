@@ -1102,7 +1102,9 @@ Then run:
   coop approve
 </code></pre></div>
 <p>With <code>--run</code>, you can supply an exact event ID instead of a host. When no recorded block matches,
-the command says so and exits <code>1</code>, as <code>grep</code> does.</p>
+the command says so and exits <code>1</code>, as <code>grep</code> does. With <code>--json</code>, the entry it shows is in <code>fix</code>:
+<code>file</code>, <code>key</code> (<code>box.egress_rules</code> or <code>box.ssh</code>), <code>yaml</code>, <code>likely</code> (true when the record shows
+only a lookup, so the rule assumes TLS on port 443) and <code>then</code> (<code>coop approve</code>).</p>
 </section><section class="doc-section reference-section" id="runs-checks-and-exports"><h2>Runs, checks and exports</h2>
 <p><code>coop net runs</code> shows this project&#39;s 25 newest runs, and marks a run that is still running <code>live</code>.
 The listings use the same project as <code>coop run</code>: the Git repository you&#39;re in, or the current

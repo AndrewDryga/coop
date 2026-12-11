@@ -872,3 +872,26 @@ func TestExplainOffersABoxSSHEntryForAnUnlistedSSHHost(t *testing.T) {
 		t.Errorf("a private-address refusal offered a fix:\n%s", got)
 	}
 }
+
+// coop net blocked --json carries the entry the person view prints, and none where it prints none.
+func TestBlockedJSONCarriesTheFixThePersonViewPrints(t *testing.T) {
+	explain := func(reason string, truncated bool) netExplanation {
+		return netExplanation{RunID: netTestRun, Host: "example.org", Causes: []netExplainCause{{Count: 1,
+			Explanation: networkstate.EventExplanation{RunID: netTestRun, CandidateState: "none", DetailTruncated: truncated,
+				Message: networkstate.DiagnosticReason(reason),
+				Event:   networkview.Denial{ID: netTestEventID, Kind: "dns_denied", Reason: reason, Name: "example.org", At: time.Unix(1, 0).UTC()}}}}}
+	}
+	fix := netExplanationFix(explain("unapproved_name", false))
+	want := netFix{File: ".agent/project.yaml", Key: "box.egress_rules", YAML: "  - to: {domain: \"example.org\"}\n    protocol: tls\n    ports: [443]\n", Likely: true, Then: "coop approve"}
+	if fix == nil || *fix != want {
+		t.Fatalf("fix = %+v, want %+v", fix, want)
+	}
+	for _, tc := range []struct {
+		reason    string
+		truncated bool
+	}{{"unapproved_name", true}, {"protected_destination", false}} {
+		if fix := netExplanationFix(explain(tc.reason, tc.truncated)); fix != nil {
+			t.Errorf("%s (truncated %v) gave a fix %+v, want none", tc.reason, tc.truncated, fix)
+		}
+	}
+}

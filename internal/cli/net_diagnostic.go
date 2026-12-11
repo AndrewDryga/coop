@@ -560,6 +560,8 @@ type netExplanation struct {
 	Causes  []netExplainCause `json:"causes"`
 	// SSH is what the run's SSH agent refused this host (or this host key) for, grouped by cause.
 	SSH []netSSHCause `json:"ssh,omitempty"`
+	// Fix is the entry the person view prints to allow this, when the record proves one.
+	Fix *netFix `json:"fix,omitempty"`
 	// lossy: the run's record lost or trimmed refusals, so an absence here proves nothing.
 	lossy bool
 	// port is the one the query named, 0 for any: the port a likely fix for a lookup allows.
@@ -691,6 +693,7 @@ func (a *app) netBlocked(opts netDiagnosticOptions) (int, error) {
 			continue
 		}
 		if opts.json {
+			explanation.Fix = netExplanationFix(explanation)
 			return 0, netWriteJSON(os.Stdout, explanation)
 		}
 		return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetBlocked(b, p, time.Now(), explanation, opts.hostKey) })
@@ -887,6 +890,39 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 // netSSHEntry is the box.ssh entry that would have let the gateway's SSH route take these
 // refusals, when every one of them is an SSH host box.ssh did not list: its host, and its port
 // when that is not 22. Anything else (a private address, a bad request) is no entry to add.
+// netFix is an entry to add to File under Key, then approve with Then. Likely is set when the
+// record shows only a lookup, so the rule assumes how the name was used.
+type netFix struct {
+	File   string `json:"file"`
+	Key    string `json:"key"`
+	YAML   string `json:"yaml"`
+	Likely bool   `json:"likely,omitempty"`
+	Then   string `json:"then"`
+}
+
+// netExplanationFix is the entry writeNetExplanation prints, as data: none for incomplete records,
+// and none where the person view lists secret lines instead.
+func netExplanationFix(explanation netExplanation) *netFix {
+	if len(explanation.Causes) == 0 || explanation.Causes[0].Explanation.DetailTruncated {
+		return nil
+	}
+	fix := func(key, yaml string, likely bool) *netFix {
+		return &netFix{File: project.File, Key: key, YAML: yaml, Likely: likely, Then: "coop approve"}
+	}
+	if entry := netSSHEntry(explanation); entry != "" {
+		return fix("box.ssh", entry, false)
+	}
+	for _, cause := range explanation.Causes {
+		if candidate := cause.Explanation.Event.Candidate; candidate != nil {
+			return fix("box.egress_rules", netRuleYAML(candidate.Rule), false)
+		}
+	}
+	if rule, _, ok := netLikelyRule(explanation); ok {
+		return fix("box.egress_rules", netRuleYAML(rule), true)
+	}
+	return nil
+}
+
 func netSSHEntry(explanation netExplanation) string {
 	name, port := "", 0
 	for _, cause := range explanation.Causes {
