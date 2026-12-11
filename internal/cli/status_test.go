@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
@@ -46,7 +48,7 @@ func TestStatusJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	a := &app{cfg: freshConfig(t)}
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	a.cfg.RepoOverride = repo
 	var code int
 	var err error
@@ -95,7 +97,7 @@ func TestStatusJSON(t *testing.T) {
 func TestStatusWatchPrintsOnChange(t *testing.T) {
 	repo := initRepo(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	a := &app{cfg: freshConfig(t)}
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	a.cfg.RepoOverride = repo
 	ctx, cancel := context.WithCancel(context.Background())
 	out := captureStdout(t, func() {
@@ -146,8 +148,23 @@ func TestStatusRunsReportUsage(t *testing.T) {
 	if err := forkspace.WriteExecutionFacts(repo, forkspace.ExecutionFacts{ID: fresh.ID, Agent: "claude"}); err != nil {
 		t.Fatal(err)
 	}
-	a := &app{cfg: freshConfig(t)}
+	a := &app{cfg: freshConfig(t), rt: fakeStatusRuntime(t, repo, used.ID), rtSet: true}
+	statusContainerCache.Lock()
+	statusContainerCache.at = time.Time{} // another test's listing must not serve this one
+	statusContainerCache.Unlock()
 	doc := a.statusDocument(repo)
+	for _, run := range doc.Runs {
+		switch {
+		case run.ID == used.ID && (len(run.Containers) != 1 || run.Containers[0].Role != "box" || run.Containers[0].CPUPercent == nil ||
+			*run.Containers[0].CPUPercent != 2.5 || !slices.Equal(run.Containers[0].PublishedPorts, []string{"127.0.0.1:4000->4000/tcp"})):
+			t.Errorf("the running box's containers = %+v", run.Containers)
+		case run.ID == fresh.ID && (run.Containers == nil || len(run.Containers) != 0):
+			t.Errorf("a box with no containers listed = %#v", run.Containers)
+		}
+	}
+	if len(doc.StrayContainers) != 1 || doc.StrayContainers[0].ID != "stray" || doc.StrayContainers[0].Labels["coop.execution"] != "gone" {
+		t.Errorf("strays = %+v", doc.StrayContainers)
+	}
 	byID := map[string]string{}
 	for _, run := range doc.Runs {
 		body, _ := json.Marshal(run)
@@ -159,6 +176,52 @@ func TestStatusRunsReportUsage(t *testing.T) {
 	if got := byID[fresh.ID]; got == "" || strings.Contains(got, "tokens_") || strings.Contains(got, "cost") {
 		t.Errorf("a box before any finished stage = %q", got)
 	}
+}
+
+// fakeStatusRuntime answers docker ps with a box of execution run and a box of an ended one, both
+// supervised by this process, and docker stats with the running box's use.
+func fakeStatusRuntime(t *testing.T, repo, run string) runtime.Runtime {
+	t.Helper()
+	host := box.WorkspaceSupervisorLabel(repo)
+	if host == "" {
+		t.Skip("this host has no stable process identity, so no box can be labeled")
+	}
+	row := func(id, ports, execution string) string {
+		values := []string{id, "name-" + id, ports}
+		for _, name := range box.ContainerLabelNames {
+			switch name {
+			case "coop":
+				values = append(values, "box")
+			case "coop.execution":
+				values = append(values, execution)
+			case "coop.host":
+				values = append(values, host)
+			default:
+				values = append(values, "")
+			}
+		}
+		line, _ := json.Marshal(values)
+		return string(line) + "\n"
+	}
+	return runtime.Runtime{Name: fakeRuntimeScript(t, row("boxid", "127.0.0.1:4000->4000/tcp", run)+row("stray", "", "gone"),
+		`["boxid","2.50%","10MiB / 1GiB"]`+"\n")}
+}
+
+// fakeRuntimeScript is a runtime that prints ps for docker ps and stats for docker stats.
+func fakeRuntimeScript(t *testing.T, ps, stats string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range map[string]string{"ps": ps, "stats": stats} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := filepath.Join(dir, "docker")
+	body := "#!/bin/sh\ncase \"$1\" in\nps) cat '" + filepath.Join(dir, "ps") + "' ;;\nstats) cat '" + filepath.Join(dir, "stats") + "' ;;\nesac\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script
 }
 
 // A done task lists the commits that name it in their Coop-Task trailer, with their line counts,
@@ -233,7 +296,7 @@ func TestStatusWatchPrintsOnApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := openForkApprovalSnapshotStore(t)
-	a := &app{cfg: freshConfig(t)}
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	a.cfg.RepoOverride = repo
 	ctx, cancel := context.WithCancel(context.Background())
 	out := captureStdout(t, func() {

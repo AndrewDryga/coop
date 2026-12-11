@@ -1094,6 +1094,13 @@ process is listed there too, with <code>kind</code> <code>local-loop</code> and 
 <code>pid</code>, <code>started_at</code> and <code>log</code>, the file <code>coop loop logs</code> prints. Once it ended, <code>running</code> is false
 and it adds <code>ended_at</code>, <code>exit_code</code> (as listed in <code>coop help loop</code>) and, when it failed or was
 refused, <code>error</code>, the reason its log ends with.</p>
+<p>Each run also has <code>containers</code>: the containers Coop started for that box, each with <code>id</code>, <code>name</code>,
+<code>role</code> (<code>box</code>, <code>service</code>, <code>files</code>, <code>task-tools</code>, <code>gateway</code> or <code>ssh</code>), <code>published_ports</code> (as
+<code>host:port-&gt;container/protocol</code>), and <code>cpu_percent</code> and <code>memory_bytes</code> when the runtime reported
+them. <code>stray_containers</code> lists the containers Coop started for this project whose box is gone,
+each with <code>id</code>, <code>name</code>, <code>role</code>, <code>published_ports</code> and its <code>labels</code>. A container&#39;s role and box come
+from Coop&#39;s labels, never from its name. One <code>docker ps</code> and one <code>docker stats --no-stream</code> serve
+every read for a second. When the runtime cannot be read, both are null and <code>problems</code> says why.</p>
 <p><code>branch</code> is the checked-out branch, its <code>upstream</code>, and <code>ahead</code>: the commits the upstream does not
 have, newest first, each with <code>id</code>, <code>subject</code>, <code>signed</code> and <code>committed_at</code>. A commit counts as
 signed when it carries a signature, as <code>coop sign</code> decides.</p>

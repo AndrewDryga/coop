@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -211,6 +212,12 @@ func supervisorLabelValues(orphans []OrphanBox) []string {
 func supervisorLabelValue(scope string, pid int) string {
 	host, _ := thisHost()
 	return supervisorLabelFor(scope, host, pid)
+}
+
+// WorkspaceSupervisorLabel is the LabelHost value this process gives the boxes it starts for
+// workspace, or "" when it cannot name itself.
+func WorkspaceSupervisorLabel(workspace string) string {
+	return supervisorLabelValue(workspaceScope(workspace), os.Getpid())
 }
 
 // supervisorLabelFor is supervisorLabelValue for a coop on host: "" when host is.

@@ -518,6 +518,14 @@ process is listed there too, with `kind` `local-loop` and `role` `detached-worke
 and it adds `ended_at`, `exit_code` (as listed in `coop help loop`) and, when it failed or was
 refused, `error`, the reason its log ends with.
 
+Each run also has `containers`: the containers Coop started for that box, each with `id`, `name`,
+`role` (`box`, `service`, `files`, `task-tools`, `gateway` or `ssh`), `published_ports` (as
+`host:port->container/protocol`), and `cpu_percent` and `memory_bytes` when the runtime reported
+them. `stray_containers` lists the containers Coop started for this project whose box is gone,
+each with `id`, `name`, `role`, `published_ports` and its `labels`. A container's role and box come
+from Coop's labels, never from its name. One `docker ps` and one `docker stats --no-stream` serve
+every read for a second. When the runtime cannot be read, both are null and `problems` says why.
+
 `branch` is the checked-out branch, its `upstream`, and `ahead`: the commits the upstream does not
 have, newest first, each with `id`, `subject`, `signed` and `committed_at`. A commit counts as
 signed when it carries a signature, as `coop sign` decides.

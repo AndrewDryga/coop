@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop status --json` lists each running box's containers.** Each run has `containers`: the
+  box, its services, file helpers, task tools and network gateway, with their role, published
+  ports, CPU and memory. `stray_containers` lists the ones whose box is gone. A program no longer
+  runs `docker ps` and `docker stats` itself or guesses roles from names.
+
 - **A box's task tools container names its box.** It carries `coop.serves=<execution id>`, the
   value the box carries as `coop.execution`, so `docker ps` pairs the two.
 

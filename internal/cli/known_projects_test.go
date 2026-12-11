@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // A command records the project it runs in once, never a fork's folder, and the listing leaves
@@ -89,7 +90,7 @@ func TestStatusAllProjects(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	rememberProject(first)
 	rememberProject(second)
-	a := &app{cfg: freshConfig(t)}
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	var code int
 	var err error
 	out := captureStdout(t, func() { code, err = a.cmdStatus([]string{"--json", "--all-projects"}) })
@@ -121,7 +122,7 @@ func TestStatusWatchFollowsEveryProject(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	rememberProject(first)
 	rememberProject(second)
-	a := &app{cfg: freshConfig(t)}
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	ctx, cancel := context.WithCancel(context.Background())
 	out := captureStdout(t, func() {
 		go func() {

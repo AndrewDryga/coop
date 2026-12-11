@@ -43,8 +43,10 @@ type statusJSON struct {
 	Runs []statusRun `json:"runs"`
 	// Loop is the project's background loop (coop loop -d): the one running now, else how the last
 	// one ended. Its boxes are in Runs, as a foreground loop's are.
-	Loop   *statusLoop   `json:"loop,omitempty"`
-	Branch *statusBranch `json:"branch,omitempty"`
+	Loop *statusLoop `json:"loop,omitempty"`
+	// StrayContainers are containers coop started for this project whose box is gone.
+	StrayContainers []statusStray `json:"stray_containers"`
+	Branch          *statusBranch `json:"branch,omitempty"`
 	// Worktree is set when the project is a linked Git worktree.
 	Worktree *statusWorktree `json:"worktree,omitempty"`
 	// Network is coop net --json's.
@@ -76,6 +78,8 @@ type statusRun struct {
 	TokensIn        *int     `json:"tokens_in,omitempty"`
 	TokensOut       *int     `json:"tokens_out,omitempty"`
 	ReportedCostUSD *float64 `json:"reported_cost_usd,omitempty"`
+	// Containers are the ones coop started for this box; null when the runtime could not be read.
+	Containers []statusContainer `json:"containers"`
 }
 
 // statusLoop is a background loop: running, or ended with ExitCode (coop help loop lists them) and,
@@ -473,6 +477,32 @@ func (a *app) statusDocument(repo string) statusJSON {
 	} else {
 		doc.Loop = background
 	}
+	// The runtime reads its containers while the rest is read: their resource use takes seconds.
+	type containersRead struct {
+		byRun  map[string][]statusContainer
+		strays []statusStray
+		err    error
+	}
+	containers := make(chan containersRead, 1)
+	if rt, err := a.statusRuntime(); err != nil {
+		containers <- containersRead{err: err}
+	} else {
+		go func(runs []statusRun) {
+			byRun, strays, err := statusContainers(rt, repo, runs)
+			containers <- containersRead{byRun, strays, err}
+		}(slices.Clone(doc.Runs))
+	}
+	joinContainers := func() {
+		read := <-containers
+		if read.err != nil {
+			problem("containers", read.err)
+			return
+		}
+		for i := range doc.Runs {
+			doc.Runs[i].Containers = nonNil(read.byRun[doc.Runs[i].ID])
+		}
+		doc.StrayContainers = read.strays
+	}
 	if forks, err := a.forkctl().ForkStatuses(repo, false); err != nil {
 		problem("forks", err)
 	} else {
@@ -504,6 +534,7 @@ func (a *app) statusDocument(repo string) statusJSON {
 		blocks = append(blocks, a.accountBlock(agent))
 	}
 	doc.Accounts = credentialsDocument(blocks)
+	joinContainers()
 	return doc
 }
 
