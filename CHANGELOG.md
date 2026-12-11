@@ -20,7 +20,8 @@
   Follow the output with `coop loop logs --follow` and stop it with `coop loop stop`. `coop status
   --json` shows it in a new `loop` field: running, or its exit status and error once it ended, such
   as network access it could not ask you to approve. A second loop in the same checkout is refused,
-  as before.
+  as before. A worker that does not report its start within 10 seconds is stopped, and the command
+  fails.
 
 - **`coop tasks edit <id>` sets a task's priority and labels.** `--priority high|normal|low`,
   `--label <name>` and `--no-label <name>` rewrite only those lines and `updated:` in `task.md`;

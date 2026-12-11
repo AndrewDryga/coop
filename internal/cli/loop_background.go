@@ -110,6 +110,13 @@ func (a *app) detachLoop(repo string, check box.RunSpec, workerArgs []string) (i
 		for _, observation := range loops {
 			registered = registered || (observation.Running && observation.Record.PID == pid)
 		}
+		if !registered && !time.Now().Before(deadline) {
+			// Without its record nothing could find or stop it later, so it is stopped now.
+			_ = syscall.Kill(-pid, syscall.SIGTERM)
+			return 1, ui.CommandFailed("The background loop did not start",
+				fmt.Sprintf("Its process wrote no activity record within %s, so coop stopped it.", loopWorkerRegistration),
+				[2]string{"Read its output:", "coop loop logs"})
+		}
 	}
 	ui.OK("Started the loop in the background")
 	ui.Note("")
