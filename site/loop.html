@@ -199,6 +199,10 @@ The task&#39;s state is the directory that holds it:</p>
 <p>The numeric prefix sorts <code>ls</code> in lifecycle order, and <code>coop tasks</code> shows the states without it.
 Tasks run in folder order. To move a task ahead or back, add <code>priority: high</code> or <code>priority: low</code>
 to its frontmatter, or run <code>coop tasks edit &lt;id&gt; --priority high</code>.</p>
+<p><code>coop tasks add &#34;&lt;title&gt;&#34;</code> without the other flags creates the task with the template&#39;s <code>&lt;…&gt;</code>
+text in each section. If nobody writes that task, <code>coop tasks done &lt;id&gt;</code> closes it as it is and
+notes in its <code>log.md</code> that it was never written. Once the task has a real checklist item, a filled
+<code>state.md</code> or a commit with its trailer, <code>coop tasks done</code> needs every checklist item checked.</p>
 </section><section class="doc-section reference-section" id="run-the-loop"><h2>Run the loop</h2>
 <p>Before starting an agent, the loop claims the next task in <code>00_todo/</code> on the host, or resumes one
 left in <code>10_in_progress/</code>. The agent starts with an empty context window and works only on that

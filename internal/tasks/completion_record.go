@@ -68,7 +68,7 @@ var (
 		"completion rejected: ", "implementation completion rejected: ",
 		"provider exited while an agent-owned background job", "the host watchdog killed this provider attempt",
 		"preflight: ", "host parked this task", "host preflight parked this task",
-		"Previous decision before completion repair was exhausted:", "Closed with coop tasks done --force",
+		"Previous decision before completion repair was exhausted:", "Closed with coop tasks done --force", "Closed without ever being written: ",
 		"Closed without counting the commits carrying its Coop-Task trailer: ", "Completed with coop tasks done --from-fork",
 		"a commit in task ", "loop stopped ", "Concurrent task(s) ",
 		"Unblock lets the next worker close this task", "Unblock accepted the commits after ",

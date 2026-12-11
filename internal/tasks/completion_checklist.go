@@ -3,6 +3,9 @@ package tasks
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -90,6 +93,46 @@ func requireCurrentCompletedChecklist(taskDir string) error {
 	return RequireCompletedChecklist(task)
 }
 
+// neverWritten reports a task nobody ever wrote: every checklist item is one of the template's <…>
+// placeholders, state.md is missing or still holds the template's text, and no commit carries the
+// task's Coop-Task trailer. It is the scaffold `coop tasks add "<title>"` leaves, which the host's
+// plain `coop tasks done` closes. One real item, a filled state.md or a commit is someone's work,
+// so that task is held to the full completion contract. Anything Coop cannot read counts as
+// written. project is the folder whose history is searched; with no repository or no commit yet
+// there is no trailer to find.
+func neverWritten(project string, task Item) bool {
+	if len(task.Subtasks) == 0 || len(task.SubtaskLabels) != len(task.Subtasks) ||
+		slices.ContainsFunc(task.SubtaskLabels, func(label string) bool { return !isPlaceholder(label) }) {
+		return false
+	}
+	switch fields, err := ReadTaskState(task.Dir); {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil || len(StateTemplateFields(fields)) == 0:
+		return false
+	}
+	repo, head := auditHistory(project)
+	if repo == "" || head == "" {
+		return true
+	}
+	history, err := readRawTaskHistory(repo, head)
+	return err == nil && len(history.bindings[task.ID]) == 0
+}
+
+// neverWrittenNote is the log line the host's `coop tasks done` leaves when it closes a task nobody
+// wrote, so the archive never reads as finished work. coopLogNotes lists it as Coop's own.
+const neverWrittenNote = "Closed without ever being written: its checklist was still the template's, its state.md was never filled in and no commit carries its " + CoopTaskTrailer + " trailer."
+
+// closedUnwritten reports whether taskDir's log.md holds neverWrittenNote, which only that close
+// writes. A log.md Coop cannot read holds none.
+func closedUnwritten(taskDir string) bool {
+	body, _, err := readOptionalTaskMetadataPath(filepath.Join(taskDir, "log.md"))
+	return err == nil && slices.Contains(strings.Split(string(body), "\n"), "- "+neverWrittenNote)
+}
+
+// errWrittenSinceCheck refuses a never-written close when the task stopped being one between the
+// command's check and the close: someone wrote in it or committed for it meanwhile.
+var errWrittenSinceCheck = errors.New("the task was written to while it was closing")
+
 // forcedClose is what a person's `coop tasks done --force` waived: an unfinished checklist, a second
 // commit bound to the task, or both. Nil when the close needed no override.
 type forcedClose struct {
@@ -98,11 +141,13 @@ type forcedClose struct {
 }
 
 // closeNotes is what a finished close left in the task's log for the person to hear at the terminal
-// too: forced, what their --force waived, and bound, the several commits carrying the task's trailer
-// that it accepted, forced or not. Nil when the close has nothing to add.
+// too: forced, what their --force waived, bound, the several commits carrying the task's trailer
+// that it accepted, forced or not, and unwritten, that it took a task nobody ever wrote
+// (neverWritten) with no --force. Nil when the close has nothing to add.
 type closeNotes struct {
-	forced *forcedClose
-	bound  *ExtraBindingsError
+	forced    *forcedClose
+	bound     *ExtraBindingsError
+	unwritten bool
 }
 
 // earlierReviews is what the close says about final reviews still waiting on earlier tasks, which

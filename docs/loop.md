@@ -62,6 +62,11 @@ The numeric prefix sorts `ls` in lifecycle order, and `coop tasks` shows the sta
 Tasks run in folder order. To move a task ahead or back, add `priority: high` or `priority: low`
 to its frontmatter, or run `coop tasks edit <id> --priority high`.
 
+`coop tasks add "<title>"` without the other flags creates the task with the template's `<…>`
+text in each section. If nobody writes that task, `coop tasks done <id>` closes it as it is and
+notes in its `log.md` that it was never written. Once the task has a real checklist item, a filled
+`state.md` or a commit with its trailer, `coop tasks done` needs every checklist item checked.
+
 ## Run the loop
 
 Before starting an agent, the loop claims the next task in `00_todo/` on the host, or resumes one

@@ -28,7 +28,7 @@ import (
 func TestLoopCompletionMCPRepair(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
-	for _, scenario := range []string{"same session", "explicit no change", "no change over an older commit", "no change after refusal", "edit after no-change completion", "resume after exit", "unconfirmed commit", "failed move", "unfinished checklist", "two correction cap", "unsupported session", "abnormal exit"} {
+	for _, scenario := range []string{"same session", "explicit no change", "no change over an older commit", "no change after refusal", "edit after no-change completion", "resume after exit", "unconfirmed commit", "failed move", "unfinished checklist", "never written", "two correction cap", "unsupported session", "abnormal exit"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
 			repo, git := gitrepo.New(t)
@@ -51,6 +51,12 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 			writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, id, "log.md"), "# Log — Decision\n\n- Verified the required acceptance checks.\n")
 			if scenario == "unfinished checklist" {
 				writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, id, "task.md"), "# Decision\n- [ ] required verification is still pending\n")
+			}
+			if scenario == "never written" {
+				// The scaffold the host's `coop tasks done` closes as it stands. A worker never may:
+				// it is refused until the task is written and its work is committed.
+				writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, id, "task.md"), "# Decision\n\n## Subtasks\n\n- [ ] <a small step with a way to check it worked>\n")
+				writeTaskFile(t, filepath.Join(repo, tasksRoot, stateTodo, id, "state.md"), "# State — Decision\n\n**Status:** not started\n**Done so far:** —\n**Next action:** <the next concrete step>\n**Traps:** <anything the next session needs to watch for, or —>\n")
 			}
 			cfg := openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), Homes: true})
 			rt := runtime.Runtime{Name: "true"}
@@ -129,8 +135,12 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 					return request("tools/call", map[string]any{"name": "tasks_complete", "arguments": args})
 				}
 				if attempts == 1 && scenario != "unfinished checklist" && !noChange {
-					if reply := complete(); reply["isError"] != true {
+					reply := complete()
+					if reply["isError"] != true {
 						t.Fatalf("no-commit completion accepted: %v", reply)
+					}
+					if text, _ := json.Marshal(reply); scenario == "never written" && !strings.Contains(string(text), "task checklist is unfinished") {
+						t.Fatalf("a worker's close of a never-written task was not refused for its checklist: %s", text)
 					}
 					if current, ok, err := tasks.CurrentTask(filepath.Join(repo, tasksRoot), id); err != nil || !ok || current.State != tasks.StateInProgress {
 						t.Fatalf("refusal changed task: %v, %v, %v", current, ok, err)
@@ -165,11 +175,14 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					if scenario == "unfinished checklist" && attempts == 2 {
+					if (scenario == "unfinished checklist" || scenario == "never written") && attempts == 2 {
 						writeTaskFile(t, filepath.Join(repo, tasksRoot, stateInProgress, id, "task.md"), "# Decision\n- [x] required verification is complete\n")
 					}
+					if scenario == "never written" && attempts == 2 {
+						writeTaskFile(t, filepath.Join(repo, tasksRoot, stateInProgress, id, "state.md"), "# State — Decision\n\n**Status:** in progress\n**Done so far:** verified\n**Next action:** complete\n**Traps:** none\n")
+					}
 					if scenario != "unconfirmed commit" || attempts == 2 {
-						wantRefusal := attempts == 1 && (scenario == "failed move" || scenario == "unfinished checklist")
+						wantRefusal := attempts == 1 && (scenario == "failed move" || scenario == "unfinished checklist" || scenario == "never written")
 						if reply := complete(); (reply["isError"] == true) != wantRefusal {
 							t.Fatalf("repaired completion = %v in %s attempt %d", reply, scenario, attempts)
 						}

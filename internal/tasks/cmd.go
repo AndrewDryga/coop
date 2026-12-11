@@ -1093,6 +1093,9 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 	completion := completionOptions{force: opts.forceClose, actor: opts.actor, refuse: func(record TaskOwnerRecord) error {
 		return takenOverRefusal("complete", record, opts.actor)
 	}}
+	// A task nobody ever wrote closes as it stands. --force and --from-fork keep their own rules.
+	unwritten := newState == StateDone && !opts.forceClose && !opts.fromFork && neverWritten(opts.project, t)
+	completion.unwritten = unwritten
 	var closed *closeNotes     // what the close waived or accepted, from the close itself
 	var landed *LandedForkTask // the fork a --from-fork completion took the task from
 	var takeover claimTakeover // the claim this claim replaced
@@ -1159,12 +1162,13 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 		}
 		// Refuse known unfinished work before stopping this caller's lease
 		// holder; trusted completion rechecks current metadata under authority.
-		if err := RequireCompletedChecklist(t); err != nil && !opts.forceClose {
+		if err := RequireCompletedChecklist(t); err != nil && !opts.forceClose && !unwritten {
 			return -1, trustedCompletionError(err, t, opts)
 		}
 		// The record a box's tasks_complete demands, and lint checks in the archive. Not for
-		// --from-fork: the fork kept its notes in its own copy, not in this folder's state.md.
-		if !opts.fromFork {
+		// --from-fork: the fork kept its notes in its own copy, not in this folder's state.md. Not
+		// for a task nobody wrote either: its template state.md is part of what makes it one.
+		if !opts.fromFork && !unwritten {
 			if err := stateTemplateRefusal(t, doneRetry(t, opts)); err != nil {
 				return 1, err
 			}
@@ -1172,7 +1176,7 @@ func tasksFolderMoveWith(root string, args []string, newState, verb string, opts
 		if err := stopOwnLeaseHolder(root, t, opts.actor); err != nil {
 			return -1, err
 		}
-		if opts.forceClose {
+		if opts.forceClose || unwritten {
 			// A loop killed during its final review leaves its window behind, and a close would be
 			// enrolled in that dead review. Settle it the way a loop's start does; a live one is skipped.
 			if _, err := ReconcileCompletionWindowsWithActivity([]string{root}); err != nil {
@@ -1465,13 +1469,17 @@ func noteEditedArchivedTasks(ids []string) {
 		noun, strings.Join(safe, ", "), verb, noun, stays)
 }
 
-// noteClose tells the person what the close left in the task's log: what --force waived, and a final
-// review that still waits on a task committed before the several commits the close accepted.
+// noteClose tells the person what the close left in the task's log: what --force waived, that nobody
+// ever wrote the task, and a final review that still waits on a task committed before the several
+// commits the close accepted.
 func noteClose(notes *closeNotes) {
 	if notes == nil {
 		return
 	}
 	noteForcedClose(notes.forced)
+	if notes.unwritten {
+		ui.Note("  Closed without ever being written. Its log.md says so.")
+	}
 	if earlier := notes.earlierReviews(); earlier != "" {
 		ui.Note("  %s", earlier)
 	}
@@ -4370,7 +4378,8 @@ func lintTaskQueue(root string, known map[string]bool) (int, error) {
 		// bury the findings someone can act on.
 		if t.State == StateDone {
 			if fields, err := ReadTaskState(t.Dir); err == nil {
-				if labels := StateTemplateFields(fields); len(labels) > 0 {
+				// A task closed as never written keeps its template state.md, and its log says why.
+				if labels := StateTemplateFields(fields); len(labels) > 0 && !closedUnwritten(t.Dir) {
 					add(t.ID, StateTemplateText(labels)+" — write "+stateTemplateFix)
 				}
 			}

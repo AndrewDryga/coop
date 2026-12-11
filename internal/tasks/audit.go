@@ -342,7 +342,8 @@ func auditHistory(project string) (repo, head string) {
 // task authority lock across move, finalization, and receipt creation so a concurrent loop can
 // observe either the old state or an accepted done inode, never a transient. project is the
 // project folder whose history a reopened task's audit reads. It always requires a finished
-// checklist; only a person's `coop tasks done --force` waives that, through completeTrustedTask.
+// checklist; only a person's `coop tasks done --force` waives that, and the host's `coop tasks done`
+// for a task nobody ever wrote, both through completeTrustedTask.
 func CompleteTrustedTask(project, root string, task Item) error {
 	_, err := completeTrustedTask(project, root, task, completionOptions{})
 	return err
@@ -351,8 +352,12 @@ func CompleteTrustedTask(project, root string, task Item) error {
 // completionOptions are a person's choices at `coop tasks done`. The zero value is the strict
 // completion every agent path uses.
 type completionOptions struct {
-	force bool       // close despite an unfinished checklist or a second bound commit
-	actor ClaimActor // who ran it: a box session's actor when claimed is set
+	force bool // close despite an unfinished checklist or a second bound commit
+	// unwritten closes a task nobody ever wrote (neverWritten) as its template checklist and state.md
+	// stand. Only the host's `coop tasks done` sets it. It waives nothing else: a task with one real
+	// item, a filled state.md or a commit carrying its trailer is refused as before.
+	unwritten bool
+	actor     ClaimActor // who ran it: a box session's actor when claimed is set
 	// claimed accepts several commits carrying the trailer only from the task's holder (actor), the
 	// rule for a box's tools, which complete any task nobody else holds.
 	claimed bool
@@ -443,7 +448,12 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 	// receipt intact.
 	var waived *forcedClose
 	var open *IncompleteChecklistError
-	if err := RequireCompletedChecklist(current); err != nil {
+	// Judged again under the authority lock: the command read the task before taking it.
+	unwritten := opts.unwritten && !opts.force && neverWritten(project, current)
+	if opts.unwritten && !opts.force && !unwritten {
+		return nil, errWrittenSinceCheck
+	}
+	if err := RequireCompletedChecklist(current); err != nil && !unwritten {
 		if !opts.force || !errors.As(err, &open) {
 			return nil, err
 		}
@@ -483,8 +493,9 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 		}
 	}
 	// A loop's final review running now would enroll this close, and its reviewer reopens a task with
-	// skipped items, silently undoing the person's decision. So the person waits for it to end.
-	if waived != nil && !alreadyAccepted {
+	// skipped items, silently undoing the person's decision. So the person waits for it to end. A
+	// task nobody wrote waits too: that review would have no commit to judge it by.
+	if (waived != nil || unwritten) && !alreadyAccepted {
 		running, err := finalReviewRunning(root)
 		if err != nil {
 			return nil, fmt.Errorf("inspect active final-review windows: %w", err)
@@ -536,7 +547,7 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 		current.Dir = filepath.Join(root, StateDone, current.ID)
 	}
 	finish := finalizeCompletedTask
-	if waived != nil && waived.checklist != nil {
+	if unwritten || waived != nil && waived.checklist != nil {
 		finish = finishCompletedTask // accepted as its checklist stands
 	}
 	if err := finish(current.ID, current.Dir); err != nil {
@@ -602,6 +613,12 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 			return &closeNotes{forced: waived}, fmt.Errorf("task %s is done, but its log.md could not record the forced close: %w", current.ID, err)
 		}
 		return &closeNotes{forced: waived, bound: waived.bindings}, nil
+	case unwritten:
+		// Last, as the forced note is, and for the same reason.
+		if err := AppendTaskLogStrict(current.Dir, neverWrittenNote); err != nil {
+			return &closeNotes{unwritten: true}, fmt.Errorf("task %s is done, but its log.md could not record that it was never written: %w", current.ID, err)
+		}
+		return &closeNotes{unwritten: true}, nil
 	case bound != nil:
 		if err := AppendTaskLogStrict(current.Dir, boundCloseNote(bound)); err != nil {
 			return nil, fmt.Errorf("task %s is done, but its log.md could not name the %d commits that carry its trailer: %w", current.ID, bound.Found, err)

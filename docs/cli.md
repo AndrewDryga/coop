@@ -856,6 +856,11 @@ OPTIONS
   Coop moves the task to done and removes its temporary files.
   The task's instructions, progress and saved evidence stay in the archive.
 
+  A task nobody ever wrote closes as it stands, and its log says so. That is
+  a task where every checklist item is still the template's <…> text, state.md
+  is missing or still holds the template's text, and no commit carries its
+  Coop-Task trailer. A box's task tools and the loop still refuse it.
+
   Follow-up commits may carry the task's trailer too. Coop closes it and
   lists them in its log, unless a loop is running in the checkout or a final
   review waits on the task itself. A final review that waits on an earlier

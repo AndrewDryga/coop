@@ -238,3 +238,35 @@ func TestAssignedCompletionRereadsChecklistAfterBindingValidation(t *testing.T) 
 		t.Fatalf("stale checklist was trusted: %s", text)
 	}
 }
+
+// A task nobody ever wrote (a checklist of template placeholders, a template state.md, no commit)
+// closes only through the host's `coop tasks done`. A box's tasks_complete refuses it, as the
+// assigned task and as another one, and leaves it where it was.
+func TestCompleteRefusesATaskNobodyWrote(t *testing.T) {
+	for _, assigned := range []string{"t1", ""} {
+		t.Run("assigned "+assigned, func(t *testing.T) {
+			root := queue(t, map[string]string{"t1": tasks.StateInProgress})
+			dir := filepath.Join(root, tasks.StateInProgress, "t1")
+			for name, body := range map[string]string{
+				"task.md":  "# Test task\n\n## Subtasks\n\n- [ ] <a small step with a way to check it worked>\n",
+				"state.md": "# State — Test task\n\n**Status:** not started\n**Done so far:** —\n**Next action:** <the next concrete step>\n**Traps:** <anything the next session needs to watch for, or —>\n",
+				"log.md":   "# Log — Test task\n",
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sess := newSession(t, newServer(t, root, assigned))
+			text := sess.mustRefuse("tasks_complete", map[string]any{"id": "t1", "unrun_checks": []string{}})
+			if assigned != "" && !strings.Contains(text, "task checklist is unfinished") {
+				t.Fatalf("refusal = %s; want the open checklist named", text)
+			}
+			if _, err := os.Stat(filepath.Join(root, tasks.StateDone, "t1")); !os.IsNotExist(err) {
+				t.Fatalf("the refused task moved: %v", err)
+			}
+			if log, err := os.ReadFile(filepath.Join(dir, "log.md")); err != nil || strings.Contains(string(log), "Closed without ever being written") {
+				t.Fatalf("the refusal left a never-written note: %q, %v", log, err)
+			}
+		})
+	}
+}

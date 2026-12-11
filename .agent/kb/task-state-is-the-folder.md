@@ -2,8 +2,8 @@
 name: task-state-is-the-folder
 description: a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 subsystem: tasks
-sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh]
-updated: 2026-11-28
+sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/tasks/completion_checklist.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh]
+updated: 2026-12-11
 ---
 A task is a folder, and its STATE is which directory it sits in: `00_todo/` `10_in_progress/`
 `50_blocked/` `99_done/` (the numeric prefix only sorts `ls` in lifecycle order). Moving the folder
@@ -66,6 +66,15 @@ A blocked task whose decision waits for an answer leaves 50_blocked/ only throug
 `coop tasks unblock` with the answer, `coop tasks done --force`, or `coop tasks done --from-fork`
 for a fork's task whose commit already landed. Claim, a plain `coop tasks done` and the box's
 `tasks_complete` all refuse it.
+The host's plain `coop tasks done` closes a task nobody ever wrote (`neverWritten` in
+`internal/tasks/completion_checklist.go`): every checklist item is a template `<…>` placeholder,
+state.md is missing or still has template fields, and no commit carries its trailer. The command
+sets `completionOptions.unwritten`, and `completeTrustedTask` judges the task again under the
+authority lock, waives only the checklist, and appends `neverWrittenNote` to log.md. It keeps what a
+forced close keeps: an open decision, a lease, and a running final review still refuse. The zero
+`completionOptions` every agent path uses (`CompleteTrustedTask`, `CompleteBoxTask`, the loop's
+finalizer) never sets it, so a box or the loop cannot close such a task. `coop tasks lint` skips the
+template state.md of a done task whose log holds that note (`closedUnwritten`).
 Explicit `--tasks` overrides configured queues and project-derived discovery.
 `coop context --task` retains the selected Item from that same resolver instead of flattening
 queues, which would let MatchTask choose the first duplicate exact ID. It validates original
@@ -73,6 +82,10 @@ argument boundaries before extracting queue flags, then resolves task metadata b
 Git status; task paths still append last so route reasons and scope ordering stay stable.
 
 ## Changelog
+- 2026-12-11 — the host's plain `coop tasks done` closes a task nobody ever wrote and notes it in
+  log.md; boxes and the loop stay strict (task
+  2026-12-11-decide-whether-an-unfilled-template-checklist-it). Checked against
+  internal/tasks/cmd.go, internal/tasks/audit.go and internal/tasks/session_claim.go.
 - 2026-11-28 — the loop's stop line, a fork's no-work note and the resumed-review line counted a
   task that waits for another task as one that cannot start yet, or said the run continued when it
   could start nothing (task 2026-11-28-make-the-loop-s-waiting-texts-name-a-time-wait). Checked
