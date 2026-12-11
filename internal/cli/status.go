@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -21,7 +23,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-const statusSyntax = "coop status --json [--watch]"
+const statusSyntax = "coop status --json [--watch] [--all-projects]"
 
 // statusJSON is coop status --json: what a program supervising this project reads, in one call.
 // Each part is the document of the command that shows it to a person, so the two cannot drift.
@@ -86,16 +88,19 @@ type statusChecks struct {
 }
 
 func (a *app) cmdStatus(args []string) (int, error) {
-	asJSON, watch := false, false
+	asJSON, watch, all := false, false, false
+	options := []string{"--json", "--watch", "--all-projects"}
 	for _, arg := range args {
 		switch arg {
 		case "--json":
 			asJSON = true
 		case "--watch":
 			watch = true
+		case "--all-projects":
+			all = true
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return 2, unknownOptionErr(arg, "coop status", []string{"--json", "--watch"})
+				return 2, unknownOptionErr(arg, "coop status", options)
 			}
 			return 2, ui.UnexpectedArgument(arg, "coop status", statusSyntax)
 		}
@@ -107,12 +112,28 @@ func (a *app) cmdStatus(args []string) (int, error) {
 			Rows:     [][2]string{{"Usage:", statusSyntax}},
 		}
 	}
-	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
-	if err != nil {
-		return -1, err
+	// One project, the one this command runs in, or every project Coop was run in. COOP_TASKS
+	// names queues of the project it is set in, so it is not used for the others.
+	projects := knownProjectPaths
+	if all {
+		cfg := *a.cfg
+		cfg.TasksFiles = nil
+		a = &app{cfg: &cfg, rt: a.rt, rtSet: a.rtSet, argv: a.argv}
+	} else {
+		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+		if err != nil {
+			return -1, err
+		}
+		projects = func() []string { return []string{repo} }
 	}
 	if !watch {
-		body, err := json.MarshalIndent(a.statusDocument(repo), "", "  ")
+		var doc any
+		if all {
+			doc = statusAllJSON{Version: 1, GeneratedAt: time.Now().UTC(), Projects: a.statusDocuments(projects())}
+		} else {
+			doc = a.statusDocument(projects()[0])
+		}
+		body, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
 			return 1, err
 		}
@@ -121,63 +142,195 @@ func (a *app) cmdStatus(args []string) (int, error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return a.watchStatus(ctx, repo, 2*time.Second)
+	return a.watchStatus(ctx, projects, 2*time.Second)
 }
 
-// watchStatus prints the status as one line, then again each time it changes, until ctx ends or
-// the reader goes away. Each line is the whole document, so a reader that missed one loses nothing.
+// statusAllJSON is coop status --json --all-projects: every project Coop was run in, the most
+// recently used first, each as its own status document.
+type statusAllJSON struct {
+	Version     int          `json:"version"`
+	GeneratedAt time.Time    `json:"generated_at"`
+	Projects    []statusJSON `json:"projects"`
+}
+
+func knownProjectPaths() []string {
+	known := knownProjects()
+	paths := make([]string, len(known))
+	for i, p := range known {
+		paths[i] = p.Path
+	}
+	return paths
+}
+
+// statusReaders is how many projects are read at once: a read is mostly file and git work, and a
+// supervising program should not take every core to draw a list.
+const statusReaders = 4
+
+// statusDocuments reads several projects side by side and keeps their order.
+func (a *app) statusDocuments(repos []string) []statusJSON {
+	docs := make([]statusJSON, len(repos))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, statusReaders)
+	for i, repo := range repos {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			docs[i] = a.statusDocument(repo)
+		}()
+	}
+	wg.Wait()
+	return docs
+}
+
+// statusWatched is what --watch keeps for one project between ticks.
+type statusWatched struct {
+	last    []byte    // the last document printed, without its time
+	stamp   string    // statusStamp when its last read began
+	readAt  time.Time // when its last read began
+	gitDir  string    // resolved once a read, so a tick starts no git
+	busy    bool      // a box was running at the last read
+	reading bool      // a read is under way; the next waits for it
+}
+
+// statusRead is one finished read of a project.
+type statusRead struct {
+	repo   string
+	doc    statusJSON
+	gitDir string
+}
+
+// statusRelist is how many ticks pass between two readings of the project list.
+const statusRelist = 5
+
+// watchStatus prints each project's status as one line, then again each time it changes, until ctx
+// ends or the reader goes away. Each line is one project's whole document, so a reader that missed
+// one loses nothing. projects is asked again every few ticks: with --all-projects a project Coop is
+// first run in joins the watch, and one whose folder is gone leaves it without a line.
 //
-// Reading the whole project takes seconds in a large one, so every tick it first compares the
-// times of what a change touches (statusStamp) and reads again only when one moved, or when
-// statusRefresh has passed, for the changes no folder time shows, such as a ticked subtask.
-func (a *app) watchStatus(ctx context.Context, repo string, every time.Duration) (int, error) {
-	var last []byte
-	var stamp string
-	var readAt time.Time
-	for {
-		if now := statusStamp(repo, a.statusQueues(repo)); now != stamp || time.Since(readAt) >= statusRefresh {
-			stamp, readAt = now, time.Now()
-			doc := a.statusDocument(repo)
-			// The time it was made changes every time, so it is left out of the comparison.
-			made := doc.GeneratedAt
-			doc.GeneratedAt = time.Time{}
-			key, err := json.Marshal(doc)
-			if err != nil {
-				return 1, err
-			}
-			if !bytes.Equal(key, last) {
-				last = key
-				doc.GeneratedAt = made
-				line, err := json.Marshal(doc)
-				if err != nil {
-					return 1, err
-				}
-				if _, err := os.Stdout.Write(append(line, '\n')); err != nil {
-					if errors.Is(err, syscall.EPIPE) {
-						return 0, nil // the reader stopped reading
-					}
-					return 1, err
-				}
-			}
-		}
+// Reading a whole project takes seconds in a large one, so every tick it first compares the times
+// of what a change touches (statusStamp) and reads again only when one moved, or when the project's
+// reread time has passed, for the changes no file time shows. Each project is read on its own, a
+// few at a time, so one whose Git does not answer holds back no other project's line.
+func (a *app) watchStatus(ctx context.Context, projects func() []string, every time.Duration) (int, error) {
+	watched := map[string]*statusWatched{}
+	done := make(chan statusRead)
+	slots := make(chan struct{}, statusReaders)
+	var repos []string
+	tick := time.NewTimer(0)
+	defer tick.Stop()
+	for ticks := 0; ; {
 		select {
 		case <-ctx.Done():
 			return 0, nil
-		case <-time.After(every):
+		case read := <-done:
+			w := watched[read.repo]
+			if w == nil {
+				continue // it left the list while it was read
+			}
+			w.reading, w.busy, w.gitDir = false, len(read.doc.Runs) > 0, read.gitDir
+			// The time it was made changes every time, so it is left out of the comparison.
+			made := read.doc.GeneratedAt
+			read.doc.GeneratedAt = time.Time{}
+			key, err := json.Marshal(read.doc)
+			if err != nil {
+				return 1, err
+			}
+			if bytes.Equal(key, w.last) {
+				continue
+			}
+			w.last = key
+			read.doc.GeneratedAt = made
+			line, err := json.Marshal(read.doc)
+			if err != nil {
+				return 1, err
+			}
+			if _, err := os.Stdout.Write(append(line, '\n')); err != nil {
+				if errors.Is(err, syscall.EPIPE) {
+					return 0, nil // the reader stopped reading
+				}
+				return 1, err
+			}
+		case <-tick.C:
+			relisted := ticks%statusRelist == 0
+			relist := func() {
+				repos = projects()
+				for repo := range watched {
+					if !slices.Contains(repos, repo) {
+						delete(watched, repo)
+					}
+				}
+			}
+			if relisted {
+				relist()
+			}
+			ticks++
+			type dueRead struct{ repo, stamp string }
+			var due []dueRead
+			for _, repo := range repos {
+				w := watched[repo]
+				if w == nil {
+					w = &statusWatched{}
+					watched[repo] = w
+				}
+				if w.reading {
+					continue
+				}
+				reread := statusRefreshQuiet
+				if w.busy {
+					reread = statusRefresh
+				}
+				now := statusStamp(repo, a.statusQueues(repo), w.gitDir)
+				if w.readAt.IsZero() || now != w.stamp || time.Since(w.readAt) >= reread {
+					due = append(due, dueRead{repo, now})
+				}
+			}
+			// A folder that was removed moves its stamps too: the list is read again before
+			// anything is, so a project that is gone leaves without a line.
+			if len(due) > 0 && !relisted {
+				relist()
+			}
+			for _, d := range due {
+				w, repo := watched[d.repo], d.repo
+				if w == nil {
+					continue
+				}
+				w.stamp, w.readAt, w.reading = d.stamp, time.Now(), true
+				go func() {
+					slots <- struct{}{}
+					read := statusRead{repo: repo, doc: a.statusDocument(repo), gitDir: forkspace.GitOut(repo, "rev-parse", "--absolute-git-dir")}
+					<-slots
+					select {
+					case done <- read:
+					case <-ctx.Done():
+					}
+				}()
+			}
+			tick.Reset(every)
 		}
 	}
 }
 
-// statusRefresh is how often --watch reads the whole project even when no stamp moved.
-const statusRefresh = 30 * time.Second
+const (
+	// statusRefresh is how often --watch reads a project with a running box even when no stamp
+	// moved: a box changes what no file time here shows, such as its stage.
+	statusRefresh = 30 * time.Second
+	// statusRefreshQuiet is the same for a project with no box running, where the stamps cover
+	// the work and only a change made outside the project (an approval, a sign-in) is left.
+	statusRefreshQuiet = 5 * time.Minute
+)
 
 // statusStamp is the modification times of what a change to the status touches: the task queue
-// folders (a task added or moved), the fork records and running-box folders (a fork or box
-// starting or ending), each fork's own Git log (its commits), the branch's Git refs and log (a
-// commit, a sign, a push) and the project file (its checks and network rules).
-func statusStamp(repo string, roots []string) string {
+// folders (a task added or moved), each open task's task.md and decision.md (a ticked subtask, an
+// answer), the fork records and running-box folders (a fork or box starting or ending), each
+// fork's own Git log (its commits), the branch's Git refs and log (a commit, a sign, a push) and
+// the project file (its checks and network rules). gitDir is the project's Git folder when the
+// caller already knows it; "" asks git.
+func statusStamp(repo string, roots []string, gitDir string) string {
 	var b strings.Builder
 	b.WriteString(tasks.QueueStamps(roots))
+	b.WriteString(tasks.OpenTaskStamps(roots))
 	stamp := func(path string) {
 		if info, err := os.Stat(path); err == nil {
 			fmt.Fprintf(&b, "%s %d %d\n", path, info.ModTime().UnixNano(), info.Size())
@@ -191,7 +344,10 @@ func statusStamp(repo string, roots []string) string {
 	for _, name := range names {
 		stamp(filepath.Join(forkspace.Workspace(repo, name), ".git", "logs", "HEAD"))
 	}
-	if gitDir := forkspace.GitOut(repo, "rev-parse", "--absolute-git-dir"); gitDir != "" {
+	if gitDir == "" {
+		gitDir = forkspace.GitOut(repo, "rev-parse", "--absolute-git-dir")
+	}
+	if gitDir != "" {
 		for _, path := range []string{"HEAD", "packed-refs", filepath.Join("logs", "HEAD"), "refs/heads", "refs/remotes"} {
 			stamp(filepath.Join(gitDir, path))
 		}

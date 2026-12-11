@@ -1,0 +1,165 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+)
+
+// A command records the project it runs in once, never a fork's folder, and the listing leaves
+// out a project whose folder is gone.
+func TestRememberProjectListsWhatIsStillThere(t *testing.T) {
+	first, second := initRepo(t), initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	rememberProject(first)
+	rememberProject(second)
+	known := knownProjects()
+	if len(known) != 2 {
+		t.Fatalf("known projects = %+v, want the two recorded", known)
+	}
+	dir, err := knownProjectsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := knownProjectFile(dir, known[0].Path)
+	before, err := os.Stat(file)
+	if err != nil {
+		t.Fatalf("the record is not under the name its path gives: %v", err)
+	}
+	if mode := before.Mode().Perm(); mode != 0o600 {
+		t.Errorf("record mode = %o, want 600", mode)
+	}
+	time.Sleep(20 * time.Millisecond)
+	rememberProject(known[0].Path) // still fresh
+	if after, err := os.Stat(file); err != nil || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("a fresh record was written again (%v)", err)
+	}
+
+	// A fork's folder is a Git repository too, and is not a project.
+	fork := filepath.Join(filepath.Dir(first), filepath.Base(first)+forkspace.Suffix, "one")
+	if err := os.MkdirAll(fork, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, fork, "init", "-q")
+	rememberProject(fork)
+	if got := knownProjects(); len(got) != 2 {
+		t.Errorf("a fork's folder was recorded: %+v", got)
+	}
+
+	// A record copied under another name is not believed.
+	body, _ := os.ReadFile(file)
+	if err := os.WriteFile(filepath.Join(dir, strings.Repeat("0", 64)+".json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := knownProjects(); len(got) != 2 {
+		t.Errorf("a record under the wrong name was listed: %+v", got)
+	}
+
+	// A folder that is gone is left out; its record goes only once it is old.
+	gone := known[1].Path
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	if got := knownProjects(); len(got) != 1 || got[0].Path != known[0].Path {
+		t.Fatalf("after removing a project, known = %+v", got)
+	}
+	goneFile := knownProjectFile(dir, gone)
+	if _, err := os.Stat(goneFile); err != nil {
+		t.Fatalf("a fresh record of a missing folder was removed: %v", err)
+	}
+	old, _ := json.Marshal(knownProject{Path: gone, UsedAt: time.Now().Add(-2 * knownProjectKept)})
+	if err := os.WriteFile(goneFile, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	knownProjects()
+	if _, err := os.Stat(goneFile); !os.IsNotExist(err) {
+		t.Errorf("an old record of a missing folder was kept (%v)", err)
+	}
+}
+
+// --all-projects prints every recorded project as its own status document.
+func TestStatusAllProjects(t *testing.T) {
+	first, second := initRepo(t), initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	rememberProject(first)
+	rememberProject(second)
+	a := &app{cfg: freshConfig(t)}
+	var code int
+	var err error
+	out := captureStdout(t, func() { code, err = a.cmdStatus([]string{"--json", "--all-projects"}) })
+	var got struct {
+		Version  int
+		Projects []struct {
+			Version int
+			Project string
+			Branch  struct{ Name string }
+		}
+	}
+	if code != 0 || err != nil || json.Unmarshal([]byte(out), &got) != nil {
+		t.Fatalf("status --all-projects = (%d, %v):\n%s", code, err, out)
+	}
+	if got.Version != 1 || len(got.Projects) != 2 || got.Projects[0].Project == got.Projects[1].Project {
+		t.Fatalf("projects = %+v, want the two recorded", got.Projects)
+	}
+	for _, p := range got.Projects {
+		if p.Version != 1 || p.Branch.Name != "main" {
+			t.Errorf("a project is not its own status document: %+v", p)
+		}
+	}
+}
+
+// One --watch follows every project: a change prints that project's line only, a project Coop is
+// first run in joins, and one whose folder is gone leaves without a line.
+func TestStatusWatchFollowsEveryProject(t *testing.T) {
+	first, second, third := initRepo(t), initRepo(t), initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	rememberProject(first)
+	rememberProject(second)
+	a := &app{cfg: freshConfig(t)}
+	ctx, cancel := context.WithCancel(context.Background())
+	out := captureStdout(t, func() {
+		go func() {
+			time.Sleep(400 * time.Millisecond)
+			_ = os.MkdirAll(filepath.Join(second, ".agent"), 0o755)
+			_ = os.WriteFile(filepath.Join(second, ".agent", "project.yaml"), []byte("gate: make check\n"), 0o644)
+			time.Sleep(400 * time.Millisecond)
+			// Moved away in one step, so the watch never reads half a project.
+			_ = os.Rename(first, first+"-gone")
+			rememberProject(third)
+			time.Sleep(400 * time.Millisecond)
+			cancel()
+		}()
+		if code, err := a.watchStatus(ctx, knownProjectPaths, 50*time.Millisecond); code != 0 || err != nil {
+			t.Errorf("watch = (%d, %v)", code, err)
+		}
+	})
+	var seen []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		var doc struct{ Project string }
+		if err := json.Unmarshal([]byte(line), &doc); err != nil {
+			t.Fatalf("a line is not a status document: %v\n%s", err, line)
+		}
+		seen = append(seen, map[string]string{resolved(t, first): "first", resolved(t, second): "second", resolved(t, third): "third"}[doc.Project])
+	}
+	// The first two start in either order; then the change, then the new project.
+	if len(seen) != 4 || seen[0] == seen[1] || seen[2] != "second" || seen[3] != "third" {
+		t.Fatalf("watch printed lines for %v, want first and second, then second, then third:\n%s", seen, out)
+	}
+}
+
+// resolved is a test folder's path as the record keeps it; a removed folder keeps the spelling of
+// its parent.
+func resolved(t *testing.T, path string) string {
+	t.Helper()
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(parent, filepath.Base(path))
+}

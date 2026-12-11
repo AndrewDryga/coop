@@ -412,7 +412,7 @@ Most commands that change state report success or failure through exit codes, no
 | `coop credentials [<agent>] --json` | Each agent's accounts and whether each is signed in. |
 | `coop usage [<agent>[@<account>]] --json` | Each account's limits and its 30-day estimate. |
 | `coop tasks add … --json`, `coop backlog add … --json` | The new task's `id`, `path` to its `task.md`, and `state`. |
-| `coop status --json [--watch]` | This project's whole state in one document. `--watch` prints it again each time it changes. |
+| `coop status --json [--watch] [--all-projects]` | This project's whole state in one document. `--watch` prints it again each time it changes. `--all-projects` covers every project Coop was run in. |
 | `coop net runs`, `inspect`, `check`, `blocked` or `watch` with `--json` | That view's records. `watch` prints one record per update. |
 | `coop net export <run>` | A run's network record, always as JSON. |
 | `coop sessions doctor --json`, `coop sessions quiescence --json` | The session service's check, and its queued and running work. |
@@ -496,10 +496,20 @@ have, newest first, each with `id`, `subject`, `signed` and `committed_at`. A co
 signed when it carries a signature, as `coop sign` decides.
 
 With `--watch`, each line is a whole document, printed when anything in it changed. Every two
-seconds it checks the times of the task queue folders, the fork and running-box records, each
-fork's and the branch's Git log and refs, and `.agent/project.yaml`, and reads the project again
-when one moved. It also reads it every 30 seconds, for changes no folder time shows, such as a
-ticked subtask.
+seconds it checks the times of the task queue folders, each open task's `task.md`, `decision.md`
+and `screenshots/`, the fork and running-box records, each fork's and the branch's Git log and refs,
+and `.agent/project.yaml`, and reads the project again when one moved. For changes no file time
+shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
+otherwise.
+
+With `--all-projects`, the document is `version`, `generated_at` and `projects`: the status
+document of every project Coop was run in on this computer, the most recently used first. Coop
+records a project's folder in its private state when a command works on the project there. A
+fork's folder is not recorded, a project whose folder is gone is left out, and `COOP_TASKS` is not
+used. With
+`--watch` as well, one process follows them all: each line is one project's document, told apart
+by its `project` path, printed when that project changed. A project Coop is first run in joins
+the watch.
 
 For the route in [path-routed context](#path-routed-context),
 `coop context portal/lib/user.ex --json` prints:

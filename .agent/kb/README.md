@@ -55,6 +55,7 @@ changelog section, no line-number citation (`run.go:1392`, `line 19`), and Index
 card is still TRUE; only reading it against its `sources` does that.
 
 ## Index
+- [status-watch-read-cost](status-watch-read-cost.md) — what one coop status read costs, what the watch stamps, and where the project record lives
 - [task-host-handoff](task-host-handoff.md) — host scheduling marker, preserved evidence, ownership barriers and paused fork resume
 - [existing-pr-publication](existing-pr-publication.md) — pinned parent review, exact existing PR writes and durable uncertain-push receipts
 - [unix-socket-test-readiness](unix-socket-test-readiness.md) — observation fixture startup waits for a connection, then asserts protocol custody once

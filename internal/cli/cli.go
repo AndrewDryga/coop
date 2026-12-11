@@ -462,6 +462,11 @@ func detachedWorkerReexec(argv []string) bool {
 
 func (a *app) dispatch(argv []string) (int, error) {
 	sub, rest := argv[0], argv[1:]
+	// A detached fork worker changes nothing before it confirms itself, and its parent has
+	// already recorded the project.
+	if a.cfg != nil && !detachedWorkerReexec(argv) && (slices.Contains(projectCommands, sub) || isTargetHead(sub)) {
+		rememberProject(a.cfg.RepoOverride)
+	}
 	// These commands always run a container, so detect the runtime up front (fail fast with the
 	// actionable "runtime not found"). The mixed command fork (ls/path are local) and update
 	// (--self-only is local) — and every pure-local family detect lazily in their box-running paths
@@ -569,6 +574,7 @@ func (a *app) dispatch(argv []string) (int, error) {
 			if perr != nil {
 				return refusalExit(perr), perr // the preset exists but is broken — surface the load error
 			}
+			rememberProject(a.cfg.RepoOverride)
 			return a.launchPreset(p, rest)
 		}
 		// Don't ship an unrecognized command to the box to exec and fail with a cryptic

@@ -2463,12 +2463,15 @@ SHELL PROMPTS
 
 coop status: print this project's state as JSON for a program
 
-Usage: coop status --json [--watch]
+Usage: coop status --json [--watch] [--all-projects]
 
 OPTIONS
-  --json   print the state; it is required, because the output is for programs
-  --watch  keep running: print the state as one line, then again each time it
-           changes, until stopped
+  --json          print the state; it is required, because the output is for
+                  programs
+  --watch         keep running: print the state as one line, then again each
+                  time it changes, until stopped
+  --all-projects  print every project Coop was run in on this computer, not
+                  only this one
 
   The state is the project's task queues and tasks, its forks, the boxes
   running now and who works in each, the branch's unpushed commits, what new
@@ -2477,9 +2480,16 @@ OPTIONS
   Account usage is not included, because reading it takes seconds: use
   coop usage --json.
 
+  With --all-projects the state is a list, projects, of each project's own
+  state, the most recently used first. With --watch as well, each line is one
+  project's state, printed when that project changed. Coop records a project
+  when a command works on it there; a fork's folder is not one. COOP_TASKS
+  is not used with --all-projects.
+
 EXAMPLES
   coop status --json
   coop status --json --watch
+  coop status --json --watch --all-projects
 
 For people: coop tasks, coop fork ls and coop net
 

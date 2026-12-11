@@ -103,7 +103,7 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 			time.Sleep(300 * time.Millisecond)
 			cancel()
 		}()
-		if code, err := a.watchStatus(ctx, repo, 50*time.Millisecond); code != 0 || err != nil {
+		if code, err := a.watchStatus(ctx, func() []string { return []string{repo} }, 50*time.Millisecond); code != 0 || err != nil {
 			t.Errorf("watch = (%d, %v)", code, err)
 		}
 	})

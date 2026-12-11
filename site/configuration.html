@@ -904,8 +904,8 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 <td>The new task&#39;s <code>id</code>, <code>path</code> to its <code>task.md</code>, and <code>state</code>.</td>
 </tr>
 <tr>
-<td><code>coop status --json [--watch]</code></td>
-<td>This project&#39;s whole state in one document. <code>--watch</code> prints it again each time it changes.</td>
+<td><code>coop status --json [--watch] [--all-projects]</code></td>
+<td>This project&#39;s whole state in one document. <code>--watch</code> prints it again each time it changes. <code>--all-projects</code> covers every project Coop was run in.</td>
 </tr>
 <tr>
 <td><code>coop net runs</code>, <code>inspect</code>, <code>check</code>, <code>blocked</code> or <code>watch</code> with <code>--json</code></td>
@@ -1069,10 +1069,19 @@ or <code>review</code>, for a loop&#39;s box) and <code>roles</code>, each with 
 have, newest first, each with <code>id</code>, <code>subject</code>, <code>signed</code> and <code>committed_at</code>. A commit counts as
 signed when it carries a signature, as <code>coop sign</code> decides.</p>
 <p>With <code>--watch</code>, each line is a whole document, printed when anything in it changed. Every two
-seconds it checks the times of the task queue folders, the fork and running-box records, each
-fork&#39;s and the branch&#39;s Git log and refs, and <code>.agent/project.yaml</code>, and reads the project again
-when one moved. It also reads it every 30 seconds, for changes no folder time shows, such as a
-ticked subtask.</p>
+seconds it checks the times of the task queue folders, each open task&#39;s <code>task.md</code>, <code>decision.md</code>
+and <code>screenshots/</code>, the fork and running-box records, each fork&#39;s and the branch&#39;s Git log and refs,
+and <code>.agent/project.yaml</code>, and reads the project again when one moved. For changes no file time
+shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
+otherwise.</p>
+<p>With <code>--all-projects</code>, the document is <code>version</code>, <code>generated_at</code> and <code>projects</code>: the status
+document of every project Coop was run in on this computer, the most recently used first. Coop
+records a project&#39;s folder in its private state when a command works on the project there. A
+fork&#39;s folder is not recorded, a project whose folder is gone is left out, and <code>COOP_TASKS</code> is not
+used. With
+<code>--watch</code> as well, one process follows them all: each line is one project&#39;s document, told apart
+by its <code>project</code> path, printed when that project changed. A project Coop is first run in joins
+the watch.</p>
 <p>For the route in <a href="#path-routed-context">path-routed context</a>,
 <code>coop context portal/lib/user.ex --json</code> prints:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="JSON output code example" tabindex="0" data-copy-source=""><code class="language-json">{

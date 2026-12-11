@@ -2111,12 +2111,15 @@ TMUX
   set -g status-right &#39;#(cd &#34;#{pane_current_path}&#34; &amp;&amp; coop prompt)&#39;
 
 SHELL PROMPTS
-  Run coop prompt from your prompt&#39;s custom-command configuration.</code></pre></div></section><section class="doc-section reference-section" id="coop-status-print-this-projects-state-as-json-for-a-program"><h2>coop status: print this project&#39;s state as JSON for a program</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop status: print this project&#39;s state as JSON for a program code example" tabindex="0"><code>Usage: coop status --json [--watch]
+  Run coop prompt from your prompt&#39;s custom-command configuration.</code></pre></div></section><section class="doc-section reference-section" id="coop-status-print-this-projects-state-as-json-for-a-program"><h2>coop status: print this project&#39;s state as JSON for a program</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop status: print this project&#39;s state as JSON for a program code example" tabindex="0"><code>Usage: coop status --json [--watch] [--all-projects]
 
 OPTIONS
-  --json   print the state; it is required, because the output is for programs
-  --watch  keep running: print the state as one line, then again each time it
-           changes, until stopped
+  --json          print the state; it is required, because the output is for
+                  programs
+  --watch         keep running: print the state as one line, then again each
+                  time it changes, until stopped
+  --all-projects  print every project Coop was run in on this computer, not
+                  only this one
 
   The state is the project&#39;s task queues and tasks, its forks, the boxes
   running now and who works in each, the branch&#39;s unpushed commits, what new
@@ -2125,9 +2128,16 @@ OPTIONS
   Account usage is not included, because reading it takes seconds: use
   coop usage --json.
 
+  With --all-projects the state is a list, projects, of each project&#39;s own
+  state, the most recently used first. With --watch as well, each line is one
+  project&#39;s state, printed when that project changed. Coop records a project
+  when a command works on it there; a fork&#39;s folder is not one. COOP_TASKS
+  is not used with --all-projects.
+
 EXAMPLES
   coop status --json
   coop status --json --watch
+  coop status --json --watch --all-projects
 
 For people: coop tasks, coop fork ls and coop net</code></pre></div></section><section class="doc-section reference-section" id="coop-completion-print-shell-integration-for-bash-or-zsh"><h2>coop completion: print shell integration for Bash or Zsh</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop completion: print shell integration for Bash or Zsh code example" tabindex="0"><code>Usage:
   coop completion &lt;bash|zsh&gt;

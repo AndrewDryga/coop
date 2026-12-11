@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -86,6 +87,45 @@ func QueueStamps(hosts []string) string {
 	for _, root := range hosts {
 		for _, state := range []string{"", StateTodo, StateInProgress, StateBlocked, StateDone} {
 			stampPath(&b, filepath.Join(root, state))
+		}
+	}
+	return b.String()
+}
+
+// openTaskStampScan bounds how many entries of one folder OpenTaskStamps looks at.
+const openTaskStampScan = 512
+
+// OpenTaskStamps fingerprints what changes inside a task that is not done: its task.md (a ticked
+// subtask), its decision.md (a question or its answer) and its screenshots folder with each
+// view's folder in it (a new picture). The backlog drawer is stamped as one folder. With
+// QueueStamps a poller sees every change to the open work without reading the archive.
+func OpenTaskStamps(hosts []string) string {
+	var b strings.Builder
+	names := func(dir string) []string {
+		folder, err := os.Open(dir)
+		if err != nil {
+			return nil
+		}
+		defer folder.Close()
+		found, _ := folder.Readdirnames(openTaskStampScan)
+		slices.Sort(found)
+		return found
+	}
+	for _, root := range hosts {
+		stampPath(&b, filepath.Join(root, StateBacklog))
+		for _, state := range []string{StateTodo, StateInProgress, StateBlocked} {
+			for _, name := range names(filepath.Join(root, state)) {
+				task := filepath.Join(root, state, name)
+				paths := []string{filepath.Join(task, "task.md"), filepath.Join(task, "decision.md"), filepath.Join(task, "screenshots")}
+				for _, view := range names(filepath.Join(task, "screenshots")) {
+					paths = append(paths, filepath.Join(task, "screenshots", view))
+				}
+				for _, path := range paths {
+					if info, err := os.Stat(path); err == nil {
+						fmt.Fprintf(&b, "%s %d %d\n", path, info.ModTime().UnixNano(), info.Size())
+					}
+				}
+			}
 		}
 	}
 	return b.String()

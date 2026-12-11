@@ -4,6 +4,12 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop status --json --all-projects` covers every project.** co:op now records each project a
+  command works on, and this prints the status of all of them, the most recently used first. With
+  `--watch`, one process follows them all and prints a project's line when that project changed.
+  A watch also sees a ticked subtask or an answered decision at once, and rereads a project with
+  no running box every five minutes instead of every 30 seconds.
+
 - **Screenshots of a change have a fixed layout.** Agents are told to give each view a folder,
   `screenshots/<what>/`, with `before.png` and then `v1.png`, `v2.png` for each later result, all at
   the same window size, page and scroll position. `coop status --json` lists each task's
