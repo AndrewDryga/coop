@@ -251,7 +251,7 @@ func reportExit(code int, err error) int {
 	if err != nil {
 		usage := asUsage(err)
 		defer func() {
-			if jsonErrors && !errors.Is(err, ui.ErrReported) {
+			if jsonErrors && !errors.Is(err, ui.ErrReported) && !errors.Is(err, ui.ErrJSONWritten) {
 				printJSONError(usage, err, code)
 			}
 		}()

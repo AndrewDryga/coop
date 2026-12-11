@@ -81,7 +81,8 @@
 
 - **A failing `--json` command prints its error as JSON.** It prints one object,
   `{"error": {"headline", "cause", "rows", "exit_code"}}`, on stdout, and still prints the message
-  for a person on stderr.
+  for a person on stderr. A command that already printed its JSON, such as `coop tasks watch --json`
+  with a queue it could not read, adds no second object.
 
 - **`coop fork <name> <target> -d --task <id>` takes only the tasks you name.** As with
   `coop loop --task`, a done, blocked or unknown ID is refused before the fork starts.

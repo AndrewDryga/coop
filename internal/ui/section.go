@@ -131,6 +131,17 @@ func emitLines(s string) {
 // error stays reachable through errors.Is/As, so a cancellation is still a cancellation.
 var ErrReported = errors.New("already reported")
 
+// ErrJSONWritten marks an error from a --json command that already wrote its JSON, which names the
+// failure: the error is still shown on stderr, and no second JSON document follows on stdout.
+var ErrJSONWritten = errors.New("JSON output already written")
+
+// JSONWritten marks err with ErrJSONWritten and keeps its message.
+func JSONWritten(err error) error { return jsonWritten{err} }
+
+type jsonWritten struct{ error }
+
+func (e jsonWritten) Unwrap() []error { return []error{e.error, ErrJSONWritten} }
+
 // Reported returns err marked as already rendered. A nil error stays nil.
 func Reported(err error) error {
 	if err == nil {

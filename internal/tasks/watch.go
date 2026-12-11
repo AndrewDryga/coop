@@ -252,7 +252,7 @@ func TasksWatch(host Host, repo string, rels []string, jsonOutput ...bool) (int,
 			return 0, err
 		}
 		if err := snapshot.QueueError(); err != nil {
-			return 1, err
+			return 1, ui.JSONWritten(err)
 		}
 		return 0, nil
 	}

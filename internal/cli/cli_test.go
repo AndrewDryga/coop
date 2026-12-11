@@ -740,4 +740,12 @@ func TestJSONErrorIsPrintedForAJSONCommand(t *testing.T) {
 	if out = captureStdout(t, func() { reportExit(1, ui.ErrReported) }); out != "" {
 		t.Fatalf("an error already reported printed %q", out)
 	}
+	// A command that already wrote its JSON gets no second document, and keeps its own message.
+	written := ui.JSONWritten(errors.New("queue unreadable"))
+	if written.Error() != "queue unreadable" || !errors.Is(written, ui.ErrJSONWritten) {
+		t.Fatalf("JSONWritten = %q", written)
+	}
+	if out = captureStdout(t, func() { reportExit(1, written) }); out != "" {
+		t.Fatalf("a command that wrote its JSON got a second document: %q", out)
+	}
 }
