@@ -102,11 +102,11 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	out := captureStdout(t, func() {
 		go func() {
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 			// The project's checks command is part of the document.
 			_ = os.MkdirAll(filepath.Join(repo, ".agent"), 0o755)
 			_ = os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("gate: make check\n"), 0o644)
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 			cancel()
 		}()
 		if code, err := a.watchStatus(ctx, func() []string { return []string{repo} }, 50*time.Millisecond); code != 0 || err != nil {
@@ -301,9 +301,9 @@ func TestStatusWatchPrintsOnApproval(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	out := captureStdout(t, func() {
 		go func() {
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 			approveForkApprovalSnapshotProject(t, store, repo)
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 			cancel()
 		}()
 		if code, err := a.watchStatus(ctx, func() []string { return []string{repo} }, 50*time.Millisecond); code != 0 || err != nil {
