@@ -2825,6 +2825,24 @@ func TestLoopResolvesChosenTasksBeforeStarting(t *testing.T) {
 	}
 }
 
+// A fork's continue command repeats every --task; one that merged since is skipped, not refused.
+func TestDropDoneTasksSkipsOnlyDoneTasks(t *testing.T) {
+	repo := t.TempDir()
+	for state, id := range map[string]string{tasks.StateDone: "2026-11-01-merged", tasks.StateTodo: "2026-11-02-next"} {
+		dir := filepath.Join(repo, ".agent/tasks", state, id)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "task.md"), []byte("# "+id+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open, skipped, err := dropDoneTasks(repo, []string{".agent/tasks"}, []string{"2026-11-01-merged", "2026-11-02-next", "missing"})
+	if err != nil || !slices.Equal(open, []string{"2026-11-02-next", "missing"}) || !slices.Equal(skipped, []string{"2026-11-01-merged"}) {
+		t.Fatalf("dropDoneTasks = %v %v %v", open, skipped, err)
+	}
+}
+
 func TestLoopReviewTaskNamesTheWholeID(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
 	signInCred(t, cfg, "claude", "default")

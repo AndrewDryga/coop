@@ -331,6 +331,37 @@ func resolveReviewTasks(repo string, queues, ids, taskFlags []string) (int, erro
 	return 0, nil
 }
 
+// dropDoneTasks leaves out the --task IDs already done in the queues, so a command that repeats
+// them, such as a fork's continue command after one of them merged, works the rest. An ID it
+// cannot find stays, for resolveOnlyTasks to refuse.
+func dropDoneTasks(repo string, queues, ids []string) ([]string, []string, error) {
+	done := map[string]bool{}
+	for _, queue := range queues {
+		root := queue
+		if !filepath.IsAbs(root) {
+			root = filepath.Join(repo, queue)
+		}
+		items, err := tasks.ReadTaskTree(root)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, item := range items {
+			if item.State == tasks.StateDone {
+				done[item.ID] = true
+			}
+		}
+	}
+	var open, skipped []string
+	for _, id := range ids {
+		if done[id] {
+			skipped = append(skipped, id)
+		} else {
+			open = append(open, id)
+		}
+	}
+	return open, skipped, nil
+}
+
 // resolveOnlyTasks checks every --task ID before the loop prepares anything: each must name one
 // task in Todo or In progress in the selected queues, by its whole ID, and be given once.
 func resolveOnlyTasks(repo string, queues, ids []string) (int, error) {

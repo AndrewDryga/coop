@@ -906,6 +906,24 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 		if err := forkctl.RefuseDivergedFork(repo, forkIdentity); err != nil {
 			return 1, err
 		}
+		if len(fa.only) > 0 {
+			queues, err := forkCanonicalQueues(repo, fa.tasks)
+			if err != nil {
+				return 2, err
+			}
+			open, skipped, err := dropDoneTasks(repo, queues, fa.only)
+			if err != nil {
+				return 1, err
+			}
+			for _, id := range skipped {
+				ui.Note("Task %s is done; skipped.", ui.SafeInline(id))
+			}
+			if len(open) == 0 {
+				ui.OK("Every task given to --task is done")
+				return 0, nil
+			}
+			fa.only = open
+		}
 		switch {
 		case fa.worker:
 			return a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, fa.only, true)

@@ -85,7 +85,8 @@
   with a queue it could not read, adds no second object.
 
 - **`coop fork <name> <target> -d --task <id>` takes only the tasks you name.** As with
-  `coop loop --task`, a done, blocked or unknown ID is refused before the fork starts.
+  `coop loop --task`, a blocked or unknown ID is refused before the fork starts. A done ID is
+  skipped, so the fork's continue command still works after one of its tasks merged.
 
 - **`coop usage --json` gives the sign-in command in `login`.** `limits_error` no longer carries it,
   matching `coop credentials --json`.
