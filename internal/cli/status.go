@@ -348,9 +348,17 @@ func statusStamp(repo string, roots []string, gitDir string) string {
 		gitDir = forkspace.GitOut(repo, "rev-parse", "--absolute-git-dir")
 	}
 	if gitDir != "" {
-		for _, path := range []string{"HEAD", "packed-refs", filepath.Join("logs", "HEAD"), "refs/heads", "refs/remotes"} {
+		for _, path := range []string{"HEAD", "packed-refs", filepath.Join("logs", "HEAD"), "refs/heads"} {
 			stamp(filepath.Join(gitDir, path))
 		}
+		// A push or fetch replaces a file under refs/remotes/<remote>/, which changes that folder
+		// and not refs/remotes itself, so every folder below it is stamped.
+		_ = filepath.WalkDir(filepath.Join(gitDir, "refs", "remotes"), func(path string, d os.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				stamp(path)
+			}
+			return nil
+		})
 	}
 	return b.String()
 }

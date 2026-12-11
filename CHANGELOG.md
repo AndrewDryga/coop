@@ -10,6 +10,9 @@
   A watch also sees a ticked subtask or an answered decision at once, and rereads a project with
   no running box every five minutes instead of every 30 seconds.
 
+- **`coop status --watch` sees a push at once.** It printed a pushed branch as still ahead until
+  the next timed reread.
+
 - **Screenshots of a change have a fixed layout.** Agents are told to give each view a folder,
   `screenshots/<what>/`, with `before.png` and then `v1.png`, `v2.png` for each later result, all at
   the same window size, page and scroll position. `coop status --json` lists each task's

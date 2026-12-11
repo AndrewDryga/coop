@@ -118,3 +118,30 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 		}
 	}
 }
+
+// A push replaces refs/remotes/<remote>/<branch>. The watch must see it, also for a branch
+// whose name has a slash.
+func TestStatusStampSeesAPushedBranch(t *testing.T) {
+	repo, gitDir := t.TempDir(), t.TempDir()
+	for _, ref := range []string{"refs/remotes/origin/main", "refs/remotes/origin/chore/bump"} {
+		path := filepath.Join(gitDir, ref)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ref := range []string{"refs/remotes/origin/main", "refs/remotes/origin/chore/bump"} {
+		before := statusStamp(repo, nil, gitDir)
+		// git writes <ref>.lock and renames it over the ref, which moves the folder's time.
+		dir := filepath.Dir(filepath.Join(gitDir, ref))
+		later := time.Now().Add(time.Hour)
+		if err := os.Chtimes(dir, later, later); err != nil {
+			t.Fatal(err)
+		}
+		if statusStamp(repo, nil, gitDir) == before {
+			t.Errorf("the stamp did not change when %s was replaced", ref)
+		}
+	}
+}
