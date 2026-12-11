@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **`coop net`, `coop approve` and `coop status` answer quickly on a host with many runs.** Each
+  project lookup checks every run record for one an older coop wrote. It now reads only the first
+  fields of each record, several records at a time, and once per command instead of once per lookup.
+  With 5,000 run records, `coop approve` went from about 2.4 s to about 0.3 s.
+
 - **`coop status --json` names the commits that closed each task, and a worktree's state.** A done
   task lists its `closing_commits` from their `Coop-Task:` trailer, with the lines each added and
   removed. A project that is a linked Git worktree has `worktree`: the repository it belongs to,

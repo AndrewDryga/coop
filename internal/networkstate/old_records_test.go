@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -272,38 +275,64 @@ func TestExecutionWithAnOldLinuxSupervisorTokenIsRefusedByName(t *testing.T) {
 	}
 }
 
-// One launch looks its project up several times on one Store; the old-record scan behind each
-// lookup reads every run record, so it runs once per Store and project, not once per lookup.
-func TestOldRecordScanReadsEachRunOncePerStore(t *testing.T) {
+// readsOf counts the records a Store reads. Heads are read several at a time, so it locks.
+func readsOf(s *Store) func() map[string]int {
+	var mu sync.Mutex
+	reads := map[string]int{}
+	s.onRead = func(name string) {
+		mu.Lock()
+		reads[name]++
+		mu.Unlock()
+	}
+	return func() map[string]int {
+		mu.Lock()
+		defer mu.Unlock()
+		return maps.Clone(reads)
+	}
+}
+
+// forgetRecordHeads empties the heads this process keeps, as a new process starts.
+func forgetRecordHeads(t *testing.T) {
+	t.Helper()
+	recordHeads.Lock()
+	recordHeads.m = nil
+	recordHeads.Unlock()
+}
+
+// One command looks its project up several times, through several Stores; the old-record scan behind
+// each lookup checks every run record, so it reads each one once per process, not once per lookup.
+func TestOldRecordScanReadsEachRunOncePerProcess(t *testing.T) {
 	setup, record := executionFixture(t)
-	s, err := Open(setup.Path(), nil) // a fresh Store, as each launch opens one
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	forgetRecordHeads(t)
 	name := "execution-" + record.ID + ".json"
-	reads := 0
-	s.onRead = func(read string) {
-		if read == name {
-			reads++
-		}
-	}
 	mode := egress.Filtered
 	input := Admission{InvocationMode: &mode}
-	if _, err := s.admissionPreview(record.Project, input); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := s.Admit(record.Project, input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	total := 0
+	var s *Store
 	for range 2 {
-		if _, err := s.LoadSnapshot(record.Project, snapshot.Fingerprint); err != nil {
+		var err error
+		s, err = Open(setup.Path(), nil) // a fresh Store, as each lookup of a command opens one
+		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = s.Close() })
+		reads := readsOf(s)
+		if _, err := s.admissionPreview(record.Project, input); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := s.Admit(record.Project, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if _, err := s.LoadSnapshot(record.Project, snapshot.Fingerprint); err != nil {
+				t.Fatal(err)
+			}
+		}
+		total += reads()[name]
 	}
-	if reads != 1 {
-		t.Fatalf("the run record was read %d times across one launch's lookups; want once", reads)
+	if total != 1 {
+		t.Fatalf("the run record was read %d times across one process's lookups; want once", total)
 	}
 
 	// A record an older coop rewrites afterwards is read again and refuses the project.
@@ -325,4 +354,93 @@ func TestOldRecordScanReadsEachRunOncePerStore(t *testing.T) {
 	}
 	_, err = s.Admit(record.Project, input)
 	wantOldRecords(t, err, name)
+}
+
+// runWithTail files a run record of project at version, in coop's own field order, whose rest is
+// tail bytes of no valid JSON.
+func runWithTail(t *testing.T, s *Store, project string, version, tail int) string {
+	t.Helper()
+	name := fmt.Sprintf("execution-%032x.json", version)
+	where, err := json.Marshal(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Sprintf(`{"version":%d,"revision":"1","project":%s,"resources":%s`, version, where, strings.Repeat("[", tail))
+	if err := os.WriteFile(filepath.Join(s.Path(), name), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+// The old-record scan reads only what it needs: of the store, the run records and the approvals and
+// withdrawals that could be this project's; of a run record, its head. A run's resources and
+// snapshot, most of a store's bytes, are never parsed, so a broken rest neither refuses a project
+// over a current run nor hides an old one.
+func TestOldRecordScanReadsOnlyTheHeadsItNeeds(t *testing.T) {
+	s := openStore(t)
+	project := approvedProject(t, s)
+	canonical := canonicalOf(t, project)
+	forgetRecordHeads(t)
+	current := runWithTail(t, s, canonical, ExecutionVersion, 1<<20)
+	others := []string{"snapshot-" + strings.Repeat("a", 64) + ".json", "admitted-" + strings.Repeat("b", 64) + ".json",
+		"qualification-" + strings.Repeat("c", 64) + ".json", approvalRecord(strings.Repeat("d", 64))}
+	for _, name := range others {
+		plantOld(t, s, name, map[string]any{"version": 1, "project": canonical})
+	}
+	reads := readsOf(s)
+	if _, err := s.Approval(project); err != nil {
+		t.Fatalf("a current run with a broken rest refused its project: %v", err)
+	}
+	got := reads()
+	if got[current] != 1 {
+		t.Fatalf("the current run was read %d times; want once", got[current])
+	}
+	for _, name := range others {
+		if got[name] != 0 {
+			t.Errorf("the lookup read %s, which no check of this project needs", name)
+		}
+	}
+
+	old := runWithTail(t, s, canonical, ExecutionVersion-1, 1<<20)
+	_, err := s.Approval(project)
+	wantOldRecords(t, err, old)
+}
+
+// BenchmarkOldRecordScan is the scan behind every project lookup over a store of 5,000 runs, as a
+// host that has run boxes for months keeps: "cold" is a new process's first lookup, "warm" each one
+// after it.
+func BenchmarkOldRecordScan(b *testing.B) {
+	s, err := Open(filepath.Join(b.TempDir(), "network"), nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = s.Close() })
+	project, err := canonicalPath(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	resources := strings.Repeat(`{"kind":"container","name":"coop-run","id":"`+strings.Repeat("a", 64)+`"},`, 120)
+	record := fmt.Sprintf(`{"version":%d,"revision":"1","id":"x","epoch":"y","project":%q,"resources":[%s{}]}`, ExecutionVersion, project, resources)
+	for i := range 5000 {
+		if err := os.WriteFile(filepath.Join(s.Path(), fmt.Sprintf("execution-%032x.json", i)), []byte(record), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, run := range []struct {
+		name string
+		cold bool
+	}{{"cold", true}, {"warm", false}} {
+		b.Run(run.name, func(b *testing.B) {
+			for b.Loop() {
+				if run.cold {
+					recordHeads.Lock()
+					recordHeads.m = nil
+					recordHeads.Unlock()
+				}
+				if found, err := s.oldRecordsFor(project); err != nil || found != nil {
+					b.Fatal(found, err)
+				}
+			}
+		})
+	}
 }

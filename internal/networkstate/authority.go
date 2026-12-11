@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -35,10 +34,6 @@ type Store struct {
 	afterPublish func(name string) error
 	// onRead, set only by tests, sees each record name read.
 	onRead func(name string)
-	// heads keeps the record heads the old-record scan read, so the several project lookups of
-	// one launch read each run record once. See fileHead.
-	headsMu sync.Mutex
-	heads   map[string]cachedHead
 }
 
 // Open must be given all wholesale mount sources, including repo, companions,

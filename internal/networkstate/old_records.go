@@ -1,6 +1,7 @@
 package networkstate
 
 import (
+	"bufio"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Builds up to v11.3.0 filed a project's approval (versions 1 to 3) and withdrawal (version 1) under
@@ -79,16 +82,27 @@ func (s *Store) oldRecordsFor(canonical string) (*OldRecordsError, error) {
 	}
 	slices.Sort(names)
 	id, keyed := s.projectKey(canonical), s.keyedProjectID(canonical)
+	// Every run record and the approvals and withdrawals that could be this project's are checked by
+	// their head. Read those heads first, together: opening thousands of small files one by one is
+	// most of a scan's cost.
+	var wanted []string
+	for _, name := range names {
+		if match := oldFileRE.FindStringSubmatch(name); match != nil && (match[3] == "execution" || match[2] == id || keyed == "") {
+			wanted = append(wanted, name)
+		}
+	}
+	heads := s.fileHeads(wanted)
 	found := &OldRecordsError{Project: canonical, Dir: s.path}
 	for _, name := range names {
 		if keyed != "" && strings.HasPrefix(name, "project-"+keyed+"-") {
 			found.anchors = append(found.anchors, name)
 		}
 		match := oldFileRE.FindStringSubmatch(name)
+		head, ok := heads[name]
 		switch {
 		case match == nil:
 		case match[3] == "execution":
-			if s.runIsOld(name, canonical) {
+			if ok && runIsOld(head, canonical) {
 				found.Runs = append(found.Runs, name)
 			}
 		case keyed != "" && match[2] == keyed:
@@ -99,7 +113,7 @@ func (s *Store) oldRecordsFor(canonical string) (*OldRecordsError, error) {
 			if match[1] == "approval" {
 				current = networkApprovalVersion
 			}
-			if head, ok := s.fileHead(name); ok && head.Version < current {
+			if ok && head.Version < current {
 				found.Files = append(found.Files, name)
 			}
 		}
@@ -121,41 +135,146 @@ type cachedHead struct {
 	ok   bool
 }
 
-// fileHead reads a record's version and project. A head is kept while the file stays the same file
-// (same inode, size and modification time): every project lookup scans each run record, one launch
-// looks its project up several times, and a host keeps thousands of runs. A record replaced or
-// rewritten since is read again, so an old record that appears later is still found.
-func (s *Store) fileHead(name string) (recordHead, bool) {
-	info, err := s.root.Lstat(name)
+// recordHeads keeps the heads this process has read, by record path. A head is kept while the file
+// stays the same file (same inode, size and modification time): every project lookup scans each run
+// record, one command looks its project up several times through several Stores, and a host keeps
+// thousands of runs. A record replaced or rewritten since is read again, so an old record that
+// appears later is still found.
+var recordHeads struct {
+	sync.Mutex
+	m map[string]cachedHead
+}
+
+// headReaders bounds how many records fileHeads opens at once.
+const headReaders = 8
+
+// fileHeads reads the version and project of each named record, several at a time, and forgets the
+// kept heads of this store's records it was not asked for, so a long-lived process does not keep
+// the heads of runs long removed. A record it cannot read or parse is left out.
+func (s *Store) fileHeads(names []string) map[string]recordHead {
+	listed := make(map[string]bool, len(names))
+	for _, name := range names {
+		listed[filepath.Join(s.path, name)] = true
+	}
+	recordHeads.Lock()
+	for key := range recordHeads.m {
+		if filepath.Dir(key) == s.path && !listed[key] {
+			delete(recordHeads.m, key)
+		}
+	}
+	recordHeads.Unlock()
+
+	heads := make([]cachedHead, len(names))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(headReaders, len(names)) {
+		wg.Go(func() {
+			for i := range next {
+				heads[i] = s.fileHead(names[i])
+			}
+		})
+	}
+	for i := range names {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	out := make(map[string]recordHead, len(names))
+	for i, name := range names {
+		if heads[i].ok {
+			out[name] = heads[i].head
+		}
+	}
+	return out
+}
+
+// fileHead is one record's head, from recordHeads while the file is unchanged.
+func (s *Store) fileHead(name string) cachedHead {
+	key := filepath.Join(s.path, name)
+	recordHeads.Lock()
+	cached, hit := recordHeads.m[key]
+	recordHeads.Unlock()
+	if hit {
+		info, err := s.root.Lstat(name)
+		if err != nil {
+			return cachedHead{}
+		}
+		if os.SameFile(cached.info, info) && cached.info.Size() == info.Size() && cached.info.ModTime().Equal(info.ModTime()) {
+			return cached
+		}
+	}
+	cached, err := s.readHead(name)
 	if err != nil {
+		return cachedHead{}
+	}
+	recordHeads.Lock()
+	if recordHeads.m == nil {
+		recordHeads.m = map[string]cachedHead{}
+	}
+	recordHeads.m[key] = cached
+	recordHeads.Unlock()
+	return cached
+}
+
+// readHead decodes a record's version and project and stops there. Coop writes both among a
+// record's first fields, so the rest of a run record, most of its bytes, is neither read nor parsed.
+// A record that is not a JSON object, or whose version or project has the wrong type, is not ok.
+// The error is a record it could not open or stat, which is not kept.
+func (s *Store) readHead(name string) (cachedHead, error) {
+	if s.onRead != nil {
+		s.onRead(name)
+	}
+	f, err := s.root.Open(name)
+	if err != nil {
+		return cachedHead{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return cachedHead{}, err
+	}
+	head, ok := decodeHead(json.NewDecoder(bufio.NewReaderSize(io.LimitReader(f, maxPrivateRecordBytes), 1024)))
+	return cachedHead{info: info, head: head, ok: ok}, nil
+}
+
+// decodeHead reads one JSON object up to its version and project fields.
+func decodeHead(dec *json.Decoder) (recordHead, bool) {
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return recordHead{}, false
 	}
-	s.headsMu.Lock()
-	cached, hit := s.heads[name]
-	s.headsMu.Unlock()
-	if hit && os.SameFile(cached.info, info) && cached.info.Size() == info.Size() && cached.info.ModTime().Equal(info.ModTime()) {
-		return cached.head, cached.ok
-	}
-	data, err := s.read(name)
 	var head recordHead
-	ok := err == nil && json.Unmarshal(data, &head) == nil
-	if !ok {
-		head = recordHead{}
+	var version, project bool
+	for !version || !project {
+		if !dec.More() {
+			// The whole object was read: a field it lacks is zero, as json.Unmarshal leaves it.
+			tok, err := dec.Token()
+			return head, err == nil && tok == json.Delim('}')
+		}
+		tok, err := dec.Token()
+		key, isKey := tok.(string)
+		if err != nil || !isKey {
+			return recordHead{}, false
+		}
+		switch {
+		case !version && strings.EqualFold(key, "version"):
+			err, version = dec.Decode(&head.Version), true
+		case !project && strings.EqualFold(key, "project"):
+			err, project = dec.Decode(&head.Project), true
+		default:
+			var skip json.RawMessage
+			err = dec.Decode(&skip)
+		}
+		if err != nil {
+			return recordHead{}, false
+		}
 	}
-	s.headsMu.Lock()
-	if s.heads == nil {
-		s.heads = map[string]cachedHead{}
-	}
-	s.heads[name] = cachedHead{info: info, head: head, ok: ok}
-	s.headsMu.Unlock()
-	return head, ok
+	return head, true
 }
 
 // runIsOld reports whether an execution record is below the current version and could be this
 // project's: it names its project, so one that provably names another is left alone.
-func (s *Store) runIsOld(name, canonical string) bool {
-	head, ok := s.fileHead(name)
-	if !ok || head.Version >= ExecutionVersion {
+func runIsOld(head recordHead, canonical string) bool {
+	if head.Version >= ExecutionVersion {
 		return false
 	}
 	if head.Project == canonical {
