@@ -696,6 +696,9 @@ outside the project. The fork uses that queue in place, without copying it or ch
 `COOP_TASKS` accepts only queues inside the project, and `coop loop`, `coop tasks` and
 `coop backlog` refuse to run in a folder outside a Git repository.
 
+A fork does not take a task that a final review reopened. `coop loop` in the project works it,
+because the review checks the fix against the project's history.
+
 A fork receives only its assigned task, under `.coop/task-executions/`. Restarting the same fork
 resumes that task, and another fork can't claim it. A fork recreated under the same name is a new
 generation.

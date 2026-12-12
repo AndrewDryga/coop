@@ -15,7 +15,10 @@ between-review, and signoff run against this projection; the canonical queue is 
 the box. A fork takes its canonical queues in the order coop loop claims from them
 (`forkCanonicalQueues`, internal/cli/fork_cmd.go; `forkAssignmentCandidates`): every `--tasks`
 queue as given, else COOP_TASKS's, else project.yaml's, then work in progress first and todo tasks
-by priority, queue order breaking ties before folder order. `forkCreate` resolves COOP_TASKS as
+by priority, queue order breaking ties before folder order. It skips a todo task that waits for
+another, and any task with an audit reopen record (`ReadAuditReopenRecord`; a final review reopened
+it, in progress or back in todo), or one it cannot read: that rework is held to the history the
+review saw in the project, and a projection carries no reopen record. `forkCreate` resolves COOP_TASKS as
 `tasks.TaskQueues` does for coop loop and makes the existing queues the loop's own `--tasks`, so a
 detached worker and every Continue line carry them.
 
@@ -193,6 +196,11 @@ Coop only ever adds to it (a hand-back appends what the fork added, a rollback t
 notes), which needs a spec. Do not make the append re-read until its note is there.
 
 ## Changelog
+- 2026-12-11 — `forkAssignmentCandidates` skips a task with an audit reopen record, or an unreadable
+  one: a fork took a reopened task whose loop had stopped, worked it without the record, and its fix
+  (a second trailer commit) could not complete it (task
+  2026-12-11-check-whether-a-fork-can-take-a-task-a-final-rev). Checked assignment.go, lease.go,
+  audit.go and landed_fork.go.
 - 2026-12-11 — a decision.md can ask several questions; the fork copy takes back each canonical
   answer by its question (`withAnswerOf`), and a resumed fork compares every question. After
   review: answers carry by place, only when the copy's questions equal or extend the canonical ones

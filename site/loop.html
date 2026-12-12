@@ -1014,6 +1014,8 @@ the project that already have their own work. Only a fork&#39;s <code>--tasks</c
 outside the project. The fork uses that queue in place, without copying it or changing its path.
 <code>COOP_TASKS</code> accepts only queues inside the project, and <code>coop loop</code>, <code>coop tasks</code> and
 <code>coop backlog</code> refuse to run in a folder outside a Git repository.</p>
+<p>A fork does not take a task that a final review reopened. <code>coop loop</code> in the project works it,
+because the review checks the fix against the project&#39;s history.</p>
 <p>A fork receives only its assigned task, under <code>.coop/task-executions/</code>. Restarting the same fork
 resumes that task, and another fork can&#39;t claim it. A fork recreated under the same name is a new
 generation.</p>

@@ -1391,3 +1391,90 @@ func TestForkUnblockRefusesUnsafeProjectionAndKeepsTaskBlocked(t *testing.T) {
 		t.Fatalf("outside decision = %q, %v", body, err)
 	}
 }
+
+// A fork takes no task a final review reopened, whether its loop stopped before the rework or the task
+// is back in todo: its reopen record holds the rework to this checkout's history and the review waits
+// on it, and a fork's copy carries neither. Before, the fork took it, and its fix, a second commit
+// carrying the task's trailer, could not complete it. The fork takes the next task, and the project's
+// loop takes the reopened one with its record.
+func TestAForkTakesNoTaskAFinalReviewReopened(t *testing.T) {
+	for _, inTodo := range []bool{false, true} {
+		t.Run(map[bool]string{false: "its loop stopped", true: "back in todo"}[inTodo], func(t *testing.T) {
+			repo, root, _, assignment, done, plan := pendingReviewTestCompletion(t)
+			if err := assignment.Lease.MarkCompletedForReview(repo, done, plan, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := assignment.Lease.Release(); err != nil {
+				t.Fatal(err)
+			}
+			if inTodo {
+				reopenForRework(t, repo, root, done)
+			} else {
+				// What the loop does when its final review fails the task (applyReviewVerdictInRepo),
+				// then it stops.
+				audit, pending, err := PrepareReviewReopen(repo, root, done.ID, "the retry cap is missing")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := MoveTrustedTasksFromDoneWith([]TrustedTaskMove{{Root: root, Task: done, NewState: StateInProgress, Reopen: &audit, PendingReview: pending}}); err != nil {
+					t.Fatal(err)
+				}
+				cohort, err := LoadPendingReviews(repo, []string{root})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := MarkExpectedPendingReviewsReopened([]string{root}, cohort.Subjects); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reopen, ok, err := ReadAuditReopenRecord(root, done.ID)
+			if err != nil || !ok {
+				t.Fatalf("fixture: no reopen record: %v", err)
+			}
+			taskWithCompletedChecklist(t, root, StateTodo, "z-next") // after review-me in the order forks take todo tasks
+
+			workspace, identity := testAssignmentFork(t, repo, "c")
+			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			request := ForkAssignmentRequest{AuthorityRepo: repo, Fork: identity, WorkspaceRoot: workspace, BaselineHead: head, LeaseOwner: testLeaseOwner()}
+			fork, err := AssignForkTask([]string{root}, request)
+			if err != nil || fork.Outcome != ForkAssignmentSelected || fork.Task.Item.ID != "z-next" {
+				t.Fatalf("fork assignment = %q (outcome %d), %v; want z-next", fork.Task.Item.ID, fork.Outcome, err)
+			}
+			if err := fork.Lease.Release(); err != nil {
+				t.Fatal(err)
+			}
+			if _, owned, err := ReadTaskOwnerRecord(root, done.ID); err != nil || owned {
+				t.Fatalf("the reopened task's owner after the fork's assignment = %v, %v; want none", owned, err)
+			}
+			if again, ok, err := ReadAuditReopenRecord(root, done.ID); err != nil || !ok || again.Generation != reopen.Generation {
+				t.Fatalf("the reopen record after the fork's assignment = %+v, %v, %v", again, ok, err)
+			}
+			loop, err := AssignLoopTaskOnly([]string{root}, testLeaseOwner(), "")
+			if loop.Lease != nil {
+				defer loop.Lease.Release()
+			}
+			if err != nil || loop.Task.Item.ID != done.ID || loop.Lease == nil || loop.Lease.Reopen == nil || loop.Lease.Reopen.Generation != reopen.Generation {
+				t.Fatalf("the project's loop after the fork = %q, %v; want %s with its reopen record", loop.Task.Item.ID, err, done.ID)
+			}
+		})
+	}
+}
+
+// A reopen record the fork cannot read keeps it off that task too, and off no other.
+func TestAForkTakesNoTaskWithAnUnreadableReopenRecord(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tasks")
+	taskForLease(t, root, StateTodo, "review-me")
+	writeRawAuditReopenRecord(t, root, "review-me", []byte("{"))
+	taskForLease(t, root, StateTodo, "z-next")
+	repo := filepath.Join(t.TempDir(), "project")
+	workspace, identity := testAssignmentFork(t, repo, "c")
+	fork, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
+		AuthorityRepo: repo, Fork: identity, WorkspaceRoot: workspace, BaselineHead: strings.Repeat("c", 40), LeaseOwner: testLeaseOwner(),
+	})
+	if fork.Lease != nil {
+		defer fork.Lease.Release()
+	}
+	if err != nil || fork.Task.Item.ID != "z-next" {
+		t.Fatalf("fork assignment = %q, %v; want z-next", fork.Task.Item.ID, err)
+	}
+}
