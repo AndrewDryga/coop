@@ -55,7 +55,16 @@ ID-addressed commands, including `release`, share one ranking (`matchRank`): the
 ID or its slug (the ID without its date) in any case, then a part of an ID in any case. The best rank
 any task has wins, in one queue and across queues alike, so `idea` names `2026-11-06-idea` beside
 `2026-11-06-idea2`; duplicate matches at that rank refuse with queue-selection guidance, and a miss
-that names a backlog idea says so with its `coop backlog promote` command. Task commands work only
+that names a backlog idea says so with its `coop backlog promote` command. A whole ID is looked up
+in that task's own folders first (`exactTask` in `internal/tasks/cmd.go`, `exactTaskAcrossQueues`
+in `queue.go`): `CurrentTask`, then the state folder must list the name as typed, because macOS
+opens a folder by any letter case of its name and the item would carry the typed case as its ID.
+Anything else falls back to the whole read: a slug, a part of an ID, another case, the ID in two
+states or two queues, and any read error. So a broken folder of another task no longer stops a
+command on this one, while `coop tasks ls`, `lint` and the loop's scans still refuse it. `coop
+context --task` over several queues keeps the whole read (`FindTaskAcrossQueues`; its test refuses a
+linked task.md of another task), and `coop tasks done` still reads every archived task for its
+completion window (three whole reads and two fingerprint walks). Task commands work only
 queues inside a project: outside a Git repository (and without `COOP_REPO`) they refuse even an
 existing queue, and an absolute `--tasks` outside the repository is refused; only a fork loop takes
 one outside it. Release then uses the
@@ -82,6 +91,10 @@ argument boundaries before extracting queue flags, then resolves task metadata b
 Git status; task paths still append last so route reasons and scope ordering stay stable.
 
 ## Changelog
+- 2026-12-11 — a whole ID is looked up in its task's own folders before any whole read, with the
+  letter case checked against the state folder's listing (task
+  2026-12-11-make-one-task-commands-fast-when-the-archive-hol). Checked cmd.go, queue.go, dir.go,
+  lease.go and completion.go.
 - 2026-12-11 — the host's plain `coop tasks done` closes a task nobody ever wrote and notes it in
   log.md; boxes and the loop stay strict (task
   2026-12-11-decide-whether-an-unfilled-template-checklist-it). Checked against

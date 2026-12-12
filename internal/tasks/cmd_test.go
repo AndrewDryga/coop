@@ -1578,6 +1578,55 @@ func TestCurrentTaskLooksUpOneTaskWithTheWholeReadsRefusals(t *testing.T) {
 	}
 }
 
+// A command that names one task by its exact ID reads only that task's folders, in one queue and
+// across several: with 2,300 archived tasks each such command read them all first. A slug still
+// takes the whole read, which ranks it, and an ID in two states is still refused.
+func TestOneTaskCommandsByExactIDReadNoWholeQueue(t *testing.T) {
+	repo := t.TempDir()
+	queue, other := filepath.Join(repo, "a"), filepath.Join(repo, "b")
+	for i := range 20 {
+		writeTaskFile(t, filepath.Join(queue, StateDone, fmt.Sprintf("2026-01-01-archived-%02d", i), "task.md"), "# Archived\n- [x] one\n")
+	}
+	writeTaskFile(t, filepath.Join(other, StateTodo, "2026-01-01-elsewhere", "task.md"), "# Elsewhere\n")
+	id := "2026-01-02-open"
+	writeTaskFile(t, filepath.Join(queue, StateTodo, id, "task.md"), "# Open\n")
+	for _, args := range [][]string{
+		{"path", id},
+		{"claim", id},
+		{"release", id},
+		{"claim", id},
+		{"block", id, "--question", "Which one?", "--why", "It needs a person.", "--option", "A", "--option", "B", "--recommendation", "A"},
+		{"unblock", id, "Use A."},
+	} {
+		before := taskTreeReads.Load()
+		if code, err := CmdTasksFolder("", queue, args); code != 0 || err != nil {
+			t.Fatalf("coop tasks %s = (%d, %v)", strings.Join(args, " "), code, err)
+		}
+		if reads := taskTreeReads.Load() - before; reads != 0 {
+			t.Errorf("coop tasks %s read the whole queue %d times; want none", args[0], reads)
+		}
+	}
+	before := taskTreeReads.Load()
+	if rel, err := queueOfTask(repo, []string{"a", "b"}, id); err != nil || rel != "a" {
+		t.Errorf("queueOfTask(%s) = %q, %v; want a", id, rel, err)
+	}
+	if reads := taskTreeReads.Load() - before; reads != 0 {
+		t.Errorf("the lookup across queues read a whole queue %d times; want none", reads)
+	}
+
+	before = taskTreeReads.Load()
+	if got, err := FindTask(queue, "open"); err != nil || got.ID != id {
+		t.Errorf("FindTask(open) = %q, %v; want %s", got.ID, err, id)
+	}
+	if reads := taskTreeReads.Load() - before; reads != 1 {
+		t.Errorf("a slug read the whole queue %d times; want once", reads)
+	}
+	writeTaskFile(t, filepath.Join(queue, StateDone, id, "task.md"), "# Open\n")
+	if _, err := FindTask(queue, id); err == nil || !strings.Contains(err.Error(), "multiple lifecycle states") {
+		t.Errorf("an ID in two states = %v; want it refused", err)
+	}
+}
+
 // FindTaskByID adds ReadTaskTreeBelow's check to CurrentTask: a folder between the workspace and
 // the queue that a box swapped for a link is refused, so the lookup cannot reach another project.
 func TestFindTaskByIDRefusesALinkAboveTheQueue(t *testing.T) {

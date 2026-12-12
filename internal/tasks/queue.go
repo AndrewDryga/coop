@@ -740,7 +740,30 @@ func forkQueuesBeyond(repo string, rels []string) []string {
 // the id is absent everywhere, or matches in more than one queue. Explicit or monorepo queues may
 // still contain duplicate ids, so acting on an arbitrary one would silently touch the wrong tree.
 func queueOfTask(repo string, rels []string, id string) (string, error) {
+	if hit, ok := exactTaskAcrossQueues(repo, rels, id); ok {
+		return hit.rel, nil
+	}
 	return queueOfTaskWith(repo, rels, id, "coop tasks", ReadTaskTree)
+}
+
+// exactTaskAcrossQueues is FindTask's exact lookup (exactTask) in every queue. It reports a task only
+// when exactly one queue holds a folder named id and no lookup failed, so the same ID in two queues,
+// and any doubt, still take the whole read and its refusal.
+func exactTaskAcrossQueues(repo string, rels []string, id string) (queueTask, bool) {
+	var hits []queueTask
+	for _, rel := range rels {
+		item, ok, err := exactTask(filepath.Join(repo, rel), id)
+		if err != nil {
+			return queueTask{}, false
+		}
+		if ok {
+			hits = append(hits, queueTask{rel, item})
+		}
+	}
+	if len(hits) != 1 {
+		return queueTask{}, false
+	}
+	return hits[0], true
 }
 
 // queueOfTaskWith is queueOfTask parametrized by the per-queue reader, so the lifecycle tree

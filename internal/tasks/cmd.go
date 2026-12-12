@@ -285,6 +285,12 @@ func lookupExit(err error) int {
 // (claim/done/…) can't accidentally act on an un-promoted idea. See findBacklogTask. A miss that
 // names an idea there says so, with the command that promotes it.
 func FindTask(root, id string) (Item, error) {
+	// An exact ID opens only that task's folders, so the lookup costs the same with any number of
+	// archived tasks. Anything else, and any doubt, takes the whole read: it ranks a slug or a part of
+	// an ID and names the error.
+	if item, ok, err := exactTask(root, id); ok && err == nil {
+		return item, nil
+	}
 	items, err := ReadTaskTree(root)
 	if err != nil {
 		return Item{}, err
@@ -295,6 +301,40 @@ func FindTask(root, id string) (Item, error) {
 		}
 	}
 	return MatchTask(items, id, "coop tasks")
+}
+
+// exactTask is the task whose folder is named exactly id, read alone (CurrentTask, which also refuses
+// the id in two states). The state folder must list the name as typed: a case-insensitive file
+// system, as macOS has by default, opens a folder by any case of its name, and the item would carry
+// the typed case as its ID, so a folder found by another case is an error.
+func exactTask(root, id string) (Item, bool, error) {
+	item, ok, err := CurrentTask(root, id)
+	if err != nil || !ok {
+		return Item{}, false, err
+	}
+	queue, err := openQueueRoot(root)
+	if err != nil {
+		return Item{}, false, err
+	}
+	defer queue.Close()
+	folder, err := openRealSubroot(queue, item.State)
+	if err != nil {
+		return Item{}, false, err
+	}
+	defer folder.Close()
+	dir, err := folder.Open(".")
+	if err != nil {
+		return Item{}, false, err
+	}
+	defer dir.Close()
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return Item{}, false, err
+	}
+	if !slices.Contains(names, id) {
+		return Item{}, false, fmt.Errorf("%s holds the folder of task %s under another case", item.State, id)
+	}
+	return item, true, nil
 }
 
 // parkedIdeaRefusal is the refusal of a task ID that names no task but names an idea in the backlog
