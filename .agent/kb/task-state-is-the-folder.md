@@ -59,6 +59,7 @@ that names a backlog idea says so with its `coop backlog promote` command. A who
 in that task's own folders first (`exactTask` in `internal/tasks/cmd.go`, `exactTaskAcrossQueues`
 in `queue.go`): `CurrentTask`, then the state folder must list the name as typed, because macOS
 opens a folder by any letter case of its name and the item would carry the typed case as its ID.
+A box's task tools use the same check (`FindTaskByID`) and refuse another case outright.
 Anything else falls back to the whole read: a slug, a part of an ID, another case, the ID in two
 states or two queues, and any read error. So a broken folder of another task no longer stops a
 command on this one, while `coop tasks ls`, `lint` and the loop's scans still refuse it. `coop
@@ -91,6 +92,8 @@ argument boundaries before extracting queue flags, then resolves task metadata b
 Git status; task paths still append last so route reasons and scope ordering stay stable.
 
 ## Changelog
+- 2026-12-11 — a box's task tools refuse a task ID in another letter case (`FindTaskByID` calls
+  `exactTask`; task 2026-12-11-check-that-a-box-s-task-lookup-on-macos-cannot-r).
 - 2026-12-11 — a whole ID is looked up in its task's own folders before any whole read, with the
   letter case checked against the state folder's listing (task
   2026-12-11-make-one-task-commands-fast-when-the-archive-hol). Checked cmd.go, queue.go, dir.go,

@@ -478,7 +478,10 @@ type located struct {
 // machine caller must never mutate a task it only partially named. Every tool that names a task
 // starts here, so each refuses a queue the box has pointed elsewhere by swapping a folder for a
 // link: the queue is checked from the workspace before it is read (tasks.FindTaskByID). Only the
-// named task's folders are opened, so a call costs the same with any number of archived tasks.
+// named task's folders are opened, and the names in its state folder listed, so a call reads no
+// other task. An id in another letter case than the task's folder is refused: a case-insensitive
+// disk would open the folder, while the task's lease and claim records are keyed by the folder's
+// name.
 func (s *Server) locate(id string) (located, *toolResult) {
 	if id == "" {
 		return located{}, refusal("id is required")

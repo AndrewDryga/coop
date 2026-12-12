@@ -340,9 +340,12 @@ func FindTask(root, id string) (Item, error) {
 }
 
 // exactTask is the task whose folder is named exactly id, read alone (CurrentTask, which also refuses
-// the id in two states). The state folder must list the name as typed: a case-insensitive file
-// system, as macOS has by default, opens a folder by any case of its name, and the item would carry
-// the typed case as its ID, so a folder found by another case is an error.
+// the id in two states), and the names in its state folder. The state folder must list the name as
+// typed: a case-insensitive file system, as macOS has by default, opens a folder by any case of its
+// name, or by another Unicode form of it, and the item would carry the typed name as its ID, so a
+// folder found by another name is an error. The records that own a task (its lease, claim and
+// receipt) are keyed by its ID, so a box tool given another case would pass a lease or a claim on
+// the task, and a move would rename its folder to that case.
 func exactTask(root, id string) (Item, bool, error) {
 	item, ok, err := CurrentTask(root, id)
 	if err != nil || !ok {
@@ -368,7 +371,8 @@ func exactTask(root, id string) (Item, bool, error) {
 		return Item{}, false, err
 	}
 	if !slices.Contains(names, id) {
-		return Item{}, false, fmt.Errorf("%s holds the folder of task %s under another case", item.State, id)
+		// Also a folder that moved to another state since CurrentTask found it.
+		return Item{}, false, fmt.Errorf("%s does not list task %s under that exact name", item.State, id)
 	}
 	return item, true, nil
 }

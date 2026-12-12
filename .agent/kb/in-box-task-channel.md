@@ -190,8 +190,13 @@ parent and refuses one that is a link. Two kinds of use follow:
 
 The loop runs the same `ReadTaskTreeBelow` at startup, so a linked subproject stops it there.
 A tool that names one task finds it with `tasks.FindTaskByID`: the same folder check, then
-`CurrentTask`, which opens only `<root>/<state>/<id>` in each state and still refuses an id in two
-states; `locate` refuses an id found in two queues. The
+`exactTask`, which opens only `<root>/<state>/<id>` in each state and lists the names in the task's
+state folder, still refuses an id in two states, and refuses an id that the state folder does not
+list as typed (another letter case, or another Unicode form of the name). macOS
+opens a folder by any case of its name, and the lease, claim and receipt records are keyed by the
+ID as typed, so before that check a box that named `THEIRS` wrote past another process's lease on
+`theirs`, and its `tasks_block` renamed the folder to `THEIRS`. `locate` refuses an id found in two
+queues. The
 completion bulk note measures from the workspace with its own `openat(O_NOFOLLOW|O_NONBLOCK)` walk.
 
 Assigned completion also gets early host feedback: the loop supplies an immutable callback tied
@@ -263,6 +268,10 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+- 2026-12-11 — `FindTaskByID` checks the letter case against the state folder's listing
+  (`exactTask`); a box tool given another case of a task ID is refused (task
+  2026-12-11-check-that-a-box-s-task-lookup-on-macos-cannot-r). Checked tools.go, dir.go, cmd.go,
+  session_claim.go and wait.go: `locate` is the only lookup of a box-given ID.
 - 2026-12-11 — a blocked task can carry several questions: `tasks_block` appends through
   `AddDecision`, and `tasks_unblock` takes an optional `question` number and returns the task to
   Todo only with its last answer. A `# Decision:` line in a decision's text is refused, like a

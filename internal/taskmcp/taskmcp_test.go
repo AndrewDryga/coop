@@ -794,6 +794,72 @@ func TestMutationOnATaskAnotherLiveProcessHoldsIsRefused(t *testing.T) {
 	again.Release()
 }
 
+// A task's lease, claim and receipt records are keyed by its ID, and macOS opens a folder by any
+// letter case of its name, and by another Unicode form of it: a box naming a task in another case
+// would pass the lease another process holds on it, and a move would rename the folder to that case.
+// Every tool refuses such an ID, on a case-sensitive volume as a missing task.
+func TestToolsRefuseATaskIDInAnotherLetterCase(t *testing.T) {
+	const composed, decomposed = "café", "café"
+	root := queue(t, map[string]string{"mine": tasks.StateInProgress, "theirs": tasks.StateInProgress, composed: tasks.StateTodo})
+	finishChecklist(t, root, "mine")
+	_, err := os.Stat(filepath.Join(root, tasks.StateInProgress, "THEIRS"))
+	caseInsensitive := err == nil
+	_, err = os.Stat(filepath.Join(root, tasks.StateTodo, decomposed))
+	formInsensitive := err == nil
+	t.Logf("the volume ignores letter case: %v, Unicode form: %v", caseInsensitive, formInsensitive)
+	theirs, _, err := tasks.CurrentTask(root, "theirs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, observed, err := tasks.TryTaskLease(root, theirs, tasks.TaskLeaseOwner{RunID: "other-run", PID: os.Getpid(), Provider: "codex", Target: "codex"})
+	if err != nil || lease == nil {
+		t.Fatalf("fixture lease: %v %v", err, observed)
+	}
+	defer lease.Release()
+	sess := newSession(t, newServer(t, root, "mine"))
+	for _, call := range []struct {
+		name  string
+		args  map[string]any
+		opens bool // the volume opens the folder by this ID
+	}{
+		{"tasks_get", map[string]any{"id": "THEIRS"}, caseInsensitive},
+		{"tasks_append_log", map[string]any{"id": "THEIRS", "entry": "written past the lease"}, caseInsensitive},
+		{"tasks_update_state", map[string]any{"id": "Theirs", "status": "taken"}, caseInsensitive},
+		{"tasks_block", map[string]any{"id": "THEIRS", "question": "q", "why": "W", "options": []string{"A"}, "recommendation": "A"}, caseInsensitive},
+		{"tasks_complete", map[string]any{"id": "MINE", "unrun_checks": []string{}}, caseInsensitive},
+		{"tasks_append_log", map[string]any{"id": decomposed, "entry": "written by another form"}, formInsensitive},
+	} {
+		text := sess.mustRefuse(call.name, call.args)
+		if call.opens && !strings.Contains(text, "under that exact name") {
+			t.Errorf("%s(%q) refusal = %s; want it to name the exact name", call.name, call.args["id"], text)
+		}
+	}
+	for dir, entry := range map[string]string{
+		filepath.Join(tasks.StateInProgress, "theirs"): "written past the lease",
+		filepath.Join(tasks.StateTodo, composed):       "written by another form",
+	} {
+		log, err := os.ReadFile(filepath.Join(root, dir, "log.md"))
+		if err != nil || strings.Contains(string(log), entry) {
+			t.Fatalf("log.md of %s = %q, %v; want the refused entry absent", dir, log, err)
+		}
+	}
+	for state, want := range map[string][]string{tasks.StateTodo: {composed}, tasks.StateInProgress: {"mine", "theirs"}, tasks.StateBlocked: nil, tasks.StateDone: nil} {
+		entries, err := os.ReadDir(filepath.Join(root, state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s holds %v; want %v", state, names, want)
+		}
+	}
+	sess.mustCall("tasks_get", map[string]any{"id": "theirs"})
+	sess.mustCall("tasks_complete", map[string]any{"id": "mine", "unrun_checks": []string{}})
+}
+
 // A server with no assigned task (nothing leased by its host) still completes an unheld task —
 // through the host's trusted completion, which takes and records its own lease — and is refused
 // on one that is held.
