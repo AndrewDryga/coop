@@ -561,6 +561,27 @@ runs, it checks every file the box opens against the built-in list. As a result:
   filename fails with `Permission denied`: a link to `.env.example`, which the box can read, a link
   through another folder such as `certs/server.pem`, an absolute link, and a link to a non-ASCII
   filename. A `git clone` or `git checkout` that would make such a link fails at that file.
+- Such a link can lead to a folder above the project. In a project at `~/app`, a link from `.env`
+  to `../.netrc` makes a file you save as `.env` replace `~/.netrc`, and a link from `.ssh` to
+  `../.ssh` makes a tool that writes `~/app/.ssh/authorized_keys` write `~/.ssh/authorized_keys`.
+  The box still can't read either file.
+- A hidden symlink that exists when the agent or service starts, such as one an earlier box made,
+  must lead by a relative path, through folders that are not links, to a hidden file or folder in
+  the project or to a missing name inside a hidden folder, or lead to a filename that the built-in
+  list matches in the link's folder or a folder above it. Otherwise co:op doesn't start the agent
+  or service and names the link. This covers a link named in any letter case or Unicode spelling
+  that the disk treats as a name on the list, such as `x.tfvarſ`, which a Mac opens for
+  `x.tfvars`. A link to a file outside the project, such as from `.env` to
+  `/Users/you/keys/app.env` or to `../main/.env` in another Git worktree, is refused too. Replace
+  such a link with the file it leads to, which co:op hides by its name. To share one file between
+  Git worktrees, keep it in the folder above them and link `.env` to `../.env`. When the link leads
+  to a secret in the project that co:op doesn't hide, list that file in `.coopignore`.
+- The box can rename a folder that held no hidden file when it started, and put a symlink in its
+  place that leads outside the project, such as to its provider folder, to a folder you mount with
+  `COOP_RUN_ARGS`, or, with OrbStack, to a Docker volume that the box mounts. A file you then save
+  into that folder on the host is written there, and the box can read it. The box can't rename or
+  replace the project folder, a hidden folder such as `secrets/`, or a folder that held a hidden
+  file when it started, so save a new secret in one of those.
 - The box can set such a file's permissions to the ones it has or fewer, as `chmod 600` and
   `install -m 600` do, but it can't add a permission with `chmod` or change the file's owner or
   group. A tool that creates the file and then adds permissions with `chmod`, such as

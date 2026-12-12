@@ -583,10 +583,10 @@ func (s *launchSections) stopping() {
 func (s *launchSections) failed(err error) error {
 	var fallback *FilesystemFallbackError
 	var unreadable UnreadableCoopignore
-	if errors.As(err, &fallback) || errors.As(err, &unreadable) {
-		// The CLI combines the selection reason with the mount refusal's remedy, and says how to
-		// fix a .coopignore it cannot read. Printing here would say it twice, the first without the
-		// fix, and expand every hidden path first.
+	if errors.As(err, &fallback) || errors.As(err, &unreadable) || onlyUsage(err) {
+		// The CLI combines the selection reason with the mount refusal's remedy, says how to fix a
+		// .coopignore it cannot read, and draws a usage block in full. Printing here would say it
+		// twice, the first without the fix, and expand every hidden path first.
 		return err
 	}
 	if !s.on || !s.opened || err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ui.ErrReported) {
@@ -596,6 +596,26 @@ func (s *launchSections) failed(err error) error {
 	}
 	ui.Fail("Could not start "+s.subject, err.Error(), "")
 	return ui.Reported(err)
+}
+
+// onlyUsage reports a usage block that is the whole failure, wrapped on its way up at most. Joined
+// with another error, such as custody a cleanup kept, the block the CLI draws would leave that out.
+func onlyUsage(err error) bool {
+	for err != nil {
+		if _, ok := err.(*ui.UsageError); ok {
+			return true
+		}
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			parts := joined.Unwrap()
+			if len(parts) != 1 {
+				return false
+			}
+			err = parts[0]
+			continue
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }
 
 // ended settles a launch that returned result, once every cleanup has run: what the person is told,

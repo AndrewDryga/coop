@@ -204,7 +204,7 @@ func TestAMovedHiddenFileStaysHiddenAfterTheDeviceIsRenumbered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	flags, err := filesystemNamedFlags(repo, inventory, loadHiddenFiles(repo))
+	flags, err := filesystemNamedFlags(repo, inventory, loadHiddenFiles(repo), fsfilter.Profile{})
 	if err != nil || flags["cfg/prod.yml"]&fsfilter.Secret == 0 {
 		t.Fatalf("the kernel backend showed the moved file after a renumbering: %v, %v", flags["cfg/prod.yml"], err)
 	}
@@ -284,7 +284,7 @@ func TestAReusedInodeDoesNotHideAnOrdinaryFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		flags, err := filesystemNamedFlags(repo, inventory, loadHiddenFiles(repo))
+		flags, err := filesystemNamedFlags(repo, inventory, loadHiddenFiles(repo), fsfilter.Profile{})
 		if err != nil || (flags["notes.txt"]&fsfilter.Secret != 0) != tc.hidden {
 			t.Fatalf("proof %s: the kernel backend flagged notes.txt %v, %v; want hidden=%v", tc.now, flags["notes.txt"], err, tc.hidden)
 		}

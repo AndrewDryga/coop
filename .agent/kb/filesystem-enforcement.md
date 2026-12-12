@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
+sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
 updated: 2026-12-12
 ---
 
@@ -188,14 +188,55 @@ is no root: every `Kind: Bind` mount is a root, but the agent's native home, MCP
 config mounts are passed as plain `-v`/`--mount` and the name check never runs there (`walk_step`
 reaches the top with no ROOT label and allows). An absolute target is refused for the same reason.
 `..` stays inside the project or reaches its ancestors, which no mount covers; a file Coop or the
-user mounts from an ancestor folder under a secret name is the one gap. `secret_target` reads ctx[2]
+user mounts from an ancestor folder under a secret name is one gap, the open gaps below are the
+others. `secret_target` reads ctx[2]
 (a kernel string; `pointer_to` in loader.c accepts the `char` base type) into `s->name`, moves the
 last name to the front and calls `name_key` with no normalizing or folding, so a non-ASCII target
 never counts: the table reads U+0130 as i, but APFS folds it to i plus U+0307, and a mutation that
 trusted it let the box read the host's write (live). Targets of 255 bytes or more never count.
 Clang merges two `< 256` index checks into one `(a|b) > 0xff` that the verifier cannot use; bound
 each index with `& 255`. A Git checkout of a tracked `.env -> notes.txt` link fails (`git clone`
-exits 128) and still makes the other links. A link that existed before the launch is not checked.
+exits 128) and still makes the other links. Every hidden symlink that exists at launch (a list
+name, a `.coopignore` match, or anything in a hidden folder) is judged at capture
+(`hiddenLinksStayHidden` in filesystem_snapshot.go): it passes when `secretLinkTarget`, the Go
+copy of `secret_target`, holds, or when its relative target walks real folders of the snapshot to
+a hidden object or to a missing name in a hidden folder (`hiddenLinkTarget`, so
+`secrets/alias -> ../.ssh/id_rsa` passes). Otherwise the launch fails with a `ui.CommandFailed`
+naming up to 20 links, which `launchSections.failed` leaves to the CLI to draw once when it is the
+whole error (`onlyUsage`); joined with a cleanup failure, the section prints both, since the CLI's
+block (`asUsage`) would drop the other cause. An absolute
+target, even one inside the project, and a worktree's `.env -> ../main/.env` are refused: the
+check cannot tell a folder the box reads from one it doesn't. Links under `.git` carry no hidden
+flag and are not checked; no host save goes there. The decider lowercases, but APFS also folds
+`ſ` to `s`, `ß` to `ss` and ligatures, so the host's save of `x.tfvars` follows an existing
+`x.tfvarſ` link (a second review reproduced it on the owner's Mac). `filesystemNamedFlags` now also
+flags a non-ASCII name that `secretname.Hidden(fsfilter.NormalizeName(name, profile))` matches
+(`foldedSecretName`), as `name_key` does in the kernel; that hides such files and folders from the
+start, has links under them judged, and lets the APFS fast `revalidate` refuse one made in the
+window before the workload starts. Before 2026-12-11 such a link (made by an
+earlier box under mount-only protection, or by an older Coop) was never checked, and
+`.env -> notes.txt` sent the host's later `.env` into a readable notes.txt (reproduced live).
+
+Open gaps (task 2026-12-11-stop-a-box-from-swapping-a-project-folder-for-a, owner decision
+pending). (1) Folder swap: CUSTODY marks only ancestors of protected entries, so the box can
+rename any other folder and put a symlink at its name that leads outside the roots. The box learns
+host paths from `/proc/self/mountinfo` (every bind, the admission's control folder included), and
+on OrbStack `~/OrbStack/docker/volumes/<name>/` is a writable Mac view of a volume the box mounts
+(a 0644 host write there is readable in the box; the `-agent` container's view under
+`~/OrbStack/docker/containers/` gave ENOENT). A later host write to `config/master.key` lands there.
+Reproduced live at 67110114 for an absolute link to an extra bind, `keys -> ../002`, a named
+volume, and a relative link re-aimed by a folder move: `x/settings/release -> ../../002/release`
+pointed inside the project when made, and `mv x/settings settings` sent it to the sibling folder.
+Making every bind a root does not close it (volumes are no binds; Codex `auth.json` and other
+agent credentials are on the list and would be hidden from the agent). Rules that judge a link only
+when it is made do not close it either, since a later upward move re-aims a relative link. (2)
+`..` above the root: in `~/app`, `.env -> ../.netrc` makes a host save of `.env` replace
+`~/.netrc`, and `.ssh -> ../.ssh` sends a host tool's write of `.ssh/authorized_keys` to
+`~/.ssh/authorized_keys`; the box still can't read either. (3) Service grants: the box can point
+`.env.production -> .env.development` while a Compose service holds an identity-only read grant
+for `.env.development`; a host save that follows the link writes the production values into the
+file that service reads, and the service can expose them to the box over the network.
+
 `inode_getattr` alone lets a hidden non-directory leaf through (operation `STAT`), because
 tools stat every listed name and Terraform refuses a module folder otherwise. An LSM hook can only
 allow or deny, so it cannot report the mount backend's empty-file size: stat shows the real size,
@@ -355,6 +396,17 @@ is its proof; a missing stop line on an offline or open run points here first.
 - 2026-12-12 — A secret-named file the box creates first, or deletes and creates again, keeps the
   box's permissions after a host write: an accepted gap (owner chose A; task
   2026-12-11-decide-whether-a-box-may-make-a-secret-named-fil).
+- 2026-12-11 — a launch refuses a secret-named symlink whose target the box could read
+  (`hiddenLinksStayHidden`; task 2026-12-11-stop-a-box-from-swapping-a-project-folder-for-a).
+  Reproduced first on OrbStack at 67110114 with `.env -> notes.txt` and `id_rsa -> docs/notes.txt`
+  made before launch. `TestFilesystemHiddenLinksAtLaunchRuntime` fails with the check removed and
+  with a hidden-target rule that always passes; unit mutations fail the snapshot tests. The
+  refusal printed twice (the "Could not start" line, then the CLI's block), so `launchSections.failed`
+  now leaves a usage error that is the whole failure to the CLI (`TestUsageRefusalHasOneRenderer`,
+  with a joined cleanup failure that must still print). A second review found folded link names
+  (`x.tfvarſ`, `.htpaßwd`) unchecked; `foldedSecretName` closes it at capture and in the fast
+  revalidation (`TestFilesystemFinalInventoryRefusesAFoldedSecretLink`). Recorded the folder-swap,
+  `..` climb and service-grant gaps above; the folder swap waits on the owner.
 - 2026-12-11 — `inode_symlink` keeps BLIND only for a link whose target is `.`/`..` folders and
   an ASCII secret name (task 2026-12-11-stop-a-box-from-capturing-a-late-secret-through).
   Reproduced first on OrbStack: a box-made `.env -> notes.txt` sent the host's late `.env` into a

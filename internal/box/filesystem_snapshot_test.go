@@ -2,6 +2,7 @@ package box
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 func TestFilesystemSnapshotPreservesDeciderAndClosesExistingAliases(t *testing.T) {
@@ -109,6 +111,184 @@ func TestFilesystemSnapshotInventoriesPrunedDirectoriesWithoutReadingTheirPolici
 	}
 	if _, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil); err == nil {
 		t.Fatal("unreadable public policy accepted")
+	}
+}
+
+// The host follows a link when it saves a file under the link's name. A hidden link made before the
+// launch must lead to what the launch hides, or to a name the filter lets a box link to; any other
+// such link stops the launch, so the host's later save cannot land in a file the box reads.
+func TestFilesystemSnapshotRefusesAHiddenLinkToAReadableFile(t *testing.T) {
+	link := func(t *testing.T, repo, name, target string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup := func(t *testing.T) string {
+		pinHome(t)
+		repo := fixture(t) // .env, config/prod.tfvars, secrets/api-token and .ssh/id_rsa are hidden
+		for _, name := range []string{"notes.txt", "docs/notes.txt", "packages/secrets/index.js"} {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, name), []byte("public"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".coopignore"), []byte("private.txt\ncustom-link\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "private.txt"), []byte("private"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(filepath.Join(repo, ".env"), filepath.Join(repo, "notes-hardlink")); err != nil {
+			t.Fatal(err)
+		}
+		link(t, repo, "configlink", "config")
+		link(t, repo, ".aws", "../.aws") // a hidden folder name linked above the project, as the filter allows
+		return repo
+	}
+	allowed := map[string]string{
+		".env.local":           ".env.production", // a missing name on the list, in the link's folder
+		".env.test":            "./.env.staging",
+		"certs/server.key":     "../SERVER.PEM",
+		"apps/web/.env":        "../../.env",          // an existing hidden file
+		".env.parent":          "../.env",             // above the project, where no box reads
+		"deploy.key":           "config/prod.tfvars",  // a hidden file through real folders
+		".ssh/config.pem":      "id_rsa",              // in a hidden folder
+		"secrets/current":      "next-token",          // a missing name in a hidden folder
+		"secrets/alias":        "../.ssh/id_rsa",      // a hidden file from a hidden folder
+		"node_modules/secrets": "../packages/secrets", // a workspace package hidden by its name
+		"notes-link":           "notes.txt",           // a public link is not checked
+		"stripe.key":           "private.txt",         // a file .coopignore hides
+		"hard.key":             "notes-hardlink",      // a public name of a hidden file
+		".git/.env":            "../notes.txt",        // Git's folder holds no hidden names
+	}
+	repo := setup(t)
+	for name, target := range allowed {
+		link(t, repo, name, target)
+	}
+	if _, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil); err != nil {
+		t.Fatalf("links that lead to hidden names were refused: %v", err)
+	}
+	for name, target := range map[string]string{
+		".env.dev":       "notes.txt",
+		"late.pem":       ".env.example",           // a template the box reads
+		"id_rsa_work":    "docs/notes.txt",         // a public file through a folder
+		"late.key":       "docs/missing.pem",       // a missing name in a public folder, which the box can swap for a link
+		"late.p12":       "/elsewhere/x.pem",       // an absolute target
+		"late.jks":       "../outside/x.pem",       // through a folder above the project
+		"late.keystore":  "../config/prod.tfvars",  // the same names above the project are not these
+		"late.pfx":       "\u0130d_rsa",            // a non-ASCII name the filter cannot fold
+		"late.ppk":       "configlink/prod.tfvars", // through a link, which the host follows elsewhere
+		"late.kdbx":      ".aws/missing.pem",       // through a hidden link, which leads above the project
+		"secrets/escape": "../notes.txt",           // from a hidden folder to a public file
+		"token.pem":      "keys.pem/",
+		"late.ovpn":      "..",
+		"custom-link":    "notes.txt",    // a link .coopignore hides
+		"late.pkcs12":    "docs/../.env", // through a public folder the box can swap for a link
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := setup(t)
+			link(t, repo, name, target)
+			_, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+			var refusal *ui.UsageError
+			if !errors.As(err, &refusal) || !strings.Contains(refusal.Cause, name+" is a link to ") {
+				t.Fatalf("a hidden link %s -> %s was accepted: %v", name, target, err)
+			}
+		})
+	}
+	// APFS opens x.tfvarſ for x.tfvars and .htpaßwd for .htpasswd, so the host's save of the listed
+	// name follows these links. A lowercase match misses them; the volume's folding does not.
+	folding := fsfilter.Profile{Fold: true, Normalize: true}
+	for name, target := range map[string]string{"x.tfvarſ": "notes.txt", ".htpaßwd": "notes.txt", "ſervice_account.json": "README.md"} {
+		t.Run(name, func(t *testing.T) {
+			repo := setup(t)
+			link(t, repo, name, target)
+			_, err := captureFilesystemSnapshot(repo, folding, nil, nil)
+			var refusal *ui.UsageError
+			if !errors.As(err, &refusal) || !strings.Contains(refusal.Cause, name+" is a link to ") {
+				t.Fatalf("a link %s -> %s, hidden once folded, was accepted: %v", name, target, err)
+			}
+		})
+	}
+	repo = setup(t)
+	link(t, repo, "x.tfvarſ", ".env.production")
+	if _, err := captureFilesystemSnapshot(repo, folding, nil, nil); err != nil {
+		t.Fatalf("a folded name linked to a listed name was refused: %v", err)
+	}
+}
+
+// The final check before the box starts walks the names again: a link made meanwhile under a name
+// the volume folds onto the list stops the launch, as it would at capture.
+func TestFilesystemFinalInventoryRefusesAFoldedSecretLink(t *testing.T) {
+	pinHome(t)
+	repo := t.TempDir()
+	for name, body := range map[string]string{".env": "inert", "notes.txt": "public"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := captureRememberedFilesystemSnapshot(t.Context(), repo, fsfilter.Profile{Fold: true, Normalize: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.revalidate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("notes.txt", filepath.Join(repo, "x.tfvarſ")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.revalidate(); err == nil {
+		t.Fatal("a folded secret link made before the box started was accepted")
+	}
+}
+
+// The refusal names every link up to its bound, then counts the rest, and shows a control character
+// in a name as its code.
+func TestFilesystemSnapshotListsTheRefusedLinks(t *testing.T) {
+	pinHome(t)
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("public"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxExposedLinks + 2 {
+		if err := os.Symlink("notes.txt", filepath.Join(repo, fmt.Sprintf(".env.%02d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("notes.txt", filepath.Join(repo, ".env.\x1b[2J")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+	var refusal *ui.UsageError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("hidden links to a public file were accepted: %v", err)
+	}
+	lines := strings.Split(refusal.Cause, "\n")
+	if len(lines) != maxExposedLinks+2 || !slices.Contains(lines, ".env.00 is a link to notes.txt.") || lines[maxExposedLinks] != "And 3 more." ||
+		lines[maxExposedLinks+1] != `A file the host saves as .env.\u001B[2J would be written to notes.txt.` {
+		t.Fatalf("refusal = %q", refusal.Cause)
+	}
+	if strings.Contains(refusal.Cause, "\x1b") || !strings.Contains(refusal.Cause, `.env.\u001B[2J is a link to notes.txt.`) {
+		t.Fatalf("a control character reached the refusal: %q", refusal.Cause)
+	}
+}
+
+// secretLinkTarget mirrors secret_target in filter.c, which TestFilesystemLateSecretLinksRuntime checks live.
+func TestSecretLinkTargetMatchesTheFilter(t *testing.T) {
+	for target, want := range map[string]bool{
+		".env.production": true, "./.env.staging": true, "../SERVER.PEM": true, "../../.env": true, "./../id_rsa": true,
+		"notes.txt": false, ".env.example": false, "id_rsa.d/notes.txt": false, "\u0130d_rsa": false, "keys.pem/": false,
+		"..": false, "certs/x.pem": false, "/home/node/x.pem": false, "..//.env": false, "": false, ".../x.pem": false,
+		strings.Repeat("../", 83) + "a.pem": true, strings.Repeat("../", 83) + "ab.pem": false,
+	} {
+		if got := secretLinkTarget(target); got != want {
+			t.Errorf("secretLinkTarget(%q) = %t, want %t", target, got, want)
+		}
 	}
 }
 

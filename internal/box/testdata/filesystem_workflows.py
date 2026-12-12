@@ -46,7 +46,7 @@ denied(os.readlink, "hidden-link.pem")
 # following a hidden link stays denied, and a hidden directory keeps itself and its contents.
 for name, size in [(n, z) for n, z in [(".env", 13), (".ENV", 13), ("a-secret-alias", 13), ("Café", 21), ("CAFE\u0301", 21)] if n in spellings([n])]:
     assert os.stat(name).st_size == size, name
-assert os.lstat("hidden-link.pem").st_size == len("public")
+assert os.lstat("hidden-link.pem").st_size == len("missing.pem")
 # ls -l asks for xattrs and ACLs of each name; it must stay quiet and exit 0 beside hidden files.
 listed = subprocess.run(["ls", "-l", ".env", "a-secret-alias", "Café", "public"], capture_output=True, text=True)
 assert listed.returncode == 0 and listed.stderr == "", (listed.returncode, listed.stderr)

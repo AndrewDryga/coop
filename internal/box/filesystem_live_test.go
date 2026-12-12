@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
+	"github.com/AndrewDryga/coop/internal/ui"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -503,6 +505,98 @@ func TestFilesystemLateSecretLinksRuntime(t *testing.T) {
 	}
 	if code != 0 || err != nil || !bytes.Contains(output.Bytes(), []byte("late secret links passed")) {
 		t.Fatalf("run code %d: %v", code, err)
+	}
+}
+
+// A hidden link made before the launch, such as one a box made under mount protection, is never
+// judged by the filter. The launch refuses one that leads to a file the box reads, since the host's
+// later save of .env would land in notes.txt, and keeps one that leads to a hidden name.
+func TestFilesystemHiddenLinksAtLaunchRuntime(t *testing.T) {
+	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires an explicit installed client image and local Docker")
+	}
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := func(target, name string) {
+		t.Helper()
+		_ = os.Remove(filepath.Join(repo, name))
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+	run := func(script string) (int, string, FilesystemReport, error) {
+		var output bytes.Buffer
+		var report FilesystemReport
+		code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", script}})
+		return code, output.String(), report, err
+	}
+
+	link("notes.txt", ".env")
+	_, output, _, err := run("open('ran', 'w').close()")
+	var refusal *ui.UsageError
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Cause, ".env is a link to notes.txt.") {
+		t.Fatalf("a launch with .env -> notes.txt was not refused: %v\n%s", err, output)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, "ran")); !os.IsNotExist(err) {
+		t.Fatalf("the box ran beside .env -> notes.txt (%v)", err)
+	}
+
+	// APFS opens x.tfvarſ for x.tfvars, so the host's save of x.tfvars would follow this link.
+	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	link("notes.txt", "x.tfvarſ")
+	if _, err := os.Lstat(filepath.Join(repo, "x.tfvars")); err == nil {
+		_, output, _, err := run("open('ran', 'w').close()")
+		if !errors.As(err, &refusal) || !strings.Contains(refusal.Cause, "x.tfvarſ is a link to notes.txt.") {
+			t.Fatalf("a launch with x.tfvarſ -> notes.txt was not refused: %v\n%s", err, output)
+		}
+	} else {
+		t.Logf("this volume keeps x.tfvarſ apart from x.tfvars (%v)", err)
+	}
+	if err := os.Remove(filepath.Join(repo, "x.tfvarſ")); err != nil {
+		t.Fatal(err)
+	}
+
+	link(".env.local", ".env")
+	link("../../.env", "apps/web/.env")
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(filepath.Join(repo, "ready")); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if ctx.Err() == nil {
+			_ = os.WriteFile(filepath.Join(repo, "apps", "web", ".env"), []byte("KEY=inert late secret\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(repo, "go"), nil, 0o644)
+		}
+	}()
+	code, output, report, err := run(`import errno,os,time
+open('ready','w').close()
+while not os.path.exists('go'): time.sleep(.02)
+for p in ['.env', '.env.local', 'apps/web/.env']:
+ try: open(p).read()
+ except OSError as e: assert e.errno==errno.EACCES,(p,e)
+ else: raise AssertionError(p+' readable')
+print('hidden links at launch passed')`)
+	if report.Backend != "bpf" {
+		t.Fatalf("launch used %q protection: %s (%v)", report.Backend, report.Reason, err)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(repo, ".env.local")); readErr != nil || !bytes.Contains(data, []byte("inert late secret")) {
+		t.Errorf("the host's save through apps/web/.env did not reach .env.local: %q %v", data, readErr)
+	}
+	if code != 0 || err != nil || !strings.Contains(output, "hidden links at launch passed") {
+		t.Fatalf("run code %d: %v\n%s", code, err, output)
 	}
 }
 
@@ -1095,7 +1189,7 @@ func TestFilesystemPolicyOperationsRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("public", filepath.Join(repo, "hidden-link.pem")); err != nil {
+	if err := os.Symlink("missing.pem", filepath.Join(repo, "hidden-link.pem")); err != nil {
 		t.Fatal(err)
 	}
 	git("add", "-A")

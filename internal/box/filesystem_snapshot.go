@@ -17,7 +17,9 @@ import (
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/secretname"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profile fsfilter.Profile, grants []string) (snapshot *filesystemSnapshot, err error) {
@@ -114,7 +116,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 		return nil, err
 	}
 	s.objects = inventory.objects
-	flags, err := filesystemNamedFlags(root, inventory, before)
+	flags, err := filesystemNamedFlags(root, inventory, before, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +138,9 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 		if f := s.protected[object.id]; f != 0 {
 			flags[rel] |= f
 		}
+	}
+	if err := hiddenLinksStayHidden(root, inventory.paths, s.objects, flags); err != nil {
+		return nil, err
 	}
 	// Grants are object authority. Policy files and directories cannot acquire it,
 	// including when a requested grant aliases a protected policy file.
@@ -160,7 +165,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 
 // Classify names in the same order as mount discovery. Identity collection is
 // separate so final validation can reuse the already-pinned object authority.
-func filesystemNamedFlags(root string, inventory *filesystemInventory, before rememberedHidden) (map[string]uint32, error) {
+func filesystemNamedFlags(root string, inventory *filesystemInventory, before rememberedHidden, profile fsfilter.Profile) (map[string]uint32, error) {
 	flags := map[string]uint32{}
 	suppressed := map[string]bool{}
 	decide := shadowpath.NewInventoryDecider(root, slices.Values(inventory.paths))
@@ -189,7 +194,7 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 					if err != nil {
 						return nil, err
 					}
-					if hidden {
+					if hidden || foldedSecretName(name, profile) {
 						f |= fsfilter.Secret
 					}
 				}
@@ -208,6 +213,102 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 		}
 	}
 	return flags, nil
+}
+
+// foldedSecretName reports a name the built-in list matches only as the volume spells it: APFS opens
+// x.tfvarſ for x.tfvars and .htpaßwd for .htpasswd, and the filter folds names the same way
+// (name_key in filter.c). The decider lowercases, which gives the same answer for an ASCII name.
+func foldedSecretName(name string, profile fsfilter.Profile) bool {
+	return (profile.Fold || profile.Normalize) && strings.ContainsFunc(name, func(r rune) bool { return r >= 0x80 }) &&
+		secretname.Hidden(fsfilter.NormalizeName(name, profile))
+}
+
+// The host follows a link when it saves a file under the link's name, so a hidden link to a file the
+// box reads would hand the box what the host saves. The filter refuses such a link when the box makes
+// one (secret_target in filter.c). A link made before the launch, by hand, by a box under mount
+// protection or by an older Coop, is refused here: a hidden link must lead to what this launch hides,
+// or to a name the filter would let the box link to.
+func hiddenLinksStayHidden(root string, paths []string, objects map[string]filesystemObject, flags map[string]uint32) error {
+	var exposed []string
+	var example string
+	for _, rel := range paths {
+		if flags[rel]&fsfilter.Secret == 0 || objects[rel].mode&fs.ModeSymlink == 0 {
+			continue
+		}
+		target, err := os.Readlink(filepath.Join(root, rel))
+		if err != nil {
+			return err
+		}
+		if !secretLinkTarget(target) && !hiddenLinkTarget(objects, flags, rel, target) {
+			name, to := ui.SafeInline(rel), ui.SafeInline(target)
+			exposed = append(exposed, name+" is a link to "+to+".")
+			if example == "" {
+				example = "A file the host saves as " + name + " would be written to " + to + "."
+			}
+		}
+	}
+	if len(exposed) == 0 {
+		return nil
+	}
+	if more := len(exposed) - maxExposedLinks; more > 0 {
+		exposed = append(exposed[:maxExposedLinks], fmt.Sprintf("And %d more.", more))
+	}
+	return ui.CommandFailed("A hidden link leads to a path that is not hidden", strings.Join(append(exposed, example), "\n"),
+		[2]string{"", "Replace each link with the file it leads to."},
+		[2]string{"", "To share a file between Git worktrees, keep it in the folder above them and link to it there, such as ../.env."},
+		[2]string{"", "If the target is a secret, list it in .coopignore."})
+}
+
+// maxExposedLinks bounds the refusal: a tree an earlier box filled with links still gets a readable message.
+const maxExposedLinks = 20
+
+// secretLinkTarget is secret_target in filter.c: a target of fewer than 255 ASCII bytes, with only .
+// and .. folders before its last name, and that name on the built-in list.
+func secretLinkTarget(target string) bool {
+	if target == "" || len(target) >= 255 || strings.ContainsFunc(target, func(r rune) bool { return r >= 0x80 }) {
+		return false
+	}
+	parts := strings.Split(target, "/")
+	for _, folder := range parts[:len(parts)-1] {
+		if folder != "." && folder != ".." {
+			return false
+		}
+	}
+	return secretname.Hidden(parts[len(parts)-1])
+}
+
+// hiddenLinkTarget reports whether a relative link leads, through real folders inside the root, to a
+// file or folder this launch hides, or to a missing name in a hidden folder. A host save through it
+// lands on a hidden object or in a hidden folder, and the box can neither move nor remove the
+// folders above a hidden object.
+func hiddenLinkTarget(objects map[string]filesystemObject, flags map[string]uint32, rel, target string) bool {
+	parts := strings.Split(target, "/")
+	dir := path.Dir(rel)
+	for len(parts) > 1 && (parts[0] == "." || parts[0] == "..") {
+		if parts[0] == ".." {
+			if dir == "." {
+				return false
+			}
+			dir = path.Dir(dir)
+		}
+		parts = parts[1:]
+	}
+	for i, name := range parts {
+		if name == "" || name == "." || name == ".." {
+			return false
+		}
+		if i == len(parts)-1 {
+			break
+		}
+		if dir = path.Join(dir, name); !objects[dir].mode.IsDir() {
+			return false
+		}
+	}
+	at := path.Join(dir, parts[len(parts)-1])
+	if _, ok := objects[at]; ok {
+		return flags[at]&fsfilter.Secret != 0
+	}
+	return flags[dir]&fsfilter.Secret != 0
 }
 
 // Revalidate before the first workload instruction. Public content edits are
@@ -236,7 +337,7 @@ func (s *filesystemSnapshot) revalidate() error {
 		}
 		inventory.objects[rel] = object
 	}
-	flags, err := filesystemNamedFlags(s.root, inventory, s.origins)
+	flags, err := filesystemNamedFlags(s.root, inventory, s.origins, s.policy.Profile)
 	if err != nil {
 		return err
 	}

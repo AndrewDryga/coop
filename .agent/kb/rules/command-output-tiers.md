@@ -4,7 +4,7 @@ description: "Unprefixed human output, truthful progress, useful results, and re
 scope: cli-output
 sources: [internal/ui/ui.go, internal/ui/usage.go, internal/ui/section.go, internal/box/launch_sections.go, internal/box/run.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/session_cmd.go, internal/cli/models.go, internal/cli/eval_cmd.go, internal/forkctl/merge.go, internal/forkctl/rm.go]
 check: "go test ./internal -run TestRefusalsUseTheSharedBlock"
-updated: 2026-12-01
+updated: 2026-12-11
 ---
 
 # Command output: no prefixes, useful results, truthful progress
@@ -84,6 +84,12 @@ every value. A line break stays one, so a cause quoting text a box chose goes th
 See also [[help-output-style]] and [[no-color-in-width-fields]].
 
 ## Changelog
+- 2026-12-11 — a launch that stopped on a `ui.CommandFailed` drew it twice: squeezed onto the
+  section's "Could not start" line, then as the CLI's block, which `reportExit` draws for every
+  usage error. `launchSections.failed` now leaves a `ui.UsageError` that is the whole failure to
+  the CLI, as it already did a mount refusal and an unreadable `.coopignore`. Joined with a cleanup
+  failure it still prints both, since `asUsage` draws the block alone and would drop the other
+  cause (`TestUsageRefusalHasOneRenderer`).
 - 2026-12-01 — added "facts and the next command" after the owner called the notes under
   `coop eval compare` slop. Swept `coop eval run`, `inspect` and `compare`: removed seven
   explanatory sentences and the line about a decision rule Coop cannot record. Other commands are

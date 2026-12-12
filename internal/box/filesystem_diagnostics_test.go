@@ -12,6 +12,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 func TestFilesystemBuildDiagnosticSurvivesCleanup(t *testing.T) {
@@ -235,6 +236,35 @@ func TestUnreadableCoopignoreRefusalHasOneRenderer(t *testing.T) {
 		})
 		if out != "" {
 			t.Fatalf("the refusal was drawn before the CLI's block: %s", out)
+		}
+	}
+}
+
+// A hidden link to a readable file stopped a run with its block twice: once squeezed onto the
+// "Could not start" line, then the CLI's, which draws every usage block. Joined with a cleanup
+// failure, the CLI's block would drop that failure, so the section still says both, once each.
+func TestUsageRefusalHasOneRenderer(t *testing.T) {
+	refusal := ui.CommandFailed("A hidden link leads to a path that is not hidden", ".env is a link to notes.txt.", [2]string{"", "Replace each link with the file it leads to."})
+	for _, err := range []error{refusal, &LaunchRefused{Err: fmt.Errorf("prepare the box: %w", refusal)}} {
+		sections := newLaunchSections(RunSpec{Cmd: []string{"true"}})
+		captureStderr(t, func() { sections.prepareSecrets() })
+		out := captureStderr(t, func() {
+			if got := sections.failed(err); got != err {
+				t.Fatalf("the refusal changed before the CLI drew it: %v", got)
+			}
+		})
+		if out != "" {
+			t.Fatalf("the refusal was drawn before the CLI's block: %s", out)
+		}
+	}
+	custody := errors.New("filesystem custody retained at /state/coop-fs-1")
+	for _, err := range []error{errors.Join(refusal, custody), &LaunchRefused{Err: errors.Join(fmt.Errorf("prepare the box: %w", refusal), custody)}} {
+		sections := newLaunchSections(RunSpec{Cmd: []string{"true"}})
+		captureStderr(t, func() { sections.prepareSecrets() })
+		var got error
+		out := captureStderr(t, func() { got = sections.failed(err) })
+		if !errors.Is(got, ui.ErrReported) || strings.Count(out, ".env is a link to notes.txt.") != 1 || strings.Count(out, custody.Error()) != 1 {
+			t.Fatalf("a refusal joined with a cleanup failure did not show both once: %v\n%s", got, out)
 		}
 	}
 }
