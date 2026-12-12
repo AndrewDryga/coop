@@ -1000,7 +1000,7 @@ func heldTaskFolders(roots []string, own []int) ([]string, error) {
 			if item.State != StateInProgress {
 				continue
 			}
-			record, owned, err := ReadTaskOwnerRecord(root, item.ID)
+			record, owned, err := ReadTaskClaim(root, item.ID)
 			if err != nil {
 				return nil, err
 			}

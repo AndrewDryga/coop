@@ -2,8 +2,8 @@
 name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
-sources: [internal/tasks/lease_cmd.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
-updated: 2026-11-29
+sources: [internal/tasks/lease_cmd.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
+updated: 2026-12-11
 ---
 Coop has FOUR separate authorities over a task and its checkout. Each answers a different question,
 each is held a different length of time, and each fails differently — conflating any two of them is
@@ -173,7 +173,20 @@ task itself. See [[task-state-is-the-folder]] for the repo-local queue these aut
 but never replace — the folder is still the only source of a task's lifecycle STATE; these four
 decide who may act on it.
 
+A folder or a whole queue deleted by hand leaves its record. When the ID is added again, the strict
+read (`ReadTaskOwnerRecord`) refuses the record as a claim on an earlier folder (`staleClaimError`,
+from `ownerRecordOfInstance`): an identity file is absent from a folder that is there, or the
+identity files name another instance. The new folder therefore never inherits a fork assignment or
+a lease. A folder that is still missing stays a plain error, because it may be moving. Every caller
+that judges or shows a claim reads through `ReadTaskClaim` or `taskOwnerLock.readClaim`, which
+return a person's or process's record as the claim on the task: claim, release, block, unblock,
+done, rm, pre-flight, the loop, the fork loop and the board judge it by the usual rules, and claim
+notes the replacement in `log.md`. The record is never written back on the new folder
+(`writeTaskOwnerRecord` refuses a record that names another instance), so session adoption skips it
+and an unblock rollback leaves it cleared. A fork's record stays refused.
+
 ## Changelog
+- 2026-12-11 — a claim on an earlier folder of its task (folder or queue deleted by hand and added again) is refused in words by the strict read and judged as the task's claim through `ReadTaskClaim` and `taskOwnerLock.readClaim`; a fork's stays refused (task 2026-12-11-a-claim-left-by-a-deleted-task-folder-blocks-cla). Checked owner.go, identity.go, cmd.go, audit.go, assignment.go, queue.go and session_claim.go.
 - 2026-11-29 — recorded the owner's accepted no-hold policy; checked `ReleaseGoneOwners` and `adoptSessionClaim` against the existing behavior.
 - 2026-11-28 — `coop tasks ls` marks a done task whose loop stopped before Coop accepted it, from the lease metadata left behind and the missing receipt (task 2026-11-28-clear-a-killed-loop-s-execution-record-and-its-d). Checked cmd.go, lease.go and audit.go.
 - 2026-11-28 — a claim the adoption leaves because somebody holds a lease on its task is tried again by the same waiter, on its schedule, until it moves or stops being the old supervisor's (`LeasedClaim`, `RetryLeasedClaims`); the "skipped once" gap is gone (task 2026-11-28-retry-an-adopted-claim-that-a-lease-held-back).

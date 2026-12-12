@@ -260,13 +260,60 @@ func ownerRecordOfInstance(root string, item Item, record TaskOwnerRecord) (Task
 			instance, err = ReadTaskInstance(root, current)
 		}
 	}
+	if identityFileMissing(err) {
+		// The folder is there without an identity, which a move carries along: the queue or the
+		// task folder was made again after this record. A folder still missing stays an error.
+		return TaskOwnerRecord{}, false, &staleClaimError{record: record}
+	}
 	if err != nil {
 		return TaskOwnerRecord{}, false, err
 	}
 	if !sameTaskInstance(*record.Task, instance) {
-		return TaskOwnerRecord{}, false, errors.New("task owner record names a replaced task instance")
+		return TaskOwnerRecord{}, false, &staleClaimError{record: record}
 	}
 	return record, true, nil
+}
+
+// staleClaimError refuses an owner record made on an earlier folder of its task: since the record,
+// the queue or the task's folder was deleted and made again, or replaced by a copy. This read never
+// lets the folder there now inherit that owner, so it is neither owned nor free. A caller that judges
+// a claim by who made it reads the claim of a person or an agent as the claim on the task
+// (ReadTaskClaim, taskOwnerLock.Read), so the usual rules decide it and claim, release, block, unblock,
+// done, rm and pre-flight clear it. A fork's stays refused everywhere: its projection names that folder.
+type staleClaimError struct{ record TaskOwnerRecord }
+
+func (e *staleClaimError) Error() string {
+	id := ui.SafeInline(e.record.TaskID)
+	if e.record.Kind == TaskOwnerFork && e.record.Fork != nil {
+		return fmt.Sprintf("%s was assigned to fork %s on an earlier folder of this task", id, ui.SafeInline(e.record.Fork.Fork.Name))
+	}
+	return fmt.Sprintf("%s was claimed by %s on an earlier folder of this task", id, ui.SafeInline(claimHolder(e.record, true)))
+}
+
+// staleClaim returns the person's or agent's claim err refuses as one on an earlier folder of the task.
+func staleClaim(err error) (TaskOwnerRecord, bool) {
+	var stale *staleClaimError
+	if errors.As(err, &stale) && stale.record.Kind == TaskOwnerHuman {
+		return stale.record, true
+	}
+	return TaskOwnerRecord{}, false
+}
+
+// claimOf takes an owner read's result and reads a person's or an agent's claim made on an earlier
+// folder of the task as the claim on it; earlier says it was one.
+func claimOf(record TaskOwnerRecord, owned bool, err error) (TaskOwnerRecord, bool, bool, error) {
+	if claim, stale := staleClaim(err); stale {
+		return claim, true, true, nil
+	}
+	return record, owned, false, err
+}
+
+// ReadTaskClaim is ReadTaskOwnerRecord for a caller that judges a claim by who made it, or shows who
+// holds a task: a person's or an agent's claim made on an earlier folder of the task reads as the claim
+// on it (staleClaimError).
+func ReadTaskClaim(root, id string) (TaskOwnerRecord, bool, error) {
+	record, owned, _, err := claimOf(ReadTaskOwnerRecord(root, id))
+	return record, owned, err
 }
 
 func writeTaskOwnerRecord(root string, record TaskOwnerRecord) error {
@@ -330,7 +377,17 @@ func lockTaskOwner(root, id string) (*taskOwnerLock, error) {
 func (lock *taskOwnerLock) Close() error { return unlockLeaseFile(lock.file) }
 
 func (lock *taskOwnerLock) Read() (TaskOwnerRecord, bool, error) {
-	return ReadTaskOwnerRecord(lock.root, lock.id)
+	record, ok, _, err := lock.readClaim()
+	return record, ok, err
+}
+
+// readClaim is ReadTaskOwnerRecord for the lock's holder, except that a person's or an agent's claim
+// made on an earlier folder of this task (staleClaimError) reads as the claim on it, and earlier says
+// so. A holder judges it by who made it, then leaves it, removes it or writes a new claim on the folder
+// there now. It never writes it back: writeTaskOwnerRecord refuses a record naming another folder, so
+// adoptSessionClaim skips such a claim and an unblock's rollback does not restore it.
+func (lock *taskOwnerLock) readClaim() (record TaskOwnerRecord, ok, earlier bool, err error) {
+	return claimOf(ReadTaskOwnerRecord(lock.root, lock.id))
 }
 
 func (lock *taskOwnerLock) Write(record TaskOwnerRecord) error {
@@ -482,7 +539,7 @@ func takenOverRefusal(verb string, record TaskOwnerRecord, actor ClaimActor) err
 }
 
 func refuseForkTaskOwner(root, id, action string) error {
-	record, ok, err := ReadTaskOwnerRecord(root, id)
+	record, ok, err := ReadTaskClaim(root, id)
 	if err != nil {
 		return err
 	}

@@ -78,7 +78,8 @@ func forkAssignmentCandidates(hosts []string) (owned, unowned []QueuedTask, fore
 			if item.State != StateInProgress && item.State != StateTodo {
 				continue
 			}
-			record, ok, readErr := readTaskOwnerRecordOf(root, item)
+			// A person's or an agent's claim made on an earlier folder of the task is still theirs.
+			record, ok, _, readErr := claimOf(readTaskOwnerRecordOf(root, item))
 			if readErr != nil {
 				return nil, nil, false, fmt.Errorf("read owner record for task %s: %w", item.ID, readErr)
 			}

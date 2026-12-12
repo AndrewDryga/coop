@@ -309,7 +309,7 @@ func TestTaskOwnerSurvivesADeviceRenumberButNotACopy(t *testing.T) {
 	if err := os.WriteFile(identityPath, append(replacement, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := ReadTaskOwnerRecord(root, item.ID); err == nil || ok || !strings.Contains(err.Error(), "replaced task instance") {
+	if _, ok, err := ReadTaskOwnerRecord(root, item.ID); err == nil || ok || !strings.Contains(err.Error(), "on an earlier folder of this task") {
 		t.Fatalf("a recreated task (new TaskID) inherited the owner: ok=%v err=%v", ok, err)
 	}
 	if err := os.WriteFile(identityPath, original, 0o644); err != nil {
@@ -324,7 +324,7 @@ func TestTaskOwnerSurvivesADeviceRenumberButNotACopy(t *testing.T) {
 	if err := os.CopyFS(item.Dir, os.DirFS(copied)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := ReadTaskOwnerRecord(root, item.ID); err == nil || ok || !strings.Contains(err.Error(), "replaced task instance") {
+	if _, ok, err := ReadTaskOwnerRecord(root, item.ID); err == nil || ok || !strings.Contains(err.Error(), "on an earlier folder of this task") {
 		t.Fatalf("a copied task folder inherited the owner: ok=%v err=%v", ok, err)
 	}
 }

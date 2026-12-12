@@ -428,7 +428,7 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 		return nil, err
 	}
 	if opts.refuse != nil {
-		if record, owned, err := ReadTaskOwnerRecord(root, task.ID); err != nil {
+		if record, owned, err := ReadTaskClaim(root, task.ID); err != nil {
 			return nil, err
 		} else if owned {
 			if err := opts.refuse(record); err != nil {
@@ -893,7 +893,7 @@ func extraBindingsRisk(project, root, id string, own *CompletionWindowSet, opts 
 	}
 	// A box completes only a task it claimed: its claim is what makes the extra commits its own work.
 	if opts.claimed {
-		record, owned, err := ReadTaskOwnerRecord(root, id)
+		record, owned, err := ReadTaskClaim(root, id)
 		if err != nil {
 			return unreadable("the task's claim", err)
 		}
@@ -4808,13 +4808,18 @@ const maxLeaseRescans = 3
 // human-facing notice per AssignLoopTaskOnly call, so a candidate seen again on an internal rescan
 // (maxLeaseRescans) is skipped again silently rather than re-announced.
 func skipOwnedCandidate(root, id string, noted map[string]bool) (bool, error) {
-	rec, ok, err := ReadTaskOwnerRecord(root, id)
+	rec, ok, err := ReadTaskClaim(root, id)
 	if err != nil {
 		// A claim nobody can read is still a claim: skip the task rather than stop the whole loop,
 		// which a box could otherwise do on purpose by damaging the identity of a task it claimed.
 		if !noted[id] {
 			noted[id] = true
-			ui.Warn("%s has an owner record Coop cannot read (%v) — the loop will not adopt it", id, err)
+			var stale *staleClaimError
+			if errors.As(err, &stale) {
+				ui.Warn("%v — the loop will not adopt it", err)
+			} else {
+				ui.Warn("%s has an owner record Coop cannot read (%v) — the loop will not adopt it", id, err)
+			}
 		}
 		return true, nil
 	}
@@ -5102,7 +5107,8 @@ func ReleaseGoneOwners(hosts []string) ([]string, error) {
 			if t.State != StateInProgress {
 				continue
 			}
-			record, owned, err := readTaskOwnerRecordOf(host, t)
+			// A claim on an earlier folder of the task reads as the claim, as releaseGoneOwner reads it.
+			record, owned, _, err := claimOf(readTaskOwnerRecordOf(host, t))
 			if err != nil {
 				ui.Warn("pre-flight: could not read the owner of %s: %v — claim left in place", t.ID, err)
 				continue

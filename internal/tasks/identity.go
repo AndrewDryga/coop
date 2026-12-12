@@ -128,7 +128,7 @@ func readQueueIdentity(root string) (queueIdentityRecord, error) {
 		return queueIdentityRecord{}, err
 	}
 	defer opened.Close()
-	data, err := ReadTaskMetadataFile(opened, QueueIdentityFile)
+	data, err := identityFile(opened, QueueIdentityFile)
 	if err != nil {
 		return queueIdentityRecord{}, err
 	}
@@ -192,7 +192,7 @@ func readTaskIdentity(taskDir string) (taskIdentityRecord, error) {
 		return taskIdentityRecord{}, err
 	}
 	defer opened.Close()
-	data, err := ReadTaskMetadataFile(opened, TaskIdentityFile)
+	data, err := identityFile(opened, TaskIdentityFile)
 	if err != nil {
 		return taskIdentityRecord{}, err
 	}
@@ -299,6 +299,28 @@ func taskInstanceIn(queue queueIdentityRecord, item Item) (TaskInstance, error) 
 		Ref:        TaskRef{QueueID: queue.ID, TaskID: task.ID, ID: item.ID},
 		Generation: generation,
 	}, nil
+}
+
+// missingIdentityError is a queue or task identity file absent from its folder, which the read had
+// already opened, rather than the folder itself missing. It reads as the read's own error.
+type missingIdentityError struct{ err error }
+
+func (e *missingIdentityError) Error() string { return e.err.Error() }
+func (e *missingIdentityError) Unwrap() error { return e.err }
+
+// identityFile reads an identity file from its opened folder, marking an absent one.
+func identityFile(folder *os.Root, name string) ([]byte, error) {
+	data, err := ReadTaskMetadataFile(folder, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, &missingIdentityError{err: err}
+	}
+	return data, err
+}
+
+// identityFileMissing reports whether err is a missingIdentityError.
+func identityFileMissing(err error) bool {
+	var missing *missingIdentityError
+	return errors.As(err, &missing)
 }
 
 func sameTaskInstance(a, b TaskInstance) bool {

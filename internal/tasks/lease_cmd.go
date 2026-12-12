@@ -203,7 +203,7 @@ func holdTaskLease(ctx context.Context, root string, req leaseRequest, poll time
 	if t.State != StateInProgress {
 		return 1, leaseStateRefusal(t)
 	}
-	if record, owned, err := readTaskOwnerRecordOf(root, t); err != nil {
+	if record, owned, _, err := claimOf(readTaskOwnerRecordOf(root, t)); err != nil {
 		return -1, err
 	} else if refused := takenOverRefusal("lease", record, req.actor); owned && refused != nil {
 		return 1, refused

@@ -384,8 +384,9 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 			key := snapshotTaskKey("", "", root, item.ID)
 			// The item was just read from this tree, so its owner record is checked against it
 			// rather than a fresh read of the whole tree per owned task, and its instance reuses the
-			// queue identity read above (ReadTaskInstance fails the same way without one).
-			owner, owned, ownerErr := readTaskOwnerRecordOf(root, item)
+			// queue identity read above (ReadTaskInstance fails the same way without one). A claim made
+			// on an earlier folder of the task shows as its claim, as the loop and claim judge it.
+			owner, owned, _, ownerErr := claimOf(readTaskOwnerRecordOf(root, item))
 			instance, err := TaskInstance{}, identityErr
 			if err == nil {
 				instance, err = taskInstanceIn(queueIdentity, item)

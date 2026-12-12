@@ -835,7 +835,7 @@ func dropDepartedPendingReview(root string, expected PendingReviewRecord) error 
 	}
 	note := "final review could not resume: this task left 99_done/ before its review finished, without host review authority, so Coop dropped that review"
 	if current.State == StateInProgress {
-		err := releaseUnderAuthority(root, current, func(TaskOwnerRecord) error { return errTaskClaimedByOther })
+		err := releaseUnderAuthority(root, current, func(TaskOwnerRecord, bool) error { return errTaskClaimedByOther })
 		switch {
 		case err == nil:
 			dir := filepath.Join(root, StateTodo, id)

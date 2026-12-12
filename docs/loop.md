@@ -318,6 +318,12 @@ case, co:op ends that process's `coop tasks lease`. From then on that process ca
 block, release or lease the task, on the host or in a box, and can claim it back only with
 `--force`.
 
+If you delete a claimed task's folder, or the whole task queue, and add a task with the same ID
+again, the old claim still holds that ID, and Coop treats it as the task's claim. Loops skip the
+task, and `coop tasks claim <id>` replaces the claim and names it in the task's `log.md`. Release,
+block, unblock, done, `coop tasks rm` and `coop loop --preflight` clear it by the same rules as any
+other claim.
+
 Stop every running co:op process, such as `coop loop`, before a major-version upgrade. Processes
 from different major versions can't share a task queue.
 

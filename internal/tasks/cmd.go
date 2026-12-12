@@ -853,17 +853,26 @@ func competingClaim(existing TaskOwnerRecord, actor ClaimActor) bool {
 }
 
 // claimTakeover is the claim a new claim replaced: one whose process had stopped, a person's that an
-// agent's claim replaced, or, with --force, one whose process still runs. A nil from replaced
-// nothing worth naming.
+// agent's claim replaced, one made on an earlier folder of the task, or, with --force, one whose
+// process still runs. A nil from replaced nothing worth naming.
 type claimTakeover struct {
-	from *TaskOwnerRecord
-	live bool
+	from    *TaskOwnerRecord
+	live    bool
+	earlier bool // from was made on an earlier folder of the task (staleClaimError)
 }
+
+// earlierClaim is the sentence a claim refusal adds when the claim it names was made on an earlier
+// folder of the task.
+const earlierClaim = "The claim was made on an earlier folder of this task."
 
 // note is the claim result's line about the claim this one replaced.
 func (c claimTakeover) note(leaseEnded bool) string {
 	who := claimHolder(*c.from, true)
 	switch {
+	case c.earlier && leaseEnded:
+		return "Replaced the claim " + who + " made on an earlier folder of this task, and ended its lease."
+	case c.earlier:
+		return "Replaced the claim " + who + " made on an earlier folder of this task."
 	case c.from.ActorPID == 0: // a person's claim has no process to have stopped and no lease to end
 		return "Took over from " + who + "."
 	case !c.live:
@@ -886,7 +895,7 @@ func claimTaskOwnerRecord(root, id string, opts claimOptions) (claimTakeover, er
 		return claimTakeover{}, err
 	}
 	defer lock.Close()
-	previous, ok, err := lock.Read()
+	previous, ok, earlier, err := lock.readClaim()
 	if err != nil {
 		return claimTakeover{}, err
 	}
@@ -908,14 +917,18 @@ func claimTaskOwnerRecord(root, id string, opts claimOptions) (claimTakeover, er
 		// it only with --force, as in a box. It has no process to mark as displaced, so the mark below
 		// stays as it was; the claim over it still says whose it was.
 		if !opts.force {
-			return claimTakeover{}, personClaimRefusal(id, previous)
+			return claimTakeover{}, personClaimRefusal(id, previous, earlier)
 		}
 		takeover = claimTakeover{from: &previous}
 	case competingClaim(previous, opts.actor):
 		if !opts.force {
-			return claimTakeover{}, liveClaimRefusal("claim", id, previous)
+			return claimTakeover{}, liveClaimRefusal("claim", id, previous, earlier)
 		}
 		takeover = claimTakeover{from: &previous, live: true}
+	}
+	if earlier {
+		// Its folder is gone, so the result names that claim even when its own claimant takes the task.
+		takeover.from, takeover.earlier = &previous, true
 	}
 	item, found, err := CurrentTask(root, id)
 	if err != nil {
@@ -940,7 +953,7 @@ func claimTaskOwnerRecord(root, id string, opts claimOptions) (claimTakeover, er
 
 // liveClaimRefusal refuses to claim or release a task another live process holds. Only --force
 // takes such a claim over, so that is the one command offered; a release can follow it.
-func liveClaimRefusal(verb, id string, record TaskOwnerRecord) error {
+func liveClaimRefusal(verb, id string, record TaskOwnerRecord, earlier bool) error {
 	running := "which is still running"
 	if claimantElsewhere(record) {
 		running = "which Coop cannot check from here"
@@ -950,19 +963,26 @@ func liveClaimRefusal(verb, id string, record TaskOwnerRecord) error {
 	if verb == "release" {
 		rows = append(rows, [2]string{"Then release it:", "coop tasks release " + safe})
 	}
+	cause := "It is " + TaskOwnerLabel(record) + ", " + running + "."
+	if earlier {
+		cause += "\n" + earlierClaim
+	}
 	return &drawnRefusal{
-		usage: ui.CommandFailed("Could not "+verb+" "+safe, "It is "+TaskOwnerLabel(record)+", "+running+".", rows...),
+		usage: ui.CommandFailed("Could not "+verb+" "+safe, cause, rows...),
 		err:   fmt.Errorf("%w: %s is %s", errTaskClaimedByOther, id, TaskOwnerLabel(record)),
 	}
 }
 
 // personClaimRefusal refuses an agent's plain claim of a task a person claimed at a terminal. That
 // claim stays until the person releases or finishes it; --force takes it over.
-func personClaimRefusal(id string, record TaskOwnerRecord) error {
+func personClaimRefusal(id string, record TaskOwnerRecord, earlier bool) error {
 	safe := ui.SafeInline(id)
-	who := claimHolder(record, false)
+	cause := ui.SafeInline(claimHolder(record, false)) + " claimed it at a terminal, and it stays theirs until they release or finish it."
+	if earlier {
+		cause += "\n" + earlierClaim
+	}
 	return &drawnRefusal{
-		usage: ui.CommandFailed("Could not claim "+safe, ui.SafeInline(who)+" claimed it at a terminal, and it stays theirs until they release or finish it.",
+		usage: ui.CommandFailed("Could not claim "+safe, cause,
 			[2]string{"Take it over:", "coop tasks claim " + safe + " --force"}),
 		err: fmt.Errorf("%w: %s is %s", errTaskClaimedByOther, id, TaskOwnerLabel(record)),
 	}
@@ -1281,7 +1301,10 @@ func openDecisionRefusal(t Item, retry string) error {
 // reason to undo it.
 func logClaim(dir string, actor ClaimActor, takeover claimTakeover) {
 	line := "Claimed by " + journalActor(actor)
-	if takeover.from != nil {
+	switch {
+	case takeover.earlier:
+		line += ", replacing the claim " + claimHolder(*takeover.from, true) + " made on an earlier folder of this task"
+	case takeover.from != nil:
 		line += ", taking it over from " + claimHolder(*takeover.from, true)
 	}
 	appendTaskLog(dir, line)
@@ -1327,8 +1350,8 @@ func tasksFolderRelease(root string, args []string) (int, error) {
 	switch t.State {
 	case StateTodo:
 		// Only an UNCLAIMED todo task is already returned: a claim on a todo task is still a claim
-		// to give up, and takes the same guarded path below.
-		if _, owned, err := ReadTaskOwnerRecord(root, t.ID); err != nil {
+		// to give up, and takes the same guarded path below, as does one made on an earlier folder.
+		if _, owned, err := ReadTaskClaim(root, t.ID); err != nil {
 			return -1, fmt.Errorf("read owner record for %s: %w", t.ID, err)
 		} else if !owned {
 			ui.Note("%s is already in todo.", t.Title)
@@ -1370,14 +1393,14 @@ func ReleaseTrustedTask(root string, t Item, actor ClaimActor) error {
 	if err := stopOwnLeaseHolder(root, t, actor); err != nil {
 		return err
 	}
-	return releaseUnderAuthority(root, t, func(record TaskOwnerRecord) error {
+	return releaseUnderAuthority(root, t, func(record TaskOwnerRecord, earlier bool) error {
 		if err := takenOverRefusal("release", record, actor); err != nil {
 			return err
 		}
 		if !competingClaim(record, actor) {
 			return nil
 		}
-		return liveClaimRefusal("release", t.ID, record)
+		return liveClaimRefusal("release", t.ID, record, earlier)
 	})
 }
 
@@ -2028,7 +2051,7 @@ func returnBlockedToTodo(project, root string, t Item, answered bool) (string, e
 	// A fork works from its own copy of the task and reads the answer there, so the answer goes
 	// into that copy too. The lease the transition holds keeps the fork's worker off it meanwhile.
 	// Any other assignment phase is refused below, as before.
-	owner, owned, err := ReadTaskOwnerRecord(root, t.ID)
+	owner, owned, err := ReadTaskClaim(root, t.ID)
 	if err != nil {
 		return "", &unblockStageError{stage: "owner record inspection", state: StateBlocked, err: transition.finish(err)}
 	}
@@ -2085,7 +2108,7 @@ func moveBlockedAuditUnblock(root string, t Item, transition *blockedAuditUnbloc
 			err: transition.finish(errors.Join(err, transition.restorePrevious())),
 		}
 	}
-	ownerRecord, owned, err := ownerLock.Read()
+	ownerRecord, owned, earlier, err := ownerLock.readClaim()
 	if err != nil {
 		return &unblockStageError{
 			stage: "owner record inspection", state: StateBlocked,
@@ -2094,7 +2117,8 @@ func moveBlockedAuditUnblock(root string, t Item, transition *blockedAuditUnbloc
 	}
 	ownerChanged := false
 	rollbackOwner := func() error {
-		if !ownerChanged {
+		// A claim made on an earlier folder cannot be written on this one, so it stays cleared.
+		if !ownerChanged || earlier {
 			return nil
 		}
 		return ownerLock.Write(ownerRecord)
@@ -3638,7 +3662,7 @@ func listMarkers(p ui.Palette, t Item, waits queueIndex) string {
 func inProgressMarker(t Item) string {
 	root := filepath.Dir(filepath.Dir(t.Dir))
 	lease := observeTaskLease(t, time.Now())
-	if rec, owned, err := ReadTaskOwnerRecord(root, t.ID); err == nil && owned {
+	if rec, owned, err := ReadTaskClaim(root, t.ID); err == nil && owned {
 		if rec.Kind == TaskOwnerHuman && rec.ActorPID != 0 && !ownerProcessLive(rec) {
 			return "⚠ Owner process has stopped"
 		}

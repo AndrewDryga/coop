@@ -1139,7 +1139,7 @@ func (s *Server) release(_ context.Context, args json.RawMessage) *toolResult {
 	switch loc.item.State {
 	case tasks.StateTodo:
 		// Only an unclaimed todo task is already handed back; a claim on one is still a claim to give up.
-		if _, owned, err := tasks.ReadTaskOwnerRecord(loc.root, loc.item.ID); err != nil {
+		if _, owned, err := tasks.ReadTaskClaim(loc.root, loc.item.ID); err != nil {
 			return refusal(fmt.Sprintf("release %s: %v", loc.item.ID, err))
 		} else if !owned {
 			return textResult(fmt.Sprintf("%s is already in %s/ with no claim", loc.item.ID, tasks.StateTodo))

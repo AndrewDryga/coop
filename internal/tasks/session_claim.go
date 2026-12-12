@@ -174,8 +174,9 @@ func adoptSessionClaim(root, id string, from, to ClaimActor) (previous TaskOwner
 	if err != nil {
 		return TaskOwnerRecord{}, false, err
 	}
-	record, ok, err := lock.Read()
-	if err != nil || !ok {
+	// A claim made on an earlier folder of the task stays as it is: only a new claim names this one.
+	record, ok, earlier, err := lock.readClaim()
+	if err != nil || !ok || earlier {
 		return TaskOwnerRecord{}, false, unlock(err)
 	}
 	if record.Kind != TaskOwnerHuman || !sameClaimant(record, from) || ownerProcessLive(record) || takenFrom(record, to) {
@@ -284,7 +285,7 @@ func ClaimSessionTask(root string, t Item, actor ClaimActor) (replaced string, e
 // the authority ReleaseTrustedTask holds. A session gives up only a claim that is its own or
 // provably stopped — or none, for a task left in progress unclaimed.
 func ReleaseSessionTask(root string, t Item, actor ClaimActor) error {
-	return releaseUnderAuthority(root, t, func(record TaskOwnerRecord) error {
+	return releaseUnderAuthority(root, t, func(record TaskOwnerRecord, _ bool) error {
 		return boxClaimRefusal(t.ID, record, actor)
 	})
 }
@@ -317,14 +318,15 @@ func BlockBoxTask(root string, t Item, actor ClaimActor) error {
 // claim, so a fork assignment cannot appear after a stale precheck and be stranded in todo. The
 // claim is held ACROSS the move and dropped only afterwards: a crash in between leaves the task in
 // todo still claimed, which an identical retry finishes. A fork-owned task and a task another
-// controller leases are refused; refuse decides whether the caller may give up an existing claim.
-func releaseUnderAuthority(root string, t Item, refuse func(TaskOwnerRecord) error) error {
-	return withReturnToTodoLocks(root, t, func(current Item, record TaskOwnerRecord, owned bool) error {
+// controller leases are refused; refuse decides whether the caller may give up an existing claim,
+// told whether it was made on an earlier folder of the task.
+func releaseUnderAuthority(root string, t Item, refuse func(record TaskOwnerRecord, earlier bool) error) error {
+	return withReturnToTodoLocks(root, t, func(current Item, record TaskOwnerRecord, owned, earlier bool) error {
 		if owned && record.Kind == TaskOwnerFork {
 			return fmt.Errorf("%w: cannot release %s while it is %s", ErrTaskSandboxOwned, t.ID, TaskOwnerLabel(record))
 		}
 		if owned {
-			if err := refuse(record); err != nil {
+			if err := refuse(record, earlier); err != nil {
 				return err
 			}
 		}
@@ -350,7 +352,7 @@ func UnblockSessionTask(root string, t Item, actor ClaimActor, answer string) er
 
 // Preflight supplies no new answer and rechecks the saved resolution under the same locks.
 func unblockOrdinaryTask(root string, t Item, actor ClaimActor, answer string) error {
-	return withReturnToTodoLocks(root, t, func(current Item, owner TaskOwnerRecord, owned bool) error {
+	return withReturnToTodoLocks(root, t, func(current Item, owner TaskOwnerRecord, owned, _ bool) error {
 		if owned && owner.Kind == TaskOwnerFork {
 			return fmt.Errorf("%s belongs to a fork — unblock it explicitly: coop tasks unblock %s", t.ID, t.ID)
 		}
@@ -406,7 +408,9 @@ func unblockOrdinaryTask(root string, t Item, actor ClaimActor, answer string) e
 	})
 }
 
-func withReturnToTodoLocks(root string, t Item, apply func(Item, TaskOwnerRecord, bool) error) error {
+// withReturnToTodoLocks runs apply under the lease and owner locks with the task as it is now and its
+// claim; earlier says the claim was made on an earlier folder of the task (taskOwnerLock.readClaim).
+func withReturnToTodoLocks(root string, t Item, apply func(current Item, record TaskOwnerRecord, owned, earlier bool) error) error {
 	ownerLock, unlock, err := lockLeaseThenOwner(root, t.ID)
 	if err != nil {
 		return err
@@ -418,11 +422,11 @@ func withReturnToTodoLocks(root string, t Item, apply func(Item, TaskOwnerRecord
 	if !ok || current.State != t.State || current.Dir != t.Dir {
 		return unlock(errTaskChangedBeforeRelease)
 	}
-	record, owned, err := ownerLock.Read()
+	record, owned, earlier, err := ownerLock.readClaim()
 	if err != nil {
 		return unlock(err)
 	}
-	return unlock(apply(current, record, owned))
+	return unlock(apply(current, record, owned, earlier))
 }
 
 // Keep the claim across the move: a failure clearing it can be finished with release.
@@ -443,7 +447,7 @@ func moveToTodoAndClearClaim(root string, current Item, owned bool) error {
 // BoxWriteRefusal says why a box's task tools may not change a task (boxClaimRefusal), or nil.
 // actor is the box session's, or the zero actor for a loop box, which owns no claim.
 func BoxWriteRefusal(root, id string, actor ClaimActor) error {
-	record, owned, err := ReadTaskOwnerRecord(root, id)
+	record, owned, err := ReadTaskClaim(root, id)
 	if err != nil || !owned {
 		return err
 	}
@@ -453,7 +457,7 @@ func BoxWriteRefusal(root, id string, actor ClaimActor) error {
 // SessionClaimLabel says who holds a task, for a session's task listing: "yours" for the session's
 // own claim, the owner's label for anyone else's, and "" when nobody holds it.
 func SessionClaimLabel(root, id string, actor ClaimActor) (string, error) {
-	record, owned, err := ReadTaskOwnerRecord(root, id)
+	record, owned, err := ReadTaskClaim(root, id)
 	switch {
 	case err != nil || !owned:
 		return "", err
