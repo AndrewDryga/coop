@@ -61,6 +61,11 @@ type Child struct {
 	// run in is not ready. Everything else reaches it, but no prompt does, so no turn ever runs here:
 	// the proxy holds each one until Restarter.MoveOffHolding replaces the child.
 	HoldPrompts bool
+	// Warm marks a box started earlier and parked, then lent to this spawn. Ending by itself before it
+	// serves says it died while parked, not that a box cannot start now: the proxy respawns it like any
+	// other exit, and RunOpts.ChildFailed does not hear of it. One the proxy stops for not answering is
+	// reported as usual.
+	Warm bool
 	// MCPServers returns this child's final shared tool projection, after initialize. The caller
 	// owns credential rendering; the proxy adds it only to wire-bound session setup, never snapshots.
 	MCPServers func() (mcp.SessionServers, error)
@@ -74,6 +79,20 @@ type Child struct {
 
 	answered atomic.Bool  // it has answered something it was asked: watchFirstAnswer is done with it
 	stopped  atomic.Int32 // a ChildFailure, once the proxy stopped it for not answering
+}
+
+// Exited reports that this process-backed child has already exited; false when it cannot tell
+// (WaitDone is nil).
+func (c *Child) Exited() bool {
+	if c.WaitDone == nil {
+		return false
+	}
+	select {
+	case <-c.WaitDone:
+		return true
+	default:
+		return false
+	}
 }
 
 // Factory starts one child. ctx is cancelled on shutdown or when its spawn attempt
@@ -250,10 +269,10 @@ type RunOpts struct {
 	// images in the thread and links the box chose. Filtered and offline sessions set it.
 	RestrictedNetwork bool
 	// ChildFailed, when set, is called when a child that runs turns could not serve: it ended by itself
-	// without answering initialize or within ChildStartWindow of starting, or it never answered and the
-	// proxy stopped it (watchFirstAnswer). The caller's next child should hold prompts, so a box that keeps
-	// refusing to start costs the editor nothing: only children that hold prompts then count toward the
-	// rapid-fail cap. Called before the next spawn.
+	// without answering initialize or within ChildStartWindow of starting, unless it was lent warm
+	// (Child.Warm), or it never answered and the proxy stopped it (watchFirstAnswer). The caller's next child
+	// should hold prompts, so a box that keeps refusing to start costs the editor nothing: only children
+	// that hold prompts then count toward the rapid-fail cap. Called before the next spawn.
 	ChildFailed func(ChildFailure)
 }
 
@@ -459,10 +478,13 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 		// With a caller that can hold prompts, a real box that cannot start is not that: the next child
 		// holds prompts instead. Only a child doing that says the session cannot go on, and one that
 		// never answers has not started however long it took to die, or a slow refusal would never stop.
+		// A warm child that ended by itself started long before this spawn, so it follows the plain rule
+		// below; one the proxy stopped for not answering is reported like any other.
+		diedParked := child.Warm && child.failure() == ChildExited
 		switch {
 		case p.intentional.Swap(false):
 			rapid = 0
-		case opts.ChildFailed != nil && !child.HoldPrompts:
+		case opts.ChildFailed != nil && !child.HoldPrompts && !diedParked:
 			if !answered || lived < ChildStartWindow {
 				opts.ChildFailed(child.failure())
 			} else {

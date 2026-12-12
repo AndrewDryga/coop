@@ -1,9 +1,9 @@
 ---
 name: acp-warm-pool-identity
-description: coop acp parks one box per signed-in provider the session is not using and lends it to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
+description: coop acp parks one box per signed-in provider the session is not using, replaces a parked box that exits, and lends one to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
 subsystem: acp
-sources: [internal/acpctl/warm.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go]
-updated: 2026-11-17
+sources: [internal/acpctl/warm.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
+updated: 2026-12-11
 ---
 `coop acp` keeps a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
 using. After every factory spawn — the first one included, which is what fans the pool out —
@@ -51,14 +51,37 @@ a 3 s fallback, so a lead that never answers still leaves the others ready), mea
 only a LATER request needs must not run beside the one an editor blocks on. See
 [[lifecycle-latency-measurement]] for the paired method.
 
+**A parked box that exits.** Each parked child's `WaitDone` is watched (`WarmPool.watch`). When one
+exits while it still holds its slot, the pool clears the slot, stops it (process group, container,
+cidfile) and refills the provider through `Refill`, under the rules of any fill: pool enabled, account
+not cooling, the current image and policy. The eviction is counted in `fills`, so `Reap` waits for it.
+Whoever takes a box out of its slot under the lock stops it, so a box lent, drained, evicted or reaped
+first is not the watch's to stop. After `warmQuickExits` (3) boxes of one provider in a row exited within
+`warmQuickExit` (5 min) of parking, the slot stays empty; the next `Rebalance` tries once more, and a
+lend starts the count over. The window is the proxy's `replayStartupGrace`, not `ChildStartWindow`: a
+parked box that starts the project's services takes 18 to 76 s, and one that died right after such a
+start would otherwise be replaced forever. A box
+whose `WaitDone` already closed when a switch asks (its watch has not run yet) is stopped by `Checkout`,
+and nothing replaces it: the switch makes that provider the active one. A box `Checkout` lends is marked
+`Child.Warm`. If it ends by itself before it serves, the proxy respawns it like an open session's child
+and never calls `RunOpts.ChildFailed`, so a filtered session shows no "Coop could not start this
+project's box", starts no child that holds prompts and waits no 30 s; the slot is empty, so the
+factory's next spawn is cold. A lent box the proxy stops for not answering (`ChildSilent`,
+`ChildNotReady`) is still reported: a hang is news, not a box that died while parked. A cold box that
+exits as it starts still goes through the box wait ([[acp-box-wait]]). Before
+2026-12-11 the pool never read `WaitDone`: a dead box kept its slot, nothing refilled it, a switch
+took it, and the box wait made the switch take ~36 s (trace of 2026-12-11). A child without `WaitDone`
+still cannot be watched: the replay after a checkout finds it dead.
+
 **Evidence, not timing.** With `COOP_ACP_TRACE=1` the trace says `spawn: warm box for P@A` or
 `spawn: cold box for P@A` for each spawn, `warm pool: P@A parked` when a box parks (started, not
-proven up — a parked box that died is found by the replay after checkout, which starts another cold),
-and `replay: P@A is
-live on <adapter> <version>` once a replayed session runs. `go run ./tools/lifecyclebench --cases
+proven up), `warm pool: P@A exited while parked; starting another` before a refill (`...; not replaced`
+once the quick exits reach the limit, `...; not lent` at a checkout), and `replay: P@A is live on
+<adapter> <version>` once a replayed session runs. `go run ./tools/lifecyclebench --cases
 acp_switch_cold,acp_switch_warm` times a Provider switch to the replayed `config_option_update` and
 counts a warm sample only on `spawn: warm box`; `TestScriptedACPProviderSwitchIsServedWarm` proves the
-wiring on the fixture runtime. The bench parses these lines, so change them together.
+wiring on the fixture runtime, also when the first parked box exits as it starts (the fixture's
+`"exit": true` step). The bench parses these lines, so change them together.
 
 **Stop.** When the proxy begins shutting down it calls `RunOpts.Stopping` before stopping the active
 child; the supervisor then cancels in-flight warm fills (a fill that has not launched launches nothing)
@@ -72,6 +95,10 @@ editor session's (`COOP_ACP_INNER`, no session run ID): a session daemon's child
 and still reports the stop.
 
 ## Changelog
+- 2026-12-11 — the pool replaces a parked box that exits (bounded for exits within 5 min), `Checkout`
+  lends no dead box, and a lent box that ends by itself skips the box wait (`Child.Warm`); verified by
+  the warm pool tests under the race detector, `TestAWarmChildThatDiesBeforeItServesIsNotAFailedStart`
+  and the scripted warm switch with a first parked box that exits.
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K1-5; checked with grep).
 - 2026-11-03 — `coop fork <name> acp` children stopped by their editor session exit quietly too;
   session daemon children keep reporting (`TestForkACPEditorChildStoppedBySupervisorIsQuiet`).

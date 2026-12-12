@@ -3,6 +3,7 @@ package acpctl
 import (
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -398,5 +399,217 @@ func TestWarmPoolReapStopsParkedBoxesTogether(t *testing.T) {
 	case <-reaped:
 	case <-time.After(wait.Deadline):
 		t.Fatal("Reap stops parked boxes one at a time")
+	}
+}
+
+// testBox is a parked box with a process behind it, as spawnBox makes one: Stop ends the process, and
+// die ends it by itself. Either closes WaitDone, once.
+type testBox struct {
+	child *acpproxy.Child
+	done  chan struct{}
+	end   sync.Once
+	stops atomic.Int32
+}
+
+func newTestBox(provider string) *testBox {
+	b := &testBox{done: make(chan struct{})}
+	b.child = &acpproxy.Child{Provider: provider, Account: "default", Image: "img", WaitDone: b.done, Stop: func() {
+		b.stops.Add(1)
+		b.die()
+	}}
+	return b
+}
+
+func (b *testBox) die() { b.end.Do(func() { close(b.done) }) }
+
+// testBoxes is a pool's spawn that records every box it starts; with dead set, each exits as it starts.
+type testBoxes struct {
+	mu    sync.Mutex
+	boxes []*testBox
+	dead  bool
+}
+
+func (s *testBoxes) spawn(provider string) (*acpproxy.Child, error) {
+	b := newTestBox(provider)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.boxes = append(s.boxes, b)
+	if s.dead {
+		b.die()
+	}
+	return b.child, nil
+}
+
+func (s *testBoxes) all() []*testBox {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.boxes)
+}
+
+func (s *testBoxes) setDead(dead bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dead = dead
+}
+
+func parkedBox(p *WarmPool, provider string) *acpproxy.Child {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.boxes[provider]
+}
+
+// A parked box can exit (a host that slept stopped it, say). The pool stops it, so its process group and
+// container go too, and parks another in its slot: a switch then takes a running box, not the dead one.
+// A box that lived past its start is replaced however often that happens.
+func TestWarmPoolReplacesAParkedBoxThatExited(t *testing.T) {
+	quick := warmQuickExit
+	warmQuickExit = 0 // every box here lived past its start
+	t.Cleanup(func() { warmQuickExit = quick })
+	spawned := &testBoxes{}
+	p := NewWarmPool(true, spawned.spawn)
+	p.Refill("codex")
+	for i := range warmQuickExits + 2 {
+		dead := spawned.all()[i]
+		dead.die()
+		wait.For(t, "the pool to park another codex box", func() bool {
+			c := parkedBox(p, "codex")
+			return c != nil && c != dead.child
+		})
+		if n := dead.stops.Load(); n != 1 {
+			t.Fatalf("the box that exited was stopped %d times, want once", n)
+		}
+	}
+	all := spawned.all()
+	c := p.Checkout("codex", "default", "img", "")
+	if c != all[len(all)-1].child || !c.Warm {
+		t.Fatalf("checkout lent %+v, want the running replacement marked warm", c)
+	}
+	c.Stop() // the caller owns what it was lent
+	p.Reap()
+}
+
+// A box that exits as it starts would start again in a loop. The pool replaces a few, then leaves the
+// slot empty, and the next Rebalance tries again. A box a switch took stayed up, so the count starts over.
+func TestWarmPoolStopsReplacingABoxThatKeepsExiting(t *testing.T) {
+	spawned := &testBoxes{dead: true}
+	p := NewWarmPool(true, spawned.spawn)
+	giveUp := func(boxes int) {
+		t.Helper()
+		wait.For(t, "the pool to give up on codex", func() bool {
+			all := spawned.all()
+			return len(all) == boxes && all[boxes-1].stops.Load() == 1
+		})
+		p.fills.Wait() // the last eviction has stopped its box: anything it would start has started
+		if n := len(spawned.all()); n != boxes {
+			t.Fatalf("the pool started %d codex boxes, want %d", n, boxes)
+		}
+		if p.Checkout("codex", "default", "img", "") != nil {
+			t.Fatal("the pool lent a codex box after giving up")
+		}
+	}
+	p.Refill("codex")
+	giveUp(warmQuickExits)
+	spawned.setDead(false)
+	p.Rebalance("claude", []string{"codex"})
+	lent := p.Checkout("codex", "default", "img", "")
+	if lent == nil {
+		t.Fatal("the next rebalance did not start codex again")
+	}
+	lent.Stop() // the caller owns what it was lent
+	spawned.setDead(true)
+	p.Rebalance("claude", []string{"codex"})
+	giveUp(2*warmQuickExits + 1)
+	for i, b := range spawned.all() {
+		if n := b.stops.Load(); n != 1 {
+			t.Fatalf("box %d was stopped %d times, want once", i, n)
+		}
+	}
+	p.Reap()
+}
+
+// A switch can come in the moment between a parked box exiting and the pool noticing. It must not get
+// that box: Checkout stops it, lends nothing and starts nothing in its place, as the switch makes its
+// provider the active one. The factory then starts a cold box.
+func TestWarmPoolNeverLendsABoxThatExited(t *testing.T) {
+	spawned := &testBoxes{}
+	p := NewWarmPool(true, spawned.spawn)
+	dead := newTestBox("codex")
+	dead.die()
+	p.boxes["codex"] = dead.child // parked with no watch, so only Checkout can find it dead
+	if c := p.Checkout("codex", "default", "img", ""); c != nil {
+		t.Fatal("checkout lent a box that had exited")
+	}
+	if n := dead.stops.Load(); n != 1 {
+		t.Fatalf("the box that exited was stopped %d times, want once", n)
+	}
+	if n := len(spawned.all()); n != 0 {
+		t.Fatalf("checkout started %d boxes in place of the one that exited", n)
+	}
+	p.Reap()
+}
+
+// Replacing a box that exited is teardown and a fill like any other: Reap waits for its stop, and the
+// pool it disabled starts nothing afterwards.
+func TestWarmPoolReapWaitsForTheStopOfABoxThatExited(t *testing.T) {
+	stopping, release := make(chan struct{}), make(chan struct{})
+	spawned := &testBoxes{}
+	p := NewWarmPool(true, spawned.spawn)
+	p.Refill("codex")
+	first := spawned.all()[0]
+	first.child.Stop = func() {
+		close(stopping)
+		<-release
+	}
+	first.die()
+	<-stopping
+	reaped := make(chan struct{})
+	go func() { p.Reap(); close(reaped) }()
+	select {
+	case <-reaped:
+		t.Fatal("Reap returned while the stop of a box that exited was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	wait.For(t, "Reap to disable the pool", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return !p.enabled
+	})
+	close(release)
+	select {
+	case <-reaped:
+	case <-time.After(wait.Deadline):
+		t.Fatal("Reap never returned after the box that exited was stopped")
+	}
+	if n := len(spawned.all()); n != 1 {
+		t.Fatalf("the pool started %d boxes, want only the first: a reaped pool replaces nothing", n)
+	}
+}
+
+// Parked boxes can exit while the pool drains, rebalances, lends and reaps all at once. Whoever takes
+// a box from its slot stops it, so every box is stopped exactly once and nothing runs after Reap.
+func TestWarmPoolStopsEveryBoxOnceWhenParkedBoxesExitMidTeardown(t *testing.T) {
+	for range 50 {
+		spawned := &testBoxes{}
+		p := NewWarmPool(true, spawned.spawn)
+		p.Refill("codex")
+		p.Refill("claude")
+		var lent *acpproxy.Child
+		var all sync.WaitGroup
+		for _, b := range spawned.all() {
+			all.Go(b.die)
+		}
+		all.Go(p.Drain)
+		all.Go(func() { p.Rebalance("codex", []string{"claude", "grok"}) })
+		all.Go(func() { lent = p.Checkout("claude", "default", "img", "") })
+		all.Wait()
+		p.Reap()
+		if lent != nil {
+			lent.Stop() // the caller owns what it was lent
+		}
+		for i, b := range spawned.all() {
+			if n := b.stops.Load(); n != 1 {
+				t.Fatalf("box %d (%s) was stopped %d times, want once", i, b.child.Provider, n)
+			}
+		}
 	}
 }

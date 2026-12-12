@@ -427,7 +427,7 @@ func (r *acpNetworkRefresh) swap() {
 		}
 		return
 	}
-	if exited(prepared) {
+	if prepared.Exited() {
 		r.fail(policy, prepared, errACPReplacementStopped)
 		return
 	}
@@ -490,7 +490,7 @@ func (r *acpNetworkRefresh) take(spawn acpSpawn) *acpproxy.Child {
 	if child == nil {
 		return nil
 	}
-	if !fits || exited(child) {
+	if !fits || child.Exited() {
 		child.Stop()
 		return nil
 	}
@@ -566,17 +566,5 @@ func (r *acpNetworkRefresh) close() {
 	}
 	for _, capture := range created {
 		_ = capture.Close()
-	}
-}
-
-func exited(child *acpproxy.Child) bool {
-	if child.WaitDone == nil {
-		return false
-	}
-	select {
-	case <-child.WaitDone:
-		return true
-	default:
-		return false
 	}
 }

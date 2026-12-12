@@ -218,6 +218,63 @@ func TestARealChildThatAnsweredAndDiedAtOnceIsAFailedStart(t *testing.T) {
 	_ = h.shutdown()
 }
 
+// A parked box lent to a switch started long before it, so ending by itself before it serves says it
+// died while parked: the caller does not hear of a failed start, which would make its next child one that
+// holds prompts. The next child is simply the factory's next box, which the caller starts cold.
+func TestAWarmChildThatDiesBeforeItServesIsNotAFailedStart(t *testing.T) {
+	warmChild := func() *fakeChild {
+		child := realChild()
+		child.warm = true
+		return child
+	}
+	t.Run("dead when the switch replays onto it", func(t *testing.T) {
+		h := newFailingHarness(t, realChild(), warmChild(), realChild())
+		h.initialize(0)
+		if !h.r.RestartIfIdle() {
+			t.Fatal("the idle child was not restarted")
+		}
+		if frame := parse(readLine(t, h.childIn[1])); frame.Method != "initialize" {
+			t.Fatalf("the warm child got %q", frame.Method)
+		}
+		h.children[1].outW.Close()
+		h.answerInitializeReplay(2)
+		if h.failed.Load() != 0 {
+			t.Fatalf("%d failed starts for a warm child that died while parked", h.failed.Load())
+		}
+		_ = h.shutdown()
+	})
+	t.Run("answered, then died at once", func(t *testing.T) {
+		h := newFailingHarness(t, realChild(), warmChild(), realChild())
+		h.initialize(0)
+		if !h.r.RestartIfIdle() {
+			t.Fatal("the idle child was not restarted")
+		}
+		h.answerInitializeReplay(1)
+		h.children[1].outW.Close()
+		h.answerInitializeReplay(2)
+		if h.failed.Load() != 0 {
+			t.Fatalf("%d failed starts for a warm child that answered", h.failed.Load())
+		}
+		_ = h.shutdown()
+	})
+	// A warm child that runs and says nothing did not die while parked: the caller hears of it as of any
+	// other child the proxy stopped for not answering.
+	t.Run("silent, so the proxy stopped it", func(t *testing.T) {
+		shrinkFirstAnswer(t, 60*time.Millisecond, time.Hour)
+		h := newFailingHarness(t, realChild(), started(warmChild()), realChild())
+		h.initialize(0)
+		if !h.r.RestartIfIdle() {
+			t.Fatal("the idle child was not restarted")
+		}
+		readLine(t, h.childIn[1]) // it never answers
+		h.answerInitializeReplay(2)
+		if h.failed.Load() != 1 || h.how.Load() != int32(ChildSilent) {
+			t.Fatalf("%d failed starts, last how=%d, want the silent warm child reported", h.failed.Load(), h.how.Load())
+		}
+		_ = h.shutdown()
+	})
+}
+
 func (h *failingHarness) answerInitializeReplay(child int) {
 	h.t.Helper()
 	frame := parse(readLine(h.t, h.childIn[child]))

@@ -134,7 +134,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [fork-lifecycle-test-barriers](fork-lifecycle-test-barriers.md) — lifecycle race tests observe command lock entry after preflight, never infer it from a fixed delay
 - [fork-candidate-review-rounds](fork-candidate-review-rounds.md) — immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 - [acp-preset-owns-toolbar](acp-preset-owns-toolbar.md) — active ACP presets own the whole lead target and refuse stale Provider/Account editor replays
-- [acp-warm-pool-identity](acp-warm-pool-identity.md) — the editor warm pool lends a parked box only to an identical switch (plain target, default model/effort, same account, image and network policy); prove hits from the trace
+- [acp-warm-pool-identity](acp-warm-pool-identity.md) — the editor warm pool replaces a parked box that exits and lends one only to an identical switch (plain target, default model/effort, same account, image and network policy); prove hits from the trace
 - [acp-trace-redaction](acp-trace-redaction.md) — redact MCP env/header value spans before trace truncation while preserving the forwarded wire and other JSON bytes
 - [lifecycle-latency-measurement](lifecycle-latency-measurement.md) — pair the two builds and alternate them for any start/stop claim; never bisect a noisy wall-clock metric single-shot; build the comparison binary outside the checkout or its version stamp lies; an old binary cannot start in an approved project
 - [acp-auth-is-provider-account-scoped](acp-auth-is-provider-account-scoped.md) — initialize capability truth and successful authentication belong to one provider account

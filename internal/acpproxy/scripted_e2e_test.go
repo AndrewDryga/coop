@@ -270,8 +270,14 @@ func TestScriptedACPCarryAcrossProviderSwitches(t *testing.T) {
 // An editor's Provider switch is served by the box the warm pool parked for that provider: the
 // selector's target carries the resolved account, and the parked box runs on that same account at the
 // default model, so the switch pays only the replay. The trace is the evidence, as for the lifecycle
-// bench; the parked codex box is the fixture's first codex generation.
+// bench. The parked codex box is the fixture's first codex generation, or, when that one exits as it
+// starts, the second, which the pool starts in its place.
 func TestScriptedACPProviderSwitchIsServedWarm(t *testing.T) {
+	t.Run("by the box parked first", func(t *testing.T) { scriptedWarmSwitch(t, false) })
+	t.Run("by the box that replaced a parked box that exited", func(t *testing.T) { scriptedWarmSwitch(t, true) })
+}
+
+func scriptedWarmSwitch(t *testing.T, firstExits bool) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -285,6 +291,10 @@ func TestScriptedACPProviderSwitchIsServedWarm(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	exits, parks := "", 1
+	if firstExits {
+		exits, parks = `[{"exit":true}], `, 2
+	}
 	planPath := filepath.Join(tmp, "plan.json")
 	plan := `{
   "providers": {
@@ -295,7 +305,7 @@ func TestScriptedACPProviderSwitchIsServedWarm(t *testing.T) {
     ], [
       {"method":"initialize","result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}
     ]],
-    "codex": [[
+    "codex": [` + exits + `[
       {"method":"initialize","result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[],"agentInfo":{"name":"codex-acp","version":"fixture"}}},
       {"method":"session/new","result":{"sessionId":"C2","configOptions":[{"id":"fixture","name":"Fixture","type":"select","currentValue":"ready","options":[]}]}},
       {"method":"session/prompt","events":[{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"C2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"codex answer"}}}}],"result":{"stopReason":"end_turn"}}
@@ -318,11 +328,14 @@ func TestScriptedACPProviderSwitchIsServedWarm(t *testing.T) {
 		t.Fatalf("session/new: %v\nstderr:\n%s", err, proc.stderr.String())
 	}
 	sid := responseSessionID(response)
-	for !strings.Contains(readFileString(trace), "warm pool: codex@default parked") {
+	for strings.Count(readFileString(trace), "warm pool: codex@default parked") < parks {
 		if ctx.Err() != nil {
-			t.Fatalf("the pool never parked codex; trace:\n%s\nstderr:\n%s", readFileString(trace), proc.stderr.String())
+			t.Fatalf("the pool parked codex fewer than %d times; trace:\n%s\nstderr:\n%s", parks, readFileString(trace), proc.stderr.String())
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if replaced := strings.Contains(readFileString(trace), "warm pool: codex@default exited while parked; starting another"); replaced != firstExits {
+		t.Fatalf("the trace names a replaced parked box: %v, want %v; trace:\n%s", replaced, firstExits, readFileString(trace))
 	}
 	switchScriptedProvider(t, ctx, proc, sid, "codex")
 	promptScripted(t, ctx, proc, sid, "a question", "codex answer")

@@ -28,6 +28,7 @@ type fakeChild struct {
 	mcp       string
 	// holdPrompts makes this fake a child that only answers the editor's handshake.
 	holdPrompts  bool
+	warm         bool        // Child.Warm: a parked box lent to this spawn
 	launched     func() bool // Child.Launched
 	waitsForLock func() bool // Child.WaitsForLock
 }
@@ -66,7 +67,7 @@ func newFakeChild() *fakeChild {
 }
 
 func (f *fakeChild) child() *Child {
-	child := &Child{In: f.inW, Out: f.outR, Provider: f.provider, HoldPrompts: f.holdPrompts, Launched: f.launched, WaitsForLock: f.waitsForLock, Stop: func() { f.outW.Close(); f.inR.Close() }}
+	child := &Child{In: f.inW, Out: f.outR, Provider: f.provider, HoldPrompts: f.holdPrompts, Warm: f.warm, Launched: f.launched, WaitsForLock: f.waitsForLock, Stop: func() { f.outW.Close(); f.inR.Close() }}
 	if ag, ok := agents.Get(f.provider); ok {
 		child.MissingTranscript = ag.ACPMissingTranscript
 	}

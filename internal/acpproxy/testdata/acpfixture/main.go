@@ -31,6 +31,8 @@ type step struct {
 	EchoPrompt         bool              `json:"echo_prompt,omitempty"`
 	DeferResponse      bool              `json:"defer_response,omitempty"`
 	CompleteDeferred   bool              `json:"complete_deferred,omitempty"`
+	// Exit ends the adapter before it reads this step's request, as one that dies in its box does.
+	Exit bool `json:"exit,omitempty"`
 }
 
 type request struct {
@@ -328,6 +330,9 @@ func serveProvider(provider string) error {
 	scanner.Buffer(buf, 1<<20)
 	var deferredID json.RawMessage
 	for i, expected := range steps {
+		if expected.Exit {
+			return fmt.Errorf("step %d ends this adapter", i+1)
+		}
 		if !scanner.Scan() {
 			if err := scanner.Err(); err != nil {
 				return err
