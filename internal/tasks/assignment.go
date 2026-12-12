@@ -3,12 +3,14 @@ package tasks
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"sort"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 type ForkAssignmentOutcome uint8
@@ -88,6 +90,9 @@ func forkAssignmentCandidates(hosts []string, fork forkspace.Identity) (owned, u
 			if errors.As(readErr, &stale) && (stale.record.Fork == nil || stale.record.Fork.Fork != fork) {
 				foreign = true
 				continue
+			}
+			if stale != nil {
+				return nil, nil, false, ownEarlierFolderRefusal(fork, item.ID, readErr)
 			}
 			if readErr != nil {
 				return nil, nil, false, fmt.Errorf("read owner record for task %s: %w", item.ID, readErr)
@@ -543,6 +548,19 @@ func PauseForkAssignments(repo string, identity forkspace.Identity) error {
 	return joined
 }
 
+// ownEarlierFolderRefusal stops fork's loop on its own assignment of task id made on a folder since
+// deleted or replaced, and names the one command that ends it: deleting the fork (its host side).
+func ownEarlierFolderRefusal(fork forkspace.Identity, id string, err error) error {
+	name, task := ui.SafeInline(fork.Name), ui.SafeInline(id)
+	return &drawnRefusal{
+		usage: ui.CommandFailed("Fork "+name+" cannot take its next task",
+			"It was assigned "+task+" on an earlier folder of this task, since deleted or replaced.\n"+
+				"That assignment ends only when fork "+name+" is deleted.",
+			[2]string{"Delete the fork:", "coop fork rm " + name + " --force"}),
+		err: err,
+	}
+}
+
 // recoverForkAssignmentIndexes completes the only harmless partial registry transition: an index
 // published before its canonical owner, while the exact task still remains todo. Every later state
 // is ambiguous and therefore fails closed for operator recovery.
@@ -557,11 +575,16 @@ func recoverForkAssignmentIndexes(repo string, identity forkspace.Identity) erro
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("recover assignment %s: canonical task is missing", index.AssignmentID)
+			return ownEarlierFolderRefusal(identity, index.Task.Ref.ID,
+				fmt.Errorf("recover assignment %s: canonical task is missing", index.AssignmentID))
 		}
 		instance, err := ReadTaskInstance(index.CanonicalRoot, item)
 		if err != nil || !sameTaskInstance(index.Task, instance) {
-			return errors.Join(err, fmt.Errorf("recover assignment %s: canonical task was replaced", index.AssignmentID))
+			replaced := errors.Join(err, fmt.Errorf("recover assignment %s: canonical task was replaced", index.AssignmentID))
+			if err == nil || errors.Is(err, fs.ErrNotExist) { // another folder, or one without its identity
+				return ownEarlierFolderRefusal(identity, index.Task.Ref.ID, replaced)
+			}
+			return replaced
 		}
 		record, owned, err := ReadTaskOwnerRecord(index.CanonicalRoot, item.ID)
 		if err != nil {

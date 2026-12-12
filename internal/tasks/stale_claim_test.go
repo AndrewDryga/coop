@@ -309,6 +309,43 @@ func TestAForkStopsOnItsOwnAssignmentOnAnEarlierFolder(t *testing.T) {
 	}
 }
 
+// The loop of a fork whose assigned task folder was deleted, replaced or lost its identity file stops
+// with the task and the one command that ends that assignment, not a bare recovery error.
+func TestAForkStoppedByItsOwnEarlierFolderNamesForkRm(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(t *testing.T, root string)
+	}{
+		{"folder deleted", func(t *testing.T, root string) {
+			removeAllForTest(t, filepath.Join(root, StateInProgress, "owned"))
+		}},
+		{"added again", func(t *testing.T, root string) { addAgain(t, root, "owned", StateTodo) }},
+		{"identity file deleted", func(t *testing.T, root string) {
+			removeAllForTest(t, filepath.Join(root, StateInProgress, "owned", TaskIdentityFile))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "tasks")
+			repo, identity := assignToForkC(t, root, "owned")
+			tc.damage(t, root)
+			_, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
+				AuthorityRepo: repo, Fork: identity, WorkspaceRoot: forkspace.Workspace(repo, "c"),
+				BaselineHead: strings.Repeat("c", 40), LeaseOwner: testLeaseOwner(),
+			})
+			var usage *ui.UsageError
+			if !errors.As(err, &usage) {
+				t.Fatalf("fork c's assignment = %v; want a drawn refusal", err)
+			}
+			out := usage.Render(ui.Palette{})
+			for _, want := range []string{"owned", "earlier folder", "coop fork rm c --force"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("fork c's refusal lacks %q:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
 // Every host command on a task a fork was assigned on an earlier folder refuses it and names the one
 // command that ends that assignment: deleting the fork. The assignment stays.
 func TestTaskCommandsOnAForkAssignmentOnAnEarlierFolderNameForkRm(t *testing.T) {

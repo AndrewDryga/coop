@@ -3,7 +3,7 @@ name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
 sources: [internal/tasks/lease_cmd.go, internal/tasks/discard.go, internal/forkctl/rm.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 Coop has FOUR separate authorities over a task and its checkout. Each answers a different question,
 each is held a different length of time, and each fails differently — conflating any two of them is
@@ -191,17 +191,20 @@ it once failed the whole scan, so no fork took any task. The fork's state still 
 assignment and its proposals (`ReadForkTaskStateSummary`, through `deletedFolderAssignment`),
 naming it in `DeletedTasks` so `coop fork rm` offers no `--loop` for it and does not promise to
 return it. A task whose folder is gone and not added again counts the same way, from the
-unvalidated record. The journaled discard ends either (`discardReplacedForkAssignment`, or the
+unvalidated record, also when that record is gone or another assignment's. The journaled discard ends either (`discardReplacedForkAssignment`, or the
 missing-task branch of `discardForkAssignment`, both through `endForkAssignment`): the record goes
 only while it is still that exact assignment (`isForkAssignment`), any folder there now stays as it
 is, and the index goes. Whether the folder was replaced is judged by `assignedFolderReplaced`: the
 assigned folder whose identity file alone was deleted (same inode) is still the assigned folder,
 and goes back to todo unticked like any other. A whole queue deleted and not added again still
 stops `coop fork rm`: the record's key (`LeaseAuthorityKey`) resolves the queue's real path, which
-is gone. The fork's own loop stops on such an assignment too, in `recoverForkAssignmentIndexes`. A
-box's task tools refuse it in words that name no host command.
+is gone. The fork's own loop stops on such an assignment instead of skipping it, in
+`recoverForkAssignmentIndexes` or `forkAssignmentCandidates`, with `ownEarlierFolderRefusal`: it
+names the task and `coop fork rm <fork> --force`. A box's task tools refuse it in words that name no
+host command.
 
 ## Changelog
+- 2026-12-12 — the owning fork's loop stop on an assignment of a deleted or replaced folder names the task and `coop fork rm <fork> --force` (`ownEarlierFolderRefusal`) (task 2026-12-12-name-the-next-command-when-a-fork-s-own-leftover). Checked assignment.go.
 - 2026-12-11 — other forks skip a task with a fork's assignment on an earlier folder instead of failing their whole scan; `coop fork rm --force` also ends an assignment whose task folder is gone and not added again; `ReplacedTasks` is now `DeletedTasks` (task 2026-12-11-keep-one-fork-s-leftover-record-from-stopping-ta). Checked assignment.go, discard.go, owner.go, lease.go and forkctl/rm.go.
 - 2026-12-11 — a fork's assignment on an earlier folder of its task now ends when the fork is deleted (`discardReplacedForkAssignment`); the host task commands name `coop fork rm <fork> --force` and a box still only reads the refusal (task 2026-12-11-let-a-command-clear-a-fork-assignment-whose-task). Checked cmd.go, discard.go, owner.go, session_claim.go and forkctl/rm.go.
 - 2026-12-11 — a claim on an earlier folder of its task (folder or queue deleted by hand and added again) is refused in words by the strict read and judged as the task's claim through `ReadTaskClaim` and `taskOwnerLock.readClaim`; a fork's stays refused (task 2026-12-11-a-claim-left-by-a-deleted-task-folder-blocks-cla). Checked owner.go, identity.go, cmd.go, audit.go, assignment.go, queue.go and session_claim.go.
