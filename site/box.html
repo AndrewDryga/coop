@@ -126,6 +126,7 @@
 <li class="reference-subsection"><a href="#one-url-inside-and-out">One URL inside and out</a></li>
 <li class="reference-subsection"><a href="#what-a-compose-file-may-do">What a Compose file may do</a></li>
 <li><a href="#dev-servers-in-your-browser">Dev servers in your browser</a></li>
+<li class="reference-subsection"><a href="#running-the-dev-server-yourself">Running the dev server yourself</a></li>
 <li><a href="#keeping-the-box-current">Keeping the box current</a></li>
 <li class="reference-subsection"><a href="#a-newer-coop-repairs-its-own-box">A newer co:op repairs its own box</a></li>
 <li class="reference-subsection"><a href="#stable-and-fresh-rebuilds">Stable and fresh rebuilds</a></li>
@@ -863,6 +864,27 @@ switch provider or account.</li>
 <li>A box restart, such as an account switch or a rebuild, takes the dev server down with the old
 box. The URL stays the same, so start the server again.</li>
 </ul>
+<h3 id="running-the-dev-server-yourself">Running the dev server yourself</h3>
+<p>Add the command that starts the dev server to <code>serve:</code>:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Running the dev server yourself code example" tabindex="0" data-copy-source=""><code class="language-yaml">serve:
+  ports: [3000]
+  command: npm run dev -- --host 0.0.0.0
+</code></pre></div>
+<p>Then run:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Running the dev server yourself code example" tabindex="0"><code class="language-bash">coop up --serve
+</code></pre></div>
+<p>In an open project, <code>coop up --serve</code> starts the <a href="#project-services">project services</a> as
+<code>coop up</code> does. It then runs the command in a box, as <code>coop run -- npm run dev -- --host 0.0.0.0</code>
+would: the box publishes the ports, gets the <code>COOP_SERVE_URL_&lt;port&gt;</code> variables and the project&#39;s
+network rules, and prints the URLs. The command&#39;s output streams to your terminal. Ctrl-C stops
+the box and leaves the services running, and <code>coop down</code> stops them. The exit status is the
+command&#39;s.</p>
+<p>A filtered box starts only the services its approved network rules name, on its own network, so in
+a filtered project the box starts them and <code>coop up --serve</code> skips <code>coop up</code>. An offline project
+starts no services.</p>
+<p><code>serve.command</code> is split into words like <code>gate:</code> and never runs through a shell. For pipes,
+variables or <code>&amp;&amp;</code>, put the steps in a script, or use <code>bash -c &#39;...&#39;</code>. It must be one line of at
+most 4096 bytes.</p>
 </section><section class="doc-section reference-section" id="keeping-the-box-current"><h2>Keeping the box current</h2>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Keeping the box current code example" tabindex="0"><code class="language-bash">coop update              # the binary, then the project&#39;s box image
 coop update --self-only  # only the coop binary

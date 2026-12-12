@@ -164,7 +164,7 @@
 <li><a href="#coop-fork-logs-show-a-forks-loop-output">coop fork logs</a></li>
 <li><a href="#coop-fork-path-print-a-forks-folder-path">coop fork path</a></li>
 <li><a href="#coop-fork-open-open-a-fork-in-your-editor">coop fork open</a></li>
-<li><a href="#coop-up-start-this-projects-services">coop up</a></li>
+<li><a href="#coop-up-start-this-projects-services-and-dev-server">coop up</a></li>
 <li><a href="#coop-down-stop-this-projects-services">coop down</a></li>
 <li><a href="#coop-doctor-check-that-the-boxs-isolation-works">coop doctor</a></li>
 <li><a href="#coop-approve-review-and-approve-this-projects-requested-access">coop approve</a></li>
@@ -1569,13 +1569,29 @@ EXAMPLES
   Uses COOP_EDITOR, your global Git editor or an available editor.
 
 EXAMPLES
-  coop fork open myfork</code></pre></div></section><section class="doc-section reference-section" id="coop-up-start-this-projects-services"><h2>coop up: start this project&#39;s services</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop up: start this project&#39;s services code example" tabindex="0"><code>Usage:
-  coop up
+  coop fork open myfork</code></pre></div></section><section class="doc-section reference-section" id="coop-up-start-this-projects-services-and-dev-server"><h2>coop up: start this project&#39;s services and dev server</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop up: start this project&#39;s services and dev server code example" tabindex="0"><code>Usage:
+  coop up [--serve]
 
   Starts the services in .agent/compose.yml, or the file set as box.compose in
   .agent/project.yaml, and waits until they are ready. Agents reach each
   service by its Compose name. Running it again is safe. Requires Docker with
   Compose support.
+
+OPTIONS
+  --serve  then run serve.command in a box, as coop run -- &lt;command&gt; does,
+           and print its output. Ctrl-C stops the box; the services keep
+           running. The exit status is the command&#39;s. In a filtered project
+           the box starts the services its approved rules name instead; in
+           an offline project, none.
+
+DEV SERVER: .agent/project.yaml
+  serve:
+    ports: [5173]                        # published at stable host ports
+    command: npm run dev -- --host 0.0.0.0
+
+  The command is split into words like gate:, never run by a shell; for
+  shell syntax, use bash -c &#39;...&#39;. The box gets each port&#39;s host URL in
+  COOP_SERVE_URL_&lt;port&gt; and prints the URLs as it starts.
 
 APPROVALS
   Coop asks at a terminal before a service may read a hidden secret file

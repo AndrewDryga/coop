@@ -758,6 +758,37 @@ Available on this host
 - A box restart, such as an account switch or a rebuild, takes the dev server down with the old
   box. The URL stays the same, so start the server again.
 
+### Running the dev server yourself
+
+Add the command that starts the dev server to `serve:`:
+
+```yaml
+serve:
+  ports: [3000]
+  command: npm run dev -- --host 0.0.0.0
+```
+
+Then run:
+
+```bash
+coop up --serve
+```
+
+In an open project, `coop up --serve` starts the [project services](#project-services) as
+`coop up` does. It then runs the command in a box, as `coop run -- npm run dev -- --host 0.0.0.0`
+would: the box publishes the ports, gets the `COOP_SERVE_URL_<port>` variables and the project's
+network rules, and prints the URLs. The command's output streams to your terminal. Ctrl-C stops
+the box and leaves the services running, and `coop down` stops them. The exit status is the
+command's.
+
+A filtered box starts only the services its approved network rules name, on its own network, so in
+a filtered project the box starts them and `coop up --serve` skips `coop up`. An offline project
+starts no services.
+
+`serve.command` is split into words like `gate:` and never runs through a shell. For pipes,
+variables or `&&`, put the steps in a script, or use `bash -c '...'`. It must be one line of at
+most 4096 bytes.
+
 ## Keeping the box current
 
 ```bash

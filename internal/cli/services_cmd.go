@@ -26,13 +26,36 @@ import (
 // file an in-box agent may have written on the HOST daemon. Every refusal below therefore names
 // the file and the exact violation rather than retrying around it.
 
+// upSyntax is coop up's usage line, and upOptions the options a mistyped one is measured against.
+const upSyntax = "coop up [--serve]"
+
+var upOptions = []string{"--serve"}
+
 func (a *app) cmdUp(args []string) (int, error) {
-	if err := rejectArgs("up", args); err != nil {
-		return 2, err
+	serve := false
+	for _, arg := range args {
+		switch arg {
+		case "--serve":
+			serve = true
+		default:
+			return 2, extraArgErr(arg, "coop up", upSyntax, upOptions)
+		}
 	}
 	repo, p, err := loadProject(a.cfg.RepoOverride)
 	if err != nil {
 		return -1, err
+	}
+	if !serve {
+		return a.upServices(repo, p, false)
+	}
+	return a.upServe(repo, p)
+}
+
+// upServices starts this project's Compose services and prints their URLs. For coop up --serve a
+// project without a Compose file has no services to start, which is no refusal.
+func (a *app) upServices(repo string, p *project.Project, serving bool) (int, error) {
+	if serving && box.ComposeFileAt(repo, p.ComposeRel()) == "" {
+		return 0, nil
 	}
 	if err := a.rt.EnsureDaemon(); err != nil {
 		return 1, reported("Could not start services",
