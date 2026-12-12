@@ -7,8 +7,34 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 )
+
+// A loop or editor session shares the dev server a person runs, and leaves out one that asks for
+// its own per run.
+func TestUsesEnvironmentInLoops(t *testing.T) {
+	uses := []ResolvedUse{
+		{Name: "shared", From: UseFromPath, Path: "/p", Use: project.Use{InLoops: project.LoopsShared}, Env: map[string]string{"A": "1"}},
+		{Name: "own", From: UseFromPath, Path: "/q", Use: project.Use{InLoops: project.LoopsPrivate}, Env: map[string]string{"B": "2"}},
+	}
+	env := usesEnvironment(uses, true)
+	if _, ok := env.Env["B"]; ok || env.Env["A"] != "1" || !reflect.DeepEqual(env.Private, []string{"own"}) {
+		t.Fatalf("loop environment = %+v", env)
+	}
+	if note := usesNote(env, true); !strings.Contains(note, "in_loops: private") || !strings.Contains(note, "own") {
+		t.Errorf("the run is not told: %q", note)
+	}
+	for kind, want := range map[forkspace.ExecutionKind]bool{
+		"": false, forkspace.ExecutionInteractive: false, forkspace.ExecutionForkInteractive: false,
+		forkspace.ExecutionLocalLoop: true, forkspace.ExecutionForkLoop: true, forkspace.ExecutionACP: true,
+		forkspace.ExecutionForkACP: true, forkspace.ExecutionRemoteSession: true, forkspace.ExecutionReview: true, forkspace.ExecutionGate: true,
+	} {
+		if got := loopOrSession(kind); got != want {
+			t.Errorf("loopOrSession(%q) = %v, want %v", kind, got, want)
+		}
+	}
+}
 
 func TestUsesEnvironmentNamesEachVariableTwice(t *testing.T) {
 	api := UsePort{ServePort: project.ServePort{Port: 5173, Name: "api"}, HostPort: 1} // port 1 never answers
@@ -16,10 +42,11 @@ func TestUsesEnvironmentNamesEachVariableTwice(t *testing.T) {
 		{Name: "server", From: UseFromPath, Path: "/p", Env: map[string]string{"API_URL": "http://localhost:1"}, Ports: []UsePort{api, api}},
 		{Name: "remote", From: UseFromOverride, URL: "https://x", Env: map[string]string{"X": "https://x"}},
 		{Name: "gone", Use: project.Use{Optional: true}},
-	})
+		{Name: "own", From: UseFromPath, Path: "/q", Use: project.Use{InLoops: project.LoopsPrivate}, Env: map[string]string{"OWN": "1"}},
+	}, false)
 	want := map[string]string{
 		"API_URL": "http://localhost:1", "COOP_USES_SERVER_API_URL": "http://localhost:1",
-		"X": "https://x", "COOP_USES_REMOTE_X": "https://x",
+		"X": "https://x", "COOP_USES_REMOTE_X": "https://x", "OWN": "1", "COOP_USES_OWN_OWN": "1",
 	}
 	if !reflect.DeepEqual(env.Env, want) || !reflect.DeepEqual(env.Ports, []int{1}) || !reflect.DeepEqual(env.Down, []string{"server"}) {
 		t.Fatalf("environment = %+v", env)

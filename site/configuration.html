@@ -943,7 +943,10 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 </tbody>
 </table></div></div>
 <p>In <code>coop fork ls --json</code>, the URLs are in <code>serve</code>, keyed by box port, and <code>services</code>, keyed by
-<code>&lt;service&gt;:&lt;port&gt;</code>, each present only when the workspace publishes one.</p>
+<code>&lt;service&gt;:&lt;port&gt;</code>, each present only when the workspace publishes one. <code>uses</code> holds each approved
+<a href="box.html#using-another-projects-dev-server"><code>uses:</code> dependency&#39;s</a> variables, keyed by its name and
+then by variable, the same on every workspace. While the dependencies are not approved, <code>uses</code> is
+left out and <code>problems</code> says so.</p>
 <p>Each fork&#39;s <code>status</code> also carries what the listing prints:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="JSON output table"><table class="ref">
 <thead>

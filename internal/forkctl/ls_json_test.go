@@ -1,6 +1,7 @@
 package forkctl
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
@@ -283,5 +285,55 @@ func TestForkLsJSONCarriesTheListingsFacts(t *testing.T) {
 	}
 	if strings.Contains(raw, `"reported_cost_usd"`) || strings.Contains(raw, `"start_error"`) || strings.Contains(raw, `"last_loop"`) {
 		t.Errorf("a fact nobody recorded is present: %s", raw)
+	}
+}
+
+// coop fork ls --json lists each approved uses: dependency's variables on every workspace.
+func TestForkLsJSONListsUses(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("uses:\n  api:\n    repo: github.com/acme/api\n    env: {API_URL: api}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := box.SetUsesOverride(repo, "api", "", "https://api.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	listing := func() string {
+		return captureStdout(t, func() {
+			if code, err := (&Control{cfg: &config.Config{RepoOverride: repo}}).ForkLs([]string{"--json"}); code != 0 || err != nil {
+				t.Fatalf("fork ls --json: (%d, %v)", code, err)
+			}
+		})
+	}
+	if out := listing(); strings.Contains(out, `"uses"`) || !strings.Contains(out, "uses: not approved; run coop approve") {
+		t.Fatalf("unapproved uses listed: %s", out)
+	}
+	p, err := project.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := box.ReviewUses(context.Background(), repo, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := review.Approve(); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Workspaces []struct {
+			Uses map[string]map[string]string `json:"uses"`
+		} `json:"workspaces"`
+	}
+	if err := json.Unmarshal([]byte(listing()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Workspaces) != 1 || got.Workspaces[0].Uses["api"]["API_URL"] != "https://api.example.com" {
+		t.Errorf("uses = %+v", got.Workspaces)
 	}
 }

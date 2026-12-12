@@ -878,7 +878,7 @@ uses:
 | `path` | A folder to look in first, relative to the consumer. | none |
 | `start` | `auto`: `coop up` starts the producer's dev server. `never`: only read its values. | `never` |
 | `optional` | `true`: a missing producer leaves the variables unset instead of stopping. | `false` |
-| `in_loops` | What a loop or editor session uses: `shared`, the dev server you run, or `private`, its own. | `shared` |
+| `in_loops` | What a loop or editor session uses: `shared`, the dev server you run, or `private`, one of its own, which co:op doesn't start yet. See [loops, editor sessions and forks](#loops-editor-sessions-and-forks). | `shared` |
 | `env` | The variables the consumer gets, each a port name, a `provides` name, or a template over them. | none |
 
 A value that is a single name, such as `api` or `9000`, is that port's URL or that `provides`
@@ -956,6 +956,19 @@ service's own container, so a service reaches a producer only at an address you 
 
 When a dependency's dev server isn't running as a box starts, the variables are still set, and
 the box's instructions name the dependency.
+
+#### Loops, editor sessions and forks
+
+A loop, a review or an editor session never starts a producer. With `in_loops: shared`, the
+default, it uses the dev server you run: it gets the variables, and when the producer isn't
+running, its instructions say so. With `in_loops: private`, the dependency is meant to get a dev
+server of its own for each run. co:op doesn't start one yet, so such a run gets none of that
+dependency's variables, and its instructions say so. `coop up`, `coop run` and an agent you start
+in a terminal always use the shared one.
+
+A fork of the consumer uses the main checkout's dependencies: the same `coop uses set` answers, the
+same approval, and `path:` relative to the main checkout. A fork of the producer has ports of its
+own; to use it, point at it with `coop uses set <name> <fork folder>`.
 
 #### Approving dependencies
 

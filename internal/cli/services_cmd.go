@@ -93,7 +93,7 @@ func (a *app) upServices(repo string, p *project.Project, serving bool) (int, er
 	}
 	// A start waits only for another start of this checkout's services, except on a host without
 	// kernel filesystem protection, where it still waits for the boxes working here (LockComposeStart).
-	usesCtx := box.WithUsesEnvironment(context.Background(), box.ResolveUsesEnvironment(context.Background(), repo, p))
+	usesCtx := box.WithUsesEnvironment(context.Background(), box.ResolveUsesEnvironment(context.Background(), repo, p, ""))
 	start, err := box.LockComposeStart(usesCtx, a.rt, repo)
 	if err != nil {
 		return 1, reported("Could not start services", sentence(firstLine(err)), "Run coop up again.")

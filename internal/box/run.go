@@ -767,7 +767,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if usesCtx == nil {
 			usesCtx = context.Background()
 		}
-		usesEnv = ResolveUsesEnvironment(usesCtx, policyRepo, p)
+		usesEnv = ResolveUsesEnvironment(usesCtx, policyRepo, p, spec.ActivityKind)
 	}
 	// MCP assembly may replace cfg with a generated snapshot later. Mount authority still protects
 	// the operator's original config and MCP source, not merely that disposable copy.

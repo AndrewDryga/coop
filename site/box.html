@@ -1013,7 +1013,7 @@ uses:
 </tr>
 <tr>
 <td><code>in_<wbr/>loops</code></td>
-<td>What a loop or editor session uses: <code>shared</code>, the dev server you run, or <code>private</code>, its own.</td>
+<td>What a loop or editor session uses: <code>shared</code>, the dev server you run, or <code>private</code>, one of its own, which co:op doesn&#39;t start yet. See <a href="#loops-editor-sessions-and-forks">loops, editor sessions and forks</a>.</td>
 <td><code>shared</code></td>
 </tr>
 <tr>
@@ -1082,6 +1082,16 @@ reach your computer, and the box&#39;s instructions say so. A Compose service&#3
 service&#39;s own container, so a service reaches a producer only at an address you give it yourself.</p>
 <p>When a dependency&#39;s dev server isn&#39;t running as a box starts, the variables are still set, and
 the box&#39;s instructions name the dependency.</p>
+<h4 id="loops-editor-sessions-and-forks">Loops, editor sessions and forks</h4>
+<p>A loop, a review or an editor session never starts a producer. With <code>in_loops: shared</code>, the
+default, it uses the dev server you run: it gets the variables, and when the producer isn&#39;t
+running, its instructions say so. With <code>in_loops: private</code>, the dependency is meant to get a dev
+server of its own for each run. co:op doesn&#39;t start one yet, so such a run gets none of that
+dependency&#39;s variables, and its instructions say so. <code>coop up</code>, <code>coop run</code> and an agent you start
+in a terminal always use the shared one.</p>
+<p>A fork of the consumer uses the main checkout&#39;s dependencies: the same <code>coop uses set</code> answers, the
+same approval, and <code>path:</code> relative to the main checkout. A fork of the producer has ports of its
+own; to use it, point at it with <code>coop uses set &lt;name&gt; &lt;fork folder&gt;</code>.</p>
 <h4 id="approving-dependencies">Approving dependencies</h4>
 <p><code>uses:</code> is in the repository, so an agent can change it. <code>coop approve</code> lists each dependency: its
 repository, the checkout or URL it resolved to, its <code>start</code> and <code>in_loops</code> policy, and the host

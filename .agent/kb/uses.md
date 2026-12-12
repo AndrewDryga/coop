@@ -2,7 +2,7 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, and what coop approve records for it
 subsystem: box/services
-sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go]
+sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go]
 updated: 2026-12-12
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -51,7 +51,16 @@ with the sidecar entries into one variable) plus `--add-host host.docker.interna
 That reaches the host's loopback on Docker Desktop and OrbStack only; a filtered box can't reach
 the host at all (protected range), so it only gets the variables and an instruction note.
 
+Loops and sessions: `ResolveUsesEnvironment` takes the run's `ExecutionKind`; anything but "",
+interactive and fork-interactive is a loop, review or editor session (`loopOrSession`). Box runs
+never start producers, so `in_loops: shared` needs nothing more than the down note. `private` is
+NOT implemented as a per-run stack: such a run drops that dependency's variables and its note says
+so (decision recorded in the task's decision.md). `coop fork ls --json` puts the approved values
+under `uses` on every workspace (forkctl `usesValues`), only when `services` is asked for, since it
+runs git on each producer.
+
 ## Changelog
 - 2026-12-12 — created with the uses: config and resolution commits; verified against the sources.
 - 2026-12-12 — start: auto, readiness, the cycle check and coop down --with-deps.
 - 2026-12-12 — the environment in boxes and services, and the open-box forwarders.
+- 2026-12-12 — loops, editor sessions, forks and the uses field of coop fork ls --json.

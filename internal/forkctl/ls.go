@@ -1,7 +1,9 @@
 package forkctl
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -262,14 +264,23 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		LastChecks *lastChecks `json:"last_checks,omitempty"`
 	}
 	type workspace struct {
-		Name     string            `json:"name"`
-		Path     string            `json:"path"`
-		Serve    map[string]string `json:"serve,omitempty"`
-		Services map[string]string `json:"services,omitempty"`
-		Status   *forkJSONStatus   `json:"status,omitempty"`
+		Name     string                       `json:"name"`
+		Path     string                       `json:"path"`
+		Serve    map[string]string            `json:"serve,omitempty"`
+		Services map[string]string            `json:"services,omitempty"`
+		Uses     map[string]map[string]string `json:"uses,omitempty"`
+		Status   *forkJSONStatus              `json:"status,omitempty"`
 	}
-	out := []workspace{{Name: "root", Path: repo, Serve: serveURLs(repo), Services: svcURLs(repo)}}
 	var problems []string
+	// A fork resolves its dependencies as the main checkout does, so every workspace has the same.
+	var uses map[string]map[string]string
+	if services && len(p.Uses) > 0 {
+		var err error
+		if uses, err = usesValues(repo, p); err != nil {
+			problems = append(problems, "uses: "+err.Error())
+		}
+	}
+	out := []workspace{{Name: "root", Path: repo, Serve: serveURLs(repo), Services: svcURLs(repo), Uses: uses}}
 	projectSnapshot := tasks.ReadProjectSnapshot(repo, nil)
 	nameSet := map[string]bool{}
 	lifecycleNames, err := forkspace.LifecycleNames(repo)
@@ -322,7 +333,7 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		} else {
 			status.LastChecks = last
 		}
-		out = append(out, workspace{Name: n, Path: ws, Serve: serveURLs(ws), Services: svcURLs(ws), Status: status})
+		out = append(out, workspace{Name: n, Path: ws, Serve: serveURLs(ws), Services: svcURLs(ws), Uses: uses, Status: status})
 		for _, problem := range status.Problems {
 			problems = append(problems, "fork "+n+": "+problem)
 		}
@@ -393,4 +404,22 @@ func forkUpdatedAt(repo, ws string) time.Time {
 		later(fi.ModTime())
 	}
 	return latest
+}
+
+// usesValues is each approved uses: dependency's variables, as a box gets them.
+func usesValues(repo string, p *project.Project) (map[string]map[string]string, error) {
+	review, err := box.ReviewUses(context.Background(), repo, p)
+	if err != nil {
+		return nil, err
+	}
+	if review.Pending() {
+		return nil, errors.New("not approved; run coop approve")
+	}
+	values := map[string]map[string]string{}
+	for _, use := range review.Uses {
+		if !use.Missing() {
+			values[use.Name] = use.Env
+		}
+	}
+	return values, nil
 }

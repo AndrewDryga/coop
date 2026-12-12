@@ -428,7 +428,10 @@ Most commands that change state report success or failure through exit codes, no
 | `coop sessions doctor --json`, `coop sessions quiescence --json` | The session service's check, and its queued and running work. |
 
 In `coop fork ls --json`, the URLs are in `serve`, keyed by box port, and `services`, keyed by
-`<service>:<port>`, each present only when the workspace publishes one.
+`<service>:<port>`, each present only when the workspace publishes one. `uses` holds each approved
+[`uses:` dependency's](box.md#using-another-projects-dev-server) variables, keyed by its name and
+then by variable, the same on every workspace. While the dependencies are not approved, `uses` is
+left out and `problems` says so.
 
 Each fork's `status` also carries what the listing prints:
 
