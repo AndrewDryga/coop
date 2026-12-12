@@ -253,10 +253,11 @@ func (a *app) offerServiceRules(ctx context.Context, repo string, services *box.
 	if err != nil {
 		return 1, fmt.Errorf("the rules are in %s, but they were not approved: %w\n\n  Review them: coop approve", project.File, err)
 	}
-	if !review.AddsOnly(services) {
+	if changed := review.BeyondOffer(services); len(changed) != 0 {
 		// The answer covers what the question showed, so a yes never carries a later edit along.
-		err := review.Discard(context.WithoutCancel(ctx))
-		return 1, errors.Join(errors.New("this project's files changed after that question, so nothing was approved\n\n  Review them: coop approve"), err, review.Close())
+		refused := ui.CommandFailed(ui.List(changed, "and")+" changed after that question, so nothing was approved",
+			"The rules Coop added stay in "+project.File+".", [2]string{"Review it:", "coop approve"})
+		return 1, errors.Join(refused, review.Discard(context.WithoutCancel(ctx)), review.Close())
 	}
 	return reportNetChange(errors.Join(review.Commit(ctx), review.Close()), serviceRulesApproved)
 }

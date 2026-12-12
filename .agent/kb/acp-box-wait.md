@@ -2,7 +2,7 @@
 name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
-sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/services.go, internal/cli/services_cmd.go]
+sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
 updated: 2026-12-11
 ---
 
@@ -180,9 +180,12 @@ A services refusal comes in parts (`box.ServicesNeedRules`), since a thread cann
 whole: Zed does not wrap a code block. `acpBoxWaitText` shows the reason as text and only `coop approve` as a
 block, and the terminal and the agent log keep `Error()`. `coop approve` has nothing to approve in that state, so
 it asks the same check (`box.ProjectServicesRefusal`) and offers the rules (`offerServiceRules`). Yes writes first
-and reviews after, so `ProjectNetworkApproval.AddsOnly` checks the review against the rules shown and the
-definitions pinned before the question: a box can edit either while the question waits. A service with no stated
-port is left out of `Offer()`; with none to offer it asks nothing and prints the paste text. Any one approved
+and reviews after, so `ProjectNetworkApproval.BeyondOffer` checks every field the review's `After` saves
+against its `Before` plus the rules shown, over the definitions pinned before the question: a box can edit
+the project while the question waits, `box.secrets` and an approved `box.ssh` host included, and a deleted
+marker would be re-anchored. Anything else is named in the refusal, and nothing is approved. A new `box.ssh`
+host has no pinned keys, so `SSHPlan.Settled` leaves it out of both and the yes leaves it pending. A service
+with no stated port is left out of `Offer()`; with none to offer it asks nothing and prints the paste text. Any one approved
 service rule ends the refusal, so a service left out does not keep the box blocked.
 
 Readiness asks about those five things only, on purpose, and about the file first: read as a file that
@@ -274,6 +277,9 @@ to keep this rather than start the adapter with hooks off. It reaches a project 
 a file that no longer loads too, since nothing can read that request.
 
 ## Changelog
+- 2026-12-11 — `AddsOnly` became `BeyondOffer`: it compares every saved approval field, so a `box.secrets`,
+  `box.ssh` or marker change during the offer is refused by name; `TestBeyondOfferNamesEveryFieldTheOfferDidNotShow`
+  fails on a new `networkstate.Approval` field it does not compare.
 - 2026-12-11 — a lent warm box that ends by itself before it serves skips `ChildFailed` (`Child.Warm`); covered by
   `TestAWarmChildThatDiesBeforeItServesIsNotAFailedStart`.
 - 2026-11-30 — the `q` word is gone with box.ssh `approve: always`: the descriptor carries one-byte words only.

@@ -705,6 +705,10 @@ to add and approve their rules:</p>
 <ul>
 <li>If you answer yes, <code>coop approve</code> writes the rules under <code>box.egress_rules</code>, keeping the file&#39;s
 comments and order. If you answer no, nothing changes.</li>
+<li>A yes approves only those rules. If anything else the approval covers changes while the question
+waits, such as <code>box.secrets</code> or an approved <code>box.ssh</code> host, the command names the change and
+approves nothing. The added rules stay in the file, and the next <code>coop approve</code> reviews them with
+the change.</li>
 <li>A service that declares no TCP port gets no guessed port. You need to finish its rule yourself.</li>
 <li>With no terminal, the command asks nothing and writes nothing. The command shows the rules and
 <code>box.network: false</code>, and exits non-zero.</li>

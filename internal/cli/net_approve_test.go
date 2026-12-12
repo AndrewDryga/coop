@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -627,32 +628,25 @@ func TestApproveNeverGuessesAPort(t *testing.T) {
 }
 
 // The file a yes writes to is one a box can edit while the question waits. The person saw only the
-// rules on screen and the services as they were, so anything else stops the approval.
+// rules on screen and the services as they were, so anything else stops the approval, named.
 func TestApproveDoesNotCarryALaterEditAlong(t *testing.T) {
-	for name, edit := range map[string]func(t *testing.T, repo string){
-		"another rule": func(t *testing.T, repo string) {
-			if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte(approveOtherRule), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"another definition": func(t *testing.T, repo string) {
-			if err := os.WriteFile(filepath.Join(repo, ".agent", "compose.yml"), []byte("services:\n  db:\n    image: example/other:1\n    expose: [\"5432\"]\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"another port": func(t *testing.T, repo string) {
-			if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("box:\n  egress_rules:\n    - to: {service: \"db\"}\n      protocol: tcp\n      ports: [22]\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		},
+	for name, test := range map[string]struct {
+		file, body, changed string
+	}{
+		"another rule":       {"project.yaml", approveOtherRule, "box.egress_rules"},
+		"another definition": {"compose.yml", "services:\n  db:\n    image: example/other:1\n    expose: [\"5432\"]\n", `Compose service "db"`},
+		"another port":       {"project.yaml", "box:\n  egress_rules:\n    - to: {service: \"db\"}\n      protocol: tcp\n      ports: [22]\n", "box.egress_rules"},
+		"a secret":           {"project.yaml", "box:\n  secrets:\n    GH_TOKEN:\n      - GET https://api.github.com/user\n", "box.secrets"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, repo := servicesProject(t, "", approveCompose)
 			code, _, _, err := runApprove(t, a, repo, func(string) bool {
-				edit(t, repo)
+				if err := os.WriteFile(filepath.Join(repo, ".agent", test.file), []byte(test.body), 0o600); err != nil {
+					t.Fatal(err)
+				}
 				return true
 			})
-			if code != 1 || err == nil || !strings.Contains(err.Error(), "nothing was approved") {
+			if code != 1 || err == nil || !strings.HasPrefix(usageBlock(t, err), "\n✗ "+test.changed+" changed after that question, so nothing was approved\n") {
 				t.Fatalf("code=%d err=%v", code, err)
 			}
 			access, err := box.ProjectNetworkAccess(t.Context(), a.cfg, repo)
@@ -660,6 +654,108 @@ func TestApproveDoesNotCarryALaterEditAlong(t *testing.T) {
 				t.Fatalf("approval=%+v pending=%v err=%v, want nothing approved", access.Approval, access.Pending, err)
 			}
 		})
+	}
+}
+
+// A yes to the service rules saves box.secrets and box.ssh with them, and that question shows neither:
+// it covers them only as they were approved. An edit to either while it waits stops the approval, names
+// what changed, and keeps the approval as it was; with no edit the rules are saved beside them.
+func TestApproveServiceRulesNeverSaveASecretsOrSSHEdit(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	const secretsBlock = "  secrets:\n    GH_TOKEN:\n      - GET https://api.github.com/user\n"
+	sshBlock := "  ssh:\n    - host: git.example.com\n      user: deploy\n      key: " + testSSHKeyA.Fingerprint + "\n"
+	wider := strings.Replace(secretsBlock, "      - GET", "      - POST https://api.github.com/gists\n      - GET", 1)
+	anyUser := strings.Replace(sshBlock, "      user: deploy\n", "", 1)
+	for name, test := range map[string]struct {
+		edit    string // project.yaml during the question, "" for no edit
+		gone    string // a file the question's wait removes, "" for none
+		changed string // what the refusal names, "" when the yes saves
+	}{
+		"unchanged":  {},
+		"secrets":    {edit: "box:\n" + wider + sshBlock, changed: "box.secrets"},
+		"ssh":        {edit: "box:\n" + secretsBlock + anyUser, changed: "box.ssh"},
+		"both":       {edit: "box:\n" + wider + anyUser, changed: "box.secrets and box.ssh"},
+		"no secrets": {edit: "box:\n" + sshBlock, changed: "box.secrets"},
+		// As after git clean -x: approving now would move the approval to a new marker, which a review
+		// explains and this question does not.
+		"marker": {gone: networkstate.ProjectApprovalMarker, changed: networkstate.ProjectApprovalMarker},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, repo := servicesProject(t, "box:\n"+secretsBlock+sshBlock, approveCompose)
+			secrets := map[string][]string{"GH_TOKEN": {"GET https://api.github.com/user"}}
+			grant := networkstate.SSHGrant{Host: "git.example.com", Port: 22, User: "deploy", Key: testSSHKeyA.Fingerprint,
+				UseKey: testSSHKeyA.Fingerprint, HostKeys: []string{networkstate.HostKeyLine(newHostKey(t))}}
+			store, err := networkstate.Open(networkRoot(t), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			review, err := store.ReviewApproval(repo, egress.Filtered, nil, nil, nil, secrets, []networkstate.SSHGrant{grant})
+			if err == nil {
+				err = store.Approve(t.Context(), repo, egress.Filtered, nil, nil, nil, secrets, []networkstate.SSHGrant{grant}, review.Digest)
+			}
+			if err = errors.Join(err, store.Close()); err != nil {
+				t.Fatal(err)
+			}
+			approved, err := box.ProjectNetworkAccess(t.Context(), a.cfg, repo)
+			if err != nil || approved.Pending != nil || approved.Approval == nil {
+				t.Fatalf("the fixture is not approved: %+v, %v", approved.Pending, err)
+			}
+
+			code, asked, out, err := runApprove(t, a, repo, func(string) bool {
+				if test.edit != "" {
+					writeProjectFile(t, repo, test.edit)
+				}
+				if test.gone != "" {
+					if err := os.Remove(filepath.Join(repo, test.gone)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return true
+			})
+			if len(asked) != 1 || asked[0] != serviceRulesPrompt {
+				t.Fatalf("asked %q, want only the service rules\n%s", asked, out)
+			}
+			access, accessErr := box.ProjectNetworkAccess(t.Context(), a.cfg, repo)
+			if accessErr != nil || access.Approval == nil {
+				t.Fatalf("approval %+v, %v", access.Approval, accessErr)
+			}
+			if test.changed == "" {
+				if code != 0 || err != nil || access.Pending != nil || len(access.Approval.Envelope) != 1 ||
+					!reflect.DeepEqual(access.Approval.Secrets, approved.Approval.Secrets) || !reflect.DeepEqual(access.Approval.SSH, approved.Approval.SSH) {
+					t.Fatalf("code=%d err=%v pending=%v saved %+v", code, err, access.Pending, access.Approval)
+				}
+				return
+			}
+			want := "\n✗ " + test.changed + " changed after that question, so nothing was approved\n\n" +
+				"      The rules Coop added stay in .agent/project.yaml.\n\n" +
+				"  Review it: coop approve\n"
+			if code != 1 || err == nil || usageBlock(t, err) != want {
+				t.Fatalf("code=%d err=%v, want\n%s", code, err, want)
+			}
+			if !reflect.DeepEqual(access.Approval, approved.Approval) || access.Pending == nil {
+				t.Fatalf("saved %+v pending %v, want the approval as it was", access.Approval, access.Pending)
+			}
+			if file, _ := os.ReadFile(filepath.Join(repo, ".agent", "project.yaml")); !strings.Contains(string(file), "{service: \"db\"}") {
+				t.Errorf("the added rule is not in project.yaml:\n%s", file)
+			}
+		})
+	}
+}
+
+// An approval whose yes left a box.ssh host out (it names no key) is still the approval the service rules
+// start from: that host's grant is in neither, so the offer saves, and the host stays pending.
+func TestApproveServiceRulesAfterAnSSHHostWasLeftOut(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	a, repo := servicesProject(t, approveOtherRule+"  ssh:\n    - host: git.example.com\n", approveCompose)
+	code, asked, out, err := runApprove(t, a, repo, func(string) bool { return true })
+	if code != 0 || err != nil || len(asked) != 2 || asked[0] != netApprovePrompt || asked[1] != serviceRulesPrompt ||
+		!strings.Contains(out, "✓ "+serviceRulesApproved) {
+		t.Fatalf("code=%d err=%v asked=%q out=%s", code, err, asked, out)
+	}
+	access, err := box.ProjectNetworkAccess(t.Context(), a.cfg, repo)
+	if err != nil || access.Approval == nil || len(access.Approval.Envelope) != 2 || len(access.Approval.SSH) != 0 ||
+		access.Pending == nil || !strings.Contains(access.Pending.Reason, "SSH") {
+		t.Fatalf("saved %+v pending %+v err %v", access.Approval, access.Pending, err)
 	}
 }
 

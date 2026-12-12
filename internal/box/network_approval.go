@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -441,24 +441,71 @@ func (a *ProjectNetworkApproval) Discard(ctx context.Context) error {
 	return a.store.DiscardUnapprovedReview(ctx, a.project)
 }
 
-// AddsOnly reports whether this review would grant what offer showed a person and nothing else, over the
-// same service definitions. The rules are written after the person answers, and a box can edit the
-// project's files while the question waits, so a yes covers only this and never a later edit.
-func (a *ProjectNetworkApproval) AddsOnly(offer *ServicesNeedRules) bool {
-	if a == nil || a.store == nil || offer == nil || a.mode != egress.Filtered || !maps.Equal(a.services, offer.digests) {
-		return false
+// BeyondOffer names what a Commit of this review would save that offer did not show a person, such as
+// box.secrets, or nil when it saves the approval the review starts from with only the offered rules
+// added, over the service definitions offer pinned. The rules are written after the person answers,
+// and a box can edit the project's files while the question waits, so a yes covers only the offer and
+// never a later edit. Every field of the saved approval is compared.
+func (a *ProjectNetworkApproval) BeyondOffer(offer *ServicesNeedRules) []string {
+	if a == nil || a.store == nil || offer == nil || a.review.After == nil {
+		return []string{"This project's files"}
 	}
-	add, remove := NetworkRuleDiff(approvedEnvelope(a.review.Before), a.requests)
-	if len(remove) != 0 {
-		return false
+	before, after := a.review.Before, a.review.After
+	if before == nil { // a first approval starts from nothing, under the identity this review made
+		before = &networkstate.Approval{Version: after.Version, ProjectID: after.ProjectID, ProjectAnchor: after.ProjectAnchor,
+			Posture: egress.Filtered}
 	}
-	offered := offer.Offer()
-	want := make([]egress.Rule, 0, len(offered))
+	var changed []string
+	if after.Posture != egress.Filtered || after.Posture != before.Posture {
+		changed = append(changed, "box.egress")
+	}
+	// Features come from the rules alone, so a change to them is a change to box.egress_rules.
+	if !offeredRulesOnly(before.Envelope, after.Envelope, offer.Offer()) || !sameJSON(before.Features, after.Features) {
+		changed = append(changed, "box.egress_rules")
+	}
+	if !sameJSON(before.Secrets, after.Secrets) {
+		changed = append(changed, "box.secrets")
+	}
+	if !sameJSON(before.SSH, after.SSH) {
+		changed = append(changed, "box.ssh")
+	}
+	// Before has no service rules, or there would be no offer, so the definitions saved are offer's. A
+	// dependency's name is whatever the Compose file says, so it is quoted.
+	var services []string
+	for name, digest := range after.Services {
+		if shown, ok := offer.digests[name]; !ok || shown != digest {
+			services = append(services, name)
+		}
+	}
+	for name := range offer.digests {
+		if _, ok := after.Services[name]; !ok {
+			services = append(services, name)
+		}
+	}
+	slices.Sort(services)
+	for _, name := range services {
+		changed = append(changed, "Compose service "+strconv.Quote(name))
+	}
+	if after.Version != before.Version || after.ProjectID != before.ProjectID || after.ProjectAnchor != before.ProjectAnchor {
+		changed = append(changed, networkstate.ProjectApprovalMarker)
+	}
+	return changed
+}
+
+// offeredRulesOnly reports whether after is before with the offered service rules added and nothing
+// else, compared in the canonical form an approval stores.
+func offeredRulesOnly(before, after []egress.Rule, offered []ServiceDraft) bool {
+	rules := make([]egress.Rule, 0, len(offered))
 	for _, draft := range offered {
-		want = append(want, egress.Rule{To: egress.Destination{Service: draft.Name}, Protocol: "tcp", Ports: draft.Ports})
+		rules = append(rules, egress.Rule{To: egress.Destination{Service: draft.Name}, Protocol: "tcp", Ports: draft.Ports})
 	}
+	want, err := egress.NormalizeRules(rules)
+	if err != nil {
+		return false
+	}
+	add, remove := NetworkRuleDiff(before, after)
 	extra, missing := NetworkRuleDiff(want, add)
-	return len(extra) == 0 && len(missing) == 0
+	return len(remove) == 0 && len(extra) == 0 && len(missing) == 0
 }
 
 func (a *ProjectNetworkApproval) Close() error {

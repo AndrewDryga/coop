@@ -524,6 +524,10 @@ to add and approve their rules:
 
 - If you answer yes, `coop approve` writes the rules under `box.egress_rules`, keeping the file's
   comments and order. If you answer no, nothing changes.
+- A yes approves only those rules. If anything else the approval covers changes while the question
+  waits, such as `box.secrets` or an approved `box.ssh` host, the command names the change and
+  approves nothing. The added rules stay in the file, and the next `coop approve` reviews them with
+  the change.
 - A service that declares no TCP port gets no guessed port. You need to finish its rule yourself.
 - With no terminal, the command asks nothing and writes nothing. The command shows the rules and
   `box.network: false`, and exits non-zero.
