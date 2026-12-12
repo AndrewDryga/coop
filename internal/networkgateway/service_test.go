@@ -120,9 +120,7 @@ func TestRuntimeLivenessSurvivesProxyTimeoutAndEndsWithGuard(t *testing.T) {
 	check("live", true)
 	g.setProxyReady(false)
 	check("ready", false)
-	for range envoyAdminTimeoutLimit {
-		check("live", true)
-	}
+	check("live", true)
 	g.setProxyReady(true)
 	check("ready", true)
 	g.stopReady()
@@ -345,14 +343,25 @@ func TestEnvoyHealthIsPrivateBoundedAndNotRedirectable(t *testing.T) {
 	}
 }
 
+// A loaded host held Envoy's admin reply past its deadline for a few seconds and the third timeout
+// in a row ended the guard, and with it two projects' long runs (2026-12-11). A stall of a minute
+// now only marks the proxy unready; timeouts end the guard once they last envoyAdminPatience.
 func TestEnvoyHealthWatchRetriesConsecutiveTimeouts(t *testing.T) {
+	if envoyAdminTimeoutLimit < 120 {
+		t.Fatalf("the guard ends after %d admin timeouts in a row, less than two minutes of checks", envoyAdminTimeoutLimit)
+	}
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*HeartbeatInterval)
-		defer cancel()
-		replies := []error{
-			context.DeadlineExceeded, context.DeadlineExceeded, nil,
-			context.DeadlineExceeded, context.DeadlineExceeded, context.DeadlineExceeded,
+		stall := 60
+		var replies []error
+		for range stall {
+			replies = append(replies, context.DeadlineExceeded)
 		}
+		replies = append(replies, nil)
+		for range envoyAdminTimeoutLimit {
+			replies = append(replies, context.DeadlineExceeded)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(len(replies)+5)*HeartbeatInterval)
+		defer cancel()
 		probes := 0
 		health := &envoyHealth{clock: testBootClock(), client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			probes++
@@ -366,8 +375,13 @@ func TestEnvoyHealthWatchRetriesConsecutiveTimeouts(t *testing.T) {
 		})}}
 		var readiness []bool
 		err := health.watch(ctx, func(ready bool) { readiness = append(readiness, ready) })
-		if !errors.Is(err, envoyAdminTimeout) || !slices.Equal(readiness, []bool{false, false, true, false, false, false}) {
-			t.Fatalf("watch recorded readiness %v and ended with %v", readiness, err)
+		if !errors.Is(err, envoyAdminTimeout) || probes != len(replies) {
+			t.Fatalf("watch stopped after %d of %d probes with %v", probes, len(replies), err)
+		}
+		for i, ready := range readiness {
+			if ready != (i == stall) {
+				t.Fatalf("probe %d published readiness %t", i+1, ready)
+			}
 		}
 	})
 }

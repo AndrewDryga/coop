@@ -86,10 +86,18 @@ and retried forever (`TestGuardFlowOutlivesTheAdmissionBudget`,
 Envoy's private admin readiness check has a 750 ms deadline. A timeout during a run makes
 readiness unavailable. Startup still requires readiness. The host watches guard liveness while
 forwarding health is degraded, so it can retain observations through the recovery window. A valid
-reply restores readiness and resets the count. The third consecutive timeout ends the guard, as
-does a failed admin reply or an observed child exit. Probes grant no forwarding authority. The controller heartbeat and policy checks continue during the retry window.
+reply restores readiness and resets the count. `envoyAdminTimeoutLimit` timeouts in a row (180, three
+minutes of one-a-second checks, `envoyAdminPatience`) end the guard; a failed admin reply or an
+observed child exit ends it at once. Probes grant no forwarding authority. The controller heartbeat and policy checks continue during the retry window.
 The terminal observation records a fixed proxy stop reason so `coop net inspect` can tell a repeated
-timeout from a failed admin check or an observed exit.
+timeout from a failed admin check or an observed exit. Until 2026-12-11 the third timeout ended the
+guard: within four minutes that day a coop loop box and an immersive-server dev server (run
+`9b0bacec`, 20 minutes old, the host awake per `pmset -g log`) ended with `envoy_admin_timeout`, and
+two more coop boxes stopped at the same minute, so a loaded host, not one hung proxy, held the admin
+replies back. Checks are counted rather than timed, so a sleep adds none. The host's message for a
+run its watch ends names `coop net inspect <run>` (`gatewayLivenessLost`). The controller's own
+4 s `HeartbeatTimeout` on the guard's heartbeat is the next tight bound a stall can reach; it was
+not changed (`TestEnvoyHealthWatchRetriesConsecutiveTimeouts`).
 
 The host's watch (`filteredExecution.watch`) runs `coop-net watch` in the guard once a second, with a
 6 s deadline per probe. It sorts each failed probe by who failed. If `coop-net watch` ran and found the
@@ -486,6 +494,9 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-12-11 — the guard waits out 3 minutes of Envoy admin timeouts instead of 3 checks; found
+  from run `9b0bacec`'s record and its neighbours in the network state folder (task
+  2026-12-11-start-the-project-s-dev-server-with-coop-up-serv). The gateway image changed with it.
 - 2026-12-11 — the wall-clock seam returns Unix nanoseconds; the watch tests cover a 9 s awake turn,
   a wall clock set back and a reported failure before a sleep. The cause of the night's misses is
   marked as not measured.

@@ -702,7 +702,16 @@ func (g *GuardRuntime) Run(ctx context.Context) (result error) {
 	}
 }
 
-const envoyAdminTimeoutLimit = 3
+// envoyAdminTimeoutLimit is how many admin checks in a row may time out before the guard ends: about
+// envoyAdminPatience of awake time at one check per HeartbeatInterval, the patience the host's watch
+// gives a Docker that does not answer. A loaded host can hold Envoy's admin reply past its deadline
+// for seconds; readiness reads unavailable meanwhile and the kernel still refuses whatever the guard
+// has not admitted. Ending at the third timeout ended runs of two projects within four minutes of
+// each other (2026-12-11). Checks are counted, not timed, so a host's sleep adds nothing.
+const (
+	envoyAdminPatience     = 3 * time.Minute
+	envoyAdminTimeoutLimit = int(envoyAdminPatience / HeartbeatInterval)
+)
 
 const (
 	envoyAdminTimeout     Failure = "envoy_admin_timeout"
@@ -781,7 +790,7 @@ func (h *envoyHealth) watch(ctx context.Context, setReady func(bool)) error {
 			timeouts = 0
 		case envoyAdminTimeout:
 			// An admin deadline can expire while the same process is still forwarding.
-			// Only the readiness report changes until repeated misses justify teardown.
+			// Only the readiness report changes until the misses outlast envoyAdminPatience.
 			timeouts++
 			if timeouts >= envoyAdminTimeoutLimit {
 				return err

@@ -178,7 +178,14 @@ func watchedRun(t *testing.T, docker *watchProbes, clock *hostClock) *filteredEx
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &filteredExecution{docker: docker, hostAddresses: host, protected: protected, wallClock: clock.wall}
+	f := &filteredExecution{docker: docker, hostAddresses: host, protected: protected, wallClock: clock.wall}
+	f.record.ID = "9b0bacec3bd3c2279b6d94ffd0d2df50"
+	return f
+}
+
+// endedLine is the first line of a run the watch ended after failed probes: it names the run's record.
+func endedLine(failed int) string {
+	return fmt.Sprintf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt; coop net inspect 9b0bacec shows why.", failed)
 }
 
 // unanswered is a probe Docker does not answer before its deadline.
@@ -257,7 +264,7 @@ func TestFilteredWatchEndsTheRunOnThreeReportedFailures(t *testing.T) {
 						return tc.failed
 					}}
 					err := watchedRun(t, docker, clock).watch(ctx, cancel)
-					want := fmt.Sprintf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt.\n", gatewayProbeFailureLimit)
+					want := endedLine(gatewayProbeFailureLimit) + "\n"
 					if err == nil || !strings.HasPrefix(err.Error(), want) || !errors.Is(err, tc.failed) {
 						t.Fatalf("the run did not end on three failed checks: %v", err)
 					}
@@ -322,7 +329,7 @@ func TestFilteredWatchGivesDockerThreeMinutesAwake(t *testing.T) {
 					counted++
 				}
 				first, rest, _ := strings.Cut(fmt.Sprint(err), "\n")
-				want := fmt.Sprintf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt.", counted)
+				want := endedLine(counted)
 				if first != want || !strings.Contains(rest, "deadline exceeded") {
 					t.Fatalf("an unanswering Docker ended the run with %q, want %q", err, want)
 				}

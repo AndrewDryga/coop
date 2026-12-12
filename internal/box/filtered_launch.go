@@ -17,6 +17,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
+	"github.com/AndrewDryga/coop/internal/networkreport"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -583,8 +584,7 @@ func (f *filteredExecution) watch(ctx context.Context, cancel context.CancelFunc
 				continue // nft remains fail-closed while bounded observation retries run
 			}
 			cancel()
-			// The loop shows only the first line. The failed operation follows on the next line.
-			return fmt.Errorf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt.\n%w", unanswered+reported, err)
+			return gatewayLivenessLost(unanswered+reported, f.record.ID, err)
 		}
 		unanswered, reported = 0, 0
 		// Observation loss is not permission to open networking, nor an
@@ -597,6 +597,14 @@ func (f *filteredExecution) watch(ctx context.Context, cancel context.CancelFunc
 		}
 		stop()
 	}
+}
+
+// gatewayLivenessLost is how a run the watch ended reads. The loop shows only the first line, so that
+// line names the run's record, which says why the gateway stopped (the guard's own stop reason, such
+// as a proxy readiness check that kept timing out); the failed probe follows on the next line.
+func gatewayLivenessLost(failed int, run string, err error) error {
+	return fmt.Errorf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt; coop net inspect %s shows why.\n%w",
+		failed, networkreport.ShortID(run), err)
 }
 
 // filteredTopologyTimeout bounds one reconciliation: the daemon's network
