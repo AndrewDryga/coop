@@ -380,7 +380,7 @@ func HasRemains(repo, name string) bool {
 	if staged, err := StagedDiscards(repo, name); err != nil || len(staged) > 0 {
 		return true // an unreadable staging folder is for the removal to report
 	}
-	for _, suffix := range []string{".pid", ".lock", ".log", ".attempts", ".continue"} {
+	for _, suffix := range append([]string{".pid", ".lock"}, leftoverRecordSuffixes...) {
 		if pathExists(filepath.Join(StateDir(repo), name+suffix)) {
 			return true
 		}

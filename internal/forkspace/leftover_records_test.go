@@ -114,6 +114,27 @@ func TestHasRemainsCountsAttemptMarks(t *testing.T) {
 	}
 }
 
+// A fork's record of its last check run left alone is a remain of the fork too, so coop fork rm
+// removes it instead of calling the fork unknown.
+func TestHasRemainsCountsTheLastCheckRun(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "project")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if HasRemains(repo, "perf") {
+		t.Fatal("a fork with no records has remains")
+	}
+	if err := WriteCheckRun(repo, "perf", []byte("{}\n")); err != nil {
+		t.Fatal(err)
+	}
+	if !HasRemains(repo, "perf") {
+		t.Fatal("a fork's last check run is not a remain of it")
+	}
+	if HasRemains(repo, "other") {
+		t.Fatal("one fork's last check run is a remain of another")
+	}
+}
+
 // With no records folder there is nothing to remove, and that is no failure.
 func TestRemoveLeftoverRecordsWithNoRecordsFolder(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "project")

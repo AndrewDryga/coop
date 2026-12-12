@@ -142,6 +142,25 @@ func TestForkRmRemovesAForkLeftAsAnEmptyShell(t *testing.T) {
 	}
 }
 
+// A name whose only leftover is its record of the last check run is a fork's remains, not an unknown
+// fork: coop fork rm removes the record.
+func TestForkRmRemovesALoneCheckRunRecord(t *testing.T) {
+	repo := initRepo(t)
+	if err := forkspace.WriteCheckRun(repo, "checked", []byte("{}\n")); err != nil {
+		t.Fatal(err)
+	}
+	c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+	var code int
+	var err error
+	stderr := captureStderr(t, func() { code, err = c.ForkRm([]string{"checked", "--yes"}) })
+	if code != 0 || err != nil || stderr != "✓ Removed leftover state for fork checked\n" {
+		t.Fatalf("coop fork rm = (%d, %v), printed %q", code, err, stderr)
+	}
+	if left := forkRemains(t, repo, "checked"); len(left) > 0 {
+		t.Fatalf("coop fork rm exited 0 and left: %q", left)
+	}
+}
+
 // A folder with a file in it is a fork, however little is left: it never counts as a shell.
 func TestForkRmKeepsAShellWithAFileInIt(t *testing.T) {
 	repo := initRepo(t)

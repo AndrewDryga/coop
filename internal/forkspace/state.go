@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -841,6 +842,11 @@ func RemoveWorkerState(repo, name string) error {
 	return nil
 }
 
+// leftoverRecordSuffixes end the names of fork name's records that only it can use: its log, attempt
+// marks, continue note (which only repeats a stopped worker's start command) and last check run.
+// RemoveLeftoverRecordsLocked removes them and HasRemains counts them.
+var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix}
+
 // RemoveLeftoverRecordsLocked removes what a deleted fork leaves in the records folder that nothing
 // else can use: its log and attempt marks, its continue note, its last check run, the record of its
 // last isolated publication and the private copies its reviews kept. identity is the fork's, or the
@@ -876,9 +882,7 @@ func RemoveLeftoverRecordsLocked(repo, name string, identity Identity) error {
 	}
 	var failures []error
 	for _, entry := range entries {
-		// The continue note only repeats a stopped worker's start command, which a removed fork has no use for.
-		leftover := entry.Name() == name+".log" || entry.Name() == name+".attempts" ||
-			entry.Name() == name+".continue" || entry.Name() == name+checkRunSuffix
+		leftover := slices.ContainsFunc(leftoverRecordSuffixes, func(suffix string) bool { return entry.Name() == name+suffix })
 		for _, prefix := range prefixes {
 			leftover = leftover || strings.HasPrefix(entry.Name(), prefix)
 		}

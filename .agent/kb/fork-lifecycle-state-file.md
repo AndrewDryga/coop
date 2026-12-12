@@ -322,7 +322,10 @@ through the forks folder's handle, a shell is removed, and anything else is kept
 `coop fork rm <name> --force`. `RemoveRemainsLocked` purges the staged tree, removes an empty forks
 folder, the fork's git view (keyed by the resolved forks folder path, so it is found with the
 workspace gone) and the fork's records; the caller removes the generation record and the lock last.
-Things write into a fork's `.git` without its lifecycle lock: a box's bind mount can make a removed
+A name with no generation record is a fork to rm only when `HasRemains` finds a shell, a staged tree,
+its `.pid` or `.lock`, or a record that `RemoveLeftoverRecordsLocked` removes; both read the one
+`leftoverRecordSuffixes` list (log, attempt marks, continue note, last check run), so a new per-fork
+record added there is both removed and found. Things write into a fork's `.git` without its lifecycle lock: a box's bind mount can make a removed
 path again, and a `coop status` or `coop fork ls` read could create `index.lock` until Coop's reads
 through the git view stopped refreshing the index ([[trusted-git-view]]). A delete in place that
 such a writer stopped partway left a folder at the name (an owner's case: one empty `.git`) with
@@ -429,6 +432,8 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-11 — `HasRemains` counts `<name>.checks.json`; it and the leftover removal share
+  `leftoverRecordSuffixes` (task 2026-12-11-count-a-fork-s-leftover-checks-record-as-remains).
 - 2026-12-11 — `coop fork ls` and `coop status` no longer list a shell as an older fork
   (`LifecycleNames`; task 2026-12-11-show-a-fork-folder-that-holds-only-empty-folders).
 - 2026-12-11 — a status or fork ls read no longer creates `index.lock` in a fork (task
