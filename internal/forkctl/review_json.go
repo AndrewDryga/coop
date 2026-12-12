@@ -115,13 +115,11 @@ type reviewJSONFinding struct {
 // should only read) or conflict (the fork does not rebase onto the branch, so they did not run).
 type reviewJSONChecks struct {
 	Configured   bool     `json:"configured"`
-	Command      string   `json:"command,omitempty"` // as coop resolves it: COOP_GATE, else gate: in project.yaml
 	State        string   `json:"state"`
 	ChangedFiles []string `json:"changed_files,omitempty"`
-	// Output is what the checks printed, both streams in order, when they ran. A long output keeps
-	// its end, and OutputTruncated says so.
-	Output          string `json:"output,omitempty"`
-	OutputTruncated bool   `json:"output_truncated,omitempty"`
+	// List is each check as coop resolves them (COOP_GATE, else gate: in project.yaml), in run
+	// order, with how it ended and what it printed when it ran. A long output keeps its end.
+	List []checkJSON `json:"list"`
 }
 
 func (o forkReviewGateOutcome) jsonState() string {
@@ -184,7 +182,7 @@ func (t *gateTail) text() (string, bool) {
 	return string(t.buf), t.truncated
 }
 
-// gateOutputMax is how much of the checks' output a --json review keeps: the end, where a
+// gateOutputMax is how much of each check's output a --json review keeps: the end, where a
 // failure is.
 const gateOutputMax = 256 << 10
 
@@ -193,18 +191,17 @@ type reviewJSONOut struct {
 	isolated    bool
 	uncommitted string // git status --porcelain of the fork's folder
 	cost        float64
-	command     []string
-	output      *gateTail
 	diffRepo    string // where to read the diff, "" with --stat
 	ref         string
 }
 
 func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 	doc := reviewJSON{
-		Version: 1, Fork: b.name, Into: b.into, Isolated: out.isolated,
+		Version: 2, Fork: b.name, Into: b.into, Isolated: out.isolated,
 		Commits: []reviewJSONCommit{}, Insertions: b.ins, Deletions: b.del, Files: []reviewJSONFile{},
 		Uncommitted: out.uncommitted != "", Cost: out.cost,
-		Checks: reviewJSONChecks{Configured: len(out.command) > 0, Command: shellLine(out.command), State: b.gate.outcome.jsonState(), ChangedFiles: b.gate.changed},
+		Checks: reviewJSONChecks{Configured: b.gate.configured, State: b.gate.outcome.jsonState(), ChangedFiles: b.gate.changed,
+			List: checksJSON(b.gate.checks, b.gate.results)},
 	}
 	doc.UncommittedFiles, doc.UncommittedTruncated = uncommittedFiles(out.uncommitted)
 	for _, commit := range b.commits {
@@ -232,10 +229,6 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 	doc.Attention.MergeBlocked = b.blocked
 	for _, f := range b.review {
 		doc.Attention.Review = append(doc.Attention.Review, reviewJSONFinding{Path: f.path, Reason: f.reason})
-	}
-	ran := b.gate.outcome == forkReviewGateGreen || b.gate.outcome == forkReviewGateRed || b.gate.outcome == forkReviewGateChanged
-	if out.output != nil && ran {
-		doc.Checks.Output, doc.Checks.OutputTruncated = out.output.text()
 	}
 	if out.diffRepo != "" {
 		diff, err := forkspace.GitOutput(out.diffRepo, "diff", "--no-ext-diff", "--no-color", "HEAD..."+out.ref)

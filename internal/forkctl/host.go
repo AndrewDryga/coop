@@ -78,8 +78,12 @@ type Control struct {
 	rt   runtime.Runtime
 	host Host
 
-	// gateOK is the merge-gate test seam: nil runs the real gate in the box.
+	// gateOK is the merge-gate test seam for a whole run of the checks, which then reports and
+	// records no check of its own: nil runs the real checks.
 	gateOK func(gateRepo, treeDir, img string) bool
+	// checkExit is the test seam for one check's box: it returns the check's exit status, writing
+	// what the check prints to output when that is set. nil runs the check in the box.
+	checkExit func(treeDir string, check gateCheck, output io.Writer) (int, error)
 	// settleRuns is the test seam for what a stop settles after the fork's coop is gone: nil runs
 	// box.RecoverWorkspaceRuns. It returns how many filtered runs it settled whole.
 	settleRuns func(ctx context.Context, rt runtime.Runtime, workspace string) (int, error)
@@ -96,7 +100,7 @@ type Control struct {
 	// "Rebasing onto" (noteRebasing) so a refusal before any rebase, which brings its own, has one.
 	blankBeforeRebase bool
 	// gateOutput, when set, receives what the project's checks print, both streams, instead of the
-	// terminal: coop fork review --json puts it in the review.
+	// terminal, and each check's end is kept: coop fork review --json puts it in the review.
 	gateOutput io.Writer
 }
 

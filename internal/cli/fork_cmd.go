@@ -820,9 +820,10 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			}
 		}
 		printForkHeader("Creating fork", fa.name, ws, nil)
-		// A new fork starts with no log: a loop's restarts keep their output, so the one a fork of the
-		// same name left behind would read as this fork's.
+		// A new fork starts with no log and no check run: a loop's restarts keep their output, so what
+		// a fork of the same name left behind would read as this fork's.
 		_ = forkspace.RemoveLog(repo, fa.name)
+		_ = forkspace.RemoveCheckRun(repo, fa.name)
 		if err := setupForkBoundary(a.cfg, repo, fa.name, fa.isolated); err != nil {
 			unlock()
 			return -1, err
@@ -855,7 +856,8 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 				return 1, fmt.Errorf("recover missing fork %q before creation: %w", fa.name, recoverErr)
 			}
 			printForkHeader("Creating fork", fa.name, ws, nil)
-			_ = forkspace.RemoveLog(repo, fa.name) // as above: a new fork has no log yet
+			_ = forkspace.RemoveLog(repo, fa.name) // as above: a new fork has no log or check run yet
+			_ = forkspace.RemoveCheckRun(repo, fa.name)
 			if err := setupForkBoundary(a.cfg, repo, fa.name, fa.isolated); err != nil {
 				unlock()
 				return -1, err

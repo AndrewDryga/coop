@@ -204,7 +204,7 @@ func TestIsolatedPlainReviewSaysWhereItsCopyIs(t *testing.T) {
 	isolatedTestCommit(t, ws, "kept.txt", "kept\n")
 	notes := captureStderr(t, func() {
 		captureStdout(t, func() {
-			if code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, true, false, false, false, nil); code != 0 || err != nil {
+			if code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, true, false, false, false, false); code != 0 || err != nil {
 				t.Fatalf("review --stat: %d, %v", code, err)
 			}
 		})

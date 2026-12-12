@@ -524,7 +524,7 @@ task&#39;s <code>log.md</code>, under the task&#39;s title. A task with no notes
 <li>what the merge policy flags, from the same scan that <code>coop fork merge</code> runs</li>
 <li>the changed files: config and instructions first, then code ordered by the number of changed
 lines, then tests and docs</li>
-<li>whether your <code>gate:</code> command will run when you merge</li>
+<li>whether your <code>gate:</code> checks will run when you merge</li>
 </ul>
 <p>The counts and the diff cover only the fork&#39;s commits. Uncommitted and untracked files are not
 merged. To include them, open the fork, commit the work you want, then review again.</p>
@@ -551,7 +551,7 @@ merged. To include them, open the fork, commit the work you want, then review ag
 </tr>
 <tr>
 <td><code>--gate</code></td>
-<td>Rebases a temporary copy of the fork onto your branch, then runs your <code>gate:</code> command in a box on that copy. The command may write Git-ignored build output. The check fails if the command changes HEAD, changes a tracked file or adds a file that Git doesn&#39;t ignore.</td>
+<td>Rebases a temporary copy of the fork onto your branch, then runs your <code>gate:</code> checks in a box on that copy. The checks may write Git-ignored build output. The review fails if they change HEAD, change a tracked file or add a file that Git doesn&#39;t ignore.</td>
 </tr>
 <tr>
 <td><code>--json</code></td>
@@ -648,6 +648,23 @@ gate: make check
 </code></pre></div>
 <p><code>COOP_GATE=&#34;make check&#34;</code> overrides it on your computer. The command runs in the box on the rebased
 files. If it fails, nothing is merged and your branch stays unchanged.</p>
+<p>To see each check&#39;s result on its own, give <code>gate:</code> check names with their commands:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Run your checks before a merge code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/project.yaml
+gate:
+  lint: make lint
+  test: make test
+  docs: make docs-check
+</code></pre></div>
+<p>Each check runs in its own box, in the file&#39;s order. A failed check does not stop the others, so
+every check reports whether it passed, how long it took and, when it failed, its exit code. The
+merge goes ahead only when all of them pass, and a refused merge names the checks that failed.
+Ctrl-C stops the run, and the checks after it report <code>not_run</code>. co:op always reads <code>gate:</code> from
+your branch, never from the fork, so a fork cannot change its own checks.</p>
+<p>co:op records each fork&#39;s last check run, from <code>coop fork review --gate</code> or <code>coop fork merge</code>, in
+its own state folder outside the fork. <code>coop fork ls --json</code> shows it as <code>last_checks</code>. Its
+<code>commit</code> is the fork&#39;s commit the checks ran on. When a check fails while co:op merges a fork&#39;s
+ready tasks, co:op puts the fork back as it was, so that rebased commit may no longer be on a
+branch.</p>
 <h3 id="what-stops-a-merge">What stops a merge</h3>
 <p>The merge also stops when the fork&#39;s changes include something risky. Review the finding, then merge
 with <code>--force</code> if you accept it. co:op flags:</p>

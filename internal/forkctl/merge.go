@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
-	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/gitdiff"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
@@ -335,31 +334,34 @@ func npmHookScripts(content string) map[string]string {
 	return hooks
 }
 
-// gateFor resolves the fork-merge revalidation gate for repo: an explicit COOP_GATE (env/conf)
-// wins; otherwise the repo's committed .agent/project.yaml gate:. The gate runs IN THE BOX (see
-// runGate), so a repo-authored command executes sandboxed — same trust class as the code it merges.
-func (c *Control) gateFor(repo string) ([]string, error) {
-	p, err := project.Load(repo)
+// MergeGateCommand is the checks a merge of repo's forks revalidates with, as one shell line that
+// runs them in order, "" when none is configured.
+func (c *Control) MergeGateCommand(repo string) (string, error) {
+	checks, err := c.gateFor(repo)
+	if err != nil || len(checks) == 0 {
+		return "", err
+	}
+	return checksLine(checks), nil
+}
+
+// MergeCheck is one check a merge of repo's forks runs: its name, empty for the one-command form,
+// and its command as one shell line.
+type MergeCheck struct {
+	Name    string
+	Command string
+}
+
+// MergeChecks lists the checks a merge of repo's forks runs, in order; none when none is configured.
+func (c *Control) MergeChecks(repo string) ([]MergeCheck, error) {
+	checks, err := c.gateFor(repo)
 	if err != nil {
 		return nil, err
 	}
-	if c.cfg.Explicit("COOP_GATE") {
-		return c.cfg.Gate, nil
+	list := make([]MergeCheck, 0, len(checks))
+	for _, check := range checks {
+		list = append(list, MergeCheck{Name: check.name, Command: shellLine(check.command)})
 	}
-	if g := strings.TrimSpace(p.Gate); g != "" {
-		return config.ShellSplit(g), nil
-	}
-	return c.cfg.Gate, nil
-}
-
-// MergeGateCommand is the command a merge of repo's forks revalidates with, as one shell line, ""
-// when none is configured.
-func (c *Control) MergeGateCommand(repo string) (string, error) {
-	gate, err := c.gateFor(repo)
-	if err != nil || len(gate) == 0 {
-		return "", err
-	}
-	return shellLine(gate), nil
+	return list, nil
 }
 
 // MergeGate resolves the box image when a merge gate is configured (so a merge can be revalidated
@@ -384,7 +386,7 @@ func (c *Control) gateImage(repo, img string) (string, error) {
 		return "", err
 	}
 	if access.Mode == "filtered" {
-		// Admission in runGateMode proves the separately approved filtered image. Requiring
+		// Admission in runCheck proves the separately approved filtered image. Requiring
 		// the ordinary tag here would strand a project prepared with `coop build --egress filtered`.
 		return img, nil
 	}
@@ -498,98 +500,17 @@ func (c *Control) ReviewControllerJob(ctx context.Context, request sessionsvc.Re
 	return run, nil
 }
 
-// runGateMode runs the merge gate in the box against treeDir. The gate POLICY is resolved from
-// gateRepo (the trusted parent), never treeDir — a fork can't weaken its own checker — but it RUNS
-// against treeDir (the rebased candidate), so a red gate never touches the parent. A non-zero gate
-// is a normal red result; an error means the box never started.
-func (c *Control) runGateMode(gateRepo, treeDir, img string, review bool) (bool, error) {
-	return c.runGateBoundary(gateRepo, treeDir, img, review, "")
+// mergeChecks runs the project's checks on fork's rebased clone treeDir, for a merge. A check that
+// exits non-zero is a normal red result; an error means a box never started, so the checks did not
+// all run.
+func (c *Control) mergeChecks(gateRepo, fork, treeDir, img string) (checkRun, error) {
+	return c.runChecks(gateRepo, treeDir, img, false, "", checkSubject{fork: fork})
 }
 
-func (c *Control) runGateBoundary(gateRepo, treeDir, img string, review bool, isolatedParent string) (bool, error) {
-	gate, err := c.gateFor(gateRepo)
-	if err != nil {
-		return false, err
-	}
-	// Live progress: the checks are about to run against a temporary copy rebased onto the parent
-	// branch, so say which tree is being checked and with what, before anything can pass or fail.
-	if review {
-		branch := "the captured parent"
-		if isolatedParent == "" {
-			branch = gitBranch(gateRepo)
-		}
-		ui.Note("Checking the changes after rebasing onto %s", branch)
-	} else {
-		ui.Note("Running project checks")
-	}
-	ui.Note("  Running: %s", shellLine(gate))
-	reviewBase := strings.TrimSpace(forkspace.GitOut(treeDir, "rev-parse", "--verify", "refs/coop/session-parent^{commit}"))
-	if reviewBase == "" {
-		if isolatedParent == "" {
-			reviewBase = strings.TrimSpace(forkspace.GitOut(gateRepo, "rev-parse", "--verify", "HEAD^{commit}"))
-		} else {
-			base, readErr := forkspace.ObserveGit(context.Background(), gateRepo, "rev-parse", "--verify", "HEAD^{commit}")
-			if readErr != nil {
-				return false, readErr
-			}
-			reviewBase = strings.TrimSpace(string(base))
-		}
-	}
-	if reviewBase == "" {
-		return false, errors.New("resolve trusted review base commit")
-	}
-	activityKind := forkspace.ExecutionGate
-	if review {
-		activityKind = forkspace.ExecutionReview
-	}
-	// The gate takes a host-wide gate slot first, as a project's own opted-in gate does, so a merge
-	// does not add one more full gate to a host already running its limit. A gate inside it, such
-	// as coop's own make check, runs in that slot instead of waiting for a second.
-	spec := box.RunSpec{
-		Image: img, Repo: treeDir, Cmd: append([]string{box.GateSlotPath}, gate...), Batch: true,
-		PolicyRepo: gateRepo, IsolatedParent: isolatedParent,
-		Review:    review,
-		Serve:     review,
-		ExtraArgs: []string{"-e", "COOP_REVIEW_BASE=" + reviewBase},
-		Homes:     c.cfg.Homes, Network: c.cfg.Network, Cache: c.cfg.Cache,
-		ActivityRepo: gateRepo, ActivityKind: activityKind,
-	}
-	if c.gateOutput != nil {
-		spec.Stdout, spec.Stderr = c.gateOutput, c.gateOutput
-	}
-	capture, err := box.AdmitNetwork(c.cfg, c.rt, spec, box.NetworkAdmission{ProjectBuild: box.RebuildApproved})
-	if err != nil {
-		return false, err
-	}
-	defer capture.Close()
-	spec.CapturedEgress = capture
-	if capture != nil {
-		c.host.settleFilteredRuns(c.rt)
-	}
-	code, err := box.Run(c.cfg, c.rt, spec)
-	if err != nil {
-		return false, err
-	}
-	return code == 0, nil
-}
-
-// gatePasses runs the merge gate (or the test seam, when set). A gate that exits non-zero is a
-// normal red result; an error means its box never started, so the checks did not run at all.
-func (c *Control) gatePasses(gateRepo, treeDir, img string) (bool, error) {
-	if c.gateOK != nil {
-		return c.gateOK(gateRepo, treeDir, img), nil
-	}
-	return c.runGateMode(gateRepo, treeDir, img, false)
-}
-
-// ReviewGatePasses is the review-only gate path. The disposable candidate may write ignored build
-// output; its caller verifies the pinned source identity and cleanliness after the gate returns.
-// Startup errors remain distinguishable from an ordinary red gate.
-func (c *Control) ReviewGatePasses(gateRepo, treeDir, img string) (bool, error) {
-	if c.gateOK != nil {
-		return c.gateOK(gateRepo, treeDir, img), nil
-	}
-	return c.runGateMode(gateRepo, treeDir, img, true)
+// checksFailed is the refusal of a merge whose checks failed on the rebased fork ws, naming the
+// named checks that failed.
+func checksFailed(name, ws string, run checkRun) error {
+	return fmt.Errorf("%s: gate failed on the rebased fork%s — parent untouched; fix it in the fork (%s), then re-run", name, run.failedNote(), ws)
 }
 
 type forkMergeLifecycleError struct{ cause error }
@@ -963,12 +884,12 @@ func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (o
 	// Gate the CANDIDATE (the rebased fork), never the live parent — with the parent's own gate
 	// policy. A red gate leaves the parent exactly as it was: no reset --hard of a shared tree.
 	if img != "" {
-		green, gateErr := c.gatePasses(repo, ws, img)
+		run, gateErr := c.mergeChecks(repo, name, ws, img)
 		if gateErr != nil {
 			return mergeOutcome{}, &gateStartError{name: name, cause: gateErr}
 		}
-		if !green {
-			return mergeOutcome{}, fmt.Errorf("%s: gate failed on the rebased fork — parent untouched; fix it in the fork (%s), then re-run", name, ws)
+		if !run.green {
+			return mergeOutcome{}, checksFailed(name, ws, run)
 		}
 	}
 	// Advance the parent by a fast-forward-ONLY merge — an atomic compare-and-swap: it refuses if a

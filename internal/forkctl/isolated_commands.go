@@ -165,9 +165,8 @@ func ordinaryForkHasNothingToLand(repo, name string) (bool, error) {
 	return !summary.Active(), nil
 }
 
-// output is set for --json, which prints the review as JSON (printReviewJSON) instead of the dossier.
-func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.Identity, stat, tool, open, gate bool, output *gateTail) (int, error) {
-	asJSON := output != nil
+// asJSON prints the review as JSON (printReviewJSON) instead of the dossier.
+func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.Identity, stat, tool, open, gate, asJSON bool) (int, error) {
 	unlock, err := lockForkForMerge(repo, name)
 	if err != nil {
 		return 1, err
@@ -183,11 +182,12 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		return 1, err
 	}
 	defer func() { candidate.cleanup() }()
-	configured, err := c.gateFor(repo)
+	checks, err := c.gateFor(repo)
 	if err != nil {
 		return 1, err
 	}
 	outcome := forkReviewGateUnchecked
+	var results []checkResult
 	if gate {
 		img, err := c.MergeGate(repo)
 		if err != nil {
@@ -195,11 +195,13 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		}
 		if img == "" {
 			outcome = forkReviewGateNone
-		} else if err := c.gateIsolatedCandidate(repo, img, candidate, true); errors.Is(err, errIsolatedGateRed) && asJSON {
-			outcome = forkReviewGateRed // the review reports red checks; it is the checks that could not run that fail it
+		} else if run, err := c.gateIsolatedCandidate(repo, img, candidate, true); errors.Is(err, errIsolatedGateRed) && asJSON {
+			checks, results = run.checks, run.results // the checks this run read, not the read above
+			outcome = forkReviewGateRed               // the review reports red checks; it is the checks that could not run that fail it
 		} else if err != nil {
 			return 1, err
 		} else {
+			checks, results = run.checks, run.results
 			outcome = forkReviewGateGreen
 		}
 	}
@@ -215,8 +217,9 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 	if into == "" {
 		into = "detached parent " + candidate.parent.Head
 	}
+	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results}
 	if asJSON {
-		brief, err := readForkBrief(candidate.dir, repo, into, "HEAD.."+ref, name, ref, forkReviewGate{outcome: outcome, configured: len(configured) > 0})
+		brief, err := readForkBrief(candidate.dir, repo, into, "HEAD.."+ref, name, ref, gateState)
 		if err != nil {
 			return 1, err
 		}
@@ -225,7 +228,7 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 			return 1, err
 		}
 		cost, _ := c.host.forkCost(ws)
-		out := reviewJSONOut{isolated: true, uncommitted: uncommitted, cost: cost, command: configured, output: output, ref: ref}
+		out := reviewJSONOut{isolated: true, uncommitted: uncommitted, cost: cost, ref: ref}
 		if !stat {
 			out.diffRepo = candidate.dir
 		}
@@ -234,7 +237,7 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		}
 		return outcome.exitCode(), nil
 	}
-	if err := c.forkBriefAt(candidate.dir, repo, into, "HEAD.."+ref, name, ref, forkReviewGate{outcome: outcome, configured: len(configured) > 0}); err != nil {
+	if err := c.forkBriefAt(candidate.dir, repo, into, "HEAD.."+ref, name, ref, gateState); err != nil {
 		return 1, err
 	}
 	uncommitted, err := observed(ws, "status", "--porcelain", "--untracked-files=all")

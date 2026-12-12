@@ -106,6 +106,7 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
+<li><a href="#unreleased-the-checks-in-coop-fork-review---json-and-coop-status---json-are-a-list">Unreleased: the checks in coop fork review --json and coop status --json are a list</a></li>
 <li><a href="#unreleased-antigravity-cli-replaces-gemini-cli">Unreleased: Antigravity CLI replaces Gemini CLI</a></li>
 <li><a href="#v1600-coop-check-secrets-is-coop-secrets-find">v16.0.0: coop check-secrets is coop secrets find</a></li>
 <li><a href="#v1530-stricter-targets-and-closes-a-new-worker-hello-field-refused-git-links">v15.3.0: stricter targets and closes, a new worker hello field, refused Git links</a></li>
@@ -124,6 +125,45 @@
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
 <p>Older upgrade notes are in
 <a href="https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md" target="_blank" rel="nofollow noopener">the v16.2.2 copy of this file</a>.</p>
+</section><section class="doc-section reference-section" id="unreleased-the-checks-in-coop-fork-review---json-and-coop-status---json-are-a-list"><h2>Unreleased: the checks in <code>coop fork review --json</code> and <code>coop status --json</code> are a list</h2>
+<p><code>coop fork review --json</code> and <code>coop status --json</code> now have <code>&#34;version&#34;: 2</code>, because <code>gate:</code> can
+name several checks. <code>checks.list</code> holds one entry per check, in run order, and replaces
+<code>checks.command</code> and <code>checks.output</code>. A script that reads either document must change:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Unreleased: the checks in coop fork review --json and coop status --json are a list table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Document</th>
+<th scope="col">Old field</th>
+<th scope="col">New field</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>coop fork review --json</code></td>
+<td><code>checks.command</code></td>
+<td><code>checks.list[].command</code></td>
+</tr>
+<tr>
+<td><code>coop fork review --json</code></td>
+<td><code>checks.output</code>, <code>checks.output_<wbr/>truncated</code></td>
+<td><code>checks.list[].output</code>, <code>checks.list[].output_<wbr/>truncated</code>, one per check</td>
+</tr>
+<tr>
+<td><code>coop status --json</code></td>
+<td><code>checks.command</code></td>
+<td><code>checks.list[].command</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<ul>
+<li><strong>Check for version 2.</strong> A script that checks for <code>&#34;version&#34;: 1</code> must now expect 2. The
+<code>coop status --json --all-projects</code> envelope keeps <code>&#34;version&#34;: 1</code>; each project&#39;s document in it
+has <code>&#34;version&#34;: 2</code>.</li>
+<li><strong>A project with one <code>gate:</code> command</strong> has one entry in <code>checks.list</code>, with no <code>name</code>. Its
+<code>command</code> and <code>output</code> are what <code>checks.command</code> and <code>checks.output</code> were.</li>
+<li><strong>The verdict stays in <code>checks.state</code>.</strong> Each entry also has its own <code>state</code> (<code>passed</code>,
+<code>failed</code> or <code>not_run</code>), and <code>exit_code</code> and <code>duration_ms</code> when it ran.</li>
+</ul>
 </section><section class="doc-section reference-section" id="unreleased-antigravity-cli-replaces-gemini-cli"><h2>Unreleased: Antigravity CLI replaces Gemini CLI</h2>
 <p>co:op no longer runs Gemini CLI. The <code>gemini</code> agent is gone, and the new <code>antigravity</code> agent runs
 Google&#39;s Antigravity CLI (<code>agy</code>). co:op reads nothing that names <code>gemini</code>: its accounts, presets,

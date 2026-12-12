@@ -213,9 +213,10 @@ func resetLandAfterParentAdvance(repo, ws, name string, intent landIntent, paren
 }
 
 // finishRejectedTaskLand puts the reviewed candidate back after a gate that did not pass and retires
-// the land journal. gateErr is why the gate's box never started, when that is what happened; a
-// journal replayed after a crash has no such reason, only the red result it recorded.
-func (c *Control) finishRejectedTaskLand(repo, ws, name string, intent landIntent, gateErr error) (landIntent, bool, error) {
+// the land journal. run is the red run, whose failed checks the refusal names, and gateErr is why a
+// check's box never started, when that is what happened; a journal replayed after a crash has
+// neither, only the red result it recorded.
+func (c *Control) finishRejectedTaskLand(repo, ws, name string, intent landIntent, run checkRun, gateErr error) (landIntent, bool, error) {
 	if err := restoreCandidateWorkspace(repo, ws, name, intent.Candidate); err != nil {
 		return intent, false, errors.Join(errors.New("merge gate failed"), err)
 	}
@@ -230,12 +231,12 @@ func (c *Control) finishRejectedTaskLand(repo, ws, name string, intent landInten
 	if gateErr != nil {
 		return intent, false, &gateStartError{name: name, cause: gateErr}
 	}
-	return intent, false, fmt.Errorf("%s: gate failed on the rebased fork — parent untouched; candidate restored", name)
+	return intent, false, fmt.Errorf("%s: gate failed on the rebased fork%s — parent untouched; candidate restored", name, run.failedNote())
 }
 
 func (c *Control) advanceTaskLand(repo, ws, name, img string, intent landIntent) (landIntent, bool, error) {
 	if intent.Phase == landRestoring {
-		return c.finishRejectedTaskLand(repo, ws, name, intent, nil)
+		return c.finishRejectedTaskLand(repo, ws, name, intent, checkRun{}, nil)
 	}
 	if intent.Phase == landPreparing {
 		parentHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
@@ -324,13 +325,13 @@ func (c *Control) advanceTaskLand(repo, ws, name, img string, intent landIntent)
 			return intent, false, errors.New("rebased fork changed before its merge gate")
 		}
 		if img != "" {
-			green, gateErr := c.gatePasses(repo, ws, img)
-			if gateErr != nil || !green {
+			run, gateErr := c.mergeChecks(repo, name, ws, img)
+			if gateErr != nil || !run.green {
 				intent.Phase = landRestoring
 				if err := writeLandIntent(repo, intent); err != nil {
 					return intent, false, err
 				}
-				return c.finishRejectedTaskLand(repo, ws, name, intent, gateErr)
+				return c.finishRejectedTaskLand(repo, ws, name, intent, run, gateErr)
 			}
 		}
 		intent.Phase = landApproved

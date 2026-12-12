@@ -58,7 +58,7 @@ func TestOwnProjectYAMLLoads(t *testing.T) {
 	if err != nil {
 		t.Fatalf(".agent/project.yaml must load: %v", err)
 	}
-	if p.Gate == "" {
+	if p.Gate.Command == "" && len(p.Gate.Checks) == 0 {
 		t.Error("gate: should be set — fork merges in this repo revalidate with make check")
 	}
 }

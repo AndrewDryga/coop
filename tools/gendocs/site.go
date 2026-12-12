@@ -410,7 +410,7 @@ var terminalSources = map[string]terminalSource{
 			shape("Continuing the task queue"), shape("All tasks passed final review · {}/{} done")}},
 	"fork": {goFiles: []string{"internal/cli/fork_cmd.go", "internal/forkctl/supervise.go", "internal/forkctl/ls.go",
 		"internal/forkctl/status.go", "internal/forkctl/review.go", "internal/forkctl/dossier.go",
-		"internal/forkctl/merge.go", "internal/ui/confirm.go"},
+		"internal/forkctl/merge.go", "internal/forkctl/checks.go", "internal/ui/confirm.go"},
 		examples: []string{"/Users/you/code/shop-forks/api", "9c41e2a webhook: verify Stripe signatures",
 			"3a7f0db webhook: dedupe replayed events by id"}, shapes: []lineShape{
 			shape("Creating fork: {}", `"Creating fork"`, `"%s: %s"`), shape("Started fork {} in the background"),

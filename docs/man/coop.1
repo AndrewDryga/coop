@@ -1553,9 +1553,10 @@ OPTIONS
   Shows commits, the agent's task notes and changes that need your attention.
   Counts and diffs include committed changes only. Uncommitted fork work gets
   a warning. Open the fork, commit intended files, then review again.
-  --gate leaves the fork and your working tree unchanged. It cannot be used
-  with --open. With --json, the checks' output goes into the JSON and to
-  stderr as it is printed. --json cannot be used with --tool or --open.
+  --gate leaves the fork and your working tree unchanged, and reports each
+  check named in gate: on its own line. It cannot be used with --open. With
+  --json, each check's output goes into the JSON and to stderr as it is
+  printed. --json cannot be used with --tool or --open.
 
   Coop reviews an isolated fork's saved private commits even when your main
   checkout has uncommitted changes. --open and COOP_REVIEW_CMD use a private

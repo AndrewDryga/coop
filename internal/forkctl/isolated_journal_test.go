@@ -231,7 +231,7 @@ func TestIsolatedReviewOpenSaysHowTheKeptCopyGoesAway(t *testing.T) {
 	}
 	c.cfg.Editor = tool
 	notes := captureStderr(t, func() {
-		if code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, false, false, true, false, nil); code != 0 || err != nil {
+		if code, err := c.forkReviewIsolated(repo, ws, identity.Name, identity, false, false, true, false, false); code != 0 || err != nil {
 			t.Fatalf("review --open: %d, %v", code, err)
 		}
 	})

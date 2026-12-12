@@ -23,7 +23,7 @@ func TestScaffoldedProjectParses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scaffolded project.yaml must parse: %v", err)
 	}
-	if p.Box.Egress != "filtered" || len(p.Box.EgressRules) != 0 || p.Gate != "" {
+	if p.Box.Egress != "filtered" || len(p.Box.EgressRules) != 0 || p.Gate.Command != "" || len(p.Gate.Checks) != 0 {
 		t.Errorf("scaffold must load as filtered with no rules and nothing else, got %+v", p)
 	}
 	data, _ := os.ReadFile(filepath.Join(repo, filepath.FromSlash(project.File)))

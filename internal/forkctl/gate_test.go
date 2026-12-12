@@ -3,6 +3,7 @@ package forkctl
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -34,15 +35,26 @@ func TestGateFor(t *testing.T) {
 
 	t.Run("project gate used when COOP_GATE unset", func(t *testing.T) {
 		a := &Control{cfg: load(t)}
-		if g, err := a.gateFor(repoWith(t, "gate: make check\n")); err != nil || len(g) != 2 || g[0] != "make" || g[1] != "check" {
-			t.Errorf("project gate = %v, %v; want [make check], nil", g, err)
+		want := []gateCheck{{command: []string{"make", "check"}}}
+		if g, err := a.gateFor(repoWith(t, "gate: make check\n")); err != nil || !reflect.DeepEqual(g, want) {
+			t.Errorf("project gate = %v, %v; want %v, nil", g, err, want)
+		}
+	})
+	t.Run("named checks keep the file's order", func(t *testing.T) {
+		a := &Control{cfg: load(t)}
+		want := []gateCheck{{name: "test", command: []string{"go", "test", "./..."}}, {name: "lint", command: []string{"make", "lint"}}}
+		if g, err := a.gateFor(repoWith(t, "gate:\n  test: go test ./...\n  lint: make lint\n")); err != nil || !reflect.DeepEqual(g, want) {
+			t.Errorf("named checks = %v, %v; want %v, nil", g, err, want)
 		}
 	})
 	t.Run("explicit COOP_GATE beats the file", func(t *testing.T) {
 		t.Setenv("COOP_GATE", "go test ./...")
 		a := &Control{cfg: load(t)}
-		if g, err := a.gateFor(repoWith(t, "gate: make check\n")); err != nil || len(g) != 3 || g[0] != "go" {
-			t.Errorf("explicit COOP_GATE must win, got %v, %v", g, err)
+		want := []gateCheck{{command: []string{"go", "test", "./..."}}}
+		for _, body := range []string{"gate: make check\n", "gate:\n  lint: make lint\n"} {
+			if g, err := a.gateFor(repoWith(t, body)); err != nil || !reflect.DeepEqual(g, want) {
+				t.Errorf("explicit COOP_GATE must win over %q, got %v, %v", body, g, err)
+			}
 		}
 	})
 	t.Run("neither set → no gate", func(t *testing.T) {

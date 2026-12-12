@@ -79,12 +79,38 @@ func (o forkReviewGateOutcome) exitCode() int {
 	return 0
 }
 
-// forkReviewGate is what the dossier says of the project's checks: how they ended, whether the
-// project sets any, and the files they changed when that is how they ended.
+// forkReviewGate is what the dossier says of the project's checks: how they ended, the checks the
+// project sets, how each one ended when they ran, and the files they changed when that is how they
+// ended.
 type forkReviewGate struct {
 	outcome    forkReviewGateOutcome
 	configured bool
+	checks     []gateCheck
+	results    []checkResult
 	changed    []string
+}
+
+// checkLines says how each named check ended, one line each, led by the given marks. The
+// one-command form has none: its verdict says it all.
+func (g forkReviewGate) checkLines(passed, failed string) []string {
+	run := checkRun{results: g.results}
+	if !run.named() {
+		return nil
+	}
+	lines := make([]string, 0, len(g.results))
+	for _, result := range g.results {
+		lines = append(lines, result.line(passed, failed))
+	}
+	return lines
+}
+
+// checkCause is checkLines as more lines of a block's cause, which is plain text.
+func (g forkReviewGate) checkCause() string {
+	lines := g.checkLines("✓", "✗")
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n" + strings.Join(lines, "\n")
 }
 
 func (c forkReviewCandidate) cleanup() { _ = os.RemoveAll(c.dir) }
@@ -189,11 +215,9 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			return 2, conflict
 		}
 	}
-	// With --json the checks' output goes into the review it prints, and to stderr as it arrives.
-	var output *gateTail
+	// With --json each check's output goes into the review it prints, and to stderr as it arrives.
 	if asJSON {
-		output = newGateTail(gateOutputMax, os.Stderr)
-		c.gateOutput = output
+		c.gateOutput = os.Stderr
 		defer func() { c.gateOutput = nil }()
 	}
 	repo, err := box.ResolveRepo(c.cfg.RepoOverride)
@@ -207,17 +231,17 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if identity, isolated, err := isolatedForkIdentity(repo, name); err != nil {
 		return 1, err
 	} else if isolated {
-		return c.forkReviewIsolated(repo, ws, name, identity, stat, tool, open, gate, output)
+		return c.forkReviewIsolated(repo, ws, name, identity, stat, tool, open, gate, asJSON)
 	}
-	gateCommand, err := c.gateFor(repo)
+	checks, err := c.gateFor(repo)
 	if err != nil {
 		return -1, err
 	}
-	gateConfigured := len(gateCommand) > 0
 	reviewRepo, ref := repo, "review/"+name
 	commits := "HEAD.." + ref // the fork's own commits, which a person can look up afterwards
 	outcome := forkReviewGateUnchecked
 	var changed []string
+	var results []checkResult
 	if gate {
 		candidate, err := prepareForkReviewCandidate(repo, ws, name)
 		if err != nil {
@@ -244,11 +268,14 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			if img == "" {
 				outcome = forkReviewGateNone
 			} else {
-				green, gateErr := c.ReviewGatePasses(repo, candidate.dir, img)
+				// The disposable copy may get ignored build output; the identity and cleanliness check
+				// below catches anything else the checks change.
+				run, gateErr := c.runChecks(repo, candidate.dir, img, true, "", checkSubject{fork: name, commit: candidate.tip})
 				if gateErr != nil {
 					return -1, fmt.Errorf("run review gate: %w", gateErr)
 				}
-				if green {
+				checks, results = run.checks, run.results // the checks this run read, not the read above
+				if run.green {
 					outcome = forkReviewGateGreen
 				} else {
 					outcome = forkReviewGateRed
@@ -288,13 +315,14 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if err != nil {
 		return -1, fmt.Errorf("inspect fork worktree: %w", err)
 	}
+	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results, changed: changed}
 	if asJSON {
-		brief, err := readForkBrief(reviewRepo, repo, gitBranch(repo), commits, name, ref, forkReviewGate{outcome: outcome, configured: gateConfigured, changed: changed})
+		brief, err := readForkBrief(reviewRepo, repo, gitBranch(repo), commits, name, ref, gateState)
 		if err != nil {
 			return -1, err
 		}
 		cost, _ := c.host.forkCost(ws)
-		out := reviewJSONOut{uncommitted: uncommitted, cost: cost, command: gateCommand, output: output, ref: ref}
+		out := reviewJSONOut{uncommitted: uncommitted, cost: cost, ref: ref}
 		if !stat {
 			out.diffRepo = reviewRepo
 		}
@@ -304,8 +332,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		return outcome.exitCode(), nil
 	}
 	// Into names the parent's branch: in the gated copy HEAD is detached, so it could only say "HEAD".
-	if err := c.forkBriefAt(reviewRepo, repo, gitBranch(repo), commits, name, ref,
-		forkReviewGate{outcome: outcome, configured: gateConfigured, changed: changed}); err != nil {
+	if err := c.forkBriefAt(reviewRepo, repo, gitBranch(repo), commits, name, ref, gateState); err != nil {
 		return -1, err
 	}
 	if uncommitted != "" {
@@ -610,13 +637,16 @@ func (b forkBrief) print() {
 			"The fork rebased cleanly onto "+into+", which is not the same as passing checks."))
 	case gate.outcome == forkReviewGateGreen:
 		say("  %s Project checks passed", p.Green("✓"))
+		for _, line := range gate.checkLines(p.Green("✓"), p.Red("✗")) {
+			say("    %s", line)
+		}
 	case gate.outcome == forkReviewGateRed:
 		say("%s", ui.FailureBlock(p, "Project checks failed for fork "+name,
-			"They ran on a temporary copy rebased onto "+into+".",
+			"They ran on a temporary copy rebased onto "+into+"."+gate.checkCause(),
 			[2]string{"Open the fork:", "coop fork open " + name}))
 	case gate.outcome == forkReviewGateChanged:
 		say("%s", ui.FailureBlock(p, "Project checks changed files in fork "+name,
-			"They ran on a temporary copy rebased onto "+into+" and "+changedFilesPhrase(gate.changed)+".\n"+
+			"They ran on a temporary copy rebased onto "+into+" and "+changedFilesPhrase(gate.changed)+"."+gate.checkCause()+"\n"+
 				"Make them only read files, or commit what they write, then review again.",
 			[2]string{"Open the fork:", "coop fork open " + name}))
 	case gate.outcome == forkReviewGateConflict:

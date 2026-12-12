@@ -1,6 +1,7 @@
 package project
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -262,8 +263,8 @@ func TestLoadBoxGate(t *testing.T) {
 	if p.Box.Network != nil {
 		t.Errorf("network was absent — must stay nil (absent ≠ false), got %v", *p.Box.Network)
 	}
-	if p.Gate != "make check" || len(p.GateSources) != 0 {
-		t.Errorf("gate = %q", p.Gate)
+	if p.Gate.Command != "make check" || len(p.Gate.Checks) != 0 || len(p.GateSources) != 0 {
+		t.Errorf("gate = %+v", p.Gate)
 	}
 	if p.Review.Compose != "dev/review-compose.yml" || p.Review.Env["CI"] != "1" {
 		t.Errorf("review = %+v", p.Review)
@@ -275,6 +276,41 @@ func TestLoadBoxGate(t *testing.T) {
 	// unlimited / 0 pids are accepted spellings for "no cap".
 	if _, err := Load(writeProject(t, "box:\n  pids: unlimited\n")); err != nil {
 		t.Errorf("pids: unlimited must be accepted: %v", err)
+	}
+}
+
+// gate: as a mapping is named checks in the file's order, which is the order they run in. A name
+// that would not read as one word, a repeated name, a check with no command and a mapping with no
+// checks are refused with the line they are on.
+func TestLoadNamedGateChecks(t *testing.T) {
+	p, err := Load(writeProject(t, "gate:\n  test: go test ./...\n  lint: make lint\n  docs.check: \"make docs-check\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Check{{"test", "go test ./..."}, {"lint", "make lint"}, {"docs.check", "make docs-check"}}
+	if p.Gate.Command != "" || !slices.Equal(p.Gate.Checks, want) {
+		t.Errorf("gate = %+v, want the checks in file order %+v", p.Gate, want)
+	}
+	if p, err := Load(writeProject(t, "gate:\n")); err != nil || p.Gate.Command != "" || len(p.Gate.Checks) != 0 {
+		t.Errorf("an empty gate: = %+v, %v; want no checks", p, err)
+	}
+	many := "gate:\n"
+	for i := range maxChecks + 1 {
+		many += fmt.Sprintf("  c%d: make c%d\n", i, i)
+	}
+	for body, want := range map[string]string{
+		"gate:\n  Lint: make lint\n":                   `line 2: gate check name "Lint" must be`,
+		"gate:\n  -lint: make lint\n":                  `line 2: gate check name "-lint" must be`,
+		"gate:\n  lint: make lint\n  lint: make vet\n": `line 3: gate.lint is listed twice`,
+		"gate:\n  lint:\n":                             `line 2: gate.lint should be the check's command`,
+		"gate:\n  lint: \"  \"\n":                      `line 2: gate.lint should be the check's command`,
+		"gate:\n  lint: [make, lint]\n":                `line 2: gate.lint should be the check's command`,
+		"gate: {}\n":                                   `line 1: gate lists no checks`,
+		many:                                           fmt.Sprintf("gate lists more than %d checks", maxChecks),
+	} {
+		if _, err := Load(writeProject(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Load(%q) = %v, want %q", body, err, want)
+		}
 	}
 }
 

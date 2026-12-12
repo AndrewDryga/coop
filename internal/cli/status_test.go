@@ -29,7 +29,7 @@ func TestParseRawLog(t *testing.T) {
 }
 
 // coop status --json reads the whole project in one document: tasks, forks, the branch with what
-// its upstream lacks, the network, the checks command and the accounts.
+// its upstream lacks, the network, the checks and the accounts.
 func TestStatusJSON(t *testing.T) {
 	repo := initRepo(t)
 	upstream := filepath.Join(t.TempDir(), "up.git")
@@ -44,7 +44,7 @@ func TestStatusJSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("gate: make check\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("gate:\n  lint: make lint\n  test: make check\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -69,8 +69,8 @@ func TestStatusJSON(t *testing.T) {
 			Mode string `json:"mode"`
 		} `json:"network"`
 		Checks struct {
-			Configured bool   `json:"configured"`
-			Command    string `json:"command"`
+			Configured bool                             `json:"configured"`
+			List       []struct{ Name, Command string } `json:"list"`
 		} `json:"checks"`
 		Accounts struct {
 			Agents []any `json:"agents"`
@@ -79,13 +79,13 @@ func TestStatusJSON(t *testing.T) {
 	if code != 0 || err != nil || json.Unmarshal([]byte(out), &got) != nil {
 		t.Fatalf("status --json = (%d, %v)\n%s", code, err, out)
 	}
-	if resolved, _ := filepath.EvalSymlinks(repo); got.Version != 1 || got.Project != resolved || len(got.Forks) != 1 || got.Runs == nil {
+	if resolved, _ := filepath.EvalSymlinks(repo); got.Version != 2 || got.Project != resolved || len(got.Forks) != 1 || got.Runs == nil {
 		t.Errorf("header = %+v", got)
 	}
 	if got.Branch.Name != "main" || got.Branch.Upstream != "origin/main" || len(got.Branch.Ahead) != 1 || got.Branch.Ahead[0].Subject != "Add b" || got.Branch.Ahead[0].Signed {
 		t.Errorf("branch = %+v", got.Branch)
 	}
-	if got.Network == nil || got.Network.Mode == "" || !got.Checks.Configured || got.Checks.Command != "make check" || len(got.Accounts.Agents) == 0 {
+	if got.Network == nil || got.Network.Mode == "" || !got.Checks.Configured || len(got.Checks.List) != 2 || got.Checks.List[1].Name != "test" || got.Checks.List[1].Command != "make check" || len(got.Accounts.Agents) == 0 {
 		t.Errorf("network %+v, checks %+v, accounts %d", got.Network, got.Checks, len(got.Accounts.Agents))
 	}
 	if code, err := a.cmdStatus(nil); code != 2 || err == nil || !strings.Contains(err.Error(), "--json") {
@@ -103,7 +103,7 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 	out := captureStdout(t, func() {
 		go func() {
 			time.Sleep(1500 * time.Millisecond)
-			// The project's checks command is part of the document.
+			// The project's checks are part of the document.
 			_ = os.MkdirAll(filepath.Join(repo, ".agent"), 0o755)
 			_ = os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("gate: make check\n"), 0o644)
 			time.Sleep(1500 * time.Millisecond)
@@ -119,7 +119,7 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 	}
 	for _, line := range lines {
 		var doc map[string]any
-		if err := json.Unmarshal([]byte(line), &doc); err != nil || doc["version"] != float64(1) {
+		if err := json.Unmarshal([]byte(line), &doc); err != nil || doc["version"] != float64(2) {
 			t.Errorf("a line is not one status document: %v\n%s", err, line)
 		}
 	}

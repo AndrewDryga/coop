@@ -132,10 +132,16 @@ type statusCommit struct {
 	CommittedAt time.Time `json:"committed_at"`
 }
 
-// statusChecks is the command a fork's merge runs as the project's checks, as coop resolves it.
+// statusChecks is the checks a fork's merge runs, as coop resolves them, in run order.
 type statusChecks struct {
-	Configured bool   `json:"configured"`
-	Command    string `json:"command,omitempty"`
+	Configured bool              `json:"configured"`
+	List       []statusCheckItem `json:"list"`
+}
+
+// statusCheckItem is one check: its name, absent for the one-command form, and its command.
+type statusCheckItem struct {
+	Name    string `json:"name,omitempty"`
+	Command string `json:"command"`
 }
 
 func (a *app) cmdStatus(args []string) (int, error) {
@@ -441,7 +447,7 @@ func (a *app) statusQueues(repo string) []string {
 // statusDocument reads the project once. A part that cannot be read is named in Problems and left
 // empty, so one failure never hides the rest.
 func (a *app) statusDocument(repo string) statusJSON {
-	doc := statusJSON{Version: 1, Project: repo, GeneratedAt: time.Now().UTC(), Runs: []statusRun{}}
+	doc := statusJSON{Version: 2, Project: repo, GeneratedAt: time.Now().UTC(), Runs: []statusRun{}}
 	problem := func(part string, err error) {
 		doc.Problems = append(doc.Problems, part+": "+err.Error())
 	}
@@ -531,10 +537,14 @@ func (a *app) statusDocument(repo string) statusJSON {
 		network := netAccessDocument(repo, access, services)
 		doc.Network = &network
 	}
-	if command, err := a.forkctl().MergeGateCommand(repo); err != nil {
+	doc.Checks.List = []statusCheckItem{}
+	if checks, err := a.forkctl().MergeChecks(repo); err != nil {
 		problem("checks", err)
 	} else {
-		doc.Checks = statusChecks{Configured: command != "", Command: command}
+		doc.Checks.Configured = len(checks) > 0
+		for _, check := range checks {
+			doc.Checks.List = append(doc.Checks.List, statusCheckItem{Name: check.Name, Command: check.Command})
+		}
 	}
 	var blocks []accountBlock
 	for _, agent := range agents.Names() {

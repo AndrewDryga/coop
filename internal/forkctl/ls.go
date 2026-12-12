@@ -258,6 +258,8 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		StartError  string         `json:"start_error,omitempty"`
 		LastLoop    string         `json:"last_loop,omitempty"`
 		Cost        float64        `json:"reported_cost_usd,omitempty"`
+		// LastChecks is the last run of the project's checks on the fork, by a review or a merge.
+		LastChecks *lastChecks `json:"last_checks,omitempty"`
 	}
 	type workspace struct {
 		Name     string            `json:"name"`
@@ -315,8 +317,13 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		if s.stateCell() == "launch-wait" {
 			status.LaunchWait = s.LaunchWait
 		}
+		if last, err := readLastChecks(repo, n); err != nil {
+			status.Problems = append(status.Problems, err.Error())
+		} else {
+			status.LastChecks = last
+		}
 		out = append(out, workspace{Name: n, Path: ws, Serve: serveURLs(ws), Services: svcURLs(ws), Status: status})
-		for _, problem := range s.Problems {
+		for _, problem := range status.Problems {
 			problems = append(problems, "fork "+n+": "+problem)
 		}
 	}

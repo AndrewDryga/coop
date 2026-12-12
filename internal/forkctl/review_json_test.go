@@ -3,6 +3,7 @@ package forkctl
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -34,12 +36,23 @@ type reviewJSONForTest struct {
 	} `json:"files"`
 	Uncommitted bool `json:"uncommitted"`
 	Checks      struct {
-		Configured bool   `json:"configured"`
-		Command    string `json:"command"`
-		State      string `json:"state"`
-		Output     string `json:"output"`
+		Configured bool            `json:"configured"`
+		State      string          `json:"state"`
+		List       []checkJSONTest `json:"list"`
 	} `json:"checks"`
 	Diff *string `json:"diff"`
+}
+
+// checkJSONTest is one check of the review's checks, as a program reads it: a missing field stays
+// nil, so a test tells it from a zero.
+type checkJSONTest struct {
+	Name            *string `json:"name"`
+	Command         string  `json:"command"`
+	State           string  `json:"state"`
+	ExitCode        *int    `json:"exit_code"`
+	DurationMS      *int64  `json:"duration_ms"`
+	Output          string  `json:"output"`
+	OutputTruncated bool    `json:"output_truncated"`
 }
 
 // coop fork review --json prints the review as one JSON document and nothing else on stdout: the
@@ -65,14 +78,13 @@ func TestForkReviewJSON(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, _ := setupReviewGateFork(t, tc.conflict)
 			t.Setenv("TMPDIR", t.TempDir())
-			var c *Control
-			c = &Control{
+			c := &Control{
 				cfg: &config.Config{RepoOverride: repo, BaseImage: "gate-image", Gate: []string{"make", "check"}},
 				rt:  runtime.Runtime{Name: "true"},
-				gateOK: func(_, _, _ string) bool {
-					// What the checks print reaches the writer the box would be given.
-					fmt.Fprintf(c.gateOutput, "go test ./...\n%s\n", map[bool]string{true: "ok  pkg", false: "--- FAIL: TestX"}[tc.green])
-					return tc.green
+				checkExit: func(_ string, _ gateCheck, output io.Writer) (int, error) {
+					// What the check prints reaches the writer the box would be given.
+					fmt.Fprintf(output, "go test ./...\n%s\n", map[bool]string{true: "ok  pkg", false: "--- FAIL: TestX"}[tc.green])
+					return map[bool]int{true: 0, false: 1}[tc.green], nil
 				},
 			}
 			var code int
@@ -83,14 +95,21 @@ func TestForkReviewJSON(t *testing.T) {
 				if decodeErr := json.Unmarshal([]byte(out), &got); decodeErr != nil {
 					t.Fatalf("stdout is not one JSON document: %v\n%s", decodeErr, out)
 				}
-				if got.Version != 1 || got.Fork != "perf" || got.Into != "main" || got.Isolated {
+				if got.Version != 2 || got.Fork != "perf" || got.Into != "main" || got.Isolated {
 					t.Errorf("header = %+v", got)
 				}
-				if got.Checks.State != tc.state || !got.Checks.Configured || got.Checks.Command != "make check" {
-					t.Errorf("checks = %+v, want state %s and the resolved command", got.Checks, tc.state)
+				if got.Checks.State != tc.state || !got.Checks.Configured || len(got.Checks.List) != 1 {
+					t.Fatalf("checks = %+v, want state %s and the one resolved check", got.Checks, tc.state)
 				}
-				if ran := tc.state == "passed" || tc.state == "failed"; ran != strings.Contains(got.Checks.Output, "go test ./...") {
-					t.Errorf("checks output = %q (ran: %v)", got.Checks.Output, ran)
+				// The one-command form is one check with no name.
+				check := got.Checks.List[0]
+				ran := tc.state == "passed" || tc.state == "failed"
+				wantState := map[bool]string{true: tc.state, false: "not_run"}[ran]
+				if check.Name != nil || check.Command != "make check" || check.State != wantState {
+					t.Errorf("check = %+v, want make check, unnamed, %s", check, wantState)
+				}
+				if ran != (check.ExitCode != nil && check.DurationMS != nil) || ran != strings.Contains(check.Output, "go test ./...") {
+					t.Errorf("check output = %q, exit code %v (ran: %v)", check.Output, check.ExitCode, ran)
 				}
 				if len(got.Commits) != 1 || got.Commits[0].Subject != "fork work" || len(got.Commits[0].ID) != 40 {
 					t.Errorf("commits = %+v, want the fork's own commit", got.Commits)
@@ -136,11 +155,11 @@ func TestIsolatedForkReviewJSONReportsFailedChecks(t *testing.T) {
 	isolatedTestCommit(t, ws, "new.txt", "incoming\n")
 	c.cfg.BaseImage, c.cfg.Gate = "gate-image", []string{"make", "check"}
 	c.rt = runtime.Runtime{Name: "true"}
-	c.gateOK = func(string, string, string) bool {
-		if c.gateOutput != nil { // only --json captures the checks' output
-			fmt.Fprintln(c.gateOutput, "--- FAIL: TestIncoming")
+	c.checkExit = func(_ string, _ gateCheck, output io.Writer) (int, error) {
+		if output != nil { // only --json captures the checks' output
+			fmt.Fprintln(output, "--- FAIL: TestIncoming")
 		}
-		return false
+		return 1, nil
 	}
 	var code int
 	var err error
@@ -154,8 +173,15 @@ func TestIsolatedForkReviewJSONReportsFailedChecks(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("stdout is not one JSON document: %v\n%s", err, out)
 	}
-	if !got.Isolated || got.Checks.State != "failed" || !strings.Contains(got.Checks.Output, "--- FAIL: TestIncoming") || len(got.Files) != 1 || got.Files[0].Path != "new.txt" {
+	if !got.Isolated || got.Checks.State != "failed" || len(got.Checks.List) != 1 || got.Checks.List[0].State != "failed" ||
+		!strings.Contains(got.Checks.List[0].Output, "--- FAIL: TestIncoming") || len(got.Files) != 1 || got.Files[0].Path != "new.txt" {
 		t.Errorf("isolated review = %+v", got)
+	}
+	// The run is the fork's last check run, kept outside the fork, with the fork's saved commit.
+	last, err := readLastChecks(c.cfg.RepoOverride, identity.Name)
+	if err != nil || last == nil || last.Kind != "review" || last.State != "failed" || last.Commit != forkspace.GitOut(ws, "rev-parse", "HEAD") ||
+		len(last.List) != 1 || last.List[0].State != "failed" || last.List[0].Output != "" {
+		t.Errorf("last check run = %+v, %v", last, err)
 	}
 	captureStdout(t, func() {
 		captureStderr(t, func() { code, err = c.ForkReview([]string{identity.Name, "--gate", "--stat"}) })

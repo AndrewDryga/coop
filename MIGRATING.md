@@ -3,6 +3,26 @@
 Older upgrade notes are in
 [the v16.2.2 copy of this file](https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md).
 
+## Unreleased: the checks in `coop fork review --json` and `coop status --json` are a list
+
+`coop fork review --json` and `coop status --json` now have `"version": 2`, because `gate:` can
+name several checks. `checks.list` holds one entry per check, in run order, and replaces
+`checks.command` and `checks.output`. A script that reads either document must change:
+
+| Document | Old field | New field |
+|---|---|---|
+| `coop fork review --json` | `checks.command` | `checks.list[].command` |
+| `coop fork review --json` | `checks.output`, `checks.output_truncated` | `checks.list[].output`, `checks.list[].output_truncated`, one per check |
+| `coop status --json` | `checks.command` | `checks.list[].command` |
+
+- **Check for version 2.** A script that checks for `"version": 1` must now expect 2. The
+  `coop status --json --all-projects` envelope keeps `"version": 1`; each project's document in it
+  has `"version": 2`.
+- **A project with one `gate:` command** has one entry in `checks.list`, with no `name`. Its
+  `command` and `output` are what `checks.command` and `checks.output` were.
+- **The verdict stays in `checks.state`.** Each entry also has its own `state` (`passed`,
+  `failed` or `not_run`), and `exit_code` and `duration_ms` when it ran.
+
 ## Unreleased: Antigravity CLI replaces Gemini CLI
 
 co:op no longer runs Gemini CLI. The `gemini` agent is gone, and the new `antigravity` agent runs

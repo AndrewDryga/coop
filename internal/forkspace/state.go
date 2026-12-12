@@ -800,6 +800,41 @@ func ReadWorkerContinue(repo, name string) string {
 	return command
 }
 
+// checkRunSuffix ends the name of a fork's record of its last check run, <name>.checks.json.
+const checkRunSuffix = ".checks.json"
+
+// checkRunLimit bounds a check run record read. A gate's commands come from a project file of at
+// most 1 MiB, and the record holds no output.
+const checkRunLimit = 4 << 20
+
+// WriteCheckRun replaces fork name's record of its last check run with data. The record lives here,
+// in Coop's private state, so neither the fork's box nor the checks it ran can write it.
+func WriteCheckRun(repo, name string, data []byte) error {
+	return replaceStateFile(repo, name+checkRunSuffix, data)
+}
+
+// ReadCheckRun is fork name's record of its last check run; a missing one matches os.ErrNotExist.
+func ReadCheckRun(repo, name string) ([]byte, error) {
+	return ReadRecord(filepath.Join(StateDir(repo), name+checkRunSuffix), "fork check run", checkRunLimit)
+}
+
+// RemoveCheckRun removes that record; one that is not there is no error. A fork made new starts
+// without one, so the checks of an earlier fork of the same name never read as its own.
+func RemoveCheckRun(repo, name string) error {
+	dir, err := openExistingStateDir(repo)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := unix.Unlinkat(int(dir.Fd()), name+checkRunSuffix, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return &os.PathError{Op: "remove", Path: filepath.Join(StateDir(repo), name+checkRunSuffix), Err: err}
+	}
+	return nil
+}
+
 // RemoveWorkerContinue removes the note; one that is not there is no error.
 func RemoveWorkerContinue(repo, name string) error {
 	dir, err := openExistingStateDir(repo)
@@ -837,9 +872,10 @@ func RemoveWorkerState(repo, name string) error {
 }
 
 // RemoveLeftoverRecordsLocked removes what a deleted fork leaves in the records folder that nothing
-// else can use: its log, its continue note, the record of its last isolated publication and the
-// private copies its reviews kept. identity is the fork's, or the zero Identity for a fork that never had a generation,
-// which leaves only a log. The caller holds the lifecycle lock.
+// else can use: its log, its continue note, its last check run, the record of its last isolated
+// publication and the private copies its reviews kept. identity is the fork's, or the zero Identity
+// for a fork that never had a generation, which has no publication record or review copies to
+// remove. The caller holds the lifecycle lock.
 //
 // The lock file stays here: the caller unlinks it last, with RemoveLockLocked, once nothing more of the
 // removal needs the lock.
@@ -871,7 +907,7 @@ func RemoveLeftoverRecordsLocked(repo, name string, identity Identity) error {
 	var failures []error
 	for _, entry := range entries {
 		// The continue note only repeats a stopped worker's start command, which a removed fork has no use for.
-		leftover := entry.Name() == name+".log" || entry.Name() == name+".continue"
+		leftover := entry.Name() == name+".log" || entry.Name() == name+".continue" || entry.Name() == name+checkRunSuffix
 		for _, prefix := range prefixes {
 			leftover = leftover || strings.HasPrefix(entry.Name(), prefix)
 		}

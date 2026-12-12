@@ -34,7 +34,7 @@ func TestRemoveLeftoverRecordsTakesOnlyTheForksOwn(t *testing.T) {
 	preview := IsolatedRecordPrefix("preview", mine) + "-5e6f7a8b"
 	link := IsolatedRecordPrefix("candidate", mine) + "-link"
 	own := []string{
-		"perf.log", "perf.continue",
+		"perf.log", "perf.continue", "perf.checks.json",
 		IsolatedRecordPrefix("source", mine) + ".json",
 		filepath.Join(candidate, "objects", "pack"),
 		filepath.Join(preview, "README.md"),
@@ -47,7 +47,7 @@ func TestRemoveLeftoverRecordsTakesOnlyTheForksOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept := []string{
-		"other.log", "other.continue", "perf.lock", "perf.generation.json",
+		"other.log", "other.continue", "other.checks.json", "perf.lock", "perf.generation.json",
 		IsolatedRecordPrefix("source", theirs) + ".json",
 		filepath.Join(IsolatedRecordPrefix("candidate", theirs)+"-1a2b3c4d", "HEAD"),
 		filepath.Join(IsolatedRecordPrefix("preview", theirs)+"-5e6f7a8b", "README.md"),
@@ -81,8 +81,8 @@ func TestRemoveLeftoverRecordsTakesOnlyTheForksOwn(t *testing.T) {
 	if err := RemoveLeftoverRecordsLocked(repo, theirs.Name, Identity{Name: theirs.Name}); err != nil {
 		t.Fatal(err)
 	}
-	if exists(filepath.Join(state, "other.log")) {
-		t.Error("the log of a fork with no generation survived it")
+	if exists(filepath.Join(state, "other.log")) || exists(filepath.Join(state, "other.checks.json")) {
+		t.Error("the log or the last check run of a fork with no generation survived it")
 	}
 	for _, name := range kept[3:] {
 		if !exists(filepath.Join(state, name)) {

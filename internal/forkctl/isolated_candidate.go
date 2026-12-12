@@ -609,52 +609,49 @@ func commitAddsCredential(repo string, previous isolatedTreeEntry, present bool,
 	return false, nil
 }
 
-func (c *Control) gateIsolatedCandidate(repo, img string, candidate isolatedCandidate, review bool) error {
+// gateIsolatedCandidate runs the project's checks on a private copy of the candidate. The run comes
+// back with errIsolatedGateRed too, so a review can report each check.
+func (c *Control) gateIsolatedCandidate(repo, img string, candidate isolatedCandidate, review bool) (checkRun, error) {
 	if img == "" {
-		return nil
+		return checkRun{}, nil
 	}
 	dir, err := os.MkdirTemp("", "coop-isolated-gate-")
 	if err != nil {
-		return err
+		return checkRun{}, err
 	}
 	defer os.RemoveAll(dir)
 	ctx := context.Background()
 	if err := forkspace.GitClonePinnedContext(ctx, candidate.dir, dir, candidate.head); err != nil {
-		return err
+		return checkRun{}, err
 	}
 	if err := forkspace.CheckoutIndependent(ctx, dir, candidate.head, "candidate"); err != nil {
-		return err
+		return checkRun{}, err
 	}
 	if err := forkspace.MaterializeIndependentTree(ctx, repo, dir, candidate.parent.Head, candidate.head, candidate.dir); err != nil {
-		return err
+		return checkRun{}, err
 	}
 	base := forkspace.GitRefCommand(ctx, dir, "update-ref", "refs/coop/session-parent", candidate.parent.Head)
 	base.Env = forkspace.IndependentGitEnv()
 	if err := base.Run(); err != nil {
-		return err
+		return checkRun{}, err
 	}
-	var green bool
-	if c.gateOK != nil {
-		green = c.gateOK(repo, dir, img)
-	} else {
-		green, err = c.runGateBoundary(repo, dir, img, review, repo)
-	}
+	run, err := c.runChecks(repo, dir, img, review, repo, checkSubject{fork: candidate.identity.Name, commit: candidate.sourceHead})
 	if err != nil {
-		return errors.Join(errors.New("isolated candidate gate failed; parent and model source unchanged"), err)
+		return run, errors.Join(errors.New("isolated candidate gate failed; parent and model source unchanged"), err)
 	}
-	if !green {
-		return errIsolatedGateRed
+	if !run.green {
+		return run, fmt.Errorf("%w%s; parent and model source unchanged", errIsolatedGateRed, run.failedNote())
 	}
 	state, err := captureIsolatedParent(dir)
 	if err != nil || state.Head != candidate.head || state.Tree != candidate.tree {
-		return errors.Join(errors.New("isolated gate changed the checked candidate; approval refused"), err)
+		return run, errors.Join(errors.New("isolated gate changed the checked candidate; approval refused"), err)
 	}
-	return candidate.validateSource(repo)
+	return run, candidate.validateSource(repo)
 }
 
 // errIsolatedGateRed is an isolated candidate whose checks ran and failed, as opposed to checks
-// that could not run.
-var errIsolatedGateRed = errors.New("isolated candidate gate failed; parent and model source unchanged")
+// that could not run. gateIsolatedCandidate wraps it with the failed checks' names.
+var errIsolatedGateRed = errors.New("isolated candidate gate failed")
 
 // mkdirStateTemp makes a new owner-only folder in the fork records through that folder's own
 // handle, never by name, and returns its path.

@@ -485,7 +485,7 @@ func (c *Control) mergeIsolatedLocked(repo, img, name string, identity forkspace
 	if confirm != nil && !confirm(candidate) {
 		return mergeOutcome{skipped: true}, nil
 	}
-	if err := c.gateIsolatedCandidate(repo, img, candidate, false); err != nil {
+	if _, err := c.gateIsolatedCandidate(repo, img, candidate, false); err != nil {
 		return mergeOutcome{}, err
 	}
 	intent := isolatedLandIntent{Version: 2, Fork: identity, SourceHead: candidate.sourceHead,

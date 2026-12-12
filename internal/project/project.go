@@ -7,7 +7,8 @@
 //     the host browser, each mapped to a stable host port.
 //   - box: the committed box policy and literal environment defaults every run in this repo
 //     inherits — applied below explicit user/runtime settings (box.Run overlays it).
-//   - gate: the revalidation command `coop fork merge` runs in the box (an explicit COOP_GATE wins).
+//   - gate: the revalidation checks `coop fork merge` runs in the box, one command or named checks
+//     (an explicit COOP_GATE wins).
 //   - gate_sources: exact files that implement that gate and therefore require protected review.
 //
 // SECURITY: this file is committed and read on the HOST from a repo you may not fully trust, so it
@@ -76,8 +77,83 @@ type Project struct {
 	Review      Review   `yaml:"review"`       // publication-review-only services and literal environment
 	Context     Context  `yaml:"context"`      // path-routed instruction/rule/KB compilation (coop context)
 	Services    Services `yaml:"services"`     // what the sibling services ASK for; grants nothing by itself
-	Gate        string   `yaml:"gate"`         // fork-merge revalidation command (an explicit COOP_GATE wins)
+	Gate        Gate     `yaml:"gate"`         // fork-merge revalidation checks (an explicit COOP_GATE wins)
 	GateSources []string `yaml:"gate_sources"` // exact repo-relative files that define the gate
+}
+
+// Gate is gate:, the checks coop fork merge and coop fork review --gate run in the box: one command
+// (Command), or named checks (Checks) in the order the file lists them. Both are left unsplit.
+type Gate struct {
+	Command string
+	Checks  []Check
+}
+
+// Check is one named check of a gate.
+type Check struct {
+	Name    string
+	Command string
+}
+
+// Bounds on named checks: a check name appears in output and JSON, and the file is untrusted input.
+const (
+	maxChecks        = 32
+	maxCheckNameSize = 64
+)
+
+// UnmarshalYAML reads gate: as one command, or as a mapping of check names to commands, keeping
+// the file's order, which is the order the checks run in. A YAML mapping decoded as a node does not
+// refuse a repeated key, so this does.
+func (g *Gate) UnmarshalYAML(node *yaml.Node) error {
+	refuse := func(line int, format string, a ...any) error {
+		return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: gate", line) + fmt.Sprintf(format, a...)}}
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		g.Command = node.Value
+		return nil
+	case yaml.MappingNode:
+	default:
+		return refuse(node.Line, " should be one command, or check names with their commands")
+	}
+	if len(node.Content) == 0 {
+		return refuse(node.Line, " lists no checks; give each check a name and a command")
+	}
+	if len(node.Content)/2 > maxChecks {
+		return refuse(node.Line, " lists more than %d checks", maxChecks)
+	}
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		if key.Kind != yaml.ScalarNode || !validCheckName(key.Value) {
+			return refuse(key.Line, " check name %q must be 1 to %d of a-z, 0-9, '.', '_' and '-', starting with a letter or digit", key.Value, maxCheckNameSize)
+		}
+		if seen[key.Value] {
+			return refuse(key.Line, ".%s is listed twice", key.Value)
+		}
+		seen[key.Value] = true
+		if value.Kind != yaml.ScalarNode || value.ShortTag() == "!!null" || strings.TrimSpace(value.Value) == "" {
+			return refuse(value.Line, ".%s should be the check's command", key.Value)
+		}
+		g.Checks = append(g.Checks, Check{Name: key.Value, Command: value.Value})
+	}
+	return nil
+}
+
+// validCheckName is a check name that reads as one word in output and JSON: lowercase letters,
+// digits, '.', '_' and '-', starting with a letter or digit.
+func validCheckName(name string) bool {
+	if name == "" || len(name) > maxCheckNameSize {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		case i > 0 && (r == '.' || r == '_' || r == '-'):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // Services is what the repo asks for on behalf of its sibling services. It is a REQUEST, never a

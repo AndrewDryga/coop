@@ -217,7 +217,7 @@ Reporting keys belong in host environment variables, not `coop.conf`, project fi
 | `serve:` | The dev server ports co:op publishes. See [the dev server in your browser](box.md#dev-servers-in-your-browser). |
 | `box:` | The box's settings. See [box settings](#box-settings-box). |
 | `services:` | `require_real_files:`, the hidden files your services need to read. Listing a file grants no access. See [secret files in services](box.md#secret-files-in-services). |
-| `gate:` | The check command that `coop fork merge` runs in the box. `COOP_GATE` overrides it. |
+| `gate:` | The checks that `coop fork merge` runs in the box: one command, or check names with their commands. See [run your checks before a merge](forks.md#run-your-checks-before-a-merge). `COOP_GATE` overrides it. |
 | `gate_sources:` | The exact paths of project-specific files that define the gate. The loop always reviews changes to them. |
 | `review:` | Services and environment for review checks only. See [review checks](#review-checks). |
 | `context:` | The routes for [path-routed context](#path-routed-context). |
@@ -438,11 +438,21 @@ Each fork's `status` also carries what the listing prints:
 | `loop_error` | Why its loop stopped, when `state` is `failed`. |
 | `last_loop` | Why its last loop took no task, when `state` is `idle`. |
 | `reported_cost_usd` | What its loops reported spending. Absent when none was reported. |
+| `last_checks` | The last run of the project's checks on the fork. See below. |
 
 A field the listing would leave out is absent, except the counts and flags, which are always
 present.
 
-`coop fork review <name> --json` prints one document with `"version": 1`:
+`last_checks` is the last time `coop fork review --gate` or `coop fork merge` ran the project's
+checks on the fork, passed or failed. It has `at` (UTC), `kind` (`review` or `merge`), `commit`
+(the fork's commit whose changes were checked, read before the first check; a merge of a fork's
+ready tasks puts the fork back as it was when a check fails, so its rebased commit may no longer be
+on a branch), `base` (the commit of your branch they were rebased onto), `state` (`passed` when every check passed, else `failed`) and `list`: each check in run
+order, with `name` (absent for a one-command `gate:`), `command`, `state` (`passed`, `failed` or
+`not_run`) and, when it ran, `exit_code` and `duration_ms`. It holds no output. co:op keeps it in
+its own state folder, outside the fork, and removes it with the fork.
+
+`coop fork review <name> --json` prints one document with `"version": 2`:
 
 | Field | Value |
 |---|---|
@@ -456,12 +466,12 @@ present.
 | `uncommitted` | The fork has work its commits leave out. |
 | `uncommitted_files` | That work as `git status` lists it, each with `status` (`M`, `A`, `D`, `??` for a new file…) and `path`. At most 200; `uncommitted_truncated` is true when there are more. |
 | `reported_cost_usd` | What its loops reported spending, when they reported it. |
-| `checks` | `configured`; `command`, as co:op resolves it (`COOP_GATE`, else `gate:`); `state`: `not_run`, `not_configured`, `passed`, `failed`, `changed_files` or `conflict`; `changed_files` for `changed_files`; and `output`, what the checks printed, when they ran. |
+| `checks` | `configured`; `state`: `not_run`, `not_configured`, `passed`, `failed`, `changed_files` or `conflict`; `changed_files` for `changed_files`; and `list`, each check as co:op resolves them (`COOP_GATE`, else `gate:`) in run order, as in `last_checks`, with `output`, what the check printed, when it ran. |
 | `diff` | The unified diff. `--stat` leaves it out. |
 
-With `--gate`, the checks' output also goes to stderr as it is printed. Only the end of a very long
-output is kept in `output`, and `output_truncated` is then `true`. The exit code is the same as
-without `--json`.
+With `--gate`, the checks' output also goes to stderr as it is printed. Only the last 256 KiB of
+each check's output is kept in its `output`, and `output_truncated` is then `true`. The exit code
+is the same as without `--json`.
 
 `coop net --json` has `mode` (`filtered`, `open` or `none`), `source` (what set it: `approval`,
 `host` for `COOP_EGRESS`, `project` or `default`), `summary` (the sentence `coop net` prints),
@@ -490,9 +500,10 @@ dashboard: one read instead of one per command. It has `queues` and `tasks` (as 
 `screenshots`, as `<view>/<file>` for a view's folder), `backlog` (each idea's `queue`, `id`,
 `title`, `labels` and `updated_at`), `forks` (the `workspaces` of
 `coop fork ls --json`, without Compose service URLs), `runs`, `branch`, `network` (the `coop net --json` document), `checks`
-(`configured` and the `command` a merge runs) and `accounts` (the `coop credentials --json`
-document). A part that could not be read is left out and named in `problems`. Account usage is not
-in it, because reading it takes seconds.
+(`configured`, and `list`: the `name` and `command` of each check a merge runs, in run order) and
+`accounts` (the `coop credentials --json` document). A part that could not be read is left out and
+named in `problems`. Account usage is not in it, because reading it takes seconds. The document
+has `"version": 2`.
 
 Each task also has `priority` (`high`, `low`, or empty for a normal task), `labels`, `subtasks`
 (each with `done` and `text`), `updated_at` (the `updated:` time in its `task.md`, or the time

@@ -109,7 +109,7 @@ func TestStatusAllProjects(t *testing.T) {
 		t.Fatalf("projects = %+v, want the two recorded", got.Projects)
 	}
 	for _, p := range got.Projects {
-		if p.Version != 1 || p.Branch.Name != "main" {
+		if p.Version != 2 || p.Branch.Name != "main" {
 			t.Errorf("a project is not its own status document: %+v", p)
 		}
 	}

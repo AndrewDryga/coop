@@ -412,7 +412,7 @@ The summary has:
 - what the merge policy flags, from the same scan that `coop fork merge` runs
 - the changed files: config and instructions first, then code ordered by the number of changed
   lines, then tests and docs
-- whether your `gate:` command will run when you merge
+- whether your `gate:` checks will run when you merge
 
 The counts and the diff cover only the fork's commits. Uncommitted and untracked files are not
 merged. To include them, open the fork, commit the work you want, then review again.
@@ -424,7 +424,7 @@ These flags change how you review:
 | `--stat` | Prints the summary and skips the diff. |
 | `--tool` | Opens each changed file in your GUI difftool. |
 | `--open` | Opens the fork in your editor. For an isolated fork, the editor gets a private copy of the committed files. |
-| `--gate` | Rebases a temporary copy of the fork onto your branch, then runs your `gate:` command in a box on that copy. The command may write Git-ignored build output. The check fails if the command changes HEAD, changes a tracked file or adds a file that Git doesn't ignore. |
+| `--gate` | Rebases a temporary copy of the fork onto your branch, then runs your `gate:` checks in a box on that copy. The checks may write Git-ignored build output. The review fails if they change HEAD, change a tracked file or add a file that Git doesn't ignore. |
 | `--json` | Prints the review as JSON for a program: commits, files, findings, the checks and the diff. See [JSON output](configuration.md#json-output). |
 
 ```bash
@@ -525,6 +525,28 @@ gate: make check
 
 `COOP_GATE="make check"` overrides it on your computer. The command runs in the box on the rebased
 files. If it fails, nothing is merged and your branch stays unchanged.
+
+To see each check's result on its own, give `gate:` check names with their commands:
+
+```yaml
+# .agent/project.yaml
+gate:
+  lint: make lint
+  test: make test
+  docs: make docs-check
+```
+
+Each check runs in its own box, in the file's order. A failed check does not stop the others, so
+every check reports whether it passed, how long it took and, when it failed, its exit code. The
+merge goes ahead only when all of them pass, and a refused merge names the checks that failed.
+Ctrl-C stops the run, and the checks after it report `not_run`. co:op always reads `gate:` from
+your branch, never from the fork, so a fork cannot change its own checks.
+
+co:op records each fork's last check run, from `coop fork review --gate` or `coop fork merge`, in
+its own state folder outside the fork. `coop fork ls --json` shows it as `last_checks`. Its
+`commit` is the fork's commit the checks ran on. When a check fails while co:op merges a fork's
+ready tasks, co:op puts the fork back as it was, so that rebased commit may no longer be on a
+branch.
 
 ### What stops a merge
 

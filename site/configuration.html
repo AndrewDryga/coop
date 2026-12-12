@@ -584,7 +584,7 @@ Reporting keys belong in host environment variables, not <code>coop.conf</code>,
 </tr>
 <tr>
 <td><code>gate:</code></td>
-<td>The check command that <code>coop fork merge</code> runs in the box. <code>COOP_<wbr/>GATE</code> overrides it.</td>
+<td>The checks that <code>coop fork merge</code> runs in the box: one command, or check names with their commands. See <a href="forks.html#run-your-checks-before-a-merge">run your checks before a merge</a>. <code>COOP_<wbr/>GATE</code> overrides it.</td>
 </tr>
 <tr>
 <td><code>gate_<wbr/>sources:</code></td>
@@ -988,11 +988,23 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 <td><code>reported_<wbr/>cost_<wbr/>usd</code></td>
 <td>What its loops reported spending. Absent when none was reported.</td>
 </tr>
+<tr>
+<td><code>last_<wbr/>checks</code></td>
+<td>The last run of the project&#39;s checks on the fork. See below.</td>
+</tr>
 </tbody>
 </table></div></div>
 <p>A field the listing would leave out is absent, except the counts and flags, which are always
 present.</p>
-<p><code>coop fork review &lt;name&gt; --json</code> prints one document with <code>&#34;version&#34;: 1</code>:</p>
+<p><code>last_checks</code> is the last time <code>coop fork review --gate</code> or <code>coop fork merge</code> ran the project&#39;s
+checks on the fork, passed or failed. It has <code>at</code> (UTC), <code>kind</code> (<code>review</code> or <code>merge</code>), <code>commit</code>
+(the fork&#39;s commit whose changes were checked, read before the first check; a merge of a fork&#39;s
+ready tasks puts the fork back as it was when a check fails, so its rebased commit may no longer be
+on a branch), <code>base</code> (the commit of your branch they were rebased onto), <code>state</code> (<code>passed</code> when every check passed, else <code>failed</code>) and <code>list</code>: each check in run
+order, with <code>name</code> (absent for a one-command <code>gate:</code>), <code>command</code>, <code>state</code> (<code>passed</code>, <code>failed</code> or
+<code>not_run</code>) and, when it ran, <code>exit_code</code> and <code>duration_ms</code>. It holds no output. co:op keeps it in
+its own state folder, outside the fork, and removes it with the fork.</p>
+<p><code>coop fork review &lt;name&gt; --json</code> prints one document with <code>&#34;version&#34;: 2</code>:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="JSON output table"><table class="ref">
 <thead>
 <tr>
@@ -1043,7 +1055,7 @@ present.</p>
 </tr>
 <tr>
 <td><code>checks</code></td>
-<td><code>configured</code>; <code>command</code>, as co:op resolves it (<code>COOP_<wbr/>GATE</code>, else <code>gate:</code>); <code>state</code>: <code>not_<wbr/>run</code>, <code>not_<wbr/>configured</code>, <code>passed</code>, <code>failed</code>, <code>changed_<wbr/>files</code> or <code>conflict</code>; <code>changed_<wbr/>files</code> for <code>changed_<wbr/>files</code>; and <code>output</code>, what the checks printed, when they ran.</td>
+<td><code>configured</code>; <code>state</code>: <code>not_<wbr/>run</code>, <code>not_<wbr/>configured</code>, <code>passed</code>, <code>failed</code>, <code>changed_<wbr/>files</code> or <code>conflict</code>; <code>changed_<wbr/>files</code> for <code>changed_<wbr/>files</code>; and <code>list</code>, each check as co:op resolves them (<code>COOP_<wbr/>GATE</code>, else <code>gate:</code>) in run order, as in <code>last_<wbr/>checks</code>, with <code>output</code>, what the check printed, when it ran.</td>
 </tr>
 <tr>
 <td><code>diff</code></td>
@@ -1051,9 +1063,9 @@ present.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>With <code>--gate</code>, the checks&#39; output also goes to stderr as it is printed. Only the end of a very long
-output is kept in <code>output</code>, and <code>output_truncated</code> is then <code>true</code>. The exit code is the same as
-without <code>--json</code>.</p>
+<p>With <code>--gate</code>, the checks&#39; output also goes to stderr as it is printed. Only the last 256 KiB of
+each check&#39;s output is kept in its <code>output</code>, and <code>output_truncated</code> is then <code>true</code>. The exit code
+is the same as without <code>--json</code>.</p>
 <p><code>coop net --json</code> has <code>mode</code> (<code>filtered</code>, <code>open</code> or <code>none</code>), <code>source</code> (what set it: <code>approval</code>,
 <code>host</code> for <code>COOP_EGRESS</code>, <code>project</code> or <code>default</code>), <code>summary</code> (the sentence <code>coop net</code> prints),
 <code>approved_rules</code> (in the form <code>box.egress_rules</code> takes), <code>approved_secrets</code> (names only),
@@ -1077,9 +1089,10 @@ dashboard: one read instead of one per command. It has <code>queues</code> and <
 <code>screenshots</code>, as <code>&lt;view&gt;/&lt;file&gt;</code> for a view&#39;s folder), <code>backlog</code> (each idea&#39;s <code>queue</code>, <code>id</code>,
 <code>title</code>, <code>labels</code> and <code>updated_at</code>), <code>forks</code> (the <code>workspaces</code> of
 <code>coop fork ls --json</code>, without Compose service URLs), <code>runs</code>, <code>branch</code>, <code>network</code> (the <code>coop net --json</code> document), <code>checks</code>
-(<code>configured</code> and the <code>command</code> a merge runs) and <code>accounts</code> (the <code>coop credentials --json</code>
-document). A part that could not be read is left out and named in <code>problems</code>. Account usage is not
-in it, because reading it takes seconds.</p>
+(<code>configured</code>, and <code>list</code>: the <code>name</code> and <code>command</code> of each check a merge runs, in run order) and
+<code>accounts</code> (the <code>coop credentials --json</code> document). A part that could not be read is left out and
+named in <code>problems</code>. Account usage is not in it, because reading it takes seconds. The document
+has <code>&#34;version&#34;: 2</code>.</p>
 <p>Each task also has <code>priority</code> (<code>high</code>, <code>low</code>, or empty for a normal task), <code>labels</code>, <code>subtasks</code>
 (each with <code>done</code> and <code>text</code>), <code>updated_at</code> (the <code>updated:</code> time in its <code>task.md</code>, or the time
 <code>task.md</code> or <code>decision.md</code> last changed when it has none) and, when it is blocked, <code>decision</code>:
