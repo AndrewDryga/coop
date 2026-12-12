@@ -16,15 +16,19 @@ import (
 )
 
 // serveChildScript stands in for the coop binary a watch runs: `build` logs and exits with
-// $BUILD_EXIT, anything else logs `start <args>` and then runs body. $LOG is the log.
+// $BUILD_EXIT, anything else runs the test's server script.
 const serveChildScript = `case "$1" in build) echo "build $*" >> "$LOG"; exit "${BUILD_EXIT:-0}";; esac
-echo "start $*" >> "$LOG"
+`
+
+// The test can interrupt the server as soon as it sees this line. Publish it
+// only after the server has installed its signal handlers.
+const serveStarted = `echo "start $*" >> "$LOG"
 `
 
 // sleeper is a dev server that runs until a signal, and logs which one stopped it.
 const sleeper = `trap 'echo "stop TERM" >> "$LOG"; exit 143' TERM
 trap 'echo "stop INT" >> "$LOG"; exit 130' INT
-while :; do sleep 0.02; done
+` + serveStarted + `while :; do sleep 0.02; done
 `
 
 // watchHarness is a supervisor over a project folder, with a shell script for its children and
@@ -110,7 +114,7 @@ func (h *watchHarness) count(prefix string) int {
 // A dev server that keeps crashing is started again after a delay that doubles up to the cap, and
 // each start is `coop run -- <serve.command>`.
 func TestServeWatchRestartsACrashAfterAGrowingDelay(t *testing.T) {
-	h := newWatchHarness(t, "filtered", "exit 3\n")
+	h := newWatchHarness(t, "filtered", serveStarted+"exit 3\n")
 	var code int
 	out := captureTerminal(t, func() {
 		h.run()
@@ -170,7 +174,7 @@ func TestServeWatchWaitsAfterAnExitThatIsNoCrash(t *testing.T) {
 		{"exit 0\n", "The dev server exited with status 0; it starts again on the next watched change."},
 		{"exit 143\n", "The dev server was stopped (status 143); it starts again on the next watched change."},
 	} {
-		h := newWatchHarness(t, "filtered", tc.body)
+		h := newWatchHarness(t, "filtered", serveStarted+tc.body)
 		out := captureTerminal(t, func() {
 			h.run()
 			wait.For(t, "the first start", func() bool { return h.count("start") == 1 })
@@ -191,7 +195,7 @@ func TestServeWatchWaitsAfterAnExitThatIsNoCrash(t *testing.T) {
 // A dev server that ignores SIGTERM is killed after the grace coop stop gives a box.
 func TestServeWatchKillsADevServerThatDoesNotStop(t *testing.T) {
 	t.Cleanup(stub(&stopGrace, 100*time.Millisecond))
-	h := newWatchHarness(t, "filtered", "trap '' TERM\nwhile :; do sleep 0.02; done\n")
+	h := newWatchHarness(t, "filtered", "trap '' TERM\n"+serveStarted+"while :; do sleep 0.02; done\n")
 	out := captureTerminal(t, func() {
 		h.run()
 		wait.For(t, "the first start", func() bool { return h.count("start") == 1 })
@@ -289,7 +293,7 @@ func TestServeWatchStartsOpenServicesAgainOnAComposeChange(t *testing.T) {
 // A run that lasted serveStableRun starts the delay over: its crash is not part of the earlier ones.
 func TestServeWatchStartsTheDelayOverAfterAStableRun(t *testing.T) {
 	t.Cleanup(stub(&serveStableRun, 150*time.Millisecond))
-	h := newWatchHarness(t, "filtered", `[ "$(grep -c start "$LOG")" = 3 ] && sleep 0.3
+	h := newWatchHarness(t, "filtered", serveStarted+`[ "$(grep -c start "$LOG")" = 3 ] && sleep 0.3
 exit 3
 `)
 	out := captureTerminal(t, func() {
