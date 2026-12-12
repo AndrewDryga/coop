@@ -675,7 +675,7 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 		}
 	}
 	header.notBefore = notBefore
-	id, setup, err := createTaskFolder(project, root, state, slug, title, values, subtasks, header)
+	id, setup, err := createTaskFolder(project, root, state, newTaskID(slug), title, values, subtasks, header)
 	if err != nil {
 		if exists := (taskExistsError{}); errors.As(err, &exists) {
 			return 1, exists.refusal(root, cmdLabel)
@@ -750,7 +750,7 @@ func (e taskExistsError) refusal(root, cmdLabel string) *ui.UsageError {
 // .gitignore lines that keep task folders out of Git; setup says what that wrote. The text is checked
 // before any of it, so a refused add leaves no empty queue behind for `coop loop` to take. header
 // holds the not_before, priority and labels lines written with task.md.
-func createTaskFolder(project, root, state, slug, title string, values map[string]string, subtasks []string, header taskHeader) (string, scaffold.QueueSetup, error) {
+func createTaskFolder(project, root, state, id, title string, values map[string]string, subtasks []string, header taskHeader) (string, scaffold.QueueSetup, error) {
 	var setup scaffold.QueueSetup
 	if err := checkTaskText(title, subtasks); err != nil {
 		return "", setup, err
@@ -772,7 +772,7 @@ func createTaskFolder(project, root, state, slug, title string, values map[strin
 		return "", setup, err
 	}
 	defer queue.Close()
-	id, err := createTaskFolderIn(queue, state, slug, title, values, subtasks, header)
+	err = createTaskFolderIn(queue, state, id, title, values, subtasks, header)
 	return id, setup, err
 }
 
@@ -791,21 +791,23 @@ func printQueueSetup(root string, setup scaffold.QueueSetup) {
 	ui.Note("")
 }
 
+// newTaskID is the ID a task made today from a title with slug gets.
+func newTaskID(slug string) string { return time.Now().Format("2006-01-02") + "-" + slug }
+
 // createTaskFolderIn is createTaskFolder in the queue folder queue, the one the in-box task channel
 // also creates through, so every path creates the same files with the same collision rule. Each
 // state folder must be a real folder, and the task folder and its files are made through queue,
 // never by name: a box can swap a state folder for a link to another project's, or plant a link in
 // the new folder before its files are written. The header lines are written with task.md, never
 // added after it, so no loop can take the task in between.
-func createTaskFolderIn(queue *os.Root, state, slug, title string, values map[string]string, subtasks []string, header taskHeader) (string, error) {
-	id := time.Now().Format("2006-01-02") + "-" + slug
+func createTaskFolderIn(queue *os.Root, state, id, title string, values map[string]string, subtasks []string, header taskHeader) error {
 	template, err := loadTaskTemplate(queue)
 	if err != nil {
-		return "", err
+		return err
 	}
 	files, err := newTaskFiles(template, id, title, time.Now().Format(time.RFC3339), values, subtasks)
 	if err != nil {
-		return "", err
+		return err
 	}
 	files["task.md"] = header.apply(files["task.md"])
 	// An id is a stable, unique handle, so reject a collision in ANY state — the four lifecycle dirs
@@ -817,17 +819,17 @@ func createTaskFolderIn(queue *os.Root, state, slug, title string, values map[st
 			continue
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 		_, err = dir.Lstat(id)
 		dir.Close()
 		switch {
 		case err == nil && st == StateBacklog:
-			return "", taskExistsError{fmt.Sprintf("task %q already exists in %s/ — promote it (coop backlog promote %s) instead of re-adding", id, StateBacklog, id), id, st}
+			return taskExistsError{fmt.Sprintf("task %q already exists in %s/ — promote it (coop backlog promote %s) instead of re-adding", id, StateBacklog, id), id, st}
 		case err == nil:
-			return "", taskExistsError{fmt.Sprintf("task %q already exists in %s/", id, st), id, st}
+			return taskExistsError{fmt.Sprintf("task %q already exists in %s/", id, st), id, st}
 		case !errors.Is(err, os.ErrNotExist):
-			return "", err
+			return err
 		}
 	}
 	// Ensure all four state dirs exist (the queue may be fresh, or missing one), so the
@@ -837,25 +839,25 @@ func createTaskFolderIn(queue *os.Root, state, slug, title string, values map[st
 	for _, st := range TaskStates {
 		dir, err := ensureRealSubroot(queue, st, 0o755)
 		if err != nil {
-			return "", err
+			return err
 		}
 		dir.Close()
 	}
 	stateDir, err := ensureRealSubroot(queue, state, 0o755)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer stateDir.Close()
 	if err := stateDir.Mkdir(id, 0o755); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return "", taskExistsError{fmt.Sprintf("task %q already exists in %s/", id, state), id, state}
+			return taskExistsError{fmt.Sprintf("task %q already exists in %s/", id, state), id, state}
 		}
-		return "", err
+		return err
 	}
 	if err := writeTaskFiles(stateDir, id, files); err != nil {
-		return "", err
+		return err
 	}
-	return id, nil
+	return nil
 }
 
 // writeTaskFiles writes files, in name order, into id, the task folder just made in stateDir. Each

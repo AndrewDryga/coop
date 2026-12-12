@@ -33,6 +33,9 @@ type ForkAssignmentRequest struct {
 	// Only limits the new tasks the fork may take to these IDs, in this order (coop fork --task).
 	// Tasks the fork already holds are unaffected.
 	Only []string
+	// held is the authority lock of a task AssignNewForkTask made for this assignment, held from
+	// before the task existed so no other loop could take it.
+	held *heldTaskAuthority
 }
 
 type ForkAssignment struct {
@@ -277,7 +280,16 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 		}
 		var busy TaskLeaseSummary
 		for _, candidate := range candidates {
-			lease, observation, leaseErr := TryTaskLease(candidate.Root, candidate.Item, request.LeaseOwner)
+			var lease *TaskLease
+			var observation TaskLeaseObservation
+			var leaseErr error
+			if held := request.held; held != nil && held.authority != nil && held.root == candidate.Root && held.id == candidate.Item.ID {
+				authority := held.authority
+				held.authority = nil
+				lease, observation, leaseErr = tryTaskLeaseLocked(candidate.Root, candidate.Item, request.LeaseOwner, authority)
+			} else {
+				lease, observation, leaseErr = TryTaskLease(candidate.Root, candidate.Item, request.LeaseOwner)
+			}
 			if leaseErr != nil {
 				if errors.Is(leaseErr, errLeaseCandidateGone) {
 					continue

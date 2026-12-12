@@ -1625,7 +1625,9 @@ OPTIONS
   merged until the loop fixes the task and a final review passes again. The
   task keeps its commit; the fix is one more commit without the trailer.
 
-  A stopped fork's task in progress takes the feedback as it is.
+  A stopped fork's task in progress takes the feedback as it is. A fork
+  working on no task gets a new project task made from the feedback, already
+  assigned to it.
 
   Coop adds your feedback to the task's task.md as the next round, quoted,
   with one new checklist item, then starts the fork's loop in the background

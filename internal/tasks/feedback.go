@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -298,7 +299,9 @@ func withFeedbackRound(content string, round FeedbackRound, now time.Time) strin
 		lines = append(lines, entry...)
 	}
 	item := "- [ ] " + FeedbackSubtask(round.Round)
-	if _, _, subtasks, subtasksEnd := sections(); subtasks >= 0 {
+	if slices.Contains(lines, item) {
+		// A task made from the feedback lists the round's subtask already.
+	} else if _, _, subtasks, subtasksEnd := sections(); subtasks >= 0 {
 		end := subtasksEnd
 		for end > subtasks+1 && strings.TrimSpace(lines[end-1]) == "" {
 			end--

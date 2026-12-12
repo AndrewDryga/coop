@@ -3,13 +3,18 @@ package tasks
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -257,4 +262,108 @@ func shortCommitIn(repo, commit string) string {
 		return short
 	}
 	return shortCommit(commit)
+}
+
+// newForkTaskMade is a test seam: AssignNewForkTask calls it once the new task's folder exists, while
+// it still holds the task's authority and before the fork owns it.
+var newForkTaskMade = func(root, id string) {}
+
+type heldTaskAuthority struct {
+	root, id  string
+	authority *os.File
+}
+
+// forkRequestTitleLimit bounds the part of a new task's title taken from the feedback.
+const forkRequestTitleLimit = 60
+
+// ForkRequestTitle is the title of the task a person's feedback makes for fork name: the feedback's
+// first line, cut at a word.
+func ForkRequestTitle(name, feedback string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(feedback), "\n")
+	line = strings.Join(strings.Fields(line), " ")
+	if utf8.RuneCountInString(line) > forkRequestTitleLimit {
+		runes := []rune(line)[:forkRequestTitleLimit]
+		cut := string(runes)
+		if i := strings.LastIndex(cut, " "); i > forkRequestTitleLimit/2 {
+			cut = cut[:i]
+		}
+		line = strings.TrimRight(cut, " .,;:") + "…"
+	}
+	return "Requested changes in fork " + name + ": " + line
+}
+
+// AssignNewForkTask makes a project task from a person's feedback in hosts[0] and assigns it to the
+// fork in one step: it holds the new task's lease authority from before its folder exists until the
+// fork owns it, so no other loop or fork can take it in between. The feedback is the task's first
+// round, recorded for the copy the fork's loop leases. On any refusal the new task is removed.
+func AssignNewForkTask(hosts []string, request ForkAssignmentRequest, project, feedback string, now time.Time) (ForkAssignment, ForkFeedback, error) {
+	if !ValidFeedback(feedback) {
+		return ForkAssignment{}, ForkFeedback{}, errors.New("invalid feedback: " + FeedbackRule())
+	}
+	if len(hosts) == 0 {
+		return ForkAssignment{}, ForkFeedback{}, errors.New("the fork has no task queue")
+	}
+	root := hosts[0]
+	title := ForkRequestTitle(request.Fork.Name, feedback)
+	slug := slugify(title)
+	id := newTaskID(slug)
+	// The lock lives beside the queue, so a project with no queue yet gets one first.
+	if exists, err := taskQueueExists(root); err != nil {
+		return ForkAssignment{}, ForkFeedback{}, err
+	} else if !exists && project != "" {
+		if _, err := scaffold.InitQueue(project, root); err != nil {
+			return ForkAssignment{}, ForkFeedback{}, fmt.Errorf("set up the task queue %s: %w", displayPath(root), err)
+		}
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return ForkAssignment{}, ForkFeedback{}, err
+	}
+	authority, err := lockLeaseAuthority(root, id, true, syscall.LOCK_EX|syscall.LOCK_NB)
+	if err != nil {
+		return ForkAssignment{}, ForkFeedback{}, fmt.Errorf("lock the new task %s: %w", id, err)
+	}
+	held := &heldTaskAuthority{root: root, id: id, authority: authority}
+	release := func() {
+		if held.authority != nil {
+			_ = unlockLeaseFile(held.authority)
+			held.authority = nil
+		}
+	}
+	defer release()
+	values := map[string]string{
+		"Context":             "A person asked for changes in fork " + request.Fork.Name + ". Their feedback is in the " + FeedbackHeading + " section below.",
+		"Acceptance criteria": "Every point of the feedback is resolved in the code, or log.md says why the code stays as it is.",
+		"Approach":            "Work through the feedback point by point, and answer each point in log.md.",
+	}
+	if _, _, err := createTaskFolder(project, root, StateTodo, id, title, values, []string{FeedbackSubtask(1)}, taskHeader{}); err != nil {
+		return ForkAssignment{}, ForkFeedback{}, err
+	}
+	newForkTaskMade(root, id)
+	dir := filepath.Join(root, StateTodo, id)
+	round := FeedbackRound{Round: 1, Text: feedback, At: now.UTC().Truncate(time.Second), SHA256: feedbackDigest(feedback)}
+	undo := func(cause error) (ForkAssignment, ForkFeedback, error) {
+		// The task is this call's own and nothing owns it: remove it with the lock still held.
+		if _, owned, err := ReadTaskOwnerRecord(root, id); err == nil && !owned {
+			cause = errors.Join(cause, os.RemoveAll(dir))
+		}
+		return ForkAssignment{}, ForkFeedback{}, cause
+	}
+	if err := AddFeedbackToTask(dir, round, now); err != nil {
+		return undo(err)
+	}
+	request.Only, request.held = []string{id}, held
+	assignment, err := AssignForkTask(hosts, request)
+	if err != nil {
+		return undo(err)
+	}
+	if assignment.Outcome != ForkAssignmentSelected || assignment.Task.Item.ID != id {
+		if assignment.Lease != nil {
+			_ = assignment.Lease.Release()
+		}
+		return undo(errors.New("the fork takes no new task"))
+	}
+	if _, _, err := addTaskFeedbackRound(assignment.Owner.Projection, id, feedback, "", now); err != nil {
+		return assignment, ForkFeedback{}, errors.Join(fmt.Errorf("save the feedback for %s: %w", id, err), assignment.Lease.Release())
+	}
+	return assignment, ForkFeedback{TaskID: id, Title: title, Round: 1}, nil
 }

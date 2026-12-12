@@ -126,7 +126,8 @@ func (a *app) forkRework(args []string) (int, error) {
 		kind = "resumed"
 		one, err := tasks.AddFeedbackToForkTask(repo, identity, req.feedback, req.only, time.Now())
 		if errors.Is(err, tasks.ErrForkFeedbackNoTask) {
-			return refuse("It is working on no task.")
+			kind = "added"
+			one, err = a.newForkReworkTask(repo, identity, req.feedback)
 		}
 		if err != nil {
 			return refuse(ui.SafeInline(err.Error()) + ".")
@@ -235,4 +236,43 @@ func printForkRework(name, kind string, sent []tasks.ForkFeedback, start []strin
 	}
 	_, err = fmt.Fprintln(os.Stdout, string(body))
 	return err
+}
+
+// newForkReworkTask makes a project task from the feedback in the first queue the fork's loop takes
+// from and assigns it to the fork in one step (tasks.AssignNewForkTask).
+func (a *app) newForkReworkTask(repo string, identity forkspace.Identity, feedback string) (tasks.ForkFeedback, error) {
+	queues, err := forkCanonicalQueues(repo, continueQueues(repo, identity.Name))
+	if err != nil {
+		return tasks.ForkFeedback{}, err
+	}
+	ws := forkspace.Workspace(repo, identity.Name)
+	head, err := forkspace.GitOutErr(ws, "rev-parse", "HEAD")
+	if err != nil {
+		return tasks.ForkFeedback{}, err
+	}
+	assignment, sent, err := tasks.AssignNewForkTask(queues, tasks.ForkAssignmentRequest{
+		AuthorityRepo: repo, Fork: identity, WorkspaceRoot: ws, BaselineHead: head,
+		LeaseOwner: tasks.TaskLeaseOwner{
+			RunID: "fork-rework-" + identity.Name + "-" + string(identity.Generation), PID: os.Getpid(),
+			Provider: "coop", Target: "coop fork rework",
+		},
+	}, repo, feedback, time.Now())
+	if err != nil {
+		return tasks.ForkFeedback{}, err
+	}
+	// The fork owns the task now; its loop resumes it under its own lease.
+	return sent, assignment.Lease.Release()
+}
+
+// continueQueues is the --tasks queues of fork name's continue note, the ones its loop takes from.
+func continueQueues(repo, name string) []string {
+	words := config.ShellSplit(forkspace.ReadWorkerContinue(repo, name))
+	var queues []string
+	for i := 0; i+1 < len(words); i++ {
+		if words[i] == "--tasks" || words[i] == "-t" {
+			i++
+			queues = append(queues, words[i])
+		}
+	}
+	return queues
 }

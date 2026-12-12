@@ -106,8 +106,8 @@ func CreateDraftTask(top, root string, draft TaskDraft) (Item, error) {
 	values := map[string]string{
 		"Context": proposal.Context, "Acceptance criteria": proposal.Acceptance, "Approach": proposal.Approach,
 	}
-	id, err := createTaskFolderIn(queue, state, slugify(proposal.Title), proposal.Title, values, proposal.Subtasks, taskHeader{})
-	if err != nil {
+	id := newTaskID(slugify(proposal.Title))
+	if err := createTaskFolderIn(queue, state, id, proposal.Title, values, proposal.Subtasks, taskHeader{}); err != nil {
 		return Item{}, err
 	}
 	var items []Item

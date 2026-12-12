@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
 // readyCandidate publishes the fixture's tasks as one reviewed candidate, ready to merge.
@@ -226,5 +228,99 @@ func TestAPersonsReworkThatFailedToMoveIsFinishedByTheLoop(t *testing.T) {
 	}
 	if prompt, err := FeedbackResumePrompt(f.assignments[0].Owner.Projection, "alpha"); err != nil || !strings.Contains(prompt, "Fix it.") {
 		t.Fatalf("the prompt after a finished replay = %q, %v", prompt, err)
+	}
+}
+
+func newForkTaskRequest(f candidateRoundFixture) ForkAssignmentRequest {
+	head, _ := f.headTree()
+	return ForkAssignmentRequest{
+		AuthorityRepo: f.repo, Fork: f.identity, WorkspaceRoot: f.workspace, BaselineHead: head, LeaseOwner: testLeaseOwner(),
+	}
+}
+
+func TestFeedbackToAForkWithNoTaskMakesOneItOwns(t *testing.T) {
+	f := newCandidateRoundFixture(t)
+	assignment, sent, err := AssignNewForkTask([]string{f.root}, newForkTaskRequest(f), "", "Add a header check.\nAnd a test.", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := assignment.Lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Title != "Requested changes in fork rounds: Add a header check." || sent.Round != 1 {
+		t.Fatalf("sent = %+v", sent)
+	}
+	record, owned, err := ReadTaskOwnerRecord(f.root, sent.TaskID)
+	if err != nil || !owned || record.Fork == nil || record.Fork.Fork != f.identity {
+		t.Fatalf("owner of the new task = %+v, owned=%v, err=%v", record, owned, err)
+	}
+	canonical, _ := mustCurrentTask(t, f.root, sent.TaskID)
+	body, _ := os.ReadFile(filepath.Join(canonical.Dir, "task.md"))
+	if n := strings.Count(string(body), FeedbackSubtask(1)); n != 1 || !strings.Contains(string(body), "> And a test.") {
+		t.Fatalf("the new task's task.md (%d feedback subtasks):\n%s", n, body)
+	}
+	if prompt, err := FeedbackResumePrompt(assignment.Owner.Projection, sent.TaskID); err != nil || !strings.Contains(prompt, "And a test.") {
+		t.Fatalf("the fork's prompt = %q, %v", prompt, err)
+	}
+}
+
+// Between the new task's folder and the fork's ownership, a plain loop and another fork both find
+// it busy.
+func TestNoOtherLoopTakesAForkRequestsNewTask(t *testing.T) {
+	f := newCandidateRoundFixture(t)
+	_, other := testAssignmentFork(t, f.repo, "other")
+	otherWorkspace := forkspace.Workspace(f.repo, "other")
+	head, _ := f.headTree()
+	checked := false
+	newForkTaskMade = func(root, id string) {
+		checked = true
+		item, ok, err := CurrentTask(root, id)
+		if err != nil || !ok {
+			t.Fatalf("the new task = %+v, %v, %v", item, ok, err)
+		}
+		if lease, _, err := TryTaskLease(root, item, testLeaseOwner()); lease != nil {
+			_ = lease.Release()
+			t.Fatal("a plain loop leased the fork's new task")
+		} else if err != nil && !errors.Is(err, errLeaseCandidateGone) {
+			t.Fatal(err)
+		}
+		assignment, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
+			AuthorityRepo: f.repo, Fork: other, WorkspaceRoot: otherWorkspace, BaselineHead: head, LeaseOwner: testLeaseOwner(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if assignment.Outcome == ForkAssignmentSelected {
+			_ = assignment.Lease.Release()
+			t.Fatalf("fork other took %s", assignment.Task.Item.ID)
+		}
+	}
+	t.Cleanup(func() { newForkTaskMade = func(string, string) {} })
+	assignment, _, err := AssignNewForkTask([]string{f.root}, newForkTaskRequest(f), "", "Add a header check.", time.Now())
+	if err != nil || !checked {
+		t.Fatalf("assign = %v, window checked = %v", err, checked)
+	}
+	if err := assignment.Lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A fork whose candidate history is frozen takes no new task, and the task made for it is removed.
+func TestAFrozenForkTakesNoNewTaskAndLeavesNone(t *testing.T) {
+	f := newCandidateRoundFixture(t, "alpha")
+	prepareCandidateReworkProjectionState(t, f)
+	commitCandidateTaskForRework(t, f, "alpha")
+	readyCandidate(t, f)
+	if _, _, err := AssignNewForkTask([]string{f.root}, newForkTaskRequest(f), "", "More.", time.Now()); err == nil {
+		t.Fatal("a ready fork took a new task")
+	}
+	items, err := ReadTaskTree(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if strings.Contains(item.ID, "requested-changes") {
+			t.Fatalf("the refused request left task %s in %s", item.ID, item.State)
+		}
 	}
 }

@@ -539,7 +539,9 @@ For a fork that is ready to merge, its newest task reopens with the feedback; `-
 another of its tasks. The reviewed version stays in the fork's history and can't be merged until the
 loop fixes the task and the fork's final review passes again. The task keeps its commit with the
 `Coop-Task` trailer, and its fix is one more commit without it, as after a final review's reopen.
-For a stopped fork with a task in progress, that task takes the feedback.
+For a stopped fork with a task in progress, that task takes the feedback. A fork working on no task
+gets a new project task titled `Requested changes in fork <name>: <first line>`, assigned to it
+before any other loop can take it.
 
 `coop fork rework` refuses while the fork runs or a session uses it, after the fork's branch changed
 since its review (run `coop fork <name> --loop -d` to review it again first), and for a blocked

@@ -662,7 +662,9 @@ for it, then starts the fork&#39;s loop in the background with its saved agent a
 another of its tasks. The reviewed version stays in the fork&#39;s history and can&#39;t be merged until the
 loop fixes the task and the fork&#39;s final review passes again. The task keeps its commit with the
 <code>Coop-Task</code> trailer, and its fix is one more commit without it, as after a final review&#39;s reopen.
-For a stopped fork with a task in progress, that task takes the feedback.</p>
+For a stopped fork with a task in progress, that task takes the feedback. A fork working on no task
+gets a new project task titled <code>Requested changes in fork &lt;name&gt;: &lt;first line&gt;</code>, assigned to it
+before any other loop can take it.</p>
 <p><code>coop fork rework</code> refuses while the fork runs or a session uses it, after the fork&#39;s branch changed
 since its review (run <code>coop fork &lt;name&gt; --loop -d</code> to review it again first), and for a blocked
 task, which takes your answer through <code>coop tasks unblock</code>.</p>

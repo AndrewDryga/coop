@@ -1055,6 +1055,13 @@ func TryTaskLease(root string, item Item, owner TaskLeaseOwner) (*TaskLease, Tas
 		}
 		return nil, observed, nil
 	}
+	return tryTaskLeaseLocked(root, item, owner, authority)
+}
+
+// tryTaskLeaseLocked is TryTaskLease once its caller holds the task's authority lock, as
+// AssignNewForkTask does from before the task exists. It owns authority from here: the lease keeps
+// it, or it is unlocked.
+func tryTaskLeaseLocked(root string, item Item, owner TaskLeaseOwner, authority *os.File) (*TaskLease, TaskLeaseObservation, error) {
 	reject := func(cause error) (*TaskLease, TaskLeaseObservation, error) {
 		return nil, TaskLeaseObservation{}, errors.Join(cause, unlockLeaseFile(authority))
 	}
