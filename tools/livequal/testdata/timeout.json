@@ -1,0 +1,19 @@
+{"Time":"2026-12-11T20:32:02.702001-06:00","Action":"start","Package":"example.com/suite"}
+{"Time":"2026-12-11T20:32:02.848702-06:00","Action":"run","Package":"example.com/suite","Test":"TestPasses"}
+{"Time":"2026-12-11T20:32:02.848782-06:00","Action":"output","Package":"example.com/suite","Test":"TestPasses","Output":"=== RUN   TestPasses\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:02.848828-06:00","Action":"output","Package":"example.com/suite","Test":"TestPasses","Output":"    suite_test.go:10: the guard refused the write\n"}
+{"Time":"2026-12-11T20:32:02.848837-06:00","Action":"output","Package":"example.com/suite","Test":"TestPasses","Output":"--- PASS: TestPasses (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:02.848842-06:00","Action":"pass","Package":"example.com/suite","Test":"TestPasses","Elapsed":0}
+{"Time":"2026-12-11T20:32:02.84885-06:00","Action":"run","Package":"example.com/suite","Test":"TestHangs"}
+{"Time":"2026-12-11T20:32:02.848853-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"=== RUN   TestHangs\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:04.854263-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"panic: test timed out after 2s\n"}
+{"Time":"2026-12-11T20:32:04.854343-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"\trunning tests:\n"}
+{"Time":"2026-12-11T20:32:04.854354-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"\t\tTestHangs (2s)\n"}
+{"Time":"2026-12-11T20:32:04.854368-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"\n"}
+{"Time":"2026-12-11T20:32:04.854541-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"goroutine 20 [sleep]:\n"}
+{"Time":"2026-12-11T20:32:04.854546-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"time.Sleep(0xdf8475800)\n"}
+{"Time":"2026-12-11T20:32:04.854551-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"\t/usr/local/go/src/runtime/time.go:368 +0x150\n"}
+{"Time":"2026-12-11T20:32:04.854566-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"example.com/suite.TestHangs(0x1d06b1e706c8?)\n"}
+{"Time":"2026-12-11T20:32:04.854574-06:00","Action":"output","Package":"example.com/suite","Test":"TestHangs","Output":"\t/src/suite/suite_test.go:35 +0x28\n"}
+{"Time":"2026-12-11T20:32:04.854944-06:00","Action":"output","Package":"example.com/suite","Output":"FAIL\texample.com/suite\t2.150s\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:04.855004-06:00","Action":"fail","Package":"example.com/suite","Elapsed":2.153}

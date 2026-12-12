@@ -1,9 +1,9 @@
 ---
 name: release-qualification
-description: "tagged releases reuse exact-commit CI, validate finalized notes and preserve tag identity"
+description: "tagged releases reuse exact-commit CI, validate finalized notes and preserve tag identity; a live qualification fails on a skip outside the platform allow-list"
 subsystem: release
-sources: [Makefile, .github/workflows/ci.yml, .github/workflows/release.yml, .goreleaser.yaml, tools/releasenotes/main.go, .github/release-notes.md, release_test.go, internal/cli/help.go, internal/cli/selfupdate.go]
-updated: 2026-11-25
+sources: [Makefile, .github/workflows/ci.yml, .github/workflows/release.yml, .goreleaser.yaml, tools/releasenotes/main.go, .github/release-notes.md, release_test.go, internal/cli/help.go, internal/cli/selfupdate.go, tools/livequal/main.go, tools/livequal/allow-darwin.txt, tools/livequal/allow-linux.txt]
+updated: 2026-12-11
 ---
 
 Release `ci` locally calls ci.yml from the event commit; its Make-owned broad checks, Docker
@@ -54,7 +54,34 @@ install, and a binary cannot repair its own release source. This exits non-zero 
 
 A repository's first release has no `releases/latest` until it is published; check it again then.
 
+The filesystem and network live suites need Docker and stay out of the free gate, and their own
+targets (`make filesystem-runtime-e2e`, `make network-runtime-e2e`) pass when a test skips because
+the host lacks something: "requires COOP_NETWORK_TRIAL_STATE and a local Docker daemon", "no
+protected address inside the bridge network on this runtime". A qualification of a host runs
+`make live-qualification OUT=<task folder>/artifacts/<name>`. `tools/livequal` runs the suites'
+targets with `go test -json` (`LIVE_TEST_FLAGS=-json`, and `make -k`, so the second suite runs after
+the first fails) and fails when a test fails or does not finish, when a package run fails or runs
+no test, when the command fails, or when a test skips that `tools/livequal/allow-<GOOS>.txt` does
+not name. Matching is by exact test name; a parent's name does not allow its subtests. Into OUT it
+writes `qualification.log`, the whole output as `go test -v` prints it with make's lines kept, and
+`summary.md`: the `git describe` version, platform, command, each package run, every test with its
+result, the last line each failed or skipped test logged, and the allow-list names that did not
+skip. A rerun into the same OUT replaces both files, so give each run its own folder and keep the
+files as they are; a log is evidence only for the version its summary names.
+`QUALIFY_SUITES=network-runtime-e2e` runs one suite, as CI's network job will.
+
+A new skip on some runtime fails the qualification until the host is fixed or the test is named in
+that platform's list with the reason. The lists hold only skips that are by design: the child
+processes the crash and killed-run tests start (`TestFilesystemCrashOwnerRuntime`,
+`TestKilledFilteredRunSupervisor`), the opt-in filesystem benchmark, and the editor box-wait tests,
+which run only on a host with a signed-in Claude. `TestAllowListsNameLiveTests` keeps every name one
+that a live test in `internal/box` declares.
+
 ## Changelog
+- 2026-12-11 — added `make live-qualification` and `tools/livequal` after a Fedora qualification
+  artifact kept a pre-fix log with four service failures while its task claimed success (security
+  review of 6aa18a96). The tool's tests use recorded `go test -json` output; the live suites were
+  not run through it when it landed (task 2026-11-08-qualification-runs-that-fail-on-skipped-live-tes).
 - 2026-11-25 — the address check skips cosign's certificate identity and issuer arguments.
   Cosign compares these strings with the signing certificate when verifying an update.
 - 2026-11-17 — the release also waits on the image-vuln job (audit K4-3; checked the check job's needs in ci.yml and release.yml).

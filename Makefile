@@ -480,7 +480,7 @@ filesystem-runtime-e2e network-runtime-e2e box-runtime-e2e task-channel-e2e ssh-
 
 filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a supported APFS Docker runtime (needs a local client image)
 	@test -n "$$COOP_FILESYSTEM_CLIENT_IMAGE" || { echo 'COOP_FILESYSTEM_CLIENT_IMAGE must name a locally built client image'; exit 2; }
-	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem' -count=1 -timeout 15m -v ./internal/box/
+	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 task-channel-e2e: ## The in-box task channel: a real box completes its own task and is refused a held one (needs the coop-box image)
 	@go test -tags boxruntimee2e -run '^TestTaskChannelLiveInARealBox$$' -count=1 -v ./internal/box/
@@ -500,7 +500,18 @@ ssh-route-e2e: ## box.ssh in a filtered run: the box's ssh reaches github.com on
 # own store.
 network-runtime-e2e: ## Filtered-network enforcement, transports and killed-run recovery (needs Docker; builds the image pair; the editor tests also use a signed-in Claude when there is one)
 	@state="$${COOP_NETWORK_TRIAL_STATE:-$$(mktemp -d)}" || exit 1; echo "network trial records: $$state"; \
-	COOP_NETWORK_TRIAL_STATE="$$state" go test -tags networkruntimee2e -run '^Test(RestrictedNetwork|KilledFilteredRun|EditorBoxWait)' -count=1 -timeout 45m -v ./internal/box/
+	COOP_NETWORK_TRIAL_STATE="$$state" go test -tags networkruntimee2e -run '^Test(RestrictedNetwork|KilledFilteredRun|EditorBoxWait)' -count=1 -timeout 45m -v $(LIVE_TEST_FLAGS) ./internal/box/
+
+# The suites' own targets pass when a test skips because the host lacks something it needs. A
+# qualification runs them through tools/livequal with -json, which fails when a test fails or does
+# not finish, when one skips that tools/livequal/allow-<GOOS>.txt does not name, or when no test
+# runs. It writes qualification.log and summary.md into OUT for a task artifact to keep as they are.
+# -k runs the next suite after one fails. QUALIFY_SUITES=network-runtime-e2e runs one suite.
+QUALIFY_SUITES := filesystem-runtime-e2e network-runtime-e2e
+
+live-qualification: ## The filesystem and network live suites; a skip outside this platform's allow-list fails it (needs Docker and the suites' images; OUT=<folder> keeps the log and summary)
+	@go run ./tools/livequal -allow "tools/livequal/allow-$$(go env GOOS).txt" -out "$(or $(OUT),.agent/qualification)" -version "$(VERSION)" -- \
+	  $(MAKE) --no-print-directory -k $(QUALIFY_SUITES) LIVE_TEST_FLAGS=-json
 
 thread-messages-check: ## Every message Coop writes into an editor thread has its titles, paragraphs and code blocks in order
 	@go test ./internal/acpctl ./internal/acpproxy ./internal/cli -run '^TestThreadMessagesAreStructured$$' -count=1
@@ -513,7 +524,7 @@ help: ## List targets
 	@grep -hE '^[a-z][a-z0-9-]*:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## / — /' | sort
 
 .PHONY: thread-messages-check
-.PHONY: deadcode install-deadcode
+.PHONY: deadcode install-deadcode live-qualification
 .PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e network-runtime-e2e clean help
 .PHONY: provider-delegate-live-e2e-all provider-accounts-live-e2e-all
 .PHONY: check-local docs-tests bench-tools-test services-bench lifecycle-bench require-services-workspace

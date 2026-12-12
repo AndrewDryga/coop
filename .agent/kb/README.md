@@ -72,7 +72,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [project-secrets](project-secrets.md) — box.secrets: the owner's store locks a secret to hosts, the network approval records its request lines in every online mode, the box holds a stable decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines and scrubs responses
 - [network-consumers](network-consumers.md) — how the loop, direct runs and remote sessions consume ONE frozen capture per box (a filtered `coop acp` session replaces boxes after an approval), and which `coop net` verb reads which evidence
 - [in-box-task-channel](in-box-task-channel.md) — a loop work box or an interactive agent box changes task state through the coop-owned `coop-tasks` MCP server over a helper-container unix socket (never a host-created one, never HTTP); sessions also claim, release and apply a user’s answer to a blocked task
-- [release-qualification](release-qualification.md) — tagged releases reuse exact-commit CI, validate finalized notes and preserve tag identity
+- [release-qualification](release-qualification.md) — tagged releases reuse exact-commit CI, validate finalized notes and preserve tag identity; a live qualification fails on a skip outside the platform allow-list
 - [box-time-is-utc](box-time-is-utc.md) — boxes run UTC; the host TZ is forwarded so rate-limit reset prose parses back host-local
 - [box-base-image-tags](box-base-image-tags.md) — the shared base is `coop-box:<definition>` so two Coop versions keep their own; no :latest alias, an upgrade is built on launch, project images stay shared
 - [box-home-nested-mounts](box-home-nested-mounts.md) — avoid bind targets that make Docker create missing application-owned home parents as root

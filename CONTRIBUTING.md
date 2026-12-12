@@ -212,6 +212,13 @@ only you can read and prints that folder's path. To choose the folder, set
 point it at co:op's own network state. Its fixture container has a fixed name, so run one copy per
 Docker daemon at a time.
 
+The suites' own targets pass when a test skips because the host lacks something it needs.
+`make live-qualification` runs the filesystem and network suites as a qualification of the host: it
+fails when a test skips that `tools/livequal/allow-<GOOS>.txt` doesn't name, when a test fails, and
+when no test runs. It writes `qualification.log` and `summary.md` into `OUT` (by default
+`.agent/qualification`) for a task artifact to keep as they are. `QUALIFY_SUITES=network-runtime-e2e`
+runs one suite.
+
 ## Live provider suites
 
 The live suites are opt-in, and they check compatibility with the provider CLIs currently installed

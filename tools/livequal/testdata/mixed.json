@@ -1,0 +1,37 @@
+{"Time":"2026-12-11T20:32:01.228464-06:00","Action":"start","Package":"example.com/suite"}
+{"Time":"2026-12-11T20:32:01.384913-06:00","Action":"run","Package":"example.com/suite","Test":"TestPasses"}
+{"Time":"2026-12-11T20:32:01.386338-06:00","Action":"output","Package":"example.com/suite","Test":"TestPasses","Output":"=== RUN   TestPasses\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386395-06:00","Action":"output","Package":"example.com/suite","Test":"TestPasses","Output":"    suite_test.go:10: the guard refused the write\n"}
+{"Time":"2026-12-11T20:32:01.386413-06:00","Action":"output","Package":"example.com/suite","Test":"TestPasses","Output":"--- PASS: TestPasses (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386419-06:00","Action":"pass","Package":"example.com/suite","Test":"TestPasses","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.386429-06:00","Action":"run","Package":"example.com/suite","Test":"TestFails"}
+{"Time":"2026-12-11T20:32:01.386471-06:00","Action":"output","Package":"example.com/suite","Test":"TestFails","Output":"=== RUN   TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386476-06:00","Action":"output","Package":"example.com/suite","Test":"TestFails","Output":"    suite_test.go:14: the box reached 169.254.169.254\n","OutputType":"error"}
+{"Time":"2026-12-11T20:32:01.386486-06:00","Action":"output","Package":"example.com/suite","Test":"TestFails","Output":"--- FAIL: TestFails (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386491-06:00","Action":"fail","Package":"example.com/suite","Test":"TestFails","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.386494-06:00","Action":"run","Package":"example.com/suite","Test":"TestChildOnly"}
+{"Time":"2026-12-11T20:32:01.386498-06:00","Action":"output","Package":"example.com/suite","Test":"TestChildOnly","Output":"=== RUN   TestChildOnly\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386501-06:00","Action":"output","Package":"example.com/suite","Test":"TestChildOnly","Output":"    suite_test.go:19: run only by TestPasses\n"}
+{"Time":"2026-12-11T20:32:01.386505-06:00","Action":"output","Package":"example.com/suite","Test":"TestChildOnly","Output":"--- SKIP: TestChildOnly (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386513-06:00","Action":"skip","Package":"example.com/suite","Test":"TestChildOnly","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.386516-06:00","Action":"run","Package":"example.com/suite","Test":"TestNeedsDocker"}
+{"Time":"2026-12-11T20:32:01.386519-06:00","Action":"output","Package":"example.com/suite","Test":"TestNeedsDocker","Output":"=== RUN   TestNeedsDocker\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386528-06:00","Action":"output","Package":"example.com/suite","Test":"TestNeedsDocker","Output":"    suite_test.go:24: requires a local Docker daemon\n"}
+{"Time":"2026-12-11T20:32:01.386533-06:00","Action":"output","Package":"example.com/suite","Test":"TestNeedsDocker","Output":"--- SKIP: TestNeedsDocker (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386537-06:00","Action":"skip","Package":"example.com/suite","Test":"TestNeedsDocker","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.38654-06:00","Action":"run","Package":"example.com/suite","Test":"TestTransports"}
+{"Time":"2026-12-11T20:32:01.386543-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports","Output":"=== RUN   TestTransports\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386546-06:00","Action":"run","Package":"example.com/suite","Test":"TestTransports/granted"}
+{"Time":"2026-12-11T20:32:01.386549-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/granted","Output":"=== RUN   TestTransports/granted\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386555-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/granted","Output":"--- PASS: TestTransports/granted (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386559-06:00","Action":"pass","Package":"example.com/suite","Test":"TestTransports/granted","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.386568-06:00","Action":"run","Package":"example.com/suite","Test":"TestTransports/protected"}
+{"Time":"2026-12-11T20:32:01.386587-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/protected","Output":"=== RUN   TestTransports/protected\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.38659-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/protected","Output":"    suite_test.go:30: no protected address inside the bridge network on this runtime\n"}
+{"Time":"2026-12-11T20:32:01.386597-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/protected","Output":"--- SKIP: TestTransports/protected (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.3866-06:00","Action":"skip","Package":"example.com/suite","Test":"TestTransports/protected","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.386602-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports","Output":"--- PASS: TestTransports (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386606-06:00","Action":"pass","Package":"example.com/suite","Test":"TestTransports","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.386609-06:00","Action":"output","Package":"example.com/suite","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386654-06:00","Action":"output","Package":"example.com/suite","Output":"FAIL\texample.com/suite\t0.157s\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.386665-06:00","Action":"fail","Package":"example.com/suite","Elapsed":0.158}

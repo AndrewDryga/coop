@@ -1,0 +1,27 @@
+{"Time":"2026-12-11T20:32:01.735433-06:00","Action":"start","Package":"example.com/suite"}
+{"Time":"2026-12-11T20:32:01.881656-06:00","Action":"run","Package":"example.com/suite","Test":"TestPasses"}
+{"Time":"2026-12-11T20:32:01.881762-06:00","Action":"output","Package":"example.com/suite","Test":"TestPasses","Output":"=== RUN   TestPasses\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.881829-06:00","Action":"output","Package":"example.com/suite","Test":"TestPasses","Output":"    suite_test.go:10: the guard refused the write\n"}
+{"Time":"2026-12-11T20:32:01.881838-06:00","Action":"output","Package":"example.com/suite","Test":"TestPasses","Output":"--- PASS: TestPasses (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.881849-06:00","Action":"pass","Package":"example.com/suite","Test":"TestPasses","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.881857-06:00","Action":"run","Package":"example.com/suite","Test":"TestChildOnly"}
+{"Time":"2026-12-11T20:32:01.88186-06:00","Action":"output","Package":"example.com/suite","Test":"TestChildOnly","Output":"=== RUN   TestChildOnly\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.881863-06:00","Action":"output","Package":"example.com/suite","Test":"TestChildOnly","Output":"    suite_test.go:19: run only by TestPasses\n"}
+{"Time":"2026-12-11T20:32:01.881867-06:00","Action":"output","Package":"example.com/suite","Test":"TestChildOnly","Output":"--- SKIP: TestChildOnly (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.881877-06:00","Action":"skip","Package":"example.com/suite","Test":"TestChildOnly","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.881881-06:00","Action":"run","Package":"example.com/suite","Test":"TestTransports"}
+{"Time":"2026-12-11T20:32:01.881892-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports","Output":"=== RUN   TestTransports\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.881896-06:00","Action":"run","Package":"example.com/suite","Test":"TestTransports/granted"}
+{"Time":"2026-12-11T20:32:01.8819-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/granted","Output":"=== RUN   TestTransports/granted\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.88191-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/granted","Output":"--- PASS: TestTransports/granted (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.881919-06:00","Action":"pass","Package":"example.com/suite","Test":"TestTransports/granted","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.881926-06:00","Action":"run","Package":"example.com/suite","Test":"TestTransports/protected"}
+{"Time":"2026-12-11T20:32:01.881929-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/protected","Output":"=== RUN   TestTransports/protected\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.881933-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/protected","Output":"    suite_test.go:30: no protected address inside the bridge network on this runtime\n"}
+{"Time":"2026-12-11T20:32:01.881937-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports/protected","Output":"--- SKIP: TestTransports/protected (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.88194-06:00","Action":"skip","Package":"example.com/suite","Test":"TestTransports/protected","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.881943-06:00","Action":"output","Package":"example.com/suite","Test":"TestTransports","Output":"--- PASS: TestTransports (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.881946-06:00","Action":"pass","Package":"example.com/suite","Test":"TestTransports","Elapsed":0}
+{"Time":"2026-12-11T20:32:01.88195-06:00","Action":"output","Package":"example.com/suite","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-11T20:32:01.882173-06:00","Action":"output","Package":"example.com/suite","Output":"ok  \texample.com/suite\t0.146s\n"}
+{"Time":"2026-12-11T20:32:01.882195-06:00","Action":"pass","Package":"example.com/suite","Elapsed":0.147}

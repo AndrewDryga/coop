@@ -1,0 +1,17 @@
+# Tests `make live-qualification` may see skip on a macOS host. Any other skip fails it. Name a test
+# here only with the reason it may skip on this platform.
+
+# The child process of the test named after it: run by the suite itself, it skips.
+TestFilesystemCrashOwnerRuntime
+TestKilledFilteredRunSupervisor
+
+# An opt-in measurement (COOP_FILESYSTEM_BENCHMARK=1), not a check.
+TestFilesystemPerformanceRuntime
+
+# They drive a signed-in Claude, which the network suite uses only when the host has one.
+TestEditorBoxWaitBuildsNothingForChangedFiles
+TestEditorBoxWaitHoldsAPromptUntilServicesAreSettled
+TestEditorBoxWaitHoldsAPromptUntilTheProjectFileIsFixed
+TestEditorBoxWaitHoldsAPromptUntilTheProjectIsBuilt
+TestEditorBoxWaitMovesOffABoxThatNeverAnswers
+TestRestrictedNetworkBoxCannotReachTheHostThroughTheEditor
