@@ -100,6 +100,11 @@ churn.
   resumable scratch work (including temporary worktrees and patches) in `tmp/`; it follows todo,
   in-progress, and blocked moves, then Coop removes it when the task reaches done. Promote evidence
   worth retaining to `artifacts/` before completion; artifacts remain with the archived task.
+- `tmp/attachments/` — directly under `.agent/`, not a task's `tmp/`: the files a person hands to an
+  agent with a message, such as a screenshot or a log. The message names each one by its path from
+  the checkout's folder, so read it there. They are not part of the work: never commit one, and copy
+  what a task must keep into that task's `artifacts/`. A fork has its own `.agent/tmp/attachments/`,
+  because its agent sees only the fork's folder.
 - backlog — the genuinely LARGE: work one iteration couldn't finish, or that needs a spec, a
   decision, or real scoping before anyone can start (a big product idea, a design-heavy feature).
   Everything else you discover goes straight to `00_todo/` (`coop tasks add`; in a box:
