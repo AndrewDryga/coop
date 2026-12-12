@@ -825,6 +825,67 @@ Your dev server reloads application code itself; `--watch` doesn't watch the sou
 Under `--watch`, the command gets no terminal input, so Ctrl-C reaches co:op. co:op stops the box
 as `coop stop` does and exits with status 130. The services keep running.
 
+### Using another project's dev server
+
+One project can use another's dev server, such as a web app that calls an API kept in its own
+repository. The API project, the producer, names its ports. The web project, the consumer, lists
+the projects it uses and the variables it takes from them.
+
+The producer names a port with the mapping form of `serve.ports`, and may offer other values in
+`provides:`:
+
+```yaml
+# api/.agent/project.yaml
+serve:
+  command: .agent/dev
+  ports:
+    - {port: 5173, name: api, ready: /health}
+    - {port: 8083, name: mqtt, scheme: ws}
+    - 9000                      # unnamed: other projects use it as "9000"
+
+provides:
+  mqtt_path: /mqtt
+  api_base: "{api.url}/api/v2"
+```
+
+| Port key | What it sets | Default |
+|---|---|---|
+| `port` | The port the dev server listens on in the box. | required |
+| `name` | The name other projects use for the port: lowercase letters, digits and `_`, starting with a letter. | none: the port's number |
+| `ready` | What started means: `tcp` (the port accepts connections), or an HTTP path such as `/health` that answers with a 2xx or 3xx status. | `tcp` |
+| `scheme` | The scheme of the port's URL: `http`, `https`, `ws` or `wss`. | `http` |
+
+`provides:` values are text, or templates over the producer's own ports, such as
+`"{api.url}/api/v2"`. They are for values that are not secret: co:op refuses a value with `$`, and
+[API secrets](secrets.md#api-secrets) stay the only way to give a box a credential.
+
+The consumer lists what it uses:
+
+```yaml
+# web/.agent/project.yaml
+uses:
+  api:
+    repo: github.com/acme/api   # the producer's repository
+    path: ../api                # where to look for it first
+    env:
+      API_URL: api
+      MQTT_URL: "{mqtt.url}{mqtt_path}"
+```
+
+| Key | What it sets | Default |
+|---|---|---|
+| `repo` | The producer's repository as `host/owner/name`. co:op matches it against the checkout's Git remotes. | required |
+| `path` | A folder to look in first, relative to the consumer. | none |
+| `start` | `auto`: `coop up` starts the producer's dev server. `never`: only read its values. | `never` |
+| `optional` | `true`: a missing producer leaves the variables unset instead of stopping. | `false` |
+| `in_loops` | What a loop or editor session uses: `shared`, the dev server you run, or `private`, its own. | `shared` |
+| `env` | The variables the consumer gets, each a port name, a `provides` name, or a template over them. | none |
+
+A value that is a single name, such as `api` or `9000`, is that port's URL or that `provides`
+value. Any other value is text with names in braces. A port offers `{api.url}`, `{api.host}`,
+`{api.port}` and `{api.scheme}`, and `{api}` is the same as `{api.url}`. A variable can't start
+with `COOP_`, and its value can't contain `$`.
+
 ## Keeping the box current
 
 ```bash

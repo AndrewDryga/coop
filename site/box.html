@@ -127,6 +127,7 @@
 <li class="reference-subsection"><a href="#what-a-compose-file-may-do">What a Compose file may do</a></li>
 <li><a href="#dev-servers-in-your-browser">Dev servers in your browser</a></li>
 <li class="reference-subsection"><a href="#running-the-dev-server-yourself">Running the dev server yourself</a></li>
+<li class="reference-subsection"><a href="#using-another-projects-dev-server">Using another project&#39;s dev server</a></li>
 <li><a href="#keeping-the-box-current">Keeping the box current</a></li>
 <li class="reference-subsection"><a href="#a-newer-coop-repairs-its-own-box">A newer co:op repairs its own box</a></li>
 <li class="reference-subsection"><a href="#stable-and-fresh-rebuilds">Stable and fresh rebuilds</a></li>
@@ -919,6 +920,113 @@ with status 0, or that a signal stopped, such as <code>coop stop</code>, starts 
 Your dev server reloads application code itself; <code>--watch</code> doesn&#39;t watch the source.</p>
 <p>Under <code>--watch</code>, the command gets no terminal input, so Ctrl-C reaches co:op. co:op stops the box
 as <code>coop stop</code> does and exits with status 130. The services keep running.</p>
+<h3 id="using-another-projects-dev-server">Using another project&#39;s dev server</h3>
+<p>One project can use another&#39;s dev server, such as a web app that calls an API kept in its own
+repository. The API project, the producer, names its ports. The web project, the consumer, lists
+the projects it uses and the variables it takes from them.</p>
+<p>The producer names a port with the mapping form of <code>serve.ports</code>, and may offer other values in
+<code>provides:</code>:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Using another project&#39;s dev server code example" tabindex="0" data-copy-source=""><code class="language-yaml"># api/.agent/project.yaml
+serve:
+  command: .agent/dev
+  ports:
+    - {port: 5173, name: api, ready: /health}
+    - {port: 8083, name: mqtt, scheme: ws}
+    - 9000                      # unnamed: other projects use it as &#34;9000&#34;
+
+provides:
+  mqtt_path: /mqtt
+  api_base: &#34;{api.url}/api/v2&#34;
+</code></pre></div>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Using another project&#39;s dev server table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Port key</th>
+<th scope="col">What it sets</th>
+<th scope="col">Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>port</code></td>
+<td>The port the dev server listens on in the box.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>name</code></td>
+<td>The name other projects use for the port: lowercase letters, digits and <code>_<wbr/></code>, starting with a letter.</td>
+<td>none: the port&#39;s number</td>
+</tr>
+<tr>
+<td><code>ready</code></td>
+<td>What started means: <code>tcp</code> (the port accepts connections), or an HTTP path such as <code>/health</code> that answers with a 2xx or 3xx status.</td>
+<td><code>tcp</code></td>
+</tr>
+<tr>
+<td><code>scheme</code></td>
+<td>The scheme of the port&#39;s URL: <code>http</code>, <code>https</code>, <code>ws</code> or <code>wss</code>.</td>
+<td><code>http</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p><code>provides:</code> values are text, or templates over the producer&#39;s own ports, such as
+<code>&#34;{api.url}/api/v2&#34;</code>. They are for values that are not secret: co:op refuses a value with <code>$</code>, and
+<a href="secrets.html#api-secrets">API secrets</a> stay the only way to give a box a credential.</p>
+<p>The consumer lists what it uses:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Using another project&#39;s dev server code example" tabindex="0" data-copy-source=""><code class="language-yaml"># web/.agent/project.yaml
+uses:
+  api:
+    repo: github.com/acme/api   # the producer&#39;s repository
+    path: ../api                # where to look for it first
+    env:
+      API_URL: api
+      MQTT_URL: &#34;{mqtt.url}{mqtt_path}&#34;
+</code></pre></div>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Using another project&#39;s dev server table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Key</th>
+<th scope="col">What it sets</th>
+<th scope="col">Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>repo</code></td>
+<td>The producer&#39;s repository as <code>host/owner/name</code>. co:op matches it against the checkout&#39;s Git remotes.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>path</code></td>
+<td>A folder to look in first, relative to the consumer.</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>start</code></td>
+<td><code>auto</code>: <code>coop up</code> starts the producer&#39;s dev server. <code>never</code>: only read its values.</td>
+<td><code>never</code></td>
+</tr>
+<tr>
+<td><code>optional</code></td>
+<td><code>true</code>: a missing producer leaves the variables unset instead of stopping.</td>
+<td><code>false</code></td>
+</tr>
+<tr>
+<td><code>in_<wbr/>loops</code></td>
+<td>What a loop or editor session uses: <code>shared</code>, the dev server you run, or <code>private</code>, its own.</td>
+<td><code>shared</code></td>
+</tr>
+<tr>
+<td><code>env</code></td>
+<td>The variables the consumer gets, each a port name, a <code>provides</code> name, or a template over them.</td>
+<td>none</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A value that is a single name, such as <code>api</code> or <code>9000</code>, is that port&#39;s URL or that <code>provides</code>
+value. Any other value is text with names in braces. A port offers <code>{api.url}</code>, <code>{api.host}</code>,
+<code>{api.port}</code> and <code>{api.scheme}</code>, and <code>{api}</code> is the same as <code>{api.url}</code>. A variable can&#39;t start
+with <code>COOP_</code>, and its value can&#39;t contain <code>$</code>.</p>
 </section><section class="doc-section reference-section" id="keeping-the-box-current"><h2>Keeping the box current</h2>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Keeping the box current code example" tabindex="0"><code class="language-bash">coop update              # the binary, then the project&#39;s box image
 coop update --self-only  # only the coop binary

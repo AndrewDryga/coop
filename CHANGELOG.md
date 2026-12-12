@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `.agent/project.yaml` takes `serve.ports` entries with a name, such as `{port: 5173, name: api, ready: /health}`, a `provides:` list of values that are not secret, and `uses:`, the other projects whose dev servers this one uses with the variables it takes from them. See [using another project's dev server](docs/box.md#using-another-projects-dev-server). Coop refuses a repeated port or name, an unknown key in a port, a `ready:` that is not `tcp` or a path, a `scheme:` other than `http`, `https`, `ws` or `wss`, and any `provides:` or `uses:` value with `$`.
 - A browser on your computer opening a filtered box's `serve:` port no longer counts as an unexpected agent connection. Each such connection marked the box's network enforcement as unknown in `coop net inspect`, and one dev-server session suppressed 1,897 of these alerts, which could hide a real one. An agent's own unexpected connection, and another container reaching the served port, still count. The gateway image changed, so the next filtered run checks the network setup again.
 
 - When the loop stops with `Task completion was not confirmed`, the task's `log.md` now records it: the cause, any open checklist items, and the commands to inspect the task and continue. Before, the stop was only in the terminal.

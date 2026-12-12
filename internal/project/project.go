@@ -6,6 +6,8 @@
 //   - serve.ports: container ports coop publishes so a dev server running in the box is reachable from
 //     the host browser, each mapped to a stable host port. serve.command is that dev server, which
 //     `coop up --serve` runs in a box, and serve.watch the globs whose changes restart it.
+//   - provides: and uses: — one project using another's dev server through the names its serve
+//     ports carry (uses.go).
 //   - box: the committed box policy and literal environment defaults every run in this repo
 //     inherits — applied below explicit user/runtime settings (box.Run overlays it).
 //   - gate: the revalidation checks `coop fork merge` runs in the box, one command or named checks
@@ -81,6 +83,10 @@ type Project struct {
 	Services    Services `yaml:"services"`     // what the sibling services ASK for; grants nothing by itself
 	Gate        Gate     `yaml:"gate"`         // fork-merge revalidation checks (an explicit COOP_GATE wins)
 	GateSources []string `yaml:"gate_sources"` // exact repo-relative files that define the gate
+	// Provides is non-secret values other projects may read through uses:, literal or a template
+	// over this project's serve ports. Uses is the other projects' dev servers this one needs.
+	Provides map[string]string `yaml:"provides"`
+	Uses     map[string]Use    `yaml:"uses"`
 }
 
 // Gate is gate:, the checks coop fork merge and coop fork review --gate run in the box: one command
@@ -185,13 +191,16 @@ type Route struct {
 
 // Serve is the serving config: container ports to publish, and the dev server `coop up --serve` runs.
 type Serve struct {
-	Ports []int `yaml:"ports"` // what your dev server listens on inside the box
+	Ports []int // what your dev server listens on inside the box
+	// Named is Ports with what other projects see of each: its name, readiness and scheme. It is
+	// filled from serve.ports; a Serve built in code with Ports only has every port unnamed.
+	Named []ServePort
 	// Command is the dev server, run in a box as `coop run -- <command>` would run it: split into words
 	// like gate:, never through a shell. An agent can edit it, so it only ever runs inside a box.
-	Command string `yaml:"command"`
+	Command string
 	// Watch is repo-relative globs (`*` within a folder, `**` across folders) whose changes restart
 	// Command under `coop up --serve --watch`.
-	Watch []string `yaml:"watch"`
+	Watch []string
 }
 
 // Bounds on serve: input. The command is shown on one line, and each watch glob is walked on the host
@@ -459,13 +468,10 @@ func Parse(data []byte) (*Project, error) {
 		}
 		return nil, fmt.Errorf("%s must not contain more than one YAML document", File)
 	}
-	for _, port := range p.Serve.Ports {
-		if port < 1 || port > 65535 {
-			return nil, fmt.Errorf("%s: serve port %d out of range (1-65535)", File, port)
+	for _, check := range []func() error{p.Serve.validatePorts, p.Serve.validate, p.validateProvides, p.validateUses} {
+		if err := check(); err != nil {
+			return nil, err
 		}
-	}
-	if err := p.Serve.validate(); err != nil {
-		return nil, err
 	}
 	for i, sub := range p.Subprojects {
 		clean := filepath.Clean(sub)

@@ -577,7 +577,15 @@ Reporting keys belong in host environment variables, not <code>coop.conf</code>,
 </tr>
 <tr>
 <td><code>serve:</code></td>
-<td>The dev server ports co:op publishes. See <a href="box.html#dev-servers-in-your-browser">the dev server in your browser</a>.</td>
+<td>The dev server, and the ports co:op publishes for it. See <a href="box.html#dev-servers-in-your-browser">the dev server in your browser</a>.</td>
+</tr>
+<tr>
+<td><code>provides:</code></td>
+<td>Values that are not secret, which projects that use this one can read. See <a href="box.html#using-another-projects-dev-server">using another project&#39;s dev server</a>.</td>
+</tr>
+<tr>
+<td><code>uses:</code></td>
+<td>Other projects&#39; dev servers this project uses, and the variables it takes from them. See <a href="box.html#using-another-projects-dev-server">using another project&#39;s dev server</a>.</td>
 </tr>
 <tr>
 <td><code>box:</code></td>

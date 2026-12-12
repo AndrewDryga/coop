@@ -1943,7 +1943,8 @@ DEV SERVER: .agent/project.yaml
   shell syntax, use bash -c '...'. The box gets each port's host URL in
   COOP_SERVE_URL_<port> and prints the URLs as it starts. serve.watch globs
   are relative to the repository: * matches within a folder, ** across
-  folders.
+  folders. A port can carry a name for projects that use this one, as
+  {port: 5173, name: api, ready: /health, scheme: http}.
 
 APPROVALS
   Coop asks at a terminal before a service may read a hidden secret file
