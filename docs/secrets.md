@@ -569,6 +569,12 @@ runs, it checks every file the box opens against the built-in list. As a result:
   `pip install`, work. ACLs are not checked: on Linux, `setfacl` can still add permissions, and so
   can `cp -p`, which copies them as an ACL. Docker's file share on a Mac has no ACLs, so there
   `cp -p` fails, and `chown` on such a file fails even when it names the owner the box shows.
+- The box can create such a file before you save it on the host, or delete one you saved after the
+  start and create it again. It still can't read the file. A host tool that writes into an
+  existing file keeps that file's permissions, so a secret you then save there, such as with
+  `printf > .env` or `ssh-keygen -f id_ed25519` answering yes to overwrite, keeps the box's `644`,
+  or `666` if the box chose it, and other accounts on this computer can read it. After you save a
+  secret into a file that a box may have created, run `chmod 600` on it.
 - Inside a hidden folder, the box can't create a file or folder, or move a file in.
 - Restart the affected agent or service after you change `.coopignore`, create a file that only
   `.coopignore` hides, create a hidden folder, mark an already-public file or folder as secret, or

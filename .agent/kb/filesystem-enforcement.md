@@ -3,7 +3,7 @@ name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
 sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 ## Selection and policy
@@ -176,8 +176,9 @@ anyway. `inode_set_acl` stays BLIND, an accepted gap: on ext4/xfs a minimal acce
 `i_mode` without notify_change, so `setfacl` and coreutils `cp -p` (which sets the ACL before any
 chmod, measured by the earlier ptrace trace) can still widen a late secret there. The box can also
 remove a late key and create the name again at 0644, or create it before the host does; a host
-write in place then keeps that mode, `ssh-keygen` overwriting included (measured; owner decision
-pending, task 2026-12-11-stop-a-box-from-capturing-a-late-secret-through).
+write in place then keeps that mode, `ssh-keygen` overwriting included (measured). Accepted by the
+owner on 2026-12-11 (task 2026-12-11-decide-whether-a-box-may-make-a-secret-named-fil): no filter
+change; docs/secrets.md tells the person to `chmod 600` after saving into such a file.
 `inode_symlink` passes BLIND only when `secret_target` finds the link's target is `.`/`..` folders
 and then an ASCII name on the list (`.env.production`, `../../.env`): the host follows a box-made
 link when it writes a late secret by name, so `ln -s notes.txt .env` before the host wrote `.env`
@@ -351,6 +352,9 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
 
+- 2026-12-12 — A secret-named file the box creates first, or deletes and creates again, keeps the
+  box's permissions after a host write: an accepted gap (owner chose A; task
+  2026-12-11-decide-whether-a-box-may-make-a-secret-named-fil).
 - 2026-12-11 — `inode_symlink` keeps BLIND only for a link whose target is `.`/`..` folders and
   an ASCII secret name (task 2026-12-11-stop-a-box-from-capturing-a-late-secret-through).
   Reproduced first on OrbStack: a box-made `.env -> notes.txt` sent the host's late `.env` into a
