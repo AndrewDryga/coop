@@ -498,7 +498,7 @@ func appendCompletionCandidates(groups ...[]string) []string {
 // `coop fork <v> <TAB>` offers existing forks.
 func forkVerbList2(v string) bool {
 	switch v {
-	case "rm", "merge", "stop", "logs", "review", "open", "path":
+	case "rm", "merge", "stop", "logs", "review", "rework", "open", "path":
 		return true
 	}
 	return false

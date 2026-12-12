@@ -3,6 +3,7 @@ package tasks
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +34,9 @@ type forkCandidateRework struct {
 	CandidateID string                    `json:"candidate_id"`
 	Head        string                    `json:"head"`
 	Tasks       []forkCandidateTaskRework `json:"tasks"`
+	// Person marks a rework a person asked for with `coop fork rework`, not a failed review: it took
+	// an active round, so its owners go back to review before any task reopens.
+	Person bool `json:"person,omitempty"`
 }
 
 func validateForkCandidateRework(manifest forkCandidateManifest) error {
@@ -217,6 +221,30 @@ func replayForkCandidateReworkLocked(repo string, manifest *forkCandidateManifes
 	if err := recoverForkBlockingAssignmentsLocked(repo, manifest.Fork); err != nil {
 		return err
 	}
+	if manifest.Rework.Person && !slices.ContainsFunc(manifest.Rework.Tasks, func(task forkCandidateTaskRework) bool { return task.Applied }) {
+		// A person's request took an active round: finish returning its owners to review (a stop
+		// may have come between the journal and them), as a supersession does. An owner already past
+		// review was reopened by a replay that stopped before it recorded Applied: the loop below
+		// checks that one.
+		current, err := candidateFromManifest(repo, *manifest)
+		if err != nil {
+			return err
+		}
+		for _, assignment := range current.Assignments {
+			record, owned, err := ReadTaskOwnerRecord(assignment.Index.CanonicalRoot, assignment.Index.Task.Ref.ID)
+			if err != nil || !owned || record.Fork == nil {
+				return errors.Join(err, fmt.Errorf("candidate task %s is no longer owned by this fork", assignment.Index.Task.Ref.ID))
+			}
+			if record.Fork.Phase != ForkAssignmentReady {
+				continue
+			}
+			if err := returnForkCandidateOwnersToReview(ForkCandidate{
+				ID: current.ID, Fork: current.Fork, Assignments: []ForkCandidateAssignment{assignment},
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	cohort, err := forkCandidateReworkCohort(repo, *manifest)
 	if err != nil {
 		return err
@@ -285,6 +313,24 @@ func candidateReworkMove(root string, item Item, task forkCandidateTaskRework) T
 	note := "candidate review: fail — BEGIN UNTRUSTED REVIEW EVIDENCE — gate: " + quote(task.Finding.Gate) +
 		" — findings: " + quote(task.Finding.Finding) + " — END UNTRUSTED REVIEW EVIDENCE"
 	move := TrustedTaskMove{Root: root, Task: item, NewState: StateInProgress, Reopen: task.Reopen, PendingReview: task.Pending}
+	if task.Reopen != nil && task.Reopen.Feedback != "" {
+		// A person's words are not review evidence: they go into task.md as the reopen by
+		// `coop tasks reopen` writes them, from the host record the request saved.
+		move.MetadataNames = []string{"task.md", "log.md", "state.md"}
+		move.AfterMove = func(dir string) error {
+			rounds, err := TaskFeedback(root, item.ID)
+			if err != nil {
+				return err
+			}
+			for i := len(rounds) - 1; i >= 0; i-- {
+				if rounds[i].SHA256 == task.Reopen.Feedback {
+					return reopenedWithFeedback(item.ID, rounds[i], time.Now())(dir)
+				}
+			}
+			return fmt.Errorf("task %s lost the feedback its rework names", item.ID)
+		}
+		return move
+	}
 	if task.BlockReason != "" {
 		move.NewState = StateBlocked
 		move.MetadataNames = []string{"log.md", "state.md", "decision.md"}

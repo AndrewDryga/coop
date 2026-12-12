@@ -442,3 +442,11 @@ func (s forkStatus) costLine() string {
 	}
 	return fmt.Sprintf("$%.2f", s.Cost)
 }
+
+// ForkState is fork name's state as coop fork ls reads it: the machine value (stateCell) and the
+// words the listing prints for it.
+func (c *Control) ForkState(repo, name string) (state, words string) {
+	s := c.gatherForkStatus(repo, name, tasks.ReadProjectSnapshot(repo, nil))
+	state = s.stateCell()
+	return state, stateWords(state, s.Elsewhere)
+}

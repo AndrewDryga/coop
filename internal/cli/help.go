@@ -266,7 +266,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"backlog", "backlog ls", "backlog add", "backlog promote", "backlog rm",
 	"context", "loop", "stop",
 	"eval", "eval run", "eval runs", "eval inspect", "eval compare", "eval ls", "eval init",
-	"fork", "fork acp", "fork ls", "fork review", "fork merge", "fork rm",
+	"fork", "fork acp", "fork ls", "fork review", "fork rework", "fork merge", "fork rm",
 	"fork stop", "fork logs", "fork path", "fork open",
 	"up", "down", "uses",
 	"doctor", "approve", "net", "net runs", "net inspect", "net check", "net blocked",
@@ -1601,6 +1601,31 @@ EXAMPLES
   coop fork review myfork --json --gate
 
 Merge after review: coop fork merge myfork`,
+
+	"fork rework": `coop fork rework: send your feedback to a fork's agent and start it
+
+Usage: coop fork rework <name> "<feedback>" [--task <id>]... [--json]
+
+OPTIONS
+  --task <id>  the fork's task that takes the feedback; repeat for more
+  --json       print the fork, its tasks and the start command as JSON
+
+  A fork ready to merge reopens its newest task with your feedback, or the
+  tasks --task names. Its reviewed version stays in history and cannot be
+  merged until the loop fixes the task and a final review passes again. The
+  task keeps its commit; the fix is one more commit without the trailer.
+
+  A stopped fork's task in progress takes the feedback as it is.
+
+  Coop adds your feedback to the task's task.md as the next round, quoted,
+  with one new checklist item, then starts the fork's loop in the background
+  with its saved agent and options, limited to that task. Coop refuses while
+  the fork runs, after its branch changed since its review, and for a blocked
+  task: coop tasks unblock takes your answer.
+
+EXAMPLES
+  coop fork rework api "Verify the Stripe signature before parsing."
+  coop fork rework api "$(cat review.md)" --task stripe-signatures`,
 
 	"fork merge": `coop fork merge: bring a fork's commits into your current branch
 

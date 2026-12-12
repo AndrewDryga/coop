@@ -135,7 +135,8 @@ func ReopenTask(project, root string, t Item, feedback string, now time.Time) (T
 			[2]string{"Answer it:", "coop tasks unblock " + id + ` "<answer>"`})
 	default:
 		if fork := taskForkName(root, t); fork != "" {
-			return TaskReopen{}, refuse("Fork " + ui.SafeInline(fork) + " is working on it, and its work is not merged.")
+			return TaskReopen{}, refuse("Fork "+ui.SafeInline(fork)+" is working on it, and its work is not merged.",
+				[2]string{"Send it to the fork:", "coop fork rework " + ui.SafeInline(fork) + ` "<feedback>"`})
 		}
 		return TaskReopen{}, refuse("It is " + StateLabel(t.State) + ", not done. Nothing to reopen.")
 	}
@@ -184,15 +185,7 @@ func ReopenTask(project, root string, t Item, feedback string, now time.Time) (T
 	move := TrustedTaskMove{
 		Root: root, Task: t, NewState: StateTodo, Reopen: reopen, PendingReview: pending,
 		MetadataNames: []string{"task.md", "log.md", "state.md"},
-		AfterMove: func(dir string) error {
-			if err := AddFeedbackToTask(dir, round, now); err != nil {
-				return err
-			}
-			return errors.Join(
-				AppendTaskLogStrict(dir, fmt.Sprintf("%s (round %d); it is in task.md's %s section.", reopenedBy, round.Round, FeedbackHeading)),
-				NormalizeTaskState(t.ID, dir, "reopened — a person's feedback", "address the newest feedback in task.md",
-					"a person reopened this task with feedback", "—"))
-		},
+		AfterMove:     reopenedWithFeedback(t.ID, round, now),
 	}
 	if err := MoveTrustedTasksFromDoneWith([]TrustedTaskMove{move}); err != nil {
 		if restoreErr := restoreFeedback(); restoreErr != nil {
@@ -212,4 +205,18 @@ func ReopenTask(project, root string, t Item, feedback string, now time.Time) (T
 		}
 	}
 	return result, nil
+}
+
+// reopenedWithFeedback writes a person's feedback round into a reopened task's folder: the Feedback
+// section and subtask, the log note and the resume note. A fork's rework writes the same.
+func reopenedWithFeedback(id string, round FeedbackRound, now time.Time) func(string) error {
+	return func(dir string) error {
+		if err := AddFeedbackToTask(dir, round, now); err != nil {
+			return err
+		}
+		return errors.Join(
+			AppendTaskLogStrict(dir, fmt.Sprintf("%s (round %d); it is in task.md's %s section.", reopenedBy, round.Round, FeedbackHeading)),
+			NormalizeTaskState(id, dir, "reopened — a person's feedback", "address the newest feedback in task.md",
+				"a person reopened this task with feedback", "—"))
+	}
 }

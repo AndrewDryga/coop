@@ -2,8 +2,8 @@
 name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
-sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go]
-updated: 2026-11-27
+sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go]
+updated: 2026-12-12
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
@@ -32,6 +32,16 @@ Records-only repair uses the existing audit authority without another commit, th
 fresh candidate ID and complete signoff. Unauthorizable rework or a repeated identical finding
 after unchanged-HEAD repair blocks with the finding. Failure cleanup preserves blocked projections;
 only an explicitly unblocked canonical owner can resume them.
+
+A person's `coop fork rework` on a ready fork (`RequestForkCandidateChanges`, internal/tasks/fork_feedback.go)
+enters the same `reworking` phase from `active`: it journals a fresh pending candidate at the same
+HEAD with a `Person` intent (one finding per chosen task, `a person's feedback, round N`, audit
+authority from `PrepareReviewReopen` carrying the feedback digest), then replay returns the active
+round's owners to review before reopening anything, skipping an owner already past review (a replay
+that stopped before recording `Applied`). The move writes the quoted feedback, never an untrusted
+evidence block or a dispute decision. A stopped fork's task in progress instead takes the round in
+both task.md copies with no reopen record (`AddFeedbackToForkTask`, which refuses while either lease
+is held). The feedback record is kept for the projection root, the one the fork's loop leases.
 
 Audit rewrites can invalidate another projection's audit authority; the loop parks that task
 with recovery guidance rather than granting replacement authority. Rewrites before an already
@@ -215,6 +225,9 @@ rebase is in progress (mid-rebase HEAD is detached, so a reset would leave the b
 reflog keeps.
 
 ## Changelog
+- 2026-12-12 — a person's `coop fork rework` reworks a ready round through the same journal
+  (`Person` intent) and sends feedback to a stopped fork's task in progress (task
+  2026-12-09-send-a-person-s-review-comments-to-an-agent-reop).
 - 2026-11-27 — a round was created under its own name and written afterwards, so a status read
   beside a publication failed with "EOF"; it is renamed into place whole. The manifest and rebase
   request are read again when replaced during the read ([[canonical-fork-task-authority]]; task

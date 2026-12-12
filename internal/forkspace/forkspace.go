@@ -35,7 +35,7 @@ const Suffix = "-forks"
 // They live with the name rule because Reserved is what keeps a fork from shadowing one.
 var verbs = map[string]bool{
 	"ls": true, "review": true, "merge": true, "rm": true, "open": true,
-	"logs": true, "stop": true, "path": true, "acp": true,
+	"logs": true, "stop": true, "path": true, "acp": true, "rework": true,
 }
 
 // Reserved reports whether name is off-limits for a fork (ValidName refuses it), so no fork can

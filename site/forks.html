@@ -122,6 +122,7 @@
 <li><a href="#re-entry-resumes-the-session">Re-entry resumes the session</a></li>
 <li class="reference-subsection"><a href="#delete-or-recreate-a-fork">Delete or recreate a fork</a></li>
 <li><a href="#review">Review</a></li>
+<li class="reference-subsection"><a href="#request-changes">Request changes</a></li>
 <li><a href="#land-it">Land it</a></li>
 <li class="reference-subsection"><a href="#run-your-checks-before-a-merge">Run your checks before a merge</a></li>
 <li class="reference-subsection"><a href="#what-stops-a-merge">What stops a merge</a></li>
@@ -648,6 +649,23 @@ the temporary copy, and co:op removes the copy when the command exits.</p>
 <code>HEAD...$COOP_REVIEW_REF</code> still works for comparisons. <code>$COOP_FORK_PATH</code> points to a separate copy
 of the fork&#39;s committed changes. Neither path is your checkout or the agent&#39;s files. Remove both
 copies when the review tool has finished, even if it returned control to your terminal earlier.</p>
+<h3 id="request-changes">Request changes</h3>
+<p>To send the fork&#39;s agent your feedback, rework the fork with it:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Request changes code example" tabindex="0"><code class="language-bash">coop fork rework api &#34;Verify the Stripe signature before parsing the body.&#34;
+</code></pre></div>
+<p>co:op adds the feedback to the task&#39;s <code>task.md</code> under <code>## Feedback</code>, quoted, with one new subtask
+for it, then starts the fork&#39;s loop in the background with its saved agent and options:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Request changes code example" tabindex="0"><code class="language-text">✓ Sent your feedback to fork api
+  Task: Verify Stripe signatures, round 1
+</code></pre></div>
+<p>For a fork that is ready to merge, its newest task reopens with the feedback; <code>--task &lt;id&gt;</code> chooses
+another of its tasks. The reviewed version stays in the fork&#39;s history and can&#39;t be merged until the
+loop fixes the task and the fork&#39;s final review passes again. The task keeps its commit with the
+<code>Coop-Task</code> trailer, and its fix is one more commit without it, as after a final review&#39;s reopen.
+For a stopped fork with a task in progress, that task takes the feedback.</p>
+<p><code>coop fork rework</code> refuses while the fork runs or a session uses it, after the fork&#39;s branch changed
+since its review (run <code>coop fork &lt;name&gt; --loop -d</code> to review it again first), and for a blocked
+task, which takes your answer through <code>coop tasks unblock</code>.</p>
 </section><section class="doc-section reference-section" id="land-it"><h2>Land it</h2>
 <p><code>coop fork merge &lt;name&gt;</code> rebases the fork&#39;s commits onto your current branch, then moves the branch
 forward to include them, with no merge commit. The rebase runs on your computer. If you sign commits

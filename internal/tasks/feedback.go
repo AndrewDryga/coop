@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -238,6 +239,10 @@ func feedbackRoundEntry(round FeedbackRound) string {
 // which is made just before `## Subtasks` on the first round, and its item at the end of the
 // checklist. The updated: line is set to now.
 func withFeedbackRound(content string, round FeedbackRound, now time.Time) string {
+	// A replayed move (a fork rework stopped part way) finds the round already written.
+	if strings.Contains("\n"+content, fmt.Sprintf("\n### Round %d, ", round.Round)) {
+		return content
+	}
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
 	sections := func() (feedback, feedbackEnd, subtasks, subtasksEnd int) {
 		feedback, subtasks = -1, -1
@@ -359,6 +364,11 @@ func AddFeedbackToTask(taskDir string, round FeedbackRound, now time.Time) error
 		return err
 	}
 	defer root.Close()
+	return addFeedbackIn(root, round, now)
+}
+
+// addFeedbackIn is AddFeedbackToTask for a task folder already opened, as a fork's copy is.
+func addFeedbackIn(root *os.Root, round FeedbackRound, now time.Time) error {
 	body, err := ReadTaskMetadataFile(root, "task.md")
 	if err != nil {
 		return fmt.Errorf("read task.md: %w", err)

@@ -79,6 +79,7 @@ START WORK
 REVIEW AND MERGE
   ls             show forks and their progress
   review <name>  review a fork's changes
+  rework <name>  send your feedback to its agent and start it
   merge <name>   merge its commits into your current branch
   merge --all    merge eligible forks one at a time
 
@@ -188,6 +189,8 @@ func (a *app) cmdFork(args []string) (int, error) {
 		return fc.ForkLogs(args[1:])
 	case "stop":
 		return fc.ForkStop(args[1:])
+	case "rework":
+		return a.forkRework(args[1:])
 	default:
 		// An option where the fork's name belongs is an unknown option, not an invalid name.
 		if strings.HasPrefix(args[0], "-") {

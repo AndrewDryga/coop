@@ -61,7 +61,7 @@ func TestForkReserved(t *testing.T) {
 // VerbList is the did-you-mean source for a mistyped `coop fork <verb>`, so its order and content
 // are part of the contract, not an implementation detail.
 func TestVerbList(t *testing.T) {
-	if got := VerbList(); !slices.Equal(got, []string{"acp", "logs", "ls", "merge", "open", "path", "review", "rm", "stop"}) {
+	if got := VerbList(); !slices.Equal(got, []string{"acp", "logs", "ls", "merge", "open", "path", "review", "rework", "rm", "stop"}) {
 		t.Errorf("VerbList = %v", got)
 	}
 }

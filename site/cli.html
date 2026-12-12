@@ -159,6 +159,7 @@
 <li><a href="#coop-fork-name-acp-use-an-existing-fork-from-an-acp-editor">coop fork &lt;name&gt; acp</a></li>
 <li><a href="#coop-fork-ls-show-forks-and-their-progress">coop fork ls</a></li>
 <li><a href="#coop-fork-review-inspect-a-fork-before-merging">coop fork review</a></li>
+<li><a href="#coop-fork-rework-send-your-feedback-to-a-forks-agent-and-start-it">coop fork rework</a></li>
 <li><a href="#coop-fork-merge-bring-a-forks-commits-into-your-current-branch">coop fork merge</a></li>
 <li><a href="#coop-fork-rm-delete-a-fork-and-its-local-work">coop fork rm</a></li>
 <li><a href="#coop-fork-stop-stop-a-forks-background-loop">coop fork stop</a></li>
@@ -1398,6 +1399,7 @@ START WORK
 REVIEW AND MERGE
   ls             show forks and their progress
   review &lt;name&gt;  review a fork&#39;s changes
+  rework &lt;name&gt;  send your feedback to its agent and start it
   merge &lt;name&gt;   merge its commits into your current branch
   merge --all    merge eligible forks one at a time
 
@@ -1501,7 +1503,28 @@ EXAMPLES
   coop fork review myfork --stat --gate
   coop fork review myfork --json --gate
 
-Merge after review: coop fork merge myfork</code></pre></div></section><section class="doc-section reference-section" id="coop-fork-merge-bring-a-forks-commits-into-your-current-branch"><h2>coop fork merge: bring a fork&#39;s commits into your current branch</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop fork merge: bring a fork&#39;s commits into your current branch code example" tabindex="0"><code>Usage: coop fork merge &lt;name&gt; [&lt;options&gt;]
+Merge after review: coop fork merge myfork</code></pre></div></section><section class="doc-section reference-section" id="coop-fork-rework-send-your-feedback-to-a-forks-agent-and-start-it"><h2>coop fork rework: send your feedback to a fork&#39;s agent and start it</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop fork rework: send your feedback to a fork&#39;s agent and start it code example" tabindex="0"><code>Usage: coop fork rework &lt;name&gt; &#34;&lt;feedback&gt;&#34; [--task &lt;id&gt;]... [--json]
+
+OPTIONS
+  --task &lt;id&gt;  the fork&#39;s task that takes the feedback; repeat for more
+  --json       print the fork, its tasks and the start command as JSON
+
+  A fork ready to merge reopens its newest task with your feedback, or the
+  tasks --task names. Its reviewed version stays in history and cannot be
+  merged until the loop fixes the task and a final review passes again. The
+  task keeps its commit; the fix is one more commit without the trailer.
+
+  A stopped fork&#39;s task in progress takes the feedback as it is.
+
+  Coop adds your feedback to the task&#39;s task.md as the next round, quoted,
+  with one new checklist item, then starts the fork&#39;s loop in the background
+  with its saved agent and options, limited to that task. Coop refuses while
+  the fork runs, after its branch changed since its review, and for a blocked
+  task: coop tasks unblock takes your answer.
+
+EXAMPLES
+  coop fork rework api &#34;Verify the Stripe signature before parsing.&#34;
+  coop fork rework api &#34;$(cat review.md)&#34; --task stripe-signatures</code></pre></div></section><section class="doc-section reference-section" id="coop-fork-merge-bring-a-forks-commits-into-your-current-branch"><h2>coop fork merge: bring a fork&#39;s commits into your current branch</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop fork merge: bring a fork&#39;s commits into your current branch code example" tabindex="0"><code>Usage: coop fork merge &lt;name&gt; [&lt;options&gt;]
        coop fork merge --all [&lt;options&gt;]
 
 OPTIONS

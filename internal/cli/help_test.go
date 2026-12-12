@@ -495,7 +495,7 @@ var wantManualOrder = []string{
 	"backlog", "backlog ls", "backlog add", "backlog promote", "backlog rm",
 	"context", "loop", "stop",
 	"eval", "eval run", "eval runs", "eval inspect", "eval compare", "eval ls", "eval init",
-	"fork", "fork acp", "fork ls", "fork review", "fork merge", "fork rm",
+	"fork", "fork acp", "fork ls", "fork review", "fork rework", "fork merge", "fork rm",
 	"fork stop", "fork logs", "fork path", "fork open",
 	"up", "down", "uses",
 	"doctor", "approve", "net", "net runs", "net inspect", "net check", "net blocked",

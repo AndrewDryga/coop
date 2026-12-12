@@ -519,6 +519,32 @@ For an isolated fork, the working directory is a private copy of your repo's com
 of the fork's committed changes. Neither path is your checkout or the agent's files. Remove both
 copies when the review tool has finished, even if it returned control to your terminal earlier.
 
+### Request changes
+
+To send the fork's agent your feedback, rework the fork with it:
+
+```bash
+coop fork rework api "Verify the Stripe signature before parsing the body."
+```
+
+co:op adds the feedback to the task's `task.md` under `## Feedback`, quoted, with one new subtask
+for it, then starts the fork's loop in the background with its saved agent and options:
+
+```text
+✓ Sent your feedback to fork api
+  Task: Verify Stripe signatures, round 1
+```
+
+For a fork that is ready to merge, its newest task reopens with the feedback; `--task <id>` chooses
+another of its tasks. The reviewed version stays in the fork's history and can't be merged until the
+loop fixes the task and the fork's final review passes again. The task keeps its commit with the
+`Coop-Task` trailer, and its fix is one more commit without it, as after a final review's reopen.
+For a stopped fork with a task in progress, that task takes the feedback.
+
+`coop fork rework` refuses while the fork runs or a session uses it, after the fork's branch changed
+since its review (run `coop fork <name> --loop -d` to review it again first), and for a blocked
+task, which takes your answer through `coop tasks unblock`.
+
 ## Land it
 
 `coop fork merge <name>` rebases the fork's commits onto your current branch, then moves the branch

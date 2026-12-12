@@ -673,7 +673,8 @@ for it, and returns the task to todo. The next worker reads your feedback before
 The task keeps its one commit with the <code>Coop-Task</code> trailer, and its fix follows the same rules as a
 final review&#39;s reopen, below. The final review then checks the original commit and the fix
 together. A task with no commit carrying its trailer returns as ordinary work. A fork doesn&#39;t take a
-reopened task: <code>coop loop</code> in the project works it.</p>
+reopened task: <code>coop loop</code> in the project works it. To send feedback on a fork&#39;s work before you
+merge it, use <code>coop fork rework</code> (<a href="forks.html#request-changes">forks</a>).</p>
 <p><code>coop tasks reopen</code> refuses while a loop&#39;s final review is running, and for a task with several
 commits carrying its trailer. A blocked task takes your answer through <code>coop tasks unblock</code>.</p>
 <h3 id="commits-and-trailers">Commits and trailers</h3>
