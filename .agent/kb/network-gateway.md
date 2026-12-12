@@ -456,7 +456,8 @@ The Dockerfile is embedded on its own, not in the tar: editing it leaves `source
 but still moves `Fingerprint()` (recipe plus tar), so every host sets up networking again. Its first
 `FROM` is the one Go pin a network setup records: `GoBase()` reads that digest-pinned `golang` image
 from the recipe for the setup's `go_base`, since Coop's box images no longer build with Go. Its
-thirteen Ubuntu packages have exact version pins. APT reads their indexes from the dated Ubuntu
+fifteen Ubuntu packages have exact version pins, including the base's own libc6 and libc-bin,
+so a glibc fix does not wait for a rebuilt Envoy digest. APT reads their indexes from the dated Ubuntu
 snapshot and checks the archive signature. Its mirror list lets the official Ubuntu archive (amd64)
 or Ubuntu Ports (arm64) serve the .deb first, with the dated snapshot as fallback when a newer
 jammy-updates package displaces the pin. The `type:deb` restriction keeps the live mirrors out of
@@ -494,6 +495,11 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-12-12 — the image pins fifteen packages: libc6 and libc-bin 2.35-0ubuntu3.19 for
+  CVE-2026-136270, which Envoy 1.40.2's digest still ships at 3.15, and openssl/libssl3 move to
+  1.31, because jammy-updates drops 1.30 from any snapshot that has glibc 3.19. Snapshot
+  20261210T000000Z; checked both architectures' indexes and an arm64 build that upgraded exactly
+  these six and installed the nine others.
 - 2026-12-12 — the socket inventory accounts for a host browser's connection to a published serve
   port (`boundary.captured`: agent UID, local port in `Serve`, peer = `Ingress`), which counted as
   `unexpected_agent_connection` before (1897 suppressed alerts in run `9b0bacec`).

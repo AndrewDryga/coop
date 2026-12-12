@@ -1,14 +1,18 @@
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 # Compiler and shared-library inputs are fixed by both version and archive date.
 # Nothing is installed on the host, and no project build context enters this image.
+# The final image ships this stage's libc6, so the Go base's four glibc packages are
+# pinned here too: a glibc fix need not wait for a new golang digest.
 RUN rm -f /etc/apt/sources.list.d/* \
  && printf '%s\n' \
     'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261101T000000Z bookworm main' \
-    'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261130T000000Z bookworm-security main' > /etc/apt/sources.list \
+    'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261210T000000Z bookworm-security main' > /etc/apt/sources.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
     clang-16=1:16.0.6-15~deb12u1 libbpf-dev=1:1.1.2-0+deb12u1 \
     libelf-dev=0.188-2.1 zlib1g-dev=1:1.2.13.dfsg-1+deb12u1 \
+    libc6=2.36-9+deb12u15 libc6-dev=2.36-9+deb12u15 \
+    libc-bin=2.36-9+deb12u15 libc-dev-bin=2.36-9+deb12u15 \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .

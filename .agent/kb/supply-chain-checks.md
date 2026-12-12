@@ -3,7 +3,7 @@ name: supply-chain-checks
 description: Lockfile auditing and final-image vulnerability coverage
 subsystem: development
 sources: [internal/box/image.go, internal/gatewayimage/Dockerfile, Makefile, .github/workflows/ci.yml, tools/imagevuln/main.go, tools/imagevuln/waivers.go, tools/installtrivy/main.go, tools/installtrivy/checksums.txt, internal/box/base_candidate.go, internal/fsimage/Dockerfile, .agent/project.yaml, agent_config_test.go, .agent/Dockerfile, internal/box/locked_image.go]
-updated: 2026-12-03
+updated: 2026-12-12
 ---
 
 `npm-audit` uses the embedded-client source lock without installation or lifecycle scripts. Its
@@ -50,9 +50,18 @@ the existing per-platform image build selects the native compiler target. No hos
 
 Image OS fixes retain their existing distro families. Both ordinary and fresh Node bases stay on
 Node24/Bookworm; the gateway retains its Envoy digest and installs exact patched Jammy packages
-from a dated snapshot. Updating one base image cannot patch the other image's OS packages.
+from a dated snapshot. Updating one base image cannot patch the other image's OS packages. The
+filesystem image ships its Go build stage's libc6, so a glibc fix there is an exact pin of the Go
+base's four glibc packages from the dated bookworm-security snapshot, not a wait for a rebuilt
+golang digest.
 
 ## Changelog
+- 2026-12-12 — CI run 48958149495 failed on CVE-2026-140118 and CVE-2026-140119 in the same
+  npm-bundled tar 7.5.22 (fixed only in tar 8.0.0), now waived with the others: 22 through
+  December 31. glibc CVE-2026-136270 was fixed by exact pins, never waived: the filesystem image's
+  libc6, libc6-dev, libc-bin and libc-dev-bin at 2.36-9+deb12u15 (security snapshot 20261210), the
+  gateway's libc6 and libc-bin at 2.35-0ubuntu3.19. Both images rebuilt and scanned with Trivy
+  0.77.0 at zero fixable findings; CI's base and clients reports pass with the new waivers.
 - 2026-12-07 — approved the exception for CVE-2026-140229 in npm 12.2.3's bundled tar 7.5.22
   through December 31. npm has no compatible release with the fix, and substituting tar 8.1.4
   breaks `npm pack`. The image report still lists the advisory.
