@@ -276,10 +276,44 @@ fn diff_items(rows: &[DiffRow], comments: &[Comment], composing: Option<usize>, 
 /// columns of line numbers.
 const UNDER_CODE: f32 = 108.0;
 
-/// A comment under its line. One that was not sent can be changed or removed.
-fn note_row(ix: usize, c: &Comment, cx: &mut Context<Shell>) -> AnyElement {
-    let sent = c.sent.clone();
-    let tint = if sent.is_some() { theme::success() } else { theme::amber() };
+/// A comment under its line, with what was said about it since: the agent's answer, the
+/// person's replies. One that was not sent can be changed or removed; a sent one can be
+/// replied to and closed.
+fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> AnyElement {
+    let state = c.state();
+    // The fork's agent has the review and is at work on it.
+    let working = matches!(&shell.landing, Some(Landing::Fork { project, name }) if shell.fork_thread(project, name).is_some_and(|t| t.busy()));
+    let fixed_in = c.replies.iter().rev().find(|r| !r.mine && r.kind == ReplyKind::Fixed).map(|r| r.commit.chars().take(7).collect::<String>()).filter(|c| !c.is_empty());
+    let (word, tint) = match state {
+        ThreadState::Draft => ("Not sent yet".to_string(), theme::amber()),
+        ThreadState::Waiting if working => ("The agent is working on it".to_string(), theme::success()),
+        ThreadState::Waiting => ("Sent, not answered yet".to_string(), theme::muted()),
+        ThreadState::Fixed => (fixed_in.map(|c| format!("Fixed in {c}")).unwrap_or_else(|| "Fixed".to_string()), theme::success()),
+        ThreadState::Disagrees => ("The agent disagrees".to_string(), theme::warning()),
+        ThreadState::Asks if c.noted && c.replies.is_empty() => ("A note from the agent".to_string(), theme::cyan()),
+        ThreadState::Asks => ("Needs your answer".to_string(), theme::cyan()),
+        ThreadState::Replying => ("Reply not sent yet".to_string(), theme::amber()),
+        ThreadState::Answered => ("The agent answered".to_string(), theme::cyan()),
+        ThreadState::Suggested => ("Found by the first read".to_string(), theme::cyan()),
+        ThreadState::Resolved => ("Resolved".to_string(), theme::muted()),
+    };
+    let link = |id: (&'static str, usize), label: &'static str, color: gpui::Hsla| div().id(id).cursor_pointer().text_color(color).hover(|s| s.text_color(theme::text())).child(label);
+    let replying = shell.replying == Some(ix);
+    let empty = shell.comment_input.read(cx).text().trim().is_empty();
+    let actions = div().flex().flex_none().items_center().gap(px(12.)).font_family(theme::SANS).text_size(px(12.)).font_weight(FontWeight::MEDIUM);
+    let actions = match state {
+        ThreadState::Draft => actions
+            .child(link(("note-edit", ix), "Edit", theme::cyan()).on_click(cx.listener(move |this, _, window, cx| this.edit_comment(ix, window, cx))))
+            .child(link(("note-remove", ix), "Remove", theme::muted()).on_click(cx.listener(move |this, _, _, cx| this.remove_comment(ix, cx)))),
+        ThreadState::Suggested => actions
+            .child(link(("note-take", ix), "Send to the fork's agent", theme::cyan()).tooltip(tip("Makes it your comment. It goes out with your next send.")).on_click(cx.listener(move |this, _, _, cx| this.take_suggestion(ix, cx))))
+            .child(link(("note-dismiss", ix), "Dismiss", theme::muted()).on_click(cx.listener(move |this, _, _, cx| this.remove_comment(ix, cx)))),
+        ThreadState::Resolved => actions.child(link(("note-reopen", ix), "Reopen", theme::muted()).on_click(cx.listener(move |this, _, _, cx| this.resolve_comment(ix, cx)))),
+        _ => actions
+            .child(link(("note-reply", ix), "Reply", theme::cyan()).on_click(cx.listener(move |this, _, window, cx| this.reply_to(ix, window, cx))))
+            .child(link(("note-resolve", ix), "Resolve", theme::muted()).on_click(cx.listener(move |this, _, _, cx| this.resolve_comment(ix, cx)))),
+    };
+    let closed = state == ThreadState::Resolved;
     div()
         .w_full()
         .pl(px(UNDER_CODE))
@@ -291,39 +325,73 @@ fn note_row(ix: usize, c: &Comment, cx: &mut Context<Shell>) -> AnyElement {
                 .max_w(px(760.))
                 .p(px(10.))
                 .flex()
-                .gap(px(10.))
+                .flex_col()
+                .gap(px(8.))
                 .rounded(px(8.))
                 .bg(theme::raised())
                 .border_1()
-                .border_color(alpha(tint, 0.4))
-                .child(div().mt(px(2.)).child(icon("comment", 14., tint)))
+                .border_color(alpha(tint, if closed { 0.18 } else { 0.4 }))
+                .font_family(theme::SANS)
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
                         .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .when(!c.above.is_empty(), |d| d.child(div().font_family(theme::SANS).text_size(px(11.5)).font_features(theme::tnum()).text_color(theme::muted()).child(format!("Lines {}–{}", c.first, c.line))))
-                        .child(div().font_family(theme::SANS).text_size(px(13.)).line_height(px(20.)).text_color(theme::text()).child(c.text.clone()))
-                        .child(match &sent {
-                            // The bar above the diff names the task; the card only says it went.
-                            Some(to) => status(if to.contains("agent") { format!("Sent to {to}") } else { "Sent as a task".to_string() }, theme::success()),
-                            None => div().font_family(theme::SANS).text_size(px(12.)).text_color(theme::muted()).child("Not sent yet"),
-                        }),
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon(if c.suggested { "sparkles" } else if c.noted { "bot" } else { "comment" }, 14., tint))
+                        .when(c.id > 0, |d| d.child(div().flex_none().font_family(MONO).text_size(px(12.)).text_color(theme::muted()).child(format!("#{}", c.id))))
+                        .child(status(word, tint))
+                        .when(!c.above.is_empty(), |d| d.child(div().text_size(px(11.5)).font_features(theme::tnum()).text_color(theme::muted()).child(format!("Lines {}–{}", c.first, c.line))))
+                        .child(div().flex_1())
+                        .child(actions),
                 )
-                .when(sent.is_none(), |d| {
-                    d.child(
+                .child(div().text_size(px(13.)).line_height(px(20.)).text_color(if closed { theme::muted() } else { theme::text() }).when(closed, |d| d.truncate()).child(c.text.clone()))
+                // What was said since, oldest first. A closed thread shows only its first line.
+                .when(!closed, |d| {
+                    d.children(c.replies.iter().enumerate().map(|(ri, r)| {
+                        let (who, color) = match (r.mine, r.kind) {
+                            (true, _) => ("You", theme::amber()),
+                            (false, ReplyKind::Fixed) => ("Agent · fixed", theme::success()),
+                            (false, ReplyKind::Disagrees) => ("Agent · disagrees", theme::warning()),
+                            (false, ReplyKind::Asks) => ("Agent · asks", theme::cyan()),
+                            (false, ReplyKind::Said) => ("Agent", theme::muted()),
+                        };
+                        let last_mine = r.mine && !r.sent && ri + 1 == c.replies.len();
+                        div()
+                            .pl(px(10.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .border_l_2()
+                            .border_color(alpha(color, 0.6))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(color)
+                                    .child(who)
+                                    .when(!r.commit.is_empty(), |d| d.child(div().font_family(MONO).text_color(theme::muted()).child(r.commit.chars().take(7).collect::<String>())))
+                                    .when(r.mine && !r.sent, |d| d.child(div().text_color(theme::muted()).font_weight(FontWeight::NORMAL).child("not sent yet")))
+                                    .when(last_mine, |d| {
+                                        d.child(link(("reply-remove", ix), "Remove", theme::muted()).on_click(cx.listener(move |this, _, _, cx| this.remove_reply(ix, cx))))
+                                            // Sends everything that waits, this reply with it.
+                                            .when(!working, |d| d.child(link(("reply-send", ix), "Send now", theme::cyan()).tooltip(tip("Sends this reply, with everything else that waits to go.")).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))))
+                                    }),
+                            )
+                            .child(div().text_size(px(13.)).line_height(px(20.)).text_color(theme::body()).child(r.text.clone()))
+                    }))
+                })
+                .when(replying, |d| {
+                    d.child(shell.comment_input.clone()).child(
                         div()
                             .flex()
-                            .flex_none()
-                            .items_start()
-                            .gap(px(12.))
-                            .font_family(theme::SANS)
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(div().id(("note-edit", ix)).cursor_pointer().text_color(theme::cyan()).hover(|s| s.text_color(theme::text())).on_click(cx.listener(move |this, _, window, cx| this.edit_comment(ix, window, cx))).child("Edit"))
-                            .child(div().id(("note-remove", ix)).cursor_pointer().text_color(theme::muted()).hover(|s| s.text_color(theme::text())).on_click(cx.listener(move |this, _, _, cx| this.remove_comment(ix, cx))).child("Remove")),
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().flex_1().text_size(px(12.)).text_color(theme::muted()).child("Goes out with your next send."))
+                            .child(button(("reply-cancel", ix), "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))))
+                            .child(if empty { idle_button(("reply-add", ix), "Add reply", "Type a reply first.") } else { button(("reply-add", ix), "Add reply", true).gap(px(7.)).child(keycap("↵", theme::on_accent())).on_click(cx.listener(|this, _, _, cx| this.add_reply(cx))) }),
                     )
                 }),
         )
@@ -362,6 +430,8 @@ fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(div().flex().flex_none().items_center().gap(px(5.)).text_size(px(11.5)).text_color(theme::white(0.36)).child(keycap("⇧", theme::muted())).child(keycap("↵", theme::muted())).child("new line"))
                         .child(div().flex_1())
                         .child(button("comment-cancel", "Cancel", false).gap(px(7.)).child(keycap("esc", theme::muted())).on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))))
+                        // On a fork: a question to its agent about these lines, which changes nothing.
+                        .when(matches!(shell.landing, Some(Landing::Fork { .. })), |d| d.child(if empty { idle_button("comment-ask", "Ask", "Type a question first.") } else { button("comment-ask", "Ask", false).tooltip(tip("Asks the fork's agent about these lines now. It changes nothing, and its answer appears here.")).on_click(cx.listener(|this, _, _, cx| this.ask_comment(cx))) }))
                         .child(if empty { idle_button("comment-add", "Add comment", "Type a comment first.") } else { button("comment-add", "Add comment", true).gap(px(7.)).child(keycap("↵", theme::on_accent())).on_click(cx.listener(|this, _, _, cx| this.add_comment(cx))) }),
                 ),
         )
@@ -388,7 +458,11 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     for file in files.iter() {
         shell.is_folded(file).hash(&mut hasher);
     }
-    (items.len(), shell.composing).hash(&mut hasher);
+    (items.len(), shell.composing, shell.replying).hash(&mut hasher);
+    // A thread that grew, or closed, is measured again.
+    for c in shell.open_comments() {
+        (c.replies.len(), c.resolved, c.sent.is_some()).hash(&mut hasher);
+    }
     let folds = hasher.finish();
     let state = shell.diff_rows.clone();
     if shell.diff_shape.replace(shape) != shape {
@@ -424,7 +498,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
                         file_row(*row, &rows, &project, editor.as_deref(), file.is_some_and(|f| this.is_folded(f)), file.is_some_and(|f| this.is_viewed(f)), cx)
                     }
                     Some(Item::Row(row)) => diff_row(*row, &rows, this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last), cx),
-                    Some(Item::Note(c)) => note_row(*c, &comments[*c], cx),
+                    Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
                     Some(Item::Field) => field_row(this, cx),
                     Some(Item::Gap) => div().h(px(FILE_GAP)).into_any_element(),
                     None => div().into_any_element(),
@@ -443,14 +517,21 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let viewed = files.iter().filter(|f| shell.is_viewed(f)).count();
     let note = shell.review_note.read(cx).text();
     let draft = shell.review_draft(w, &note);
-    let pending = shell.open_comments().iter().filter(|c| c.sent.is_none()).count();
+    let pending = shell.open_comments().iter().filter(|c| c.unsent()).count();
     let count = pending + usize::from(!note.trim().is_empty());
     let sent = shell.landing.as_ref().and_then(|l| shell.review_sent.get(l)).cloned().filter(|_| count == 0);
-    let label = if fork { "Request changes" } else { "Send as a task" };
+    // What the review about to go out holds. It asks for changes only when a comment does.
+    let (changes, asks, replies) = review_counts(shell.open_comments());
+    let label = if !fork { "Send as a task" } else if changes > 0 || !note.trim().is_empty() { "Request changes" } else { "Send" };
+    let holds = {
+        let part = |n: usize, one: &str, many: &str| (n > 0).then(|| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") });
+        let parts: Vec<String> = [part(changes, "comment", "comments"), part(asks, "question", "questions"), part(replies, "reply", "replies")].into_iter().flatten().collect();
+        if parts.is_empty() { "Nothing on lines yet".to_string() } else { parts.join(" · ") }
+    };
     let open = shell.run_menu == Some("review");
     // An agent takes one message at a time: not while its loop runs or it is on the last comments.
     let fork_busy = match &shell.landing {
-        Some(Landing::Fork { project, name }) => w.project(project).and_then(|p| p.forks.iter().find(|f| &f.name == name)).is_some_and(|f| f.running) || shell.fork_thread(project, name).is_some_and(|t| t.busy()),
+        Some(Landing::Fork { project, name }) => w.project(project).and_then(|p| p.forks.iter().find(|f| &f.name == name)).is_some_and(|f| shell.fork_loop_runs(project, f)) || shell.fork_thread(project, name).is_some_and(|t| t.busy()),
         _ => false,
     };
     let went = sent.map(|to| match &shell.landing {
@@ -486,6 +567,50 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .border_b_1()
         .border_color(theme::rule())
         .font_family(theme::SANS)
+        // Threads that still wait for the agent or for the person. A press goes to the next one.
+        .children({
+            let open: Vec<usize> = shell.open_comments().iter().filter(|c| c.open()).filter_map(|c| c.row).collect();
+            (!open.is_empty()).then(|| {
+                div()
+                    .id("threads-open")
+                    .h(px(24.))
+                    .px(px(8.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .bg(alpha(theme::amber(), 0.10))
+                    .hover(|s| s.bg(alpha(theme::amber(), 0.18)))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::amber())
+                    .tooltip(tip("Comments that still wait for the agent or for you. Goes to the next one."))
+                    .child(icon("comment", 12., theme::amber()))
+                    .child(format!("{} open", open.len()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // The one after the row last gone to, and the first again after the last.
+                        let at = this.thread_at.get();
+                        let next = open.iter().copied().find(|r| *r > at).or(open.first().copied());
+                        if let Some(row) = next {
+                            this.thread_at.set(row);
+                            show_row(this, row);
+                        }
+                        cx.notify();
+                    }))
+            })
+        })
+        // After a review was sent and the fork has new commits: those changes alone, or all of them.
+        .when_some(shell.round.as_ref().map(|r| r.1), |d, newer| {
+            let on = shell.round_on;
+            d.child(
+                segmented()
+                    .h(px(26.))
+                    .child(segment("round-new", format!("Since your review · {newer} {}", if newer == 1 { "commit" } else { "commits" }), on, true).tooltip(tip("Only what the fork changed after you sent your last review.")).on_click(cx.listener(|this, _, _, cx| this.show_round(true, cx))))
+                    .child(segment("round-all", "All changes", !on, false).tooltip(tip("Everything the fork changed.")).on_click(cx.listener(|this, _, _, cx| this.show_round(false, cx)))),
+            )
+        })
         .when(!files.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap(px(8.)).child(div().w(px(56.)).child(meter(viewed as f32 / files.len() as f32, theme::success()))).child(num(format!("{viewed} / {} viewed", files.len())).text_size(px(12.)).text_color(theme::muted()))))
         .children(went)
         .child(div().flex_1())
@@ -535,12 +660,8 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                         .flex()
                                         .items_center()
                                         .gap(px(8.))
-                                        .child(num(match pending {
-                                            0 => "No comments on lines".to_string(),
-                                            1 => "1 comment on a line".to_string(),
-                                            n => format!("{n} comments on lines"),
-                                        }).text_size(px(12.)).text_color(theme::muted()))
-                                        .child(div().flex_1())
+                                        // What goes out, which gives way to the buttons when the card is narrow.
+                                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::muted()).child(holds))
                                         .when(draft.is_some(), |d| d.child(button("review-discard", "Discard", false).tooltip(tip("Drops this comment and every comment on a line that was not sent.")).on_click(cx.listener(|this, _, _, cx| this.discard_review(cx)))))
                                         .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
                                         .child(if draft.is_none() {
@@ -548,7 +669,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                         } else if shell.sending {
                                             idle_button("review-send", label, "Sending now.")
                                         } else if fork_busy {
-                                            idle_button("review-send", label, "The fork's agent is working. Stop it or wait for it first.")
+                                            idle_button("review-send", label, "The fork's loop or its agent is working. Stop it or wait for it first.")
                                         } else {
                                             button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
                                         }),
@@ -572,11 +693,17 @@ fn comment_summary(shell: &Shell, asked: Option<Asked>, cx: &mut Context<Shell>)
         "Your comments",
         Some(comments.len().to_string()),
         div().flex().flex_col().gap(px(12.)).children(comments.iter().enumerate().map(|(i, c)| {
-            let (word, color) = match (&c.sent, c.row) {
-                (None, _) => ("Not sent yet", theme::amber()),
-                (Some(_), None) => ("The line changed since", theme::success()),
-                (Some(_), Some(_)) if answered => ("The line is unchanged", theme::warning()),
-                (Some(_), Some(_)) => ("Sent", theme::muted()),
+            let _ = answered;
+            let (word, color) = match c.state() {
+                ThreadState::Draft => ("Not sent yet", theme::amber()),
+                ThreadState::Waiting => ("Sent, not answered yet", theme::muted()),
+                ThreadState::Fixed => ("Fixed", theme::success()),
+                ThreadState::Disagrees => ("The agent disagrees", theme::warning()),
+                ThreadState::Asks => ("Needs your answer", theme::cyan()),
+                ThreadState::Replying => ("Reply not sent yet", theme::amber()),
+                ThreadState::Answered => ("The agent answered", theme::cyan()),
+                ThreadState::Suggested => ("Found by the first read", theme::cyan()),
+                ThreadState::Resolved => ("Resolved", theme::muted()),
             };
             let row = c.row;
             div()
@@ -1110,13 +1237,6 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: O
         let word = if op.kind == OpKind::Merge { word.replace("are running", "is running") } else { word.to_string() };
         events.push((op.started, glyph, color, format!("{what} {word}"), read.command, Some(Tab::Checks)));
     }
-    if let Some(a) = asked {
-        let noun = if a.count == 1 { "comment" } else { "comments" };
-        events.push((on_clock(a.at), "comment", theme::amber(), "You asked for changes".into(), format!("{} {noun}", a.count), Some(Tab::Summary)));
-        if a.answered {
-            events.push((on_clock(a.answered_at), "commit", theme::success(), "The agent answered".into(), "the fork changed after your comments".into(), Some(Tab::Files)));
-        }
-    }
     events.sort_by(|a, b| b.0.cmp(&a.0));
 
     let (lines, loaded): (Vec<String>, bool) = if w.demo {
@@ -1160,7 +1280,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: O
             if shell.fork_drawn.replace(rev) != rev && shell.fork_follow.get() {
                 shell.scroll("fork-thread").handle.scroll_to_bottom();
             }
-            well().child(
+            div().flex_1().min_h_0().flex().flex_col().child(
                 div()
                     .id("fork-thread")
                     .flex_1()
@@ -1172,32 +1292,60 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: O
                         let at_end = f32::from(handle.offset().y) + dy <= -f32::from(handle.max_offset().y) + 24.0;
                         this.fork_follow.set(dy <= 0.0 && at_end);
                     }))
-                    .px(px(18.))
+                    .px(px(28.))
                     .pt(px(6.))
                     .pb(px(16.))
-                    .child(div().max_w(px(760.)).child(super::tasks::said(shell, t, false, cx)))
+                    .child(div().w_full().max_w(px(900.)).mx_auto().child(super::tasks::said(shell, t, false, cx)))
                     .scrolled(&shell.scroll("fork-thread")),
             )
         }
     };
     // Under it, the place to write to the agent. Comments not yet sent go with the message.
-    let pending = shell.open_comments().iter().filter(|c| c.sent.is_none()).count();
+    let pending = shell.open_comments().iter().filter(|c| c.unsent()).count();
     let typed = !shell.fork_input.read(cx).text().trim().is_empty() || shell.has_answers(thread.as_ref(), cx);
     let composer = div()
+        .id("fork-composer")
         .flex_none()
-        .mx(px(20.))
-        .mt(px(12.))
-        .mb(px(16.))
+        .w_full()
+        .max_w(px(956.))
+        .mx_auto()
+        .px(px(28.))
+        .mt(px(6.))
+        .mb(px(12.))
         .flex()
         .flex_col()
         .gap(px(6.))
+        // A file dropped here is named in the message, as under a task.
+        .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.attach_files(dropped.paths().to_vec(), 2, cx)))
+        .child({
+            // Who answers, how full its context is, the way to stop it, and the arrows.
+            let alive = thread.as_ref().is_some_and(|t| t.state() == crate::acp::State::Waiting);
+            let rest = thread.clone();
+            div()
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(super::tasks::run_pickers(shell, w, project.path.clone(), cx))
+                .children(thread.as_ref().and_then(|t| shell.context_meter("context-fork", t, cx)))
+                .when(alive, |d| {
+                    d.child(div().id("fork-agent-rest").size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).cursor_pointer().opacity(0.6).hover(|s| s.opacity(1.0).bg(theme::white(0.08))).child(icon("power", 13., theme::muted())).tooltip(tip("Stops this agent. Your next message starts it again.")).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(t) = &rest {
+                            t.close();
+                        }
+                        this.say("The agent is stopped. Your next message starts it again.", cx);
+                    })))
+                })
+                .child(div().flex_1())
+                .children(shell.talk_steps(true, cx))
+        })
         .when(pending > 0, |d| d.child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(theme::muted()).child(icon("comment", 13., theme::muted())).child(if pending == 1 { "1 comment goes with this message".to_string() } else { format!("{pending} comments go with this message") })))
         .child(super::tasks::message_box(
             shell.fork_input.clone(),
             None,
             thread.as_ref().is_some_and(|t| t.busy()),
-            (typed || pending > 0) && !f.running,
-            if f.running { "This fork's loop is running. Its agent takes a message once it stops." } else { "Type a message first." },
+            (typed || pending > 0) && !shell.fork_loop_runs(&project.name, f),
+            if shell.fork_loop_runs(&project.name, f) { "This fork's loop is running. Its agent takes a message once it stops." } else { "Type a message first." },
             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_fork(cx)),
             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.stop_fork_thread(cx)),
         ));
@@ -1229,8 +1377,14 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: O
                             Tab::Files => "Open changes",
                             _ => "Open comments",
                         };
+                        // Comments live under their lines in the diff: the link goes to the first one.
+                        let first = shell.open_comments().iter().find(|c| c.open()).or(shell.open_comments().first()).and_then(|c| c.row);
                         d.child(div().id(("event-open", i)).flex().flex_none().items_center().gap(px(5.)).h(px(24.)).px(px(8.)).rounded(px(6.)).cursor_pointer().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).hover(|s| s.bg(theme::white(0.07)).text_color(theme::text())).child(label).child(icon("arrow", 12., theme::muted())).on_click(cx.listener(move |this, _, _, cx| {
-                            this.tab = tab;
+                            match (tab, first) {
+                                (Tab::Activity, Some(row)) => show_row(this, row),
+                                (Tab::Activity, None) => this.tab = Tab::Files,
+                                _ => this.tab = tab,
+                            }
                             cx.notify();
                         })))
                     })
@@ -1287,6 +1441,15 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
         })
         .child(button("fork-open", "Open in editor", false).on_click(cx.listener(move |this, _, _, cx| this.open_fork_in_editor(&project_a, &name_a, cx))))
+        .child({
+            // The project's super agent reads the fork first and leaves its findings on their lines.
+            let reading = shell.first_reads.contains_key(&(project.name.clone(), f.name.clone()));
+            if reading {
+                idle_button("fork-first-read", "Reading…", "The super agent is reading this fork. Its findings land on their lines.")
+            } else {
+                button("fork-first-read", "First read", false).tooltip(tip("The super agent reads this fork and leaves what it finds on the lines, for you to send on or dismiss. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))
+            }
+        })
         .child(match held("check") {
             Some(why) => idle_button("fork-checks", "Run checks", why),
             None => button("fork-checks", "Run checks", false).tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Checks, cx))),
@@ -1455,8 +1618,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         shell,
         vec![
             (Tab::Summary, "Summary".into(), Mark::None),
-            (Tab::Files, if files > 0 { format!("Files changed  {files}") } else { "Files changed".into() }, Mark::None),
             (Tab::Checks, "Checks".into(), check_mark),
+            (Tab::Files, if files > 0 { format!("Files changed  {files}") } else { "Files changed".into() }, Mark::None),
             (Tab::Activity, "Conversation".into(), if f.running || shell.fork_thread(&project.name, &f.name).is_some_and(|t| t.busy()) { Mark::Busy } else { Mark::None }),
         ],
         cx,
@@ -1471,7 +1634,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         (Tab::Checks, r) => checks_tab(shell, project, f, r.as_deref(), &into, cx),
         (_, None) => blank("Reading the fork…", ""),
         (_, Some(r)) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
-        (Tab::Files, Some(r)) => well().child(review_bar(shell, w, cx)).child(diff_list(shell, r.diff.rows.clone(), &project.name, editor, cx)),
+        (Tab::Files, Some(r)) => well().child(review_bar(shell, w, cx)).child(diff_list(shell, shell.open_rows().unwrap_or_else(|| r.diff.rows.clone()), &project.name, editor, cx)),
         (Tab::Summary, Some(r)) => div().flex_1().min_h_0().flex().flex_col().child(
             div()
                 .id("fork-summary")

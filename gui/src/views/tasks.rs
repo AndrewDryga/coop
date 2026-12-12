@@ -607,7 +607,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .border_color(theme::rule())
                 .bg(theme::rail())
                 // Who works on the task and who answers, with the button that starts the work.
-                .child(div().flex().items_center().gap(px(8.)).child(run_pickers(shell, w, project.path.clone(), cx)).children(thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| div().id("agent-end").size(px(26.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().opacity(0.55).hover(|s| s.opacity(1.0).bg(theme::white(0.08))).tooltip(tip("Stop this task's agent. It stops by itself after ten quiet minutes.")).child(icon("power", 14., theme::body())).on_click(cx.listener(|this, _, _, cx| this.end_thread(cx))))).child(div().flex_1()).children(run_bar(shell, w, project, t, cx)))
+                .child(div().flex().items_center().gap(px(8.)).child(run_pickers(shell, w, project.path.clone(), cx)).children(thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx))).children(thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| div().id("agent-end").size(px(26.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().opacity(0.55).hover(|s| s.opacity(1.0).bg(theme::white(0.08))).tooltip(tip("Stop this task's agent. It stops by itself after ten quiet minutes.")).child(icon("power", 14., theme::body())).on_click(cx.listener(|this, _, _, cx| this.end_thread(cx))))).child(div().flex_1()).children(run_bar(shell, w, project, t, cx)))
                 .child(composer(shell, thread.as_ref(), cx)),
         )
 }
@@ -2364,6 +2364,25 @@ pub fn rich_view(shell: &Shell, key: (usize, usize), blocks: &[crate::markdown::
                 list
             }
             Block::Rule => div().my(px(4.)).h(px(1.)).bg(theme::white(0.09)),
+            // A fork's agent answering a review. Each answer is also under its line in the diff.
+            Block::Review(lines) => div().flex().flex_col().gap(px(6.)).children(lines.iter().map(|l| {
+                use crate::model::ReplyKind;
+                let (word, color) = match l.kind {
+                    ReplyKind::Fixed => ("Fixed", theme::success()),
+                    ReplyKind::Disagrees => ("Disagrees", theme::warning()),
+                    ReplyKind::Asks if l.id == 0 => ("Note", theme::cyan()),
+                    ReplyKind::Asks => ("Asks you", theme::cyan()),
+                    ReplyKind::Said => ("Answered", theme::muted()),
+                };
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(div().flex_none().w(px(34.)).font_family(MONO).text_size(px(12.)).text_color(theme::muted()).child(if l.id == 0 { String::new() } else { format!("#{}", l.id) }))
+                    .child(div().flex_none().w(px(74.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(color).child(word))
+                    .child(div().flex_1().min_w_0().text_color(theme::body()).child(if l.place.is_empty() { l.text.clone() } else { format!("{}: {}", l.place, l.text) }))
+                    .when(!l.commit.is_empty(), |d| d.child(div().flex_none().font_family(MONO).text_size(px(12.)).text_color(theme::muted()).child(l.commit.chars().take(7).collect::<String>())))
+            })),
             Block::Images(shots) => {
                 let files: Vec<String> = shots.iter().map(|s| s.1.clone()).collect();
                 let mut row = div().flex().flex_wrap().items_start().gap(px(10.));
@@ -2542,6 +2561,52 @@ pub fn rich_view(shell: &Shell, key: (usize, usize), blocks: &[crate::markdown::
     out
 }
 
+/// A sent review as its parts: each item's number, what it is about, and what was said. A
+/// line with no number is the note about the fork as a whole. `None` for any other message.
+/// A review sent before the conversation showed a short form is read from its full text.
+pub fn review_lines(text: &str) -> Option<Vec<(String, String, String)>> {
+    let old = text.starts_with("I reviewed the commits in this fork") || text.starts_with("About the commits in this fork");
+    let body = if old { text.split("\nChange only what the comments ask").next().unwrap_or(text).split("\nAnswer each numbered item").next().unwrap_or(text) } else { text };
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    let mut numbered = false;
+    for line in body.lines().skip(usize::from(old)).map(str::trim).filter(|l| !l.is_empty()) {
+        let item = line.strip_prefix('#').and_then(|rest| {
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            (digits > 0).then(|| (format!("#{}", &rest[..digits]), rest[digits..].trim_start_matches('.').trim()))
+        });
+        match item {
+            Some((id, rest)) => {
+                numbered = true;
+                // "on path:12: text", "question on path:12: text", "reply: text", or the long form's quoted line.
+                let (about, said) = rest.split_once(": ").unwrap_or(("", rest));
+                let about = about.trim_start_matches("on ").replace("question on ", "question · ").trim_matches('`').to_string();
+                out.push((id, if about == "reply" { "your reply".to_string() } else { about }, said.to_string()));
+            }
+            // The long form put the comment under its place: "Comment: text".
+            None if old => match (line.strip_prefix("Comment: "), out.last_mut()) {
+                (Some(said), Some(last)) if !last.0.is_empty() => {
+                    last.1 = std::mem::take(&mut last.2).split(" on the ").next().unwrap_or("").trim_matches('`').to_string();
+                    last.2 = said.to_string();
+                }
+                _ if line.ends_with(':') => {}
+                _ => out.push((String::new(), String::new(), line.trim_start_matches("About the fork as a whole: ").to_string())),
+            },
+            None => out.push((String::new(), String::new(), line.to_string())),
+        }
+    }
+    (numbered && !out.is_empty()).then_some(out)
+}
+
+/// The coop command a message of coop's asks to be run on this Mac: the line after its "Run
+/// this" line. Only a `coop` command counts, split into its words.
+pub fn coop_command(text: &str) -> Option<Vec<String>> {
+    let mut lines = text.lines().skip_while(|l| !l.trim_start().trim_start_matches('*').starts_with("Run this"));
+    lines.next()?;
+    let line = lines.map(|l| l.trim().trim_matches('`').trim()).find(|l| !l.is_empty())?;
+    let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+    (words.first().is_some_and(|w| w == "coop") && words.len() > 1 && words.iter().all(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || "-_=.:/".contains(c)))).then_some(words)
+}
+
 pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
     use crate::acp::{Item, State};
     let items = thread.items();
@@ -2584,6 +2649,29 @@ pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked:
     while ix < live_from {
         match &items[ix] {
             Item::You(_) if folded.get(&ix).is_some_and(|rest| rest.is_empty()) => {}
+            // A review that was sent: each comment, question and reply on a line of its own.
+            Item::You(full) if folded.get(&ix).is_none() && review_lines(full).is_some() => {
+                let lines = review_lines(full).unwrap_or_default();
+                let tops = shell.tops_of(thread);
+                let k: usize = asked;
+                asked += 1;
+                out = out.child(
+                    div()
+                        .id(("question", k))
+                        .relative()
+                        .flex()
+                        .justify_end()
+                        .children(tops.map(|tops| gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top())), |_, _, _, _| {}).absolute().top_0().size(px(1.))))
+                        .child(div().max_w(relative(0.82)).px(px(12.)).py(px(9.)).flex().flex_col().gap(px(8.)).rounded(px(12.)).bg(theme::white(0.07)).children(lines.into_iter().map(|(id, about, said)| {
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(9.))
+                                .when(!id.is_empty(), |d| d.child(div().flex_none().mt(px(1.)).font_family(MONO).text_size(px(12.)).text_color(theme::muted()).child(id)))
+                                .child(div().min_w_0().flex().flex_col().gap(px(1.)).when(!about.is_empty(), |d| d.child(div().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).child(about))).child(div().text_size(px(13.5)).line_height(px(20.)).text_color(theme::text()).child(said)))
+                        }))),
+                );
+            }
             Item::You(full) => {
                 // What was said after the answers, when the message began with them.
                 let text = folded.get(&ix).unwrap_or(full);
@@ -2654,7 +2742,24 @@ pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked:
                 continue;
             }
             Item::Coop(text) => {
-                out = out.child(div().px(px(10.)).pb(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(prose(text)));
+                // What coop asks to be run on this Mac gets a button that runs it, while it is the
+                // newest thing said: an older one may be settled already.
+                let fix = coop_command(text).filter(|_| ix + 2 >= items.len());
+                let mut card = div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(prose(text));
+                if let Some(argv) = fix {
+                    let dir = thread.spec.dir.clone();
+                    let why = if text.contains("could not rebuild") { thread.log_tail(8) } else { Vec::new() };
+                    if !why.is_empty() {
+                        card = card.child(div().px(px(10.)).py(px(8.)).rounded(px(6.)).bg(theme::inset()).font_family(MONO).text_size(px(11.5)).line_height(px(17.)).text_color(theme::body()).children(why.into_iter().map(|l| div().child(l))));
+                    }
+                    let approve = argv.get(1).is_some_and(|a| a == "approve");
+                    card = card.child(div().flex().child(
+                        button(("coop-fix", ix), if approve { "Review the request" } else { "Run it" }, true)
+                            .tooltip(tip(if approve { "Opens what waits for your approval.".to_string() } else { format!("Runs  {}  in this project, in a tab below.", argv.join(" ")) }))
+                            .on_click(cx.listener(move |this, _, _, cx| this.run_coop_fix(&dir, &argv, cx))),
+                    ));
+                }
+                out = out.child(card);
             }
             Item::Note(text) => {
                 out = out.child(div().flex().items_start().gap(px(7.)).px(px(10.)).py(px(7.)).rounded(px(8.)).bg(alpha(theme::amber(), 0.07)).child(div().pt(px(2.)).child(icon("alert", 13., theme::amber()))).child(div().min_w_0().text_size(px(12.5)).line_height(px(18.)).text_color(theme::body()).child(text.clone())));
@@ -2701,6 +2806,8 @@ pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked:
         State::Working => match items.last() {
             Some(Item::Tool(title)) => out.child(doing(theme::success(), title.clone(), true)),
             Some(Item::Agent(_)) => out.child(doing(theme::success(), "Writing".into(), false)),
+            // coop holds the message until something is done on this Mac: the agent is not thinking.
+            Some(Item::Coop(text)) if coop_command(text).is_some() => out.child(doing(theme::amber(), "Waiting for you: see above".into(), false)),
             _ => out.child(doing(theme::success(), "Thinking".into(), false)),
         },
         State::Failed(why) => out.child(div().text_size(px(12.5)).line_height(px(18.)).text_color(theme::danger()).child(why)),

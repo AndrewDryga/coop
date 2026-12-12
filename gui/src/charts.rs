@@ -423,6 +423,37 @@ pub fn pulse(color: Hsla, phase: f32) -> impl IntoElement + Styled {
     )
 }
 
+/// A ring filled clockwise from the top by `frac`, over a faint whole ring: how full something is.
+pub fn gauge(frac: f32, color: Hsla) -> impl IntoElement + Styled {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let c = bounds.center();
+            let (cx, cy) = (f32::from(c.x), f32::from(c.y));
+            let r = f32::from(bounds.size.width).min(f32::from(bounds.size.height)) / 2.0 - 1.0;
+            ring(window, cx, cy, r + 0.9, 1.8, alpha(theme::muted(), 0.3));
+            let frac = frac.clamp(0.0, 1.0);
+            if frac <= 0.0 {
+                return;
+            }
+            // The arc as short straight pieces: at this size they read as a curve.
+            let steps = ((frac * 48.0).ceil() as usize).max(2);
+            let at = |i: usize| {
+                let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * frac * i as f32 / steps as f32;
+                pt(cx + r * a.cos(), cy + r * a.sin())
+            };
+            let mut b = PathBuilder::stroke(px(1.8));
+            b.move_to(at(0));
+            for i in 1..=steps {
+                b.line_to(at(i));
+            }
+            if let Ok(path) = b.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+}
+
 /// One arrow from the end of a bar to the start of another, in the canvas's own coordinates.
 pub struct Join {
     pub from: (f32, f32),

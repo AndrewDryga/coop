@@ -2494,3 +2494,15 @@ pub fn terminal_app() -> Option<(&'static str, Vec<&'static str>)> {
     let home = std::env::var("HOME").unwrap_or_default();
     KNOWN.iter().filter(|(app, _)| asked.is_empty() || app.eq_ignore_ascii_case(&asked)).find(|(app, _)| Path::new(&format!("/Applications/{app}.app")).is_dir() || Path::new(&format!("{home}/Applications/{app}.app")).is_dir()).map(|(app, before)| (*app, before.to_vec()))
 }
+
+/// What a fork changed since one of its commits, as a diff. The fork's commits are in the
+/// project as the branch `review/<fork>`, which `coop fork review` keeps current. `None` when
+/// git could not tell, such as after the fork's history was rewritten.
+pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
+    // The commit and the branch are arguments of their own: no shell reads them.
+    if since.is_empty() || !since.chars().all(|c| c.is_ascii_hexdigit()) || fork.starts_with('-') {
+        return None;
+    }
+    let out = std::process::Command::new(find("git")).args(["diff", "--no-color", "--no-ext-diff", since, &format!("review/{fork}"), "--"]).current_dir(dir).env("PATH", child_path()).stdin(std::process::Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string()).filter(|text| !text.trim().is_empty())
+}

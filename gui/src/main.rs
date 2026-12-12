@@ -493,6 +493,23 @@ fn main() {
                         shell.comment_input.update(cx, |input, cx| input.set_text(&text, cx));
                         shell.add_comment(cx);
                     }
+                    // COOP_GUI_FIRST_READ asks for a first read, so the picture shows its findings.
+                    if std::env::var("COOP_GUI_FIRST_READ").is_ok() {
+                        shell.first_read(cx);
+                    }
+                    // COOP_GUI_REVIEW_SEND sends them, so the picture shows the agent's answers.
+                    if let Ok(then) = std::env::var("COOP_GUI_REVIEW_SEND") {
+                        shell.send_review(cx);
+                        // "talk" shows the conversation; "reply" leaves a reply waiting and opens the send menu.
+                        shell.tab = if then == "talk" { ui::Tab::Activity } else { ui::Tab::Files };
+                        if then == "reply" {
+                            shell.take_answers_now();
+                            shell.replying = Some(0);
+                            shell.comment_input.update(cx, |input, cx| input.set_text("thank you", cx));
+                            shell.add_reply(cx);
+                            shell.run_menu = Some("review");
+                        }
+                    }
                     shell.composing = compose;
                     cx.notify();
                 });
@@ -552,7 +569,7 @@ fn main() {
                                     }
                                 }
                                 if how == "long" {
-                                    shell.attach_files(vec!["/tmp/before.png".into()], true, cx);
+                                    shell.attach_files(vec!["/tmp/before.png".into()], 1, cx);
                                     shell.agent_input.update(cx, |f, cx| f.insert("what about this one?", cx));
                                 }
                             }
@@ -594,6 +611,10 @@ fn main() {
                                     }
                                     let state = match stage { "starting" => State::Starting, "failed" => State::Failed("No provider is signed in".into()), "waiting" => State::Waiting, _ => State::Working };
                                     let thread = acp::Thread::shown(said, state);
+                                    // COOP_GUI_USAGE is "used/size/cost", for a picture of the context meter.
+                                    if let Some(u) = std::env::var("COOP_GUI_USAGE").ok().map(|u| u.split('/').filter_map(|n| n.parse::<f64>().ok()).collect::<Vec<f64>>()).filter(|u| u.len() == 3) {
+                                        thread.set_usage(u[0] as u64, u[1] as u64, u[2]);
+                                    }
                                     thread.set_detail(3, "**Ran**\n\n```sh\ngrep -n lease internal/tasks\n```\n\n**Result**\n\n```\ninternal/tasks/lease.go:12:func takeLease(dir string) (*Lease, error) {\ninternal/tasks/close.go:48:\tlease, err := takeLease(dir)\n```");
                                     thread.set_detail(2, "**Result**\n\n`decision.md`\n\n```diff\n- Option B: reuse the lease\n+ Option B: reuse the lease (picked)\n```");
                                     if stage == "working" {
@@ -1329,8 +1350,42 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
     send(cx, Vec::new());
     let fork = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| (shell.shared().world.lock().map(|w| w.project("ledger").is_some_and(|p| p.forks.iter().any(|f| f.name == "csv-export" && f.running))).unwrap_or(false), shell.asked.get(&("ledger".to_string(), "csv-export".to_string())).copied())).unwrap_or((false, None));
-    let on_activity = window.update(cx, |shell, _, _| shell.tab == ui::Tab::Activity).unwrap_or(false);
+    // The diff stays open after a review goes out: the answers come back under its lines.
+    let on_activity = window.update(cx, |shell, _, _| shell.tab == ui::Tab::Files).unwrap_or(false);
     check("Request changes hands the comment to the fork's agent", on_fork.len() == 1 && fork(cx).0 && fork(cx).1.is_some_and(|a| !a.answered) && on_activity);
+    // The agent's answer lands in the comment's thread, and a reply waits for the next send.
+    send(cx, Vec::new());
+    let thread = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.open_comments().first().map(|c| (c.id, c.state(), c.replies.len(), c.unsent()))).ok().flatten();
+    check("the agent's answer to a review lands under the comment it answers", thread(cx) == Some((1, model::ThreadState::Fixed, 1, false)));
+    if thread(cx) != Some((1, model::ThreadState::Fixed, 1, false)) {
+        println!("      thread is {:?}", thread(cx));
+    }
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.reply_to(0, window, cx);
+        shell.comment_input.update(cx, |input, cx| input.set_text("Use the constant, not five", cx));
+        shell.add_reply(cx);
+    });
+    send(cx, Vec::new());
+    let drafted = window.update(cx, |shell, _, cx| { let w = shell.shared().clone(); let w = w.world.lock().unwrap_or_else(|e| e.into_inner()); matches!(shell.review_draft(&w, ""), Some(ui::ReviewDraft::Message { ref text, .. }) if text.contains("#1") && text.contains("Use the constant")) }).unwrap_or(false);
+    check("a reply in a thread waits for the next send, by the comment's number", thread(cx) == Some((1, model::ThreadState::Replying, 2, true)) && drafted);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.remove_reply(0, cx);
+        shell.resolve_comment(0, cx);
+    });
+    send(cx, Vec::new());
+    // A first read leaves findings that are the person's to send on or dismiss.
+    let _ = window.update(cx, |shell, _, cx| shell.first_read(cx));
+    send(cx, Vec::new());
+    let found = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.open_comments().iter().filter(|c| c.suggested).count()).unwrap_or(0);
+    let had = found(cx);
+    let _ = window.update(cx, |shell, _, cx| { let at = shell.open_comments().iter().position(|c| c.suggested).unwrap_or(0); shell.take_suggestion(at, cx) });
+    send(cx, Vec::new());
+    let taken = window.update(cx, |shell, _, _| shell.open_comments().iter().filter(|c| c.state() == model::ThreadState::Draft).count()).unwrap_or(0);
+    check("a first read's finding becomes the person's comment when taken", had == 2 && found(cx) == 1 && taken == 1);
+    let _ = window.update(cx, |shell, _, cx| { while let Some(at) = shell.open_comments().iter().position(|c| c.suggested || c.state() == model::ThreadState::Draft) { shell.remove_comment(at, cx); } });
+    send(cx, Vec::new());
+    check("a thread can be resolved", thread(cx) == Some((1, model::ThreadState::Resolved, 1, false)));
+    let _ = window.update(cx, |shell, _, cx| shell.resolve_comment(0, cx));
     snap(cx, "fork-asked");
     let mut waited = 0;
     while !fork(cx).1.is_some_and(|a| a.answered) && waited < 80 {
@@ -1550,7 +1605,33 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         let _ = std::fs::write(ours.join("quota"), "aaa\n");
         let current = brief::copy_state(&p, &f, "quota");
         let _ = std::fs::write(theirs.join("quota"), "bbb\n");
+        check("a context that shrank a lot counts as summarised, a small or steady one does not", acp::summarised(400_000, 90_000) && !acp::summarised(400_000, 380_000) && !acp::summarised(12_000, 2_000));
+        // A sent review is shown by its parts, in its short form and in the long one sent before.
+        let short = views::tasks::review_lines("Tighten this up\n#1 on a.py:4: Name this\n#2 question on a.py:9: Why twice?\n#1 reply: thank you");
+        let long = views::tasks::review_lines("I reviewed the commits in this fork (x) and I am not merging them yet.\n\nPlease resolve this comment:\n\n#1. `a.py:40` on the line `def f(x):`\nComment: What does it do?\n\nChange only what the comments ask for. Answer every numbered comment in one fenced block named `review`:\n\n```review\n#3 fixed a1b2c3d: moved\n```");
+        check("a sent review reads as its parts, short form and long", short.as_ref().is_some_and(|l| l.len() == 4 && l[0].0.is_empty() && l[1] == ("#1".to_string(), "a.py:4".to_string(), "Name this".to_string()) && l[2].1 == "question · a.py:9" && l[3].1 == "your reply") && long.as_ref().is_some_and(|l| l.len() == 1 && l[0] == ("#1".to_string(), "a.py:40".to_string(), "What does it do?".to_string())) && views::tasks::review_lines("hello there").is_none());
+        if let (Some(a), Some(b)) = (&short, &long) { if a.len() != 4 || b.len() != 1 { println!("      short {a:?} long {b:?}"); } }
+        // What coop asks to be run is read from its own message.
+        let asked = "⚠ **Coop could not rebuild this project's box.**\n\nThe reason is in the agent log\\. Fix it, then build it\\.\n\nRun this in this project, on the host:\n\n```\ncoop build --egress filtered\n```";
+        check("the command coop asks for is read from its message", views::tasks::coop_command(asked) == Some(vec!["coop".to_string(), "build".to_string(), "--egress".to_string(), "filtered".to_string()]) && views::tasks::coop_command("Run this:\n\n```\nrm -rf x\n```").is_none() && views::tasks::coop_command("Run this:\n\n```\ncoop build; rm x\n```").is_none());
         check("a fork's copy in the project is told current from behind", (none, current, brief::copy_state(&p, &f, "quota")) == (Some("none"), Some("current"), Some("behind")));
+        // What a fork changed since a commit: read with git from the project's copy of its branch.
+        {
+            let g = folder.join("g");
+            let _ = std::fs::create_dir_all(&g);
+            let git = |args: &[&str]| std::process::Command::new(live::find("git")).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]).args(args).current_dir(&g).env("PATH", live::child_path()).stdin(std::process::Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+            git(&["init", "-q"]);
+            let _ = std::fs::write(g.join("a.txt"), "one\n");
+            git(&["add", "a.txt"]);
+            git(&["commit", "-q", "-m", "first"]);
+            let since = git(&["rev-parse", "HEAD"]);
+            git(&["checkout", "-q", "-b", "review/x"]);
+            let _ = std::fs::write(g.join("a.txt"), "one\ntwo\n");
+            git(&["commit", "-q", "-am", "second"]);
+            let dir = g.to_string_lossy().to_string();
+            let round = live::round_diff(&dir, &since, "x").unwrap_or_default();
+            check("a round is what the fork changed since the reviewed commit", round.contains("+two") && !round.contains("+one") && live::round_diff(&dir, "not-a-commit", "x").is_none() && live::round_diff(&dir, &since, "-x").is_none());
+        }
         check("the project agent is given the live state and the other conversations", state.contains("Queue:") && state.contains("Loop:") && read("status.md") == state && read("conversations/2026-01-01-x.md").contains("hi there") && !folder.join(brief::FOLDER).join("conversations/project.md").exists());
         let _ = std::fs::remove_dir_all(&folder);
     }

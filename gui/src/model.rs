@@ -891,9 +891,98 @@ pub struct Comment {
     /// under, and the number of the first.
     pub above: Vec<String>,
     pub first: u32,
+    /// Its number in the fork's review, which the agent answers it by. 0 on a commit's comment.
+    pub id: u32,
+    /// What was said under it since: the agent's answers and the person's replies, in order.
+    pub replies: Vec<Reply>,
+    /// The person closed the thread.
+    pub resolved: bool,
+    /// The agent opened this thread: a note on a line, with no comment of the person's.
+    pub noted: bool,
+    /// A question about the lines, not a request to change them.
+    pub question: bool,
+    /// A finding of an agent that read the fork first. It is the person's to send on to the
+    /// fork's agent, or to dismiss.
+    pub suggested: bool,
+}
+
+/// What the agent did about a comment, as it says in its answer.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ReplyKind {
+    Said,
+    Fixed,
+    Disagrees,
+    Asks,
+}
+
+/// One answer in a comment's thread.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Reply {
+    /// The person's, not the agent's.
+    pub mine: bool,
+    pub kind: ReplyKind,
+    pub text: String,
+    /// The commit an agent's fix is in, when it named one.
+    pub commit: String,
+    /// A reply of the person's that went to the agent. An agent's answer is always sent.
+    pub sent: bool,
+}
+
+/// Where a comment's thread stands.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ThreadState {
+    /// Written and not sent.
+    Draft,
+    /// Sent, and the agent has not answered it.
+    Waiting,
+    Fixed,
+    Disagrees,
+    /// The agent asked the person something, or left a note.
+    Asks,
+    /// The person replied and has not sent it.
+    Replying,
+    /// The agent answered a question.
+    Answered,
+    /// A first reader's finding, not sent on yet.
+    Suggested,
+    Resolved,
 }
 
 impl Comment {
+    pub fn state(&self) -> ThreadState {
+        if self.resolved {
+            return ThreadState::Resolved;
+        }
+        if self.suggested {
+            return ThreadState::Suggested;
+        }
+        if self.sent.is_none() && !self.noted {
+            return ThreadState::Draft;
+        }
+        match self.replies.last() {
+            None if self.noted => ThreadState::Asks,
+            None => ThreadState::Waiting,
+            Some(r) if r.mine && !r.sent => ThreadState::Replying,
+            Some(r) if r.mine => ThreadState::Waiting,
+            Some(r) => match r.kind {
+                ReplyKind::Fixed => ThreadState::Fixed,
+                ReplyKind::Disagrees => ThreadState::Disagrees,
+                ReplyKind::Asks => ThreadState::Asks,
+                ReplyKind::Said => ThreadState::Answered,
+            },
+        }
+    }
+
+    /// Something in the thread still has to go to the agent.
+    pub fn unsent(&self) -> bool {
+        !self.suggested && ((self.sent.is_none() && !self.noted) || self.replies.iter().any(|r| r.mine && !r.sent))
+    }
+
+    /// The thread still asks something of the person or the agent.
+    pub fn open(&self) -> bool {
+        matches!(self.state(), ThreadState::Waiting | ThreadState::Disagrees | ThreadState::Asks | ThreadState::Replying)
+    }
+
     pub fn place(&self) -> String {
         if self.above.is_empty() { format!("{}:{}", self.file, self.line) } else { format!("{}:{}-{}", self.file, self.first, self.line) }
     }
@@ -1004,7 +1093,8 @@ pub fn reanchor(comments: &mut [Comment], rows: &[DiffRow]) {
                 _ => None,
             };
             let Some(line) = line else { continue };
-            if file == c.file && row.text == c.code {
+            // An agent's note names a line and quotes nothing: it sits on that very line.
+            if file == c.file && (row.text == c.code || (c.noted && c.code.is_empty() && line == c.line)) {
                 let far = line.abs_diff(c.line);
                 if best.is_none_or(|b| far < b.0) {
                     best = Some((far, ix));
@@ -1012,6 +1102,9 @@ pub fn reanchor(comments: &mut [Comment], rows: &[DiffRow]) {
             }
         }
         c.row = best.map(|b| b.1);
+        if let (true, Some((_, ix))) = (c.noted && c.code.is_empty(), best) {
+            c.code = rows[ix].text.clone();
+        }
         if let Some((_, ix)) = best {
             let line = if c.removed { rows[ix].old } else { rows[ix].new }.unwrap_or(c.line);
             c.first = (c.first + line).saturating_sub(c.line).max(1);
@@ -1070,20 +1163,69 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
 
 /// Review comments on a fork that is not merged, as one message for the
 /// agent that works in that fork.
+/// How the agent answers a review: one line per comment, which the window puts under that
+/// comment's line in the diff.
+pub const REVIEW_FORMAT: &str = "Answer every numbered comment in one fenced block named `review`, one line each, and write nothing else about them:\n\n```review\n#3 fixed a1b2c3d: moved the check before the lock\n#4 disagree: the caller already holds the lock, so a second check cannot fail\n#5 question: should an empty name be an error or mean the default?\n#6 answer: it retries because the first write can race the rename\n```\n\n`fixed` takes the short id of the commit the fix is in. Use `disagree` when you think the comment is wrong, and leave that code as it is. Use `question` when you need the person's answer before changing anything, and `answer` to answer a question of theirs. To point the person at a line yourself, add `note <file>:<line>: <what they should know>`. Each line is one line of text.";
+
 pub fn review_message(fork: &str, comments: &[Comment], note: &str) -> String {
     let note = note.trim();
-    let n = comments.len() + usize::from(!note.is_empty());
-    let mut out = format!("I reviewed the commits in this fork ({fork}) and I am not merging them yet. Please resolve {}:\n", if n == 1 { "this comment".to_string() } else { format!("these {n} comments") });
-    let mut at = 0;
+    let fresh: Vec<&Comment> = comments.iter().filter(|c| c.sent.is_none() && !c.noted && !c.question && !c.suggested).collect();
+    let questions: Vec<&Comment> = comments.iter().filter(|c| c.sent.is_none() && c.question && !c.suggested).collect();
+    let replied: Vec<&Comment> = comments.iter().filter(|c| (c.sent.is_some() || c.noted) && c.replies.iter().any(|r| r.mine && !r.sent)).collect();
+    let mut out = if fresh.is_empty() && replied.is_empty() && note.is_empty() { format!("About the commits in this fork ({fork}):\n") } else { format!("I reviewed the commits in this fork ({fork}) and I am not merging them yet.\n") };
     if !note.is_empty() {
-        at = 1;
-        out.push_str(&format!("\n1. About the fork as a whole: {note}\n"));
+        out.push_str(&format!("\nAbout the fork as a whole: {note}\n"));
     }
-    for (i, c) in comments.iter().enumerate() {
-        out.push_str(&format!("\n{}. {}\n", at + i + 1, c.brief()));
+    if !fresh.is_empty() {
+        out.push_str(if fresh.len() == 1 { "\nPlease resolve this comment:\n" } else { "\nPlease resolve these comments:\n" });
+        for c in &fresh {
+            out.push_str(&format!("\n#{}. {}\n", c.id, c.brief()));
+        }
     }
-    out.push_str("\nChange only what the comments ask for, commit the result in this fork, and tell me what you changed for each comment. If you think a comment is wrong, say why and leave that code as it is.");
+    if !questions.is_empty() {
+        out.push_str("\nQuestions. Change nothing for these, only answer them:\n");
+        for c in &questions {
+            out.push_str(&format!("\n#{}. {}\n", c.id, c.brief()));
+        }
+    }
+    if !replied.is_empty() {
+        out.push_str("\nMy replies to your earlier answers:\n");
+        for c in &replied {
+            let said: Vec<&str> = c.replies.iter().filter(|r| r.mine && !r.sent).map(|r| r.text.trim()).collect();
+            out.push_str(&format!("\n#{} (`{}`): {}\n", c.id, c.place(), said.join(" ")));
+        }
+    }
+    if !fresh.is_empty() {
+        out.push_str("\nChange only what the comments ask for and commit the result in this fork.");
+    }
+    // How to answer is in the instructions this conversation's agent was given.
+    out.push_str("\nAnswer each numbered item on its own line in a `review` block.");
     out
+}
+
+/// What the conversation shows in place of a review's full message: each thing sent, in a line.
+pub fn review_shown(comments: &[Comment], note: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if !note.trim().is_empty() {
+        lines.push(note.trim().to_string());
+    }
+    for c in comments.iter().filter(|c| !c.suggested) {
+        if c.sent.is_none() && !c.noted {
+            lines.push(format!("#{} {} {}: {}", c.id, if c.question { "question on" } else { "on" }, c.place(), c.text.trim()));
+        }
+        for r in c.replies.iter().filter(|r| r.mine && !r.sent) {
+            lines.push(format!("#{} reply: {}", c.id, r.text.trim()));
+        }
+    }
+    lines.join("\n")
+}
+
+/// What a review about to be sent holds: comments that ask for a change, questions, replies.
+pub fn review_counts(comments: &[Comment]) -> (usize, usize, usize) {
+    let fresh = comments.iter().filter(|c| c.sent.is_none() && !c.noted && !c.suggested);
+    let (asks, changes): (Vec<&Comment>, Vec<&Comment>) = fresh.partition(|c| c.question);
+    let replies = comments.iter().filter(|c| !c.suggested).flat_map(|c| c.replies.iter()).filter(|r| r.mine && !r.sent).count();
+    (changes.len(), asks.len(), replies)
 }
 
 

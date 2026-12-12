@@ -121,6 +121,46 @@ pub enum Block {
     /// Things the agent offers to do, each done only when its button is pressed: `run` with a
     /// task id, or `task` with the title of a task to file.
     Actions(Vec<(String, String)>),
+    /// A fork's agent answering a review: one line per comment.
+    Review(Vec<ReviewLine>),
+}
+
+/// One line of an agent's answer to a review.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ReviewLine {
+    /// The comment's number, or 0 for a note the agent leaves on a line of its own choosing.
+    pub id: u32,
+    pub kind: crate::model::ReplyKind,
+    /// The commit a fix is in, when named.
+    pub commit: String,
+    /// For a note: the file and line, as `path:line`.
+    pub place: String,
+    pub text: String,
+}
+
+/// Reads one line of a `review` block: `#3 fixed a1b2c3d: text`, `#4 disagree: text`,
+/// `#5 question: text`, or `note path:line: text`.
+pub fn review_line(line: &str) -> Option<ReviewLine> {
+    use crate::model::ReplyKind;
+    let line = line.trim().trim_start_matches("- ");
+    if let Some(rest) = line.strip_prefix("note ") {
+        // The place ends at the first colon that is followed by a space: a path has none.
+        let (place, text) = rest.split_once(": ")?;
+        let (file, at) = place.trim().trim_matches('`').rsplit_once(':')?;
+        at.parse::<u32>().ok()?;
+        return (!text.trim().is_empty() && !file.is_empty()).then(|| ReviewLine { id: 0, kind: ReplyKind::Asks, commit: String::new(), place: place.trim().trim_matches('`').to_string(), text: text.trim().to_string() });
+    }
+    let (head, text) = line.strip_prefix('#')?.split_once(':')?;
+    let mut words = head.split_whitespace();
+    let id = words.next()?.trim_end_matches('.').parse::<u32>().ok().filter(|id| *id > 0)?;
+    let kind = match words.next()?.to_ascii_lowercase().as_str() {
+        "fixed" | "done" | "changed" => ReplyKind::Fixed,
+        "disagree" | "disagrees" | "wontfix" | "kept" => ReplyKind::Disagrees,
+        "question" | "asks" | "ask" => ReplyKind::Asks,
+        _ => ReplyKind::Said,
+    };
+    let commit = words.next().map(|w| w.trim_matches('`').to_string()).filter(|w| w.len() >= 7 && w.len() <= 40 && w.chars().all(|c| c.is_ascii_hexdigit())).unwrap_or_default();
+    (!text.trim().is_empty()).then(|| ReviewLine { id, kind, commit, place: String::new(), text: text.trim().to_string() })
 }
 
 /// Makes the names of things the window can open into links: each name with what it opens,
@@ -337,6 +377,13 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
             }
             i += 1;
             let body = body.join("\n");
+            if lang == "review" {
+                let lines: Vec<ReviewLine> = body.lines().filter_map(review_line).collect();
+                if !lines.is_empty() {
+                    blocks.push(Block::Review(lines));
+                }
+                continue;
+            }
             if lang == "actions" {
                 let offered: Vec<(String, String)> = body
                     .lines()
@@ -451,7 +498,7 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
                         }
                         all
                     }
-                    Block::Table { .. } | Block::Rule | Block::Images(_) | Block::Ask { .. } | Block::Actions(_) => continue,
+                    Block::Table { .. } | Block::Rule | Block::Images(_) | Block::Ask { .. } | Block::Actions(_) | Block::Review(_) => continue,
                 };
                 if !rich.text.is_empty() {
                     rich.push("\n\n", 0, None);
@@ -1006,6 +1053,8 @@ pub fn selftest() -> Vec<String> {
     let b = parse("```ask\nWhich store holds the keys?\n- [ ] Postgres\n- [ ] Redis\n```\n```ask\nWhich one?\n- A\n- B\n```\n```ask\nWhat should the title say?\n```", None);
     expect("questions", matches!(&b[..], [Block::Ask { multi: true, options, .. }, Block::Ask { multi: false, options: one, .. }, Block::Ask { options: none, question, .. }] if options.len() == 2 && one == &["A", "B"] && none.is_empty() && question == "What should the title say?"));
     let b = parse("```actions\nanswer Test press, no work wanted. Close it.\nanswer --force\n```", None);
+    let r = parse("Done.\n\n```review\n#3 fixed a1b2c3d: moved the check\n#4 disagree: the caller holds the lock\n#5 question: error or default?\nnote src/a.rs:12: kept the old name here\n#x nonsense\n```\n", None);
+    expect("a review's answers", matches!(r.last(), Some(Block::Review(l)) if l.len() == 4 && l[0].id == 3 && l[0].kind == crate::model::ReplyKind::Fixed && l[0].commit == "a1b2c3d" && l[1].kind == crate::model::ReplyKind::Disagrees && l[2].kind == crate::model::ReplyKind::Asks && l[3].id == 0 && l[3].place == "src/a.rs:12"));
     expect("an offered answer", matches!(&b[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("answer".to_string(), "Test press, no work wanted. Close it.".to_string())));
     // Several questions in one block, told apart by their choices or an empty line.
     let b = parse("```ask\nWhich store?\n- [ ] Postgres\n- [ ] Redis\nRun it now?\n- Yes\n- No\n\nWhat should the title say?\n\nAnd the\nsubtitle?\n```", None);

@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -236,6 +236,12 @@ pub enum State {
     Failed(String),
 }
 
+/// A context that held `peak` tokens and now holds `used` was summarised: it fell by more than
+/// two fifths, from a size where that is not a rounding of a small session.
+pub fn summarised(peak: u64, used: u64) -> bool {
+    peak >= 20_000 && used * 5 < peak * 3
+}
+
 /// The command that starts a conversation's agent, without the name it is given: what tells
 /// one agent from another.
 /// A number that stands for the instructions a conversation gives its agent: it changes when they do.
@@ -293,6 +299,14 @@ pub struct Thread {
     resumed: AtomicBool,
     /// The person closed this conversation's tab: it stays away until they say something in it.
     away: AtomicBool,
+    /// How full the agent's context is, as it last said: tokens used, the size, and what the
+    /// session cost so far with its currency.
+    usage: Mutex<(u64, u64, f64, String)>,
+    /// The most the context held in this session, to notice when the agent summarised it.
+    peak: AtomicU64,
+    /// The last lines coop wrote for this session apart from the conversation: why a box could
+    /// not be built is said here.
+    errs: Mutex<Vec<String>>,
     /// The steps the agent listed for the answer it is working on, each with how far it is:
     /// 0 waiting, 1 on it, 2 done.
     plan: Mutex<Vec<(String, u8)>>,
@@ -444,7 +458,7 @@ impl Thread {
             session.clear();
             spec.argv.iter().skip(2).filter(|a| *a != "--label").nth(1).cloned().unwrap_or_else(|| "The default agent".into())
         });
-        Arc::new(Thread { details: Mutex::new(details), handed: Mutex::new(handed), spec, items: Mutex::new(items.unwrap_or_default()), state: Mutex::new(State::Off), session: Mutex::new(session), wire: Mutex::new(None), pending: Mutex::new(None), turn: Mutex::new(None), before: Mutex::new(None), briefed: AtomicBool::new(false), told: std::sync::atomic::AtomicU64::new(told), resumed: AtomicBool::new(false), away: AtomicBool::new(false), plan: Mutex::new(Vec::new()), works: AtomicBool::new(false), ids: std::sync::atomic::AtomicI64::new(10), rev: std::sync::atomic::AtomicU64::new(0), read: std::sync::atomic::AtomicU64::new(0), last: Mutex::new(std::time::Instant::now()), asked: Mutex::new(std::time::Instant::now()) })
+        Arc::new(Thread { details: Mutex::new(details), handed: Mutex::new(handed), spec, items: Mutex::new(items.unwrap_or_default()), state: Mutex::new(State::Off), session: Mutex::new(session), wire: Mutex::new(None), pending: Mutex::new(None), turn: Mutex::new(None), before: Mutex::new(None), briefed: AtomicBool::new(false), told: std::sync::atomic::AtomicU64::new(told), resumed: AtomicBool::new(false), away: AtomicBool::new(false), errs: Mutex::new(Vec::new()), usage: Mutex::new((0, 0, 0.0, String::new())), peak: AtomicU64::new(0), plan: Mutex::new(Vec::new()), works: AtomicBool::new(false), ids: std::sync::atomic::AtomicI64::new(10), rev: std::sync::atomic::AtomicU64::new(0), read: std::sync::atomic::AtomicU64::new(0), last: Mutex::new(std::time::Instant::now()), asked: Mutex::new(std::time::Instant::now()) })
     }
 
     /// A conversation with nothing behind it, for a picture or a simulated project.
@@ -699,6 +713,25 @@ impl Thread {
         self.close();
     }
 
+    /// How full the agent's context is: tokens used, the size, the cost so far and its currency.
+    /// `None` until the agent has said.
+    pub fn usage(&self) -> Option<(u64, u64, f64, String)> {
+        let usage = locked(&self.usage).clone();
+        (usage.1 > 0).then_some(usage)
+    }
+
+    /// Simulated figures, for a picture of the meter.
+    pub fn set_usage(&self, used: u64, size: u64, cost: f64) {
+        *locked(&self.usage) = (used, size, cost, "USD".to_string());
+    }
+
+    /// The last `n` lines coop wrote about this session that say something.
+    pub fn log_tail(&self, n: usize) -> Vec<String> {
+        let errs = locked(&self.errs);
+        let lines: Vec<String> = errs.iter().map(|l| l.trim_end().to_string()).filter(|l| !l.trim().is_empty()).collect();
+        lines[lines.len().saturating_sub(n)..].to_vec()
+    }
+
     /// Its tab was closed and nothing was said in it since.
     pub fn is_away(&self) -> bool {
         self.away.load(Ordering::Relaxed)
@@ -726,8 +759,16 @@ impl Thread {
         let said = Arc::new(Mutex::new(Vec::<String>::new()));
         if let Some(err) = child.stderr.take() {
             let said = said.clone();
+            let me = self.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
+                    {
+                        let mut errs = locked(&me.errs);
+                        errs.push(line.clone());
+                        if errs.len() > 40 {
+                            errs.remove(0);
+                        }
+                    }
                     let mut said = locked(&said);
                     said.push(line);
                     if said.len() > 40 {
@@ -831,6 +872,29 @@ impl Thread {
                             }
                         }
                         // The agent's own list of steps, sent whole each time it changes.
+                        "usage_update" => {
+                            let used = update.get("used").and_then(Value::as_u64).unwrap_or(0);
+                            {
+                                let mut usage = locked(&self.usage);
+                                usage.0 = used;
+                                usage.1 = update.get("size").and_then(Value::as_u64).unwrap_or(usage.1);
+                                if let Some(cost) = update.pointer("/cost/amount").and_then(Value::as_f64) {
+                                    usage.2 = cost;
+                                    usage.3 = update.pointer("/cost/currency").and_then(Value::as_str).unwrap_or("USD").to_string();
+                                }
+                            }
+                            // A context that shrank a lot was summarised by the agent, and the
+                            // summary may have dropped what this window told it: the next
+                            // message carries the instructions again.
+                            let peak = self.peak.load(Ordering::Relaxed);
+                            if summarised(peak, used) {
+                                self.briefed.store(false, Ordering::Relaxed);
+                                self.resumed.store(true, Ordering::Relaxed);
+                                self.peak.store(used, Ordering::Relaxed);
+                            } else if used > peak {
+                                self.peak.store(used, Ordering::Relaxed);
+                            }
+                        }
                         "plan" => {
                             let steps = update.get("entries").and_then(Value::as_array).map(|entries| {
                                 entries
