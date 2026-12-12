@@ -493,8 +493,52 @@ HOOK(inode_link, 3) { return access((void *)ctx[0], MOVE, policy) && access((voi
 HOOK(inode_rename, 4) { return access((void *)ctx[1], MOVE, policy) && access((void *)ctx[3], MOVE, policy); }
 HOOK(inode_create, 3) { return access((void *)ctx[1], WRITE|BLIND, policy); }
 HOOK(inode_mkdir, 3) { return access((void *)ctx[1], WRITE|BLIND, policy); }
-/* A new symlink named like a secret shows nothing: following it and readlink keep the read rule. */
-HOOK(inode_symlink, 3) { return access((void *)ctx[1], WRITE|BLIND, policy); }
+/* A symlink's target is read into s->name, and its last name, the one a write through the link
+ * creates or opens, is moved to the front. */
+struct target_context { struct scratch *s; u32 length, start; int refused; };
+static long target_step(u32 i, void *data) {
+    struct target_context *c = data;
+    if (i >= c->length || i >= 256) return 1;
+    u8 byte = c->s->name[i];
+    if (byte >= 0x80) c->refused = 1;
+    if (byte != '/') return 0;
+    /* Only . and .. may come before the last name: the box could swap any other folder for a link to
+     * a place it reads outside the project. An absolute target starts with an empty name. */
+    u32 n = i - c->start;
+    if (!n || n > 2 || c->s->name[c->start & 255] != '.' || c->s->name[(i - 1) & 255] != '.') c->refused = 1;
+    c->start = i + 1;
+    return 0;
+}
+static long target_shift(u32 i, void *data) {
+    struct target_context *c = data;
+    u32 from = c->start + i;
+    if (from >= c->length) return 1;
+    /* from < length < 256, so the masks change nothing; Clang merges two bound checks into one that
+     * the verifier cannot use. */
+    c->s->name[i & 255] = c->s->name[from & 255];
+    return 0;
+}
+/* 1 when a symlink's target is an ASCII name that looks like a secret, in the link's own folder or a
+ * folder above it, such as .env.production or ../../.env. The check skips the disk's case folding,
+ * which turns U+0130 (a capital I with a dot) into i and a combining dot: the table reads U+0130 and
+ * d_rsa as id_rsa, but a box on a Mac can read a file of that name. So a non-ASCII name never counts,
+ * nor a target of 255 bytes or more. */
+NOINLINE int secret_target(const char *target) {
+    struct scratch *s = task_storage(&work, current_task(), 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
+    if (!s || !target) return 0;
+    long n = read_str(s->name, sizeof(s->name), target);
+    if (n < 2 || n >= 256) return 0;
+    struct target_context c = {s, n - 1, 0, 0};
+    if (loop(256, target_step, &c, 0) < 0 || c.refused) return 0;
+    if (loop(256, target_shift, &c, 0) < 0) return 0;
+    return name_key(c.length - c.start, 0, 0, 0) == 1;
+}
+/* The host follows a symlink when it writes a secret by its name: had the box made .env a link to
+ * notes.txt, the host's later .env would land in notes.txt, which the box reads. So a link named like
+ * a secret must point at a name like one in its folder or a folder above it. The link's folder moves
+ * only inside the project, where such a name is never readable, and no folder above the project is
+ * mounted in the box. Following the link and readlink keep the read rule. */
+HOOK(inode_symlink, 3) { return access((void *)ctx[1], WRITE | (secret_target((void *)ctx[2]) ? BLIND : 0), policy); }
 HOOK(inode_mknod, 4) { return access((void *)ctx[1], WRITE|BLIND, policy); }
 HOOK(inode_follow_link, 3) { return access((void *)ctx[0], 0, policy); }
 HOOK(inode_readlink, 1) { return access((void *)ctx[0], 0, policy); }

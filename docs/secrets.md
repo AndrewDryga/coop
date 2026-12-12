@@ -554,6 +554,13 @@ runs, it checks every file the box opens against the built-in list. As a result:
   the box that saves a new secret by writing a temporary file and renaming it fails with
   `Permission denied`. Writing the file directly under its final name works. `unzip` also opens
   each file it extracts for reading, so it can't extract such a file.
+- The box can make a symlink with such a filename only to another filename that the built-in list
+  matches, in the link's folder or a folder above it, such as `ln -s .env.production .env` or
+  `ln -s ../../.env .env`. The host follows a symlink when it writes the file, so a link from
+  `.env` to `notes.txt` would put your secret where the box can read it. Any other link with such a
+  filename fails with `Permission denied`: a link to `.env.example`, which the box can read, a link
+  through another folder such as `certs/server.pem`, an absolute link, and a link to a non-ASCII
+  filename. A `git clone` or `git checkout` that would make such a link fails at that file.
 - The box can set such a file's permissions to the ones it has or fewer, as `chmod 600` and
   `install -m 600` do, but it can't add a permission with `chmod` or change the file's owner or
   group. A tool that creates the file and then adds permissions with `chmod`, such as

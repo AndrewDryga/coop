@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
+sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
 updated: 2026-12-11
 ---
 
@@ -175,7 +175,26 @@ keeps another uid, so there even a no-op `chown` is refused; the Mac never appli
 anyway. `inode_set_acl` stays BLIND, an accepted gap: on ext4/xfs a minimal access ACL rewrites
 `i_mode` without notify_change, so `setfacl` and coreutils `cp -p` (which sets the ACL before any
 chmod, measured by the earlier ptrace trace) can still widen a late secret there. The box can also
-remove a late key and create the name again at 0644, or create it before the host does.
+remove a late key and create the name again at 0644, or create it before the host does; a host
+write in place then keeps that mode, `ssh-keygen` overwriting included (measured; owner decision
+pending, task 2026-12-11-stop-a-box-from-capturing-a-late-secret-through).
+`inode_symlink` passes BLIND only when `secret_target` finds the link's target is `.`/`..` folders
+and then an ASCII name on the list (`.env.production`, `../../.env`): the host follows a box-made
+link when it writes a late secret by name, so `ln -s notes.txt .env` before the host wrote `.env`
+put the secret in a readable notes.txt (reproduced live). Any other folder in the target is refused
+because the box can swap a folder for a link (rename it, then `ln -s`) to a host path it reads that
+is no root: every `Kind: Bind` mount is a root, but the agent's native home, MCP, skill and Git
+config mounts are passed as plain `-v`/`--mount` and the name check never runs there (`walk_step`
+reaches the top with no ROOT label and allows). An absolute target is refused for the same reason.
+`..` stays inside the project or reaches its ancestors, which no mount covers; a file Coop or the
+user mounts from an ancestor folder under a secret name is the one gap. `secret_target` reads ctx[2]
+(a kernel string; `pointer_to` in loader.c accepts the `char` base type) into `s->name`, moves the
+last name to the front and calls `name_key` with no normalizing or folding, so a non-ASCII target
+never counts: the table reads U+0130 as i, but APFS folds it to i plus U+0307, and a mutation that
+trusted it let the box read the host's write (live). Targets of 255 bytes or more never count.
+Clang merges two `< 256` index checks into one `(a|b) > 0xff` that the verifier cannot use; bound
+each index with `& 255`. A Git checkout of a tracked `.env -> notes.txt` link fails (`git clone`
+exits 128) and still makes the other links. A link that existed before the launch is not checked.
 `inode_getattr` alone lets a hidden non-directory leaf through (operation `STAT`), because
 tools stat every listed name and Terraform refuses a module folder otherwise. An LSM hook can only
 allow or deny, so it cannot report the mount backend's empty-file size: stat shows the real size,
@@ -332,6 +351,16 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
 
+- 2026-12-11 — `inode_symlink` keeps BLIND only for a link whose target is `.`/`..` folders and
+  an ASCII secret name (task 2026-12-11-stop-a-box-from-capturing-a-late-secret-through).
+  Reproduced first on OrbStack: a box-made `.env -> notes.txt` sent the host's late `.env` into a
+  readable notes.txt. The reviewer found that a last-name-only check still let a target leave the
+  roots (an absolute path, or a folder later swapped for a link), hence the folder rule.
+  `TestFilesystemLateSecretLinksRuntime` fails against the old filter and against five mutations
+  (target always secret, non-ASCII trusted, last name not split off, BLIND always, any folder
+  allowed); the whole `^TestFilesystem` live suite passes on OrbStack. Hardlinks and renames onto
+  secret names were already refused (checked live in the same test). The pre-created 0644 file
+  case is measured and waits on the owner.
 - 2026-12-11 — `inode_setattr` refuses a chmod that adds a permission bit and a chown/chgrp to
   another uid/gid on late secrets (owner decision, task 2026-12-10-decide-whether-the-box-may-chmod-a-late-secret-n).
   Reproduced first on OrbStack: a box `chmod 644` made the host's late 0600 key 0644.

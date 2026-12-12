@@ -451,6 +451,61 @@ func TestFilesystemLateSecretModesRuntime(t *testing.T) {
 	}
 }
 
+// The host follows a symlink when it writes a secret by its name, so a box that made `.env` a link to
+// notes.txt before the host wrote .env would read the secret in notes.txt. A box may make a link named
+// like a secret only to another name like a secret; testdata/filesystem_late_links.py checks the links
+// a box may and may not make, and what it can read after the host wrote through them.
+func TestFilesystemLateSecretLinksRuntime(t *testing.T) {
+	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires an explicit installed client image and local Docker")
+	}
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile("testdata/filesystem_late_links.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	go func() {
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := os.Stat(filepath.Join(repo, "linked")); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		for _, name := range []string{".env", ".env.dev", "late.pem", "late.key", "token.pem", "late.jks", "late.pfx", "late.p12", ".env.local", ".env.test", "certs/server.key", "id_rsa", "id_ecdsa"} {
+			_ = os.WriteFile(filepath.Join(repo, name), []byte("KEY=inert late secret\n"), 0600)
+		}
+		_ = os.WriteFile(filepath.Join(repo, "written"), nil, 0644)
+	}()
+	var output bytes.Buffer
+	var report FilesystemReport
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script)}})
+	t.Log(output.String())
+	if report.Backend != "bpf" {
+		t.Fatalf("launch used %q protection: %s (%v)", report.Backend, report.Reason, err)
+	}
+	for _, name := range []string{"notes.txt", ".env.example", "id_rsa.d/notes.txt", "\u0130d_rsa"} {
+		if _, err := os.Lstat(filepath.Join(repo, name)); !os.IsNotExist(err) {
+			t.Errorf("the host wrote a late secret into %s through a link the box made (%v)", name, err)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(repo, "clone", "apps", "web", ".env")); target != "../../.env" {
+		t.Errorf("Git in the box checked out apps/web/.env as %q, not a link to ../../.env (%v)", target, err)
+	}
+	if code != 0 || err != nil || !bytes.Contains(output.Bytes(), []byte("late secret links passed")) {
+		t.Fatalf("run code %d: %v", code, err)
+	}
+}
+
 // connect(2) and sendto(2) find a Unix socket by its path without opening it. A socket under a
 // hidden folder, served by a container outside the box, must refuse both, while a socket in an
 // ordinary folder still answers.

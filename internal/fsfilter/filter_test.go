@@ -35,10 +35,10 @@ func guardHooks(t *testing.T) map[string]string {
 
 // The guard is compiled into the helper image, so its contract is pinned at the source. Every attached
 // hook has a guard. A guard that only gives a new object a name, or changes an object without showing
-// its bytes, passes BLIND, so the box can create a file, folder, symlink or node named like a secret.
-// A guard that can reveal bytes, a symlink's target or a second name never does, and nor does a
-// rename: a file the box mapped and then renamed onto a secret name would read the host's later
-// in-place writes through the mapping.
+// its bytes, passes BLIND, so the box can create a file, folder or node named like a secret, and a
+// symlink named like one that points at another such name. A guard that can reveal bytes, a symlink's
+// target or a second name never does, and nor does a rename: a file the box mapped and then renamed
+// onto a secret name would read the host's later in-place writes through the mapping.
 func TestGuardsPassBlindOnlyWhereNothingIsRevealed(t *testing.T) {
 	hooks := guardHooks(t)
 	for _, name := range hookNames {
@@ -93,6 +93,56 @@ func TestSetattrPassesBlindOnlyWhenItGrantsNothing(t *testing.T) {
 	}
 	if !strings.Contains(string(loader), `if (!strcmp(hook->name, "inode_setattr") && !pointer_to(btf, btf_params(proto)[2].type, "iattr")) goto done;`) {
 		t.Error("the loader does not check that inode_setattr's third argument is a struct iattr")
+	}
+}
+
+// The host follows a symlink when it writes a secret by its name, so a box-made .env linked to
+// notes.txt would send the host's later .env into a file the box reads. A link named like a secret
+// passes BLIND only when its target is an ASCII name like a secret, after nothing but . and ..: the
+// box could swap any other folder on the way for a link to a place it reads, and the check skips the
+// disk's case folding, which reads U+0130 differently. The loader refuses a kernel whose hook passes
+// no target string to read.
+func TestSymlinkPassesBlindOnlyToASecretTarget(t *testing.T) {
+	source := guardSource(t)
+	if hook := guardHooks(t)["inode_symlink"]; !strings.Contains(hook, "return access((void *)ctx[1], WRITE | (secret_target((void *)ctx[2]) ? BLIND : 0), policy);") {
+		t.Errorf("inode_symlink passes BLIND without asking where the link points:%s", hook)
+	}
+	for function, checks := range map[string][]string{
+		"static long target_step(": {
+			"if (i >= c->length || i >= 256) return 1;",
+			"if (byte >= 0x80) c->refused = 1;",
+			"if (byte != '/') return 0;",
+			"if (!n || n > 2 || c->s->name[c->start & 255] != '.' || c->s->name[(i - 1) & 255] != '.') c->refused = 1;",
+			"c->start = i + 1;",
+		},
+		"static long target_shift(": {
+			"if (from >= c->length) return 1;",
+			"c->s->name[i & 255] = c->s->name[from & 255];",
+		},
+		"NOINLINE int secret_target(": {
+			"if (n < 2 || n >= 256) return 0;",
+			"if (loop(256, target_step, &c, 0) < 0 || c.refused) return 0;",
+			"if (loop(256, target_shift, &c, 0) < 0) return 0;",
+			"return name_key(c.length - c.start, 0, 0, 0) == 1;",
+		},
+	} {
+		start := strings.Index(source, function)
+		if start < 0 {
+			t.Fatalf("%s not found in filter.c", function)
+		}
+		body, _, _ := strings.Cut(source[start:], "\n}\n")
+		for _, check := range checks {
+			if !strings.Contains(body, check) {
+				t.Errorf("%s lacks %q:\n%s", function, check, body)
+			}
+		}
+	}
+	loader, err := os.ReadFile(filepath.Join("assets", "loader.c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(loader), `if (!strcmp(hook->name, "inode_symlink") && !pointer_to(btf, btf_params(proto)[2].type, "char")) goto done;`) {
+		t.Error("the loader does not check that inode_symlink's third argument is a string")
 	}
 }
 

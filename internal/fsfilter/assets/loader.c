@@ -79,7 +79,7 @@ static int pointer_to(struct btf *btf, uint32_t id, const char *name) {
     const struct btf_type *type = base_type(btf, id);
     if (!type || !btf_is_ptr(type)) return 0;
     type = base_type(btf, type->type);
-    return type && btf_is_struct(type) && !strcmp(btf__name_by_offset(btf, type->name_off), name);
+    return type && (btf_is_struct(type) || btf_is_int(type)) && !strcmp(btf__name_by_offset(btf, type->name_off), name);
 }
 /* CO-RE relocates fields, not ctx argument positions. Unsupported signatures
  * must fail before attaching anything, even if the verifier accepts the cast. */
@@ -99,6 +99,7 @@ static int validate_hooks(void) {
         if (!strcmp(hook->name, "inode_link") && !pointer_to(btf, btf_params(proto)[2].type, "dentry")) goto done;
         if (!strcmp(hook->name, "inode_rename") && !pointer_to(btf, btf_params(proto)[3].type, "dentry")) goto done;
         if (!strcmp(hook->name, "inode_setattr") && !pointer_to(btf, btf_params(proto)[2].type, "iattr")) goto done;
+        if (!strcmp(hook->name, "inode_symlink") && !pointer_to(btf, btf_params(proto)[2].type, "char")) goto done;
     }
     result = 0;
 done:
