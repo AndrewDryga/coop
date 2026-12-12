@@ -139,8 +139,30 @@ func GitCommandWithEnv(ctx context.Context, dir string, env []string, args ...st
 	if err != nil {
 		return nil, err
 	}
+	if gitReadsOnly(args) {
+		viewEnv = append(viewEnv, "GIT_OPTIONAL_LOCKS=0")
+	}
 	cmd := TrustedGitCommand(ctx, dir, viewEnv, args...)
 	return cmd, nil
+}
+
+// gitReadVerbs never need to write the index, so a view runs them with optional locks off. git
+// status otherwise refreshes the real index as a side effect, under index.lock: in a fork that coop
+// fork rm is deleting at that moment, or in a checkout where an agent is committing. Porcelain diff
+// refreshes the index whatever GIT_OPTIONAL_LOCKS says (refresh_index_quietly in git's
+// builtin/diff.c), so a diff of the work tree that must not write also sets
+// diff.autoRefreshIndex=false, as WorkspaceChanges does.
+var gitReadVerbs = []string{"status", "diff", "diff-files", "diff-index", "diff-tree", "show", "log",
+	"rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "for-each-ref", "show-ref",
+	"check-attr", "check-ignore", "count-objects"}
+
+// gitReadsOnly reports whether args, after their leading -c settings, run one of gitReadVerbs.
+func gitReadsOnly(args []string) bool {
+	i := 0
+	for i+1 < len(args) && args[i] == "-c" {
+		i += 2
+	}
+	return i < len(args) && slices.Contains(gitReadVerbs, args[i])
 }
 
 var errNoRepository = errors.New("not inside a git repository")

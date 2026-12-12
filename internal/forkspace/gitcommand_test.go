@@ -109,6 +109,7 @@ func TestHostGitRefusesCallerDriverSettings(t *testing.T) {
 	for _, setting := range []string{
 		"core.attributesFile=" + os.DevNull, "http.followRedirects=false", "difftool.vimdiff.cmd=vimdiff",
 		"diff.tool=vimdiff", "commit.gpgsign=true", "gpg.format=ssh", "user.useConfigOnly=true",
+		"diff.autoRefreshIndex=false",
 	} {
 		if _, err := nonRecursiveGitArgs([]string{"-c", setting, "status"}); err != nil {
 			t.Errorf("a reviewed setting was refused: %v", err)

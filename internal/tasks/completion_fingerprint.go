@@ -21,9 +21,8 @@ func checkoutStatus(repo string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Status normally refreshes the real index's stat cache. A completion proof must
-	// leave even that metadata untouched, regardless of the caller's Git environment.
-	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
+	// GitCommand runs status with optional locks off, so the proof leaves the real index's stat
+	// cache untouched (TestNoChangeCompletionDoesNotRefreshIndex).
 	out, err := cmd.Output()
 	if err != nil {
 		err = forkspace.GitStalled(cmd, err)

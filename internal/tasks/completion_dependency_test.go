@@ -35,12 +35,11 @@ func TestNoChangeCompletionDoesNotRefreshIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Prove this fixture actually exposes status's optional stat-cache write.
+	// Prove this fixture actually exposes status's optional stat-cache write, with plain git: Coop's
+	// own status reads run with optional locks off.
 	stale(1)
 	before := readIndex()
-	if _, err := forkspace.GitOutput(repo, "status", "--porcelain"); err != nil {
-		t.Fatal(err)
-	}
+	git(t, repo, "status", "--porcelain")
 	if bytes.Equal(before, readIndex()) {
 		t.Fatal("ordinary status did not refresh the stale fixture index")
 	}

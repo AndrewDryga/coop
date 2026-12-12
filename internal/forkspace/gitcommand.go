@@ -51,12 +51,14 @@ func GitOut(dir string, args ...string) string {
 // (SetWorkspaceBase). It counts from where HEAD meets that base, as coop fork merge does: a merge
 // whose gate fails can put a task fork back on its reviewed commit after its rebase moved the base
 // ahead, and the parent's newer commits are no removals of the fork's. Zero and zero when git cannot say.
+// The count reads file contents, so a file whose index entry is only out of date adds nothing, and
+// git need not rewrite the fork's index to drop it: coop fork rm may be deleting the fork right then.
 func WorkspaceChanges(ws string) (ins, del int) {
 	base := GitOut(ws, "merge-base", "origin/HEAD", "HEAD")
 	if base == "" {
 		base = "origin/HEAD"
 	}
-	return ParseShortstat(GitOut(ws, "diff", "--shortstat", base))
+	return ParseShortstat(GitOut(ws, "-c", "diff.autoRefreshIndex=false", "diff", "--shortstat", base))
 }
 
 // SetWorkspaceBase moves the commit WorkspaceChanges counts from. A clone leaves origin/HEAD at the
@@ -359,6 +361,8 @@ var callerGitSettings = map[string]func(string) bool{
 	// Attributes, and identity, which is data that runs nothing.
 	"core.attributesfile": isGitValue(os.DevNull), "user.useconfigonly": isGitValue("true"),
 	"user.name": anyGitValue, "user.email": anyGitValue,
+	// A diff of the work tree that leaves the index as it found it (WorkspaceChanges).
+	"diff.autorefreshindex": isGitValue("false"),
 	// Transport: the worker's own endpoints, and LFS features turned off.
 	"http.followredirects": isGitValue("false"),
 	"lfs.url":              anyGitValue, "lfs.pushurl": anyGitValue, "remote.origin.lfsurl": anyGitValue,

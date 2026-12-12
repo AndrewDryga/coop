@@ -3,7 +3,7 @@ name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
 sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go]
-updated: 2026-11-21
+updated: 2026-12-11
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -22,6 +22,14 @@ copy; `GIT_INDEX_FILE` naming the real index; no `hooks`, `info/attributes`, `co
 `modules`. Git reads exactly the bytes coop wrote, so there is no enumerate-then-execute race.
 `GitOut`, `GitOutErr`, `GitOutput` (untrimmed) and `GitRun` are the one shared set of read/run
 helpers over it.
+Read-only verbs (`gitReadVerbs`: status, diff, rev-parse, ls-files, log and the like) run with
+`GIT_OPTIONAL_LOCKS=0`, so `git status` never refreshes the real index under `index.lock` in a fork
+that `coop fork rm` is deleting or a checkout an agent commits in; commands that write the index keep
+their locks. Porcelain `git diff` refreshes the index whatever that variable says
+(`refresh_index_quietly` in git's `builtin/diff.c`; only `git status` reads it), so a work-tree diff
+that must not write also passes `-c diff.autoRefreshIndex=false`, as `WorkspaceChanges` does. That
+setting is no view default: it makes `--name-only`, `--raw` and `--quiet` report a file whose index
+entry is only out of date (`TestGitViewReadsOfAForkLeaveItsIndexAlone`).
 Every refresh reads the repository config again, but parses it (a `git config --file` process)
 only when its bytes differ from the ones the view last projected (`gitView.configSource`): a
 parse of the same bytes gives the same projection, and each parse is a git process of its own
@@ -274,6 +282,11 @@ person's own git), but `includeIf "gitdir:"`/`"onbranch:"` cannot match without 
 repository config is ever read: trust still starts only at the global file.
 
 ## Changelog
+- 2026-12-11 — read-only verbs run with `GIT_OPTIONAL_LOCKS=0`, and `WorkspaceChanges` turns
+  `diff.autoRefreshIndex` off, so `coop status`, `coop fork ls` and `coop tasks watch` never rewrite a
+  stale index under `index.lock` (task keep-coop-s-read-only-git-reads-of-a-fork-from-w). Probed on
+  git 2.39.5 and read in git's master `builtin/diff.c` and `builtin/commit.c`: only status honors
+  the variable.
 - 2026-11-21 — a repository or submodule config linked to a host file was read through the link,
   and the view projected its remote URLs and identity into host git's config; it is now read with
   `O_NOFOLLOW` and a link is refused. A `HEAD` link through `refs/..` is refused like any other

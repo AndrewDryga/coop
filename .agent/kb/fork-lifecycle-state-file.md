@@ -322,9 +322,9 @@ through the forks folder's handle, a shell is removed, and anything else is kept
 `coop fork rm <name> --force`. `RemoveRemainsLocked` purges the staged tree, removes an empty forks
 folder, the fork's git view (keyed by the resolved forks folder path, so it is found with the
 workspace gone) and the fork's records; the caller removes the generation record and the lock last.
-Things write into a fork's `.git` without its lifecycle lock: a `coop status` or `coop fork ls`
-read runs `git status` through the git view with `GIT_INDEX_FILE` on the real index, which can
-create `index.lock`, and a box's bind mount can make a removed path again. A delete in place that
+Things write into a fork's `.git` without its lifecycle lock: a box's bind mount can make a removed
+path again, and a `coop status` or `coop fork ls` read could create `index.lock` until Coop's reads
+through the git view stopped refreshing the index ([[trusted-git-view]]). A delete in place that
 such a writer stopped partway left a folder at the name (an owner's case: one empty `.git`) with
 every record kept, which no command could finish. `WorkspaceShell` is a bounded no-follow walk that
 accepts folders only; `WorkspaceGone` (missing or a shell) sends `coop fork rm` to
@@ -426,6 +426,8 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-11 — a status or fork ls read no longer creates `index.lock` in a fork (task
+  2026-12-11-keep-coop-s-read-only-git-reads-of-a-fork-from-w).
 - 2026-12-11 — added the `.attempts` marks next to each loop log, read by `logs --task`.
 - 2026-12-11 — `coop fork rm` left an empty `.git` folder and every record after a deletion that
   stopped partway. `Destroy` now renames the workspace off its name first, a folder of empty folders

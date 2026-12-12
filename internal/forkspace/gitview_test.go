@@ -1,12 +1,14 @@
 package forkspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -628,5 +630,97 @@ func TestGitOutErr(t *testing.T) {
 	t.Setenv("PATH", bin)
 	if _, err := GitOutErr(repo, "log", "bogus..HEAD"); err == nil || !strings.Contains(err.Error(), "fatal: bad revision") {
 		t.Errorf("GitOutErr = %v, want git's own stderr carried into the error", err)
+	}
+}
+
+// Coop reads a fork while coop fork rm may be deleting it, and while its agent may be committing.
+// A stale index entry makes git status, and a diff of the work tree, rewrite the index under
+// index.lock; Coop's reads leave the fork's index as they found it and still see its changes.
+// Commands that write the index keep their usual locks.
+func TestGitViewReadsOfAForkLeaveItsIndexAlone(t *testing.T) {
+	t.Setenv("GIT_OPTIONAL_LOCKS", "1") // a caller's own setting turns no refresh back on
+	repo := committedSetupRepo(t)
+	ws, err := Setup(repo, "reads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLines(t, filepath.Join(ws, "fork.txt"), 2)
+	gitIn(t, ws, "add", "fork.txt")
+	gitIn(t, ws, "commit", "-qm", "fork work")
+	writeLines(t, filepath.Join(ws, "fork.txt"), 5) // an uncommitted edit the reads must still see
+	index := filepath.Join(ws, ".git", "index")
+	stale := func(seconds int64) {
+		t.Helper()
+		// README.md keeps its bytes, so only its index entry is out of date.
+		if err := os.Chtimes(filepath.Join(ws, "README.md"), time.Unix(seconds, 0), time.Unix(seconds, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type indexState struct {
+		data []byte
+		mod  time.Time
+	}
+	readIndex := func() indexState {
+		t.Helper()
+		data, err := os.ReadFile(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return indexState{data, info.ModTime()}
+	}
+	// A rewrite records the entry's new time, so each read gets a stale entry of its own.
+	leavesIndex := func(read string, seconds int64, run func()) {
+		t.Helper()
+		stale(seconds)
+		before := readIndex()
+		run()
+		after := readIndex()
+		if !bytes.Equal(before.data, after.data) || !before.mod.Equal(after.mod) {
+			t.Errorf("%s rewrote the fork's index (modified %s, was %s)", read, after.mod, before.mod)
+		}
+		if _, err := os.Lstat(index + ".lock"); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s left %s.lock: %v", read, index, err)
+		}
+	}
+
+	leavesIndex("status", 1, func() {
+		if out, err := GitOutErr(ws, "status", "--porcelain"); err != nil || out != "M fork.txt" {
+			t.Errorf("status = %q, %v; want only fork.txt modified", out, err)
+		}
+	})
+	leavesIndex("WorkspaceChanges", 2, func() {
+		if ins, del := WorkspaceChanges(ws); ins != 5 || del != 0 {
+			t.Errorf("WorkspaceChanges = +%d −%d, want +5 −0", ins, del)
+		}
+	})
+	for _, args := range [][]string{{"rev-parse", "HEAD"}, {"ls-files"}, {"log", "-1"}, {"-c", "user.name=T", "diff", "HEAD"}} {
+		cmd, err := GitCommand(t.Context(), ws, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(cmd.Env, "GIT_OPTIONAL_LOCKS=0") {
+			t.Errorf("git %s runs with optional locks on", strings.Join(args, " "))
+		}
+	}
+	for _, args := range [][]string{{"reset", "-q"}, {"update-index", "--refresh"}, {"checkout", "-q", "-b", "next"}} {
+		cmd, err := GitCommand(t.Context(), ws, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(cmd.Env, "GIT_OPTIONAL_LOCKS=0") {
+			t.Errorf("git %s, which writes the index, runs with optional locks off", strings.Join(args, " "))
+		}
+	}
+
+	// The control: plain git status rewrites this very index, so the checks above can see a rewrite.
+	stale(3)
+	before := readIndex()
+	gitIn(t, ws, "status", "--porcelain")
+	if bytes.Equal(before.data, readIndex().data) {
+		t.Fatal("plain git status left the stale index alone; the fixture proves nothing")
 	}
 }
