@@ -1044,6 +1044,22 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             (other, back)
         }).unwrap_or_default();
         check("an unsent message waits for its task", kept == (String::new(), "half a thought".to_string()));
+        // For a picture: two picked cards held by the pointer are a stack.
+        if std::env::var("COOP_GUI_SNAPS").is_ok() {
+            let _ = window.update(cx, |shell, _, cx| {
+                shell.pick_task(&todo[0].0, &todo[0].1, cx);
+                shell.pick_task(&todo[1].0, &todo[1].1, cx);
+            });
+            send(cx, Vec::new());
+            let (from, mid, to, modifiers) = (gpui::point(gpui::px(400.), gpui::px(830.)), gpui::point(gpui::px(430.), gpui::px(790.)), gpui::point(gpui::px(560.), gpui::px(560.)), Modifiers::default());
+            send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }), PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers, click_count: 1, first_mouse: false })]);
+            send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position: mid, pressed_button: Some(MouseButton::Left), modifiers })]);
+            send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), modifiers })]);
+            snap(cx, "card-stack");
+            send(cx, vec![PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers, click_count: 1 })]);
+            let _ = window.update(cx, |shell, _, cx| { shell.picked.clear(); cx.notify(); });
+            send(cx, Vec::new());
+        }
         let _ = window.update(cx, |shell, _, cx| {
             shell.pick_task(&todo[0].0, &todo[0].1, cx);
             shell.pick_task(&todo[1].0, &todo[1].1, cx);

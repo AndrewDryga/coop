@@ -678,9 +678,20 @@ impl Render for DragCard {
         let world = self.shared.world.lock().unwrap_or_else(|e| e.into_inner());
         let found = world.project(&self.project).and_then(|p| p.tasks.iter().chain(p.backlog.iter()).find(|t| t.id == self.id).map(|t| (p, t)));
         let count = self.count;
-        div().relative().w(px(self.width)).when(count > 1, |d| d.child(div().absolute().top(px(-9.)).right(px(-9.)).h(px(22.)).px(px(9.)).flex().items_center().rounded_full().bg(theme::cyan()).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::on_accent()).child(format!("{count} tasks")))).children(found.map(|(p, t)| {
+        // Several cards are a stack: the one under the pointer on top, the edges of the others
+        // showing behind it, and how many there are under the stack.
+        let behind = count.saturating_sub(1).min(2);
+        div()
+            .relative()
+            .w(px(self.width))
+            .children((1..=behind).rev().map(|k| {
+                let by = 7.0 * k as f32;
+                div().absolute().top(px(by)).left(px(by)).right(px(-by)).bottom(px(-by)).rounded(px(10.)).bg(theme::raised()).border_1().border_color(theme::white(0.14)).opacity(1.0 - 0.25 * k as f32)
+            }))
+            .children(found.map(|(p, t)| {
             card(None, &world, p, self.labeled, self.show_state, t, true, false, "drag", 0, None).shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.55), offset: gpui::point(px(0.), px(12.)), blur_radius: px(30.), spread_radius: px(0.), inset: false }])
         }))
+        .when(count > 1, |d| d.child(div().absolute().top(relative(1.)).right(px(-7. * behind as f32)).mt(px(7. * behind as f32 + 6.)).h(px(20.)).px(px(8.)).flex().items_center().rounded(px(6.)).bg(theme::raised()).border_1().border_color(theme::white(0.14)).text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(format!("{count} tasks"))))
     }
 }
 
