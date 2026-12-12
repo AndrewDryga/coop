@@ -106,10 +106,14 @@ func (p *WarmPool) Refill(provider string) {
 		return
 	}
 	p.mu.Lock()
-	if !p.enabled || p.boxes[provider] != nil || p.inflight[provider] {
+	dead := p.boxes[provider]
+	if !p.enabled || p.inflight[provider] || dead != nil && !dead.Exited() {
 		p.mu.Unlock()
 		return
 	}
+	// A box that exited holds its slot until its watch runs, or for good if it has none: this fill
+	// takes the slot, and the watch then finds it no longer there.
+	delete(p.boxes, provider)
 	p.inflight[provider] = true
 	drained := p.drained
 	// Registered under the same lock that guards `enabled`, so Reap can disable the pool and then
@@ -118,6 +122,10 @@ func (p *WarmPool) Refill(provider string) {
 	p.fills.Add(1)
 	p.mu.Unlock()
 	defer p.fills.Done()
+	if dead != nil {
+		acpproxy.Trace("warm pool: %s@%s exited while parked; starting another", dead.Provider, dead.Account)
+		p.stop(dead)
+	}
 
 	var child *acpproxy.Child
 	var err error

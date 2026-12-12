@@ -51,6 +51,7 @@ type boxWaitHarness struct {
 	notices  []string
 	logged   []error
 	opened   int
+	served   int
 	yields   int
 	clock    time.Time
 	rebuilds int
@@ -153,6 +154,11 @@ func newBoxWaitHarness(t *testing.T) *boxWaitHarness {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.opened++
+		},
+		served: func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.served++
 		},
 		yield: func() {
 			h.mu.Lock()
@@ -500,6 +506,48 @@ func TestBoxWaitSaysReadyOnlyWhenARealBoxTookOver(t *testing.T) {
 	if !slices.Equal(h.notices, []string{acpBoxReadyNotice}) {
 		t.Fatalf("said %q, want the ready notice once", h.notices)
 	}
+}
+
+// A box that exits by itself is respawned, and its parked boxes may have exited with it. Once the
+// replacement serves, the warm pool refills, once for each box the session moves onto: not while it
+// starts or only holds prompts, and not again on every poll.
+func TestBoxWaitRefillsThePoolOnceEachBoxServes(t *testing.T) {
+	h := newBoxWaitHarness(t)
+	served := func(want int) {
+		t.Helper()
+		h.read(func() {
+			if h.served != want {
+				t.Fatalf("served=%d, want %d", h.served, want)
+			}
+		})
+	}
+	first, respawned := &acpproxy.Child{}, &acpproxy.Child{}
+	h.w.started(first)
+	h.w.poll()
+	served(0) // it has not answered yet
+	h.set(func() { h.serving = true })
+	h.w.poll()
+	h.w.poll()
+	served(1)
+
+	// It exits by itself and the proxy respawns it: the replacement is a new box.
+	h.set(func() { h.serving = false })
+	h.w.started(respawned)
+	h.w.poll()
+	served(1)
+	h.set(func() { h.serving = true })
+	h.w.poll()
+	h.w.poll()
+	served(2)
+
+	// A box that only holds prompts serves no switch, and a session waiting for its box keeps the pool empty.
+	h.w.started(&acpproxy.Child{HoldPrompts: true})
+	h.w.poll()
+	served(2)
+	h.w.childFailed(acpproxy.ChildExited)
+	h.w.started(&acpproxy.Child{})
+	h.w.poll()
+	served(2)
 }
 
 // Approved files rebuild in the background, once, while the session stays connected.

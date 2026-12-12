@@ -3,7 +3,7 @@ name: acp-warm-pool-identity
 description: coop acp parks one box per signed-in provider the session is not using, replaces a parked box that exits, and lends one to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
 subsystem: acp
 sources: [internal/acpctl/warm.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 `coop acp` keeps a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
 using. After every factory spawn — the first one included, which is what fans the pool out —
@@ -71,7 +71,16 @@ factory's next spawn is cold. A lent box the proxy stops for not answering (`Chi
 exits as it starts still goes through the box wait ([[acp-box-wait]]). Before
 2026-12-11 the pool never read `WaitDone`: a dead box kept its slot, nothing refilled it, a switch
 took it, and the box wait made the switch take ~36 s (trace of 2026-12-11). A child without `WaitDone`
-still cannot be watched: the replay after a checkout finds it dead.
+still cannot be watched: the replay after a checkout finds it dead, and a `Refill` that finds a box
+that already exited in its slot stops it and fills the slot.
+
+**After a respawn.** The factory's `Rebalance` runs when a replacement box is spawned, before it
+serves. A fill that fails then, or in a watch while boxes cannot start, leaves its slot empty. So the
+box wait's poll (`acpBoxWait.confirmServed`, every 2 s) runs `Rebalance` once more for each box the
+session moves onto, once it serves (`Restarter.Serving`) and the session waits for nothing
+(`waitingNow`). Once per box, so the `warmQuickExits` limit still holds between spawns. Seen in
+`acp-trace-86409` (2026-12-11): the session started at 19:09 on a binary from before the watch, its
+parked boxes ended unseen, and the respawn at 21:51 refilled nothing, since each dead box kept its slot.
 
 **Evidence, not timing.** With `COOP_ACP_TRACE=1` the trace says `spawn: warm box for P@A` or
 `spawn: cold box for P@A` for each spawn, `warm pool: P@A parked` when a box parks (started, not
@@ -95,6 +104,9 @@ editor session's (`COOP_ACP_INNER`, no session run ID): a session daemon's child
 and still reports the stop.
 
 ## Changelog
+- 2026-12-12 — the pool refills once a respawned box serves, and a fill takes a slot whose box
+  exited; verified by `TestWarmPoolRefillsParkedBoxesThatDiedAfterARespawn` and
+  `TestBoxWaitRefillsThePoolOnceEachBoxServes` (each fails with its half of the change removed).
 - 2026-12-11 — the pool replaces a parked box that exits (bounded for exits within 5 min), `Checkout`
   lends no dead box, and a lent box that ends by itself skips the box wait (`Child.Warm`); verified by
   the warm pool tests under the race detector, `TestAWarmChildThatDiesBeforeItServesIsNotAFailedStart`

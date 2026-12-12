@@ -109,6 +109,9 @@ type acpBoxWait struct {
 	log      func(error)  // the agent log
 	opened   func()       // the session's own box answered: the warm pool may fill
 	yield    func()       // stop the session's parked boxes: one of its own needs the lock they hold
+	// served runs once for each box the session moves onto, when it serves: the warm pool refills
+	// what emptied while that box replaced another. Nil if nothing does.
+	served func()
 	// unblocked runs when the wait clears, before the box moved onto starts. Nil if nothing depends on that.
 	unblocked func()
 	// filtered: a real box that keeps failing also holds prompts. Others keep the proxy's rapid-fail rule.
@@ -143,6 +146,7 @@ type acpBoxWait struct {
 	reviewing    bool                  // the running build is a reviewed snapshot's, not an approved rebuild
 
 	live          *acpproxy.Child          // the last child handed to the proxy
+	servedLive    *acpproxy.Child          // the last child served ran for; only the poll loop touches it
 	launchWaits   map[*acpproxy.Child]bool // real children that say they wait for the lock now, parked or not
 	launchWaitNew bool                     // the live one said so, and the poll loop has not acted on it
 
@@ -363,6 +367,24 @@ func (w *acpBoxWait) confirmMove() {
 	if moved {
 		w.opened()
 	}
+}
+
+// confirmServed runs served once the box the session last moved onto serves. A respawn after a box
+// exited by itself is such a move: the parked boxes may have exited with it, and a fill that failed
+// meanwhile is not tried again by the spawn's own Rebalance, which came first. Once per box, so a
+// provider whose parked boxes keep exiting is not started again on every poll.
+func (w *acpBoxWait) confirmServed() {
+	if w.served == nil {
+		return
+	}
+	w.mu.Lock()
+	live := w.live
+	w.mu.Unlock()
+	if live == nil || live == w.servedLive || live.HoldPrompts || w.waitingNow() || !w.serving() {
+		return
+	}
+	w.servedLive = live
+	w.served()
 }
 
 // awaitAnswer keeps the warm pool shut until the box just spawned has answered, as a move does. It is
@@ -618,6 +640,7 @@ func (w *acpBoxWait) poll() {
 	}
 	w.confirmStart()
 	w.confirmMove()
+	w.confirmServed()
 	if w.blockedNow() || !w.holding() {
 		w.moveWanted = time.Time{}
 		return

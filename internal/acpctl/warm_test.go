@@ -1,6 +1,7 @@
 package acpctl
 
 import (
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -544,6 +545,48 @@ func TestWarmPoolNeverLendsABoxThatExited(t *testing.T) {
 	}
 	if n := len(spawned.all()); n != 0 {
 		t.Fatalf("checkout started %d boxes in place of the one that exited", n)
+	}
+	p.Reap()
+}
+
+// The session's own box can exit by itself and take the parked boxes with it, as the host stopping
+// every box does. Each slot then still holds its dead box (its watch has not run, or it has none) or
+// is empty because the watch's own fill failed while boxes could not start. The Rebalance that comes
+// once the respawned box serves fills both: a dead box does not keep its slot.
+func TestWarmPoolRefillsParkedBoxesThatDiedAfterARespawn(t *testing.T) {
+	quick := warmQuickExit
+	warmQuickExit = 0 // the boxes lived past their start
+	t.Cleanup(func() { warmQuickExit = quick })
+	spawned := &testBoxes{}
+	var down atomic.Bool
+	p := NewWarmPool(true, func(provider string) (*acpproxy.Child, error) {
+		if down.Load() {
+			return nil, errors.New("the container runtime is not answering")
+		}
+		return spawned.spawn(provider)
+	})
+	p.Rebalance("codex", []string{"claude"})
+	grok := newTestBox("grok")
+	p.boxes["grok"] = grok.child // parked with no watch: only a fill can find it dead
+
+	down.Store(true)
+	claude := spawned.all()[0]
+	claude.die()
+	grok.die()
+	wait.For(t, "the watch to clear claude's slot", func() bool { return parkedBox(p, "claude") == nil })
+	p.fills.Wait() // its fill failed
+	down.Store(false)
+
+	p.Rebalance("codex", []string{"claude", "grok"})
+	for _, provider := range []string{"claude", "grok"} {
+		if c := parkedBox(p, provider); c == nil || c.Exited() {
+			t.Fatalf("%s holds %+v after the rebalance, want a running box", provider, c)
+		}
+	}
+	for name, b := range map[string]*testBox{"claude": claude, "grok": grok} {
+		if n := b.stops.Load(); n != 1 {
+			t.Fatalf("%s's dead box was stopped %d times, want once", name, n)
+		}
 	}
 	p.Reap()
 }

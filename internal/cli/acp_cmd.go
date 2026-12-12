@@ -781,6 +781,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		rebalance(ctrl.LeadProvider())
 	}
 	boxYield = pool.Drain
+	a.acpBoxWait.served = func() { rebalance(ctrl.LeadProvider()) }
 	// A filtered session follows `coop approve` without the editor reconnecting: it admits again when
 	// the host's approval generation moves and replaces its boxes between turns (acp_refresh.go). A
 	// replacement starts parked, like a warm box, on the selection the next spawn would use; parked
