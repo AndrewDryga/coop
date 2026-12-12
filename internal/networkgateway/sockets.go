@@ -168,6 +168,8 @@ type boundary struct {
 	protected           []netip.Prefix
 	policy              egress.Snapshot
 	serviceProxyClients []ServiceProxyClient
+	// services bind approved service rules to their launch addresses (addressGrants).
+	services []ServiceBinding
 	// tlsPorts is the policy's TLS port set — what the capture chain redirects —
 	// held here because the inventory asks about it once per row per sample.
 	tlsPorts []int
@@ -188,6 +190,8 @@ type boundary struct {
 // the served port as its local port and the ingress address as its peer, exactly what the
 // controller admits. That is ingress the operator asked for, not an agent connection. So is a uses:
 // route: the agent's connection to a producer's mapped port, or a consumer's to a mapped serve port.
+// So is an approved service: its rule names the service, not an address, so the policy alone cannot
+// match it, and the controller grants the address the launch bound to it.
 func (b boundary) captured(uid uint32, local, peer netip.AddrPort) bool {
 	if uid == b.agentUID && b.ingress.IsValid() && peer.Addr() == b.ingress && slices.Contains(b.serve, int(local.Port())) {
 		return true
@@ -209,12 +213,33 @@ func (b boundary) captured(uid uint32, local, peer netip.AddrPort) bool {
 		if b.policy.Address(peer.Addr(), "tcp", int(peer.Port()), 0, 0, b.protected).Allowed {
 			return true
 		}
+		if b.serviceGranted(peer) {
+			return true
+		}
 	}
 	// The accepted guard-side leg is local even with a namespace peer IP. The
 	// service proxy listens on the internal bridge instead of loopback, so its
 	// accepted legs are matched to the exact prepared service addresses.
 	return uid == 65532 && (local.Addr() == netip.AddrFrom4([4]byte{127, 0, 0, 1}) && (local.Port() == 15443 || local.Port() == 15353 || local.Port() == SSHProxyPort) ||
 		local.Port() == ServiceProxyPort && slices.ContainsFunc(b.serviceProxyClients, func(client ServiceProxyClient) bool { return client.Address == peer.Addr() }))
+}
+
+// serviceGranted reports a TCP peer that is the bound address of an approved service rule, on one of
+// that rule's ports: exactly the grant addressGrants renders, which sits before the protected drop
+// because a service lives inside the runtime's protected subnets.
+func (b boundary) serviceGranted(peer netip.AddrPort) bool {
+	for _, binding := range b.services {
+		if binding.Address != peer.Addr() {
+			continue
+		}
+		for _, grant := range b.policy.Grants {
+			rule := grant.Rule
+			if grant.ID == binding.RuleID && rule.To.Service == binding.Name && rule.Protocol == "tcp" && slices.Contains(rule.Ports, int(peer.Port())) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func protectedSocketPeer(peer netip.Addr, protected []netip.Prefix) bool {

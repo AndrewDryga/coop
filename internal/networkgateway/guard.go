@@ -47,6 +47,9 @@ type Guard struct {
 	peerCursor          atomic.Uint64
 	original            atomic.Pointer[destinationReader]
 	serviceProxyClients []ServiceProxyClient
+	// services are the launch's address bindings for approved service rules, the same ones the
+	// controller renders as grants.
+	services []ServiceBinding
 	// sshDestinations are the run's approved SSH hosts, each name with its own resolver; the SSH
 	// route listens only when there is one. sshSocket is Envoy's guarded_ssh listener.
 	sshDestinations []SSHDestination
@@ -83,7 +86,7 @@ func NewGuard(agentUID uint32, policy egress.Snapshot, clock *BootClock, resolve
 // lets the agent dial without a proxied leg to correlate.
 func (g *Guard) boundary() boundary {
 	return boundary{agentUID: g.agentUID, protected: g.resolver.protected, policy: g.policy, tlsPorts: g.policy.TLSPorts(), serviceProxyClients: g.serviceProxyClients,
-		serve: g.servePorts, ingress: g.ingress, usesProducers: g.usesProducers, usesConsumers: g.usesConsumers}
+		services: g.services, serve: g.servePorts, ingress: g.ingress, usesProducers: g.usesProducers, usesConsumers: g.usesConsumers}
 }
 
 func (g *Guard) Serve(ctx context.Context, ready func()) error {

@@ -503,6 +503,11 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-12-12 — the socket inventory accounts for the agent's connection to an approved service
+  (`boundary.serviceGranted`: the launch's `ServiceBinding` address on a TCP port of that rule). A
+  service rule names no address, so `policy.Address` never matched it, and every filtered run with
+  services raised a critical `unexpected_agent_connection` (617 suppressed alerts in emisar's run
+  `b9d11589`; its unknown peers were exactly db:5432 and keycloak:8443).
 - 2026-12-12 — `uses:` routes pinned to a pair network's shape: the producer at a subnet's last
   usable address and no protected /32, the consumer as the subnet's lower half.
 - 2026-12-12 — `uses:` routes: the controller admits a consumer's box to a producer's fixed address

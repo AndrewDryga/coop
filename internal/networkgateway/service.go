@@ -541,7 +541,7 @@ func NewGuardRuntime(config LaunchConfig) (*GuardRuntime, error) {
 		doh.Close()
 		return nil, err
 	}
-	guard.serviceProxyClients = slices.Clone(config.ServiceProxyClients)
+	guard.serviceProxyClients, guard.services = slices.Clone(config.ServiceProxyClients), slices.Clone(config.Services)
 	guard.servePorts, guard.ingress = slices.Clone(config.Serve), config.Ingress
 	guard.usesProducers, guard.usesConsumers = slices.Clone(config.UsesProducers), slices.Clone(config.UsesConsumers)
 	guard.sshDestinations, guard.sshSocket = slices.Clone(config.SSHDestinations), EnvoySSHSocket

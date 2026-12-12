@@ -105,6 +105,47 @@ func TestAllowedRawSocketsAreAccountedForByTheirGrant(t *testing.T) {
 	}
 }
 
+// A service rule names the service, not an address, so the policy alone cannot match the agent's
+// connection to it. The boundary accounts for it through the launch's address binding, on the
+// rule's own ports only.
+func TestApprovedServiceSocketsAreAccountedForByTheirBinding(t *testing.T) {
+	granted := transportPolicy(t, egress.Rule{To: egress.Destination{Service: "db"}, Protocol: "tcp", Ports: []int{5432}})
+	if len(granted.Grants) != 1 {
+		t.Fatalf("grants = %#v", granted.Grants)
+	}
+	db := netip.MustParseAddr("192.168.216.16")
+	b := boundary{agentUID: 1000, policy: granted, protected: []netip.Prefix{netip.MustParsePrefix("192.168.216.0/24")},
+		services: []ServiceBinding{{Name: "db", RuleID: granted.Grants[0].ID, Address: db}}}
+	// 192.168.216.16:5432, :5433 and a neighbour's :5432.
+	toDB := strings.Replace(procRow(1000, "01", 4), "01010101:01BB", "10D8A8C0:1538", 1)
+	otherPort := strings.Replace(procRow(1000, "01", 5), "01010101:01BB", "10D8A8C0:1539", 1)
+	neighbour := strings.Replace(procRow(1000, "01", 6), "01010101:01BB", "11D8A8C0:1538", 1)
+	rows, err := parseSocketInventory(strings.NewReader(procHeader+toDB+otherPort+neighbour), b)
+	if err != nil || len(rows) != 2 || rows[0].Inode != 5 || rows[1].Inode != 6 {
+		t.Fatalf("the approved service socket was not accounted for, or another one was hidden: %#v %v", rows, err)
+	}
+	// The guard hands its launch bindings to the inventory.
+	g := &Guard{agentUID: 1000, policy: granted, resolver: &Resolver{protected: b.protected}, services: b.services}
+	if rows, err := parseSocketInventory(strings.NewReader(procHeader+toDB), g.boundary()); err != nil || len(rows) != 0 {
+		t.Fatalf("the guard's boundary did not carry the service bindings: %#v %v", rows, err)
+	}
+	for name, binding := range map[string]ServiceBinding{
+		"another rule":    {Name: "db", RuleID: "another-rule", Address: db},
+		"another service": {Name: "cache", RuleID: granted.Grants[0].ID, Address: db},
+	} {
+		b.services = []ServiceBinding{binding}
+		if rows, err := parseSocketInventory(strings.NewReader(procHeader+toDB), b); err != nil || len(rows) != 1 {
+			t.Fatalf("a binding for %s accounted for the socket: %#v %v", name, rows, err)
+		}
+	}
+	// A udp rule for the service grants no TCP connection.
+	udp := transportPolicy(t, egress.Rule{To: egress.Destination{Service: "db"}, Protocol: "udp", Ports: []int{5432}})
+	b = boundary{agentUID: 1000, policy: udp, protected: b.protected, services: []ServiceBinding{{Name: "db", RuleID: udp.Grants[0].ID, Address: db}}}
+	if rows, err := parseSocketInventory(strings.NewReader(procHeader+toDB), b); err != nil || len(rows) != 1 {
+		t.Fatalf("a udp service rule accounted for a TCP socket: %#v %v", rows, err)
+	}
+}
+
 type closeHookConn struct {
 	net.Conn
 	closeHook func()
