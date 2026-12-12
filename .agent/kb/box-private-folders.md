@@ -1,0 +1,50 @@
+---
+name: box-private-folders
+description: box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
+subsystem: box
+sources: [internal/box/private_folders.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
+updated: 2026-12-12
+---
+
+`box.private` (normalized by `normalizePrivate` in project.go) names checkout folders that each box
+of a lasting checkout mounts from a named volume, `coop-private-<project>-<hash of the checkout>-<folder>`
+plus the uid suffix of `boxAgentIdentity().volume`. `privateVolume` names it; the volume carries the
+labels `coop=private-folder`, `coop.private.checkout=<canonical checkout>` and
+`coop.private.folder=<folder>`, so `RemovePrivateVolumes` finds a fork's set by label. Fork
+teardown (`stopForkServices`, shared by `coop fork rm`, `--fresh` and a landed merge) calls it when
+the parent's or the fork's project file lists `box.private`. A main checkout's volumes are removed
+only by hand, as the cache volume is.
+
+Traps behind the shape:
+
+- **Who gets them.** `lastingCheckout` gives volumes only to the project checkout or one of its
+  forks, and only with `spec.Cache` on. Merge-gate scratch clones, eval trials (`COOP_CACHE=0`),
+  sign-in, controller jobs, grading and format correction get none; otherwise each scratch tree
+  would leave a volume behind. `COOP_CACHE=0` therefore also turns private folders off.
+- **Ownership.** A fresh volume mounted at a path the image lacks is root 0755. `ensurePrivateVolumes`
+  creates missing volumes, then runs one `--user root --cap-add CHOWN --network none` helper from
+  the box image to chown them to the box user; a failed chown removes what it created. A coop killed
+  between the two leaves a root-owned volume: removing it is the fix the docs give.
+- **Mount order.** Docker sorts mounts by target depth, so the volume lands over the repo bind. Any
+  Coop mount at or under a private target (decoys, hidden-file covers, policy files, read-only task
+  snapshots) must be dropped by `withPrivateFolders`, or Docker makes root-owned mountpoints inside
+  the volume or reports a duplicate mount point. The walks themselves are unchanged.
+- **Hidden folders are refused under both backends.** With eBPF protection runc cannot `fstatat` a
+  hidden folder to mount over it (Permission denied at container create); with mount protection a
+  hidden ancestor's read-only decoy leaves no mountpoint. `preparePrivateFolder` asks
+  `NewShadowDecider` and refuses, so a project must drop `node_modules/` from `.coopignore` before
+  listing it. It also refuses links and files and creates a missing folder on the host before
+  secret protection reads the checkout.
+- **Isolated forks.** The volume names go in `spec.privateVolumes` before filtered admission
+  captures the authority spec, and `protectRunPrivateState` adds them to `trustedSharedVolumes`, the
+  cache volume's exception for opaque plain-local daemon storage.
+- **Read-only boxes** mount the volumes `:ro`, so a read-only box can't plant code that writable
+  boxes later run.
+- **Compose services** don't get the volumes: their mount rewrite is approval-bound, and their images
+  differ from the box's. A service that binds the checkout sees the host's folder.
+
+The live check is `make private-folders-e2e` (kernel and mount protection, two runs each).
+
+## Changelog
+- 2026-12-12 — created with the feature; the hidden-folder refusal came from a live eBPF run that
+  failed at container create.

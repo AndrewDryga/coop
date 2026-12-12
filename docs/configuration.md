@@ -39,7 +39,7 @@ rejects any other value.
 | `COOP_HOMES` | `1` | Mounts each selected agent's provider folder for this repo into the box: its settings, memory and history. Agents sign in through these folders, so with `0` an agent runs only offline, and co:op refuses presets, peers and fork sessions. |
 | `COOP_EGRESS` | `filtered` | The box's network mode: `filtered`, `open` or `offline`. See the list below and [networking](networking.md). |
 | `COOP_NETWORK` | `1` | Lets an open box join the project services' network. A filtered box never joins it and reaches only the services its approved rules list. Without such rules, it refuses to start in a project with services unless this is `0`. |
-| `COOP_CACHE` | `1` | Mounts the project's cache volume at `~/.cache` in the box. |
+| `COOP_CACHE` | `1` | Mounts the project's cache volume at `~/.cache` in the box, and the checkout's [private folders](box.md#private-folders-boxprivate). |
 | `COOP_AUTO_UP` | `1` | Starts the project services in `.agent/compose.yml` for working boxes: all of them for an open box, and the ones its approved network rules list for a filtered box. Set `0` to manage them yourself with `coop up` and `coop down`. A filtered box whose approved rules list services then won't start, because it reaches only the services co:op starts for it. |
 | `COOP_SERVICES_NET` | auto | The network an open box joins to reach services, so parallel forks can share one database. A filtered box with this set and no approved `service:` rule refuses to start. |
 
@@ -256,6 +256,7 @@ its row:
 | `dockerfile` | The box image's Dockerfile, `.agent/Dockerfile` by default. See [your own image](box.md#your-own-image-agentdockerfile). | none |
 | `compose` | The project services' Compose file, `.agent/compose.yml` by default. | none |
 | `env` | Literal environment defaults for the box. See [box-only environment](box.md#box-only-environment-boxenv). | none |
+| `private` | Checkout folders, such as `node_modules`, that each box keeps in a volume of the checkout's own. See [private folders](box.md#private-folders-boxprivate). | none |
 | `egress` | The network mode. See [which setting wins](#box-and-runtime). | `COOP_EGRESS` |
 | `egress_rules` | What a filtered box may reach after `coop approve`. See [networking](networking.md). | none |
 | `secrets` | The requests each saved API secret may be used for. See [API secrets](secrets.md#api-secrets). | none |

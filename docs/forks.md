@@ -208,7 +208,8 @@ use private storage or read-only sources.
 - Dependency and toolchain caches you enable are shared storage you choose to trust. co:op checks
   their exact local volume-driver configuration, but can't promise that daemon contents it can't
   read are safe or independent. co:op refuses custom cache drivers and caches backed by bind mounts.
-  This cache exception doesn't apply to other extra volumes or service volumes.
+  This exception also covers the fork's [private folders](box.md#private-folders-boxprivate), but
+  not other extra volumes or service volumes.
 
 ### Reviewing an isolated fork
 
@@ -338,7 +339,7 @@ coop fork perf --fresh  # a new fork from your current branch
 ### Delete or recreate a fork
 
 `coop fork rm` and `--fresh` also delete the fork's service containers and Docker volumes with their
-data. Both refuse while the fork still holds assigned tasks, a merge candidate, proposed tasks or
+data, including its [private folders](box.md#private-folders-boxprivate). Both refuse while the fork still holds assigned tasks, a merge candidate, proposed tasks or
 unfinished cleanup, and the worker API's session discard refuses too. `rm` and `--fresh` continue
 only with `--force`, which can:
 

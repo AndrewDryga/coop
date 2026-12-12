@@ -476,7 +476,7 @@ box-runtime-e2e: ## Init/reaping, signal, and entrypoint descendant-supervision 
 
 # Test binaries move HOME into a folder of their own, and the docker CLI finds its plugins (Buildx,
 # Compose) under its config folder. These suites drive a real Docker, so they keep the person's.
-filesystem-runtime-e2e network-runtime-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e: export DOCKER_CONFIG ?= $(HOME)/.docker
+filesystem-runtime-e2e network-runtime-e2e box-runtime-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e: export DOCKER_CONFIG ?= $(HOME)/.docker
 
 filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a supported APFS Docker runtime (needs a local client image)
 	@test -n "$$COOP_FILESYSTEM_CLIENT_IMAGE" || { echo 'COOP_FILESYSTEM_CLIENT_IMAGE must name a locally built client image'; exit 2; }
@@ -484,6 +484,9 @@ filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a suppor
 
 task-channel-e2e: ## The in-box task channel: a real box completes its own task and is refused a held one (needs the coop-box image)
 	@go test -tags boxruntimee2e -run '^TestTaskChannelLiveInARealBox$$' -count=1 -v ./internal/box/
+
+private-folders-e2e: ## box.private: real boxes write their own node_modules and keep it between runs, and the host's folder stays as it was, under each secret protection (needs Docker and the coop-box image)
+	@go test -tags boxruntimee2e -run '^TestPrivateFoldersLiveInARealBox$$' -count=1 -timeout 15m -v ./internal/box/
 
 ssh-channel-e2e: ## The SSH agent channel: a container lists only the approved key through a run's socket, and nothing else reaches it (needs Docker; builds the gateway image)
 	@go test -tags boxruntimee2e -run '^TestSSHChannelLiveInARealContainer$$' -count=1 -timeout 20m -v ./internal/box/
@@ -525,7 +528,7 @@ help: ## List targets
 
 .PHONY: thread-messages-check
 .PHONY: deadcode install-deadcode live-qualification
-.PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e network-runtime-e2e clean help
+.PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e network-runtime-e2e clean help
 .PHONY: provider-delegate-live-e2e-all provider-accounts-live-e2e-all
 .PHONY: check-local docs-tests bench-tools-test services-bench lifecycle-bench require-services-workspace
 .PHONY: full-gate trim-gate-cache check-static check-unit check-process check-race

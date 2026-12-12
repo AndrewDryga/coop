@@ -1,0 +1,148 @@
+//go:build boxruntimee2e
+
+package box
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runtime"
+)
+
+// TestPrivateFoldersLiveInARealBox is box.private in real boxes, under each secret protection this
+// Docker offers: the box writes into its private folders, never sees or changes the host's files
+// there (a secret among them), and finds its files again in the next box.
+// `make private-folders-e2e` runs it; it needs Docker and the coop-box image, and fails without
+// them rather than pass having run nothing.
+func TestPrivateFoldersLiveInARealBox(t *testing.T) {
+	// The Docker binding makes its client folder in Coop's runfiles; a config root of the test's own
+	// keeps it out of the developer's.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
+	if err != nil {
+		t.Fatalf("no runtime: %v", err)
+	}
+	// Kernel protection leaves its controller running for the next launch. This test's state, which
+	// records it, is its own, so no later launch would reuse it: it goes with the test.
+	t.Cleanup(func() {
+		state, err := filesystemControllerState()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		entries, _ := os.ReadDir(state)
+		for _, entry := range entries {
+			if r, recorded, err := scannedFilesystemController(filepath.Join(state, entry.Name())); err == nil && recorded {
+				_ = rt.Silent("rm", "-f", r.Container.Name)
+			}
+		}
+	})
+	for _, kernel := range []bool{true, false} {
+		name := "mounts"
+		if kernel {
+			name = "kernel-if-available"
+		}
+		t.Run(name, func(t *testing.T) { privateFoldersLive(t, rt, kernel) })
+	}
+}
+
+func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
+	// Without no-new-privileges a box takes mount protection; with it, kernel protection where this
+	// Docker supports it (selectFilesystemAdmission).
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", Cache: true,
+		NoNewPrivileges: kernel, BaseImage: ManagedBaseRepository}
+	ResolveBaseImage(cfg)
+	if !ImageExists(rt, cfg.BaseImage) {
+		t.Fatalf("the box image %s is not built (run make build, then ./coop build --egress open)", cfg.BaseImage)
+	}
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A secret inside a private folder would get a cover or a stand-in under either protection; the
+	// volume replaces the whole folder, so that mount has to go rather than land inside the volume.
+	files := map[string]string{
+		project.File:                 "box:\n  private: [node_modules, .next, build/out]\n",
+		"node_modules/host-only.txt": "macOS build\n",
+		"node_modules/pkg/.env":      "TOKEN=host-secret\n",
+		".next/host-build.txt":       "host build\n",
+	}
+	for rel, body := range files {
+		path := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := RunSpec{Image: cfg.BaseImage, Repo: repo, Cache: true, Batch: true, Quiet: true}
+	cacheVolume, err := projectCacheVolume(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		if n, err := RemovePrivateVolumes(ctx, rt, repo); err != nil || n != 3 {
+			t.Errorf("removed %d private volumes: %v", n, err)
+		}
+		_ = rt.RemoveVolume(ctx, cacheVolume)
+	})
+
+	run := func(script string) string {
+		t.Helper()
+		var out, errOut strings.Builder
+		s := spec
+		s.Cmd, s.Stdout, s.Stderr = []string{"sh", "-c", script}, &out, &errOut
+		backend := ""
+		s.OnFilesystemReport = func(r FilesystemReport) { backend = r.Backend }
+		code, err := Run(cfg, rt, s)
+		t.Logf("%s protection; exit=%d err=%v\nstdout:\n%s\nstderr:\n%s", backend, code, err, out.String(), errOut.String())
+		if code != 0 || err != nil {
+			t.Fatalf("box failed: exit %d, %v", code, err)
+		}
+		if !kernel && backend != "mounts" {
+			t.Fatalf("protection %q, want mounts", backend)
+		}
+		return out.String()
+	}
+	first := run(`set -e
+for f in node_modules/host-only.txt node_modules/pkg .next/host-build.txt; do
+  if [ -e "$f" ]; then echo "HOST FILE VISIBLE: $f"; exit 1; fi
+done
+[ -w node_modules ] && [ -w .next ] && [ -w build/out ]
+echo linux > node_modules/box.txt
+mkdir -p .next/cache && echo built > .next/cache/out.txt
+echo out > build/out/app.js
+echo FIRST-OK`)
+	if !strings.Contains(first, "FIRST-OK") {
+		t.Fatalf("first box: %s", first)
+	}
+	second := run(`set -e; cat node_modules/box.txt .next/cache/out.txt build/out/app.js; echo SECOND-OK`)
+	if want := "linux\nbuilt\nout\nSECOND-OK"; !strings.Contains(second, want) {
+		t.Fatalf("second box did not find the first box's files:\n%s", second)
+	}
+	for dir, want := range map[string][]string{
+		"node_modules": {"host-only.txt", "pkg"},
+		".next":        {"host-build.txt"},
+		"build/out":    nil,
+	} {
+		entries, err := os.ReadDir(filepath.Join(repo, filepath.FromSlash(dir)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, entry := range entries {
+			got = append(got, entry.Name())
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("the host's %s holds %q, want %q", dir, got, want)
+		}
+	}
+}

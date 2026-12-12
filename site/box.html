@@ -107,6 +107,7 @@
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#the-projects-cache-volume">The project&#39;s cache volume</a></li>
+<li><a href="#private-folders-boxprivate">Private folders: box.private</a></li>
 <li><a href="#piped-input-and-terminals">Piped input and terminals</a></li>
 <li><a href="#hiding-secrets">Hiding secrets</a></li>
 <li><a href="#your-checkout-and-git">Your checkout and Git</a></li>
@@ -155,6 +156,41 @@ project&#39;s isolated forks share a separate one. Claude&#39;s MCP logs in <cod
 are not in the volume: each run starts with an empty log folder.</p>
 <p>List these volumes, and remove one when you no longer need the project:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The project&#39;s cache volume code example" tabindex="0"><code class="language-bash">docker volume ls --filter name=coop-cache-
+docker volume rm &lt;volume&gt;
+</code></pre></div>
+</section><section class="doc-section reference-section" id="private-folders-boxprivate"><h2>Private folders: box.private</h2>
+<p>Folders such as <code>node_modules</code> hold files built for one system. When the box installs Linux
+packages into your checkout&#39;s <code>node_modules</code>, your Mac&#39;s tools can&#39;t use them, and the box can&#39;t
+use the packages your Mac installed. <code>box.private</code> gives each folder it lists a volume of its own:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Private folders: box.private code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/project.yaml
+box:
+  private:
+    - node_modules
+    - .next
+    - apps/web/node_modules
+</code></pre></div>
+<p>co:op mounts each volume over its folder in every box of the checkout: <code>coop run</code>, <code>coop shell</code>,
+agent and editor sessions, the loop and <code>coop up --serve</code>. The box installs its dependencies and
+writes its build output in the volume, which keeps them between runs. The box never reads or
+writes the folder on your computer. Each fork has volumes of its own, which start empty, and a
+read-only box mounts them read-only. Listing a folder needs no <code>coop approve</code>, because the box
+only gets an empty folder in place of one it could already change.</p>
+<p>Each entry is a folder path relative to the checkout. co:op creates a missing folder, and refuses
+an entry that:</p>
+<ul>
+<li>is <code>.git</code> or <code>.agent</code>, or is inside one of them</li>
+<li>is a link or a file, or has a link in its path</li>
+<li>is hidden by <code>.coopignore</code> or a secret&#39;s name, or is inside a hidden folder. The volume already
+keeps your folder&#39;s files out of the box, so remove the folder from <code>.coopignore</code>.</li>
+<li>repeats another entry or is inside one</li>
+</ul>
+<p>These boxes have no private volumes and see the checkout&#39;s own folder: boxes started with
+<code>COOP_CACHE=0</code>, the checks <code>coop fork merge</code> runs on a rebased copy of the fork, and <code>coop eval</code>
+trials. Project services don&#39;t get the volumes either. A service that mounts the checkout sees the
+folder on your computer, unless its Compose file mounts a volume of its own over it.</p>
+<p>co:op deletes a fork&#39;s volumes when it deletes the fork. List the volumes, and remove one you no
+longer need, or one the box can&#39;t write to because co:op stopped while creating it:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Private folders: box.private code example" tabindex="0"><code class="language-bash">docker volume ls --filter label=coop=private-folder
 docker volume rm &lt;volume&gt;
 </code></pre></div>
 </section><section class="doc-section reference-section" id="piped-input-and-terminals"><h2>Piped input and terminals</h2>

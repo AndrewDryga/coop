@@ -225,7 +225,7 @@ rejects any other value.</p>
 <tr>
 <td><code>COOP_<wbr/>CACHE</code></td>
 <td><code>1</code></td>
-<td>Mounts the project&#39;s cache volume at <code>~/.cache</code> in the box.</td>
+<td>Mounts the project&#39;s cache volume at <code>~/.cache</code> in the box, and the checkout&#39;s <a href="box.html#private-folders-boxprivate">private folders</a>.</td>
 </tr>
 <tr>
 <td><code>COOP_<wbr/>AUTO_<wbr/>UP</code></td>
@@ -646,6 +646,11 @@ its row:</p>
 <tr>
 <td><code>env</code></td>
 <td>Literal environment defaults for the box. See <a href="box.html#box-only-environment-boxenv">box-only environment</a>.</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>private</code></td>
+<td>Checkout folders, such as <code>node_<wbr/>modules</code>, that each box keeps in a volume of the checkout&#39;s own. See <a href="box.html#private-folders-boxprivate">private folders</a>.</td>
 <td>none</td>
 </tr>
 <tr>

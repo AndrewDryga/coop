@@ -25,6 +25,9 @@ const (
 	Decoy
 	// Policy overlays a readable .coopignore file as read-only.
 	Policy
+	// Private mounts a box.private folder's volume, named by Source, over a folder of the checkout
+	// (privateFolderMounts).
+	Private
 )
 
 // Mount is one entry in the container's filesystem plan.
@@ -337,7 +340,7 @@ func RenderMounts(mounts []Mount, decoyFile, decoyDir string) []string {
 	var args []string
 	for _, m := range mounts {
 		switch m.Kind {
-		case Bind:
+		case Bind, Private: // a host path, or a private folder's volume by name
 			spec := m.Source + ":" + m.Target
 			if m.RO {
 				spec += ":ro"

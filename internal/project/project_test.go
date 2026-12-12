@@ -484,3 +484,42 @@ func TestNearestSubprojectWinsWhenMembersNest(t *testing.T) {
 		t.Errorf("a path outside every member resolved to %q", got)
 	}
 }
+
+// box.private names folders of the checkout, each mounted from a volume of its own.
+func TestLoadBoxPrivate(t *testing.T) {
+	p, err := Load(writeProject(t, "box:\n  private: [node_modules, ./.next/, apps//web/node_modules]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"node_modules", ".next", "apps/web/node_modules"}; !slices.Equal(p.Box.Private, want) {
+		t.Fatalf("private = %q, want %q", p.Box.Private, want)
+	}
+	tooMany := "box:\n  private:\n"
+	for i := 0; i <= maxPrivateFolders; i++ {
+		tooMany += fmt.Sprintf("    - f%d\n", i)
+	}
+	for body, want := range map[string]string{
+		"box:\n  private: [/node_modules]\n":              `box.private "/node_modules" must be a folder inside the checkout`,
+		"box:\n  private: [../node_modules]\n":            `box.private "../node_modules" must be a folder inside the checkout`,
+		"box:\n  private: [a/../../b]\n":                  `box.private "a/../../b" must be a folder inside the checkout`,
+		"box:\n  private: [.]\n":                          `box.private "." must be a folder inside the checkout`,
+		"box:\n  private: ['']\n":                         `box.private "" must be a folder inside the checkout`,
+		"box:\n  private: [' node_modules']\n":            `box.private " node_modules" must be a folder inside the checkout`,
+		"box:\n  private: ['a:b']\n":                      `box.private "a:b" must be a folder inside the checkout`,
+		"box:\n  private: ['a\\b']\n":                     `must be a folder inside the checkout`,
+		"box:\n  private: [.git]\n":                       `box.private ".git" is Git's folder or inside it`,
+		"box:\n  private: [.GIT/hooks]\n":                 `box.private ".GIT/hooks" is Git's folder or inside it`,
+		"box:\n  private: [vendor/lib/.git]\n":            `box.private "vendor/lib/.git" is Git's folder or inside it`,
+		"box:\n  private: [.agent/tasks]\n":               `box.private ".agent/tasks" is in .agent`,
+		"box:\n  private: [node_modules, Node_Modules]\n": `box.private lists "Node_Modules" twice`,
+		"box:\n  private: [web, web/.next]\n":             `box.private lists "web/.next" inside "web"; list only "web"`,
+		"box:\n  private: [web/.next, web]\n":             `box.private lists "web/.next" inside "web"; list only "web"`,
+		"box:\n  private: node_modules\n":                 `should be a list`,
+		tooMany:                                           `box.private lists more than 16 folders`,
+	} {
+		_, err := Load(writeProject(t, body))
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), File) {
+			t.Errorf("%q: %v, want an error naming %s containing %q", body, err, File, want)
+		}
+	}
+}

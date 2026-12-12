@@ -1265,6 +1265,46 @@ func TestDestroyForkStopsServicesBeforeRemovingTheWorktree(t *testing.T) {
 	}
 }
 
+// A fork's box.private volumes are named after its folder, so nothing removes them once the fork is
+// gone: removing the fork takes them by the checkout label Coop gave them.
+func TestDestroyForkRemovesItsPrivateFolderVolumes(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	stubDir := t.TempDir()
+	record := filepath.Join(stubDir, "invocations")
+	stub := "#!/bin/sh\nprintf '%s\\n' \"$*\" >>" + record + "\n"
+	if err := os.WriteFile(filepath.Join(stubDir, "stubruntime"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	repo := initRepo(t)
+	ws, err := forkspace.Setup(repo, "private")
+	if err != nil {
+		t.Fatalf("forkspace.Setup: %v", err)
+	}
+	// Listed in the fork's own project file only, as an agent in the fork might have added it.
+	file := filepath.Join(ws, filepath.FromSlash(project.File))
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("box:\n  private: [node_modules]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	canon, err := filepath.EvalSymlinks(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := DestroyFork(runtime.Runtime{Name: "stubruntime"}, repo, "private", pinnedWorkspace(t, repo, "private"), true); err != nil {
+		t.Fatalf("DestroyFork: %v", err)
+	}
+	if got, _ := os.ReadFile(record); !strings.Contains(string(got), "volume ls -q --filter label="+box.LabelPrivateCheckout+"="+canon+"\n") {
+		t.Errorf("removing the fork did not look for its box.private volumes:\n%s", got)
+	}
+}
+
 func TestRecoverOrphanedGenerationAfterWorkspaceDestroy(t *testing.T) {
 	repo := initRepo(t)
 	if _, err := forkspace.Setup(repo, "orphaned"); err != nil {

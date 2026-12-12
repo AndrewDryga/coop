@@ -345,7 +345,8 @@ volumes are exempt only when co:op can identify them exactly.</li>
 <li>Dependency and toolchain caches you enable are shared storage you choose to trust. co:op checks
 their exact local volume-driver configuration, but can&#39;t promise that daemon contents it can&#39;t
 read are safe or independent. co:op refuses custom cache drivers and caches backed by bind mounts.
-This cache exception doesn&#39;t apply to other extra volumes or service volumes.</li>
+This exception also covers the fork&#39;s <a href="box.html#private-folders-boxprivate">private folders</a>, but
+not other extra volumes or service volumes.</li>
 </ul>
 <h3 id="reviewing-an-isolated-fork">Reviewing an isolated fork</h3>
 <p>When you review an isolated fork, co:op copies the fork&#39;s committed history into private storage and
@@ -463,7 +464,7 @@ coop fork perf --fresh  # a new fork from your current branch
 </code></pre></div>
 <h3 id="delete-or-recreate-a-fork">Delete or recreate a fork</h3>
 <p><code>coop fork rm</code> and <code>--fresh</code> also delete the fork&#39;s service containers and Docker volumes with their
-data. Both refuse while the fork still holds assigned tasks, a merge candidate, proposed tasks or
+data, including its <a href="box.html#private-folders-boxprivate">private folders</a>. Both refuse while the fork still holds assigned tasks, a merge candidate, proposed tasks or
 unfinished cleanup, and the worker API&#39;s session discard refuses too. <code>rm</code> and <code>--fresh</code> continue
 only with <code>--force</code>, which can:</p>
 <ul>

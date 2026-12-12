@@ -317,6 +317,9 @@ type RunSpec struct {
 	// run's empty stand-in for it (cachePrivateDirs); Run creates them.
 	cachePrivate map[string]string
 	cacheVolume  string // the project's ~/.cache volume (projectCacheVolume); Run sets it
+	// privateVolumes are the checkout's box.private volumes this box mounts (privateFolderMounts);
+	// Run sets them before any mount check reads the spec.
+	privateVolumes []string
 
 	// Peers is the EXPLICIT peer set for this run — the targets named by repeatable
 	// --peer (a normal run, ACP, or a loop run), each provider[:model] (no
@@ -937,6 +940,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	}
 	spec.mcpSnapshot = mcpSnapshot
+	// Before secret protection reads the checkout, which then holds any private folder Coop made.
+	privateMounts, err := privateFolderMounts(spec, p.Box.Private, workdir)
+	if err != nil {
+		return -1, err
+	}
+	for _, m := range privateMounts {
+		spec.privateVolumes = append(spec.privateVolumes, m.Source)
+	}
 	var mounts []Mount
 	var caseExposed []string
 	switch {
@@ -1239,6 +1250,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		mounts = append(mounts, protected...)
 		tmpDirs = append(tmpDirs, snapshots...)
 	}
+	mounts = withPrivateFolders(mounts, privateMounts)
 	if spec.Cache {
 		if spec.cacheVolume, err = projectCacheVolume(spec); err != nil {
 			return -1, err
@@ -1828,6 +1840,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			// network cleanup has confirmed the workload gone.
 			spec.lifeline.execution(spec.ActivityRepo, execution.ID)
 		}
+	}
+	stepCtx := spec.Ctx
+	if stepCtx == nil {
+		stepCtx = context.Background()
+	}
+	if err := ensurePrivateVolumes(stepCtx, rt, spec.Image, spec.Repo, workdir, privateMounts); err != nil {
+		return finish(-1, err)
 	}
 	// The task channel starts once the box's execution is recorded, so its helper can name the box
 	// it serves, and before the box, which must find the socket already listening.

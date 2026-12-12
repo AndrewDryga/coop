@@ -277,6 +277,11 @@ type Box struct {
 	Memory  string              `yaml:"memory"`  // docker --memory syntax, passed through (e.g. 4g)
 	CPUs    string              `yaml:"cpus"`    // docker --cpus value
 	Pids    string              `yaml:"pids"`    // --pids-limit: a positive integer that only LOWERS the cap; 0/unlimited parse but never apply
+	// Private is the checkout's folders each box mounts from a volume of that checkout's own, such
+	// as node_modules, so the box writes Linux files there and never reads or writes the host's.
+	// It needs no approval: the box only gets an empty volume in place of a folder it could
+	// already read and write. Slash-separated and cleaned by Parse.
+	Private []string `yaml:"private"`
 }
 
 // Review is the trusted, committed environment used only for a disposable review candidate.
@@ -526,6 +531,9 @@ func Parse(data []byte) (*Project, error) {
 	if p.Box.CPUs != "" && !cpuCount.MatchString(p.Box.CPUs) {
 		return nil, fmt.Errorf("%s: box.cpus %q — use a number of CPUs such as 0.5 or 2", File, p.Box.CPUs)
 	}
+	if err := normalizePrivate(p.Box.Private); err != nil {
+		return nil, err
+	}
 	if p.Box.Dockerfile, err = projectRelPath("box.dockerfile", p.Box.Dockerfile); err != nil {
 		return nil, err
 	}
@@ -666,6 +674,49 @@ func validEnvName(key string) bool {
 
 func isEnvNameStart(c byte) bool {
 	return c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+}
+
+// Bounds on box.private: each folder is one volume and one mount in every box of the checkout.
+const (
+	maxPrivateFolders     = 16
+	maxPrivateFolderBytes = 1024
+)
+
+// normalizePrivate cleans each box.private folder to its slash form and refuses one Coop could not
+// mount over a folder of the checkout: outside it, the checkout itself, Git's folder or anything
+// in or above one, Coop's .agent folder, a name Docker's -v cannot carry, and a folder listed twice
+// or inside another. Names are compared ignoring letter case, as a Mac's disk does. Whether the
+// folder is a link or a file is a fact of the disk, checked at launch.
+func normalizePrivate(folders []string) error {
+	if len(folders) > maxPrivateFolders {
+		return fmt.Errorf("%s: box.private lists more than %d folders", File, maxPrivateFolders)
+	}
+	for i, folder := range folders {
+		clean := path.Clean(folder)
+		segments := strings.Split(clean, "/")
+		switch {
+		case folder == "" || strings.TrimSpace(folder) != folder || len(folder) > maxPrivateFolderBytes ||
+			strings.ContainsAny(folder, "\\:,\x00\r\n") || path.IsAbs(clean) || clean == "." || slices.Contains(segments, ".."):
+			return fmt.Errorf("%s: box.private %q must be a folder inside the checkout, such as node_modules or .next", File, folder)
+		case slices.ContainsFunc(segments, func(s string) bool { return strings.EqualFold(s, ".git") }):
+			return fmt.Errorf("%s: box.private %q is Git's folder or inside it; list the folders your build writes, such as node_modules", File, folder)
+		case strings.EqualFold(segments[0], ".agent"):
+			return fmt.Errorf("%s: box.private %q is in .agent, which holds Coop's own files, such as the task queue the box reads", File, folder)
+		}
+		for _, earlier := range folders[:i] {
+			a, b := strings.ToLower(earlier), strings.ToLower(clean)
+			switch {
+			case a == b:
+				return fmt.Errorf("%s: box.private lists %q twice", File, clean)
+			case strings.HasPrefix(b, a+"/"):
+				return fmt.Errorf("%s: box.private lists %q inside %q; list only %q", File, clean, earlier, earlier)
+			case strings.HasPrefix(a, b+"/"):
+				return fmt.Errorf("%s: box.private lists %q inside %q; list only %q", File, earlier, clean, clean)
+			}
+		}
+		folders[i] = clean
+	}
+	return nil
 }
 
 // projectRelPath validates an optional repo-relative box or review path: empty

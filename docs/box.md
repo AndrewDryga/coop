@@ -30,6 +30,50 @@ docker volume ls --filter name=coop-cache-
 docker volume rm <volume>
 ```
 
+## Private folders: box.private
+
+Folders such as `node_modules` hold files built for one system. When the box installs Linux
+packages into your checkout's `node_modules`, your Mac's tools can't use them, and the box can't
+use the packages your Mac installed. `box.private` gives each folder it lists a volume of its own:
+
+```yaml
+# .agent/project.yaml
+box:
+  private:
+    - node_modules
+    - .next
+    - apps/web/node_modules
+```
+
+co:op mounts each volume over its folder in every box of the checkout: `coop run`, `coop shell`,
+agent and editor sessions, the loop and `coop up --serve`. The box installs its dependencies and
+writes its build output in the volume, which keeps them between runs. The box never reads or
+writes the folder on your computer. Each fork has volumes of its own, which start empty, and a
+read-only box mounts them read-only. Listing a folder needs no `coop approve`, because the box
+only gets an empty folder in place of one it could already change.
+
+Each entry is a folder path relative to the checkout. co:op creates a missing folder, and refuses
+an entry that:
+
+- is `.git` or `.agent`, or is inside one of them
+- is a link or a file, or has a link in its path
+- is hidden by `.coopignore` or a secret's name, or is inside a hidden folder. The volume already
+  keeps your folder's files out of the box, so remove the folder from `.coopignore`.
+- repeats another entry or is inside one
+
+These boxes have no private volumes and see the checkout's own folder: boxes started with
+`COOP_CACHE=0`, the checks `coop fork merge` runs on a rebased copy of the fork, and `coop eval`
+trials. Project services don't get the volumes either. A service that mounts the checkout sees the
+folder on your computer, unless its Compose file mounts a volume of its own over it.
+
+co:op deletes a fork's volumes when it deletes the fork. List the volumes, and remove one you no
+longer need, or one the box can't write to because co:op stopped while creating it:
+
+```bash
+docker volume ls --filter label=coop=private-folder
+docker volume rm <volume>
+```
+
 ## Piped input and terminals
 
 `coop run` and `coop shell` pass piped or redirected input to the command. As with `docker run -i`

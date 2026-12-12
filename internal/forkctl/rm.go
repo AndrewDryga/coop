@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -184,7 +185,21 @@ func stopForkServices(rt runtime.Runtime, repo, name string, exposedRoots ...str
 		ui.Note("fork %s: services its stopped runs left behind were not all removed (%v). Review any remaining containers or volumes", name, err)
 		failures = append(failures, err)
 	}
-	if len(failures) > 0 {
+	// The fork's box.private volumes are named after its folder, so nothing else removes them. One
+	// left behind cannot write to the fork, so it does not keep the fork. Either project file may
+	// have listed them, and only a project that lists some pays for the lookup.
+	warned := false
+	for _, dir := range []string{repo, ws} {
+		if p, err := project.Load(dir); err != nil || len(p.Box.Private) == 0 {
+			continue
+		}
+		if _, err := box.RemovePrivateVolumes(ctx, rt, ws); err != nil {
+			ui.Note("fork %s: its box.private volumes were not all removed (%v). List them with: docker volume ls --filter label=coop=%s", name, err, box.LabelPrivateFolder)
+			warned = true
+		}
+		break
+	}
+	if len(failures) > 0 || warned {
 		ui.Note("")
 	}
 	return errors.Join(failures...)

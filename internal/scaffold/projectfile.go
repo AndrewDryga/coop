@@ -886,6 +886,10 @@ box:
   #   PGHOST: db
   #   PGPORT: "5432"
 
+  # Folders each box keeps in a volume of this checkout's own, so the box's Linux
+  # packages and build output never mix with yours.
+  # private: [node_modules]
+
   # Start project services automatically (default: true).
   # auto_up: false
 
