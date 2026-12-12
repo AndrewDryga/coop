@@ -665,17 +665,21 @@ func FinalizeForkCandidateTask(authorityRepo string, candidate ForkCandidate, as
 		return errors.New("candidate assignment does not belong to landing generation")
 	}
 	root, id := assignment.Index.CanonicalRoot, assignment.Index.Task.Ref.ID
-	windows, err := BeginCompletionWindows([]string{root})
+	// Landing moves this one task, so its window watches it alone, as a close's does.
+	windows, err := beginTaskCompletionWindow(root, id)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrCompletionWindowSetup, err)
 	}
-	accepted := false
+	accepted, wrote := false, false
 	var acceptedTask QueuedTask
 	defer func() {
-		if accepted {
+		switch {
+		case accepted:
 			retErr = errors.Join(retErr, windows.rejectAndClose(acceptedTask))
-		} else {
-			retErr = errors.Join(retErr, windows.Abandon())
+		case wrote:
+			retErr = errors.Join(retErr, windows.Abandon()) // recovery finishes or undoes the landing
+		default:
+			retErr = errors.Join(retErr, windows.Close()) // refused before any write: nothing to recover
 		}
 	}()
 	authority, err := lockLeaseAuthority(root, id, true, syscall.LOCK_EX)
@@ -739,6 +743,7 @@ func FinalizeForkCandidateTask(authorityRepo string, candidate ForkCandidate, as
 	if err != nil {
 		return err
 	}
+	wrote = true
 	if err := syncProjectionTree(snapshot, current.Dir, filepath.Join(queue, StateDone, id), true); err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -409,8 +410,25 @@ func TestForkCandidateFinalizesExactCanonicalTask(t *testing.T) {
 	if err != nil || !ok || record.Fork.Phase != ForkAssignmentReady || record.Fork.CandidateID != candidate.ID {
 		t.Fatalf("ready owner = %+v, ok=%v err=%v", record, ok, err)
 	}
+	// Landing moves its one task, so its window reads no archived task, and a landing refused before
+	// it wrote anything leaves no window behind.
+	for i := range 5 {
+		taskWithCompletedChecklist(t, root, StateDone, "archived-"+strconv.Itoa(i))
+	}
+	changed := candidate.Assignments[0]
+	changed.ProjectionDigest = strings.Repeat("0", len(changed.ProjectionDigest))
+	if err := FinalizeForkCandidateTask(repo, candidate, changed); err == nil || !strings.Contains(err.Error(), "bytes changed") {
+		t.Fatalf("landing with another digest = %v; want it refused", err)
+	}
+	if index, err := ReadCompletionWindowIndex(root); err != nil || len(index.Windows) != 0 {
+		t.Fatalf("windows after a refused landing = %+v, %v; want none", index.Windows, err)
+	}
+	before := taskTreeReads.Load()
 	if err := FinalizeForkCandidateTask(repo, candidate, candidate.Assignments[0]); err != nil {
 		t.Fatal(err)
+	}
+	if reads := taskTreeReads.Load() - before; reads != 0 {
+		t.Fatalf("landing read the whole queue %d times; want none", reads)
 	}
 	landed, ok := mustCurrentTask(t, root, "land-me")
 	if !ok || landed.State != StateDone {

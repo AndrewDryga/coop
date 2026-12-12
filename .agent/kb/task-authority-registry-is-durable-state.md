@@ -2,7 +2,7 @@
 name: task-authority-registry-is-durable-state
 description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly, and only completion-window locks are ever unlinked
 subsystem: tasks
-sources: [internal/tasks/lease.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
+sources: [internal/tasks/lease.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
 updated: 2026-12-12
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
@@ -33,8 +33,11 @@ turns the window into a whole-archive window with a one-task baseline. A Coop fr
 `OnlyTask` would drop the field, read the window as one over the whole archive with an empty
 baseline and take every archived task without a receipt out of done; so while the index holds a
 window of one task it is written as version 2 (`completionWindowOneTaskVersion`), which those
-builds refuse, and as version 1 again once none is left. `FinalizeForkCandidateTask` (fork landing)
-still opens a whole window.
+builds refuse, and as version 1 again once none is left. Fork landing (`FinalizeForkCandidateTask`)
+moves one task too and opens the same one-task window, closed when it is refused before its first
+write (`syncProjectionTree`): its window went from 1.11 s to 12 ms with 2,300 archived tasks. A
+close walks the trailer history once (`closeHistory`), for the binding count and the host's proof
+of the binding (`hostCommit`) alike.
 
 Typed v2 owner records and their generation reverse indexes now live in this same authority root.
 A human claim and a fork assignment are two kinds of the same durable ownership boundary; an old
@@ -117,6 +120,7 @@ collision followed by an unlink also fails the reopen, so it must retry first. T
 2026-10-05-task-lease-authority-keeps-every-lock-file-it-ev.
 
 ## Changelog
+- 2026-12-12 — fork landing opens a one-task window; a close walks the trailer history once (task 2026-12-12-speed-up-fork-landing-and-cut-the-git-calls-in-c). Checked candidate.go and audit.go.
 - 2026-12-11 — a close's completion window watches only its task (`OnlyTask`); recovery leaves
   other tasks to the windows that read them, and an index holding such a window is version 2 (task
   2026-12-11-make-coop-tasks-done-fast-when-the-archive-holds).

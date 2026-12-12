@@ -338,6 +338,30 @@ func auditHistory(project string) (repo, head string) {
 	return forkspace.GitOut(project, "rev-parse", "--show-toplevel"), forkspace.GitOut(project, "rev-parse", "--verify", "HEAD^{commit}")
 }
 
+// closeHistory is the history one close judges: the project's repository and HEAD, found once, and
+// the commits carrying Coop-Task trailers, walked at most once, so the binding count and the host's
+// proof of the binding read the same commits.
+type closeHistory struct {
+	repo, head string
+	walked     bool
+	history    rawTaskHistory
+	err        error
+}
+
+func newCloseHistory(project string) *closeHistory {
+	repo, head := auditHistory(project)
+	return &closeHistory{repo: repo, head: head}
+}
+
+// commits walks the history from head the first time and returns that walk every time.
+func (h *closeHistory) commits() (rawTaskHistory, error) {
+	if !h.walked {
+		h.history, h.err = readRawTaskHistory(h.repo, h.head)
+		h.walked = true
+	}
+	return h.history, h.err
+}
+
 // CompleteTrustedTask is the host equivalent of the provider completion boundary. It holds the
 // task authority lock across move, finalization, and receipt creation so a concurrent loop can
 // observe either the old state or an accepted done inode, never a transient. project is the
@@ -475,8 +499,9 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 	// trailer, but never while a loop runs: its final review would take the close as a subject it
 	// cannot enroll.
 	var bound, uncounted *ExtraBindingsError
+	history := newCloseHistory(project)
 	if !alreadyAccepted {
-		extra, release, err := extraBindingsRisk(project, root, current.ID, windows, opts)
+		extra, release, err := extraBindingsRisk(history, root, current.ID, windows, opts)
 		defer func() { retErr = errors.Join(retErr, release()) }()
 		switch {
 		case err != nil:
@@ -514,7 +539,7 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 		return nil, err
 	}
 	if reopened {
-		repo, head := auditHistory(project)
+		repo, head := history.repo, history.head
 		if reopen.UnblockPending {
 			return nil, &auditCompletionStateError{message: fmt.Sprintf(
 				"task %s has non-authorizing pending audit authority from an interrupted unblock; "+
@@ -566,10 +591,9 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 	lease := &TaskLease{root: root, id: current.ID, authority: authority}
 	// A box can close another unclaimed task through this helper too. Only the host entry
 	// grants proof that a concurrent work attempt may set aside, tied to the exact binding.
-	if !opts.claimed {
-		repo, head := auditHistory(project)
-		if bindings, ok := rawTaskBindings(repo, head); ok && len(bindings[current.ID]) == 1 {
-			lease.hostCommit = bindings[current.ID][0]
+	if !opts.claimed && history.repo != "" && history.head != "" {
+		if walked, err := history.commits(); err == nil && len(walked.bindings[current.ID]) == 1 {
+			lease.hostCommit = walked.bindings[current.ID][0]
 		}
 	}
 	if reopened {
@@ -812,13 +836,13 @@ func HoldLoopRun(repo string) (release func() error, err error) {
 // the close is done, so a loop cannot start between this check and the move. No repository, or no
 // commit yet, has nothing to count; a history Coop cannot walk is left to the checks that need it,
 // which fail closed.
-func extraBindingsRisk(project, root, id string, own *CompletionWindowSet, opts completionOptions) (extra *ExtraBindingsError, release func() error, err error) {
+func extraBindingsRisk(walk *closeHistory, root, id string, own *CompletionWindowSet, opts completionOptions) (extra *ExtraBindingsError, release func() error, err error) {
 	release = func() error { return nil }
-	repo, head := auditHistory(project)
+	repo, head := walk.repo, walk.head
 	if repo == "" || head == "" {
 		return nil, release, nil
 	}
-	history, err := readRawTaskHistory(repo, head)
+	history, err := walk.commits()
 	switch {
 	case err != nil && opts.claimed:
 		// A box can make the walk fail (a huge commit, a deleted parent object), so its close is
