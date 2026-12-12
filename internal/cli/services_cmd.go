@@ -106,24 +106,8 @@ func (a *app) cmdUp(args []string) (int, error) {
 	if out.seen || errOut.seen {
 		ui.Note("")
 	}
-	var refused *box.ComposeRefused
-	var notStarted *box.ServicesNotStarted
-	switch {
-	case err == nil:
-	case errors.Is(err, box.ErrNoComposeServices):
-		return 1, reported("Could not start services",
-			fmt.Sprintf("%s defines no services.", rel),
-			"Add services with coop init --services.")
-	case errors.As(err, &refused):
-		return 1, composeRefusal("Could not start services from "+rel, rel, refused.Err, "coop up")
-	case errors.As(err, &notStarted) && len(notStarted.Failed) > 0:
-		return 1, reported("Could not start services", failedServicesReason(notStarted.Failed),
-			fmt.Sprintf("Fix the service in %s, then run coop up again.", rel),
-			"Some services may already be running.")
-	default:
-		return 1, reported("Could not start services", sentence(firstLine(err)),
-			"Check the service output, fix the cause, then run coop up again.",
-			"Some services may already be running.")
+	if err != nil {
+		return 1, upFailed(rel, err)
 	}
 	ui.OK("Services ready: %s", strings.Join(started.Names, ", "))
 	// Only an actually published port earns a URL: a db or cache the box reaches by name has no
@@ -133,6 +117,34 @@ func (a *app) cmdUp(args []string) (int, error) {
 		ui.Note("    %s://localhost:%d → %s port %d", port.Scheme, port.HostPort, ui.SafeInline(port.Service), port.ContainerPort)
 	}
 	return 0, nil
+}
+
+// upFailed is what coop up says when its services did not start. A refusal drawn as a block, such as
+// a hidden link that leads to a readable file, keeps every line of its cause and its fixes: the first
+// line alone named one link and no fix. Joined with another failure, the whole text of both is kept.
+func upFailed(rel string, err error) error {
+	var refused *box.ComposeRefused
+	var notStarted *box.ServicesNotStarted
+	switch {
+	case errors.Is(err, box.ErrNoComposeServices):
+		return reported("Could not start services",
+			fmt.Sprintf("%s defines no services.", rel),
+			"Add services with coop init --services.")
+	case errors.As(err, &refused):
+		return composeRefusal("Could not start services from "+rel, rel, refused.Err, "coop up")
+	case errors.As(err, &notStarted) && len(notStarted.Failed) > 0:
+		return reported("Could not start services", failedServicesReason(notStarted.Failed),
+			fmt.Sprintf("Fix the service in %s, then run coop up again.", rel),
+			"Some services may already be running.")
+	case singleErrorChain(err) && asUsage(err) != nil:
+		return err
+	case asUsage(err) != nil:
+		return reported("Could not start services", safeErrorText(err), "Some services may already be running.")
+	default:
+		return reported("Could not start services", sentence(firstLine(err)),
+			"Check the service output, fix the cause, then run coop up again.",
+			"Some services may already be running.")
+	}
 }
 
 // failedServicesReason names each failed service as the Compose file does, never by the container
