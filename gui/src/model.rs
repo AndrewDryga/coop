@@ -191,6 +191,8 @@ pub struct Fork {
     pub path: String,
     /// The project tasks it was given.
     pub tasks: Vec<ForkTask>,
+    /// The last time a review or a merge ran the project's checks on it.
+    pub last_checks: Option<LastChecks>,
 }
 
 impl Fork {
@@ -488,9 +490,9 @@ pub struct Project {
     pub policy: Option<Policy>,
     /// The project defines services in a Compose file.
     pub compose: bool,
-    /// The command coop runs as this project's checks before a fork merges:
-    /// `gate:` in `.agent/project.yaml`. Empty when none is set there.
-    pub gate: String,
+    /// The checks coop runs before a fork merges, in order (`checks.list` in `coop status
+    /// --json`), none run yet. Empty when none are set.
+    pub checks: Vec<Check>,
     pub loaded: bool,
 }
 
@@ -1816,8 +1818,9 @@ pub fn diff_blocks(added: u32, removed: u32) -> (u32, u32) {
     (green, red)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum StepState {
+    #[default]
     NotRun,
     Running,
     Passed,
@@ -1826,15 +1829,87 @@ pub enum StepState {
     Attention,
 }
 
+/// One of a project's checks, in run order: an entry of `checks.list` in coop's status and review
+/// JSON or of a fork's `last_checks`, or what a run printed about it.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Check {
+    /// Empty for a one-command `gate:`.
+    pub name: String,
+    pub command: String,
+    pub state: StepState,
+    pub exit: Option<i32>,
+    pub ms: Option<u64>,
+    /// Its own output in the run's lines.
+    pub lines: std::ops::Range<usize>,
+    /// The output coop's JSON kept, for a check whose lines hold none.
+    pub output: Vec<String>,
+    /// coop kept only the end of the output.
+    pub truncated: bool,
+}
+
+impl Check {
+    pub fn from_json(v: &serde_json::Value) -> Check {
+        let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+        let state = match s("state").as_str() {
+            "passed" => StepState::Passed,
+            "failed" => StepState::Failed,
+            _ => StepState::NotRun,
+        };
+        Check {
+            name: s("name"),
+            command: s("command"),
+            state,
+            exit: v.get("exit_code").and_then(serde_json::Value::as_i64).map(|c| c as i32),
+            ms: v.get("duration_ms").and_then(serde_json::Value::as_u64),
+            lines: 0..0,
+            output: s("output").lines().map(str::to_string).collect(),
+            truncated: v.get("output_truncated").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        }
+    }
+
+    /// The checks in `v.list`, as in `checks` and `last_checks`.
+    pub fn list(v: &serde_json::Value) -> Vec<Check> {
+        v.get("list").and_then(serde_json::Value::as_array).map(|l| l.iter().map(Check::from_json).collect()).unwrap_or_default()
+    }
+
+    /// What a person calls it: its name, or "Project checks" for the one command of a `gate:`.
+    pub fn title(&self) -> String {
+        if self.name.is_empty() { "Project checks".into() } else { self.name.clone() }
+    }
+}
+
+/// A fork's last check run, by a review or a merge: `last_checks` in `coop fork ls --json`.
+#[derive(Clone, Default, Debug)]
+pub struct LastChecks {
+    pub at: Option<SystemTime>,
+    /// review or merge.
+    pub kind: String,
+    /// The fork's commit whose changes were checked.
+    pub commit: String,
+    pub passed: bool,
+    pub list: Vec<Check>,
+}
+
+impl LastChecks {
+    pub fn from_json(v: &serde_json::Value) -> Option<LastChecks> {
+        if !v.is_object() {
+            return None;
+        }
+        let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+        let at = v.get("at").and_then(serde_json::Value::as_str).and_then(parse_time);
+        Some(LastChecks { at, kind: s("kind"), commit: s("commit"), passed: s("state") == "passed", list: Check::list(v) })
+    }
+}
+
 /// What a check or a merge printed, split at the lines coop marks its steps
-/// with: the rebase of a temporary copy, then the project's checks.
+/// with: the rebase of a temporary copy, then each of the project's checks.
 #[derive(Debug)]
 pub struct CheckRead {
     pub rebase: StepState,
     pub gate: StepState,
-    /// The command coop said it runs as the project's checks.
-    pub command: String,
-    /// Where the project checks' own output starts and ends in the lines.
+    /// The checks coop said it ran, in order, each with its own output.
+    pub checks: Vec<Check>,
+    /// Where the project checks' output, all of them, starts and ends in the lines.
     pub gate_lines: std::ops::Range<usize>,
     /// coop said the fork conflicts with the branch.
     pub conflict: bool,
@@ -1843,8 +1918,33 @@ pub struct CheckRead {
 impl CheckRead {
     /// Nothing has run.
     pub fn not_run() -> CheckRead {
-        CheckRead { rebase: StepState::NotRun, gate: StepState::NotRun, command: String::new(), gate_lines: 0..0, conflict: false }
+        CheckRead { rebase: StepState::NotRun, gate: StepState::NotRun, checks: Vec::new(), gate_lines: 0..0, conflict: false }
     }
+}
+
+/// The check a "Running" line starts: "Running: <command>" for a one-command `gate:`, "Running
+/// <name>: <command>" for a named check.
+fn check_started(line: &str) -> Option<Check> {
+    let t = line.trim();
+    if let Some(command) = t.strip_prefix("Running: ") {
+        return Some(Check { command: command.to_string(), ..Default::default() });
+    }
+    let (name, command) = t.strip_prefix("Running ")?.split_once(": ")?;
+    (!name.is_empty() && !name.contains(' ')).then(|| Check { name: name.to_string(), command: command.to_string(), ..Default::default() })
+}
+
+/// How a named check ended, from the line coop prints after it: "✓ test passed in 1m 20s" or
+/// "✗ test failed in 3s, exit code 1".
+fn check_ended(line: &str, name: &str) -> Option<(StepState, Option<i32>)> {
+    if name.is_empty() {
+        return None;
+    }
+    let t = line.trim();
+    if t.strip_prefix("✓ ").and_then(|r| r.strip_prefix(name)).is_some_and(|r| r.starts_with(" passed in ")) {
+        return Some((StepState::Passed, Some(0)));
+    }
+    let rest = t.strip_prefix("✗ ").and_then(|r| r.strip_prefix(name)).filter(|r| r.starts_with(" failed in "))?;
+    Some((StepState::Failed, rest.rsplit_once("exit code ").and_then(|(_, c)| c.trim().parse().ok())))
 }
 
 /// Reads the output of `coop fork review --gate` or `coop fork merge`.
@@ -1855,8 +1955,7 @@ pub fn read_checks(lines: &[String], exit: Option<i32>) -> CheckRead {
         let t = l.trim();
         t.starts_with("Checking the changes after rebasing onto") || t == "Running project checks"
     });
-    let command_at = start.and_then(|s| lines[s..].iter().position(|l| l.trim().starts_with("Running: ")).map(|i| s + i));
-    let command = command_at.and_then(|i| lines[i].trim().strip_prefix("Running: ")).unwrap_or("").to_string();
+    let command_at = start.and_then(|s| lines[s..].iter().position(|l| check_started(l).is_some()).map(|i| s + i));
     let first = command_at.or(start).map(|i| i + 1).unwrap_or(lines.len());
     // The checks' own output ends where coop speaks again.
     let end = lines
@@ -1896,7 +1995,32 @@ pub fn read_checks(lines: &[String], exit: Option<i32>) -> CheckRead {
     } else {
         StepState::Failed
     };
-    CheckRead { rebase, gate, command, gate_lines: first.min(end)..end, conflict: conflict.is_some() }
+    // Each check: from its Running line to the line coop prints when it ends, or to the next
+    // check. A check with no line of its own about how it ended (a one-command gate:, or the one
+    // still running) takes the state of the checks as a whole.
+    let mut checks: Vec<Check> = Vec::new();
+    if let Some(at) = command_at {
+        for i in at..end {
+            if let Some(mut check) = check_started(&lines[i]) {
+                if let Some(last) = checks.last_mut().filter(|c| c.lines.end == end) {
+                    last.lines.end = i;
+                }
+                check.lines = i + 1..end;
+                checks.push(check);
+            } else if let Some(last) = checks.last_mut().filter(|c| c.lines.end == end && c.state == StepState::NotRun) {
+                if let Some((state, code)) = check_ended(&lines[i], &last.name) {
+                    (last.state, last.exit, last.lines.end) = (state, code, i);
+                }
+            }
+        }
+    }
+    let count = checks.len();
+    for (k, check) in checks.iter_mut().enumerate() {
+        if check.state == StepState::NotRun {
+            check.state = if k + 1 == count { gate } else { StepState::Passed };
+        }
+    }
+    CheckRead { rebase, gate, checks, gate_lines: first.min(end)..end, conflict: conflict.is_some() }
 }
 
 /// The arguments that open a file at a line in an editor, and whether the
@@ -1932,8 +2056,8 @@ pub fn editor_argv(editor: &[String], file: &str, line: u32) -> (Vec<String>, bo
 #[derive(Clone, Default, Debug)]
 pub struct ReviewChecks {
     pub configured: bool,
-    /// The command coop runs as the project's checks.
-    pub command: String,
+    /// The checks coop runs, in order, and how each ended when they ran.
+    pub list: Vec<Check>,
     /// not_run, not_configured, passed, failed, changed_files or conflict.
     pub state: String,
 }
@@ -1941,7 +2065,7 @@ pub struct ReviewChecks {
 impl ReviewChecks {
     pub fn from_json(v: &serde_json::Value) -> ReviewChecks {
         let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-        ReviewChecks { configured: v.get("configured").and_then(serde_json::Value::as_bool).unwrap_or(false), command: s("command"), state: s("state") }
+        ReviewChecks { configured: v.get("configured").and_then(serde_json::Value::as_bool).unwrap_or(false), list: Check::list(v), state: s("state") }
     }
 }
 
@@ -2041,14 +2165,24 @@ pub fn parse_review_json(text: &str) -> ForkReview {
 }
 
 /// What a check run found: read from its output, and, when coop printed the review as JSON at the
-/// end, its verdict taken from that instead of from coop's wording.
+/// end, its verdict and each check's result taken from that instead of from coop's wording. A
+/// check keeps the lines it printed as it ran; the JSON's copy of its output is for one whose
+/// lines were not found.
 pub fn read_check_run(lines: &[String], exit: Option<i32>, json: Option<&str>) -> CheckRead {
     let mut read = read_checks(lines, exit);
     let Some(doc) = json.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok()) else { return read };
     let checks = ReviewChecks::from_json(doc.get("checks").unwrap_or(&serde_json::Value::Null));
-    if !checks.command.is_empty() {
-        read.command = checks.command;
-    }
+    let printed = std::mem::take(&mut read.checks);
+    read.checks = checks
+        .list
+        .into_iter()
+        .map(|mut check| {
+            if let Some(seen) = printed.iter().find(|p| p.name == check.name && p.command == check.command) {
+                check.lines = seen.lines.clone();
+            }
+            check
+        })
+        .collect();
     read.conflict = checks.state == "conflict";
     read.rebase = if read.conflict { StepState::Failed } else { StepState::Passed };
     read.gate = match checks.state.as_str() {

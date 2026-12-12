@@ -1192,7 +1192,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     check("the checks finish and pass", wait_op(cx).await == Some(0));
     snap(cx, "checks-passed");
     let steps = window.update(cx, |shell, _, _| shell.check_run("atlas-api", "quota").map(|op| op.state.lock().map(|s| model::read_checks(&s.lines, s.exit)).ok())).ok().flatten().flatten();
-    check("the Checks tab reads the rebase and the project's checks out of coop's output", steps.is_some_and(|r| r.rebase == model::StepState::Passed && r.gate == model::StepState::Passed && r.command == "make check" && !r.gate_lines.is_empty()));
+    check("the Checks tab reads the rebase and each named check out of coop's output", steps.is_some_and(|r| r.rebase == model::StepState::Passed && r.gate == model::StepState::Passed && r.checks.iter().map(|c| (c.name.as_str(), c.command.as_str(), c.state)).eq([("lint", "make lint", model::StepState::Passed), ("test", "make test", model::StepState::Passed)]) && !r.gate_lines.is_empty()));
     let ahead = |cx: &mut gpui::AsyncApp, project: &'static str| window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.project(project).and_then(|p| p.branch.as_ref().map(|b| (b.ahead.len(), b.unsigned()))))).ok().flatten().unwrap_or((0, 0));
     let before_merge = ahead(cx, "atlas-api").0;
     click(cx, 1390.0, 90.0);
@@ -1485,6 +1485,16 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     let conflict: Vec<String> = ["✗ Fork x conflicts with main", "      Project checks did not run."].iter().map(|l| l.to_string()).collect();
     let read = model::read_checks(&conflict, Some(1));
     check("a conflict reads as a failed rebase and checks that did not run", read.rebase == model::StepState::Failed && read.gate == model::StepState::NotRun && read.conflict);
+    let merge: Vec<String> = ["Merge fork x into main", "Rebasing onto main", "Running project checks", "  Running lint: make lint", "0 issues.", "  ✓ lint passed in 3s", "  Running test: go test ./...", "--- FAIL: TestX", "  ✗ test failed in 41s, exit code 2", "✗ Project checks failed for fork x"].iter().map(|l| l.to_string()).collect();
+    let read = model::read_checks(&merge, Some(1));
+    let named = read.checks.iter().map(|c| (c.name.as_str(), c.command.as_str(), c.state, c.exit, c.lines.clone())).collect::<Vec<_>>();
+    check("a merge's named checks read one by one, each with its own output and result", read.gate == model::StepState::Failed && named == vec![("lint", "make lint", model::StepState::Passed, Some(0), 4..5), ("test", "go test ./...", model::StepState::Failed, Some(2), 7..8)]);
+    let running: Vec<String> = merge[..8].to_vec();
+    let read = model::read_checks(&running, None);
+    check("a named check still running reads as running, the one before it as passed", read.checks.iter().map(|c| c.state).eq([model::StepState::Passed, model::StepState::Running]));
+    let json = r#"{"checks":{"configured":true,"state":"failed","list":[{"name":"lint","command":"make lint","state":"passed","exit_code":0,"duration_ms":3000},{"name":"test","command":"go test ./...","state":"failed","exit_code":2,"duration_ms":41000,"output":"--- FAIL: TestX\n","output_truncated":true}]}}"#;
+    let read = model::read_check_run(&[], Some(1), Some(json));
+    check("a review's JSON gives each check its result, time and kept output", read.gate == model::StepState::Failed && read.checks.len() == 2 && read.checks[1].exit == Some(2) && read.checks[1].ms == Some(41000) && read.checks[1].output == vec!["--- FAIL: TestX".to_string()] && read.checks[1].truncated);
     check("a line of the Files list splits into its status, path and counts", model::file_stat("    M  internal/api/errors.go  +4 -1") == Some(model::FileStat { status: 'M', path: "internal/api/errors.go".into(), counts: Some((4, 1)) }) && model::file_stat("  Tests:").is_none());
     check("a change's five squares keep one for the smaller side", model::diff_blocks(48, 4) == (4, 1) && model::diff_blocks(1, 1) == (1, 1) && model::diff_blocks(0, 0) == (0, 0));
     let argv = |editor: &str| model::editor_argv(&live::shell_split(editor), "/p/a.go", 12);
@@ -1884,7 +1894,10 @@ async fn land_for_real(window: WindowHandle<Shell>, fork: String, kind: model::O
     // What the Checks tab makes of that output.
     let json = window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().and_then(|s| s.json.clone()))).ok().flatten();
     let read = model::read_check_run(&lines, exit, json.as_deref());
-    println!("--- read as: rebase {:?}, project checks {:?}, command {:?}, {} lines of their output", read.rebase, read.gate, read.command, read.gate_lines.len());
+    println!("--- read as: rebase {:?}, project checks {:?}, {} lines of their output", read.rebase, read.gate, read.gate_lines.len());
+    for c in &read.checks {
+        println!("  check {:?} {:?}: {:?} exit {:?}, {} lines", c.name, c.command, c.state, c.exit, c.lines.len().max(c.output.len()));
+    }
     for line in &lines[read.gate_lines.clone()] {
         println!("  | {line}");
     }

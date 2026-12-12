@@ -524,7 +524,7 @@ pub struct Shell {
     /// The last check or merge run on each fork, by (simulated, project, fork).
     pub check_runs: HashMap<(bool, String, String), Arc<Op>>,
     /// The step whose output the Checks tab shows, when one was clicked.
-    pub step: Option<&'static str>,
+    pub step: Option<String>,
     /// The open fork's loop output, re-read while its Activity tab shows.
     /// The card being dragged on the Tasks board, and the width of the cards there.
     pub drag_task: Rc<RefCell<Option<(String, String)>>>,

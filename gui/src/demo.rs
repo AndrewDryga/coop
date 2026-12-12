@@ -261,7 +261,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         ),
     ];
     for (pi, (name, tasks)) in specs.iter().enumerate() {
-        let mut p = Project { name: name.to_string(), path: format!("~/Projects/{name}"), gate: if *name == "orbit-web" { "npm run check".into() } else { "make check".into() }, loaded: true, ..Default::default() };
+        let mut p = Project { name: name.to_string(), path: format!("~/Projects/{name}"), checks: demo_checks(name), loaded: true, ..Default::default() };
         for (i, (title, state, done, total)) in tasks.iter().enumerate() {
             let mut t = task(&format!("2026-12-{:02}", 9 - (i as u32 % 5)), title, *state, *done, *total);
             if *state == TaskState::Blocked {
@@ -310,10 +310,23 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             ..Default::default()
         }
     };
+    // The last check runs coop keeps for a fork: a review that passed, a merge whose checks failed.
+    let last = |project: &str, kind: &str, mins: u64, failed: bool| {
+        let list: Vec<Check> = demo_checks(project)
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let last = i + 1 == demo_checks(project).len();
+                let (state, exit) = if failed && last { (StepState::Failed, Some(2)) } else { (StepState::Passed, Some(0)) };
+                Check { state, exit, ms: Some(14_000 + i as u64 * 61_000), ..c }
+            })
+            .collect();
+        Some(LastChecks { at: Some(ago(mins * 60)), kind: kind.into(), commit: "4f1c2a9e0b7d".into(), passed: !failed, list })
+    };
     projects[0].forks = vec![fork("atlas-api", "quota", "claude@work", "idle", false, true, "41 minutes ago", 3), fork("atlas-api", "search", "codex@personal", "running", true, false, "just now", 3)];
     projects[1].forks = vec![fork("ledger", "csv-export", "codex@work", "idle", false, false, "2 hours ago", 2)];
-    projects[2].forks = vec![Fork { uncommitted: true, error: "iteration failed 5 times since the last success".into(), ..fork("orbit-web", "calendar", "claude@personal", "failed", false, false, "yesterday", 1) }];
-    projects[3].forks = vec![fork("dispatch", "leases", "grok@default", "running", true, false, "just now", 4)];
+    projects[2].forks = vec![Fork { uncommitted: true, error: "iteration failed 5 times since the last success".into(), last_checks: last("orbit-web", "merge", 26 * 60, true), ..fork("orbit-web", "calendar", "claude@personal", "failed", false, false, "yesterday", 1) }];
+    projects[3].forks = vec![Fork { last_checks: last("dispatch", "review", 44, false), ..fork("dispatch", "leases", "grok@default", "running", true, false, "just now", 4) }];
     let ahead = |subject: &str, signed: bool, mins: u64, rng: &mut Rng| Ahead { sha: sha(rng), subject: subject.into(), signed, at: ago(mins * 60) };
     let branches: [Vec<Ahead>; 4] = [
         vec![ahead("Reject a page size above the documented limit", true, 52, rng), ahead("Time out a stalled upstream after 30 seconds", true, 87, rng)],
@@ -1369,7 +1382,7 @@ pub fn review_text(w: &World, project: &str, name: &str) -> String {
 /// The lines a simulated command prints, each with the pause before it. A
 /// push takes the projects it covers; the others take a fork.
 pub fn op_script(w: &World, kind: OpKind, project: &str, target: &str, projects: &[String]) -> Vec<(u64, String)> {
-    let gate = w.project(project).map(|p| p.gate.clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| "make check".into());
+    let gate = w.project(project).map(|p| p.checks.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| demo_checks(""));
     let mut lines = Vec::new();
     match kind {
         OpKind::Checks => lines.extend(check_lines(project, target, &gate, true, false)),
@@ -1627,24 +1640,33 @@ fn fork_tasks(name: &str, done: u32, running: bool, failed: bool) -> Vec<ForkTas
 
 /// What the project's checks print in the simulated world, in the words coop
 /// uses around them, so the window reads it the way it reads the real thing.
-fn check_lines(project: &str, fork: &str, gate: &str, passed: bool, merge: bool) -> Vec<(u64, String)> {
+fn check_lines(project: &str, fork: &str, checks: &[Check], passed: bool, merge: bool) -> Vec<(u64, String)> {
     let module = project;
-    let mut lines = vec![(300, if merge { "Running project checks".to_string() } else { "Checking the changes after rebasing onto main".to_string() }), (500, format!("  Running: {gate}"))];
-    if project == "orbit-web" {
-        lines.extend([(600, "> orbit-web@2.14.0 check".to_string()), (500, "> tsc --noEmit && vitest run".to_string()), (900, " ✓ src/components/FilterBar.test.tsx (6 tests) 48ms".to_string()), (500, " ✓ src/routes/calendar.test.tsx (11 tests) 132ms".to_string()), (400, " Test Files  2 passed (2)".to_string())]);
-    } else {
-        lines.extend([(700, "go vet ./...".to_string()), (900, "go test -race ./...".to_string()), (800, format!("ok  \t{module}/internal/api\t1.204s"))]);
-        if passed {
-            lines.extend([(500, format!("ok  \t{module}/internal/quota\t0.611s")), (600, format!("ok  \t{module}/internal/webhook\t2.038s"))]);
+    let mut lines = vec![(300, if merge { "Running project checks".to_string() } else { "Checking the changes after rebasing onto main".to_string() })];
+    for (i, check) in checks.iter().enumerate() {
+        let last = i + 1 == checks.len();
+        lines.push((500, if check.name.is_empty() { format!("  Running: {}", check.command) } else { format!("  Running {}: {}", check.name, check.command) }));
+        if project == "orbit-web" {
+            lines.extend([(600, "> orbit-web@2.14.0 check".to_string()), (500, "> tsc --noEmit && vitest run".to_string()), (900, " ✓ src/components/FilterBar.test.tsx (6 tests) 48ms".to_string()), (500, " ✓ src/routes/calendar.test.tsx (11 tests) 132ms".to_string()), (400, " Test Files  2 passed (2)".to_string())]);
+        } else if !last {
+            lines.extend([(700, format!("{} ./...", check.command.trim_start_matches("make "))), (500, "0 issues.".to_string())]);
         } else {
-            lines.extend([
-                (500, "--- FAIL: TestExportQuotesComma (0.01s)".to_string()),
-                (100, "    export_test.go:48: row 2: got `Acme, Inc.,120.00`, want `\"Acme, Inc.\",120.00`".to_string()),
-                (100, "FAIL".to_string()),
-                (300, format!("FAIL\t{module}/internal/export\t0.311s")),
-                (300, format!("ok  \t{module}/internal/invoice\t0.842s")),
-                (200, "make: *** [check] Error 1".to_string()),
-            ]);
+            lines.extend([(900, "go test -race ./...".to_string()), (800, format!("ok  \t{module}/internal/api\t1.204s"))]);
+            if passed {
+                lines.extend([(500, format!("ok  \t{module}/internal/quota\t0.611s")), (600, format!("ok  \t{module}/internal/webhook\t2.038s"))]);
+            } else {
+                lines.extend([
+                    (500, "--- FAIL: TestExportQuotesComma (0.01s)".to_string()),
+                    (100, "    export_test.go:48: row 2: got `Acme, Inc.,120.00`, want `\"Acme, Inc.\",120.00`".to_string()),
+                    (100, "FAIL".to_string()),
+                    (300, format!("FAIL\t{module}/internal/export\t0.311s")),
+                    (300, format!("ok  \t{module}/internal/invoice\t0.842s")),
+                    (200, "make: *** [check] Error 1".to_string()),
+                ]);
+            }
+        }
+        if !check.name.is_empty() {
+            lines.push((200, if passed || !last { format!("  ✓ {} passed in {}s", check.name, 3 + i * 11) } else { format!("  ✗ {} failed in 41s, exit code 2", check.name) }));
         }
     }
     if !merge {
@@ -1660,13 +1682,25 @@ fn check_lines(project: &str, fork: &str, gate: &str, passed: bool, merge: bool)
     lines
 }
 
+/// The checks of a simulated project, as `coop status --json` lists them: named ones in two
+/// projects, one `gate:` command in the others.
+pub fn demo_checks(project: &str) -> Vec<Check> {
+    let check = |name: &str, command: &str| Check { name: name.into(), command: command.into(), ..Default::default() };
+    match project {
+        "atlas-api" => vec![check("lint", "make lint"), check("test", "make test")],
+        "dispatch" => vec![check("vet", "make vet"), check("test", "make test"), check("build", "make build")],
+        "orbit-web" => vec![check("", "npm run check")],
+        _ => vec![check("", "make check")],
+    }
+}
+
 /// The check runs the simulated world starts with: one that passed and one
 /// that failed, each as (project, fork, passed, minutes ago, seconds it took).
 pub const SEEDED_CHECKS: &[(&str, &str, bool, u64, f64)] = &[("atlas-api", "quota", true, 38, 72.0), ("ledger", "csv-export", false, 104, 41.0)];
 
 /// What a seeded check run printed.
 pub fn seeded_check_lines(project: &str, fork: &str, passed: bool) -> Vec<String> {
-    check_lines(project, fork, "make check", passed, false).into_iter().map(|(_, line)| line).collect()
+    check_lines(project, fork, &demo_checks(project), passed, false).into_iter().map(|(_, line)| line).collect()
 }
 
 /// What `coop fork logs <name>` would print for a simulated fork: its loop's

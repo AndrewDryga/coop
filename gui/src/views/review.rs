@@ -1088,25 +1088,40 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
     let head = review.and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
     let stale = run.as_ref().is_some_and(|op| exit.is_some() && ((!op.basis.is_empty() && !head.is_empty() && head != op.basis) || (f.has_changes() && op.size != (0, 0) && op.size != (f.added, f.removed))));
 
-    // The project's checks: the command coop said it ran, else the one the project file sets.
-    let command = if !read.command.is_empty() { read.command.clone() } else { project.gate.clone() };
-    let unset = review.is_some_and(|r| r.warnings.iter().map(|w| &w.0).chain(r.notes.iter()).any(|n| n.contains("No project checks are configured")));
-    let gate_time = {
-        let from = read.gate_lines.start.checked_sub(1).and_then(|i| at.get(i)).copied();
-        let to = at.get(read.gate_lines.end).copied().or(ended).unwrap_or_else(now);
-        from.map(|from| (to - from).max(0.0))
+    // The project's checks, one row each: as this window's run read them, else as the fork's last
+    // review or merge left them, else as coop lists them for a merge. A check the run has not
+    // reached yet still shows, not run.
+    let last = if run.is_none() { f.last_checks.as_ref() } else { None };
+    let listed = if !project.checks.is_empty() { project.checks.clone() } else { review.and_then(|r| r.checks.as_ref()).map(|c| c.list.clone()).unwrap_or_default() };
+    let mut checks: Vec<Check> = if run.is_some() { read.checks.clone() } else { last.map(|l| l.list.clone()).unwrap_or_default() };
+    for check in listed.into_iter().skip(checks.len()) {
+        checks.push(check);
+    }
+    let unset = checks.is_empty() && (review.is_some_and(|r| r.warnings.iter().map(|w| &w.0).chain(r.notes.iter()).any(|n| n.contains("No project checks are configured"))) || read.gate == StepState::Attention);
+    // How long a check took: coop's own figure, else the time between the lines around it.
+    let took = |c: &Check| match c.ms {
+        Some(ms) => ms as f64 / 1000.0,
+        None => {
+            let from = c.lines.start.checked_sub(1).and_then(|i| at.get(i)).copied();
+            let to = at.get(c.lines.end).copied().or(ended).unwrap_or_else(now);
+            from.map(|from| (to - from).max(0.0)).unwrap_or(0.0)
+        }
     };
-    let gate_state = if run.is_none() && unset { StepState::Attention } else { read.gate };
-    let gate_says = match gate_state {
-        StepState::Attention => "None are configured, so a merge runs nothing. Set gate: in .agent/project.yaml.".to_string(),
+    let check_says = |c: &Check| match c.state {
         StepState::NotRun if read.conflict => "Did not run, because the rebase stopped.".to_string(),
-        StepState::NotRun => "Not run yet. They also run when you merge.".to_string(),
-        StepState::Running => format!("Running for {}", lasted(gate_time.unwrap_or(0.0))),
-        StepState::Passed => format!("Passed in {}", lasted(gate_time.unwrap_or(0.0))),
-        StepState::Failed => format!("Failed after {}", lasted(gate_time.unwrap_or(0.0))),
+        StepState::NotRun if run.is_some() && exit.is_none() => "Waiting for the checks before it".to_string(),
+        StepState::NotRun if run.is_some() => "Did not run.".to_string(),
+        StepState::NotRun => "Not run yet. The checks also run when you merge.".to_string(),
+        StepState::Running => format!("Running for {}", lasted(took(c))),
+        StepState::Passed => format!("Passed in {}", lasted(took(c))),
+        StepState::Failed => format!("Failed after {}{}", lasted(took(c)), c.exit.map(|code| format!(", exit code {code}")).unwrap_or_default()),
+        StepState::Attention => String::new(),
     };
-    let rebase_says = match read.rebase {
-        StepState::NotRun => format!("Not run yet. Run checks rebases a temporary copy of the fork onto {into}."),
+    // A last run that reached the checks had rebased cleanly.
+    let rebase = if last.is_some() { StepState::Passed } else { read.rebase };
+    let rebase_says = match rebase {
+        StepState::Passed if last.is_some() => format!("The fork's commits applied on {into} with no conflict when the checks last ran."),
+        StepState::NotRun =>format!("Not run yet. Run checks rebases a temporary copy of the fork onto {into}."),
         StepState::Running => "Rebasing a temporary copy".to_string(),
         StepState::Passed => format!("The fork's commits apply on {into} with no conflict."),
         StepState::Failed if read.conflict => format!("The fork conflicts with {into}."),
@@ -1121,13 +1136,19 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
     };
     let (left_state, left_says) = if f.uncommitted { (StepState::Attention, "The fork has work that is not committed. A merge leaves it behind.") } else { (StepState::Passed, "Everything in the fork is committed.") };
 
-    // The step whose output shows: the one clicked, else the checks once they have printed.
-    let picked = shell.step.unwrap_or(if read.gate != StepState::NotRun { "gate" } else { "rebase" });
+    // The step whose output shows: the one clicked, else the first failed check, else the last
+    // check that has printed.
     let ran = run.is_some();
-    let row = |key: &'static str, state: StepState, name: String, chip: Option<String>, says: String, right: String, has_output: bool| {
+    let printed = |c: &Check| ran && (c.state != StepState::NotRun || !c.lines.is_empty());
+    let picked = shell.step.clone().unwrap_or_else(|| {
+        let failed = checks.iter().position(|c| c.state == StepState::Failed);
+        failed.or_else(|| checks.iter().rposition(|c| printed(c))).map(|i| format!("check:{i}")).unwrap_or_else(|| "rebase".into())
+    });
+    let row = |key: String, state: StepState, name: String, chip: Option<String>, says: String, right: String, has_output: bool| {
         let on = has_output && picked == key;
+        let first = key == "rebase";
         div()
-            .id(key)
+            .id(SharedString::from(key.clone()))
             .flex_none()
             .min_h(px(52.))
             .px(px(14.))
@@ -1135,11 +1156,11 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
             .flex()
             .items_center()
             .gap(px(12.))
-            .when(key != "rebase", |d| d.border_t_1().border_color(theme::rule()))
+            .when(!first, |d| d.border_t_1().border_color(theme::rule()))
             .when(on, |d| d.bg(theme::white(0.045)))
             .when(has_output, |d| {
                 d.cursor_pointer().hover(|s| s.bg(theme::white(0.035))).on_click(cx.listener(move |this, _, _, cx| {
-                    this.step = Some(key);
+                    this.step = Some(key.clone());
                     cx.notify();
                 }))
             })
@@ -1157,21 +1178,28 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
             .when(!right.is_empty(), |d| d.child(num(right).flex_none().text_size(px(12.)).text_color(theme::muted())))
             .when(has_output, |d| d.child(icon("arrow", 13., if on { theme::text() } else { theme::white(0.25) })))
     };
-    let steps = panel()
-        .mx(px(20.))
-        .flex_none()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .child(row("rebase", read.rebase, format!("Rebase onto {into}"), None, rebase_says, String::new(), ran))
-        .child(row("gate", gate_state, "Project checks".into(), Some(command.clone()).filter(|c| !c.is_empty()), gate_says, String::new(), ran && read.gate != StepState::NotRun))
-        .child(row("flags", flag_state, "Changes that need your review".into(), None, flag_says, String::new(), false))
-        .child(row("left", left_state, "Uncommitted work".into(), None, left_says.to_string(), String::new(), false).when(f.uncommitted, |d| d.child(look_buttons("left", project, f, cx))));
+    let mut steps = panel().mx(px(20.)).flex_none().flex().flex_col().overflow_hidden().child(row("rebase".into(), rebase, format!("Rebase onto {into}"), None, rebase_says, String::new(), ran));
+    if unset {
+        steps = steps.child(row("gate".into(), StepState::Attention, "Project checks".into(), None, "None are configured, so a merge runs nothing. Set gate: in .agent/project.yaml.".into(), String::new(), false));
+    }
+    for (i, c) in checks.iter().enumerate() {
+        steps = steps.child(row(format!("check:{i}"), c.state, c.title(), Some(c.command.clone()).filter(|c| !c.is_empty()), check_says(c), String::new(), printed(c)));
+    }
+    let steps = steps
+        .child(row("flags".into(), flag_state, "Changes that need your review".into(), None, flag_says, String::new(), false))
+        .child(row("left".into(), left_state, "Uncommitted work".into(), None, left_says.to_string(), String::new(), false).when(f.uncommitted, |d| d.child(look_buttons("left", project, f, cx))));
 
     // One sentence above the steps: when they last ran, and on what.
-    let lead = match &run {
-        None => div().flex().items_center().gap(px(8.)).child(icon("ring", 14., theme::muted())).child(div().text_color(theme::muted()).child("Nothing has run on this fork from this window. Run checks tests a temporary copy and changes nothing.")),
-        Some(op) => div()
+    let lead = match (&run, last) {
+        (None, Some(l)) => div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(icon(if l.passed { "check-circle" } else { "x-circle" }, 14., if l.passed { theme::success() } else { theme::danger() }))
+            .child(div().flex_none().text_color(theme::body()).child(format!("The checks {} in a {} {}", if l.passed { "passed" } else { "failed" }, if l.kind == "merge" { "merge" } else { "review" }, l.at.map(fmt_ago).unwrap_or_default())))
+            .when(!l.commit.is_empty(), |d| d.child(div().flex_none().text_color(theme::muted()).child("on")).child(mono(l.commit.chars().take(8).collect::<String>()).flex_none().text_color(theme::body()))),
+        (None, None) => div().flex().items_center().gap(px(8.)).child(icon("ring", 14., theme::muted())).child(div().text_color(theme::muted()).child("Nothing has run on this fork from this window. Run checks tests a temporary copy and changes nothing.")),
+        (Some(op), _) => div()
             .flex()
             .items_center()
             .gap(px(8.))
@@ -1183,12 +1211,15 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
     let output = if !ran {
         well().mt(px(12.)).child(blank("No output yet", ""))
     } else {
-        let (name, state, shown): (String, StepState, Vec<&String>) = if picked == "gate" {
-            (if command.is_empty() { "Project checks".into() } else { command.clone() }, read.gate, lines[read.gate_lines.clone()].iter().collect())
-        } else {
-            // Everything coop itself printed, around the checks' own output.
-            let marker = read.gate_lines.start.min(lines.len());
-            (if merge { "Merge".into() } else { format!("Rebase onto {into}") }, read.rebase, lines[..marker].iter().chain(lines[read.gate_lines.end..].iter()).collect())
+        let check = picked.strip_prefix("check:").and_then(|i| i.parse::<usize>().ok()).and_then(|i| checks.get(i));
+        let (name, state, shown): (String, StepState, Vec<&String>) = match check {
+            Some(c) if c.lines.is_empty() => (c.title(), c.state, c.output.iter().collect()),
+            Some(c) => (c.title(), c.state, lines[c.lines.start.min(lines.len())..c.lines.end.min(lines.len())].iter().collect()),
+            None => {
+                // Everything coop itself printed, around the checks' own output.
+                let marker = read.gate_lines.start.min(lines.len());
+                (if merge { "Merge".into() } else { format!("Rebase onto {into}") }, read.rebase, lines[..marker].iter().chain(lines[read.gate_lines.end.min(lines.len())..].iter()).collect())
+            }
         };
         let word = match state {
             StepState::NotRun => "Not run",
@@ -1212,6 +1243,7 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
                     .child(div().size(px(16.)).flex_none().child(step_mark(state, 0.0)))
                     .child(div().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(theme::text()).child(name))
                     .child(status(word, step_color(state)))
+                    .when(check.is_some_and(|c| c.truncated && c.lines.is_empty()), |d| d.child(div().text_size(px(12.)).text_color(theme::muted()).child("the end of its output")))
                     .child(div().flex_1())
                     .when_some(exit.filter(|code| *code != 0), |d, code| d.child(num(format!("exit {code}")).text_size(px(12.)).text_color(theme::muted()))),
             )
@@ -1235,7 +1267,8 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: O
             Some(_) => ("x-circle", theme::danger(), "failed"),
         };
         let word = if op.kind == OpKind::Merge { word.replace("are running", "is running") } else { word.to_string() };
-        events.push((op.started, glyph, color, format!("{what} {word}"), read.command, Some(Tab::Checks)));
+        let ran: Vec<&str> = read.checks.iter().map(|c| if c.name.is_empty() { c.command.as_str() } else { c.name.as_str() }).collect();
+        events.push((op.started, glyph, color, format!("{what} {word}"), ran.join(", "), Some(Tab::Checks)));
     }
     events.sort_by(|a, b| b.0.cmp(&a.0));
 
@@ -1609,9 +1642,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         Some(r) if r.exit.is_none() => Mark::Busy,
         Some(r) if r.stale => Mark::Dot(theme::warning()),
         Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Dot(theme::danger()),
+        // With no run from this window, the fork's last review or merge tells.
+        None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Dot(theme::danger()),
         // A check that reads the fork asks for a look even when the run passed or never ran.
         _ if f.uncommitted || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Dot(theme::warning()),
         Some(r) if r.read.gate == StepState::Passed => Mark::Dot(theme::success()),
+        None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Dot(theme::success()),
         _ => Mark::None,
     };
     let bar = tabs(

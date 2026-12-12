@@ -131,18 +131,20 @@ The tab lists what a fork goes through before it lands, and how each stands:
 
 | Check | Where it comes from |
 | --- | --- |
-| Rebase onto your branch | The last **Run checks** or merge from this window |
-| Project checks | The same run. The command beside it is the one coop said it ran, or `gate:` from `.agent/project.yaml` before any run |
+| Rebase onto your branch | The last **Run checks** or merge from this window, else the fork's last check run |
+| Each project check | The same run, one line per check with its name, command and result. Before any run, the fork's `last_checks` from `coop status --json`, else the project's `checks.list` |
 | Changes that need your review | What `coop fork review` flags in the change |
 | Uncommitted work | `coop fork ls` |
 
-Click the rebase or the project checks to read that step's output. **Run checks** runs
-`coop fork review <name> --stat --gate --json`: the verdict comes from its JSON, and the output
-from what coop prints on stderr as the checks run. A merge has no JSON form, so its output is
-split at the lines coop prints around the checks ("Running:", then "Merged fork").
+A `gate:` that names its checks (`lint: make lint`) gets one line per name. A one-command `gate:`
+gets one line, "Project checks".
 
-A project has one checks command, so there is one line for it. coop has no named checks to list
-one by one.
+Click the rebase or a check to read that step's output. **Run checks** runs
+`coop fork review <name> --stat --gate --json`: each check's result and time come from its
+`checks.list`, and its output from what coop prints on stderr as it runs. A merge has no JSON
+form, so its output is split at the lines coop prints for each check ("Running <name>: …" or
+"Running: …", then "✓ <name> passed in …" or "✗ <name> failed in …"). The fork's last check run,
+from a review or a merge outside this window, has results but no output.
 
 A run is kept for as long as the window is open. When the fork gets a newer commit, the tab says
 the run is out of date. A fork whose last run failed reads "Checks failed" in the list until then.
@@ -220,8 +222,8 @@ notification. Items already waiting when the window opens do not.
 - It does not hand a fork's agent your comments without you: coop has no command that sends a
   fork a message, so you paste them into its session.
 - It does not show the agent's reply to a comment. It shows whether the commented line changed.
-- It lists one project check, because coop runs one command as a project's checks.
-- It keeps a fork's check run only while the window is open. coop does not record one.
+- It keeps a fork's check output only while the window is open. coop records each check's result
+  and time (`last_checks`), not its output.
 - It does not delete a fork without merging it or merge with `--force`. Those stay in the
   terminal.
 - It does not stop or remove one of coop's own helper containers. coop starts and removes them

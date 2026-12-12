@@ -820,6 +820,7 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
             removed: number(status, "deletions") as u32,
             uncommitted: flag(status, "uncommitted"),
             updated: changed.map(fmt_ago).unwrap_or_default(),
+            last_checks: status.get("last_checks").and_then(LastChecks::from_json),
             ..Default::default()
         });
     }
@@ -2001,7 +2002,7 @@ fn apply_status(live: &Live, path: &str, line: &str) -> bool {
         upstream: text(b, "upstream"),
         ahead: list(b, "ahead").iter().map(|c| Ahead { sha: text(c, "id").chars().take(8).collect(), subject: text(c, "subject"), signed: flag(c, "signed"), at: time_of(c, "committed_at").unwrap_or(SystemTime::UNIX_EPOCH) }).collect(),
     });
-    let gate = v.get("checks").map(|c| text(c, "command")).unwrap_or_default();
+    let checks = v.get("checks").map(Check::list).unwrap_or_default();
     live.update(|parts| {
         if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
             if let Some((tasks, counts, decisions)) = tasks {
@@ -2014,7 +2015,7 @@ fn apply_status(live: &Live, path: &str, line: &str) -> bool {
             p.unsigned = branch.as_ref().is_some_and(|b| b.ahead.iter().any(|c| !c.signed));
             p.project.branch = branch;
             p.project.policy = policy;
-            p.project.gate = gate;
+            p.project.checks = checks;
             p.project.compose = has_services(path);
             p.running = running;
             p.project.loaded = true;
