@@ -30,17 +30,23 @@ var (
 	usesReadyPoll = 500 * time.Millisecond
 	// usesLogTail is how many of a producer's last log lines a failed start prints.
 	usesLogTail = 20
-	// usesProducerCommand is `coop up --serve` in the producer's checkout. Tests replace it.
-	usesProducerCommand = func(path string) (*exec.Cmd, error) {
-		cmd, err := serveChildCommand("up", "--serve")
-		if err != nil {
-			return nil, err
-		}
-		cmd.Dir = path
-		cmd.Env = append(os.Environ(), "COOP_REPO="+path)
-		return cmd, nil
-	}
+	// usesProducerCommand replaces producerUpCommand in tests; nil runs it.
+	usesProducerCommand func(path string) (*exec.Cmd, error)
 )
+
+// producerUpCommand is `coop up --serve` in the producer's checkout, or the test stand-in.
+func producerUpCommand(path string) (*exec.Cmd, error) {
+	if usesProducerCommand != nil {
+		return usesProducerCommand(path)
+	}
+	cmd, err := serveChildCmd("up", "--serve")
+	if err != nil {
+		return nil, err
+	}
+	cmd.Dir = path
+	cmd.Env = append(os.Environ(), "COOP_REPO="+path)
+	return cmd, nil
+}
 
 // startUses runs before coop up starts this project's services. It refuses dependencies nobody
 // approved, starts each `start: auto` one that is not running with its own `coop up --serve` in its
@@ -94,7 +100,7 @@ func startProducer(ctx context.Context, consumer string, use box.ResolvedUse) er
 		return err
 	}
 	defer logFile.Close()
-	cmd, err := usesProducerCommand(use.Path)
+	cmd, err := producerUpCommand(use.Path)
 	if err != nil {
 		return err
 	}
@@ -230,7 +236,7 @@ func (a *app) stopStartedProducers(repo string) error {
 				}
 			}
 		}
-		down, err := serveChildCommand("down")
+		down, err := serveChildCmd("down")
 		if err != nil {
 			errs = append(errs, err)
 			continue

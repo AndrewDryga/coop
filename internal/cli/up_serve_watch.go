@@ -45,15 +45,26 @@ var (
 	serveStableRun     = time.Minute      // a run this long starts the delay over
 	// serveWatchFileLimit bounds the files and folders one poll of serve.watch visits.
 	serveWatchFileLimit = 10000
-	// serveChildCommand is one child: this coop binary with args. Tests replace it.
-	serveChildCommand = func(args ...string) (*exec.Cmd, error) {
-		self, err := os.Executable()
-		if err != nil {
-			return nil, fmt.Errorf("locate the coop binary: %w", err)
-		}
-		return exec.Command(self, args...), nil
-	}
+	// serveChildCommand replaces newServeChild in tests; nil runs this coop binary.
+	serveChildCommand func(args ...string) (*exec.Cmd, error)
 )
+
+// serveChildCmd is one child: this coop binary with args, or the test stand-in.
+func serveChildCmd(args ...string) (*exec.Cmd, error) {
+	if serveChildCommand != nil {
+		return serveChildCommand(args...)
+	}
+	return newServeChild(args...)
+}
+
+// newServeChild reexecutes this coop binary as one dev-server child.
+func newServeChild(args ...string) (*exec.Cmd, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("locate the coop binary: %w", err)
+	}
+	return exec.Command(self, args...), nil
+}
 
 type serveWatch struct {
 	a        *app
@@ -251,7 +262,7 @@ type serveChild struct {
 // start runs this coop binary with args as a child. Its stdin is /dev/null: the box gets no terminal,
 // so a terminal's Ctrl-C reaches only this supervisor.
 func (w *serveWatch) start(args ...string) (*serveChild, error) {
-	cmd, err := serveChildCommand(args...)
+	cmd, err := serveChildCmd(args...)
 	if err != nil {
 		return nil, err
 	}
