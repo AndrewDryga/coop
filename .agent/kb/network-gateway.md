@@ -3,7 +3,7 @@ name: network-gateway
 description: the two helper containers that enforce a filtered run — controller (nftables) and guard (SNI/DNS) — how the helper image is built, what observation actually measures, and how cleanup seals a receipt
 subsystem: networking
 sources: [internal/runtime/docker.go, internal/runtime/docker_objects.go, internal/networkstate/execution_transitions.go, internal/runtime/docker_volume.go, internal/runtime/volume_exposure.go, internal/networkgateway/native_broker.go, internal/networkgateway/open_broker.go, internal/networkgateway/controller.go, internal/networkgateway/guard.go, internal/networkgateway/hello.go, internal/networkgateway/destination_linux.go, internal/networkgateway/resolver.go, internal/networkgateway/envoy.go, internal/networkgateway/proxy.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/networkgateway/ssh_route.go, internal/networkgateway/collector.go, internal/networkgateway/kernel_events.go, internal/networkgateway/clock.go, internal/networkgateway/clock_linux.go, internal/networkgateway/control.go, internal/networkgateway/identity.go, internal/networkgateway/observe.go, internal/networkgateway/alerts.go, internal/gatewayimage/image.go, internal/gatewayimage/image_test.go, internal/gatewayimage/Dockerfile, tools/gennetimage/main.go, cmd/coop-net/main.go, internal/box/filtered_launch.go, internal/box/filtered_cleanup.go, internal/box/launch_sections.go, internal/runtime/docker_lifecycle.go, internal/box/network_setup.go, internal/box/network_recover.go, internal/cli/boxsweep.go, internal/cli/net_cmd.go, internal/forkctl/host.go, internal/box/native_account.go, internal/cli/project_build.go]
-updated: 2026-12-03
+updated: 2026-12-11
 ---
 
 A filtered run adds two helper containers from one pinned image, both running `coop-net`
@@ -103,8 +103,23 @@ in an hour. Waiting is safe because the watch grants nothing. The kernel refuses
 not admitted, and leases expire in nft. A gateway image from before this status existed exits 1 for a
 down guard, so it gets the patience window too; the image is pinned per release, so that never
 happens in practice (`TestFilteredSlowDockerDoesNotEndHealthyWork`,
-`TestFilteredReportedProbeFailureEndsRunAfterThreeChecks`, `TestFilteredDockerPatienceEndsRun`,
+`TestFilteredWatchEndsTheRunOnThreeReportedFailures`, `TestFilteredWatchGivesDockerThreeMinutesAwake`,
 `TestFilteredWatchCountsOnlyTheGatewaysOwnDownStatus`).
+
+The patience is the host's run time, not the night's. Go's monotonic clock, which times it and the
+watch's tick and probe deadline, stops while the host sleeps: it is `mach_absolute_time` on darwin
+(`nanotime_trampoline` in the runtime's `sys_darwin_*.s`; `clock_gettime(3)` says it does not
+increment while asleep) and `CLOCK_MONOTONIC` on linux (`clock_gettime(2)`: it does not count a
+suspension). Only the wall clock (`CLOCK_REALTIME`) runs on. Docker (OrbStack) does not answer as the
+Mac goes to sleep, during its dark wakes or in the first seconds after it wakes, while Coop still
+runs, and on 2026-12-11 those moments of a six-hour sleep added up to the 3 minutes: every filtered
+box of an editor session ended 7 s after the wake ("failed 21 liveness checks in a row"). The watch
+now reads the wall clock (`filteredExecution.wallClock`, nil for the host's) after each probe; more
+than twice the longest awake turn (tick + two `filteredTopologyTimeout` + probe deadline, 26 s)
+between two readings is a sleep, which restarts `failingSince` and the unanswered count and leaves
+the reported count alone. Each wake gets the full 3 minutes, whether or not a clock stood still
+(`TestFilteredWatchOutlivesAHostThatSlept`, a synctest bubble with a wall clock moved alone). The
+real sleep has not been reproduced by an agent: that needs the owner's Mac put to sleep.
 
 Filtered project services use the same guard through a second, bounded listener on `:15444`.
 Compose puts only the approved service closure on an internal network and points standard HTTPS
@@ -467,6 +482,10 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-12-11 — a host sleep restarts the watch's Docker patience. Go's monotonic clock stops in a
+  sleep on darwin and linux (checked in the Go 1.27.5 runtime source and both clock_gettime pages),
+  so the moments Docker missed around a night added up and ended every filtered box after the wake
+  (task 2026-12-11-keep-filtered-boxes-running-when-the-host-sleeps).
 - 2026-12-03 — verified the arm64 gateway fetched signed indexes from the snapshot and matching packages from Ubuntu Ports when the snapshot package downloads returned HTTP 5xx.
 - 2026-11-30 — the host's gateway watch waits out a Docker that does not answer or whose client
   fails (3 min) and keeps three strikes for `coop-net watch`'s own down status (exit 3).

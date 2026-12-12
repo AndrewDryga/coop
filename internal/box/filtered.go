@@ -106,6 +106,7 @@ type filteredExecution struct {
 	identity            networkgateway.Identity
 	protected           []netip.Prefix
 	hostAddresses       func() ([]netip.Prefix, error) // nil uses live host inventory; fixtures own their topology
+	wallClock           func() time.Time               // nil reads the host's; a test moves it alone to stand for a host that slept
 	mu                  sync.Mutex                     // host callbacks serialize registry CAS, never runtime I/O
 	record              networkstate.Execution
 	ids                 map[string]string // role → the container ID this supervisor created
