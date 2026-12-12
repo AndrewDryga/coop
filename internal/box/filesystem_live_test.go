@@ -399,6 +399,58 @@ print('late secrets denied')`}})
 	}
 }
 
+// A key the host saves at 0600 after the box started must stay 0600: a box that widened it would let
+// the host's other accounts read it. The box still writes, truncates and removes late secrets, and
+// sets or narrows their mode, so key generators, installers, archives and package managers work;
+// testdata/filesystem_late_modes.py checks each of them.
+func TestFilesystemLateSecretModesRuntime(t *testing.T) {
+	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires an explicit installed client image and local Docker")
+	}
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile("testdata/filesystem_late_modes.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(filepath.Join(repo, "ready")); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		for _, name := range []string{"host.pem", ".env.host"} {
+			_ = os.WriteFile(filepath.Join(repo, name), []byte("inert late key"), 0600)
+		}
+		suid := filepath.Join(repo, "suid.pem")
+		_ = os.WriteFile(suid, []byte("inert late key"), 0755)
+		_ = os.Chmod(suid, 0755|os.ModeSetuid)
+		_ = os.WriteFile(filepath.Join(repo, "go"), nil, 0644)
+	}()
+	var output bytes.Buffer
+	var report FilesystemReport
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "1g", Pids: "256", CPUs: "1"}
+	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script), goruntime.GOOS}})
+	t.Log(output.String())
+	if report.Backend != "bpf" {
+		t.Fatalf("launch used %q protection: %s", report.Backend, report.Reason)
+	}
+	if info, err := os.Stat(filepath.Join(repo, "host.pem")); err != nil {
+		t.Error(err)
+	} else if info.Mode().Perm() != 0600 {
+		t.Errorf("the box changed the host key's mode from 600 to %o", info.Mode().Perm())
+	}
+	if code != 0 || err != nil || !bytes.Contains(output.Bytes(), []byte("late secret modes passed")) {
+		t.Fatalf("run code %d: %v", code, err)
+	}
+}
+
 // connect(2) and sendto(2) find a Unix socket by its path without opening it. A socket under a
 // hidden folder, served by a container outside the box, must refuse both, while a socket in an
 // ordinary folder still answers.

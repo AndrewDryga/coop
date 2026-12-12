@@ -14,8 +14,12 @@ typedef unsigned long long u64;
 #define UINT(name, val) int (*name)[val]
 #define TYPE(name, val) val *name
 
+typedef struct { u32 val; } kuid_t;
+typedef struct { u32 val; } kgid_t;
 struct super_block { unsigned int s_dev; } CORE;
-struct inode { unsigned short i_mode; struct super_block *i_sb; unsigned long i_ino; unsigned int i_nlink; } CORE;
+struct inode { unsigned short i_mode; kuid_t i_uid; kgid_t i_gid; struct super_block *i_sb; unsigned long i_ino; unsigned int i_nlink; } CORE;
+/* Newer kernels put ia_uid and ia_gid in anonymous unions; CO-RE finds them there by name. */
+struct iattr { unsigned int ia_valid; unsigned short ia_mode; kuid_t ia_uid; kgid_t ia_gid; } CORE;
 struct qstr { const unsigned char *name; } CORE;
 struct dentry { struct inode *d_inode; struct dentry *d_parent; struct qstr d_name; } CORE;
 struct path { struct dentry *dentry; } CORE;
@@ -49,9 +53,13 @@ extern void bpf_task_release(struct task_struct *) __attribute__((section(".ksym
 #define MOVE 2
 #define STAT 4
 /* The operation can neither reveal the object's bytes nor give it another name: a write-only open, a
- * truncate, a metadata change, a create or a remove. Only these reach a file named like a secret that
- * the launch did not capture (see access). */
+ * truncate, a metadata change that grants no access, a create or a remove. Only these reach a file
+ * named like a secret that the launch did not capture (see access). */
 #define BLIND 8
+/* struct iattr's ia_valid bits, from include/linux/fs.h. */
+#define ATTR_MODE 1
+#define ATTR_UID 2
+#define ATTR_GID 4
 /* Hook verdicts beyond allow (1) and deny (0): deny with ENODATA or EOPNOTSUPP instead of EACCES. */
 #define QUIET_NODATA 2
 #define QUIET_NOTSUP 3
@@ -423,8 +431,9 @@ NOINLINE int access(struct dentry *d, int operation, struct policy *policy) {
     struct path_context p = {policy->paths, s, {SEED_A, SEED_B, c.root, 0}, c.depth, operation, 0};
     if (loop(MAX_DEPTH, path_step, &p, 0) < 0 || p.denied) return denied(d, operation, 5);
     /* A file named like a secret that the launch did not capture, such as a key the host saved after
-     * the box started. The box may create, write, truncate, change or remove one, so installs and
-     * generators keep working, but never read it or give it another name. */
+     * the box started. The box may create, write, truncate or remove one, and set or narrow its mode,
+     * so installs and generators keep working, but never read it, give it another name, add a
+     * permission bit or change its owner or group. */
     if (c.named && !blind) return denied(d, operation, 6);
     return (owner_alive(policy->id) && owner_alive(0));
 }
@@ -462,7 +471,19 @@ HOOK(file_receive, 1) { struct file *f = (void *)ctx[0]; return file_access(f, o
 /* Private writable mappings are copy-on-write, not mutations of the file. */
 HOOK(mmap_file, 4) { return file_access((void *)ctx[0], (ctx[2] & 2) && (ctx[3] & 1) ? WRITE : 0, policy); }
 HOOK(file_mprotect, 3) { struct vm_area_struct *v = (void *)ctx[0]; return file_access(v->vm_file, (ctx[2] & 2) && (v->vm_flags & 8) ? WRITE : 0, policy); }
-HOOK(inode_setattr, 3) { return access((void *)ctx[1], WRITE|BLIND, policy); }
+/* A late 0600 host key made 0644, or given to another owner or group, is readable by other host
+ * accounts. A change that adds no permission bit and keeps the owner and group stays BLIND: chmod
+ * 600, install -m 600, sizes, times and the kernel's suid clearing on write, which arrives as a
+ * narrower mode. Docker binds are not idmapped, so ia_uid and i_uid count in the same ids. */
+INLINE int grants_nothing(struct dentry *d, struct iattr *attr) {
+    struct inode *inode = d ? d->d_inode : 0;
+    if (!inode || !attr) return 0;
+    u32 valid = attr->ia_valid;
+    if ((valid & ATTR_MODE) && (attr->ia_mode & ~inode->i_mode & 07777)) return 0;
+    if ((valid & ATTR_UID) && attr->ia_uid.val != inode->i_uid.val) return 0;
+    return !((valid & ATTR_GID) && attr->ia_gid.val != inode->i_gid.val);
+}
+HOOK(inode_setattr, 3) { struct dentry *d = (void *)ctx[1]; return access(d, WRITE | (grants_nothing(d, (void *)ctx[2]) ? BLIND : 0), policy); }
 HOOK(inode_unlink, 2) { return access((void *)ctx[1], MOVE|BLIND, policy); }
 HOOK(inode_rmdir, 2) { return access((void *)ctx[1], MOVE|BLIND, policy); }
 HOOK(inode_link, 3) { return access((void *)ctx[0], MOVE, policy) && access((void *)ctx[2], MOVE, policy); }

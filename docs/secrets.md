@@ -552,7 +552,16 @@ runs, it checks every file the box opens against the built-in list. As a result:
   overwrite, truncate or delete such a file, so installers and key generators keep working. The
   box can't read the file, rename it, or rename another file to a matching filename. So a tool in
   the box that saves a new secret by writing a temporary file and renaming it fails with
-  `Permission denied`. Writing the file directly under its final name works.
+  `Permission denied`. Writing the file directly under its final name works. `unzip` also opens
+  each file it extracts for reading, so it can't extract such a file.
+- The box can set such a file's permissions to the ones it has or fewer, as `chmod 600` and
+  `install -m 600` do, but it can't add a permission with `chmod` or change the file's owner or
+  group. A tool that creates the file and then adds permissions with `chmod`, such as
+  `install -m 644` or `rsync --inplace`, fails with `Permission denied`. Tools that create the file
+  with its final permissions, such as `ssh-keygen`, `cp`, `tar -x`, `npm install` and
+  `pip install`, work. ACLs are not checked: on Linux, `setfacl` can still add permissions, and so
+  can `cp -p`, which copies them as an ACL. Docker's file share on a Mac has no ACLs, so there
+  `cp -p` fails, and `chown` on such a file fails even when it names the owner the box shows.
 - Inside a hidden folder, the box can't create a file or folder, or move a file in.
 - Restart the affected agent or service after you change `.coopignore`, create a file that only
   `.coopignore` hides, create a hidden folder, mark an already-public file or folder as secret, or

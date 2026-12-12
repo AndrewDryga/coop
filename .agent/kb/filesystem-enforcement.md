@@ -2,8 +2,8 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-12-10
+sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
+updated: 2026-12-11
 ---
 
 ## Selection and policy
@@ -156,9 +156,27 @@ EACCES or a "not found" error but stops at EPERM, which ended `pnpm exec` and `e
 tracked file under a hidden folder as deleted. Secret reads, xattr/ACL/`fileattr` metadata
 and endpoint mutations are denied; .coopignore is readable but cannot be changed, including through
 aliases. A file the launch did not capture but whose name is on the built-in list (reason 6) can be
-created, written, truncated or removed (BLIND), never read, linked or renamed to: `inode_rename`
+created, written, truncated, removed or narrowed (BLIND), never read, linked or renamed to: `inode_rename`
 passes no BLIND, since a box could map a file, rename it onto `.env` and read the host's later
-in-place writes through the mapping (no hook runs on a page fault; owner decision, audit FT-1). `inode_getattr` alone lets a hidden non-directory leaf through (operation `STAT`), because
+in-place writes through the mapping (no hook runs on a page fault; owner decision, audit FT-1).
+`inode_setattr` passes BLIND only when `grants_nothing` finds the change adds no permission bit
+(`ia_mode & ~i_mode & 07777`, from the `struct iattr` in ctx[2]) and keeps the inode's uid and gid
+(owner decision 2026-12-11): a box `chmod 644` turned a late 0600 host key 0644 on the Mac host
+(reproduced live). Sizes, times and the suid clearing on write (notify_change turns ATTR_KILL_SUID
+into a narrower ATTR_MODE before the hook; a guard that refused every ATTR_MODE failed that write
+live) still pass. The comparison assumes no idmapped mount; Coop refuses userns daemons and Docker
+binds are not idmapped. The loader refuses a kernel whose third `inode_setattr` argument is not a
+`struct iattr`. Measured (`TestFilesystemLateSecretModesRuntime`, rsync in a test image that adds it
+to coop-box): `install -m 644`, `cp -p` and `rsync --inplace` create 0600, then widen with chmod,
+and now fail; `tar -xp` clears its umask and creates the archived mode at once; npm extracts with
+`noChmod`; `unzip` already failed (its only fopen mode is "w+b", O_RDWR) and plain `rsync` already
+failed at its rename. Docker on a Mac shows every shared file as owned by the caller while the inode
+keeps another uid, so there even a no-op `chown` is refused; the Mac never applies an owner change
+anyway. `inode_set_acl` stays BLIND, an accepted gap: on ext4/xfs a minimal access ACL rewrites
+`i_mode` without notify_change, so `setfacl` and coreutils `cp -p` (which sets the ACL before any
+chmod, measured by the earlier ptrace trace) can still widen a late secret there. The box can also
+remove a late key and create the name again at 0644, or create it before the host does.
+`inode_getattr` alone lets a hidden non-directory leaf through (operation `STAT`), because
 tools stat every listed name and Terraform refuses a module folder otherwise. An LSM hook can only
 allow or deny, so it cannot report the mount backend's empty-file size: stat shows the real size,
 times, mode, owner and link count. Hidden ancestors, hidden directories, a dead owner and a missing
@@ -314,6 +332,12 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
 
+- 2026-12-11 — `inode_setattr` refuses a chmod that adds a permission bit and a chown/chgrp to
+  another uid/gid on late secrets (owner decision, task 2026-12-10-decide-whether-the-box-may-chmod-a-late-secret-n).
+  Reproduced first on OrbStack: a box `chmod 644` made the host's late 0600 key 0644.
+  `TestFilesystemLateSecretModesRuntime` fails against the old filter and against each of the three
+  clauses removed; the whole `^TestFilesystem` live suite passes on OrbStack (kernel 7.2) with the
+  change (the benchmark and the crash test's child skip, as always).
 - 2026-12-10 — denies return EACCES instead of EPERM so PATH searches pass over hidden folders;
   `TestFilesystemPolicyOperationsRuntime` pins `env` and Node's spawn plus Git's no-deletion view.
 - 2026-11-27 — after review of the entry below: the listener's stop is deferred before the

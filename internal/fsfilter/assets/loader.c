@@ -98,6 +98,7 @@ static int validate_hooks(void) {
         }
         if (!strcmp(hook->name, "inode_link") && !pointer_to(btf, btf_params(proto)[2].type, "dentry")) goto done;
         if (!strcmp(hook->name, "inode_rename") && !pointer_to(btf, btf_params(proto)[3].type, "dentry")) goto done;
+        if (!strcmp(hook->name, "inode_setattr") && !pointer_to(btf, btf_params(proto)[2].type, "iattr")) goto done;
     }
     result = 0;
 done:

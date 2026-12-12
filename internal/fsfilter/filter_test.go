@@ -58,6 +58,44 @@ func TestGuardsPassBlindOnlyWhereNothingIsRevealed(t *testing.T) {
 	}
 }
 
+// A box may set or narrow the mode of a secret-named file the launch did not capture, but never add a
+// permission bit or change its owner or group: chmod 644 on a key the host saved at 0600 would let the
+// host's other accounts read it. The loader refuses a kernel whose hook passes no iattr to read.
+func TestSetattrPassesBlindOnlyWhenItGrantsNothing(t *testing.T) {
+	source := guardSource(t)
+	if hook := guardHooks(t)["inode_setattr"]; !strings.Contains(hook, "WRITE | (grants_nothing(d, (void *)ctx[2]) ? BLIND : 0)") {
+		t.Errorf("inode_setattr passes BLIND without asking what the change grants:%s", hook)
+	}
+	// The kernel's values, from include/linux/fs.h.
+	for _, define := range []string{"#define ATTR_MODE 1\n", "#define ATTR_UID 2\n", "#define ATTR_GID 4\n"} {
+		if !strings.Contains(source, define) {
+			t.Errorf("filter.c lacks %q", define)
+		}
+	}
+	start := strings.Index(source, "INLINE int grants_nothing(")
+	if start < 0 {
+		t.Fatal("grants_nothing not found in filter.c")
+	}
+	body, _, _ := strings.Cut(source[start:], "\n}\n")
+	for _, check := range []string{
+		"if (!inode || !attr) return 0;",
+		"if ((valid & ATTR_MODE) && (attr->ia_mode & ~inode->i_mode & 07777)) return 0;",
+		"if ((valid & ATTR_UID) && attr->ia_uid.val != inode->i_uid.val) return 0;",
+		"return !((valid & ATTR_GID) && attr->ia_gid.val != inode->i_gid.val);",
+	} {
+		if !strings.Contains(body, check) {
+			t.Errorf("grants_nothing lacks %q:\n%s", check, body)
+		}
+	}
+	loader, err := os.ReadFile(filepath.Join("assets", "loader.c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(loader), `if (!strcmp(hook->name, "inode_setattr") && !pointer_to(btf, btf_params(proto)[2].type, "iattr")) goto done;`) {
+		t.Error("the loader does not check that inode_setattr's third argument is a struct iattr")
+	}
+}
+
 // The live name check knows a file by its own name only. No folder name exempts what it holds, .git
 // included: the box can rename any folder into one (mv sub .git/sub) and read a secret the host saved
 // under it after launch.
