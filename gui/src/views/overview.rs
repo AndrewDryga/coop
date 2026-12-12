@@ -379,6 +379,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let oldest = needs.iter().filter_map(|n| n.since).min();
     let needs_caption = match (needs.len(), oldest) {
         (0, _) => "Nothing waits for you".to_string(),
+        (_, Some(at)) if needs.iter().any(|n| n.since.is_none()) => format!("oldest known {}", fmt_ago(at)),
         (_, Some(at)) => format!("oldest {}", fmt_ago(at)),
         _ => "waiting for a person".to_string(),
     };

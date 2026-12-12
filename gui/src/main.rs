@@ -1424,7 +1424,8 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     check("All projects clears the scope", scope(cx).is_all());
     click(cx, 100.0, 179.0);
     check("a click on Tasks in the rail opens the Tasks page", state(cx).0 == Page::Tasks);
-    click(cx, 400.0, 185.0);
+    snap(cx, "task-card");
+    click(cx, 400.0, 226.0);
     check("a click on a task card opens its detail", state(cx).1);
     click(cx, 1404.0, 45.0);
     check("the close button closes the detail", !state(cx).1);

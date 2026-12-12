@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/ui.rs, gui/src/views/lightbox.rs]
+sources: [gui/src/controls.rs, gui/src/input.rs, gui/src/main.rs, gui/src/ui.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs]
 updated: 2026-12-12
 ---
 
@@ -44,7 +44,15 @@ for background loop controls and `phases.ready` for the progress meter. A candid
 can be stale or conflicting. The older `tasks.done` count includes work still in
 review. Activity alone cannot establish that a fork answered a change request.
 
+The demo and live reader share `Fork::review_need` and `World::shipped_in`.
+Keep a reviewed assignment open in the parent until Merge. Only commits that
+close tasks belong in Shipped. A reply to a review can advance the branch
+without closing another task. Review reads the newest commit first. An active
+check keeps its output, while a saved result for that commit supersedes the
+window's finished run for an older revision.
+
 ## Changelog
+- 2026-12-12 — compared the demo at minimum size with the fork diff, simulated cancellation and repeated review, and replayed saved checks.
 - 2026-12-12 — verified the fork facts against the CLI projection and native replay.
 - 2026-12-12 — traced fork fixes from command hints to the host terminal and checked shared conversation routing.
 - 2026-12-12 — checked wrap boundaries, drag capture and timeline waits against the GPUI and Coop readers.

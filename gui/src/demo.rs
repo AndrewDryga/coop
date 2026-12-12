@@ -82,7 +82,8 @@ fn docs_for(t: &Task, project: &str) -> TaskDocs {
     ];
     for i in 0..t.total as usize {
         let mark = if (i as u32) < t.done { "x" } else { " " };
-        subtasks.push_str(&format!("- [{mark}] {}\n", steps[i % steps.len()]));
+        let title = t.subtasks.get(i).map(|s| s.1.as_str()).unwrap_or(steps[i % steps.len()]);
+        subtasks.push_str(&format!("- [{mark}] {title}\n"));
     }
     let body = format!(
         "# {title}\n\n## Problem\n\n{project} does not do this today. A user reported it, and the code path that should handle it returns early.\n\n## Acceptance\n\n- The reported case passes in a test that fails before the change.\n- The failure path has its own test.\n- Not done: a change that only silences the error.\n\n## Approach\n\nKeep the change inside the owning package. Reuse the existing helper before adding a new one.\n\n## Subtasks\n\n{subtasks}",
@@ -91,13 +92,6 @@ fn docs_for(t: &Task, project: &str) -> TaskDocs {
     if let Some(docs) = &t.docs {
         let mut docs = docs.clone();
         if let Some((body, _)) = docs.task.rsplit_once("\n## Subtasks\n") {
-            if !t.subtasks.is_empty() {
-                subtasks.clear();
-                for (i, (_, title)) in t.subtasks.iter().enumerate() {
-                    let mark = if i < t.done as usize { "x" } else { " " };
-                    subtasks.push_str(&format!("- [{mark}] {title}\n"));
-                }
-            }
             docs.task = format!("{body}\n## Subtasks\n\n{subtasks}");
         }
         docs.state = match t.state {
@@ -210,7 +204,7 @@ fn work_lines(project: &str) -> &'static [&'static str] {
 }
 
 const GATE: &[&str] = &["make check", "make lint", "make test"];
-const REVIEW: &[&str] = &["Reviewer reads the diff: 4 files, +212 −38", "Reviewer checks the failure-path test", "Reviewer: no findings"];
+const REVIEW: &[&str] = &["Reviewer reads the diff", "Reviewer checks the failure-path test", "Reviewer: no findings"];
 
 /// The simulation's state for one box-to-destination path.
 struct Wire {
@@ -346,7 +340,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         }
     };
     // The last check runs coop keeps for a fork: a review that passed, a merge whose checks failed.
-    let last = |project: &str, kind: &str, mins: u64, failed: bool| {
+    let last = |project: &str, f: &Fork, kind: &str, mins: u64, failed: bool| {
         let list: Vec<Check> = demo_checks(project)
             .into_iter()
             .enumerate()
@@ -356,23 +350,27 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                 Check { state, exit, ms: Some(14_000 + i as u64 * 61_000), ..c }
             })
             .collect();
-        Some(LastChecks { at: Some(ago(mins * 60)), kind: kind.into(), commit: "4f1c2a9e0b7d".into(), passed: !failed, list })
+        Some(LastChecks {
+            at: Some(ago(mins * 60)),
+            kind: kind.into(),
+            commit: fork_sha(&f.name, f.done.saturating_sub(1) as usize, false),
+            passed: !failed,
+            list,
+        })
     };
     projects[0].forks = vec![
         fork("atlas-api", "quota", "claude@work", "ready", false, true, "41 minutes ago", 3),
         fork("atlas-api", "search", "codex@personal", "running", true, false, "just now", 3),
     ];
     projects[1].forks = vec![fork("ledger", "csv-export", "codex@work", "idle", false, false, "2 hours ago", 2)];
-    projects[2].forks = vec![Fork {
-        uncommitted: true,
-        error: "iteration failed 5 times since the last success".into(),
-        last_checks: last("orbit-web", "merge", 26 * 60, true),
-        ..fork("orbit-web", "calendar", "claude@personal", "failed", false, false, "yesterday", 1)
-    }];
-    projects[3].forks = vec![Fork {
-        last_checks: last("dispatch", "review", 44, false),
-        ..fork("dispatch", "leases", "grok@default", "running", true, false, "just now", 4)
-    }];
+    let mut calendar = fork("orbit-web", "calendar", "claude@personal", "failed", false, false, "yesterday", 1);
+    calendar.uncommitted = true;
+    calendar.error = "iteration failed 5 times since the last success".into();
+    calendar.last_checks = last("orbit-web", &calendar, "merge", 26 * 60, true);
+    projects[2].forks = vec![calendar];
+    let mut leases = fork("dispatch", "leases", "grok@default", "running", true, false, "just now", 4);
+    leases.last_checks = last("dispatch", &leases, "review", 44, false);
+    projects[3].forks = vec![leases];
     let ahead = |subject: &str, signed: bool, mins: u64, rng: &mut Rng| Ahead {
         sha: sha(rng),
         subject: subject.into(),
@@ -401,42 +399,58 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     let cal_task = projects[2].tasks.iter_mut().find(|t| t.state == TaskState::Blocked).unwrap();
     cal_task.docs.as_mut().unwrap().decision = "# Decision: which date library?\n\n## Why it is blocked\n\nThe calendar needs time zone math. The project has no date library today, and adding one is a dependency the owner approves.\n\n## Options\n\n- **A.** Temporal, with the polyfill until Safari ships it.\n- **B.** date-fns with date-fns-tz.\n\n## Recommendation\n\nA. The polyfill is removed later with no code change, and B's time zone add-on is a second dependency.".into();
     let cal_id = cal_task.id.clone();
+    // Assigned work remains open in the project until its fork merges.
+    for p in &mut projects {
+        for f in &mut p.forks {
+            for assignment in &mut f.tasks {
+                let t = if let Some(t) = p.tasks.iter_mut().find(|t| t.title == assignment.title) {
+                    assignment.id.clone_from(&t.id);
+                    t
+                } else {
+                    let mut t = task(&day_ago(0), &assignment.title, TaskState::InProgress, 0, 0);
+                    t.id.clone_from(&assignment.id);
+                    t.path = format!("{}/.agent/tasks/{}", p.path, t.id);
+                    p.tasks.push(t);
+                    p.tasks.last_mut().unwrap()
+                };
+                t.state = TaskState::InProgress;
+                t.waits = None;
+                t.fork = Some(f.name.clone());
+                t.phase.clone_from(&assignment.phase);
+                t.subtasks.clone_from(&assignment.subtasks);
+                t.total = t.subtasks.len() as u32;
+                t.done = t.subtasks.iter().filter(|s| s.0).count() as u32;
+                t.docs = Some(docs_for(t, &p.name));
+            }
+        }
+    }
     enrich(&mut projects);
     for p in &mut projects {
         p.recount();
     }
     w.projects = projects;
 
-    let run = |id: &str,
-               project: &str,
-               kind,
-               title: &str,
-               step: &str,
-               target: &str,
-               mins: u64,
-               tokens: u64,
-               cost: f32,
-               progress,
-               peers: Vec<Peer>| Run {
-        id: id.into(),
-        project: project.into(),
-        kind,
-        name: String::new(),
-        agent: agent_of(target),
-        title: title.into(),
-        step: step.into(),
-        target: target.into(),
-        started: Some(ago(mins * 60 + 17)),
-        tokens: Some(tokens),
-        cost: Some(cost),
-        last: String::new(),
-        progress,
-        egress: "filtered".into(),
-        peers,
-        task: String::new(),
-        load: Series::default(),
-        loading: false,
-    };
+    let run =
+        |id: &str, project: &str, kind, title: &str, step: &str, target: &str, mins: u64, tokens: u64, cost: f32, peers: Vec<Peer>| Run {
+            id: id.into(),
+            project: project.into(),
+            kind,
+            name: String::new(),
+            agent: agent_of(target),
+            title: title.into(),
+            step: step.into(),
+            target: target.into(),
+            started: Some(ago(mins * 60 + 17)),
+            tokens: Some(tokens),
+            cost: Some(cost),
+            last: String::new(),
+            progress: None,
+            egress: "filtered".into(),
+            peers,
+            task: String::new(),
+            load: Series::default(),
+            loading: false,
+        };
     // The roles of coop's own frontier preset: two that only read, one that may edit.
     let peer = |role: &str, mode: RoleMode, target: &str| Peer { role: role.into(), mode, target: target.into(), busy: false };
     w.runs = vec![
@@ -450,7 +464,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             38,
             1_840_000,
             6.42,
-            Some((3, 7)),
             vec![peer("critic", RoleMode::Consult, "codex:gpt-6.1-sol/xhigh"), peer("fast", RoleMode::Delegate, "codex:gpt-6-luna/xhigh")],
         ),
         run(
@@ -463,7 +476,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             12,
             610_000,
             2.18,
-            Some((1, 4)),
             vec![
                 peer("thinker", RoleMode::Consult, "claude:fable-5.2/xhigh"),
                 peer("critic", RoleMode::Consult, "codex:gpt-6.1-sol/xhigh"),
@@ -480,7 +492,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             64,
             2_930_000,
             11.07,
-            Some((4, 5)),
             vec![],
         ),
         run(
@@ -493,22 +504,9 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             27,
             980_000,
             1.96,
-            Some((5, 7)),
             vec![],
         ),
-        run(
-            "e7a0",
-            "orbit-web",
-            RunKind::Editor,
-            "Editor session",
-            "turn 14",
-            "claude:opus-5.5/high@personal",
-            96,
-            420_000,
-            3.31,
-            None,
-            vec![],
-        ),
+        run("e7a0", "orbit-web", RunKind::Editor, "Editor session", "turn 14", "claude:opus-5.5/high@personal", 96, 420_000, 3.31, vec![]),
     ];
     for (r, name) in w.runs.iter_mut().zip(["loop", "loop", "fork search", "fork leases", "editor"]) {
         r.name = name.into();
@@ -518,14 +516,17 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     w.runs[2].last = "Edit internal/search/indexer.go".into();
     w.runs[3].last = GATE[1].into();
     w.runs[4].last = "Edit src/components/FilterBar.tsx".into();
-    for (pi, ti) in [(0usize, 0usize), (0, 2), (1, 0), (3, 0)] {
-        let worker = match (pi, ti) {
-            (0, 0) => "claude · loop",
-            (0, 2) => "codex · fork search",
-            (1, 0) => "codex · loop",
-            _ => "grok · fork leases",
-        };
-        w.projects[pi].tasks[ti].worker = Some(worker.into());
+    for run in &mut w.runs {
+        if let Some(t) = w
+            .projects
+            .iter_mut()
+            .find(|p| p.name == run.project)
+            .and_then(|p| p.tasks.iter_mut().find(|t| t.title == run.title && t.state == TaskState::InProgress))
+        {
+            t.worker = Some(format!("{} · {}", run.agent, run.name));
+            run.task.clone_from(&t.id);
+            run.progress = Some((t.done, t.total));
+        }
     }
 
     w.needs = vec![
@@ -539,17 +540,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             argv: vec!["coop".into(), "tasks".into(), "unblock".into(), key_id.clone(), "A".into()],
             task: Some(key_id),
             fork: None,
-        },
-        Need {
-            kind: NeedKind::Review,
-            title: "Fork quota is ready to merge".into(),
-            project: "atlas-api".into(),
-            detail: "+212 −38 · 3 tasks done · reviewed 41 minutes ago".into(),
-            since: Some(ago(41 * 60)),
-            action: "Review",
-            argv: words("coop fork review quota"),
-            task: None,
-            fork: Some("quota".into()),
         },
         Need {
             kind: NeedKind::Blocked,
@@ -585,6 +575,12 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             fork: None,
         },
     ];
+
+    let mut reviews = w.projects.iter().flat_map(|p| p.forks.iter().filter_map(|f| f.review_need(&p.name)));
+    if let Some(first) = reviews.next() {
+        w.needs.insert(1, first);
+    }
+    w.needs.extend(reviews);
 
     w.net.sources = w
         .runs
@@ -823,13 +819,16 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         w.shipped.push(shipped(project, text, &tag, ago(*secs)));
     }
     let today = local_day(SystemTime::now());
-    let counts = [6, 9, 4, 3, 11, 13, 8, 10, 15, 5, 4, 12, 14, 7];
     w.days = (0..14).map(|i| day_label(today - 13 + i)).collect();
-    for (pi, p) in w.projects.iter_mut().enumerate() {
-        // Split each day's count between the four projects.
-        p.shipped = counts.iter().map(|c| [c * 2 / 5, c / 4, c - c * 2 / 5 - c / 4 - c / 5, c / 5][pi]).collect();
+    for p in &w.projects {
+        for t in p.tasks.iter().filter(|t| t.state == TaskState::Done) {
+            let Some(at) = t.more.changed else { continue };
+            w.shipped.push(Shipped { task: t.id.clone(), ..shipped(&p.name, &t.title, &sha(rng), at) });
+        }
     }
+    w.shipped.sort_by_key(|c| std::cmp::Reverse(c.at));
     refresh_blocked(&mut w);
+    unsigned_needs(&mut w, SystemTime::now());
     (w, links)
 }
 
@@ -860,7 +859,7 @@ fn refresh_blocked(w: &mut World) {
 impl Sim {
     /// Advances the world by `dt` seconds to app-clock time `t`. The clock is a
     /// parameter so the first frame can start with two minutes of history.
-    fn step(&mut self, w: &mut World, dt: f32, t: f64) {
+    fn step(&mut self, w: &mut World, dt: f32, t: f64, history: bool) {
         let wall = SystemTime::now() - Duration::from_secs_f64((now() - t).max(0.0));
         let rng = &mut self.rng;
 
@@ -988,8 +987,16 @@ impl Sim {
             }
         }
 
-        // Agents: tokens climb, the newest action changes, loops move through steps.
-        for i in 0..w.runs.len() {
+        if newly_blocked {
+            refresh_blocked(w);
+        }
+        // Backfill charts without finishing people's example tasks before the first frame.
+        if history {
+            return;
+        }
+
+        // A fork worker can leave the list when it finishes its last assignment.
+        for i in (0..w.runs.len()).rev() {
             if let Some(tok) = &mut w.runs[i].tokens {
                 let add = (rng.range(200.0, 2600.0) * dt) as u64;
                 *tok += add;
@@ -1021,23 +1028,28 @@ impl Sim {
                 continue;
             }
             let project = w.runs[i].project.clone();
-            let title = w.runs[i].title.clone();
+            let task = w.runs[i].task.clone();
             match step.as_str() {
                 "work" => {
                     w.runs[i].step = "gate".into();
                     w.runs[i].last = GATE[0].into();
                     self.timers[slot] = rng.range(7.0, 12.0);
-                    tick_subtask(w, &project, &title, false);
+                    tick_subtask(w, &project, &task, false);
                 }
                 "gate" => {
                     w.runs[i].step = "review".into();
                     w.runs[i].last = REVIEW[0].into();
                     self.timers[slot] = rng.range(7.0, 11.0);
-                    tick_subtask(w, &project, &title, false);
+                    tick_subtask(w, &project, &task, false);
                 }
                 _ => {
-                    // Review passed: the commit lands and the loop takes the next task.
-                    tick_subtask(w, &project, &title, true);
+                    tick_subtask(w, &project, &task, true);
+                    if w.runs[i].kind == RunKind::Fork {
+                        let name = w.runs[i].name.trim_start_matches("fork ").to_owned();
+                        finish_fork(w, &project, &name, wall);
+                        continue;
+                    }
+                    let title = w.runs[i].title.clone();
                     let tag = sha(rng);
                     if w.runs[i].kind == RunKind::Loop
                         && let Some(branch) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut())
@@ -1046,31 +1058,24 @@ impl Sim {
                         // The oldest ones count as pushed, so the list stays short.
                         branch.ahead.truncate(8);
                     }
-                    w.shipped.insert(0, shipped(&project, &title, &tag, wall));
+                    w.shipped.insert(0, Shipped { task: task.clone(), ..shipped(&project, &title, &tag, wall) });
                     w.shipped.truncate(120);
-                    if let Some(day) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.shipped.last_mut()) {
-                        *day += 1;
-                    }
                     self.commits += 1;
-                    let worker = finish_task(w, &project, &title);
-                    let next = next_task(w, &project, worker, rng);
+                    let worker = finish_task(w, &project, &task);
+                    let (id, next, total) = next_task(w, &project, worker, rng);
+                    w.runs[i].task = id;
                     w.runs[i].title = next;
+                    w.runs[i].progress = (total > 0).then_some((0, total));
                     w.runs[i].step = "work".into();
                     w.runs[i].last = work_lines(&project)[0].into();
-                    if let Some((d, n)) = &mut w.runs[i].progress {
-                        *d += 1;
-                        if *d >= *n {
-                            *n += 3;
-                        }
-                    }
                     self.timers[slot] = rng.range(26.0, 48.0);
                 }
             }
         }
         for i in 0..w.runs.len() {
             if w.runs[i].step == "work" && rng.chance(0.012) {
-                let (project, title) = (w.runs[i].project.clone(), w.runs[i].title.clone());
-                tick_subtask(w, &project, &title, false);
+                let (project, task) = (w.runs[i].project.clone(), w.runs[i].task.clone());
+                tick_subtask(w, &project, &task, false);
             }
         }
 
@@ -1088,9 +1093,6 @@ impl Sim {
                 );
             }
         }
-        if newly_blocked {
-            refresh_blocked(w);
-        }
         unsigned_needs(w, wall);
         land_rounds(w, t, wall);
     }
@@ -1101,16 +1103,19 @@ fn unsigned_needs(w: &mut World, at: SystemTime) {
     for p in &w.projects {
         let unsigned = p.branch.as_ref().map(|b| b.unsigned()).unwrap_or(0);
         let have = w.needs.iter().position(|n| n.kind == NeedKind::Unsigned && n.project == p.name);
+        let title = |n| {
+            if n == 1 { "1 commit on main waits for your signature".into() } else { format!("{n} commits on main wait for your signature") }
+        };
         match (unsigned, have) {
             (0, Some(i)) => {
                 w.needs.remove(i);
             }
-            (n, Some(i)) => w.needs[i].title = format!("{n} {} on main wait for your signature", if n == 1 { "commit" } else { "commits" }),
+            (n, Some(i)) => w.needs[i].title = title(n),
             (n, None) if n > 0 => w.needs.insert(
                 1.min(w.needs.len()),
                 Need {
                     kind: NeedKind::Unsigned,
-                    title: format!("{n} {} on main wait for your signature", if n == 1 { "commit" } else { "commits" }),
+                    title: title(n),
                     project: p.name.clone(),
                     detail: "Made in a box, which holds no signing key".into(),
                     since: Some(at),
@@ -1130,22 +1135,33 @@ fn push_event(log: &mut VecDeque<NetEvent>, e: NetEvent) {
     log.truncate(160);
 }
 
-fn tick_subtask(w: &mut World, project: &str, title: &str, all: bool) {
+fn tick_subtask(w: &mut World, project: &str, id: &str, all: bool) {
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
     let name = p.name.clone();
-    if let Some(t) = p.tasks.iter_mut().find(|t| t.title == title && t.state == TaskState::InProgress) {
+    if let Some(t) = p.tasks.iter_mut().find(|t| t.id == id && t.state == TaskState::InProgress) {
         t.done = if all { t.total } else { (t.done + 1).min(t.total.saturating_sub(1)) };
         t.more.changed = Some(SystemTime::now());
+        for (i, step) in t.subtasks.iter_mut().enumerate() {
+            step.0 = i < t.done as usize;
+        }
+        if let Some(run) = w.runs.iter_mut().find(|r| r.project == project && r.task == id) {
+            run.progress = (t.total > 0).then_some((t.done, t.total));
+        }
+        if let Some(a) = p.forks.iter_mut().flat_map(|f| &mut f.tasks).find(|a| a.id == id) {
+            a.subtasks.clone_from(&t.subtasks);
+        }
         t.docs = Some(docs_for(t, &name));
     }
 }
 
-fn finish_task(w: &mut World, project: &str, title: &str) -> Option<String> {
+fn finish_task(w: &mut World, project: &str, id: &str) -> Option<String> {
     let p = w.projects.iter_mut().find(|p| p.name == project)?;
     let name = p.name.clone();
-    let i = p.tasks.iter().position(|t| t.title == title && t.state == TaskState::InProgress)?;
+    let i = p.tasks.iter().position(|t| t.id == id && t.state == TaskState::InProgress)?;
     let mut t = p.tasks.remove(i);
     let worker = t.worker.take();
+    t.fork = None;
+    t.phase.clear();
     t.state = TaskState::Done;
     t.done = t.total;
     t.more.changed = Some(SystemTime::now());
@@ -1153,11 +1169,15 @@ fn finish_task(w: &mut World, project: &str, title: &str) -> Option<String> {
     let at = p.tasks.iter().position(|t| t.state == TaskState::Done).unwrap_or(p.tasks.len());
     p.tasks.insert(at, t);
     p.counts[3] += 1;
+    for waiting in p.tasks.iter_mut().filter(|t| t.more.waits_on.as_deref() == Some(id)) {
+        waiting.more.waits_on = None;
+        waiting.waits = None;
+    }
     p.recount();
     worker
 }
 
-fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng) -> String {
+fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng) -> (String, String, u32) {
     // A title open in another project is skipped, so the board of every
     // project never shows the same card twice.
     let elsewhere: Vec<String> = w
@@ -1166,7 +1186,7 @@ fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng
         .filter(|p| p.name != project)
         .flat_map(|p| p.tasks.iter().filter(|t| t.state != TaskState::Done).map(|t| t.title.clone()))
         .collect();
-    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return String::new() };
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return Default::default() };
     let name = p.name.clone();
     if p.tasks.iter().filter(|t| t.state == TaskState::Todo && t.waits.is_none()).count() < 2 {
         // File the next unused title. Once every title has been used, an old
@@ -1175,7 +1195,8 @@ fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng
         let pool =
             (0..TODO_POOL.len()).map(|i| TODO_POOL[(start + i) % TODO_POOL.len()]).filter(|title| !elsewhere.iter().any(|t| t == title));
         let fresh = pool.clone().find(|title| !p.tasks.iter().any(|t| t.title == *title));
-        let title = fresh.or_else(|| pool.clone().find(|title| p.tasks.iter().any(|t| t.title == *title && t.state == TaskState::Done)));
+        let title =
+            fresh.or_else(|| pool.clone().find(|title| p.tasks.iter().filter(|t| t.title == *title).all(|t| t.state == TaskState::Done)));
         if let Some(title) = title {
             p.tasks.retain(|t| t.title != title);
             let mut t = task(&day_ago(0), title, TaskState::Todo, 0, 2 + rng.below(3) as u32);
@@ -1185,24 +1206,19 @@ fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng
             p.tasks.insert(at, t);
         }
     }
-    for t in &mut p.tasks {
-        if t.state == TaskState::Todo && t.waits.is_some() {
-            t.waits = None;
-        }
-    }
-    let title = match p.tasks.iter_mut().find(|t| t.state == TaskState::Todo) {
+    let next = match p.tasks.iter_mut().find(|t| t.state == TaskState::Todo && t.waits.is_none()) {
         Some(t) => {
             t.state = TaskState::InProgress;
             t.worker = worker;
             t.more.changed = Some(SystemTime::now());
             t.done = 0;
             t.docs = Some(docs_for(t, &name));
-            t.title.clone()
+            (t.id.clone(), t.title.clone(), t.total)
         }
-        None => String::new(),
+        None => Default::default(),
     };
     p.recount();
-    title
+    next
 }
 
 pub fn spawn(shared: Arc<Shared>) {
@@ -1224,7 +1240,7 @@ pub fn spawn(shared: Arc<Shared>) {
         let mut world = world;
         let start = now();
         for i in (1..=600).rev() {
-            sim.step(&mut world, dt, start - i as f64 * dt as f64);
+            sim.step(&mut world, dt, start - i as f64 * dt as f64, true);
         }
         shared.update(|w| *w = world);
         loop {
@@ -1232,7 +1248,7 @@ pub fn spawn(shared: Arc<Shared>) {
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
-            shared.update(|w| sim.step(w, dt, now()));
+            shared.update(|w| sim.step(w, dt, now(), false));
             std::thread::sleep(Duration::from_secs_f32(dt));
         }
     });
@@ -1478,7 +1494,6 @@ fn fork_commits(f: &Fork) -> Vec<String> {
     subjects
 }
 
-/// What `coop fork review <name>` would print for a simulated fork.
 /// What `coop tasks add` does in the simulated world: one more task in the
 /// project's todo, with the text the real command would write. Returns its id.
 pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {
@@ -1535,11 +1550,18 @@ const ROUND_SECS: f64 = 14.0;
 /// commented on. On this Mac the comments reach the agent through a terminal.
 pub fn request_changes(w: &mut World, project: &str, fork: &str, lines: Vec<(String, String)>) {
     if let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == fork)) {
+        if f.running {
+            return;
+        }
+        f.error.clear();
         f.running = true;
         f.detached = true;
         f.candidate = false;
         f.state = "background loop running".into();
+        f.requested_changes = "working".into();
         f.updated = "just now".into();
+    } else {
+        return;
     }
     w.needs.retain(|n| !(n.project == project && n.fork.as_deref() == Some(fork)));
     w.rounds.push(Round { project: project.to_string(), fork: fork.to_string(), lines, due: now() + ROUND_SECS, landed: false });
@@ -1581,28 +1603,17 @@ fn land_rounds(w: &mut World, t: f64, wall: SystemTime) {
         let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == fork)) else {
             continue;
         };
-        f.running = false;
-        f.detached = false;
-        f.candidate = true;
-        f.state = "ready".into();
-        f.updated = "just now".into();
         f.added = diff.added;
         f.removed = diff.removed;
-        w.needs.insert(
-            0,
-            Need {
-                kind: NeedKind::Review,
-                title: format!("Fork {fork} answered your comments"),
-                project: project.clone(),
-                detail: "1 new commit · review it again".into(),
-                since: Some(wall),
-                action: "Review",
-                argv: vec!["coop".into(), "fork".into(), "review".into(), fork.clone()],
-                task: None,
-                fork: Some(fork.clone()),
-            },
-        );
+        f.requested_changes = "answered".into();
+        finish_fork(w, &project, &fork, wall);
     }
+}
+
+fn fork_sha(name: &str, index: usize, reply: bool) -> String {
+    let (seed, factor) = if reply { (index as u32 * 104729 + 91, 137) } else { (index as u32 * 7919 + 17, 131) };
+    let id = name.bytes().fold(seed, |acc, b| acc.wrapping_mul(factor).wrapping_add(b as u32));
+    format!("{id:08x}")
 }
 
 pub fn review_text(w: &World, project: &str, name: &str) -> String {
@@ -1620,13 +1631,12 @@ pub fn review_text(w: &World, project: &str, name: &str) -> String {
         diff.added,
         diff.removed
     );
-    for i in 0..answered {
-        let id = name.bytes().fold(i as u32 * 104729 + 91, |acc, b| acc.wrapping_mul(137).wrapping_add(b as u32));
-        out.push_str(&format!("  {:08x} Address review comments\n", id));
+    // Review and check freshness both use the first commit as HEAD.
+    for i in (0..answered).rev() {
+        out.push_str(&format!("  {} Address review comments\n", fork_sha(name, i, true)));
     }
-    for (i, subject) in subjects.iter().enumerate() {
-        let id = name.bytes().fold(i as u32 * 7919 + 17, |acc, b| acc.wrapping_mul(131).wrapping_add(b as u32));
-        out.push_str(&format!("  {:08x} {subject}\n", id));
+    for (i, subject) in subjects.iter().enumerate().rev() {
+        out.push_str(&format!("  {} {subject}\n", fork_sha(name, i, false)));
     }
     // The agent's own account of its newest finished task.
     if let Some(t) = f.tasks.iter().rev().find(|t| t.state == TaskState::Done).or(f.tasks.first()) {
@@ -1727,28 +1737,18 @@ pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projec
             let Some(i) = p.forks.iter().position(|f| f.name == target) else { return };
             let fork = p.forks.remove(i);
             w.rounds.retain(|r| !(r.project == project && r.fork == target));
-            p.counts[3] += fork.done;
-            if let Some(day) = p.shipped.last_mut() {
-                *day += review.commits.len() as u32;
-            }
             let now = SystemTime::now();
             for (sha, subject) in review.commits.iter().rev() {
                 if let Some(branch) = p.branch.as_mut() {
                     branch.ahead.insert(0, Ahead { sha: sha.clone(), subject: subject.clone(), signed: true, at: now });
                 }
-                w.shipped.insert(
-                    0,
-                    Shipped {
-                        sha: sha.clone(),
-                        project: project.to_string(),
-                        at: now,
-                        subject: subject.clone(),
-                        task: format!("{}-{}", iso_day(local_day(now)), slug(subject)),
-                        files: review.diff.files,
-                        added: review.diff.added,
-                        removed: review.diff.removed,
-                    },
-                );
+                // A reply commit goes on the branch, but only a task closure counts as shipped.
+                if let Some(a) = fork.tasks.iter().find(|a| a.title == *subject) {
+                    w.shipped.insert(0, Shipped { task: a.id.clone(), ..shipped(project, subject, sha, now) });
+                }
+            }
+            for assignment in fork.tasks {
+                finish_task(w, project, &assignment.id);
             }
             w.needs.retain(|n| !(n.project == project && n.fork.as_deref() == Some(target)));
         }
@@ -1879,13 +1879,59 @@ pub fn stop_run(w: &mut World, project: &str, name: &str) {
     refresh_blocked(w);
 }
 
+// The demo gives each running fork one last assignment. Finishing it leaves
+// the work in that fork until Merge, just as a stopped run leaves its work.
+fn finish_fork(w: &mut World, project: &str, name: &str, wall: SystemTime) {
+    stop_run(w, project, &format!("fork {name}"));
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    let Some(f) = p.forks.iter_mut().find(|f| f.name == name) else { return };
+    for a in f.tasks.iter_mut().filter(|a| a.state == TaskState::InProgress) {
+        a.state = TaskState::Done;
+        a.phase = "ready".into();
+        for step in &mut a.subtasks {
+            step.0 = true;
+        }
+        if let Some(t) = p.tasks.iter_mut().find(|t| t.id == a.id) {
+            t.phase.clone_from(&a.phase);
+            t.done = t.total;
+            t.subtasks.clone_from(&a.subtasks);
+            t.docs = Some(docs_for(t, project));
+        }
+    }
+    f.done += f.in_progress;
+    f.in_progress = 0;
+    f.running = false;
+    f.detached = false;
+    f.candidate = true;
+    f.uncommitted = false;
+    f.state = "ready".into();
+    f.updated = "just now".into();
+    if let Some(mut need) = f.review_need(project) {
+        need.since = Some(wall);
+        if f.requested_changes == "answered" {
+            need.title = format!("Fork {name} answered your comments");
+            need.detail = format!("+{} −{} · review it again", f.added, f.removed);
+        }
+        w.needs.insert(0, need);
+    }
+}
+
 pub fn stop_fork(w: &mut World, project: &str, name: &str) {
     stop_run(w, project, &format!("fork {name}"));
-    if let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == name)) {
+    w.rounds.retain(|r| r.project != project || r.fork != name || r.landed);
+    if let Some(f) =
+        w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == name && f.running))
+    {
         f.running = false;
         f.detached = false;
         f.state = "idle".into();
+        if f.requested_changes == "working" {
+            f.requested_changes = "not_answered".into();
+        }
         f.updated = "just now".into();
+        if let Some(need) = f.review_need(project) {
+            w.needs.push(need);
+        }
     }
 }
 
@@ -1897,20 +1943,19 @@ pub fn discard_fork(w: &mut World, project: &str, name: &str) {
     let Some(i) = p.forks.iter().position(|f| f.name == name) else { return };
     let fork = p.forks.remove(i);
     for assignment in fork.tasks {
-        let state = if assignment.state == TaskState::Blocked { TaskState::Blocked } else { TaskState::Todo };
-        if let Some(existing) = p.tasks.iter_mut().find(|t| t.id == assignment.id) {
-            existing.fork = None;
-            existing.phase.clear();
-            existing.worker = None;
-            existing.state = state;
-            continue;
+        if let Some(t) = p.tasks.iter_mut().find(|t| t.id == assignment.id) {
+            t.fork = None;
+            t.phase.clear();
+            t.worker = None;
+            if assignment.state != TaskState::Blocked {
+                t.state = TaskState::Todo;
+                t.done = 0;
+                for step in &mut t.subtasks {
+                    step.0 = false;
+                }
+            }
+            t.docs = Some(docs_for(t, project));
         }
-        let mut restored = task(&day_ago(0), &assignment.title, state, 0, assignment.subtasks.len() as u32);
-        restored.id = assignment.id;
-        restored.path = format!("{}/.agent/tasks/{}", p.path, restored.id);
-        restored.subtasks = assignment.subtasks.into_iter().map(|(_, text)| (false, text)).collect();
-        restored.docs = Some(docs_for(&restored, project));
-        p.tasks.push(restored);
     }
     p.recount();
     w.needs.retain(|n| !(n.project == project && n.fork.as_deref() == Some(name)));
@@ -2334,9 +2379,48 @@ fn filing_and_moving_same_title_keeps_each_tasks_content() {
     assert_ne!(first, second);
     promote(&mut world, "qa", &first);
     run_task(&mut world, "qa", &first, "codex");
-    tick_subtask(&mut world, "qa", "Example", true);
+    tick_subtask(&mut world, "qa", &first, true);
     let project = &world.projects[0];
     let text = &project.find_task(&first).unwrap().docs.as_ref().unwrap().task;
     assert!(text.contains("Unique") && text.contains("[x] First"));
     assert_eq!(project.counts, [1, 1, 0, 0]);
+}
+
+#[test]
+fn simulated_fork_work_reaches_the_project_only_at_merge() {
+    let (mut w, _) = seed(&mut Rng(17));
+    let (project, name) = ("dispatch", "leases");
+    let shipped = w.shipped.len();
+    let open = w.project(project).unwrap().counts;
+    let ahead = |w: &World| w.project(project).unwrap().branch.as_ref().unwrap().ahead.len();
+    let before = ahead(&w);
+    let wall = SystemTime::now();
+    finish_fork(&mut w, project, name, wall);
+    assert_eq!(w.shipped.len(), shipped);
+    assert_eq!(w.project(project).unwrap().counts, open);
+    let review = |w: &World| parse_review(&review_text(w, project, name));
+    let r = review(&w);
+    let notice = w.needs.iter().find(|n| n.fork.as_deref() == Some(name)).unwrap();
+    assert!(notice.detail.starts_with(&format!("+{} −{}", r.diff.added, r.diff.removed)));
+
+    let mut head = r.commits[0].0.clone();
+    for stop in [false, true, false] {
+        request_changes(&mut w, project, name, vec![]);
+        if stop {
+            stop_fork(&mut w, project, name);
+        }
+        land_rounds(&mut w, f64::INFINITY, wall);
+        let next = review(&w).commits[0].0.clone();
+        assert_eq!(next == head, stop);
+        assert_eq!(w.needs.iter().filter(|n| n.fork.as_deref() == Some(name)).count(), 1);
+        head = next;
+    }
+    let commits = review(&w).commits.len();
+    assert_eq!(commits, r.commits.len() + 2);
+    op_apply(&mut w, OpKind::Merge, project, name, &[]);
+    assert_eq!(w.shipped.len(), shipped + r.commits.len());
+    assert_eq!(ahead(&w), before + commits);
+    let counts = w.project(project).unwrap().counts;
+    assert_eq!(counts[3] - open[3], open[1] - counts[1]);
+    assert_eq!(counts[3] - open[3], r.commits.len() as u32);
 }

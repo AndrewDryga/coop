@@ -415,31 +415,7 @@ fn publish(parts: &Parts, w: &mut World) {
                 fork: None,
             });
         }
-        // A stopped fork with commits waits for a person: review it, then
-        // merge it or delete it.
-        for f in p.project.forks.iter().filter(|f| f.needs_review()) {
-            needs.push(Need {
-                kind: NeedKind::Review,
-                title: match f.standing() {
-                    "Ready to merge" => format!("Fork {} is ready to merge", f.name),
-                    "Failed" if f.state == "idle" => format!("Fork {} could not start", f.name),
-                    "Failed" => format!("Fork {} stopped", f.name),
-                    "Merge conflict" => format!("Fork {} conflicts with the project branch", f.name),
-                    _ => format!("Fork {} has work to review", f.name),
-                },
-                project: p.project.name.clone(),
-                detail: if f.updated.is_empty() {
-                    format!("+{} −{}", f.added, f.removed)
-                } else {
-                    format!("+{} −{} · updated {}", f.added, f.removed, f.updated)
-                },
-                since: None,
-                action: "Review",
-                argv: vec!["coop".into(), "fork".into(), "review".into(), f.name.clone()],
-                task: None,
-                fork: Some(f.name.clone()),
-            });
-        }
+        needs.extend(p.project.forks.iter().filter_map(|fork| fork.review_need(&p.project.name)));
         if let Some(policy) = p.project.policy.as_ref().filter(|pol| !pol.attention.is_empty()) {
             needs.push(Need {
                 kind: NeedKind::Approval,

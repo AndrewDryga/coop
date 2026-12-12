@@ -179,7 +179,11 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             "accounts",
             "Accounts",
             accounts.to_string(),
-            if need_login > 0 { format!("{need_login} need a sign-in") } else { String::new() },
+            match need_login {
+                0 => String::new(),
+                1 => "1 needs a sign-in".into(),
+                n => format!("{n} need a sign-in"),
+            },
             marks,
         ))
         .child(stat_tile(

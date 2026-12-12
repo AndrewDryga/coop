@@ -251,6 +251,33 @@ impl Fork {
         !self.in_use() && (self.candidate || self.has_changes() || !self.error.is_empty() || self.state == "failed")
     }
 
+    pub fn review_need(&self, project: &str) -> Option<Need> {
+        if !self.needs_review() {
+            return None;
+        }
+        Some(Need {
+            kind: NeedKind::Review,
+            title: match self.standing() {
+                "Ready to merge" => format!("Fork {} is ready to merge", self.name),
+                "Failed" if self.state == "idle" => format!("Fork {} could not start", self.name),
+                "Failed" => format!("Fork {} stopped", self.name),
+                "Merge conflict" => format!("Fork {} conflicts with the project branch", self.name),
+                _ => format!("Fork {} has work to review", self.name),
+            },
+            project: project.to_string(),
+            detail: if self.updated.is_empty() {
+                format!("+{} −{}", self.added, self.removed)
+            } else {
+                format!("+{} −{} · updated {}", self.added, self.removed, self.updated)
+            },
+            since: None,
+            action: "Review",
+            argv: vec!["coop".into(), "fork".into(), "review".into(), self.name.clone()],
+            task: None,
+            fork: Some(self.name.clone()),
+        })
+    }
+
     pub fn merge_hold(&self) -> Option<&'static str> {
         match self.state.as_str() {
             "conflict" => Some("Resolve the conflict with the project branch before merging."),
@@ -568,8 +595,6 @@ pub struct Project {
     pub status_problems: Vec<String>,
     pub background_loop: Option<bool>,
     pub forks: Vec<Fork>,
-    /// Commits that closed a task on each of the last 14 days, oldest first.
-    pub shipped: Vec<u32>,
     /// The checked-out branch and what it has that its upstream lacks.
     pub branch: Option<Branch>,
     /// Ideas saved for later: `.agent/tasks/xx_backlog/`.
@@ -1582,21 +1607,13 @@ impl World {
     /// Commits that closed a task per day, for the projects in scope.
     pub fn shipped_in(&self, scope: &Scope) -> Vec<u32> {
         let mut days = vec![0u32; self.days.len()];
-        // Simulated projects carry a history histogram. Live worktrees can share commits.
-        if self.projects.iter().all(|p| p.shipped.is_empty()) {
-            let today = local_day(SystemTime::now());
-            let mut seen = std::collections::HashSet::new();
-            for c in self.shipped.iter().filter(|c| scope.has_project(&c.project)) {
-                let ago = today - local_day(c.at);
-                if (0..days.len() as i64).contains(&ago) && seen.insert(&c.sha) {
-                    days[self.days.len() - 1 - ago as usize] += 1;
-                }
-            }
-            return days;
-        }
-        for p in self.projects.iter().filter(|p| scope.has_project(&p.name)) {
-            for (i, n) in p.shipped.iter().enumerate().take(days.len()) {
-                days[i] += n;
+        // Worktrees can share commits.
+        let today = local_day(SystemTime::now());
+        let mut seen = std::collections::HashSet::new();
+        for c in self.shipped.iter().filter(|c| scope.has_project(&c.project)) {
+            let ago = today - local_day(c.at);
+            if (0..days.len() as i64).contains(&ago) && seen.insert(&c.sha) {
+                days[self.days.len() - 1 - ago as usize] += 1;
             }
         }
         days

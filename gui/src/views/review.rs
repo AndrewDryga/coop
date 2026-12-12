@@ -1407,19 +1407,47 @@ struct RunRead {
     stale: bool,
 }
 
-fn run_read(shell: &Shell, project: &str, f: &Fork) -> Option<RunRead> {
+// Coop records full commit IDs. A review can display an abbreviated one.
+fn same_commit(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
+}
+
+fn checks_changed(f: &Fork, head: &str, run: Option<&Op>) -> bool {
+    let basis = match run {
+        Some(op) if f.has_changes() && op.size != (0, 0) && op.size != (f.added, f.removed) => return true,
+        Some(op) => &op.basis,
+        None => match &f.last_checks {
+            Some(last) => &last.commit,
+            None => return false,
+        },
+    };
+    !head.is_empty() && !same_commit(basis, head)
+}
+
+// Keep a running job and its output visible. Once it ends, a CLI check of
+// the current commit supersedes the window's result for an older revision.
+fn displayed_run(shell: &Shell, project: &str, f: &Fork, head: &str) -> Option<Arc<Op>> {
     let op = shell.check_run(project, &f.name)?;
-    let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+    if f.last_checks.as_ref().is_some_and(|l| same_commit(&l.commit, head))
+        && checks_changed(f, head, Some(&op))
+        && op.state.lock().unwrap_or_else(|e| e.into_inner()).exit.is_some()
+    {
+        return None;
+    }
+    Some(op)
+}
+
+fn run_read(shell: &Shell, project: &str, f: &Fork) -> Option<RunRead> {
     // The newest commit is known for the fork that is open. The size of the
     // change is known for every fork.
     let open = matches!(&shell.landing, Some(Landing::Fork { project: p, name }) if p == project && *name == f.name);
     let head = shell.review.as_ref().filter(|_| open).and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
-    let moved = (!op.basis.is_empty() && !head.is_empty() && head != op.basis)
-        || (f.has_changes() && op.size != (0, 0) && op.size != (f.added, f.removed));
+    let op = displayed_run(shell, project, f, &head)?;
+    let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
     Some(RunRead {
         read: read_check_run(&state.lines, state.exit, state.json.as_deref()),
         exit: state.exit,
-        stale: state.exit.is_some() && moved,
+        stale: state.exit.is_some() && checks_changed(f, &head, Some(&op)),
     })
 }
 
@@ -1505,7 +1533,8 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
 fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkReview>, into: &str, cx: &mut Context<Shell>) -> Div {
     // Asked before the run's state is held below: asking takes the same lock.
     let op_running = shell.op_running();
-    let run = shell.check_run(&project.name, &f.name);
+    let head = review.and_then(|r| r.commits.first()).map(|c| c.0.as_str()).unwrap_or_default();
+    let run = displayed_run(shell, &project.name, f, head);
     let guard = run.as_ref().map(|op| op.state.lock().unwrap_or_else(|e| e.into_inner()));
     let none: Vec<String> = Vec::new();
     type Output<'a> = (&'a Vec<String>, &'a [f64], Option<i32>, Option<f64>, Option<&'a str>);
@@ -1515,12 +1544,7 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
     };
     let read = if run.is_some() { read_check_run(lines, exit, json) } else { CheckRead::not_run() };
     let merge = run.as_ref().is_some_and(|op| op.kind == OpKind::Merge);
-    let head = review.and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
-    let stale = run.as_ref().is_some_and(|op| {
-        exit.is_some()
-            && ((!op.basis.is_empty() && !head.is_empty() && head != op.basis)
-                || (f.has_changes() && op.size != (0, 0) && op.size != (f.added, f.removed)))
-    });
+    let stale = (run.is_none() || exit.is_some()) && checks_changed(f, head, run.as_deref());
 
     // The project's checks, one row each: as this window's run read them, else as the fork's last
     // review or merge left them, else as coop lists them for a merge. A check the run has not
@@ -1753,9 +1777,10 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
             .when(!op.basis.is_empty(), |d| {
                 d.child(div().flex_none().text_color(theme::muted()).child("on"))
                     .child(mono(op.basis.chars().take(8).collect::<String>()).flex_none().text_color(theme::body()))
-            })
-            .when(stale, |d| d.child(status("The fork has a newer commit. Run the checks again.", theme::warning()))),
-    };
+            }),
+    }
+    .flex_wrap()
+    .when(stale, |d| d.child(status("Run checks again for the current changes.", theme::warning())));
 
     let output = if !ran {
         well().mt(px(12.)).child(blank("No output yet", ""))
@@ -2118,11 +2143,14 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     // The checks passed on the commit the fork is at now: in a run from this window, or in the
     // last run coop recorded. A project with no checks has nothing to pass.
     let head = review.as_ref().and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
-    let same = |a: &str, b: &str| !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a));
     let checked = review.as_ref().and_then(|r| r.checks.as_ref()).is_some_and(|c| !c.configured)
-        || match shell.check_run(&project.name, &f.name) {
-            Some(op) => op.state.lock().map(|state| state.exit == Some(0)).unwrap_or(false) && same(&op.basis, &head),
-            None => f.last_checks.as_ref().is_some_and(|l| l.passed && same(&l.commit, &head)),
+        || match displayed_run(shell, &project.name, f, &head) {
+            Some(op) => {
+                op.state.lock().map(|state| state.exit == Some(0)).unwrap_or(false)
+                    && !head.is_empty()
+                    && !checks_changed(f, &head, Some(&op))
+            }
+            None => f.last_checks.as_ref().is_some_and(|l| l.passed && same_commit(&l.commit, &head)),
         };
     // Why a button is not live, when it is not. The button says it when the
     // pointer rests on it.
@@ -2369,6 +2397,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         Some(r) if r.stale => Mark::Dot(theme::warning()),
         Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Dot(theme::danger()),
         // With no run from this window, the fork's last review or merge tells.
+        None if checks_changed(f, &head, None) => Mark::Dot(theme::warning()),
         None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Dot(theme::danger()),
         // A check that reads the fork asks for a look even when the run passed or never ran.
         _ if f.uncommitted || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Dot(theme::warning()),
