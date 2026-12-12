@@ -3,6 +3,15 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+/// Messages carry a path relative to the checkout. Check again at send time:
+/// a task may have moved or a local link may now point outside the checkout.
+pub fn available(root: &str, file: &Path) -> bool {
+    !root.is_empty()
+        && file.starts_with(root)
+        && file.is_file()
+        && file.canonicalize().ok().zip(Path::new(root).canonicalize().ok()).is_some_and(|(file, root)| file.starts_with(root))
+}
+
 /// Only descend into real directories below the selected checkout. In particular, a
 /// project-supplied link in the working state must never redirect a write.
 pub fn folder(root: &str, path: &Path) -> io::Result<PathBuf> {
@@ -99,11 +108,16 @@ fn copies_are_distinct_and_project_links_cannot_redirect_writes() {
     let dir = folder(root.to_str().unwrap(), &root.join("files")).unwrap();
     let first = attach(&dir, "shot.png", &b"one"[..]).unwrap();
     let second = attach(&dir, "shot.png", &b"two"[..]).unwrap();
+    assert!(available(root.to_str().unwrap(), &first));
+    assert!(!available(root.to_str().unwrap(), &dir.join("missing")));
     assert_eq!(fs::read(&first).unwrap(), b"one");
     assert_eq!(fs::read(&second).unwrap(), b"two");
     assert!(attach(&dir, "../escape", io::empty()).is_err());
     #[cfg(unix)]
     {
+        let escape = dir.join("outside");
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &escape).unwrap();
+        assert!(!available(root.to_str().unwrap(), &escape));
         std::os::unix::fs::symlink(&dir, root.join(".agent")).unwrap();
         assert!(folder(root.to_str().unwrap(), &root.join(".agent/tmp")).is_err());
         std::os::unix::fs::symlink(&first, dir.join("status")).unwrap();

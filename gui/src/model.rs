@@ -100,6 +100,8 @@ pub struct TaskMore {
     pub decision: Option<std::sync::Arc<OpenDecision>>,
     /// `labels:` in the task file's header.
     pub labels: Vec<String>,
+    /// An unattended run cannot resume this task until a host session intervenes.
+    pub needs_host: Option<String>,
     /// The task this one waits on, by id.
     pub waits_on: Option<String>,
     /// The time it waits for, while that is still ahead.
@@ -213,6 +215,7 @@ pub struct Fork {
     pub added: u32,
     pub removed: u32,
     pub updated: String,
+    pub updated_at: Option<SystemTime>,
     /// The fork has work that is not committed, which a merge leaves behind.
     pub uncommitted: bool,
     pub error: String,
@@ -238,6 +241,14 @@ impl Fork {
             "Failed"
         } else if self.state == "changed" || self.state == "conflict" || self.state.contains("changed after review") {
             "Changed after review"
+        } else if self.state == "unknown" {
+            "Status unknown"
+        } else if self.state == "cleanup" {
+            "Cleaning up"
+        } else if self.state == "landing" {
+            "Merging"
+        } else if self.state == "elsewhere" {
+            "In use elsewhere"
         } else if self.candidate {
             "Ready to merge"
         } else if self.has_changes() {
@@ -512,6 +523,7 @@ pub struct Project {
     pub counts: [u32; 4],
     pub task_warning: Option<String>,
     pub status_problems: Vec<String>,
+    pub background_loop: Option<bool>,
     pub forks: Vec<Fork>,
     /// Commits that closed a task on each of the last 14 days, oldest first.
     pub shipped: Vec<u32>,
@@ -592,6 +604,7 @@ pub struct Run {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NeedKind {
     Decision,
+    Host,
     Review,
     SignIn,
     Blocked,
@@ -746,8 +759,6 @@ pub struct BoxStat {
     pub agent: String,
     /// The id `coop status` gives the box this container is or serves, when its labels say.
     pub exec: Option<String>,
-    /// The network record of that box.
-    pub net: Option<String>,
     pub name: String,
     pub group: String,
     /// The run this container belongs to, when that is known.
@@ -1468,6 +1479,16 @@ pub fn sum_series<'a>(list: impl Iterator<Item = &'a Series>) -> Vec<(f64, f32)>
 }
 
 impl World {
+    /// A branch and the shipped list can name the same commit. An abbreviation
+    /// may identify one object, never two different ones.
+    pub fn commit_id(&self, project: &str, prefix: &str) -> Option<&str> {
+        let ahead = self.project(project).and_then(|p| p.branch.as_ref()).into_iter().flat_map(|b| b.ahead.iter().map(|c| c.sha.as_str()));
+        let mut hits =
+            self.shipped.iter().filter(|c| c.project == project).map(|c| c.sha.as_str()).chain(ahead).filter(|id| id.starts_with(prefix));
+        let first = hits.next()?;
+        hits.all(|id| id == first).then_some(first)
+    }
+
     pub fn project(&self, name: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.name == name)
     }
@@ -1518,6 +1539,18 @@ impl World {
     /// Commits that closed a task per day, for the projects in scope.
     pub fn shipped_in(&self, scope: &Scope) -> Vec<u32> {
         let mut days = vec![0u32; self.days.len()];
+        // Simulated projects carry a history histogram. Live worktrees can share commits.
+        if self.projects.iter().all(|p| p.shipped.is_empty()) {
+            let today = local_day(SystemTime::now());
+            let mut seen = std::collections::HashSet::new();
+            for c in self.shipped.iter().filter(|c| scope.has_project(&c.project)) {
+                let ago = today - local_day(c.at);
+                if (0..days.len() as i64).contains(&ago) && seen.insert(&c.sha) {
+                    days[self.days.len() - 1 - ago as usize] += 1;
+                }
+            }
+            return days;
+        }
         for p in self.projects.iter().filter(|p| scope.has_project(&p.name)) {
             for (i, n) in p.shipped.iter().enumerate().take(days.len()) {
                 days[i] += n;
@@ -1702,12 +1735,19 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 
 /// Parses the RFC 3339 times coop prints, such as 2026-12-09T19:13:39.455173Z.
 pub fn parse_time(s: &str) -> Option<SystemTime> {
-    if s.len() < 20 || !s.is_char_boundary(19) {
+    if s.len() < 20 || !s.is_ascii() {
         return None;
     }
     let num = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     let (y, mo, d, h, mi, se) = (num(0, 4)?, num(5, 7)?, num(8, 10)?, num(11, 13)?, num(14, 16)?, num(17, 19)?);
     let tail = &s[19..];
+    // The status watch and an explicit refresh can finish out of order within one second.
+    let nanos = if let Some(frac) = tail.strip_prefix('.') {
+        let n = frac.bytes().take(9).take_while(u8::is_ascii_digit).count();
+        frac[..n].parse::<u32>().ok()? * 10u32.pow(9 - n as u32)
+    } else {
+        0
+    };
     let mut offset = 0;
     if let Some(pos) = tail.rfind(['+', '-']) {
         let z = &tail[pos..];
@@ -1717,7 +1757,7 @@ pub fn parse_time(s: &str) -> Option<SystemTime> {
         }
     }
     let unix = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset;
-    Some(UNIX_EPOCH + Duration::from_secs(unix.max(0) as u64))
+    Some(UNIX_EPOCH + Duration::new(unix.max(0) as u64, nanos))
 }
 
 /// This machine's UTC offset in seconds, asked of the system once.
@@ -2414,9 +2454,11 @@ impl Task {
         runs.iter().find(|r| r.project == project && (r.task == self.id || (r.task.is_empty() && r.title == self.title)))
     }
 
-    /// Why an in-progress task looks stuck, when it does: its loop was stopped, or nothing works
-    /// on it and none of its files changed for a while.
+    /// Host handoffs can also hold a task that has returned to Todo.
     pub fn stuck(&self, working: bool) -> Option<String> {
+        if let Some(reason) = &self.more.needs_host {
+            return Some(format!("Needs a host session · {reason}"));
+        }
         if self.state != TaskState::InProgress {
             return None;
         }
@@ -2814,4 +2856,27 @@ pub enum TaskGroup {
     Label,
     /// Not a grouping of the board: the tasks drawn along a time axis.
     Timeline,
+}
+
+#[test]
+fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
+    let commit = |project: &str, sha: &str| Shipped {
+        project: project.into(),
+        sha: sha.into(),
+        at: SystemTime::now(),
+        subject: String::new(),
+        task: String::new(),
+        files: 1,
+        added: 2,
+        removed: 0,
+    };
+    let world = World {
+        days: vec!["today".into()],
+        shipped: vec![commit("main", "aabbccdde"), commit("other", "aabbccdde"), commit("other", "aabbccddf")],
+        ..Default::default()
+    };
+    assert_eq!(world.shipped_in(&Scope::default()), [2]);
+    assert_eq!(world.shipped_in(&Scope { project: Some("other".into()), ..Default::default() }), [2]);
+    assert_eq!(world.commit_id("main", "aabbccd"), Some("aabbccdde"));
+    assert_eq!(world.commit_id("other", "aabbccd"), None);
 }

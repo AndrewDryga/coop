@@ -22,5 +22,16 @@ The screenshot viewer takes over the render tree so covered controls and deferre
 menus also leave the focus order. A test presses before a panel opens and
 releases after it opens, then checks hover and click on the covered position.
 
+A soft wrap shares an offset between two rows. Use the same row calculation for paint,
+pointer selection and Up or Down. A GPUI Div only receives pointer moves inside its
+visible hitbox. An active selection uses window capture to continue past a clipped
+edge. Caret reveal follows movement, edits, focus and reflow. A wheel gesture alone
+must leave the scrolled position alone.
+
+When reading live status, the CLI can skip a task with `needs_host` in either Todo or
+In progress. Keep its handoff separate from a decision. Build the timeline with all
+open dependencies before filtering its rows.
+
 ## Changelog
+- 2026-12-12 — checked wrap boundaries, drag capture and timeline waits against the GPUI and Coop readers.
 - 2026-12-12 — verified against the shared controls, GPUI event tests and a disposable CLI project.

@@ -292,6 +292,8 @@ struct Wire {
 pub struct Thread {
     pub spec: Spec,
     items: Mutex<Vec<Item>>,
+    // Only the current turn can offer a one-click answer to a specific decision.
+    decision: Mutex<Option<(usize, String)>>,
     state: Mutex<State>,
     session: Mutex<String>,
     wire: Mutex<Option<Wire>>,
@@ -533,6 +535,7 @@ impl Thread {
             handed: Mutex::new(handed),
             spec,
             items: Mutex::new(items.unwrap_or_default()),
+            decision: Mutex::default(),
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
             wire: Mutex::new(None),
@@ -594,6 +597,15 @@ impl Thread {
         *locked(&t.items) = items;
         *locked(&t.state) = state;
         t
+    }
+
+    pub fn bind_decision(&self, key: &str) {
+        let sent = locked(&self.items).iter().rposition(|item| matches!(item, Item::You(_)));
+        *locked(&self.decision) = sent.map(|at| (at, key.to_owned()));
+    }
+
+    pub fn answers(&self, key: &str, index: usize) -> bool {
+        locked(&self.decision).as_ref().is_some_and(|(sent, question)| question == key && *sent < index)
     }
 
     pub fn items(&self) -> Vec<Item> {
@@ -691,6 +703,9 @@ impl Thread {
     }
 
     pub fn push(&self, item: Item) {
+        if self.spec.argv.is_empty() && matches!(item, Item::Agent(_)) {
+            self.set(State::Waiting);
+        }
         locked(&self.items).push(item);
         self.touch();
     }
@@ -748,6 +763,7 @@ impl Thread {
         if let Some(who) = locked(&self.handed).take() {
             self.push(Item::Coop(format!("{who} answers from here.")));
         }
+        *locked(&self.decision) = None;
         self.push(shown);
         *locked(&self.asked) = std::time::Instant::now();
         self.keep();
@@ -877,6 +893,10 @@ impl Thread {
 
     /// Ends the agent. What was said stays, and the session can be reopened.
     pub fn close(&self) {
+        if self.spec.argv.is_empty() {
+            // Simulated conversations have no child process to signal its exit.
+            return self.set(State::Off);
+        }
         let mut wire = locked(&self.wire);
         if wire.is_some() || self.state() == State::Starting {
             self.closing.store(true, Ordering::Release);

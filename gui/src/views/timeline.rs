@@ -83,28 +83,41 @@ fn plan<'a>(
     gap: f64,
     ends: &mut HashMap<String, (f64, bool)>,
 ) -> Vec<Item<'a>> {
-    let open = |id: &str| p.tasks.iter().any(|t| t.id == id && t.state != TaskState::Done);
     let mut placed: Vec<Item> = Vec::new();
     let mut held: Vec<&Task> = Vec::new();
     let mut waiting = queue;
+    waiting.sort_by_key(|t| t.priority_order());
     let mut cursor = from;
     while !waiting.is_empty() {
-        // The first task whose blocker is closed, placed, or not in this queue at all.
-        let ready = waiting.iter().position(|t| {
-            t.more.waits_on.as_deref().is_none_or(|on| !open(on) || ends.contains_key(on) || !waiting.iter().any(|w| w.id == on))
-        });
-        let t = waiting.remove(ready.unwrap_or(0));
-        let blocker = t.more.waits_on.as_deref().filter(|on| open(on)).and_then(|on| ends.get(on).copied());
-        if ready.is_none() || blocker.is_some_and(|b| b.1) {
-            // A dependent may itself be another task’s blocker.
-            ends.insert(t.id.clone(), (cursor, true));
-            held.push(t);
-            continue;
+        // A high-priority task scheduled for tomorrow must not delay a
+        // ready task today. Equal start times keep priority and queue order.
+        let mut next: Option<(usize, f64)> = None;
+        for (index, t) in waiting.iter().enumerate() {
+            if t.more.needs_host.is_some() {
+                continue;
+            }
+            let mut begin = cursor;
+            if let Some(on) = &t.more.waits_on {
+                // Completed dependencies are cleared at ingestion. A missing
+                // or blocked dependency cannot supply an estimated start.
+                let Some(&(end, false)) = ends.get(on) else { continue };
+                begin = begin.max(end + gap * 2.5);
+            }
+            if let Some(at) = t.more.not_before {
+                begin = begin.max(day_frac(at));
+            }
+            if next.is_none_or(|(_, best)| begin < best) {
+                next = Some((index, begin));
+                if begin == cursor {
+                    break;
+                }
+            }
         }
-        // A queued task has no date, so it stands right after now, whatever its place in the
-        // queue. One that waits on another stands after it, with room for the arrow between them.
-        // One that waits for a time stands at that time.
-        let begin = cursor.max(blocker.map(|b| b.0 + gap * 2.5).unwrap_or(from)).max(t.more.not_before.map(day_frac).unwrap_or(f64::MIN));
+        let Some((index, begin)) = next else {
+            held = waiting;
+            break;
+        };
+        let t = waiting.remove(index);
         ends.insert(t.id.clone(), (begin + slot, false));
         placed.push(Item {
             p,
@@ -214,16 +227,20 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
 
     let mut lines: Vec<Line> = Vec::new();
     for p in projects {
-        let all: Vec<&Task> = shown.iter().filter(|(q, t)| q.name == p.name && !t.more.backlog).map(|(_, t)| *t).collect();
-        if all.is_empty() {
+        let visible: std::collections::HashSet<&str> =
+            shown.iter().filter(|(q, t)| q.name == p.name && !t.more.backlog).map(|(_, t)| t.id.as_str()).collect();
+        if visible.is_empty() {
             continue;
         }
+        // A filter hides rows, never the work ahead of them.
+        let all: Vec<_> = p.tasks.iter().filter(|t| t.state != TaskState::Done || visible.contains(t.id.as_str())).collect();
+        let shown = |item: &Item| visible.contains(item.t.id.as_str());
         // When each open task ends, and whether it is stuck behind a person.
         let mut ends: HashMap<String, (f64, bool)> = p
             .tasks
             .iter()
             .filter(|t| matches!(t.state, TaskState::Blocked | TaskState::InProgress))
-            .map(|t| (t.id.clone(), (now, t.state == TaskState::Blocked)))
+            .map(|t| (t.id.clone(), (now, t.state == TaskState::Blocked || t.more.needs_host.is_some())))
             .collect();
         let mut body: Vec<Line> = Vec::new();
         let mut taken: Vec<String> = Vec::new();
@@ -248,10 +265,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 _ => Vec::new(),
             };
             items.extend(plan(p, queue, true, now + gap * 2.0, slot, gap, &mut ends));
+            taken.extend(items.iter().map(|i| i.t.id.clone()));
+            items.retain(shown);
             if items.is_empty() {
                 continue;
             }
-            taken.extend(items.iter().map(|i| i.t.id.clone()));
             body.push(Line::Run(r, items.len()));
             body.extend(items.into_iter().map(Line::Task));
         }
@@ -285,7 +303,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         done.retain(|i| i.end >= start && i.begin <= start + total);
         done.sort_by(|a, b| b.end.total_cmp(&a.end).then(a.t.id.cmp(&b.t.id)));
         done.truncate(CLOSED_SHOWN);
-        for (name, items) in [("Queue", queued), ("Blocked", blocked), ("Done", done)] {
+        for (name, mut items) in [("Queue", queued), ("Blocked", blocked), ("Done", done)] {
+            items.retain(shown);
             if !items.is_empty() {
                 body.push(Line::Group(name, items.len()));
                 body.extend(items.into_iter().map(Line::Task));
@@ -294,8 +313,13 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         if body.is_empty() {
             continue;
         }
-        let open = all.iter().filter(|t| t.state != TaskState::Done).count();
-        let live = all.iter().filter(|t| t.state != TaskState::Done && (t.run(&p.name, &w.runs).is_some() || t.worker.is_some())).count();
+        let open = all.iter().filter(|t| visible.contains(t.id.as_str()) && t.state != TaskState::Done).count();
+        let live = all
+            .iter()
+            .filter(|t| {
+                visible.contains(t.id.as_str()) && t.state != TaskState::Done && (t.run(&p.name, &w.runs).is_some() || t.worker.is_some())
+            })
+            .count();
         lines.push(Line::Head(p, open, live));
         lines.extend(body);
     }
@@ -548,8 +572,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             let says: Div = {
                 let line = div().flex().items_center().gap(px(5.)).text_size(px(11.5)).whitespace_nowrap();
                 match it.kind {
+                    _ if t.more.needs_host.is_some() => {
+                        line.text_color(theme::amber()).child(icon("alert", 12., theme::amber())).child("Needs a host session")
+                    }
                     Kind::Plan { held: true, .. } => {
-                        line.text_color(theme::amber()).child(icon("ban", 12., theme::amber())).child("Held by a blocked task")
+                        line.text_color(theme::amber()).child(icon("ban", 12., theme::amber())).child("Waiting on a dependency")
                     }
                     Kind::Plan { order, led, .. } => {
                         let after = t
@@ -759,4 +786,24 @@ pub const RANGES: [(&str, u32); 3] = [("24h", 1), ("7d", 7), ("30d", 30)];
 /// A range's chip id.
 pub fn range_id(days: u32) -> SharedString {
     SharedString::from(format!("range-{days}"))
+}
+
+#[test]
+fn priority_does_not_make_ready_work_wait_for_a_timer_or_a_cycle() {
+    let (mut tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+        {"id":"later","state":"todo"},{"id":"ordinary","state":"todo"},{"id":"urgent","state":"todo"},
+        {"id":"host","state":"todo","needs_host":"Needs local login"},{"id":"child","state":"todo","waits_on":"host"},
+        {"id":"a","state":"todo","waits_on":"b"},{"id":"b","state":"todo","waits_on":"a"}
+    ]}));
+    for t in &mut tasks {
+        match t.id.as_str() {
+            "later" => t.more.not_before = Some(SystemTime::now() + std::time::Duration::from_secs(86400)),
+            "urgent" => t.more.priority = "high".into(),
+            _ => {}
+        }
+    }
+    let p = Project { tasks, ..Default::default() };
+    let bars = plan(&p, p.tasks.iter().collect(), true, day_frac(SystemTime::now()), 0.1, 0.01, &mut HashMap::new());
+    assert_eq!(bars[..3].iter().map(|i| i.t.id.as_str()).collect::<Vec<_>>(), ["urgent", "ordinary", "later"]);
+    assert!(bars[3..].iter().all(|i| matches!(i.kind, Kind::Plan { held: true, .. })));
 }

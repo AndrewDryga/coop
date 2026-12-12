@@ -77,6 +77,12 @@ pub enum Landing {
 }
 
 impl Landing {
+    pub(crate) fn project(&self) -> &str {
+        match self {
+            Self::Fork { project, .. } | Self::Commit { project, .. } | Self::Branch { project } => project,
+        }
+    }
+
     fn note_key(&self) -> String {
         match self {
             Self::Fork { project, name } => format!("review\tfork\t{project}\t{name}"),
@@ -133,8 +139,9 @@ pub struct Asked {
 }
 
 /// What `coop fork ls` says about a fork that changes when its work does.
-fn fork_sig(f: &Fork) -> (u32, u32, bool, String) {
-    (f.added, f.removed, f.running, f.state.clone())
+type ForkVersion = (u32, u32, bool, bool, String, Option<std::time::SystemTime>);
+fn fork_sig(f: &Fork) -> ForkVersion {
+    (f.added, f.removed, f.running, f.uncommitted, f.state.clone(), f.updated_at)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -351,6 +358,8 @@ pub struct Shell {
     pub lightbox: Option<views::lightbox::Lightbox>,
     /// Which of the label field's offers Enter takes.
     pub label_pick: usize,
+    // Keep rapid add/remove operations in click order, including across a failed write.
+    label_write: Option<gpui::Task<()>>,
     /// Escape in the label field: the next frame takes the focus off it.
     pub label_blur: Cell<bool>,
     /// How many days the timeline shows.
@@ -573,7 +582,8 @@ pub struct Shell {
     /// Forks whose agent was asked for changes, as (project, fork).
     pub asked: HashMap<(String, String), Asked>,
     /// What the open fork looked like when its review was read.
-    review_sig: Option<(u32, u32, bool, String)>,
+    review_sig: Option<ForkVersion>,
+    review_request: u64,
     /// The command the window is running or ran last, and its output.
     pub op: Option<Arc<Op>>,
     op_settled: bool,
@@ -894,6 +904,7 @@ impl Shell {
             create_backlog: false,
             lightbox: None,
             label_pick: 0,
+            label_write: None,
             label_blur: Cell::new(false),
             back: Vec::new(),
             forward: Vec::new(),
@@ -963,6 +974,7 @@ impl Shell {
             diff_shape: Cell::new(0),
             asked: HashMap::new(),
             review_sig: None,
+            review_request: 0,
             op: None,
             op_settled: true,
             confirm_merge: false,
@@ -1082,6 +1094,13 @@ impl Shell {
     }
 
     fn dismiss_transient_controls(&mut self) {
+        // Maximized drawers replace the page. Restore their normal height
+        // when navigation would otherwise happen invisibly behind them.
+        self.dock_full = false;
+        self.open_when_listed = None;
+        self.confirm_merge = false;
+        self.confirm_discard = false;
+        self.confirm_push = None;
         self.run_menu = None;
         self.auto_review_open = false;
         self.selecting = None;
@@ -1107,6 +1126,7 @@ impl Shell {
         self.creating = false;
         self.page = place.page;
         self.scope = place.scope;
+        self.reconcile_scope(cx);
         self.dock_follows_scope(cx);
         self.tab = place.tab;
         self.task_group = place.group;
@@ -1117,9 +1137,12 @@ impl Shell {
     }
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
-        self.dismiss_transient_controls();
         if self.lightbox.is_some() {
             return;
+        }
+        self.dismiss_transient_controls();
+        if page != Page::Network {
+            self.clear_network_panel();
         }
         self.page = page;
         if page == Page::Review && self.landing.is_none() {
@@ -1335,16 +1358,35 @@ impl Shell {
         if self.page == Page::Accounts || (run.is_some() && !per_agent) {
             self.page = Page::Overview;
         }
-        self.delete_armed = None;
-        if self.task.as_ref().is_some_and(|(p, _)| project.as_deref().is_some_and(|scope| scope != p)) {
-            self.task = None;
-            self.docs = None;
-        }
         live::open_project(project.clone());
         let also = project.as_deref().map(|p| self.worktrees_of(p)).unwrap_or_default();
         self.scope = Scope { project, run, also };
+        self.reconcile_scope(cx);
         self.dock_follows_scope(cx);
         cx.notify();
+    }
+
+    fn reconcile_scope(&mut self, cx: &mut Context<Self>) {
+        self.clear_network_panel();
+        self.shown.get_mut().clear();
+        self.scrolls.get_mut().retain(|k, _| !k.starts_with("column-"));
+        if self.task.as_ref().is_some_and(|(p, _)| !self.scope.has_project(p)) {
+            self.task = None;
+            self.docs = None;
+        }
+        if self.picked.iter().any(|(p, _)| !self.scope.has_project(p)) {
+            self.picked.clear();
+        }
+        if self.landing.as_ref().is_some_and(|l| !self.scope.has_project(l.project())) {
+            self.cancel_comment(cx);
+            self.landing = None;
+            self.review = None;
+            self.round = None;
+            self.round_on = false;
+            if self.page == Page::Review {
+                self.go(Page::Review, cx);
+            }
+        }
     }
 
     /// The drawer follows the selected project: its agent's conversation takes the place of
@@ -1872,6 +1914,7 @@ impl Shell {
     pub fn open_place(&mut self, dir: &str, place: &str, row: Option<usize>, cx: &mut Context<Self>) {
         match row {
             Some(row) => {
+                self.dismiss_transient_controls();
                 self.page = Page::Review;
                 views::review::show_row(self, row);
                 cx.notify();
@@ -2843,8 +2886,10 @@ impl Shell {
     /// Deletes a fork and everything in it: `coop fork rm <name> --force --yes`.
     /// It runs only on the second press, after the window has said what is lost.
     pub fn discard_fork(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
-        self.confirm_discard = false;
         let gone = Landing::Fork { project: project.to_string(), name: name.to_string() };
+        if !std::mem::take(&mut self.confirm_discard) || self.landing.as_ref() != Some(&gone) || self.review.is_none() {
+            return cx.notify();
+        }
         let leave = move |this: &mut Self, cx: &mut Context<Self>| {
             if this.landing.as_ref() == Some(&gone) {
                 this.landing = None;
@@ -3085,26 +3130,17 @@ impl Shell {
             self.say(format!("Fork {fork}'s loop is working on this task. Stop it or wait for it, then send."), cx);
             return Some((fork, None));
         }
-        if !on_fork {
-            let Some(spec) = self.fork_spec(project, &fork) else {
-                self.warn("That project's folder is not here any more.", cx);
-                return Some((fork, None));
-            };
-            self.kept_fork_thread(project, &fork);
-            let thread = match (self.fork_threads.get(&fkey).cloned(), self.threads.get(key).cloned()) {
-                (Some(t), _) => t,
-                (None, Some(old)) if !old.is_empty() => {
-                    crate::acp::Thread::hand_over(&old, spec, &format!("Fork {fork}'s agent, which has this task's code,"))
-                }
-                _ => crate::acp::Thread::open(spec),
-            };
-            self.fork_threads.insert(fkey, thread.clone());
-            self.threads.insert(key.clone(), thread);
-        }
-        let thread = self.threads.get(key).cloned()?;
-        if thread.busy() {
+        let Some(spec) = self.fork_spec(project, &fork) else {
+            self.warn("That project's folder is not here any more.", cx);
+            return Some((fork, None));
+        };
+        self.kept_fork_thread(project, &fork);
+        if self.fork_threads.get(&fkey).is_some_and(|t| t.busy()) {
+            self.warn("The fork's agent is busy. Your draft is still here.", cx);
             return Some((fork, None));
         }
+        let thread = self.picked_fork_thread(fkey, spec, self.threads.get(key).cloned());
+        self.threads.insert(key.clone(), thread.clone());
         Some((fork, Some(thread)))
     }
 
@@ -3204,8 +3240,39 @@ impl Shell {
         self.attach_files(paths, 0, cx)
     }
 
-    /// The same for the message of the project conversation when `to_agent`.
+    fn prune_tags(&mut self, to: u8, cx: &App) {
+        let (field, files) = match to {
+            1 => (&self.agent_input, &mut self.agent_files),
+            2 => (&self.fork_input, &mut self.fork_tags),
+            _ => (&self.thread_input, &mut self.message_files),
+        };
+        let text = &field.read(cx).content;
+        files.retain(|(name, _)| text.contains(&format!("[@{name}]")));
+    }
+
+    /// Resolve only tags still present, against the checkout receiving this message.
+    fn link_files(&self, text: &mut String, to: u8, files: &[(String, String)]) -> bool {
+        if files.is_empty() {
+            return true;
+        }
+        let dir = self.message_folder(to).map(|f| f.0).unwrap_or_default();
+        for (name, path) in files {
+            let tag = format!("[@{name}]");
+            if !text.contains(&tag) {
+                continue;
+            }
+            let file = std::path::Path::new(path);
+            if self.mode == Mode::Live && !crate::files::available(&dir, file) {
+                return false;
+            }
+            let at = path.strip_prefix(&format!("{dir}/")).unwrap_or(path);
+            *text = text.replace(&tag, &format!("{tag}({at})"));
+        }
+        true
+    }
+
     pub fn attach_files(&mut self, paths: Vec<std::path::PathBuf>, to: u8, cx: &mut Context<Self>) {
+        self.prune_tags(to, cx);
         let files: Vec<std::path::PathBuf> = paths.into_iter().filter(|p| p.is_file() || self.mode == Mode::Demo).collect();
         let folder = if self.mode == Mode::Demo { None } else { self.message_folder(to) };
         if folder.is_none() && self.mode != Mode::Demo {
@@ -3277,22 +3344,14 @@ impl Shell {
         let typed = self.thread_input.read(cx).text().trim().to_string();
         let Some((project, id)) = self.task.clone() else { return };
         let (mut text, asked) = self.outgoing(self.open_thread().as_ref(), &typed, cx);
-        // Each file named in the message goes out with where it is, from the project folder:
-        // that is where the agent's box has the project.
-        let dir = self.message_folder(0).map(|f| f.0).unwrap_or_default();
-        if self.mode == Mode::Live
-            && self.message_files.iter().any(|(name, path)| {
-                text.contains(&format!("[@{name}]")) && (dir.is_empty() || !std::path::Path::new(path).starts_with(&dir))
-            })
-        {
-            return self.warn("The agent's folder changed. Reattach the files before sending.", cx);
-        }
-        for (name, path) in &self.message_files {
-            let at = path.strip_prefix(&format!("{dir}/")).unwrap_or(path);
-            text = text.replace(&format!("[@{name}]"), &format!("[@{name}]({at})"));
+        if !self.link_files(&mut text, 0, &self.message_files) {
+            return self.warn("The file or its folder changed. Reattach the files before sending.", cx);
         }
         if text.is_empty() || !self.say_to_task(&project, &id, text, None, cx) {
             return;
+        }
+        if let Some(thread) = self.open_thread() {
+            thread.bind_decision(&self.answer_key);
         }
         self.clear_asks(&asked, cx);
         self.message_files.clear();
@@ -3339,6 +3398,7 @@ impl Shell {
             format!("the area from ({l}, {t}) to ({r}, {b}) of {} {w}x{h} pixels: {note}", if files.len() > 1 { "their" } else { "its" });
         // No task or fork named: the pictures are the project conversation's.
         let to_agent = !fork && view.about.as_ref().is_some_and(|a| a.2.is_empty());
+        self.prune_tags(if to_agent { 1 } else { 0 }, cx);
         let (field, line) = if to_agent {
             if let Some((tag, _, _)) =
                 files.iter().find(|(tag, _, path)| self.agent_files.iter().any(|(held, at)| held == tag && at != path))
@@ -3518,6 +3578,39 @@ impl Shell {
         }
     }
 
+    fn picked_fork_thread(
+        &mut self,
+        key: (String, String),
+        spec: crate::acp::Spec,
+        prior: Option<Arc<crate::acp::Thread>>,
+    ) -> Arc<crate::acp::Thread> {
+        match self.fork_threads.get(&key).cloned() {
+            Some(old) if old.spec.dir == spec.dir && old.spec.argv == spec.argv => old,
+            // Another agent was picked: it takes the conversation over from here.
+            Some(old) => {
+                let picked = self.run_spec();
+                let fresh = crate::acp::Thread::hand_over(&old, spec, if picked.is_empty() { "The fork's own agent" } else { &picked });
+                for held in self.threads.values_mut() {
+                    if Arc::ptr_eq(held, &old) {
+                        *held = fresh.clone();
+                    }
+                }
+                self.fork_threads.insert(key, fresh.clone());
+                fresh
+            }
+            None => {
+                let fresh = match prior {
+                    Some(old) if !old.is_empty() => {
+                        crate::acp::Thread::hand_over(&old, spec, &format!("Fork {}'s agent, which has this task's code,", key.1))
+                    }
+                    _ => crate::acp::Thread::open(spec),
+                };
+                self.fork_threads.insert(key, fresh.clone());
+                fresh
+            }
+        }
+    }
+
     /// Says `text` to a fork's agent in the fork's conversation. False when it could not.
     /// `shown` is what the conversation shows in place of `text`, for a review written out for the agent.
     fn say_to_fork(&mut self, project: &str, fork: &str, text: String, shown: Option<String>, cx: &mut Context<Self>) -> bool {
@@ -3558,26 +3651,7 @@ impl Shell {
                 self.warn("That project's folder is not here any more.", cx);
                 return false;
             };
-            let thread = match self.fork_threads.get(&key).cloned() {
-                Some(old) if old.spec.dir == spec.dir && old.spec.argv == spec.argv => old,
-                // Another agent was picked: it takes the conversation over from here.
-                Some(old) => {
-                    let picked = self.run_spec();
-                    let fresh = crate::acp::Thread::hand_over(&old, spec, if picked.is_empty() { "The fork's own agent" } else { &picked });
-                    for held in self.threads.values_mut() {
-                        if Arc::ptr_eq(held, &old) {
-                            *held = fresh.clone();
-                        }
-                    }
-                    self.fork_threads.insert(key, fresh.clone());
-                    fresh
-                }
-                None => {
-                    let fresh = crate::acp::Thread::open(spec);
-                    self.fork_threads.insert(key, fresh.clone());
-                    fresh
-                }
-            };
+            let thread = self.picked_fork_thread(key, spec, None);
             match shown {
                 Some(shown) => thread.send_as(text, crate::acp::Item::You(shown)),
                 None => thread.send(text),
@@ -3592,11 +3666,8 @@ impl Shell {
         let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
         let typed = self.fork_input.read(cx).text().trim().to_string();
         let (mut typed, asked) = self.outgoing(self.fork_thread(&project, &name).as_ref(), &typed, cx);
-        // Each file named in the message goes out with where it is, from the fork's folder.
-        let fork_dir = self.message_folder(2).map(|f| f.0).unwrap_or_default();
-        for (tag, path) in &self.fork_tags {
-            let at = path.strip_prefix(&format!("{fork_dir}/")).unwrap_or(path);
-            typed = typed.replace(&format!("[@{tag}]"), &format!("[@{tag}]({at})"));
+        if !self.link_files(&mut typed, 2, &self.fork_tags) {
+            return self.warn("The file or its folder changed. Reattach the files before sending.", cx);
         }
         let pending: Vec<Comment> = self.open_comments().iter().filter(|c| c.unsent()).cloned().collect();
         if typed.is_empty() && pending.is_empty() {
@@ -3817,13 +3888,10 @@ impl Shell {
         if self.mode == Mode::Live && spec.as_ref().is_none_or(|s| s.dir != thread.spec.dir || thread.spec.argv.is_empty()) {
             return self.warn("This conversation's project is no longer available. Your draft is still here.", cx);
         }
-        self.clear_asks(&asked, cx);
-        // Each file named in the message goes out with where it is, from the project folder.
-        let dir = self.project_path(&project).unwrap_or_default();
-        for (name, path) in &self.agent_files {
-            let at = path.strip_prefix(&format!("{dir}/")).unwrap_or(path);
-            text = text.replace(&format!("[@{name}]"), &format!("[@{name}]({at})"));
+        if !self.link_files(&mut text, 1, &self.agent_files) {
+            return self.warn("The file or its folder changed. Reattach the files before sending.", cx);
         }
+        self.clear_asks(&asked, cx);
         self.agent_files.clear();
         if self.mode == Mode::Demo {
             thread.push(crate::acp::Item::You(text));
@@ -4114,7 +4182,7 @@ impl Shell {
             });
             col = col.child(
                 div()
-                    .id(("agent-side-run", ix))
+                    .id(SharedString::from(format!("agent-side-run-{project}-{}", run.id)))
                     .mx(px(10.))
                     .mb(px(6.))
                     .p(px(10.))
@@ -4388,24 +4456,7 @@ impl Shell {
             "commit" => {
                 let Some(project) = self.project_at(first) else { return };
                 // A short id is the start of a commit the page already lists.
-                let full = {
-                    let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-                    world
-                        .shipped
-                        .iter()
-                        .filter(|c| c.project == project)
-                        .map(|c| &c.sha)
-                        .chain(
-                            world
-                                .project(&project)
-                                .and_then(|p| p.branch.as_ref())
-                                .into_iter()
-                                .flat_map(|b| b.ahead.iter().map(|c| &c.sha)),
-                        )
-                        .find(|sha| sha.starts_with(second))
-                        .cloned()
-                };
-                self.open_commit(&project, full.as_deref().unwrap_or(second), cx)
+                self.open_commit(&project, second, cx)
             }
             _ => {}
         }
@@ -4658,8 +4709,18 @@ impl Shell {
                     self.offers_taken.remove(&key);
                     return self.warn("This task is not waiting for an answer.", cx);
                 }
-                self.answers_taken.push((key.0, key.1));
+                if !self.answer_input.read(cx).content.is_empty() {
+                    self.offers_taken.remove(&key);
+                    return self.warn("You already have a draft answer. Clear it to use a suggestion.", cx);
+                }
                 self.answer_input.update(cx, |i, cx| i.set_text(about, cx));
+                if !self.open_thread().is_some_and(|thread| thread.answers(&self.answer_key, key.1)) {
+                    // Restored conversations and fork threads shared across tasks can
+                    // contain answers to an earlier question. Let the person check it.
+                    self.offers_taken.remove(&key);
+                    return self.say("Check this suggestion against the current question before sending.", cx);
+                }
+                self.answers_taken.push((key.0, key.1));
                 self.send_answer(cx);
             }
             "run" => {
@@ -5084,6 +5145,7 @@ impl Shell {
         if self.landing.as_ref() != Some(&want) {
             self.stash_drafts(cx);
             self.folded.clear();
+            self.review_ask.update(cx, |i, cx| i.set_text("", cx));
             let text = self.drafts.get(&want.note_key()).map(|d| d.0.as_str()).unwrap_or_default();
             self.review_note.update(cx, |input, cx| input.set_text(text, cx));
             if let Landing::Fork { project, name } = &want {
@@ -5098,8 +5160,34 @@ impl Shell {
 
     pub fn open_commit(&mut self, project: &str, sha: &str, cx: &mut Context<Self>) {
         self.dismiss_transient_controls();
+        self.clear_network_panel();
         self.stash_drafts(cx);
+        let full = if sha.len() < 40 {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.commit_id(project, sha).map(str::to_owned)
+        } else {
+            None
+        };
+        let sha = full.as_deref().unwrap_or(sha);
         let want = Landing::Commit { project: project.to_string(), sha: sha.to_string() };
+        // Old versions saved notes against Git's %h and the branch's short id.
+        // Only migrate a matching key in this project, and keep any newer draft.
+        let note = want.note_key();
+        if sha.len() >= 40 && !self.drafts.contains_key(&note) {
+            let prefix = format!("review\tcommit\t{project}\t");
+            let old = self
+                .drafts
+                .keys()
+                .filter_map(|key| key.strip_prefix(&prefix))
+                .filter(|short| short.len() >= 4 && sha.starts_with(short))
+                .max_by_key(|short| short.len());
+            if let Some(old) = old
+                && self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).commit_id(project, old) == Some(sha)
+                && let Some(draft) = self.drafts.remove(&format!("{prefix}{old}"))
+            {
+                self.drafts.insert(note, draft);
+            }
+        }
         self.commit_from = match &self.landing {
             Some(Landing::Branch { project }) => Some(project.clone()),
             Some(Landing::Commit { .. }) => self.commit_from.take(),
@@ -5150,6 +5238,7 @@ impl Shell {
     /// anything the agent left in the fork.
     pub fn open_fork(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
         self.dismiss_transient_controls();
+        self.clear_network_panel();
         self.auto_review_open = false;
         self.kept_fork_thread(project, name);
         let want = Landing::Fork { project: project.to_string(), name: name.to_string() };
@@ -5216,10 +5305,22 @@ impl Shell {
 
     /// Opens one recorded run on the Network page: its sessions, hosts and connections. A second
     /// click on the same row goes back to the whole project.
+    // The three network drawers share one position and one keyboard focus order.
+    fn clear_network_panel(&mut self) {
+        if self.record.take().is_some() {
+            live::pin_record(None);
+        }
+        self.blocked = None;
+        self.blocked_info = None;
+        self.approval = None;
+        self.approve = None;
+    }
+
     pub fn open_record(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         if self.record.as_ref().is_some_and(|r| r.1 == id) {
             return self.close_record(cx);
         }
+        self.clear_network_panel();
         self.record = Some((project.to_string(), id.to_string()));
         if self.mode == Mode::Live {
             live::pin_record(Some(id.to_string()));
@@ -5413,14 +5514,15 @@ impl Shell {
     /// The scrollbar's state for an area that keeps its own place.
     /// How many rows of a long list to draw. It starts at `page` and grows by a page each time the
     /// list, which scrolls under the same name, is within a few rows of its end.
-    pub fn rows_shown(&self, key: &str, page: usize) -> usize {
+    pub fn rows_shown(&self, key: &str, page: usize, available: usize) -> usize {
         let handle = self.scroll(key).handle;
         let (at, max) = (-f32::from(handle.offset().y), f32::from(handle.max_offset().y));
         let mut shown = self.shown.borrow_mut();
         let count = shown.entry(key.to_string()).or_insert(page);
-        if max > 0.0 && at >= max - 400.0 {
+        if max > 0.0 && at >= max - 400.0 && *count < available {
             *count += page;
         }
+        *count = (*count).min(available.max(page));
         *count
     }
 
@@ -5947,7 +6049,6 @@ impl Shell {
         }
     }
 
-    /// Puts the open comments on the clipboard as text, for any agent.
     /// Drops the review being written: its note and every comment on a line not yet sent.
     pub fn discard_review(&mut self, cx: &mut Context<Self>) {
         let note = !self.review_note.read(cx).text().trim().is_empty();
@@ -5957,7 +6058,7 @@ impl Shell {
             && let Some(comments) = self.comments.get_mut(&landing)
         {
             let before = comments.len();
-            comments.retain(|c| c.sent.is_some() || c.noted);
+            comments.retain(|c| c.sent.is_some() || c.noted || c.suggested);
             dropped += before - comments.len();
             for c in comments.iter_mut() {
                 let had = c.replies.len();
@@ -5971,16 +6072,14 @@ impl Shell {
 
     pub fn copy_review(&mut self, cx: &mut Context<Self>) {
         let note = self.review_note.read(cx).text().trim().to_string();
-        let pending: Vec<String> = (!note.is_empty())
-            .then_some(note)
-            .into_iter()
-            .chain(self.open_comments().iter().filter(|c| c.sent.is_none()).map(Comment::brief))
-            .collect();
-        if pending.is_empty() {
+        let pending: Vec<_> = self.open_comments().iter().filter(|c| c.unsent()).cloned().collect();
+        let text = review_shown(&pending, &note);
+        if text.is_empty() {
             return;
         }
-        let n = pending.len();
-        cx.write_to_clipboard(ClipboardItem::new_string(pending.join("\n\n")));
+        let (changes, questions, replies) = review_counts(&pending);
+        let n = changes + questions + replies + usize::from(!note.is_empty());
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.say(format!("Copied {n} {}", if n == 1 { "comment" } else { "comments" }), cx);
     }
 
@@ -6135,7 +6234,7 @@ impl Shell {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == name)).map(fork_sig)
         };
-        if self.review.is_some() && now_sig.is_some() && self.review_sig != now_sig {
+        if now_sig.is_some() && self.review_sig != now_sig {
             self.load_review(&project, &name, cx);
         }
     }
@@ -6143,6 +6242,11 @@ impl Shell {
     /// Reads `coop fork review` for the open fork and shows it.
     fn load_review(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
         let want = Landing::Fork { project: project.to_string(), name: name.to_string() };
+        self.review_request += 1;
+        let request = self.review_request;
+        self.confirm_merge = false;
+        self.confirm_discard = false;
+        self.review = None;
         self.review_sig = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.project(project).and_then(|p| p.forks.iter().find(|f| f.name == name)).map(fork_sig)
@@ -6183,7 +6287,7 @@ impl Shell {
                 Err(err) => ForkReview { failed: format!("Could not run coop: {err}"), ..Default::default() },
             });
             let _ = this.update(cx, |this, cx| {
-                if this.landing.as_ref() == Some(&want) {
+                if this.review_request == request && this.landing.as_ref() == Some(&want) {
                     if review.failed.is_empty() {
                         this.fork_shots = review.shots.clone();
                         this.fork_files = review.artifacts.clone();
@@ -6211,12 +6315,15 @@ impl Shell {
             self.round_on = false;
             return;
         };
+        let request = self.review_request;
+        let key = (project.clone(), name.clone());
+        let sha = since.clone();
         let (Some(dir), want) = (self.project_path(&project), Landing::Fork { project, name: name.clone() }) else { return };
         let had = self.round.is_some();
         cx.spawn(async move |this, cx| {
             let diff = cx.background_executor().spawn(async move { live::round_diff(&dir, &since, &name) }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.landing.as_ref() != Some(&want) {
+                if this.review_request != request || this.landing.as_ref() != Some(&want) || this.review_rounds.get(&key) != Some(&sha) {
                     return;
                 }
                 this.round = diff.map(|text| (Arc::new(parse_diff(&text, 6000)), newer));
@@ -6243,6 +6350,7 @@ impl Shell {
     /// Opens a project's branch: the commits its upstream does not have.
     pub fn open_branch(&mut self, project: &str, cx: &mut Context<Self>) {
         self.dismiss_transient_controls();
+        self.clear_network_panel();
         self.stash_drafts(cx);
         if self.mode != Mode::Demo
             && let Some(path) = self.project_path(project)
@@ -6430,9 +6538,13 @@ impl Shell {
             (OpKind::Merge, 0) => {
                 // The fork is gone and its commits are on the branch, so the
                 // branch is what to look at next: sign, then push.
-                self.select_landing(Landing::Branch { project: op.project.clone() }, cx);
-                self.review = None;
-                self.tab = Tab::Summary;
+                if self.page == Page::Review
+                    && matches!(&self.landing, Some(Landing::Fork {project, name}) if project == &op.project && name == &op.target)
+                {
+                    self.select_landing(Landing::Branch { project: op.project.clone() }, cx);
+                    self.review = None;
+                    self.tab = Tab::Summary;
+                }
                 self.say(format!("Merged {}. Its commits are on the branch.", op.target), cx);
             }
             (OpKind::Merge, _) => self.warn("coop did not merge it. The output says why.", cx),
@@ -6773,9 +6885,7 @@ impl Shell {
     /// Opens why a box was refused a host beside the Network page: `coop net blocked <host> --json`.
     pub fn open_blocked(&mut self, project: &str, host: &str, cx: &mut Context<Self>) {
         self.page = Page::Network;
-        self.scope.project = Some(project.to_string());
-        self.dock_follows_scope(cx);
-        self.approval = None;
+        self.set_scope(Some(project.to_string()), None, cx);
         let key = (project.to_string(), host.to_string());
         self.blocked = Some(key.clone());
         self.blocked_info = None;
@@ -6846,13 +6956,12 @@ impl Shell {
 
     pub fn open_approval(&mut self, project: &str, cx: &mut Context<Self>) {
         self.page = Page::Network;
-        self.scope.project = Some(project.to_string());
-        self.dock_follows_scope(cx);
-        self.approval = Some(project.to_string());
-        self.blocked = None;
-        if !self.approve.as_ref().is_some_and(|s| s.project == project && s.done().is_none()) {
-            self.review_approval(cx);
+        if self.approval.as_deref() == Some(project) && self.approve.as_ref().is_some_and(|s| s.done().is_none()) {
+            return;
         }
+        self.set_scope(Some(project.to_string()), None, cx);
+        self.approval = Some(project.to_string());
+        self.review_approval(cx);
         cx.notify();
     }
 
@@ -6932,7 +7041,18 @@ impl Shell {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.projects.iter().find(|p| self.scope.has_project(&p.name)).map(|p| p.name.clone())
         };
-        self.create_project = self.scope.project.clone().or(first);
+        self.dismiss_transient_controls();
+        self.picked.clear();
+        // Opening a card hides this draft, including its attachments. Only Cancel discards it.
+        let draft = self.create_inputs.iter().chain([&self.subtask_input]).any(|i| !i.read(cx).text().is_empty())
+            || !self.create_files.is_empty()
+            || !self.create_labels.is_empty()
+            || !self.create_subtasks.is_empty()
+            || self.create_backlog
+            || !self.create_priority.is_empty();
+        if !draft || self.create_project.is_none() {
+            self.create_project = self.scope.project.clone().or(first);
+        }
         self.creating = true;
         self.task = None;
         self.label_input.update(cx, |i, cx| i.set_text("", cx));
@@ -6941,14 +7061,17 @@ impl Shell {
     }
 
     pub fn cancel_task(&mut self, cx: &mut Context<Self>) {
+        if self.creating {
+            self.label_input.update(cx, |i, cx| i.set_text("", cx));
+        }
         self.creating = false;
+        self.create_project = None;
         self.create_subtasks.clear();
         self.create_labels.clear();
         self.create_files.clear();
         self.create_priority = "";
         self.create_backlog = false;
         self.subtask_input.update(cx, |i, cx| i.set_text("", cx));
-        self.label_input.update(cx, |i, cx| i.set_text("", cx));
         for input in self.create_inputs.clone() {
             input.update(cx, |i, cx| i.set_text("", cx));
         }
@@ -7250,7 +7373,7 @@ impl Shell {
         self.sending = true;
         let form = |s: &Shell, cx: &App| {
             (
-                s.create_inputs.iter().chain([&s.subtask_input, &s.label_input]).map(|i| i.read(cx).text()).collect::<Vec<_>>(),
+                s.create_inputs.iter().chain([&s.subtask_input]).map(|i| i.read(cx).text()).collect::<Vec<_>>(),
                 s.create_labels.clone(),
                 s.create_subtasks.clone(),
                 s.create_files.clone(),
@@ -7259,6 +7382,7 @@ impl Shell {
             )
         };
         let submitted = form(self, cx);
+        let label = self.label_input.read(cx).text();
         argv.push("--json".into());
         let shared = self.live.clone();
         let (shown_title, shown_project) = (title.clone(), project.clone());
@@ -7327,9 +7451,15 @@ impl Shell {
                 this.sending = false;
                 match said {
                     Ok((id, failure)) => {
-                        if this.creating && this.create_project.as_deref() == Some(&project) && form(this, cx) == submitted {
+                        // A card may have replaced the form during attachment copy.
+                        // Its label editor shares the input, but owns its own text.
+                        if this.create_project.as_deref() == Some(&project)
+                            && form(this, cx) == submitted
+                            && (!this.creating || this.label_input.read(cx).text() == label)
+                        {
+                            let follow = this.creating && this.page == Page::Tasks;
                             this.cancel_task(cx);
-                            if this.page == Page::Tasks {
+                            if follow {
                                 this.open_when_listed = id.map(|id| (project.clone(), id, now()));
                             }
                         }
@@ -7460,7 +7590,11 @@ impl Shell {
         for label in before.iter().filter(|l| !after.contains(l)) {
             argv.extend(["--no-label".into(), label.clone()]);
         }
-        cx.spawn(async move |this, cx| {
+        let previous = self.label_write.take();
+        self.label_write = Some(cx.spawn(async move |this, cx| {
+            if let Some(write) = previous {
+                write.await;
+            }
             let dir = path.clone();
             let failed = cx
                 .background_executor()
@@ -7491,6 +7625,7 @@ impl Shell {
                     .iter_mut()
                     .find(|p| p.name == project)
                     .and_then(|p| p.tasks.iter_mut().chain(p.backlog.iter_mut()).find(|t| t.id == id))
+                    && t.more.labels == after
                 {
                     t.more.labels = before;
                 }
@@ -7499,8 +7634,7 @@ impl Shell {
                 let _ = this.update(cx, |this, cx| this.warn(format!("Could not save the labels: {why}"), cx));
             }
             live::reread(&path);
-        })
-        .detach();
+        }));
     }
 
     /// Moves an idea from the backlog into the queue: `coop backlog promote <id>`.
@@ -7551,6 +7685,7 @@ impl Shell {
         if count == 0 {
             return cx.notify();
         }
+        let moved = |n| if n == 1 { format!("1 task is {said}.") } else { format!("{n} tasks are {said}.") };
         if to_backlog && self.task.as_ref().is_some_and(|open| fits.contains(open)) {
             self.close_task(cx);
         }
@@ -7558,7 +7693,7 @@ impl Shell {
             self.demo.update(|w| {
                 fits.iter().for_each(|(project, id)| if to_backlog { demo::park(w, project, id) } else { demo::promote(w, project, id) })
             });
-            return self.say(format!("{count} tasks are {said}."), cx);
+            return self.say(moved(count), cx);
         }
         let mut projects: Vec<String> = fits.iter().map(|(p, _)| p.clone()).collect();
         projects.sort();
@@ -7587,7 +7722,7 @@ impl Shell {
                 .iter()
                 .map(|id| if to_backlog { words(&format!("coop tasks park {id}")) } else { words(&format!("coop backlog promote {id}")) })
                 .collect();
-            self.run_series(dir, commands, format!("{} tasks are {said}.", ids.len()), cx);
+            self.run_series(dir, commands, moved(ids.len()), cx);
         }
         cx.notify();
     }
@@ -7704,7 +7839,18 @@ impl Shell {
     /// Frees a task whose claim a session left behind (`coop tasks release <id>`).
     pub fn release(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
-            return;
+            self.demo.update(|w| {
+                if let Some(p) = w.projects.iter_mut().find(|p| p.name == project)
+                    && let Some(t) = p.tasks.iter_mut().find(|t| t.id == id)
+                {
+                    t.more.standing = None;
+                    t.more.stopped = false;
+                    t.worker = None;
+                    t.state = TaskState::Todo;
+                    p.recount();
+                }
+            });
+            return self.say("Simulated: released the task to Todo.", cx);
         }
         let Some(dir) = self.project_path(project) else { return };
         self.run_quiet(
@@ -8085,21 +8231,26 @@ impl Shell {
         self.answer_key.clear();
         self.answer_input.update(cx, |i, cx| i.set_text("", cx));
         self.want_focus.set(true);
+        if !self.task.as_ref().is_some_and(|(p, t)| p == project && t == id) {
+            self.scroll("task-body").handle.set_offset(Default::default());
+        }
         self.task = Some((project.to_string(), id.to_string()));
         self.refresh_open_docs(cx);
         // What was typed for this task and not sent is in its message box again.
         let (text, files) = self.drafts.get(&format!("task\t{project}\t{id}")).cloned().unwrap_or_default();
         self.thread_input.update(cx, |i, cx| i.set_text(&text, cx));
         self.message_files = files;
+        self.clear_network_panel();
+        self.page = Page::Tasks;
         self.kept_thread(project, id);
         self.thread_seen.set(0);
         self.creating = false;
         self.label_input.update(cx, |i, cx| i.set_text("", cx));
         if !self.scope.has_project(project) || self.scope.run.is_some() {
             self.scope = Scope { project: Some(project.to_string()), run: None, also: Vec::new() };
+            self.reconcile_scope(cx);
             self.dock_follows_scope(cx);
         }
-        self.page = Page::Tasks;
         cx.notify();
     }
 
@@ -9340,6 +9491,7 @@ pub fn empty(title: &str, hint: &str) -> Div {
 pub fn need_look(kind: NeedKind) -> (&'static str, Hsla) {
     match kind {
         NeedKind::Decision => ("question", theme::amber()),
+        NeedKind::Host => ("alert", theme::amber()),
         NeedKind::Review => ("branch", theme::cyan()),
         NeedKind::SignIn => ("key", theme::warning()),
         NeedKind::Blocked => ("ban", theme::danger()),
@@ -9385,6 +9537,7 @@ pub fn need_row(ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Sta
     let (glyph, color) = need_look(n.kind);
     let does = match (&n.task, &n.fork, n.kind) {
         (_, _, NeedKind::Reply) => "Opens the conversation.".to_string(),
+        (_, _, NeedKind::Host) => "Opens the task and its host handoff reason.".to_string(),
         (Some(_), _, _) => "Opens the task. You answer it there.".to_string(),
         (_, Some(_), _) => "Opens the fork on the Review page.".to_string(),
         (_, _, NeedKind::Unsigned) => "Opens the branch on the Review page, where you sign and push.".to_string(),
@@ -9768,25 +9921,33 @@ pub fn scrollbar(
 ) -> impl IntoElement {
     let write = Rc::new(write);
     gpui::canvas(
-        |_, _, _| (),
-        move |_, _, window, _| {
+        move |_, window, _| {
+            let t = read();
+            let h = t.view.size.height;
+            if t.max <= px(2.) || h < px(48.) {
+                return None;
+            }
+            let track = h - px(4.);
+            let len = (track * (h / (h + t.max))).clamp(px(28.), track - px(1.));
+            let travel = track - len;
+            let top = t.view.top() + px(2.) + travel * (t.at / t.max).clamp(0., 1.);
+            let over = Bounds::new(point(t.view.right() - px(12.), top), size(px(12.), len));
+            // Register in paint order so an occluding panel owns the pointer.
+            let hit = window.insert_hitbox(over, gpui::HitboxBehavior::BlockMouseExceptScroll).id;
+            Some((t, travel, top, len, hit))
+        },
+        move |_, data, window, _| {
             window.on_mouse_event(|event: &gpui::ScrollEvent, phase, _, _| {
                 if phase == gpui::DispatchPhase::Capture {
                     wheel_begins(event);
                 }
             });
-            let t = read();
-            let h = t.view.size.height;
-            if t.max <= px(2.) || h < px(48.) {
+            let Some((t, travel, top, len, hit)) = data else {
                 grab.set(None);
                 return;
-            }
-            let len = (h * (h / (h + t.max))).max(px(28.));
-            let travel = h - len - px(4.);
-            let top = t.view.top() + px(2.) + travel * (t.at / t.max).clamp(0., 1.);
+            };
             let held = grab.get().is_some();
-            let over = Bounds::new(point(t.view.right() - px(12.), top), size(px(12.), len));
-            let hot = held || over.contains(&window.mouse_position());
+            let hot = held || hit.is_hovered(window);
             let width = px(if hot { 7. } else { 5. });
             let thumb = Bounds::new(point(t.view.right() - width - px(2.), top), size(width, len));
             window.paint_quad(
@@ -9806,7 +9967,7 @@ pub fn scrollbar(
             window.on_mouse_event({
                 let grab = grab.clone();
                 move |event: &gpui::MouseDownEvent, phase, window, cx| {
-                    if phase == gpui::DispatchPhase::Bubble && event.button == gpui::MouseButton::Left && over.contains(&event.position) {
+                    if phase == gpui::DispatchPhase::Bubble && event.button == gpui::MouseButton::Left && hit.is_hovered(window) {
                         grab.set(Some((event.position.y, at)));
                         cx.stop_propagation();
                         window.refresh();
@@ -9821,7 +9982,7 @@ pub fn scrollbar(
                     }
                     let Some((from, was)) = grab.get() else {
                         // Coming onto the bar or leaving it changes how it is drawn.
-                        if over.contains(&event.position) != hot {
+                        if hit.is_hovered(window) != hot {
                             window.refresh();
                         }
                         return;

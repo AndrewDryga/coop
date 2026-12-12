@@ -1599,7 +1599,14 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     check("Discard asks before it deletes the fork", has_fork(cx));
     let _ = window.update(cx, |shell, _, cx| shell.open_fork("dispatch", "leases", cx));
     check("opening a fork again drops the question", window.update(cx, |shell, _, _| !shell.confirm_discard).unwrap_or(false));
-    let _ = window.update(cx, |shell, _, cx| shell.discard_fork("dispatch", "leases", cx));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.discard_fork("dispatch", "leases", cx);
+    });
+    check("a stale confirm click cannot discard a reopened fork", has_fork(cx));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.confirm_discard = true;
+        shell.discard_fork("dispatch", "leases", cx);
+    });
     send(cx, Vec::new());
     check(
         "the second press deletes the fork and leaves its page",
@@ -2419,6 +2426,31 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         );
         let _ = std::fs::remove_dir_all(&folder);
     }
+    let scope_safe = window
+        .update(cx, |s, _, cx| {
+            s.set_scope(None, None, cx);
+            s.open_fork("atlas-api", "quota", cx);
+            s.confirm_discard = true;
+            s.dock_full = true;
+            s.picked.push(("atlas-api".into(), "old".into()));
+            s.set_scope(Some("ledger".into()), None, cx);
+            !s.dock_full && !s.confirm_discard && s.picked.is_empty() && s.landing.as_ref().is_none_or(|l| l.project() == "ledger")
+        })
+        .unwrap_or(false);
+    check("changing projects clears stale task selections and fork confirmations", scope_safe);
+    let panels = window
+        .update(cx, |s, _, cx| {
+            s.open_record("atlas-api", "previous", cx);
+            s.open_blocked("orbit-web", "example.invalid", cx);
+            let blocked = s.record.is_none() && s.blocked.is_some();
+            s.open_approval("atlas-api", cx);
+            let approval = s.blocked.is_none() && s.approval.is_some() && s.record.is_none();
+            s.open_record("atlas-api", "previous", cx);
+            s.open_fork("atlas-api", "quota", cx);
+            blocked && approval && s.approval.is_none() && s.record.is_none()
+        })
+        .unwrap_or(false);
+    check("network panels release the previous record or decision", panels);
     println!("{}", if failed == 0 { "all checks passed".to_string() } else { format!("{failed} checks failed") });
     failed == 0
 }

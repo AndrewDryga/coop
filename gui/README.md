@@ -32,6 +32,14 @@ The rail lists every project and, under each one, the agents running in it. Clic
 agent to narrow every page except Accounts to it. "All projects", or the × beside the name in the
 header, widens it again. On the Network page a click on a box in the diagram narrows to that box.
 
+Switching pages restores a maximized conversation to its usual height. Changing projects
+clears selections and pending confirmations from the previous project. A hidden New Task
+draft keeps the project it was started in. Cancel discards it.
+
+In a long text field, Up and Down follow the displayed rows. Hold Shift to extend a
+selection or drag past the edge to scroll. Scrolling away from the caret leaves it in
+place until the next edit or movement.
+
 A running agent's facts are one pill with sections: the kind of run with its step (three pips
 for work, gate and review), the roles its preset gave it, and the model and account. Rest the
 pointer on a section to read what it means.
@@ -125,7 +133,12 @@ The Review page follows work from a fork to the remote:
    `coop sign` if a commit is unsigned and `git push`. **Sign** only signs. The button beside the
    "Not pushed" heading does the same for every branch listed, one project after another, and
    stops at the first one that fails.
-5. **Shipped.** Commits that closed a task, each with its diff.
+5. **Shipped.** Commits that closed a task, each with its diff. Overview counts distinct
+   commits carrying a `Coop-Task` trailer for today and the preceding 13 local dates.
+   If two selected checkouts share a commit, it contributes once.
+
+A task that needs a host session appears in Needs you with its handoff reason. It and
+tasks that depend on it wait in the timeline until that handoff clears.
 
 A sign and a push print into the branch's Activity tab as they run. Every command's output goes to
 a file in `~/.cache/coop-gui/run` and not to a pipe, so the command finishes even if the window

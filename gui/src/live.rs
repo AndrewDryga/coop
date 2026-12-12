@@ -100,6 +100,7 @@ struct Commit {
 #[derive(Clone)]
 struct Running {
     id: String,
+    containers: Vec<String>,
     kind: String,
     fork: String,
     task: String,
@@ -208,6 +209,7 @@ struct Live {
     git: PathBuf,
     docker: PathBuf,
     watching: Mutex<HashSet<String>>,
+    snapshots: Mutex<HashMap<String, SystemTime>>,
 }
 
 impl Live {
@@ -294,11 +296,10 @@ fn publish(parts: &Parts, w: &mut World) {
                     })
                     .collect();
             }
-            project.shipped = vec![0; 14];
-            for c in &p.commits {
-                let back = today - local_day(c.at);
-                if (0..14).contains(&back) {
-                    project.shipped[13 - back as usize] += 1;
+            for t in &mut project.tasks {
+                if t.more.not_before.is_some_and(|at| at <= SystemTime::now()) {
+                    t.more.not_before = None;
+                    t.waits = t.more.waits_on.as_ref().map(|_| "on another task".into());
                 }
             }
             project
@@ -312,15 +313,28 @@ fn publish(parts: &Parts, w: &mut World) {
     // A container that is or serves an agent's box goes under that box's project, and the box
     // itself is named for who works in it.
     for b in w.boxes.iter_mut() {
-        let Some((project, own)) = b
+        let runs = || parts.projects.iter().flat_map(|p| p.running.iter().map(move |r| (&p.project, r)));
+        let owner = b
             .exec
             .as_ref()
-            .and_then(|id| parts.projects.iter().find_map(|p| p.running.iter().find(|r| r.id == *id).map(|r| (p.project.name.clone(), r))))
-        else {
+            .and_then(|id| runs().find(|(_, r)| r.id == *id))
+            .or_else(|| runs().find(|(_, r)| r.containers.contains(&b.container)));
+        let Some((project, own)) = owner else {
+            if !b.dir.is_empty()
+                && let Some(p) = parts.projects.iter().find(|p| p.project.path == b.dir || p.project.forks.iter().any(|f| f.path == b.dir))
+            {
+                b.group = p.project.name.clone();
+            }
             continue;
         };
-        b.group = project;
-        b.run = b.exec.clone().or_else(|| b.net.clone());
+        b.group = project.name.clone();
+        b.run = Some(own.id.clone());
+        b.exec = Some(own.id.clone());
+        // A service belonging to just this execution cannot be stopped
+        // through the project's persistent Compose stack.
+        if b.is_service() {
+            b.dir.clear();
+        }
         if b.role == "box" {
             b.label = if own.target.is_empty() { own.agent.clone() } else { own.target.clone() };
             b.agent = own.agent.clone();
@@ -360,7 +374,24 @@ fn publish(parts: &Parts, w: &mut World) {
     // What waits for a person.
     let mut needs = Vec::new();
     for p in &parts.projects {
-        for t in p.project.tasks.iter().filter(|t| t.state == TaskState::Blocked) {
+        for t in &p.project.tasks {
+            if let Some(reason) = &t.more.needs_host {
+                needs.push(Need {
+                    kind: NeedKind::Host,
+                    title: t.title.clone(),
+                    project: p.project.name.clone(),
+                    detail: reason.clone(),
+                    since: t.more.changed,
+                    action: "Open task",
+                    argv: Vec::new(),
+                    task: Some(t.id.clone()),
+                    fork: None,
+                });
+                continue;
+            }
+            if t.state != TaskState::Blocked {
+                continue;
+            }
             let decision = t.more.decision.as_ref();
             let question = decision.map(|d| d.question.clone()).filter(|q| !q.is_empty()).unwrap_or_else(|| t.title.clone());
             // The reason it is blocked says what the question is about. A recommendation alone
@@ -464,12 +495,16 @@ fn publish(parts: &Parts, w: &mut World) {
                 None => hosts.push((&d.host, 1, d.at)),
             }
         }
-        for (host, count, at) in hosts.into_iter().take(3) {
+        for (host, count, at) in hosts {
             needs.push(Need {
                 kind: NeedKind::Blocked,
                 title: format!("A box asked for {host}"),
                 project: r.project.clone(),
-                detail: format!("{count} {}", if count == 1 { "attempt" } else { "attempts" }),
+                detail: format!(
+                    "{count} {}{}",
+                    if r.totals.incomplete { "recorded " } else { "" },
+                    if count == 1 { "attempt" } else { "attempts" }
+                ),
                 since: at,
                 action: "See how to allow",
                 argv: vec!["coop".into(), "net".into(), "blocked".into(), host.to_string()],
@@ -667,7 +702,7 @@ fn publish(parts: &Parts, w: &mut World) {
         focus.push(record);
     }
     let live = focus[..primary].iter().filter(|r| r.live).count();
-    let mut net = Net { runs: parts.runs.iter().take(40).cloned().collect(), runs_total: parts.runs_total, lag: 2.4, ..Default::default() };
+    let mut net = Net { runs: parts.runs.clone(), runs_total: parts.runs_total, lag: 2.4, ..Default::default() };
     let mut events: Vec<NetEvent> = Vec::new();
     for (si, r) in focus.iter().enumerate() {
         // Who the record belongs to: the box its container names, with that box's agent.
@@ -845,7 +880,6 @@ fn publish(parts: &Parts, w: &mut World) {
         })
         .collect();
     shipped.sort_by_key(|item| std::cmp::Reverse(item.at));
-    shipped.truncate(200);
     w.shipped = shipped;
 }
 
@@ -899,7 +933,7 @@ fn open_decision(task: &Value) -> Option<OpenDecision> {
     Some(open)
 }
 
-fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
+pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
     let mut counts = [0u32; 4];
     for q in list(v, "queues") {
         if text(q, "error").is_empty()
@@ -944,6 +978,9 @@ fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             more: TaskMore::default(),
         };
         task.more.priority = text(t, "priority");
+        if matches!(state, TaskState::Todo | TaskState::InProgress) {
+            task.more.needs_host = Some(text(t, "needs_host")).filter(|why| !why.trim().is_empty());
+        }
         task.more.labels = list(t, "labels").iter().filter_map(|l| l.as_str().map(str::to_string)).collect();
         task.more.changed = time_of(t, "updated_at");
         if state == TaskState::Blocked {
@@ -1009,6 +1046,7 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
             removed: number(status, "deletions") as u32,
             uncommitted: flag(status, "uncommitted"),
             updated: changed.map(fmt_ago).unwrap_or_default(),
+            updated_at: changed,
             last_checks: status.get("last_checks").and_then(LastChecks::from_json),
             ..Default::default()
         });
@@ -1019,8 +1057,12 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
 fn load_commits(live: &Live, path: &str) -> Vec<Commit> {
     // One header line per commit, marked so it cannot be mistaken for the
     // per-file counts that follow it.
-    let format = "--format=%x1e%h%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)";
-    let Some(out) = run(&live.git, &["-C", path, "log", "-n", "600", "--since=15 days ago", "--numstat", format], None) else {
+    let format = "--format=%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)";
+    let Some(out) = run(
+        &live.git,
+        &["-C", path, "log", "--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:", "--numstat", format],
+        None,
+    ) else {
         return Vec::new();
     };
     let mut commits: Vec<Commit> = Vec::new();
@@ -1451,9 +1493,12 @@ fn network_loop(live: Arc<Live>) {
                 let mut runs = Vec::new();
                 let mut paths = HashMap::new();
                 let all = list(&v, "runs");
+                let mut per_project = HashMap::new();
                 for r in all {
                     let path = text(r, "project_path");
-                    if runs.len() < 60 || flag(r, "live") {
+                    let count = per_project.entry(path.clone()).or_insert(0);
+                    *count += 1;
+                    if runs.len() < 60 || *count <= 5 || flag(r, "live") {
                         let id = text(r, "id");
                         paths.insert(id.clone(), path);
                         runs.push(NetRun {
@@ -1464,8 +1509,9 @@ fn network_loop(live: Arc<Live>) {
                         });
                     }
                 }
-                let total = all.len();
+                let total = all.len().max(number(&v, "total") as usize);
                 live.update(|parts| {
+                    parts.note("history", flag(&v, "incomplete").then(|| "Network history is incomplete.".into()));
                     parts.runs = runs;
                     parts.run_paths = paths;
                     parts.runs_total = total;
@@ -1666,13 +1712,14 @@ fn merge_accounts(creds: &[Provider], usage: Vec<Provider>) -> Vec<Provider> {
         for ca in &cp.accounts {
             match p.accounts.iter_mut().find(|a| a.name == ca.name) {
                 Some(a) => {
-                    a.status = ca.status.clone();
+                    a.status = if !a.ok && ca.ok { "Sign in again".into() } else { ca.status.clone() };
                     a.default = ca.default;
-                    // coop credentials is read every few seconds and the limits every few
-                    // minutes, so its sign-in state wins: a sign-in shows at once.
-                    a.ok = ca.ok;
-                    a.command = ca.command.clone();
-                    if !ca.ok {
+                    // An installed credential can still be refused by its provider.
+                    a.ok &= ca.ok;
+                    if ca.command.is_some() {
+                        a.command = ca.command.clone();
+                    }
+                    if !a.ok {
                         a.limits.clear();
                     }
                 }
@@ -1688,6 +1735,38 @@ fn valid_list(out: &str, key: &str) -> bool {
     serde_json::from_str::<Value>(out).is_ok_and(|v| v[key].is_array())
 }
 
+/// Keep the last rows of a provider that failed to list its accounts. A
+/// successful sign-in invalidates only that account's old limits or refusal.
+fn refresh_credentials(previous: &str, mut fresh: Value, usage: &mut [Provider]) -> (String, bool) {
+    let old: Value = serde_json::from_str(previous).unwrap_or_default();
+    let mut partial = false;
+    for agent in fresh["agents"].as_array_mut().into_iter().flatten() {
+        let prior = list(&old, "agents").iter().find(|p| p["agent"] == agent["agent"]);
+        if !text(agent, "listing_error").is_empty() {
+            partial = true;
+            if let Some(saved) = prior {
+                *agent = saved.clone();
+            }
+            continue;
+        }
+        let name = title(&text(agent, "agent"));
+        if let Some(provider) = usage.iter_mut().find(|p| p.name == name) {
+            for account in &mut provider.accounts {
+                let find = |a: &Value| text(a, "account") == account.name;
+                let was = prior.and_then(|p| list(p, "accounts").iter().find(|a| find(a)));
+                let now = list(agent, "accounts").iter().find(|a| find(a));
+                if ["sign_in", "source", "refreshed_at"].iter().any(|k| was.map(|a| &a[*k]) != now.map(|a| &a[*k])) {
+                    account.ok = true;
+                    account.limits.clear();
+                    account.facts.clear();
+                    account.command = None;
+                }
+            }
+        }
+    }
+    (fresh.to_string(), partial)
+}
+
 fn accounts_loop(live: Arc<Live>) {
     let version = live
         .coop(&["version"], None)
@@ -1697,7 +1776,7 @@ fn accounts_loop(live: Arc<Live>) {
     let mut usage: Vec<Provider> = Vec::new();
     let mut creds = Vec::new();
     let mut usage_at: Option<Instant> = None;
-    let mut last_signed: Vec<(String, bool)> = Vec::new();
+    let mut last_credentials = String::new();
     // The last answers, saved, so the window shows accounts and limits at once on the next start.
     let saved = |name: &str| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/status").join(name);
     let keep = |name: &str, text: &str| {
@@ -1712,6 +1791,7 @@ fn accounts_loop(live: Arc<Live>) {
         let (providers, total) = parse_usage(&u);
         usage = providers;
         creds = parse_credentials(&c);
+        last_credentials = c;
         let merged = merge_accounts(&creds, usage.clone());
         live.update(|parts| {
             parts.providers = merged;
@@ -1724,25 +1804,30 @@ fn accounts_loop(live: Arc<Live>) {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         }
-        if let Some(out) = live.coop(&["credentials", "--json"], None).filter(|o| valid_list(o, "agents")) {
-            keep("credentials.json", &out);
+        if let Some(value) = live
+            .coop(&["credentials", "--json"], None)
+            .and_then(|o| serde_json::from_str::<Value>(&o).ok())
+            .filter(|v| v["agents"].is_array())
+        {
+            let (out, partial) = refresh_credentials(&last_credentials, value, &mut usage);
+            if out != last_credentials {
+                usage_at = None;
+                keep("credentials.json", &out);
+                last_credentials.clone_from(&out);
+            }
             creds = parse_credentials(&out);
             let merged = merge_accounts(&creds, usage.clone());
             live.update(|parts| {
                 parts.providers = merged;
-                parts.note("credentials", None);
+                parts.note(
+                    "credentials",
+                    partial.then(|| "Some sign-in details are unavailable. Keeping the last known accounts for those providers.".into()),
+                );
             });
         } else {
             live.update(|parts| {
                 parts.note("credentials", Some("Account sign-in status unavailable. Showing the last successful read.".into()))
             });
-        }
-        // A sign-in that changed, such as one just finished in a terminal, reads the limits again now.
-        let signed: Vec<(String, bool)> =
-            creds.iter().flat_map(|p| p.accounts.iter().map(move |a| (format!("{}@{}", p.name, a.name), a.ok))).collect();
-        if signed != last_signed {
-            usage_at = None;
-            last_signed = signed;
         }
         if usage_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
             usage_at = Some(Instant::now());
@@ -1862,12 +1947,17 @@ fn docker_loop(live: Arc<Live>) {
                         // A service's Compose project is named coop-<project>-<id>.
                         // Its working directory is inside the project, and the
                         // project is the nearest folder above it with .agent.
-                        let group = label("com.docker.compose.project")
+                        let compose = label("com.docker.compose.project");
+                        let private = compose.as_deref().is_some_and(|s| {
+                            s.rsplit_once("-run-").is_some_and(|(_, hash)| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+                        });
+                        let group = compose
                             .and_then(|p| {
                                 p.strip_prefix("coop-").map(|rest| rest.rsplit_once('-').map(|x| x.0).unwrap_or(rest).to_string())
                             })
                             .unwrap_or_else(|| "This Mac".into());
                         let dir = label("com.docker.compose.project.working_dir")
+                            .filter(|_| !private)
                             .and_then(|d| {
                                 Path::new(&d).ancestors().find(|a| a.join(".agent").is_dir()).map(|a| a.to_string_lossy().into_owned())
                             })
@@ -1913,7 +2003,7 @@ fn docker_loop(live: Arc<Live>) {
                             name,
                             Seen {
                                 label: label_text,
-                                exec: label("coop.execution"),
+                                exec: label("coop.execution").or_else(|| label("coop.serves")),
                                 net: label("coop.network.run").or(mounted),
                                 fs: label("coop.filesystem.parent"),
                                 group,
@@ -1995,7 +2085,6 @@ fn docker_loop(live: Arc<Live>) {
                 label: seen.label.clone(),
                 agent: String::new(),
                 exec: seen.exec.clone(),
-                net: seen.net.clone(),
                 name: short_name(&name),
                 group: seen.group.clone(),
                 run: None,
@@ -2139,6 +2228,7 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
         git: find("git"),
         docker: find("docker"),
         watching: Mutex::new(HashSet::new()),
+        snapshots: Mutex::default(),
     });
     let _ = LIVE.set(live.clone());
     if live.parts.lock().unwrap_or_else(|e| e.into_inner()).fixed_paths.is_empty() {
@@ -2465,6 +2555,7 @@ fn running_from(v: &Value) -> Vec<Running> {
     list(v, "runs")
         .iter()
         .map(|r| Running {
+            containers: list(r, "containers").iter().filter_map(|c| c["name"].as_str()).map(str::to_owned).collect(),
             id: text(r, "id"),
             warm: text(r, "role") == "warm",
             session: text(r, "session"),
@@ -2475,7 +2566,7 @@ fn running_from(v: &Value) -> Vec<Running> {
             started: time_of(r, "started_at").unwrap_or_else(SystemTime::now),
             agent: text(r, "agent"),
             target: text(r, "target"),
-            stage: text(r, "stage"),
+            stage: if flag(r, "waiting_for_services") { "Waiting for services".into() } else { text(r, "stage") },
             tokens: match (r["tokens_in"].as_u64(), r["tokens_out"].as_u64()) {
                 (None, None) => None,
                 (input, output) => Some(input.unwrap_or(0).saturating_add(output.unwrap_or(0))),
@@ -2503,10 +2594,19 @@ fn status_cache(path: &str) -> PathBuf {
 }
 
 /// Applies one `coop status --json` document to its project.
-fn apply_status(live: &Live, path: &str, line: &str) -> bool {
+fn apply_status(live: &Live, path: &str, line: &str, persist: bool) -> bool {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
     if v["project"].as_str() != Some(path) || !v["version"].is_number() || !v.get("queues").is_some_and(|q| q.is_null() || q.is_array()) {
         return false;
+    }
+    // Serialize acceptance, publication and caching, without holding the UI lock over disk I/O.
+    let mut snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
+    let generated = time_of(&v, "generated_at");
+    if generated.as_ref() < snapshots.get(path) {
+        return false;
+    }
+    if let Some(at) = generated {
+        snapshots.insert(path.to_owned(), at);
     }
     let problems = list(&v, "problems");
     let failed = |part: &str| problems.iter().any(|s| s.as_str().and_then(|s| s.split_once(':')).is_some_and(|(label, _)| label == part));
@@ -2522,7 +2622,7 @@ fn apply_status(live: &Live, path: &str, line: &str) -> bool {
         ahead: list(b, "ahead")
             .iter()
             .map(|c| Ahead {
-                sha: text(c, "id").chars().take(8).collect(),
+                sha: text(c, "id"),
                 subject: text(c, "subject"),
                 signed: flag(c, "signed"),
                 at: time_of(c, "committed_at").unwrap_or(SystemTime::UNIX_EPOCH),
@@ -2565,9 +2665,17 @@ fn apply_status(live: &Live, path: &str, line: &str) -> bool {
             if !failed("execution registry") {
                 p.running = running;
             }
+            p.project.background_loop = (!failed("loop")).then(|| flag(&v["loop"], "running"));
             p.project.loaded = true;
         }
     });
+    if persist {
+        let cache = status_cache(path);
+        if let Some(parent) = cache.parent() {
+            let _ = std::fs::create_dir_all(parent);
+            let _ = std::fs::write(cache, line);
+        }
+    }
     true
 }
 
@@ -2714,11 +2822,7 @@ pub fn refresh_now(path: &str) {
 fn read_once(live: &Live, path: &str) {
     if let Some(line) = live.coop(&["status", "--json"], Some(path)) {
         let line = line.trim();
-        if apply_status(live, path, line) {
-            let cache = status_cache(path);
-            let _ = std::fs::create_dir_all(cache.parent().unwrap_or(Path::new("/")));
-            let _ = std::fs::write(&cache, line);
-        }
+        apply_status(live, path, line, true);
     }
 }
 
@@ -2750,9 +2854,8 @@ fn follow_all(live: Arc<Live>) {
                     else {
                         continue;
                     };
-                    let cache = status_cache(&path);
-                    let _ = std::fs::create_dir_all(cache.parent().unwrap_or(Path::new("/")));
-                    let _ = std::fs::write(&cache, &line);
+                    // Discovery starts a watcher which immediately consumes the cache.
+                    apply_status(&live, &path, &line, true);
                     if !seen.contains(&path) {
                         seen.push(path.clone());
                         let known = seen.clone();
@@ -2765,7 +2868,6 @@ fn follow_all(live: Arc<Live>) {
                             parts.note("projects", None);
                         });
                     }
-                    apply_status(&live, &path, &line);
                 }
             }
             let _ = child.kill();
@@ -2783,7 +2885,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
     use std::io::BufRead;
     let cache = status_cache(&path);
     if let Ok(saved) = std::fs::read_to_string(&cache) {
-        apply_status(&live, &path, &saved);
+        apply_status(&live, &path, &saved, false);
     }
     {
         let (live, path) = (live.clone(), path.clone());
@@ -2821,10 +2923,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
         if let Ok(mut child) = child {
             if let Some(out) = child.stdout.take() {
                 for line in BufReader::new(out).lines().map_while(Result::ok) {
-                    if apply_status(&live, &path, &line) {
-                        let _ = std::fs::create_dir_all(cache.parent().unwrap_or(Path::new("/")));
-                        let _ = std::fs::write(&cache, &line);
-                    }
+                    apply_status(&live, &path, &line, true);
                 }
             }
             let _ = child.kill();
@@ -3161,6 +3260,24 @@ mod tests {
     }
 
     #[test]
+    fn one_failed_listing_does_not_hide_another_providers_new_login() {
+        let prior = json!({"agents":[{"agent":"claude","accounts":[{"account":"saved","sign_in":"ok"}]},
+            {"agent":"codex","accounts":[{"account":"work","sign_in":"ok","refreshed_at":"old"}]}]})
+        .to_string();
+        let fresh = json!({"agents":[{"agent":"claude","listing_error":"offline"},
+            {"agent":"codex","accounts":[{"account":"work","sign_in":"ok","refreshed_at":"new"}]}]});
+        let mut usage = parse_credentials(&prior);
+        usage[1].accounts[0].ok = false;
+        usage[1].accounts[0].facts.push(("Status".into(), "Expired".into()));
+        assert!(!merge_accounts(&parse_credentials(&prior), usage.clone())[1].accounts[0].ok);
+        let (saved, partial) = refresh_credentials(&prior, fresh, &mut usage);
+        assert!(usage[1].accounts[0].facts.is_empty());
+        let accounts = merge_accounts(&parse_credentials(&saved), usage);
+        assert!(partial && accounts[1].accounts[0].ok);
+        assert_eq!(accounts[0].accounts[0].name, "saved");
+    }
+
+    #[test]
     fn only_current_accounts_contribute_to_quota_but_shared_history_keeps_its_cost() {
         let creds = parse_credentials(
             &json!({"agents":[{"agent":"codex","accounts":[
@@ -3186,6 +3303,9 @@ mod tests {
 
     #[test]
     fn truncated_details_do_not_replace_totals_or_invent_missing_bytes() {
+        let runs = running_from(&json!({"runs":[{"waiting_for_services":true,"stage":"Work","tokens_in":17}]}));
+        assert_eq!(runs[0].stage, "Waiting for services");
+        assert_eq!(runs[0].tokens, Some(17));
         let record = parse_record(
             &json!({"observed":{
                 "run_id":"net-1","counters":{"connections":"18","received_bytes":"345","sent_bytes":null},
@@ -3211,21 +3331,30 @@ mod tests {
             git: PathBuf::new(),
             docker: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
+            snapshots: Mutex::default(),
         };
         let mut status = json!({"project":path,"version":2,"queues":[
             {"counts":{"todo":3,"done":48}}, {"error":"offline","counts":{"done":7}}
         ]});
         let snapshot = || live.parts.lock().unwrap().projects[0].project.clone();
-        assert!(apply_status(&live, path, &status.to_string()));
+        assert!(apply_status(&live, path, &status.to_string(), false));
         assert_eq!(snapshot().counts, [3, 0, 0, 48]);
         assert!(snapshot().task_warning.is_some());
         status["queues"] = json!([]);
         status["problems"] = json!(["tasks: offline"]);
-        assert!(apply_status(&live, path, &status.to_string()));
+        assert!(apply_status(&live, path, &status.to_string(), false));
         assert!(snapshot().task_warning.unwrap().contains("previous"));
         status["problems"] = json!([]);
+        status["queues"] = json!([{"counts":{"todo":3,"done":48}}]);
+        status["generated_at"] = json!("2026-12-12T18:01:03.9Z");
+        status["loop"] = json!({"running":true});
+        assert!(apply_status(&live, path, &status.to_string(), false));
+        status["generated_at"] = json!("2026-12-12T18:01:03.899999999Z");
+        status["loop"] = json!(null);
+        assert!(!apply_status(&live, path, &status.to_string(), false));
+        assert_eq!(snapshot().background_loop, Some(true));
         status["project"] = json!("/other");
-        assert!(!apply_status(&live, path, &status.to_string()));
+        assert!(!apply_status(&live, path, &status.to_string(), false));
         assert_eq!(snapshot().counts, [3, 0, 0, 48]);
     }
 

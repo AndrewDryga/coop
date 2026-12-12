@@ -29,3 +29,15 @@ contributed for each account, its reset time and the last successful read.
 Show a small, searchable list of commands for the current page. Start with
 navigation, task selection, review and image comparison. Reuse the key bindings
 from the app so the guide stays current.
+
+## 6. Make a hidden draft easy to find
+
+When I open a task while writing another, show “Resume draft” beside New Task
+with the destination project. I can then tell where the draft will go before
+reopening it, especially after switching projects.
+
+## 7. Let me return to the end of a long log
+
+After I scroll up to inspect a failure, show a small “Jump to latest” button
+with the number of new lines below. Keep the current selection intact while
+output arrives. Resume following the log when I use the button.

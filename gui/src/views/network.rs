@@ -377,8 +377,13 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
 
 fn log(shell: &Shell, w: &World, height: f32, any_live: bool) -> Div {
     let now_t = now();
-    let events: Vec<&NetEvent> =
-        w.net.log.iter().filter(|e| !e.aside && shell.scope.has_run(&e.project, &e.run)).take(shell.rows_shown("net-log", 48)).collect();
+    let events: Vec<&NetEvent> = w
+        .net
+        .log
+        .iter()
+        .filter(|e| !e.aside && shell.scope.has_run(&e.project, &e.run))
+        .take(shell.rows_shown("net-log", 48, w.net.log.len()))
+        .collect();
     // Keep the full scroll range, but only build sparklines and labels near the viewport.
     const ROW: f32 = 46.;
     let scroll = shell.scroll("net-log");
@@ -1144,7 +1149,8 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
         .into_iter()
         .filter(|r| !r.unused)
         .collect();
-    let events: Vec<&NetEvent> = w.net.log.iter().filter(|e| e.record == id).take(shell.rows_shown("record-body", 200)).collect();
+    let events: Vec<&NetEvent> =
+        w.net.log.iter().filter(|e| e.record == id).take(shell.rows_shown("record-body", 200, w.net.log.len())).collect();
     let allowed: u64 = hosts.iter().filter(|r| r.dest.verdict == Verdict::Allowed).map(|r| r.conns as u64).sum();
     let blocked: u64 = hosts.iter().filter(|r| r.dest.verdict == Verdict::Blocked).map(|r| r.conns as u64).sum();
     let bytes: u64 = hosts.iter().map(|r| r.bytes).sum();

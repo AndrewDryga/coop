@@ -6,11 +6,12 @@ use crate::ui::*;
 
 /// The kinds in the order the page lists them: what holds a running agent back first, then what
 /// holds queued work back, then finished work that waits to land.
-pub const KINDS: [(NeedKind, &str); 7] = [
+pub const KINDS: [(NeedKind, &str); 8] = [
     (NeedKind::Approval, "Approvals"),
     (NeedKind::Blocked, "Blocked hosts"),
     (NeedKind::SignIn, "Sign-ins"),
     (NeedKind::Decision, "Decisions"),
+    (NeedKind::Host, "Host sessions"),
     (NeedKind::Reply, "Replies"),
     (NeedKind::Review, "Reviews"),
     (NeedKind::Unsigned, "Not pushed"),

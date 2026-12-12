@@ -1777,7 +1777,6 @@ fn sim_box(name: &str, group: &str, role: &str, cpu: f32, gb: f32, ix: usize, pi
         label: role.strip_prefix("service: ").unwrap_or(name).to_string(),
         agent: String::new(),
         exec: (role == "agent box").then(|| name.to_string()),
-        net: None,
         name: name.to_string(),
         group: group.to_string(),
         run: if role == "agent box" { name.rsplit('-').next().map(String::from) } else { None },

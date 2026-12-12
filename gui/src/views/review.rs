@@ -907,6 +907,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                             .child(div().flex_1())
                                             .child(button("auto-review-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
                                                 this.auto_review_open = false;
+                                                this.review_ask.update(cx, |i,cx| i.set_text("",cx));
                                                 this.run_menu = None;
                                                 cx.notify();
                                             })))
@@ -2072,6 +2073,37 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     div().flex_1().min_h_0().flex().flex_col().child(log)
 }
 
+// Let the actions take their own row before they cover a project name or status.
+fn review_heading(glyph: impl IntoElement, title: Div, actions: Div) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            div()
+                .flex()
+                .flex_grow(1.)
+                .flex_basis(px(265.))
+                .min_w_0()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .size(px(36.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(9.))
+                        .bg(theme::white(0.06))
+                        .child(glyph),
+                )
+                .child(title),
+        )
+        .child(actions.max_w_full().flex_wrap())
+}
+
 fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
     let asked = shell.asked.get(&(project.name.clone(), f.name.clone())).copied();
     let review = shell.review.clone();
@@ -2086,7 +2118,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     // The checks passed on the commit the fork is at now: in a run from this window, or in the
     // last run coop recorded. A project with no checks has nothing to pass.
     let head = review.as_ref().and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
-    let same = |a: &str, b: &str| a.is_empty() || b.is_empty() || a.starts_with(b) || b.starts_with(a);
+    let same = |a: &str, b: &str| !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a));
     let checked = review.as_ref().and_then(|r| r.checks.as_ref()).is_some_and(|c| !c.configured)
         || match shell.check_run(&project.name, &f.name) {
             Some(op) => op.state.lock().map(|state| state.exit == Some(0)).unwrap_or(false) && same(&op.basis, &head),
@@ -2099,6 +2131,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             Some("Another command is running. Wait for it to finish.".into())
         } else if f.running {
             Some("This fork is running. Stop it first.".into())
+        } else if matches!(f.state.as_str(), "unknown" | "cleanup" | "landing" | "elsewhere") {
+            Some(format!("{} · {}", f.name, f.standing()))
         } else if review.is_none() {
             Some("Still reading the fork.".into())
         } else if let Some(why) = review.as_ref().map(|r| &r.failed).filter(|w| !w.is_empty()) {
@@ -2119,6 +2153,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         .gap(px(8.))
         .child(if busy {
             idle_button("fork-discard", "Discard", "Another command is running. Wait for it to finish.")
+        } else if review.is_none() {
+            idle_button("fork-discard", "Discard", "Still reading the fork.")
         } else {
             button("fork-discard", "Discard", false).text_color(theme::danger()).on_click(cx.listener(|this, _, _, cx| {
                 this.confirm_merge = false;
@@ -2214,26 +2250,15 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(9.)).bg(theme::white(0.06)).child(agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text())))
-                .child(
-                    div()
-                        .flex_1()
+        .child(review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text()), div().flex_1()
                         .min_w_0()
                         .flex()
                         .items_center()
                         .gap(px(10.))
                         .child(div().id("review-fork-name").min_w_0().truncate().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(f.name.clone()).when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("Branch {}", f.branch)))))
                         .child(icon("arrow", 14., theme::muted()))
-                        .child(div().flex_none().font_family(MONO).text_size(px(13.)).text_color(theme::body()).child(into.clone()))
-                        .when(f.isolated, |d| d.child(tag("isolated"))),
-                )
-                .child(actions),
-        )
+                        .child(div().min_w_0().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::body()).child(into.clone()))
+                        .when(f.isolated, |d| d.child(tag("isolated"))), actions))
         .child(
             // What the tabs below do not already say: where, who, how big, how far.
             div()
@@ -2283,7 +2308,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .child(button("merge-go", "Merge and delete the fork", true).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))),
             )
         })
-        .when(shell.confirm_discard, |d| {
+        .when(shell.confirm_discard && review.is_some() && !busy, |d| {
             // The second press. It says everything the fork holds that goes with it.
             let open = tasks_total.saturating_sub(tasks_done);
             let mut lost = Vec::new();
@@ -2652,10 +2677,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(
-            div().flex().items_center().gap(px(12.)).child(div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(9.)).bg(theme::white(0.06)).child(icon("up", 18., theme::text()))).child(
-                div()
-                    .flex_1()
+        .child(review_heading(icon("up",18.,theme::text()), div().flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -2664,15 +2686,12 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(div().flex_none().max_w(px(280.)).truncate().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(project.name.clone()))
+                            .child(div().min_w_0().max_w(px(280.)).truncate().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(project.name.clone()))
                             .child(div().min_w_0().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::body()).child(b.name.clone()))
                             .when(unsigned > 0, |d| d.child(status(format!("{unsigned} unsigned"), theme::warning())))
                             .when(unsigned == 0 && !b.ahead.is_empty(), |d| d.child(status("Signed, ready to push", theme::success()))),
                     )
-                    .child(div().text_size(px(12.5)).text_color(theme::muted()).truncate().child(sub)),
-            )
-            .child(actions),
-        )
+                    .child(div().text_size(px(12.5)).text_color(theme::muted()).truncate().child(sub)), actions))
         .when(worktree && shell.confirm_discard, |d| {
             // The second press. It says, fact by fact, what exists only in this folder.
             let Some(state) = project.worktree.as_ref().filter(|w| !w.unknown) else {
@@ -2870,16 +2889,23 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                         .gap(px(10.))
                         .text_size(px(12.5))
                         .text_color(theme::muted())
-                        .child(div().flex_none().text_color(theme::body()).child(project.to_string()))
+                        .flex_wrap()
+                        .child(div().min_w_0().truncate().text_color(theme::body()).child(project.to_string()))
                         .child(dot_sep())
-                        .child(mono(sha.to_string()))
+                        .child(
+                            div()
+                                .id("commit-hash")
+                                .flex_none()
+                                .tooltip(tip(sha.to_string()))
+                                .child(mono(sha.chars().take(8).collect::<String>())),
+                        )
                         .when_some(at, |d, at| d.child(dot_sep()).child(num(fmt_ago(at))))
                         .when_some(totals, |d, (files, added, removed)| {
                             d.child(dot_sep())
                                 .child(num(format!("{files} {}", if files == 1 { "file" } else { "files" })))
                                 .child(counts(added, removed))
                         })
-                        .when(!task.is_empty(), |d| {
+                        .when(!task.is_empty() && w.project(project).is_some_and(|p| p.find_task(&task).is_some()), |d| {
                             let (project, id) = (project.to_string(), task.clone());
                             d.child(dot_sep()).child(
                                 action("commit-task")
@@ -2937,12 +2963,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
     // A repository and its worktrees share their history, so a commit is listed once.
     let mut seen = std::collections::HashSet::new();
-    let commits: Vec<&Shipped> = w
-        .shipped
-        .iter()
-        .filter(|c| shell.scope.has_project(&c.project) && seen.insert(c.sha.as_str()))
-        .take(shell.rows_shown("landing", 60))
-        .collect();
+    let commits: Vec<&Shipped> = w.shipped.iter().filter(|c| shell.scope.has_project(&c.project) && seen.insert(c.sha.as_str())).collect();
 
     // Forks: what waits to merge first, then what is still being worked on.
     let mut forks: Vec<(&Project, &Fork)> = projects.iter().flat_map(|p| p.forks.iter().map(move |f| (*p, f))).collect();
@@ -3207,7 +3228,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     if !commits.is_empty() {
         list.push(section("Shipped", commits.len()).into_any_element());
     }
-    for (i, c) in commits.iter().enumerate() {
+    for (i, c) in commits.iter().take(shell.rows_shown("landing", 60, commits.len())).enumerate() {
         let on = shell.landing == Some(Landing::Commit { project: c.project.clone(), sha: c.sha.clone() });
         let (project, sha) = (c.project.clone(), c.sha.clone());
         list.push(

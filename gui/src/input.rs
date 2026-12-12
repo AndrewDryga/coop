@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use crate::ui::Scrolled;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
     FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
@@ -10,6 +11,20 @@ use gpui::{
     px, relative, size,
 };
 use unicode_segmentation::*;
+
+// At a soft wrap GPUI returns the trailing edge of the previous row. The
+// insertion point belongs at the leading edge of the new row, including when
+// Down moves from column zero to column zero.
+fn row_point(line: &gpui::WrappedLine, index: usize, height: Pixels) -> Point<Pixels> {
+    let row = line.wrap_boundaries().partition_point(|b| line.runs()[b.run_ix].glyphs[b.glyph_ix].index <= index);
+    let left = if row == 0 {
+        px(0.)
+    } else {
+        let b = &line.wrap_boundaries()[row - 1];
+        line.runs()[b.run_ix].glyphs[b.glyph_ix].position.x
+    };
+    point(line.unwrapped_layout.x_for_index(index) - left, height * row)
+}
 
 actions!(
     text_input,
@@ -145,6 +160,8 @@ impl TextInput {
             pressed_link: None,
             goal_x: None,
             scroll_x: px(0.),
+            viewport: Default::default(),
+            revealed: None,
             bare: false,
             area: false,
             tall: false,
@@ -321,6 +338,7 @@ impl TextInput {
         if !kept {
             self.cancel_drag();
             self.goal_x = None;
+            self.revealed = None;
             self.selected_range = 0..0;
             self.selection_reversed = false;
         }
@@ -331,7 +349,7 @@ impl TextInput {
     fn area_point(&self, index: usize) -> Point<Pixels> {
         for (start, line, top) in self.last_area.iter().rev() {
             if index >= *start {
-                let at = line.position_for_index((index - start).min(line.len()), self.last_line_height).unwrap_or_default();
+                let at = row_point(line, (index - start).min(line.len()), self.last_line_height);
                 return point(at.x, *top + at.y);
             }
         }
@@ -348,7 +366,14 @@ impl TextInput {
             Ok(i) | Err(i) => i,
         };
         // A placeholder or the previous frame's layout may be longer than this draft.
-        self.content.floor_char_boundary((start + local.min(line.len())).min(self.content.len()))
+        let index = self.content.floor_char_boundary((start + local.min(line.len())).min(self.content.len()));
+        if index > *start && row_point(line, local.min(line.len()), self.last_line_height).y > y {
+            // The end of a short soft-wrapped row is also the beginning
+            // of the next one. Stay on the row the pointer or arrow chose.
+            self.previous_boundary(index)
+        } else {
+            index
+        }
     }
 
     /// Moves the caret a row up or down in an area.
@@ -381,7 +406,9 @@ impl TextInput {
         self.typed_last = false;
         self.cancel_drag();
         self.goal_x = None;
+        self.revealed = None;
         self.scroll_x = px(0.);
+        self.viewport.handle.set_offset(Point::default());
         // A field of one line never holds a line break: one would stop the window when drawn.
         self.content = if self.area { text.to_string() } else { text.replace(['\n', '\r'], " ") }.into();
         self.selected_range = self.content.len()..self.content.len();
@@ -462,6 +489,8 @@ pub struct TextInput {
     // Preserve the intended column through shorter visual rows.
     goal_x: Option<Pixels>,
     scroll_x: Pixels,
+    viewport: crate::ui::Scroll,
+    revealed: Option<(usize, Pixels, Pixels)>,
 }
 
 impl TextInput {
@@ -607,6 +636,7 @@ impl TextInput {
         self.content = text;
         self.typed_last = false;
         self.goal_x = None;
+        self.revealed = None;
         self.selected_range = range;
         self.selection_reversed = false;
         self.marked_range = None;
@@ -784,6 +814,7 @@ impl TextInput {
 
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
         self.goal_x = None;
+        self.revealed = None;
         self.typed_last = false;
         self.selected_range = offset..offset;
         self.selection_reversed = false;
@@ -814,6 +845,7 @@ impl TextInput {
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
         self.goal_x = None;
+        self.revealed = None;
         self.typed_last = false;
         if self.selection_reversed {
             self.selected_range.start = offset
@@ -875,6 +907,7 @@ impl TextInput {
         }
         self.typed_last = false;
         self.goal_x = None;
+        self.revealed = None;
         self.redone.clear();
     }
 
@@ -911,6 +944,7 @@ impl EntityInputHandler for TextInput {
 
     fn set_selected_text_range(&mut self, range_utf16: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
+        self.revealed = None;
         self.typed_last = false;
         self.selected_range = self.range_from_utf16(&range_utf16);
         self.selection_reversed = false;
@@ -1224,7 +1258,7 @@ impl Element for TextElement {
             let place = |index: usize| {
                 for (start, line, top) in area.iter().rev() {
                     if index >= *start {
-                        let at = line.position_for_index((index - start).min(line.len()), line_height).unwrap_or_default();
+                        let at = row_point(line, (index - start).min(line.len()), line_height);
                         return point(at.x, *top + at.y);
                     }
                 }
@@ -1301,6 +1335,21 @@ impl Element for TextElement {
     ) {
         let focus_handle = self.input.read(cx).focus_handle.clone();
         window.handle_input(&focus_handle, ElementInputHandler::new(bounds, self.input.clone()), cx);
+        // A Div stops receiving moves at its clipped edge. Keep the active
+        // selection moving beyond it so caret reveal can scroll the next row in.
+        // The whole gesture can arrive before the next paint.
+        let field = self.input.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase == gpui::DispatchPhase::Capture && field.read(cx).is_selecting {
+                field.update(cx, |input, cx| {
+                    if input.focus_handle.is_focused(window) {
+                        input.on_mouse_move(event, window, cx);
+                    } else {
+                        input.cancel_drag();
+                    }
+                });
+            }
+        });
         for selection in prepaint.selection.drain(..) {
             window.paint_quad(selection)
         }
@@ -1347,7 +1396,7 @@ impl Element for TextElement {
             let Some((start, line, top)) = area.iter().find(|(start, line, _)| *start <= at && at < *start + line.len().max(1)) else {
                 continue;
             };
-            let Some(place) = line.position_for_index(at - start, line_height) else { continue };
+            let place = row_point(line, at - start, line_height);
             let color = gpui::hsla(0., 0., 1., 0.55);
             let (w, h) = if picture { (px(12.), px(10.)) } else { (px(9.), px(11.)) };
             let origin = point(bounds.left() + place.x + px(3.5), bounds.top() + *top + place.y + (line_height - h) / 2.);
@@ -1389,6 +1438,25 @@ impl Element for TextElement {
             input.last_area = area;
             input.last_line_height = line_height;
             input.last_bounds = Some(bounds);
+            if input.area && !input.reader {
+                let scroll = &input.viewport.handle;
+                let view = scroll.bounds();
+                let cursor = input.cursor_offset();
+                let row = input.area_point(cursor).y;
+                let next = focus_handle.is_focused(window).then_some((cursor, row, view.size.width));
+                // A wheel gesture alone must never snap back to the caret.
+                if next.is_some() && next != input.revealed && view.size.height > px(0.) {
+                    let top = bounds.top() + row;
+                    let dy = (view.top() - top).max(px(0.)) - (top + line_height - view.bottom()).max(px(0.));
+                    let old = scroll.offset();
+                    let y = (old.y + dy).clamp(-scroll.max_offset().y, px(0.));
+                    if old.y != y {
+                        scroll.set_offset(point(old.x, y));
+                        window.request_animation_frame();
+                    }
+                }
+                input.revealed = next;
+            }
         });
     }
 }
@@ -1507,7 +1575,11 @@ impl Render for TextInput {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.cancel_drag()))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_move(cx.listener(|this, event, window, cx| {
+                if !this.is_selecting && !this.links.is_empty() {
+                    this.on_mouse_move(event, window, cx);
+                }
+            }))
             .when(!self.bare && !self.area && !self.title, |d| {
                 d.h(px(36.)).px(px(12.)).rounded(px(8.)).bg(crate::theme::inset()).border_1().border_color(if focused {
                     crate::theme::white(0.26)
@@ -1527,7 +1599,7 @@ impl Render for TextInput {
                 })
             })
             .when(self.bare && !self.fit && !self.area, |d| d.h(px(20.)).flex_1().min_w_0())
-            .when(self.fit, |d| d.h(px(20.)).flex_none())
+            .when(self.fit, |d| d.h(px(20.)).min_w_0().max_w_full())
             .when(self.title, |d| d.h(px(30.)).font_family(crate::theme::DISPLAY).font_weight(gpui::FontWeight::SEMIBOLD))
             // Writing to read takes its size, line height and colour from what it sits in: a
             // heading, a quote and a code block each set their own.
@@ -1553,7 +1625,22 @@ impl Render for TextInput {
                 .text_color(if self.reader { crate::theme::body() } else { crate::theme::text() })
             })
             .overflow_hidden()
-            .child(TextElement { input: cx.entity() })
+            .child({
+                let text = TextElement { input: cx.entity() };
+                if self.area && !self.reader {
+                    div()
+                        .id("field-viewport")
+                        .w_full()
+                        .min_w_0()
+                        .max_h(px(160.))
+                        .overflow_y_scroll()
+                        .child(text)
+                        .scrolled(&self.viewport)
+                        .into_any_element()
+                } else {
+                    text.into_any_element()
+                }
+            })
     }
 }
 
@@ -1594,6 +1681,35 @@ mod tests {
         assert_eq!(field.read_with(cx, |f, _| f.text()), "abcde");
         cx.simulate_keystrokes("cmd-z cmd-z");
         assert_eq!(field.read_with(cx, |f, _| f.text()), "abcde\nx\nabcde");
+    }
+
+    #[test]
+    fn wrapped_rows_and_tall_drafts_follow_the_active_end() {
+        let mut app = gpui::TestAppContext::single();
+        app.update(bind_keys);
+        let (field, cx) = app.add_window_view(|window, cx| {
+            let field = TextInput::new("", cx).area();
+            window.focus(&field.focus_handle, cx);
+            field
+        });
+        let text = "word ".repeat(900);
+        field.update(cx, |f, cx| f.set_text(&text, cx));
+        cx.simulate_keystrokes("cmd-up down");
+        let first = field.read_with(cx, |f, _| f.caret());
+        cx.simulate_keystrokes("down");
+        assert!(first > 0 && field.read_with(cx, |f, _| f.caret()) > first);
+        cx.simulate_keystrokes("up");
+        assert_eq!(field.read_with(cx, |f, _| f.caret()), first);
+        cx.simulate_keystrokes("cmd-down");
+        assert!(field.read_with(cx, |f, _| f.viewport.handle.offset().y < px(0.)));
+        cx.simulate_keystrokes("cmd-shift-up");
+        assert_eq!(field.read_with(cx, |f, _| f.viewport.handle.offset().y), px(0.));
+        let view = field.read_with(cx, |f, _| f.viewport.handle.bounds());
+        let below = point(view.left() + px(16.), view.bottom() + px(60.));
+        cx.simulate_mouse_down(view.center(), MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(below, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(below, MouseButton::Left, Default::default());
+        assert!(field.read_with(cx, |f, _| !f.is_selecting && !f.selected().is_empty() && f.viewport.handle.offset().y < px(0.)));
     }
 
     #[test]

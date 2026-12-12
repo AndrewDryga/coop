@@ -1295,6 +1295,8 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
     let open_tasks = || all.iter().filter(|(_, t)| t.state != TaskState::Done);
     let mut labels: Vec<String> = open_tasks().flat_map(|(_, t)| t.more.labels.iter().cloned()).collect();
+    // A selected label may have disappeared from the open tasks after a scope or status change.
+    labels.extend(shell.task_labels.iter().cloned());
     labels.sort();
     labels.dedup();
     let group = |cx: &mut Context<Shell>, g: TaskGroup, label: &'static str| {
@@ -1327,17 +1329,19 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     let chips_w: f32 =
         labels.iter().map(|l| l.chars().count() as f32 * 7.0 + 38.0).sum::<f32>() + labels.len().saturating_sub(1) as f32 * 8.0;
     let fits = total >= 1.0 && left_w + chips_w + 190.0 + 96.0 + 4.0 * 8.0 <= total;
-    let chips = div().relative().flex().flex_none().items_center().gap(px(8.)).children(labels.iter().enumerate().map(|(i, l)| {
-        let label = l.clone();
-        toggle_chip(
-            ("label", i),
-            l.clone(),
-            Some(open_tasks().filter(|(_, t)| t.more.labels.contains(l)).count()),
-            shell.task_labels.contains(l),
-            theme::cyan(),
-        )
-        .on_click(cx.listener(move |this, _, _, cx| this.toggle_task_label(&label, cx)))
-    }));
+    let chips = div().id("task-labels").relative().flex().flex_none().max_w_full().overflow_x_scroll().items_center().gap(px(8.)).children(
+        labels.iter().map(|l| {
+            let label = l.clone();
+            toggle_chip(
+                SharedString::from(format!("label-{l}")),
+                l.clone(),
+                Some(open_tasks().filter(|(_, t)| t.more.labels.contains(l)).count()),
+                shell.task_labels.contains(l),
+                theme::cyan(),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_task_label(&label, cx)))
+        }),
+    );
     let mut chips_slot = Some(chips);
     let wrap_toolbar = total < left_w + 300.;
     let toolbar = div()
@@ -1587,12 +1591,16 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                             _ => projects.first().filter(|_| projects.len() == 1).map(|p| p.name.clone()),
                         };
                         let Some(project) = one else {
-                            return d.when(!col.tasks.is_empty(), |d| d.child(div().flex_1()).child(small("queue-run", "play", alpha(theme::muted(), 0.5)).cursor_default().tooltip(tip("Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first."))));
+                            return d.when(!col.tasks.is_empty(), |d| d.child(div().flex_1()).child(icon_button_if("queue-choose","play","Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first.",false).size(px(24.))));
                         };
-                        let looping = w.runs.iter().any(|r| r.project == project && r.kind == RunKind::Loop);
+                        let foreground = w.runs.iter().any(|r| r.project == project && r.kind == RunKind::Loop);
+                        let detached = if shell.mode == Mode::Demo { Some(foreground) } else { w.project(&project).and_then(|p| p.background_loop) };
                         let name = project.clone();
-                        if looping {
+                        if detached == Some(true) {
                             d.child(div().flex_1()).child(small("queue-stop", "pause", theme::success()).tooltip(tip("Stop the queue after the task the loop is on.")).on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))))
+                        } else if foreground || detached.is_none() {
+                            let why = if foreground { "The loop is running in a terminal. Stop it there." } else { "Waiting for the loop status." };
+                            d.child(div().flex_1()).child(icon_button_if("queue-busy","pause",why,false))
                         } else if col.tasks.is_empty() {
                             d
                         } else {
@@ -1611,7 +1619,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{ci}"), CARDS_PAGE)).enumerate().map(|(i, (p, t))| {
+                    .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), CARDS_PAGE, col.tasks.len())).enumerate().map(|(i, (p, t))| {
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
                         let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
                         let it = card(Some(shell), w, p, t, CardStyle { labeled: !one && shell.task_group != TaskGroup::Project, show_state: !by_state, on, picked, column: &col.key, index: i }, Some(cx));
@@ -1625,7 +1633,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                     .when(col.tasks.is_empty() && !col.form, |d| {
                         d.child(div().h(px(64.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.10)).text_size(px(12.5)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty }))
                     })
-                    .scrolled(&shell.scroll(&format!("column-{ci}"))),
+                    .scrolled(&shell.scroll(&format!("column-{}",col.key))),
             )
     });
 
@@ -2801,6 +2809,8 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         Some("These tasks are in different projects. One run works one project.")
     } else if tasks.iter().any(|(_, t)| t.more.backlog) {
         Some("An idea in the backlog cannot be run. Move it to Todo first.")
+    } else if tasks.iter().any(|(_, t)| t.more.needs_host.is_some()) {
+        Some("A selected task needs a host session before it can run.")
     } else if tasks.iter().any(|(_, t)| t.state != TaskState::Todo) {
         Some("Only tasks in Todo can be started.")
     } else {
@@ -2977,7 +2987,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
         return None;
     }
     // A task that cannot be started has the rest of the menu under one plain button.
-    if !(t.state == TaskState::Todo || t.stuck(working).is_some()) {
+    if t.more.needs_host.is_some() || !(t.state == TaskState::Todo || t.stuck(working).is_some()) {
         // One an agent is on now is left alone.
         if working && t.state == TaskState::InProgress {
             return None;
@@ -3035,7 +3045,13 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                                         false,
                                     )
                                     .text_color(theme::danger())
-                                    .on_click(cx.listener(move |this, _, _, cx| this.delete_task(&name_c, &id_c, &title_c, cx))),
+                                    .on_click(cx.listener(
+                                        move |this, event: &gpui::ClickEvent, _, cx| {
+                                            if event.click_count() == 1 {
+                                                this.delete_task(&name_c, &id_c, &title_c, cx)
+                                            }
+                                        },
+                                    )),
                                 ),
                         )
                         .with_priority(2),
@@ -3121,7 +3137,11 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                                     false,
                                 )
                                 .text_color(theme::danger())
-                                .on_click(cx.listener(move |this, _, _, cx| this.delete_task(&name_g, &id_g, &title_g, cx))),
+                                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                                    if event.click_count() == 1 {
+                                        this.delete_task(&name_g, &id_g, &title_g, cx)
+                                    }
+                                })),
                             ),
                     )
                     .with_priority(2),
