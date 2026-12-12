@@ -2,8 +2,8 @@
 name: repository-path-keys
 description: what Coop keys by the repository's path, which keys resolve links first and which take the spelling as given, what a spelling change moves (forks, images, serve ports, agent history), and why paths recorded in fork state match by folder
 subsystem: box
-sources: [internal/box/repo.go, internal/cli/build_cmd.go, internal/cli/cli.go, internal/cli/loop_cmd.go, internal/forkspace/forkspace.go, internal/box/image.go, internal/box/derived_image.go, internal/box/run.go, internal/box/history.go, internal/project/project.go, internal/tasks/lease.go, internal/tasks/identity.go, internal/tasks/queue.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/dir.go, internal/tasks/snapshot.go, internal/loop/lock.go, internal/networkstate/authority.go, internal/cli/commands.go, internal/cli/context.go, internal/cli/doctor.go]
-updated: 2026-11-17
+sources: [internal/box/repo.go, internal/cli/build_cmd.go, internal/cli/cli.go, internal/cli/loop_cmd.go, internal/forkspace/forkspace.go, internal/box/image.go, internal/box/derived_image.go, internal/box/run.go, internal/box/history.go, internal/project/project.go, internal/tasks/lease.go, internal/tasks/identity.go, internal/tasks/queue.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/dir.go, internal/tasks/snapshot.go, internal/loop/lock.go, internal/networkstate/authority.go, internal/cli/commands.go, internal/cli/context.go, internal/cli/doctor.go, internal/cli/fork_cmd.go, internal/cli/services_cmd.go, internal/forkspace/state.go, internal/config/config.go, internal/cli/known_projects.go, internal/cli/modelscache.go]
+updated: 2026-12-11
 ---
 
 `box.ResolveRepo` names the project for nearly every command: the folder `FindRepo` walks to from
@@ -13,8 +13,19 @@ home folder or above it is refused, see [[secret-shadow-walk]]). Outside any rep
 kernel's working directory, never the home folder or a folder above it (`ErrHomeProject` ends both
 refusals). `COOP_REPO` may still name one of those for a command that only reads the project, such
 as `coop tasks`, but a box launch (run, shell, acp, loop, an agent) resolves through
-`ResolveBoxRepo`, which refuses it before any Docker work. `coop login` and `coop doctor` need no
-project: login's box works in an empty folder of its sign-in stage and mounts none, and doctor
+`ResolveBoxRepo`, which refuses it before any Docker work. A launch also refuses a project that is
+or holds Coop's settings folder (`config.RootDir`), a settings file or folder kept elsewhere
+(`ConfFile`, `ConfigDir`, `GlobalPresetsDir`, `ChosenMCPFile`) or a state folder (`config.LocalRoot`
+and `forkspace.PrivateStateRoot`): `CheckCoopFolders`, called by `ResolveBoxRepo` (so also by the
+model list probe), by `resolveLaunchImage`, by `forkCreate` before its preset and account checks
+(a fork's box mounts a clone, but its work lands in the project), and by `dispatch` for `coop up`
+before `loadProject`. `holdsPath` follows each path one link at a time from `/`, as the kernel does
+(at most 40 links), and compares every folder it passes by inode, so a chain of links, a link to a
+folder not made yet, a link inside the project or another letter case cannot hide a match. A folder
+inside a Coop folder passes: login's workspace lives in its sign-in stage under `ConfigDir`. The
+list of known projects uses `ResolveRepo` and `shadowpath.HomeOrAbove`, not `ResolveBoxRepo`, so it
+still lists such a project.
+`coop login` and `coop doctor` need no project: login's box works in an empty folder of its sign-in stage and mounts none, and doctor
 (`doctorProject`) falls back to the shared image and skips the box survey, saying why.
 `coop build --egress open` or `offline` needs none either: from there `cmdBuild` plans the shared
 image with an empty repo, which reads no folder; a filtered build and a plain `coop build`, whose
@@ -61,6 +72,9 @@ repository through `COOP_REPO` must resolve it first on macOS, where `/var` link
 `/private/var`, or each expectation built from it spells the project differently from Coop.
 
 ## Changelog
+- 2026-12-11 — a launch refuses a project that is or holds Coop's settings, a settings file or
+  folder kept elsewhere, or its state folder, following links one at a time (`CheckCoopFolders`,
+  `holdsPath`; task 2026-12-11-refuse-to-start-a-box-whose-project-folder-holds).
 - 2026-11-17 — named the update command's box step among the home-folder exceptions (audit K4-6; checked cmdUpdate in internal/cli/build_cmd.go).
 - 2026-11-06 — `LatestForkTaskLog` became `ForkTaskNotes`, which reads every reviewed task's log the
   same way (task 2026-11-06-say-why-a-loop-review-receipt-was-refused-and-sh).

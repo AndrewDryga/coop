@@ -387,6 +387,9 @@ func (c *Config) ACPCarryBytes() int {
 // EnvFile is the optional file of KEY=VALUE pairs passed into every box.
 func (c *Config) EnvFile() string { return filepath.Join(c.ConfigDir, "env") }
 
+// ConfFile is the coop.conf Load read: COOP_CONF, else the one in the settings folder.
+func (c *Config) ConfFile() string { return c.confPath }
+
 // DefaultMCPFile is the shared MCP file beside EnvFile, the one COOP_MCP_FILE replaces.
 func (c *Config) DefaultMCPFile() string { return filepath.Join(c.ConfigDir, "mcp.json") }
 

@@ -1,6 +1,7 @@
 package box
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // ComposeProject is per-workspace: two checkouts with the SAME basename at DIFFERENT paths share an
@@ -505,12 +509,208 @@ func TestResolveBoxRepoRefusesTheHomeFolder(t *testing.T) {
 			continue
 		}
 		want := "COOP_REPO, " + reached + ", is your home folder (" + home + ") or above it. Coop never starts a box there"
-		if repo, err := ResolveBoxRepo(override); err == nil || !strings.Contains(err.Error(), want) {
+		if repo, err := ResolveBoxRepo(&config.Config{RepoOverride: override}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("ResolveBoxRepo(%s) = %q, %v; want a refusal saying %q", override, repo, err, want)
 		}
 	}
-	if repo, err := ResolveBoxRepo(filepath.Join(home, "project")); err != nil || repo != realPath(t, project) {
+	if repo, err := ResolveBoxRepo(&config.Config{RepoOverride: filepath.Join(home, "project")}); err != nil || repo != realPath(t, project) {
 		t.Errorf("ResolveBoxRepo(a folder in the home folder) = %q, %v; want %s", repo, err, realPath(t, project))
+	}
+}
+
+// coopFolders points Coop's settings folder and both state folders into base, as XDG_CONFIG_HOME,
+// XDG_STATE_HOME and a test's private state root do, and makes them.
+func coopFolders(t *testing.T, base string) (configHome, settings, stateHome, state, private string) {
+	t.Helper()
+	configHome, stateHome = filepath.Join(base, "config"), filepath.Join(base, "state")
+	settings, state, private = filepath.Join(configHome, "coop"), filepath.Join(stateHome, "coop"), filepath.Join(base, "home-state", "coop")
+	mkdirs(t, settings, state, private)
+	t.Setenv("COOP_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	t.Setenv(forkspace.PrivateStateRootEnv, private)
+	return configHome, settings, stateHome, state, private
+}
+
+// coopFolderRefusal is the block CheckCoopFolders refused with, or nil.
+func coopFolderRefusal(err error) *ui.UsageError {
+	var usage *ui.UsageError
+	if errors.As(err, &usage) {
+		return usage
+	}
+	return nil
+}
+
+// checkCoopFolderRefusal fails t unless err refuses a box in repo with a cause that starts with
+// first.
+func checkCoopFolderRefusal(t *testing.T, call string, err error, repo, first string) {
+	t.Helper()
+	usage := coopFolderRefusal(err)
+	if usage == nil || usage.Headline != "Coop does not start a box or project services in "+repo || !strings.HasPrefix(usage.Cause, first+"\n") {
+		t.Errorf("%s = %v; want a refusal of %s whose cause starts %q", call, err, repo, first)
+	}
+}
+
+// A box mounts its project read-write, so a launch refuses a project that is, or holds, Coop's
+// settings folder or a state folder: the box could rewrite coop.conf or Coop's records, and the next
+// launch would use them. COOP_REPO through a link to one is refused too. A command that only reads
+// the project still gets it, and a project beside those folders or inside one of them starts: coop
+// login works in a folder inside the agent settings folder.
+func TestResolveBoxRepoRefusesAProjectThatHoldsCoopsFolders(t *testing.T) {
+	base := realPath(t, t.TempDir())
+	configHome, settings, stateHome, state, private := coopFolders(t, base)
+	beside := filepath.Join(base, "project")
+	inside := []string{filepath.Join(settings, "agents", "claude", "sign-in"), filepath.Join(state, "runs"), filepath.Join(private, "acp")}
+	mkdirs(t, append(inside, beside)...)
+	link := filepath.Join(t.TempDir(), "dotfiles")
+	if err := os.Symlink(configHome, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ override, repo, first string }{
+		{settings, settings, "This folder is Coop's settings folder, " + settings + "."},
+		{configHome, configHome, "This folder holds Coop's settings folder, " + settings + "."},
+		{link, configHome, "This folder holds Coop's settings folder, " + settings + "."},
+		{base, base, "This folder holds Coop's settings folder, " + settings + "."},
+		{state, state, "This folder is Coop's state folder, " + state + "."},
+		{stateHome, stateHome, "This folder holds Coop's state folder, " + state + "."},
+		{private, private, "This folder is Coop's state folder, " + private + "."},
+		{filepath.Dir(private), filepath.Dir(private), "This folder holds Coop's state folder, " + private + "."},
+	} {
+		repo, err := ResolveBoxRepo(&config.Config{RepoOverride: c.override})
+		checkCoopFolderRefusal(t, "ResolveBoxRepo("+c.override+")", err, c.repo, c.first)
+		if repo != "" {
+			t.Errorf("ResolveBoxRepo(%s) = %q; want no project", c.override, repo)
+		}
+		if _, err := ResolveRepo(c.override); err != nil {
+			t.Errorf("ResolveRepo(%s) = %v; want the folder, for a command that only reads it", c.override, err)
+		}
+	}
+	for _, folder := range append(inside, beside) {
+		if repo, err := ResolveBoxRepo(&config.Config{RepoOverride: folder}); err != nil || repo != folder {
+			t.Errorf("ResolveBoxRepo(a project beside or inside Coop's folders) = %q, %v; want %s", repo, err, folder)
+		}
+	}
+	// The whole block, once for each kind: the cause, what a box there could change, and the fix.
+	for _, c := range []struct {
+		repo   string
+		want   ui.UsageError
+		folder string
+	}{
+		{settings, ui.UsageError{Cause: "This folder is Coop's settings folder, " + settings + ".\nA box or service here could change the settings the next launch uses.",
+			Rows: [][2]string{{"", "Use a project folder that does not hold it, or set COOP_HOME to keep Coop's settings folder elsewhere."}}}, "settings"},
+		{state, ui.UsageError{Cause: "This folder is Coop's state folder, " + state + ".\nA box or service here could change the records the next launch uses.",
+			Rows: [][2]string{{"", "Use a project folder that does not hold it."}}}, "state"},
+	} {
+		usage := coopFolderRefusal(CheckCoopFolders(&config.Config{}, c.repo))
+		if usage == nil || usage.Headline != "Coop does not start a box or project services in "+c.repo || usage.Cause != c.want.Cause ||
+			len(usage.Rows) != 1 || usage.Rows[0] != c.want.Rows[0] || usage.ExitCode != 1 {
+			t.Errorf("CheckCoopFolders(the %s folder) = %#v; want cause %q and row %q", c.folder, usage, c.want.Cause, c.want.Rows[0])
+		}
+	}
+}
+
+// Coop's folders are matched by folder, not by spelling: a settings path that reaches a dotfiles
+// checkout through a link outside it, through a chain of links, or through a link whose target does
+// not exist yet; one that passes through a link inside the project, which a box could point
+// anywhere; and another letter case on a disk that ignores case. A state folder Coop has not made yet
+// counts by the folder it would be made in, COOP_HOME moves the settings folder, and a loop of links
+// ends the walk.
+func TestCheckCoopFoldersComparesFoldersNotSpellings(t *testing.T) {
+	base := realPath(t, t.TempDir())
+	coopFolders(t, base)
+	dotfiles, project, outside, fresh := filepath.Join(base, "dotfiles"), filepath.Join(base, "work"), filepath.Join(base, "outside"), filepath.Join(base, "fresh")
+	beside, moved, chain, dots := filepath.Join(base, "beside"), filepath.Join(base, "moved", "settings"), filepath.Join(base, "chain"), filepath.Join(base, "dots")
+	mkdirs(t, filepath.Join(dotfiles, "config", "coop"), project, filepath.Join(outside, "coop"), fresh, beside, moved, chain,
+		filepath.Join(base, "real", "coop"), filepath.Join(base, "dangling-config"), dots)
+	for _, link := range [][2]string{
+		{filepath.Join(dotfiles, "config"), filepath.Join(base, "linked-config")},
+		{outside, filepath.Join(project, "config")},
+		{"chain/hop", filepath.Join(base, "outer")}, // relative, then absolute through the project
+		{filepath.Join(base, "real"), filepath.Join(chain, "hop")},
+		{"../dots/coop", filepath.Join(base, "dangling-config", "coop")}, // dots/coop does not exist yet
+		{"loop", filepath.Join(base, "loop")},
+	} {
+		if err := os.Symlink(link[0], link[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const throughALink = "\nThat path leads here through a link."
+	for _, c := range []struct{ name, env, value, repo, first string }{
+		{"a settings path linked into a dotfiles checkout", "XDG_CONFIG_HOME", filepath.Join(base, "linked-config"), dotfiles,
+			"This folder holds Coop's settings folder, " + filepath.Join(base, "linked-config", "coop") + "." + throughALink},
+		{"a settings path through a chain of links", "XDG_CONFIG_HOME", filepath.Join(base, "outer"), chain,
+			"This folder holds Coop's settings folder, " + filepath.Join(base, "outer", "coop") + "." + throughALink},
+		{"a settings path through a link to a folder not made yet", "XDG_CONFIG_HOME", filepath.Join(base, "dangling-config"), dots,
+			"This folder holds Coop's settings folder, " + filepath.Join(base, "dangling-config", "coop") + "." + throughALink},
+		{"a settings path through a link in the project", "XDG_CONFIG_HOME", filepath.Join(project, "config"), project,
+			"This folder holds Coop's settings folder, " + filepath.Join(project, "config", "coop") + "."},
+		{"a state folder not made yet", "XDG_STATE_HOME", fresh, fresh, "This folder holds Coop's state folder, " + filepath.Join(fresh, "coop") + "."},
+		{"settings moved with COOP_HOME", "COOP_HOME", moved, filepath.Dir(moved), "This folder holds Coop's settings folder, " + moved + "."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(c.env, c.value)
+			checkCoopFolderRefusal(t, "CheckCoopFolders("+c.repo+")", CheckCoopFolders(&config.Config{}, c.repo), c.repo, c.first)
+			if err := CheckCoopFolders(&config.Config{}, beside); err != nil {
+				t.Errorf("CheckCoopFolders(a folder beside Coop's folders) = %v; want none", err)
+			}
+		})
+	}
+	t.Run("a loop of links", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", filepath.Join(base, "loop", "state"))
+		if err := CheckCoopFolders(&config.Config{}, beside); err != nil {
+			t.Errorf("CheckCoopFolders(a folder beside a loop of links) = %v; want none", err)
+		}
+	})
+	t.Run("another letter case", func(t *testing.T) {
+		typed := filepath.Join(base, "CONFIG")
+		if _, err := os.Stat(typed); err != nil {
+			t.Skip("this disk is case-sensitive")
+		}
+		t.Setenv("XDG_CONFIG_HOME", typed)
+		checkCoopFolderRefusal(t, "CheckCoopFolders with the settings spelled in another case", CheckCoopFolders(&config.Config{}, filepath.Join(base, "config")),
+			filepath.Join(base, "config"), "This folder holds Coop's settings folder, "+filepath.Join(typed, "coop")+".")
+	})
+}
+
+// A settings file or folder moved out of the settings folder is Coop's settings all the same:
+// coop.conf named by COOP_CONF, the agent settings, the presets and the MCP file. A project that
+// holds one is refused, with the setting that moves it; a project beside them starts.
+func TestCheckCoopFoldersChecksSettingsKeptElsewhere(t *testing.T) {
+	base := realPath(t, t.TempDir())
+	coopFolders(t, base)
+	beside := filepath.Join(base, "beside")
+	mkdirs(t, beside)
+	for _, c := range []struct{ env, name, path string }{
+		{"COOP_CONF", "settings file", filepath.Join(base, "conf-repo", "coop.conf")},
+		{"COOP_CONFIG_DIR", "agent settings folder", filepath.Join(base, "agents-repo", "agents")},
+		{"COOP_PRESETS_DIR", "presets folder", filepath.Join(base, "presets-repo", "presets")},
+		{"COOP_MCP_FILE", "MCP server file", filepath.Join(base, "mcp-repo", "mcp.json")},
+	} {
+		t.Run(c.env, func(t *testing.T) {
+			repo := filepath.Dir(c.path)
+			if err := os.MkdirAll(repo, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if c.env == "COOP_CONF" {
+				if err := os.WriteFile(c.path, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv(c.env, c.path)
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			usage := coopFolderRefusal(CheckCoopFolders(cfg, repo))
+			wantCause := "This folder holds Coop's " + c.name + ", " + c.path + ".\nA box or service here could change the settings the next launch uses."
+			wantAction := "Use a project folder that does not hold it, or set " + c.env + " to keep Coop's " + c.name + " elsewhere."
+			if usage == nil || usage.Cause != wantCause || len(usage.Rows) != 1 || usage.Rows[0][1] != wantAction {
+				t.Errorf("CheckCoopFolders(%s) with %s=%s = %#v; want cause %q and action %q", repo, c.env, c.path, usage, wantCause, wantAction)
+			}
+			if err := CheckCoopFolders(cfg, beside); err != nil {
+				t.Errorf("CheckCoopFolders(a folder beside them) = %v; want none", err)
+			}
+		})
 	}
 }
 

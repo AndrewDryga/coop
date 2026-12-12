@@ -445,13 +445,12 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 	if err != nil {
 		return refusalExit(err), err
 	}
-	var repo string
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err != nil {
+		return -1, err
+	}
 	var forkIdentity forkspace.Identity
 	if fa.worker {
-		repo, err = box.ResolveRepo(a.cfg.RepoOverride)
-		if err != nil {
-			return -1, err
-		}
 		// The first act: the record the parent wrote under the lifecycle lock must name this process.
 		// A child whose parent died before writing it, or whose start was stopped, exits here.
 		worker, confirmErr := forkspace.ConfirmWorker(repo, fa.name)
@@ -469,6 +468,11 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 		forkIdentity = current
 		_ = forkctl.ClearForkLoopError(forkspace.Workspace(repo, fa.name))
 		defer func() { forkctl.NoteForkLoopExit(repo, forkIdentity, code, err) }()
+	} else if err := box.CheckCoopFolders(a.cfg, repo); err != nil {
+		// A fork's box mounts its own clone, but its work lands in this project, so a project that holds
+		// Coop's own folders gets no fork. Before the preset and account checks, which would only lead
+		// here. A detached worker confirms itself first, and resolveLaunchImage checks it after that.
+		return -1, err
 	}
 	// The fork's preset (named in the positional who slot): load + fail fast (pure local reads),
 	// then default the fork's agent, credentials, and model from the preset's lead — a positional
@@ -491,12 +495,6 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 	if fa.credential != "" {
 		if err := a.requireProfile(fa.agent, fa.credential); err != nil {
 			return refusalExit(err), err
-		}
-	}
-	if repo == "" {
-		repo, err = box.ResolveRepo(a.cfg.RepoOverride)
-		if err != nil {
-			return -1, err
 		}
 	}
 	if !fa.worker {

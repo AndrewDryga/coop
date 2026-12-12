@@ -13,6 +13,24 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
+// Only a launch refuses a project that holds Coop's own folders, so the list of projects keeps one,
+// a dotfiles repository at ~/.config say. The home folder is never listed.
+func TestRememberProjectKeepsAProjectThatHoldsCoopsFolders(t *testing.T) {
+	dotfiles, home := initRepo(t), initRepo(t)
+	t.Setenv("XDG_CONFIG_HOME", dotfiles)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HOME", home)
+	rememberProject(dotfiles)
+	rememberProject(home)
+	want, err := filepath.EvalSymlinks(dotfiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if known := knownProjects(); len(known) != 1 || known[0].Path != want {
+		t.Errorf("known projects = %+v; want only %s, which holds Coop's settings folder", known, want)
+	}
+}
+
 // A command records the project it runs in once, never a fork's folder, and the listing leaves
 // out a project whose folder is gone.
 func TestRememberProjectListsWhatIsStillThere(t *testing.T) {

@@ -52,6 +52,10 @@ func (a *app) resolveLaunchImage() (repo, img string, err error) {
 	if err != nil {
 		return "", "", err
 	}
+	// Every box command passes here, an editor's fork session included (forkCreate says why a fork).
+	if err := box.CheckCoopFolders(a.cfg, repo); err != nil {
+		return "", "", err
+	}
 	if err := a.ensureRuntime(); err != nil { // the choke point for box commands not eagerly detected in dispatch (fork)
 		return "", "", err
 	}
@@ -125,7 +129,7 @@ func (a *app) runAgentInBox(cmd []string, agent string, peers []agents.Target) (
 // runAgentCommandInBox runs an agent's autonomous default command with the arguments typed after
 // its name.
 func (a *app) runAgentCommandInBox(agent string, peers []agents.Target, args []string) (int, error) {
-	if _, err := box.ResolveBoxRepo(a.cfg.RepoOverride); err != nil {
+	if _, err := box.ResolveBoxRepo(a.cfg); err != nil {
 		return -1, err
 	}
 	args = agentArgs(agent, args)

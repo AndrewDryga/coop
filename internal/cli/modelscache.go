@@ -194,12 +194,13 @@ func modelCatalogAccount(cfg *config.Config, agent string) (account, note string
 // supervisor id. It bypasses the public supervisor: a short-lived probe needs no warm pool,
 // restart replay, or editor control layer.
 func (a *app) fetchACPModelCatalog(agent, account string, catalog agents.ModelCatalogSpec) ([]agents.Model, error) {
-	if err := a.ensureRuntime(); err != nil {
-		return nil, err
-	}
-	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	// The probe's box mounts the project like any other.
+	repo, err := box.ResolveBoxRepo(a.cfg)
 	if err != nil {
 		return nil, modelProbeRefusal(agents.Target{Provider: agent, Accounts: []string{account}}, err, "")
+	}
+	if err := a.ensureRuntime(); err != nil {
+		return nil, err
 	}
 	self, err := os.Executable()
 	if err != nil {

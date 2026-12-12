@@ -203,6 +203,12 @@ variables:
 co:op also writes a `.gitignore` in `~/.config/coop` if there is none, so a dotfiles repository
 keeps only shared settings. Accounts and `agents/env` stay out of Git.
 
+co:op starts no box, and no project services, in a folder that is or holds its settings folder or
+state folder, such as a dotfiles repository at `~/.config`. The same applies to a settings file or
+folder that `COOP_CONF`, `COOP_CONFIG_DIR`, `COOP_PRESETS_DIR` or `COOP_MCP_FILE` keeps elsewhere.
+The box could change the settings and records that the next launch uses. Commands that start no
+box, such as `coop tasks`, still work there.
+
 Optional [provider usage reports](usage-reports.md) use a separate host-only
 `~/.config/coop/usage-reports.json`. co:op never adds their API spend to local usage estimates.
 Reporting keys belong in host environment variables, not `coop.conf`, project files or `agents/env`.

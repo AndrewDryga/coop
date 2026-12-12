@@ -4,7 +4,7 @@ description: "a new internal import edge is an architecture decision — the all
 scope: architecture
 sources: [internal, internal/importdag_test.go]
 check: "go test ./internal -run TestInternalImportDAG"
-updated: 2026-11-30
+updated: 2026-12-11
 ---
 
 # A new internal import edge is an architecture decision, not a convenience
@@ -478,3 +478,7 @@ this one has it.
   typed inventory of native and forwarded servers that the CLI reads once from each child.
 
 - 2026-11-27 — Added `sessionsvc -> shadowpath` so fleet source capture uses the same hidden-path policy and pinned file opens as local sandbox projections.
+
+- 2026-12-11 — Added `cli -> shadowpath`. The list of known projects refuses the home folder with
+  `shadowpath.HomeOrAbove` beside `box.ResolveRepo`, because `box.ResolveBoxRepo` now also refuses a
+  project that holds Coop's own folders, and such a project is still listed.

@@ -10,9 +10,11 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsidentity"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // ResolveRepo returns the repository to operate on: the override if set, else the repository that
@@ -79,9 +81,10 @@ var ErrHomeProject = errors.New("Coop never uses one of those as a project: cd t
 // ResolveBoxRepo is ResolveRepo for a command that starts a box on the project: coop run, shell, acp,
 // loop and an agent. COOP_REPO may name the home folder, or a folder above it, for a command that only
 // reads the project, such as coop tasks, but a box there could read and change all the user's files,
-// so a launch refuses it here, before any Docker work.
-func ResolveBoxRepo(override string) (string, error) {
-	repo, err := ResolveRepo(override)
+// so a launch refuses it here, before any Docker work. It refuses a project that holds Coop's own
+// settings or state too (CheckCoopFolders).
+func ResolveBoxRepo(cfg *config.Config) (string, error) {
+	repo, err := ResolveRepo(cfg.RepoOverride)
 	if err != nil {
 		return "", err
 	}
@@ -90,7 +93,124 @@ func ResolveBoxRepo(override string) (string, error) {
 			"because the box could read and change all your files. Set COOP_REPO to your project folder instead, "+
 			"or unset it and cd there", repo, home)
 	}
+	if err := CheckCoopFolders(cfg, repo); err != nil {
+		return "", err
+	}
 	return repo, nil
+}
+
+// CheckCoopFolders refuses a project folder that is, or holds, Coop's settings folder, a settings
+// file or folder moved out of it, or one of its state folders. A box mounts its project read-write,
+// and so may the project's services, so either could write COOP_RUN_ARGS=-v /:/host into coop.conf,
+// or change the records Coop trusts, and the next launch would use them. Launches call it. A command
+// that only reads the project, such as coop tasks, does not, and still works there. A project inside
+// one of these folders passes: coop login works in a folder inside the agent settings folder. The
+// state folder has two places, because some records stay in ~/.local/state/coop whatever
+// XDG_STATE_HOME says (forkspace.PrivateStateRoot).
+func CheckCoopFolders(cfg *config.Config, repo string) error {
+	settings, err := config.RootDir()
+	if err != nil {
+		return err
+	}
+	private, err := forkspace.PrivateStateRoot()
+	if err != nil {
+		return err
+	}
+	for _, held := range []struct{ name, path, setting, changes string }{
+		{"settings folder", settings, "COOP_HOME", "settings"},
+		{"settings file", cfg.ConfFile(), "COOP_CONF", "settings"},
+		{"agent settings folder", cfg.ConfigDir, "COOP_CONFIG_DIR", "settings"},
+		{"presets folder", cfg.GlobalPresetsDir(), "COOP_PRESETS_DIR", "settings"},
+		{"MCP server file", cfg.ChosenMCPFile(), "COOP_MCP_FILE", "settings"},
+		{"state folder", config.LocalRoot(), "", "records"},
+		{"state folder", private, "", "records"},
+	} {
+		// Load makes each path absolute; a Config built in code may leave one empty or relative.
+		if !filepath.IsAbs(held.path) {
+			continue
+		}
+		holds, linked := holdsPath(repo, held.path)
+		if !holds {
+			continue
+		}
+		cause := "This folder holds Coop's " + held.name + ", " + held.path + "."
+		if SameFolder(repo, held.path) {
+			cause = "This folder is Coop's " + held.name + ", " + held.path + "."
+		}
+		if linked {
+			cause += "\nThat path leads here through a link."
+		}
+		cause += "\nA box or service here could change the " + held.changes + " the next launch uses."
+		action := "Use a project folder that does not hold it."
+		if held.setting != "" {
+			action = "Use a project folder that does not hold it, or set " + held.setting + " to keep Coop's " + held.name + " elsewhere."
+		}
+		return ui.CommandFailed("Coop does not start a box or project services in "+repo, cause, [2]string{"", action})
+	}
+	return nil
+}
+
+// maxLinkHops is how many links one path may pass through, as on Linux (MAXSYMLINKS). The kernel
+// gives up on a longer chain, so Coop could not reach what such a path names either.
+const maxLinkHops = 40
+
+// holdsPath reports whether repo is a folder that path passes through on its way to what it names,
+// and whether a link led there. It follows the path's links one at a time, the way the kernel
+// does, and compares folders, not spellings, so neither a link nor a case-insensitive disk hides a
+// match. Every folder along the way counts: a link inside repo that the path passes through, which
+// a box could point anywhere, and a link outside repo that leads into it, as a dotfiles checkout
+// linked into ~/.config does. A name that does not exist yet, a dangling link's target included,
+// counts by the folder it would be made in. path is absolute.
+func holdsPath(repo, path string) (holds, linked bool) {
+	want, err := os.Stat(repo)
+	if err != nil {
+		return false, false
+	}
+	is := func(dir string) bool {
+		info, err := os.Stat(dir)
+		return err == nil && os.SameFile(info, want)
+	}
+	// dir never passes through a link, so every folder above it was compared on the way down.
+	dir, names, hops := "/", strings.Split(path, "/"), 0
+	if is(dir) {
+		return true, false
+	}
+	for len(names) > 0 {
+		name := names[0]
+		names = names[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			dir = filepath.Dir(dir)
+			continue
+		}
+		next := filepath.Join(dir, name)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return false, false
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			dir = next
+			if is(dir) {
+				return true, linked
+			}
+			continue
+		}
+		if hops++; hops > maxLinkHops {
+			return false, false
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return false, false
+		}
+		linked = true
+		if filepath.IsAbs(target) {
+			dir = "/"
+		}
+		names = append(strings.Split(target, "/"), names...)
+	}
+	return false, false
 }
 
 // RepoRelative is path relative to repo, matching folders rather than spellings. repo is the path

@@ -134,7 +134,7 @@ func (a *app) startLoop(args []string, detach bool) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	repo, err := box.ResolveBoxRepo(a.cfg.RepoOverride)
+	repo, err := box.ResolveBoxRepo(a.cfg)
 	if err != nil {
 		return -1, err
 	}

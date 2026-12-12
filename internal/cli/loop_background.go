@@ -163,7 +163,7 @@ func unverifiedLoopWorker(observation forkspace.ExecutionObservation) error {
 // runLoopWorker is the re-executed background loop. Its first act is its record, so the start that
 // launched it can return; it ends the record last, after the note of how it ended.
 func (a *app) runLoopWorker(args []string) (code int, err error) {
-	repo, err := box.ResolveBoxRepo(a.cfg.RepoOverride)
+	repo, err := box.ResolveBoxRepo(a.cfg)
 	if err != nil {
 		return -1, err
 	}

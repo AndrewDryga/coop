@@ -13,6 +13,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/shadowpath"
 )
 
 // knownProject is one project Coop was run in: a small file of its own in Coop's private state, so
@@ -56,7 +57,7 @@ func knownProjectFile(dir, repo string) string {
 func rememberProject(override string) {
 	var repo string
 	if override != "" {
-		resolved, err := box.ResolveBoxRepo(override)
+		resolved, err := box.ResolveRepo(override)
 		if err != nil {
 			return
 		}
@@ -88,12 +89,16 @@ func rememberProject(override string) {
 
 // knownProjectFolder is whether a path is a project to list: the top of a Git repository, under
 // the one name Coop itself resolves it to, that is neither a fork (<project>-forks/<name>) nor the
-// home folder or above it. A folder later replaced by a link resolves elsewhere and is left out.
+// home folder or above it. A folder later replaced by a link resolves elsewhere and is left out. A
+// project that holds Coop's own folders is listed: only its launches are refused (CheckCoopFolders).
 func knownProjectFolder(path string) bool {
 	if !filepath.IsAbs(path) || strings.HasSuffix(filepath.Base(filepath.Dir(path)), forkspace.Suffix) {
 		return false
 	}
-	if resolved, err := box.ResolveBoxRepo(path); err != nil || resolved != path {
+	if _, above := shadowpath.HomeOrAbove(path); above {
+		return false
+	}
+	if resolved, err := box.ResolveRepo(path); err != nil || resolved != path {
 		return false
 	}
 	root, ok, err := forkspace.RepositoryRoot(path)

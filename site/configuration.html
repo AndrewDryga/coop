@@ -553,6 +553,11 @@ identity it reconnects with. Use <code>--state</code> to choose another folder.<
 </ul>
 <p>co:op also writes a <code>.gitignore</code> in <code>~/.config/coop</code> if there is none, so a dotfiles repository
 keeps only shared settings. Accounts and <code>agents/env</code> stay out of Git.</p>
+<p>co:op starts no box, and no project services, in a folder that is or holds its settings folder or
+state folder, such as a dotfiles repository at <code>~/.config</code>. The same applies to a settings file or
+folder that <code>COOP_CONF</code>, <code>COOP_CONFIG_DIR</code>, <code>COOP_PRESETS_DIR</code> or <code>COOP_MCP_FILE</code> keeps elsewhere.
+The box could change the settings and records that the next launch uses. Commands that start no
+box, such as <code>coop tasks</code>, still work there.</p>
 <p>Optional <a href="usage-reports.html">provider usage reports</a> use a separate host-only
 <code>~/.config/coop/usage-reports.json</code>. co:op never adds their API spend to local usage estimates.
 Reporting keys belong in host environment variables, not <code>coop.conf</code>, project files or <code>agents/env</code>.</p>

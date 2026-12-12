@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/loopcfg"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -175,6 +176,88 @@ func TestBoxLaunchesRefuseTheHomeFolderBeforeRuntime(t *testing.T) {
 	added, _ := filepath.Glob(filepath.Join(home, ".agent", "tasks", "00_todo", "*-read-the-notes", "task.md"))
 	if code != 0 || len(added) != 1 {
 		t.Errorf("coop tasks add with COOP_REPO=~ = %d, added %v; want the task in the home folder's queue", code, added)
+	}
+}
+
+// No box starts in a project that holds Coop's settings folder, its settings file or its state
+// folder, such as a dotfiles repository at ~/.config: coop run, shell, acp, loop, an agent, a fork,
+// coop up and a model list refresh refuse it before any runtime call. A command that only reads the
+// project still works there.
+func TestBoxLaunchesRefuseAProjectThatHoldsCoopsFolders(t *testing.T) {
+	t.Setenv("COOP_NO_UPDATE_CHECK", "1")
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	configHome, stateHome, dotfiles := filepath.Join(base, "config"), filepath.Join(base, "state"), filepath.Join(base, "dotfiles")
+	for _, dir := range []string{filepath.Join(configHome, "coop"), filepath.Join(stateHome, "coop"), dotfiles} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	conf := filepath.Join(dotfiles, "coop.conf")
+	if err := os.WriteFile(conf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asked := filepath.Join(t.TempDir(), "runtime-asked")
+	fakeRuntime := filepath.Join(t.TempDir(), "runtime")
+	if err := os.WriteFile(fakeRuntime, []byte("#!/bin/sh\necho \"$*\" >> \""+asked+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COOP_CONF", conf)
+	t.Setenv("COOP_RUNTIME", fakeRuntime)
+	noRuntimeCall := func(t *testing.T, what string) {
+		t.Helper()
+		if got, _ := os.ReadFile(asked); len(got) != 0 {
+			t.Errorf("%s asked the runtime %q before refusing", what, got)
+		}
+		_ = os.Remove(asked)
+	}
+	for _, folder := range []struct{ repo, cause string }{
+		{configHome, "This folder holds Coop's settings folder, " + filepath.Join(configHome, "coop") + "."},
+		{stateHome, "This folder holds Coop's state folder, " + filepath.Join(stateHome, "coop") + "."},
+		{dotfiles, "This folder holds Coop's settings file, " + conf + "."},
+	} {
+		t.Setenv("COOP_REPO", folder.repo)
+		for _, argv := range [][]string{{"run", "--", "true"}, {"shell"}, {"acp", "claude"}, {"loop", "claude"}, {"claude"}, {"fork", "feature", "claude"}, {"up"}} {
+			command := "coop " + strings.Join(argv, " ")
+			stderr := captureStderr(t, func() {
+				if code := Main(argv); code != 1 {
+					t.Errorf("%s in %s exit = %d, want 1", command, folder.repo, code)
+				}
+			})
+			want := "✗ Coop does not start a box or project services in " + folder.repo + "\n\n      " + folder.cause + "\n"
+			if !strings.Contains(stderr, want) || strings.Count(stderr, "✗") != 1 {
+				t.Errorf("%s in %s said %q, want one refusal saying %q", command, folder.repo, stderr, want)
+			}
+			noRuntimeCall(t, command+" in "+folder.repo)
+		}
+		// The probe that reads an agent's model list runs in a box on the project too.
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &app{cfg: cfg}
+		var refusal modelFetchError
+		if _, err := a.fetchACPModelCatalog("claude", "default", agents.ModelCatalogSpec{}); !errors.As(err, &refusal) || !refusal.refused ||
+			!strings.Contains(refusal.cause, "Coop does not start a box or project services in "+folder.repo) {
+			t.Errorf("the model list probe in %s = %v; want the refusal, kept out of the saved list", folder.repo, err)
+		}
+		noRuntimeCall(t, "the model list probe in "+folder.repo)
+	}
+	// Every box command passes here, an editor's session in an existing fork included.
+	a := &app{cfg: &config.Config{RepoOverride: stateHome, BaseImage: "base"}, rt: runtime.Runtime{Name: "must-not-execute"}, rtSet: true}
+	if _, _, err := a.resolveLaunchImage(); err == nil || !strings.Contains(err.Error(), "This folder holds Coop's state folder") {
+		t.Errorf("resolveLaunchImage in %s = %v; want the refusal", stateHome, err)
+	}
+	t.Setenv("COOP_REPO", configHome)
+	var code int
+	captureStderr(t, func() { code = Main([]string{"tasks", "add", "Read the notes"}) })
+	added, _ := filepath.Glob(filepath.Join(configHome, ".agent", "tasks", "00_todo", "*-read-the-notes", "task.md"))
+	if code != 0 || len(added) != 1 {
+		t.Errorf("coop tasks add with COOP_REPO=%s = %d, added %v; want the task in that folder's queue", configHome, code, added)
 	}
 }
 

@@ -526,8 +526,18 @@ func (a *app) dispatch(argv []string) (int, error) {
 	// needs a project at all depends on its mode (cmdBuild).
 	switch sub {
 	case "run", "shell", "acp", "up", "down":
-		if sub != "up" && sub != "down" { // each of the others starts a box on the project
-			if _, err := box.ResolveBoxRepo(a.cfg.RepoOverride); err != nil {
+		switch sub {
+		case "up": // a project service may mount the project read-write, as a box does
+			repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+			if err == nil {
+				err = box.CheckCoopFolders(a.cfg, repo)
+			}
+			if err != nil {
+				return -1, err
+			}
+		case "down":
+		default: // each of the others starts a box on the project
+			if _, err := box.ResolveBoxRepo(a.cfg); err != nil {
 				return -1, err
 			}
 		}
