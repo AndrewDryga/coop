@@ -82,9 +82,45 @@ pub struct OpenDecision {
     pub total: usize,
     pub answered: usize,
     pub body: String,
+    /// Every question of a task that carries several, answered ones too. Empty for a task
+    /// with one decision.
+    pub all: Vec<Question>,
+}
+
+/// One question of a blocked task that asks several.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Question {
+    /// Its place in the task's list, from 1: what `coop tasks unblock --question` takes.
+    pub number: usize,
+    pub question: String,
+    pub why: String,
+    pub options: Vec<String>,
+    pub recommendation: String,
+    pub answered: bool,
+    pub answer: String,
+}
+
+impl Question {
+    /// The question written out as its own decision: title, reason, options, recommendation.
+    pub fn body(&self) -> String {
+        let mut body = format!("# {}\n\n{}", self.question, self.why);
+        for option in &self.options {
+            body.push_str(&format!("\n- {option}"));
+        }
+        if !self.recommendation.is_empty() {
+            body.push_str(&format!("\n\n**Recommendation:** {}", self.recommendation));
+        }
+        body
+    }
 }
 
 impl OpenDecision {
+    /// The question being answered: the picked one while it is still open, else the first
+    /// that is open. `None` for a task with one decision.
+    pub fn current(&self, pick: Option<usize>) -> Option<&Question> {
+        self.all.iter().find(|q| Some(q.number) == pick && !q.answered).or_else(|| self.all.iter().find(|q| !q.answered))
+    }
+
     pub fn label(&self) -> String {
         if self.total > 1 {
             format!("Question {} · {} of {} answered", self.number.unwrap_or(1), self.answered, self.total)
@@ -1392,6 +1428,35 @@ pub fn task_text_arg(text: &str) -> String {
     if text.starts_with('-') { format!(" {text}") } else { text.to_owned() }
 }
 
+/// A review as feedback for the worker that takes it next: the note about the whole, then each
+/// comment with the line it is on, and each reply to an earlier answer. One piece of text.
+pub fn review_feedback(comments: &[Comment], note: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !note.trim().is_empty() {
+        parts.push(note.trim().to_string());
+    }
+    for c in comments.iter().filter(|c| !c.suggested) {
+        if c.sent.is_none() && !c.noted {
+            parts.push(c.brief());
+        }
+        let said: Vec<&str> = c.replies.iter().filter(|r| r.mine && !r.sent).map(|r| r.text.trim()).collect();
+        if !said.is_empty() && (c.sent.is_some() || c.noted) {
+            parts.push(format!("About `{}`: {}", c.place(), said.join(" ")));
+        }
+    }
+    parts.join("\n\n")
+}
+
+/// Review comments on a commit that closed a task, as the arguments of `coop tasks reopen`: the
+/// task goes back to todo with the comments as its next round.
+pub fn reopen_task(closed: &str, sha: &str, subject: &str, comments: &[Comment], note: &str) -> Vec<String> {
+    let sha: String = sha.chars().take(12).collect();
+    let feedback = format!("A person reviewed commit {sha} (\"{}\") after it landed.\n\n{}", short(subject, 120), review_feedback(comments, note));
+    let mut argv = task_command("reopen", closed);
+    argv.insert(4, task_text_arg(&feedback));
+    argv
+}
+
 /// Review comments on a commit that is already on the branch, as the
 /// arguments of `coop tasks add`. The task has to stand on its own: the agent
 /// that takes it has not seen this window.
@@ -2648,6 +2713,14 @@ impl Project {
     /// A task of the queue or an idea of the backlog, by id.
     pub fn find_task(&self, id: &str) -> Option<&Task> {
         self.tasks.iter().chain(self.backlog.iter()).find(|t| t.id == id)
+    }
+
+    /// For simulated data: a done task goes back to todo, as `coop tasks reopen` moves it.
+    pub fn reopen(&mut self, id: &str) {
+        if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id || task_target(&t.id).1 == id) {
+            t.state = TaskState::Todo;
+        }
+        self.recount();
     }
 }
 

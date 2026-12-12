@@ -9,6 +9,7 @@ mod charts;
 mod controls;
 mod demo;
 mod files;
+mod history;
 mod input;
 mod live;
 mod markdown;
@@ -698,12 +699,18 @@ fn main() {
                                     shell.pick_task(&project, &id, cx);
                                 }
                             }
+                            // The timeline by agent, or only what waits for the person.
+                            ("agents", _) => shell.timeline_agents = true,
+                            ("waiting", _) => shell.timeline_waiting = true,
+                            ("hover", at) => shell.timeline_hover.set(at.parse().ok()),
+                            // A stack of dragged cards, as it looks in the pointer.
+                            ("stack", n) => shell.stack_preview = views::tasks::stack_preview(shell, n.parse().unwrap_or(3), cx),
                             // The open task with a conversation under way.
                             ("thread", stage) => {
                                 let (up, stage) = (stage.ends_with("-up"), stage.trim_end_matches("-up"));
                                 if let Some(key) = shell.task.clone() {
                                     use acp::{Item, State};
-                                    let mut said = vec![Item::You("Is option B safe if two workers close at once?".into()), Item::Tool("Read task.md".into()), Item::Tool("Read decision.md".into()), Item::Tool("grep -n lease internal/tasks".into()), Item::Agent("Yes. The lease is taken before the close, so the second worker is refused.\n\n- Option A needs a new lock file.\n- Option B reuses the lease.\n\nI would pick **B**. The config would read:\n\n```yaml\nchecks:\n  - name: static\n    run: make check-static\n```\n\nThe old line keeps working.".into()), Item::You("Show me every kind of block.".into()), Item::Agent(std::env::var("COOP_GUI_MD").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "## Sample\n\n**Bold**, *italic*, ~~gone~~, `code` and a [link](https://example.com).\n\n> A quote.\n\n- [x] Done\n- [ ] Open\n\n| State | Count |\n|:--|--:|\n| Todo | 1 |\n\n```diff\n- old\n+ new\n```".to_string())), Item::Note("Changed in the checkout during this answer: src/export.rs".into()), Item::You("Add that to the task's approach, and see [@before.png](shots/before.png) for the old look.".into())];
+                                    let mut said = vec![Item::You("Is option B safe if two workers close at once?".into()), Item::Tool("Read task.md".into()), Item::Tool("Read decision.md".into()), Item::Tool("grep -n lease internal/tasks".into()), Item::Agent("Yes. The lease is taken before the close, so the second worker is refused.\n\n- Option A needs a new lock file.\n- Option B reuses the lease.\n\nI would pick **B**. The config would read:\n\n```yaml\nchecks:\n  - name: static\n    run: make check-static\n```\n\nThe old line keeps working.".into()), Item::You("Show me every kind of block.".into()), Item::Agent(std::env::var("COOP_GUI_MD").ok().and_then(|f| std::fs::read_to_string(f).ok()).map(|text| demo_ids(shell, &key.0, text)).unwrap_or_else(|| "## Sample\n\n**Bold**, *italic*, ~~gone~~, `code` and a [link](https://example.com).\n\n> A quote.\n\n- [x] Done\n- [ ] Open\n\n| State | Count |\n|:--|--:|\n| Todo | 1 |\n\n```diff\n- old\n+ new\n```".to_string())), Item::Note("Changed in the checkout during this answer: src/export.rs".into()), Item::You("Add that to the task's approach, and see [@before.png](shots/before.png) for the old look.".into())];
                                     // A reply given to look at stays the last thing said, so its question can be answered.
                                     if std::env::var("COOP_GUI_MD").is_ok() {
                                         said.truncate(said.len() - 2);
@@ -1037,6 +1044,10 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         println!("     markdown: {}", wrong.join(", "));
     }
     check("markdown is cut into the right blocks", wrong.is_empty());
+    // The timeline's history is read from coop's own record of each loop stage.
+    for (what, passed) in history::selfcheck() {
+        check(what, passed);
+    }
     // Drag the fourth project onto the first: it takes the place above it.
     {
         let names = |cx: &mut gpui::AsyncApp| {
@@ -1761,7 +1772,15 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         !kept.0 && kept.1.len() == 1 && kept.1[0].text == "Cover the empty case too" && kept.1[0].sent.is_none() && kept.1[0].line > 0,
     );
     snap(cx, "comment-kept");
-    let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
+    // The commit closed a task, so its comments would reopen that task. This check is of the
+    // other choice: a new task.
+    let reopens = window.update(cx, |shell, _, _| {
+        let world = shell.shared().clone();
+        let world = world.world.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(shell.review_draft(&world, ""), Some(ui::ReviewDraft::Task { ref argv, .. }) if argv.get(2).is_some_and(|v| v == "reopen") && argv.get(4).is_some_and(|f| f.contains("Cover the empty case too")))
+    }).unwrap_or(false);
+    check("comments on a commit that closed a task would reopen that task with them", reopens);
+    let _ = window.update(cx, |shell, _, cx| { shell.review_as_new = true; shell.send_review(cx) });
     send(cx, Vec::new());
     let sent = comments(cx).1.first().and_then(|c| c.sent.clone()).unwrap_or_default();
     let task = window
@@ -1784,6 +1803,27 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         }),
     );
     snap(cx, "comment-sent");
+    // The same on the next shipped commit, sent as it stands: the task it closed goes back to todo.
+    let closed = window.update(cx, |shell, _, cx| {
+        let found = shell.shared().world.lock().ok().and_then(|w| w.shipped.iter().filter(|c| c.project == "ledger" && !c.task.is_empty()).nth(1).map(|c| (c.sha.clone(), c.task.clone())));
+        if let Some((sha, _)) = &found {
+            shell.open_commit("ledger", sha, cx);
+        }
+        found
+    }).ok().flatten();
+    send(cx, Vec::new());
+    if let Some((_, task)) = closed {
+        click(cx, 910.0, 316.0);
+        let _ = window.update(cx, |shell, _, cx| shell.comment_input.update(cx, |input, cx| input.set_text("Name the constant", cx)));
+        send(cx, Vec::new());
+        send(cx, vec![enter()]);
+        let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
+        send(cx, Vec::new());
+        let back = window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.project("ledger").and_then(|p| p.find_task(&task).map(|t| t.state == model::TaskState::Todo)))).ok().flatten();
+        check("sending them reopens the task the commit closed", back == Some(true) && comments(cx).1.first().is_some_and(|c| c.sent.as_deref() == Some(task.as_str())));
+    } else {
+        check("sending them reopens the task the commit closed", false);
+    }
 
     // Comment on a fork that is not merged, and ask its agent for changes.
     let _ = window.update(cx, |shell, _, cx| {
@@ -1800,7 +1840,7 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
     });
     send(cx, Vec::new());
     {
-        let (position, modifiers) = (point(px(1070.), px(270.)), Modifiers::default());
+        let (position, modifiers) = (point(px(930.), px(270.)), Modifiers::default());
         let press = |count| {
             vec![
                 PlatformInput::MouseDown(MouseDownEvent {
@@ -1912,6 +1952,64 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
             && kept.2.as_deref() != Some("model-for-tasks")
             && kept.3.as_deref() == Some("model-for-tasks"),
     );
+    // A task that asks three things: one is picked out of order and answered, the task stays
+    // blocked for the one still open, and the last answer sends it back to todo.
+    let asks = window.update(cx, |shell, window, cx| {
+        // An earlier check may have answered some of it: put it back to one answered of three.
+        let mut found = None;
+        shell.shared().update(|w| {
+            if let Some(t) = w.projects.iter_mut().find(|p| p.name == "orbit-web").and_then(|p| p.tasks.iter_mut().find(|t| t.title.starts_with("Pick the date library"))) {
+                let ask = |number: usize, question: &str, answered: bool| model::Question { number, question: question.into(), why: "Because.".into(), options: vec!["A. One".into(), "B. Two".into()], recommendation: String::new(), answered, answer: if answered { "A".into() } else { String::new() } };
+                let all = vec![ask(1, "First?", true), ask(2, "Second?", false), ask(3, "Third?", false)];
+                t.state = model::TaskState::Blocked;
+                t.more.decision = Some(std::sync::Arc::new(model::OpenDecision { number: Some(2), question: "Second?".into(), why: "Because.".into(), total: 3, answered: 1, body: all[1].body(), all }));
+                if let Some(docs) = t.docs.as_mut() {
+                    docs.decision = "# Second?".into();
+                }
+                found = Some(t.id.clone());
+            }
+        });
+        let Some(id) = found else { return None };
+        shell.open_task("orbit-web", &id, cx);
+        shell.pick_question(3, window, cx);
+        shell.answer_input.update(cx, |i, cx| i.set_text("A", cx));
+        shell.send_answer(cx);
+        let state = |shell: &ui::Shell| shell.shared().world.lock().ok().and_then(|w| w.project("orbit-web").and_then(|p| p.find_task(&id).map(|t| (t.state, t.more.decision.as_ref().map(|d| (d.answered, d.all.iter().filter(|q| q.answered).map(|q| q.number).collect::<Vec<_>>(), d.number))))));
+        let after_one = state(shell);
+        shell.refresh_for_test(cx);
+        shell.answer_input.update(cx, |i, cx| i.set_text("B", cx));
+        shell.send_answer(cx);
+        let after_all = state(shell).map(|s| s.0);
+        shell.close_task(cx);
+        Some((after_one, after_all))
+    }).ok().flatten();
+    check(
+        "a task with several questions takes an answer to the picked one and goes to todo after the last",
+        asks == Some((Some((model::TaskState::Blocked, Some((2, vec![1, 3], Some(2))))), Some(model::TaskState::Todo))),
+    );
+    if asks != Some((Some((model::TaskState::Blocked, Some((2, vec![1, 3], Some(2))))), Some(model::TaskState::Todo))) { println!("      {asks:?}"); }
+    // The timeline: a queued task dropped on one above it gets a higher priority, and the
+    // history of loop stages is there for the chart.
+    let moved = window.update(cx, |shell, _, cx| {
+        shell.task_group = model::TaskGroup::Timeline;
+        let found = shell.shared().world.lock().ok().and_then(|w| {
+            let p = w.project("atlas-api")?;
+            let mut todo = p.tasks.iter().filter(|t| t.state == model::TaskState::Todo && t.more.priority.is_empty());
+            Some((todo.next()?.id.clone(), todo.next()?.id.clone()))
+        });
+        let Some((above, below)) = found else { return None };
+        views::timeline::drop_for_test(shell, "atlas-api", &below, &above, cx);
+        let after = shell.shared().world.lock().ok().and_then(|w| w.project("atlas-api").and_then(|p| p.find_task(&below).map(|t| t.more.priority.clone())));
+        // Put it back as it was.
+        shell.shared().update(|w| {
+            if let Some(t) = w.projects.iter_mut().find(|p| p.name == "atlas-api").and_then(|p| p.tasks.iter_mut().find(|t| t.id == below)) {
+                t.more.priority.clear();
+            }
+        });
+        shell.task_group = model::TaskGroup::State;
+        after
+    }).ok().flatten();
+    check("a queued task dropped on one above it in the timeline is raised to high priority", moved.as_deref() == Some("high"));
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {
         shell.show_agent("atlas-api", cx);
@@ -2818,4 +2916,15 @@ fn blocked_mark(shell: &Shell) -> Option<gpui::Point<gpui::Pixels>> {
         .find(|e| e.t > start + window_s * 0.25 && e.t < end - window_s * 0.25 && shell.scope.has_run(&e.project, &e.run))?;
     let x = f32::from(place.origin.x) + ((event.t - start) / window_s) as f32 * f32::from(place.size.width);
     Some(point(px(x), place.origin.y + place.size.height / 2.0))
+}
+
+/// For a picture: puts real ids of the simulated project in a reply's text. `{todo1}` and
+/// `{todo2}` become two of its todo tasks, `{done1}` one that is done.
+fn demo_ids(shell: &ui::Shell, project: &str, text: String) -> String {
+    let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(p) = world.project(project) else { return text };
+    let ids = |state: model::TaskState| p.tasks.iter().filter(|t| t.state == state && t.worker.is_none() && t.fork.is_none()).map(|t| t.id.clone()).collect::<Vec<_>>();
+    let (todo, done) = (ids(model::TaskState::Todo), ids(model::TaskState::Done));
+    let at = |list: &[String], i: usize| list.get(i).cloned().unwrap_or_default();
+    text.replace("{todo1}", &at(&todo, 0)).replace("{todo2}", &at(&todo, 1)).replace("{done1}", &at(&done, 0))
 }

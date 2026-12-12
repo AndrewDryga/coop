@@ -59,6 +59,8 @@ enum Line<'a> {
     /// The rest of a project, by what they wait for.
     Group(&'static str, usize),
     Task(Item<'a>),
+    /// One runner's stages, in the view by agent: the project, its history, and which lane.
+    Lane(&'a Project, std::sync::Arc<crate::history::History>, usize),
 }
 
 /// A day's filing time is not recorded, only its date: a task is drawn from that morning.
@@ -150,8 +152,112 @@ fn open_item<'a>(p: &'a Project, t: &'a Task, now: f64) -> Item<'a> {
     Item { p, t, filed, begin: filed, end: now, kind: if t.state == TaskState::Blocked { Kind::Blocked } else { Kind::Open } }
 }
 
+/// A queued task's row picked up to move it in the queue or give it to a fork.
+#[derive(Clone)]
+pub struct DragRow {
+    project: String,
+    id: String,
+    title: String,
+    /// Its place among the rows, to tell a move up from a move down.
+    row: usize,
+}
+
+/// What follows the pointer while a row is dragged: the task's title.
+struct DragRowView(String);
+
+impl Render for DragRowView {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(300.))
+            .h(px(26.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(px(7.))
+            .bg(theme::raised())
+            .border_1()
+            .border_color(alpha(theme::cyan(), 0.6))
+            .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.5), offset: point(px(0.), px(8.)), blur_radius: px(20.), spread_radius: px(0.), inset: false }])
+            .font_family(theme::SANS)
+            .text_size(px(12.5))
+            .text_color(theme::text())
+            .child(div().truncate().child(self.0.clone()))
+    }
+}
+
+/// For the self-test: drops one queued task on another that sits above it.
+pub fn drop_for_test(shell: &mut Shell, project: &str, dragged: &str, target: &str, cx: &mut Context<Shell>) {
+    let drag = DragRow { project: project.to_string(), id: dragged.to_string(), title: dragged.to_string(), row: 9 };
+    shell.drop_on_row(&drag, target, 3, cx);
+}
+
+/// A day and time of the chart as a person reads it: the time alone for today.
+fn clock(day: f64, now: f64) -> String {
+    let (whole, mins) = (day.floor() as i64, ((day - day.floor()) * 1440.0).round() as i64);
+    let time = format!("{:02}:{:02}", (mins / 60).min(23), mins % 60);
+    if whole == now.floor() as i64 { time } else { format!("{} {time}", fmt_daynum(whole).0) }
+}
+
 /// The button that returns the timeline to now. Its arrow points to the side now is on.
 impl Shell {
+    /// A queued task dropped on another queued task of its project moves toward it in the
+    /// queue. coop orders the queue by priority and then by date, so a move up raises the
+    /// task's priority and a move down lowers it, one step, or to the other task's level.
+    fn drop_on_row(&mut self, dragged: &DragRow, target: &str, row: usize, cx: &mut Context<Self>) {
+        if dragged.id == target {
+            return;
+        }
+        let level = |p: &str| match p {
+            "high" => 2i32,
+            "low" => 0,
+            _ => 1,
+        };
+        let levels = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let p = world.project(&dragged.project);
+            p.and_then(|p| Some((level(&p.find_task(&dragged.id)?.more.priority), level(&p.find_task(target)?.more.priority))))
+        };
+        let Some((mine, theirs)) = levels else { return };
+        let up = row < dragged.row;
+        let to = if up { theirs.max(mine + 1).min(2) } else { theirs.min(mine - 1).max(0) };
+        if to == mine {
+            return self.say(if up { "It already has the highest priority. coop orders tasks of one priority by date." } else { "It already has the lowest priority. coop orders tasks of one priority by date." }, cx);
+        }
+        let word = ["low", "normal", "high"][to as usize];
+        if self.mode == Mode::Demo {
+            let (project, id) = (dragged.project.clone(), dragged.id.clone());
+            self.demo.update(|w| {
+                if let Some(t) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.tasks.iter_mut().find(|t| t.id == id)) {
+                    t.more.priority = if word == "normal" { String::new() } else { word.to_string() };
+                }
+            });
+            return self.say(format!("Simulated: priority of \u{201c}{}\u{201d} set to {word}", dragged.title), cx);
+        }
+        let Some(dir) = self.project_path(&dragged.project) else { return };
+        let mut argv = task_command("edit", &dragged.id);
+        argv.extend(["--priority".to_string(), word.to_string()]);
+        self.run_quiet(dir, argv, format!("Priority of \u{201c}{}\u{201d} is {word} now", dragged.title), cx);
+    }
+
+    /// A queued task dropped on a fork's row: that fork's loop takes it.
+    fn drop_on_fork(&mut self, dragged: &DragRow, fork: &str, running: bool, cx: &mut Context<Self>) {
+        if running {
+            return self.warn(format!("Fork {fork}'s loop is running. It can take another task once it stops."), cx);
+        }
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated: fork {fork} took \u{201c}{}\u{201d}", dragged.title), cx);
+        }
+        let Some(dir) = self.project_path(&dragged.project) else { return };
+        let flags = {
+            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(&dragged.project).map(|p| p.pick_flags(&[(dragged.project.clone(), dragged.id.clone())]))
+        };
+        let Some(Ok(flags)) = flags else { return self.warn("That task changed. It has to be in this project's Todo column.", cx) };
+        let argv: Vec<String> = ["coop", "fork", fork, "-d"].into_iter().map(String::from).chain(flags).collect();
+        let (at, name, label) = (dir.clone(), fork.to_string(), format!("Fork loop · {} · {}", dragged.title, dragged.project));
+        self.run_then(dir, argv, format!("Fork {fork} took \u{201c}{}\u{201d}", dragged.title), move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx), cx);
+    }
+
     /// A sideways scroll moves through time and an up-down one moves through the rows, wherever
     /// the pointer is. With Command held, a scroll over the chart zooms about the pointer.
     fn timeline_wheel(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
@@ -190,6 +296,12 @@ impl Shell {
 
     /// A drag moves the chart with the pointer: through time sideways, through the rows up and down.
     fn timeline_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        // A line follows the pointer over the chart, and says what was happening then.
+        let area = self.timeline_box.get();
+        let over = (ev.position.x >= area.origin.x && ev.position.x <= area.origin.x + area.size.width).then(|| f32::from(ev.position.x - area.origin.x));
+        if self.timeline_hover.replace(over) != over {
+            cx.notify();
+        }
         let Some((from, pan, rows)) = self.timeline_drag else { return };
         if ev.pressed_button != Some(MouseButton::Left) {
             self.timeline_drag = None;
@@ -222,7 +334,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let end = start + total;
     let x = move |d: f64| ((d - start) / total) as f32 * width;
     // A queued task has no length yet. It gets a slot wide enough to read at any zoom.
-    let slot = (3.0 / 24.0f64).max(46.0 * total / width as f64);
+    // A queued task is as long as a finished one typically took an agent, where that is recorded.
+    let mut typical: Vec<f64> = projects.iter().filter_map(|p| shell.histories.get(&p.name).and_then(|h| h.typical_days())).collect();
+    typical.sort_by(f64::total_cmp);
+    let typical = typical.get(typical.len() / 2).copied();
+    let slot = typical.unwrap_or(3.0 / 24.0).max(46.0 * total / width as f64);
     let gap = 8.0 * total / width as f64;
 
     // A project may have years of archived cards. Index the newest closing
@@ -233,8 +349,12 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     }
     let mut lines: Vec<Line> = Vec::new();
     for p in projects {
-        let visible: std::collections::HashSet<&str> =
-            shown.iter().filter(|(q, t)| q.name == p.name && !t.more.backlog).map(|(_, t)| t.id.as_str()).collect();
+        let visible: std::collections::HashSet<&str> = shown
+            .iter()
+            .filter(|(q, t)| q.name == p.name && !t.more.backlog)
+            .filter(|(_, t)| !shell.timeline_waiting || (t.state == TaskState::Blocked && t.needs_answer))
+            .map(|(_, t)| t.id.as_str())
+            .collect();
         if visible.is_empty() {
             continue;
         }
@@ -309,6 +429,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         done.retain(|i| i.end >= start && i.begin <= start + total);
         done.sort_by(|a, b| b.end.total_cmp(&a.end).then(a.t.id.cmp(&b.t.id)));
         done.truncate(CLOSED_SHOWN);
+        // What waits for the person, the longest wait first.
+        let mut blocked = blocked;
+        let since = |t: &Task| t.more.standing.as_ref().and_then(|s| s.since).or(t.more.changed).map(day_frac).unwrap_or(now);
+        blocked.sort_by(|a, b| since(a.t).total_cmp(&since(b.t)));
         for (name, mut items) in [("Queue", queued), ("Blocked", blocked), ("Done", done)] {
             items.retain(shown);
             if !items.is_empty() {
@@ -329,9 +453,71 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         lines.push(Line::Head(p, open, live));
         lines.extend(body);
     }
-    if lines.is_empty() {
-        return div().flex_1().child(empty("Nothing in this window", ""));
+    // When the queue is expected to be empty: the end of the last task placed in it.
+    let queue_end = lines
+        .iter()
+        .filter_map(|l| if let Line::Task(it) = l { matches!(it.kind, Kind::Plan { held: false, .. }).then_some(it.end) } else { None })
+        .fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))));
+    if shell.timeline_agents {
+        lines = Vec::new();
+        for p in projects {
+            let Some(h) = shell.histories.get(&p.name) else { continue };
+            let live = w.runs.iter().filter(|r| r.project == p.name && matches!(r.kind, RunKind::Loop | RunKind::Fork)).count();
+            if h.lanes.is_empty() && live == 0 {
+                continue;
+            }
+            lines.push(Line::Head(p, p.tasks.iter().filter(|t| t.state != TaskState::Done).count(), live));
+            lines.extend((0..h.lanes.len()).map(|ix| Line::Lane(p, h.clone(), ix)));
+        }
     }
+    if lines.is_empty() {
+        return div().flex_1().child(empty(if shell.timeline_agents { "No loop has run here yet" } else if shell.timeline_waiting { "Nothing waits for you" } else { "Nothing in this window" }, ""));
+    }
+
+    // The numbers for what the chart shows, from its left edge to now.
+    let shipped: Vec<&Shipped> = w.shipped.iter().filter(|c| !c.task.is_empty() && projects.iter().any(|p| p.name == c.project) && day_frac(c.at) >= start && day_frac(c.at) <= now).collect();
+    let mut finished: Vec<(&str, &str)> = shipped.iter().map(|c| (c.project.as_str(), c.task.as_str())).collect();
+    finished.sort();
+    finished.dedup();
+    let (mut took, mut sent_back, mut spent, mut recorded): (Vec<f64>, usize, f32, usize) = (Vec::new(), 0, 0.0, 0);
+    for (project, task) in &finished {
+        let Some(segs) = shell.histories.get(*project).and_then(|h| h.by_task.get(*task)).filter(|s| !s.is_empty()) else { continue };
+        recorded += 1;
+        took.push(segs.last().map_or(0.0, |s| s.end) - segs[0].begin);
+        sent_back += usize::from(segs.iter().any(|s| s.sent_back));
+        spent += segs.iter().map(|s| s.cost).sum::<f32>();
+    }
+    took.sort_by(f64::total_cmp);
+    // The share of the open tasks' time in view that was spent waiting for the person.
+    let (mut waited, mut open_time) = (0.0f64, 0.0f64);
+    for p in projects {
+        for t in p.tasks.iter().filter(|t| matches!(t.state, TaskState::InProgress | TaskState::Blocked)) {
+            let from = filed_of(t).unwrap_or(now).max(start);
+            open_time += (now - from).max(0.0);
+            if t.state == TaskState::Blocked && t.needs_answer {
+                let asked = t.more.standing.as_ref().and_then(|s| s.since).or(t.more.changed).map(day_frac).unwrap_or(now).max(start);
+                waited += (now - asked).max(0.0);
+            }
+        }
+    }
+    let per_day = finished.len() as f64 / (now - start).max(1.0 / 24.0);
+    let figure = |value: String, label: &'static str, says: &'static str, tint: gpui::Hsla| {
+        div().id(label).flex().items_baseline().gap(px(6.)).tooltip(tip(says)).child(num(value).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().text_size(px(12.)).text_color(theme::muted()).child(label))
+    };
+    let figures = div()
+        .flex_none()
+        .h(px(34.))
+        .px(px(4.))
+        .flex()
+        .items_center()
+        .gap(px(22.))
+        .overflow_hidden()
+        .child(figure(if per_day >= 10.0 { format!("{per_day:.0}") } else { format!("{per_day:.1}") }, "finished a day", "Tasks closed by a commit in the time the chart shows, per day.", theme::text()))
+        .when_some(took.get(took.len() / 2).copied(), |d, days| d.child(figure(fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first stage on a task to its last, for the tasks finished in view.", theme::text())))
+        .when(open_time > 0.0, |d| d.child(figure(format!("{:.0}%", waited / open_time * 100.0), "waiting for you", "Of the time the open tasks in view have existed, the share spent waiting for your answer.", if waited / open_time > 0.25 { theme::amber() } else { theme::text() })))
+        .when(recorded > 0, |d| d.child(figure(format!("{sent_back} of {recorded}"), "sent back by review", "Finished tasks in view whose final review sent the work back at least once.", theme::text())))
+        .when(recorded > 0 && spent > 0.0, |d| d.child(figure(format!("${:.2}", spent / recorded as f32), "a task", "What the agents' stages cost per finished task in view.", theme::text())))
+        .when_some(queue_end.filter(|_| !shell.timeline_agents && !shell.timeline_waiting), |d, end| d.child(figure(clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::cyan())));
 
     // Where each task's bar sits, to draw an arrow from a task to the one that waits on it.
     let mut bars: HashMap<(&str, &str), (usize, f32, f32, Kind)> = HashMap::new();
@@ -483,6 +669,56 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             0.022
         })));
     }
+    // When an account's limit resets, where that is ahead of now and inside the chart.
+    let mut resets: Vec<(f64, String, f32)> = w
+        .providers
+        .iter()
+        .flat_map(|pr| pr.accounts.iter().filter(|a| a.ok).map(move |a| (pr, a)))
+        .flat_map(|(pr, a)| a.limits.iter().filter_map(move |l| Some((day_frac(l.resets?), format!("{}@{} {} resets", pr.name.to_lowercase(), a.name, l.label.to_lowercase()), l.used.unwrap_or(0.0)))))
+        .filter(|(at, _, _)| *at > now && *at < end)
+        .collect();
+    resets.sort_by(|a, b| b.2.total_cmp(&a.2));
+    resets.truncate(5);
+    for (k, (at, says, used)) in resets.into_iter().enumerate() {
+        let tint = if used >= 75.0 { theme::amber() } else { theme::muted() };
+        under = under
+            .child(div().absolute().top_0().bottom_0().left(px(x(at))).w(px(1.)).bg(alpha(tint, 0.35)))
+            .child(div().absolute().top(px(2. + 13. * k as f32)).left(px(x(at) + 5.)).text_size(px(10.5)).whitespace_nowrap().text_color(alpha(tint, 0.9)).child(says));
+    }
+    // The line under the pointer, with the time there and what each runner was on then.
+    if let Some(at) = shell.timeline_hover.get().filter(|_| shell.timeline_drag.is_none()) {
+        let day = start + at as f64 / width as f64 * total;
+        let mut says: Vec<String> = Vec::new();
+        for p in projects {
+            let Some(h) = shell.histories.get(&p.name) else { continue };
+            for lane in &h.lanes {
+                let Some(seg) = lane.segs.iter().chain(lane.open.iter()).find(|s| s.begin <= day && s.end >= day) else { continue };
+                let title = seg.task.as_deref().and_then(|ids| ids.split('\t').next()).and_then(|id| p.find_task(id)).map(|t| t.title.clone());
+                says.push(format!("{}{}: {}{}", if projects.len() > 1 { format!("{} · ", p.name) } else { String::new() }, if lane.fork { format!("Fork {}", lane.name) } else { "Loop".to_string() }, seg.name(), title.map(|t| format!(" · {t}")).unwrap_or_default()));
+            }
+        }
+        says.truncate(4);
+        let left_side = at > width - 320.;
+        under = under.child(div().absolute().top_0().bottom_0().left(px(at)).w(px(1.)).bg(theme::white(0.22))).child(
+            div()
+                .absolute()
+                .top(px(4.))
+                .map(|d| if left_side { d.right(px(width - at + 8.)) } else { d.left(px(at + 8.)) })
+                .px(px(8.))
+                .py(px(5.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .rounded(px(7.))
+                .bg(theme::raised())
+                .border_1()
+                .border_color(theme::white(0.14))
+                .text_size(px(11.5))
+                .whitespace_nowrap()
+                .child(num(clock(day, now)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
+                .children(says.into_iter().map(|line| div().max_w(px(300.)).truncate().text_color(theme::body()).child(line))),
+        );
+    }
     under = under
         .child(div().absolute().top_0().bottom_0().left(px(x(now))).w(px(1.5)).bg(alpha(theme::cyan(), 0.55)))
         .child(charts::joins(joins, ROW).absolute().size_full());
@@ -502,7 +738,105 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .child(div().size(px(7.)).rounded(px(4.)).bg(theme::amber()))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(p.name.clone()))
             .child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("{open} open")))
-            .when(live > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::success()).child(format!("{live} running")))),
+            .when(live > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::success()).child(format!("{live} running"))))
+            // While a queued task is dragged: the forks it can be dropped on, and a new one.
+            .when(cx.has_active_drag(), |d| {
+                let chip = |id: (&'static str, usize), label: String| {
+                    div().id(id).ml(px(6.)).h(px(22.)).px(px(9.)).flex().flex_none().items_center().gap(px(5.)).rounded(px(6.)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).text_size(px(12.)).text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon("branch", 12., theme::cyan())).child(label)
+                };
+                d.child(div().ml(px(10.)).text_size(px(12.)).text_color(theme::muted()).child("Drop on"))
+                    .children(p.forks.iter().enumerate().map(|(k, f)| {
+                        let (name, running) = (f.name.clone(), f.running);
+                        chip(("fork-drop", i * 64 + k), f.name.clone()).on_drop(cx.listener(move |this, d: &DragRow, _, cx| this.drop_on_fork(d, &name, running, cx)))
+                    }))
+                    .child(chip(("fork-drop-new", i), "a new fork".to_string()).on_drop(cx.listener(|this, d: &DragRow, _, cx| this.run_task(&d.project, &d.id, true, cx))))
+            }),
+        // One runner: every stage it ran, the task each was for, and what it is on now.
+        Line::Lane(p, h, ix) => {
+            let lane = &h.lanes[ix];
+            let run = w.runs.iter().find(|r| {
+                r.project == p.name
+                    && match r.kind {
+                        RunKind::Loop => !lane.fork,
+                        RunKind::Fork => lane.fork && r.name.strip_prefix("fork ").unwrap_or(&r.name) == lane.name,
+                        _ => false,
+                    }
+            });
+            // How much of the time in view it was at work.
+            let busy: f64 = lane.segs.iter().chain(lane.open.iter()).map(|s| (s.end.min(now) - s.begin.max(start)).max(0.0)).sum();
+            let share = busy / (now - start).max(1e-6) * 100.0;
+            let segs: Vec<crate::history::Seg> = lane.segs.iter().chain(lane.open.iter()).filter(|s| s.end >= start && s.begin <= end).cloned().collect();
+            div()
+                .id(("timeline-lane", i))
+                .h(px(ROW))
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(titles))
+                        .flex_none()
+                        .pl(px(17.))
+                        .pr(px(14.))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(icon(if lane.fork { "branch" } else { "loop" }, 13., if run.is_some() { theme::success() } else { theme::muted() }))
+                        .child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(if lane.fork { format!("Fork {}", lane.name) } else { "Loop".to_string() }))
+                        .child(div().flex_1())
+                        .child(num(format!("{share:.0}% at work")).text_size(px(11.5)).text_color(theme::muted())),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .h_full()
+                        .overflow_hidden()
+                        .children(segs.into_iter().enumerate().map(|(k, seg)| {
+                            let (a, b) = (x(seg.begin).clamp(-12., width + 12.), x(seg.end).clamp(-12., width + 12.));
+                            let tint = match (seg.phase, seg.ok) {
+                                (crate::history::Phase::Work, true) => theme::success(),
+                                (crate::history::Phase::Work, false) => theme::danger(),
+                                (crate::history::Phase::Review, _) => theme::cyan(),
+                                _ => theme::muted(),
+                            };
+                            let first = seg.task.as_deref().and_then(|ids| ids.split('\t').next()).map(String::from);
+                            let title = first.as_deref().and_then(|id| p.find_task(id)).map(|t| t.title.clone());
+                            let cost = if seg.cost > 0.0 { format!(" · ${:.2}", seg.cost) } else { String::new() };
+                            let says = format!("{}{} · {} · {}{cost}", seg.name(), title.as_ref().map(|t| format!(" · {t}")).unwrap_or_default(), fmt_dur((seg.minutes() * 60.0) as u64), seg.agent);
+                            let project = p.name.clone();
+                            div()
+                                .id(("lane-stage", i * 4096 + k))
+                                .absolute()
+                                .top(px(8.))
+                                .h(px(20.))
+                                .left(px(a))
+                                .w(px((b - a).max(3.)))
+                                .px(px(5.))
+                                .flex()
+                                .items_center()
+                                .overflow_hidden()
+                                .rounded(px(4.))
+                                .bg(alpha(tint, if seg.phase == crate::history::Phase::Other { 0.25 } else { 0.55 }))
+                                .border_1()
+                                .border_color(alpha(tint, 0.8))
+                                .tooltip(tip(says))
+                                .when(b - a > 70., |d| d.child(div().truncate().text_size(px(11.)).text_color(theme::text()).child(title.clone().unwrap_or_else(|| seg.name().to_string()))))
+                                .when_some(first.filter(|id| p.find_task(id).is_some()), |d, id| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                                    if !std::mem::take(&mut this.timeline_moved) {
+                                        this.open_task(&project, &id, cx)
+                                    }
+                                })))
+                        }))
+                        // What it is on now: from when the run's box started to now.
+                        .when_some(run.and_then(|r| r.started.map(|at| (r, day_frac(at)))), |d, (r, at)| {
+                            let (a, b) = (x(at).clamp(-12., width + 12.), x(now).clamp(-12., width + 12.));
+                            d.child(div().absolute().top(px(8.)).h(px(20.)).left(px(a)).w(px((b - a).max(8.))).rounded(px(4.)).bg(linear_gradient(90., linear_color_stop(alpha(theme::success(), 0.45), 0.), linear_color_stop(theme::success(), 1.))))
+                                .child(div().absolute().top(px(9.)).left(px(b - 9.)).child(charts::pulse(theme::success(), i as f32 * 0.31).size(px(18.))))
+                                .child(div().absolute().top(px(9.)).left(px(b + 12.)).h(px(18.)).flex().items_center().gap(px(6.)).text_size(px(11.5)).whitespace_nowrap().child(div().max_w(px(260.)).truncate().text_color(theme::text()).child(r.title.clone())).child(div().text_color(theme::success()).child(r.step.clone())))
+                        }),
+                )
+        }
         Line::Run(r, count) => {
             let name = match r.kind {
                 RunKind::Loop => "Loop".to_string(),
@@ -574,6 +908,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             let cut = x(it.begin) < 0.0;
             let on = selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
             let (project, id) = (p.name.clone(), t.id.clone());
+            // What the task cost and used: as coop reports it, else the sum of its recorded stages.
+            let stages = shell.histories.get(&p.name).and_then(|h| h.by_task.get(&t.id));
+            let spent = t.more.cost.or_else(|| stages.map(|s| s.iter().map(|x| x.cost).sum::<f32>()).filter(|c| *c > 0.0));
+            let used = t.more.tokens.or_else(|| stages.map(|s| s.iter().map(|x| x.tokens).sum::<u64>()).filter(|n| *n > 0));
             // What the bar says about itself, to its right.
             let says: Div = {
                 let line = div().flex().items_center().gap(px(5.)).text_size(px(11.5)).whitespace_nowrap();
@@ -614,7 +952,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .child(div().text_color(theme::success()).child(format!("+{}", c.added)))
                                     .child(div().text_color(theme::danger()).child(format!("−{}", c.removed)))
                             })
-                            .when_some(t.more.cost, |d, cost| d.child(num(format!("${cost:.2}"))))
+                            .when_some(spent, |d, cost| d.child(num(format!("${cost:.2}"))))
+                            .when_some(used, |d, tokens| d.child(num(format!("{} tok", fmt_tokens(tokens)))))
                     }
                     Kind::Open => match stuck.clone() {
                         Some(why) => line.text_color(theme::amber()).child(icon("alert", 12., theme::amber())).child(why),
@@ -632,10 +971,27 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 .when_some(stage, |d, s| d.child(s))
                                 .when_some(since, |d, s| d.child(num(s)))
                         }
-                        None => line.text_color(theme::muted()).child("In progress"),
+                        None => line.text_color(theme::muted()).child("In progress").when_some(spent, |d, cost| d.child(num(format!("${cost:.2}")))),
                     },
                 }
             };
+            // What the loops did on it, stage by stage: each attempt, each review. A task being
+            // worked now also has the attempts of the run it is in that finished nothing yet.
+            let hist = shell.histories.get(&p.name);
+            let mut segs: Vec<crate::history::Seg> = hist.and_then(|h| h.by_task.get(&t.id)).cloned().unwrap_or_default();
+            if let (Some(h), true) = (hist, run.is_some()) {
+                let lane = h.lanes.iter().find(|l| match &t.fork {
+                    Some(fork) => l.fork && l.name == *fork,
+                    None => !l.fork,
+                });
+                segs.extend(lane.into_iter().flat_map(|l| l.open.iter().cloned()));
+            }
+            segs.retain(|s| s.phase != crate::history::Phase::Other && s.end >= start && s.begin <= end);
+            let recorded = !segs.is_empty();
+            // Since when it waits for the person: when coop put it there, else its last change.
+            let asked = (it.kind == Kind::Blocked).then(|| t.more.standing.as_ref().and_then(|s| s.since).or(t.more.changed).map(day_frac)).flatten();
+            // The commits that carry its trailer, each a mark that opens the commit.
+            let commits: Vec<(f64, String, String)> = w.shipped.iter().filter(|c| c.project == p.name && c.task == t.id).map(|c| (day_frac(c.at), c.sha.clone(), c.subject.clone())).filter(|c| c.0 >= start && c.0 <= end).collect();
             // The part of the bar an agent is on right now.
             let live = run.filter(|_| it.kind == Kind::Open).and_then(|r| r.started).map(|at| (x(day_frac(at)).clamp(left, right), right));
             let bar = div().absolute().top(px(11.)).h(px(14.)).left(px(left)).w(px((right - left).max(5.))).rounded(px(5.));
@@ -647,14 +1003,26 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .rounded(px(7.))
                 .when(on, |d| d.bg(alpha(theme::cyan(), 0.08)))
                 .hover(|s| s.bg(theme::white(0.04)))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                     // The end of a drag over the chart is not a click on the row under it.
-                    if !std::mem::take(&mut this.timeline_moved) {
+                    if std::mem::take(&mut this.timeline_moved) {
+                        return;
+                    }
+                    // With Command or Shift held it joins the selection, to run several in one fork.
+                    if ev.modifiers().platform || ev.modifiers().shift {
+                        this.pick_task(&project, &id, cx)
+                    } else {
                         this.open_task(&project, &id, cx)
                     }
                 }))
+                // A queued task takes another dropped on it: the dropped one moves toward it.
+                .when(matches!(it.kind, Kind::Plan { .. }), |d| {
+                    let target = t.id.clone();
+                    d.drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.10))).on_drop(cx.listener(move |this, dragged: &DragRow, _, cx| this.drop_on_row(dragged, &target, i, cx)))
+                })
                 .child(
                     div()
+                        .id(("timeline-title", i))
                         .w(px(titles))
                         .flex_none()
                         .pl(px(19.))
@@ -662,6 +1030,12 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .flex()
                         .items_center()
                         .gap(px(8.))
+                        // A queued task is picked up by its title: onto another to move it in the
+                        // queue, or onto a fork in the project's first row.
+                        .when(matches!(it.kind, Kind::Plan { .. }), |d| {
+                            let drag = DragRow { project: p.name.clone(), id: t.id.clone(), title: t.title.clone(), row: i };
+                            d.on_drag(drag, |drag, _, _, cx| cx.new(|_| DragRowView(drag.title.clone())))
+                        })
                         .child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(color))
                         .child(
                             div()
@@ -709,13 +1083,65 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                                 .text_color(alpha(color, 0.9)),
                                         ),
                                 ),
+                            // With its stages recorded the bar is the time it existed, drawn faint under them.
+                            _ if recorded || asked.is_some() => d.child(bar.when(cut, |d| d.rounded_l(px(0.))).bg(alpha(color, 0.10))),
                             _ => d.child(bar.when(cut, |d| d.rounded_l(px(0.))).bg(linear_gradient(
                                 90.,
                                 linear_color_stop(alpha(color, if cut { 0.04 } else { 0.14 }), 0.),
                                 linear_color_stop(alpha(color, if done { 0.30 } else { 0.42 }), 1.),
                             ))),
                         })
-                        .when(done, |d| {
+                        // Waiting for the person, from when the question was asked.
+                        .when_some(asked, |d, at| {
+                            let (a, b) = (x(at).clamp(-12., width + 12.), x(now).clamp(-12., width + 12.));
+                            let waited = fmt_dur(((now - at).max(0.0) * 86_400.0) as u64);
+                            d.child(div().id(("waits", i)).absolute().top(px(11.)).h(px(14.)).left(px(a)).w(px((b - a).max(4.))).rounded(px(4.)).bg(alpha(theme::amber(), 0.55)).tooltip(tip(format!("Waiting for you for {waited}"))))
+                        })
+                        // Each stage: work green, a failed attempt red, a review blue.
+                        .children(segs.iter().enumerate().map(|(k, s)| {
+                            let (a, b) = (x(s.begin).clamp(-12., width + 12.), x(s.end).clamp(-12., width + 12.));
+                            let tint = match (s.phase, s.ok) {
+                                (crate::history::Phase::Work, true) => theme::success(),
+                                (crate::history::Phase::Work, false) => theme::danger(),
+                                _ => theme::cyan(),
+                            };
+                            let took = fmt_dur((s.minutes() * 60.0) as u64);
+                            let cost = if s.cost > 0.0 { format!(" · ${:.2}", s.cost) } else { String::new() };
+                            div()
+                                .id(("stage", i * 4096 + k))
+                                .absolute()
+                                .top(px(11.))
+                                .h(px(14.))
+                                .left(px(a))
+                                .w(px((b - a).max(3.)))
+                                .rounded(px(3.))
+                                .bg(alpha(tint, if done { 0.62 } else { 0.85 }))
+                                .tooltip(tip(format!("{} · {took} · {}{cost}", s.name(), s.agent)))
+                                // A review that sent the work back ends in a mark of its own.
+                                .when(s.sent_back, |d| d.child(div().absolute().top(px(-3.)).right(px(-4.)).size(px(8.)).rounded(px(2.)).bg(theme::amber()).border_1().border_color(theme::rail())))
+                        }))
+                        // Each commit of the task, at the time it was made. A press opens it.
+                        .children(commits.into_iter().enumerate().map(|(k, (at, sha, subject))| {
+                            let project = p.name.clone();
+                            let short: String = sha.chars().take(7).collect();
+                            div()
+                                .id(("commit-mark", i * 64 + k))
+                                .absolute()
+                                .top(px(13.))
+                                .left(px(x(at).clamp(-12., width + 12.) - 5.))
+                                .size(px(10.))
+                                .rounded_full()
+                                .bg(theme::success())
+                                .border_2()
+                                .border_color(theme::rail())
+                                .cursor_pointer()
+                                .tooltip(tip(format!("Commit {short}: {subject}")))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_commit(&project, &sha, cx)
+                                }))
+                        }))
+                        .when(done && !w.shipped.iter().any(|c| c.project == p.name && c.task == t.id), |d| {
                             d.child(div().absolute().top(px(14.5)).left(px(right - 4.)).size(px(7.)).rounded(px(4.)).bg(theme::success()))
                         })
                         .when_some(live, |d, (from, to)| {
@@ -762,6 +1188,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, _| this.timeline_press(ev)))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| this.timeline_move(ev, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.timeline_drag = None))
+            .child(figures)
             .child(axis)
             .child(
                 div()

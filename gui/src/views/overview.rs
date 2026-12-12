@@ -606,14 +606,7 @@ pub fn notes(w: &World) -> Option<Div> {
     if w.notes.is_empty() {
         return None;
     }
-    Some(div().flex().flex_col().gap(px(4.)).children(w.notes.iter().map(|n| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_size(px(12.5))
-            .text_color(theme::muted())
-            .child(icon("alert", 13., theme::warning()))
-            .child(n.clone())
-    })))
+    // One box for what could not be read just now, a line each.
+    let (first, rest) = (w.notes[0].clone(), w.notes[1..].join("\n"));
+    Some(notice(Tone::Warn, if w.notes.len() == 1 { first.clone() } else { format!("{} things could not be read just now", w.notes.len()) }, if w.notes.len() == 1 { String::new() } else { format!("{first}\n{rest}") }))
 }

@@ -570,8 +570,12 @@ fn option_letters(decision: &str) -> Vec<String> {
 fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Window, cx: &mut Context<Shell>) -> Div {
     let mut docs = shell.docs.clone().unwrap_or_default();
     let decision = t.more.decision.as_deref();
-    if let Some(open) = decision.filter(|d| !d.body.is_empty()) {
-        docs.decision.clone_from(&open.body);
+    // In a task that asks several things, the question being answered is the picked one.
+    let asking = decision.and_then(|d| d.current(shell.picked_question(&project.name, &t.id)));
+    match (asking, decision.filter(|d| !d.body.is_empty())) {
+        (Some(q), _) => docs.decision = q.body(),
+        (None, Some(open)) => docs.decision.clone_from(&open.body),
+        _ => {}
     }
     let id = t.id.clone();
     let color = state_color(t.state);
@@ -645,6 +649,46 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     "Decision",
                     "question",
                     div()
+                        // Every question of a task that asks several: an answered one with its
+                        // answer, an open one to pick. The picked one is the block under the list.
+                        .when_some(decision.filter(|d| d.all.len() > 1), |d, all| {
+                            let current = asking.map(|q| q.number);
+                            d.child(
+                                div()
+                                    .mt(px(4.))
+                                    .mb(px(8.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(div().mb(px(2.)).text_size(px(12.)).text_color(theme::muted()).child(format!("{} of {} answered", all.answered, all.total)))
+                                    .children(all.all.iter().map(|q| {
+                                        let (number, on) = (q.number, current == Some(q.number));
+                                        div()
+                                            .id(("question-row", q.number))
+                                            .px(px(8.))
+                                            .py(px(6.))
+                                            .flex()
+                                            .items_start()
+                                            .gap(px(8.))
+                                            .rounded(px(7.))
+                                            .when(on, |d| d.bg(alpha(theme::amber(), 0.08)))
+                                            .when(!q.answered && !on, |d| {
+                                                d.cursor_pointer().hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Answer this one next")).on_click(cx.listener(move |this, _, window, cx| this.pick_question(number, window, cx)))
+                                            })
+                                            .child(div().mt(px(2.)).flex_none().child(if q.answered { icon("check", 13., theme::success()) } else { icon("question", 13., if on { theme::amber() } else { theme::muted() }) }))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(1.))
+                                                    .child(div().text_size(px(13.)).line_height(px(19.)).text_color(if q.answered { theme::muted() } else { theme::text() }).child(q.question.clone()))
+                                                    .when(q.answered, |d| d.child(div().text_size(px(12.5)).line_height(px(18.)).text_color(theme::body()).child(format!("Answered: {}", q.answer)))),
+                                            )
+                                    })),
+                            )
+                        })
                         .when(!docs.decision.trim().is_empty() && t.state == TaskState::Blocked, |d| {
                             let letters = option_letters(&docs.decision);
                             d.child(
@@ -664,7 +708,10 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme::amber())
                                             .child(icon("question", 13., theme::amber()))
-                                            .child(decision.map(OpenDecision::label).unwrap_or_else(|| "Needs your answer".into())),
+                                            .child(match (asking, decision) {
+                                                (Some(q), Some(d)) => format!("Question {} of {}", q.number, d.total),
+                                                (_, d) => d.map(OpenDecision::label).unwrap_or_else(|| "Needs your answer".into()),
+                                            }),
                                     )
                                     .child(div().mt(px(4.)).child(prose(&{
                                         // The answer goes under "Resolution": while it is empty the field below stands for it.
@@ -785,6 +832,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .flex()
                         .items_center()
                         .gap(px(8.))
+                        .child(pickers_label("Agent", "The agent that answers in this conversation, and the one Run starts."))
                         .child(run_pickers(shell, w, 0, project.path.clone(), cx))
                         .children(thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx)))
                         .children(thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
@@ -838,6 +886,9 @@ pub struct DragTask {
     backlog: bool,
 }
 
+/// How far each card of a dragged stack sits down and right of the one above it.
+const STACK_STEP: f32 = 12.0;
+
 /// What follows the pointer while a card is dragged: the card itself, as wide as it was on the
 /// board, raised off it.
 struct DragCard {
@@ -849,6 +900,18 @@ struct DragCard {
     width: f32,
     /// How many cards go with it: the others picked, when it is one of them.
     count: usize,
+}
+
+/// For a picture: the card of the first todo task as it looks while `count` cards are dragged.
+pub fn stack_preview(shell: &Shell, count: usize, cx: &mut Context<Shell>) -> Option<gpui::AnyView> {
+    let shared = shell.shared().clone();
+    let first = {
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        world.projects.iter().find_map(|p| p.tasks.iter().find(|t| t.state == TaskState::Todo).map(|t| (p.name.clone(), t.id.clone())))
+    };
+    let (project, id) = first?;
+    let card = DragCard { shared, project, id, labeled: true, show_state: false, width: 280., count };
+    Some(cx.new(|_| card).into())
 }
 
 impl Render for DragCard {
@@ -863,8 +926,10 @@ impl Render for DragCard {
         div()
             .relative()
             .w(px(self.width))
+            // Each card under the top one is a whole card's shape, stepped down and to the right,
+            // a shade darker the further back it is, with its own shadow on the one below.
             .children((1..=behind).rev().map(|k| {
-                let by = 7.0 * k as f32;
+                let by = STACK_STEP * k as f32;
                 div()
                     .absolute()
                     .top(px(by))
@@ -874,8 +939,9 @@ impl Render for DragCard {
                     .rounded(px(10.))
                     .bg(theme::raised())
                     .border_1()
-                    .border_color(theme::white(0.14))
-                    .opacity(1.0 - 0.25 * k as f32)
+                    .border_color(theme::white(0.16))
+                    .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.45), offset: gpui::point(px(0.), px(8.)), blur_radius: px(20.), spread_radius: px(0.), inset: false }])
+                    .child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(10.)).bg(gpui::black().opacity(0.16 * k as f32)))
             }))
             .children(found.map(|(p, t)| {
                 card(
@@ -899,8 +965,8 @@ impl Render for DragCard {
                     div()
                         .absolute()
                         .top(relative(1.))
-                        .right(px(-7. * behind as f32))
-                        .mt(px(7. * behind as f32 + 6.))
+                        .right(px(-STACK_STEP * behind as f32))
+                        .mt(px(STACK_STEP * behind as f32 + 8.))
                         .h(px(20.))
                         .px(px(8.))
                         .flex()
@@ -1353,7 +1419,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     let toolbar = div()
         .when(w.projects_interrupted, |d| d.child(status("Reconnecting to Coop…", theme::warning())))
         .children(projects.iter().filter_map(|p| {
-            p.task_warning.as_ref().map(|message| div().text_color(theme::warning()).child(format!("{} · {message}", p.name)))
+            p.task_warning.as_ref().map(|message| notice(Tone::Warn, format!("{}: some tasks could not be read", p.name), message.clone()).mb(px(10.)))
         }))
         .flex_none()
         .mb(px(12.))
@@ -1413,6 +1479,16 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                                     cx.notify();
                                 }))
                             }))
+                            // A row per runner in place of a row per task, and only what waits for the person.
+                            .child(toggle_chip("timeline-agents", "By agent", None, shell.timeline_agents, theme::cyan()).tooltip(tip("One row for the loop and one for each fork: what each was on, and when it sat idle.")).on_click(cx.listener(|this, _, _, cx| {
+                                this.timeline_agents = !this.timeline_agents;
+                                cx.notify();
+                            })))
+                            .child(toggle_chip("timeline-waiting", "Waiting for me", None, shell.timeline_waiting, theme::amber()).tooltip(tip("Only the tasks that wait for your answer, the longest wait first.")).on_click(cx.listener(|this, _, _, cx| {
+                                this.timeline_waiting = !this.timeline_waiting;
+                                this.timeline_agents = false;
+                                cx.notify();
+                            })))
                         }),
                 )
                 .when(fits && !labels.is_empty(), |d| d.child(chips_slot.take().unwrap()))
@@ -1632,7 +1708,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                         let it = card(Some(shell), w, p, t, CardStyle { labeled: !one && shell.task_group != TaskGroup::Project, show_state: !by_state, on, picked, column: &col.key, index: i }, Some(cx));
                         // While it is dragged, the card's place is an outline of the same size.
                         if held.as_ref().is_some_and(|(project, id)| (*project == p.name && *id == t.id) || (picked && shell.picked.iter().any(|(pp, pi)| pp == project && pi == id))) {
-                            div().flex_none().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.22)).bg(theme::white(0.02)).child(it.opacity(0.)).into_any_element()
+                            div().relative().flex_none().child(it.opacity(0.)).child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.22)).bg(theme::white(0.02))).into_any_element()
                         } else {
                             it.into_any_element()
                         }
@@ -1673,6 +1749,8 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
 pub fn has_detail(shell: &Shell, w: &World) -> bool {
     shell.creating
         || shell.picked.len() > 1
+        // A task that was just made holds the panel's place until it is listed and opens.
+        || shell.open_when_listed.is_some()
         || shell
             .task
             .as_ref()
@@ -1686,10 +1764,42 @@ pub fn open_detail(shell: &Shell, w: &World, window: &mut Window, cx: &mut Conte
     if shell.picked.len() > 1 {
         return Some(picked_panel(shell, w, cx));
     }
-    let (project, id) = shell.task.as_ref()?;
-    let p = w.projects.iter().find(|p| p.name == *project)?;
-    let t = p.find_task(id)?;
-    Some(detail(shell, w, p, t, window, cx))
+    let found = shell.task.as_ref().and_then(|(project, id)| {
+        let p = w.projects.iter().find(|p| p.name == *project)?;
+        Some((p, p.find_task(id)?))
+    });
+    match (found, &shell.open_when_listed) {
+        (Some((p, t)), _) => Some(detail(shell, w, p, t, window, cx)),
+        // Between the form closing and the new task opening: the panel stays, with the task's
+        // head, so the board beside it does not widen and narrow again.
+        (None, Some((project, _, _))) => Some(opening_panel(project, &shell.opening_title, shell.create_backlog_last)),
+        (None, None) => None,
+    }
+}
+
+/// The panel of a task that was just made and is not listed yet: its state, project and title,
+/// as the task's own panel will show them a moment later.
+fn opening_panel(project: &str, title: &str, backlog: bool) -> Div {
+    div()
+        .w(px(PANEL_WIDTH))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(theme::rail())
+        .border_l_1()
+        .border_color(theme::rule())
+        .child(
+            div()
+                .flex_none()
+                .px(px(20.))
+                .pt(px(18.))
+                .pb(px(14.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(div().h(px(26.)).flex().items_center().gap(px(8.)).child(status(if backlog { "Backlog" } else { "Todo" }, if backlog { theme::cyan() } else { theme::body() })).child(dot_sep()).child(div().text_size(px(12.5)).text_color(theme::muted()).child(project.to_string())))
+                .child(div().mt(px(10.)).font_family(theme::DISPLAY).text_size(px(19.)).line_height(px(25.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title.to_string())),
+        )
 }
 
 /// A task's labels as chips, and after the last one a small place to type the next, which grows
@@ -2624,6 +2734,11 @@ fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
         .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
 }
 
+/// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.
+fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> {
+    div().id(text).flex_none().text_size(px(12.)).text_color(theme::muted()).tooltip(tip(says)).child(text)
+}
+
 /// What a run starts with, as three quiet controls: the agent or preset, its model, and a menu
 /// for the account and the effort. Each opens a menu above it.
 /// `at` says which row this is, so a menu opens in the row that was pressed: 0 a task's,
@@ -2976,6 +3091,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .flex()
                         .items_center()
                         .gap(px(8.))
+                        .child(pickers_label("Run with", "The agent the button starts on these tasks. It is not a conversation."))
                         .child(run_pickers(shell, w, 3, tasks.first().map(|(p, _)| p.path.clone()).unwrap_or_default(), cx))
                         .child(div().flex_1())
                         .child(picked_actions(shell, &tasks, why_not, cx)),
@@ -3867,19 +3983,26 @@ pub fn rich_view(
                         ("stop-box", false) if armed => format!("Press again to stop box {about_s}"),
                         ("stop-box", false) => format!("Stop box {about_s}"),
                         ("stop-box", true) => format!("Stopped box {about_s}"),
+                        ("group", false) => format!("Run {about_s}"),
+                        ("group", true) => format!("Started {about_s}"),
+                        ("reopen", false) => format!("Reopen {about_s}"),
+                        ("reopen", true) => format!("Reopened {about_s}"),
+                        ("rework", false) => format!("Rework fork {about_s}"),
+                        ("rework", true) => format!("Sent to fork {about_s}"),
                         ("decide", false) => format!("Answer {about_s}"),
                         ("decide", true) => format!("Answered {about_s}"),
                         (_, false) => format!("File task: {about_s}"),
                         (_, true) => format!("Filed: {about_s}"),
                     };
                     // An answer is read whole before it is pressed, on a row of its own; the others are one line.
-                    let wraps = matches!(kind.as_str(), "answer" | "decide");
+                    let wraps = matches!(kind.as_str(), "answer" | "decide" | "group" | "reopen" | "rework");
                     // One that only opens a page is outlined quietly: amber is for what acts at once.
                     let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push");
                     let missing = look.why_not.clone().filter(|_| !taken && !closed);
                     let live = !taken && !closed && missing.is_none();
                     let glyph = match kind.as_str() {
-                        "run" | "queue" => "play",
+                        "run" | "queue" | "group" => "play",
+                        "reopen" | "rework" => "loop",
                         "answer" | "decide" => "check",
                         "stop" | "stop-queue" | "stop-box" => "power",
                         "task" => "plus",
@@ -4549,7 +4672,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             }
             _ => out.child(doing(theme::success(), "Thinking".into(), false)),
         },
-        State::Failed(why) => out.child(div().text_size(px(12.5)).line_height(px(18.)).text_color(theme::danger()).child(why)),
+        State::Failed(why) => out.child(notice(Tone::Fail, "The agent stopped", why)),
         State::Off | State::Waiting => out,
     }
 }

@@ -398,6 +398,13 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     let key_id = key_task.id.clone();
     let cal_task = projects[2].tasks.iter_mut().find(|t| t.state == TaskState::Blocked).unwrap();
     cal_task.docs.as_mut().unwrap().decision = "# Decision: which date library?\n\n## Why it is blocked\n\nThe calendar needs time zone math. The project has no date library today, and adding one is a dependency the owner approves.\n\n## Options\n\n- **A.** Temporal, with the polyfill until Safari ships it.\n- **B.** date-fns with date-fns-tz.\n\n## Recommendation\n\nA. The polyfill is removed later with no code change, and B's time zone add-on is a second dependency.".into();
+    // It asks three things, one of them answered already.
+    let asks = vec![
+        Question { number: 1, question: "Which date library should the calendar use?".into(), why: "The calendar needs time zone math, and the project has no date library today.".into(), options: vec!["A. date-fns with its time zone add-on".into(), "B. Luxon".into(), "C. The built-in Intl and Temporal polyfill".into()], recommendation: "A. It is the smallest and tree-shakes.".into(), answered: true, answer: "A".into() },
+        Question { number: 2, question: "Which time zone does a new event start in?".into(), why: "An event made on a phone abroad can land on the wrong day.".into(), options: vec!["A. The viewer's own zone".into(), "B. The calendar owner's zone".into()], recommendation: "B. One calendar then reads the same for everyone.".into(), answered: false, answer: String::new() },
+        Question { number: 3, question: "Should past events be editable?".into(), why: "Editing one rewrites the history other people already saw.".into(), options: vec!["A. Yes, with a note that it changed".into(), "B. No, only the owner may".into()], recommendation: "A.".into(), answered: false, answer: String::new() },
+    ];
+    cal_task.more.decision = Some(Arc::new(OpenDecision { number: Some(2), question: asks[1].question.clone(), why: asks[1].why.clone(), total: 3, answered: 1, body: asks[1].body(), all: asks }));
     let cal_id = cal_task.id.clone();
     // Assigned work remains open in the project until its fork merges.
     for p in &mut projects {
@@ -552,14 +559,26 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             task: None,
             fork: None,
         },
+        // The task that asks three things: a row for each of the two still open.
         Need {
             kind: NeedKind::Decision,
-            title: "Which date library for the calendar?".into(),
+            title: "Which time zone does a new event start in?".into(),
             project: "orbit-web".into(),
-            detail: "The calendar needs time zone math. The project has no date library today, and adding one is a dependency the owner approves.".into(),
+            detail: "Question 2 · 1 of 3 answered · An event made on a phone abroad can land on the wrong day.".into(),
             since: Some(ago(5 * 3600)),
             action: "Answer",
-            argv: vec!["coop".into(), "tasks".into(), "unblock".into(), cal_id.clone(), "A".into()],
+            argv: vec!["coop".into(), "tasks".into(), "unblock".into(), cal_id.clone(), "--question".into(), "2".into(), "B".into()],
+            task: Some(cal_id.clone()),
+            fork: None,
+        },
+        Need {
+            kind: NeedKind::Decision,
+            title: "Should past events be editable?".into(),
+            project: "orbit-web".into(),
+            detail: "Question 3 · 1 of 3 answered · Editing one rewrites the history other people already saw.".into(),
+            since: Some(ago(5 * 3600)),
+            action: "Answer",
+            argv: vec!["coop".into(), "tasks".into(), "unblock".into(), cal_id.clone(), "--question".into(), "3".into(), "A".into()],
             task: Some(cal_id),
             fork: None,
         },
@@ -1468,9 +1487,29 @@ fn shipped(project: &str, subject: &str, sha: &str, at: SystemTime) -> Shipped {
 
 /// What answering a decision does in the simulated world: the task goes back
 /// to todo and the item leaves the list.
-pub fn answer(w: &mut World, project: &str, id: &str, text: &str) {
+pub fn answer(w: &mut World, project: &str, id: &str, number: Option<usize>, text: &str) -> usize {
     if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
         if let Some(t) = p.tasks.iter_mut().find(|t| t.id == id) {
+            // A task that asks several things: this answer closes one question, and the task
+            // stays blocked while another is open.
+            if let Some(d) = t.more.decision.as_ref().filter(|d| !d.all.is_empty()) {
+                let mut d = (**d).clone();
+                let at = d.current(number).map(|q| q.number);
+                if let Some(q) = d.all.iter_mut().find(|q| Some(q.number) == at) {
+                    q.answered = true;
+                    q.answer = text.to_string();
+                }
+                d.answered = d.all.iter().filter(|q| q.answered).count();
+                let left = d.all.len() - d.answered;
+                if let Some(next) = d.all.iter().find(|q| !q.answered).cloned() {
+                    (d.number, d.question, d.why, d.body) = (Some(next.number), next.question.clone(), next.why.clone(), next.body());
+                    let open: Vec<String> = d.all.iter().filter(|q| !q.answered).map(|q| q.question.clone()).collect();
+                    t.more.decision = Some(Arc::new(d));
+                    w.needs.retain(|n| !(n.project == project && n.task.as_deref() == Some(id) && n.kind == NeedKind::Decision && !open.contains(&n.title)));
+                    return left;
+                }
+                t.more.decision = None;
+            }
             t.state = TaskState::Todo;
             t.needs_answer = false;
             if let Some(docs) = &mut t.docs {
@@ -1481,6 +1520,7 @@ pub fn answer(w: &mut World, project: &str, id: &str, text: &str) {
         p.recount();
     }
     w.needs.retain(|n| !(n.project == project && n.task.as_deref() == Some(id)));
+    0
 }
 
 // ---- landing work ----

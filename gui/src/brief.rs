@@ -118,6 +118,10 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
                 None => "its commits cannot be read from here".to_string(),
             });
             let _ = writeln!(out, "- `{}`: {}", f.name, facts.join(", "));
+            // The tasks it holds, so no other fork is offered one of them.
+            for t in &f.tasks {
+                let _ = writeln!(out, "  - holds `{}` {}: {}", t.id, t.state.label().to_lowercase(), t.title);
+            }
         }
     }
     let runs: Vec<_> = w.runs.iter().filter(|r| r.project == p.name).collect();

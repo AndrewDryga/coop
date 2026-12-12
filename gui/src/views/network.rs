@@ -570,9 +570,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .flex()
         .child(stat("Live sessions", live.to_string(), theme::text()))
         .child(rule_v())
-        .child(stat("Connections allowed", fmt_count(allowed), theme::text()))
+        .child(stat("Connections allowed", format!("{}{}", if incomplete { "≥ " } else { "" }, fmt_count(allowed)), theme::text()))
         .child(rule_v())
-        .child(stat("Attempts blocked", fmt_count(blocked), if blocked > 0 { theme::danger() } else { theme::text() }))
+        .child(stat("Attempts blocked", format!("{}{}", if incomplete { "≥ " } else { "" }, fmt_count(blocked)), if blocked > 0 { theme::danger() } else { theme::text() }))
         .child(rule_v())
         .child(stat("Hosts blocked", blocked_n.to_string(), theme::text()));
 
@@ -677,13 +677,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .flex_col()
         .gap(px(16.))
         .child(strip)
-        .when(incomplete, |d| {
-            d.child(
-                div()
-                    .text_color(theme::warning())
-                    .child("Some network details are unavailable. Allowed and blocked counts include only recorded events."),
-            )
-        })
         .child(
             div()
                 .flex()
@@ -1329,11 +1322,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .pb(px(20.))
                     .when(failed, |d| d.child(empty("Could not read this network record", "Retrying automatically.")))
                     .when(totals.incomplete, |d| {
-                        d.child(
-                            div()
-                                .text_color(theme::warning())
-                                .child("Some details are unavailable. Only recorded hosts and blocked events are listed."),
-                        )
+                        d.child(notice(Tone::Warn, "This record is not complete", "coop kept only part of this run's details. The hosts and blocked attempts it did record are listed.").mb(px(12.)))
                     })
                     .when(!failed, |d| {
                         d.child(section("Hosts", hosts.len()))

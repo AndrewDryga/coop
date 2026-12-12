@@ -782,6 +782,41 @@ coop tasks block "$storage" \
 	--option 'B — SQLite: safe under concurrent writes; the counters are no longer readable in a diff.' \
 	--option 'C — One file per counter: no lock needed; counters.json goes away.' \
 	--recommendation 'A — the counters stay readable and nothing else has to change.' >/dev/null
+# Two more questions in the same decision.md, each its own "# Decision:" section; the second gets
+# its answer now, so the task waits on two of three.
+cat >>"$(path "$storage")/decision.md" <<'EOF'
+
+# Decision: Should a bump that loses the race retry?
+
+**Why it is blocked:** With a lock, a second bump either waits or fails, and scripts that call tally see the difference.
+
+**Options:**
+
+- A — Wait up to a second for the lock, then fail.
+- B — Fail at once with a clear message.
+
+**Recommendation:** A — a script that bumps twice in a row keeps working.
+
+---
+
+**Resolution:** <!-- Human: write your answer here, or use coop tasks unblock. -->
+
+# Decision: Keep counters.json sorted by name?
+
+**Why it is blocked:** Sorting makes diffs stable, but reorders the file once for anyone who reads it by line.
+
+**Options:**
+
+- A — Sort by name on every save.
+- B — Keep the order counters were added in.
+
+**Recommendation:** A — diffs stay small after the one reorder.
+
+---
+
+**Resolution:** <!-- Human: write your answer here, or use coop tasks unblock. -->
+EOF
+coop tasks unblock "$storage" --question 2 'A — wait up to a second, then fail.' >/dev/null
 
 mascot=$(add "Pick a mascot for the README" \
 	'The README has no picture. A small ASCII mascot would make it friendlier.' \

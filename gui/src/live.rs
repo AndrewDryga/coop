@@ -399,6 +399,20 @@ fn publish(parts: &Parts, w: &mut World) {
                 continue;
             }
             let decision = t.more.decision.as_ref();
+            // A task that asks several things has a row for each one still open, after the first.
+            for q in decision.into_iter().flat_map(|d| d.all.iter().filter(|q| !q.answered).skip(1).map(move |q| (d, q))) {
+                needs.push(Need {
+                    kind: NeedKind::Decision,
+                    title: q.1.question.clone(),
+                    project: p.project.name.clone(),
+                    detail: format!("Question {} · {} of {} answered · {}", q.1.number, q.0.answered, q.0.total, if q.1.why.is_empty() { format!("Blocks: {}", t.title) } else { q.1.why.clone() }),
+                    since: t.more.changed,
+                    action: "Answer",
+                    argv: vec!["coop".into(), "tasks".into(), "unblock".into(), t.id.clone(), "--question".into(), q.1.number.to_string(), "<your answer>".into()],
+                    task: Some(t.id.clone()),
+                    fork: None,
+                });
+            }
             let question = decision.map(|d| d.question.clone()).filter(|q| !q.is_empty()).unwrap_or_else(|| t.title.clone());
             // The reason it is blocked says what the question is about. A recommendation alone
             // would be an answer to a question the row has not explained.
@@ -919,6 +933,19 @@ fn open_decision(task: &Value) -> Option<OpenDecision> {
     let mut open =
         OpenDecision { number, question: text(d, "question"), why: text(d, "why"), total: all.map_or(1, Vec::len), ..Default::default() };
     if let Some(items) = all.filter(|items| items.len() > 1) {
+        open.all = items
+            .iter()
+            .enumerate()
+            .map(|(ix, d)| Question {
+                number: ix + 1,
+                question: text(d, "question"),
+                why: text(d, "why"),
+                options: list(d, "options").iter().filter_map(Value::as_str).map(String::from).collect(),
+                recommendation: text(d, "recommendation"),
+                answered: flag(d, "answered"),
+                answer: text(d, "answer"),
+            })
+            .collect();
         open.answered = items.iter().filter(|d| flag(d, "answered")).count();
         open.body = format!("# {}\n\n{}", open.question, open.why);
         for option in list(d, "options").iter().filter_map(Value::as_str) {
@@ -3344,6 +3371,10 @@ mod tests {
         assert_eq!((active.question.as_str(), active.number, active.answered), ("new", Some(2), 1));
         assert!(!active.body.contains("old"));
         assert_eq!(active.label(), "Question 2 · 1 of 2 answered");
+        // Every question is kept, with which are answered, and the first open one is current.
+        assert_eq!(active.all.iter().map(|q| (q.number, q.answered)).collect::<Vec<_>>(), vec![(1, true), (2, false)]);
+        assert_eq!(active.current(None).map(|q| q.number), Some(2));
+        assert_eq!(active.current(Some(1)).map(|q| q.number), Some(2));
     }
 
     #[test]

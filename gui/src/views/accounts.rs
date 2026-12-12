@@ -97,12 +97,7 @@ fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> D
             d.child(div().text_size(px(12.5)).text_color(theme::muted()).child("No limits reported for this account."))
         })
         .when(!a.ok, |d| {
-            d.child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(theme::muted())
-                    .child("Limits are unavailable until you sign in. A loop skips this account."),
-            )
+            d.child(notice(Tone::Warn, "Signed out", "Its limits show once you sign in. Until then a loop skips this account."))
         })
         .child(
             div()

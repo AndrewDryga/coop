@@ -427,6 +427,10 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
                         "run" | "task" | "answer" | "review" | "merge" | "stop" | "stop-box" => !about.trim().is_empty(),
                         // A named task's answer: the task, then the answer.
                         "decide" => about.trim().split_once(' ').is_some_and(|(_, answer)| !answer.trim().is_empty()),
+                        // A done task or a fork, then the person's feedback for it in the agent's words.
+                        "reopen" | "rework" => about.trim().split_once(' ').is_some_and(|(_, feedback)| !feedback.trim().is_empty()),
+                        // A fork's name, then the ids of the tasks it takes one after another.
+                        "group" => about.split_whitespace().count() >= 3,
                         // These take a project, or nothing for the conversation's own.
                         "queue" | "stop-queue" | "approve" | "push" => true,
                         _ => false,
@@ -1160,6 +1164,11 @@ pub fn selftest() -> Vec<String> {
     expect(
         "a review's answers",
         matches!(r.last(), Some(Block::Review(l)) if l.len() == 4 && l[0].id == 3 && l[0].kind == crate::model::ReplyKind::Fixed && l[0].commit == "a1b2c3d" && l[1].kind == crate::model::ReplyKind::Disagrees && l[2].kind == crate::model::ReplyKind::Asks && l[3].id == 0 && l[3].place == "src/a.rs:12"),
+    );
+    let g = parse("```actions\ngroup auth-cleanup 2026-01-05-a 2026-01-06-b\ngroup lonely 2026-01-05-a\nreopen 2026-01-05-a Stop retrying after a 401.\nreopen 2026-01-05-a\nrework quota Verify the signature first.\nrework quota\n```", None);
+    expect(
+        "offers to group, reopen and rework",
+        matches!(&g[..], [Block::Actions(a)] if a.len() == 3 && a[0].0 == "group" && a[1] == ("reopen".to_string(), "2026-01-05-a Stop retrying after a 401.".to_string()) && a[2].0 == "rework"),
     );
     expect(
         "an offered answer",

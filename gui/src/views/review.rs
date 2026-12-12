@@ -723,7 +723,12 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let sent = shell.landing.as_ref().and_then(|l| shell.review_sent.get(l)).cloned().filter(|_| count == 0);
     // What the review about to go out holds. It asks for changes only when a comment does.
     let (changes, asks, replies) = review_counts(shell.open_comments());
-    let label = if !fork {
+    // Comments on a commit that closed a task reopen that task.
+    let reopens = matches!(&draft, Some(ReviewDraft::Task { argv, .. }) if argv.get(2).is_some_and(|verb| verb == "reopen"));
+    let closed_task = matches!(&shell.landing, Some(Landing::Commit { project, sha }) if w.shipped.iter().any(|c| c.project == *project && c.sha == *sha && !c.task.is_empty()));
+    let label = if reopens {
+        "Reopen the task"
+    } else if !fork {
         "Send as a task"
     } else if changes > 0 || !note.trim().is_empty() {
         "Request changes"
@@ -952,7 +957,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .when(open, |d| {
                     d.child(
                         gpui::deferred(
-                            super::tasks::menu_card("menu-review", 420., cx)
+                            super::tasks::menu_card("menu-review", 560., cx)
                                 .top(relative(1.))
                                 .right_0()
                                 .mt(px(6.))
@@ -969,6 +974,22 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                         .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::muted()).child(holds))
                                         .when(draft.is_some(), |d| d.child(button("review-discard", "Discard", false).tooltip(tip("Drops this comment and every comment on a line that was not sent.")).on_click(cx.listener(|this, _, _, cx| this.discard_review(cx)))))
                                         .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
+                                        // A commit that closed a task: its comments reopen that task, or make a new one.
+                                        .when(draft.is_some() && closed_task && !fork, |d| {
+                                            let as_new = shell.review_as_new;
+                                            d.child(button("review-as-new", if as_new { "Reopen instead" } else { "New task instead" }, false).tooltip(tip(if as_new { "Sends the comments to the task this commit closed, which goes back to todo." } else { "Files a new task with the comments, and leaves the task this commit closed as it is." })).on_click(cx.listener(|this, _, _, cx| {
+                                                this.review_as_new = !this.review_as_new;
+                                                cx.notify();
+                                            })))
+                                        })
+                                        // A fork: the same review can go to its loop, which works it as the task's next round.
+                                        .when(draft.is_some() && fork && (changes > 0 || !note.trim().is_empty()), |d| {
+                                            d.child(if shell.sending || fork_busy {
+                                                idle_button("review-rework", "Rework in its loop", "The fork's loop or its agent is working. Stop it or wait for it first.")
+                                            } else {
+                                                button("review-rework", "Rework in its loop", false).tooltip(tip("coop adds your comments to the fork's task as its next round and starts the fork's loop on it in the background, with its checks and its own review.")).on_click(cx.listener(|this, _, _, cx| this.rework_review(cx)))
+                                            })
+                                        })
                                         .child(if draft.is_none() {
                                             idle_button("review-send", label, "Comment on a line or write a comment here first.")
                                         } else if shell.sending {
@@ -2325,7 +2346,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                             .flex_col()
                             .gap(px(2.))
                             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Merge {commits} {} into {into}?", if commits == 1 { "commit" } else { "commits" })))
-                            .when(asked.is_some_and(|a| !a.answered), |d| d.child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::warning()).child("You asked this fork's agent for changes, and it has not answered yet.")))
+                            .when(asked.is_some_and(|a| !a.answered), |d| d.child(div().flex().items_center().gap(px(7.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::warning()).child(icon("alert", 13., theme::warning())).child("Your review has not been answered yet.")))
                             .child(div().text_size(px(12.5)).text_color(theme::body()).child("coop rebases them onto your branch, runs the project checks, signs them if you sign commits, and then deletes the fork.")),
                     )
                     .child(button("merge-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
