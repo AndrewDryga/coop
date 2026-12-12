@@ -225,6 +225,12 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let slot = (3.0 / 24.0f64).max(46.0 * total / width as f64);
     let gap = 8.0 * total / width as f64;
 
+    // A project may have years of archived cards. Index the newest closing
+    // commit once, before deciding which bars fall inside the visible dates.
+    let mut closed_at = HashMap::new();
+    for c in &w.shipped {
+        closed_at.entry((c.project.as_str(), c.task.as_str())).or_insert(c.at);
+    }
     let mut lines: Vec<Line> = Vec::new();
     for p in projects {
         let visible: std::collections::HashSet<&str> =
@@ -291,7 +297,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .copied()
             .filter(|t| t.state == TaskState::Done)
             .filter_map(|t| {
-                let closed = proof(w, &p.name, t).map(|c| day_frac(c.at)).or(t.more.changed.map(day_frac))?;
+                let closed = closed_at.get(&(p.name.as_str(), t.id.as_str())).copied().or(t.more.changed).map(day_frac)?;
                 // The id gives only the day a task was filed, and the chart puts that at mid-morning.
                 // A task closed earlier that day was filed before it closed, never after.
                 let filed = filed_of(t)?.min(closed - 0.02);
@@ -802,7 +808,7 @@ fn priority_does_not_make_ready_work_wait_for_a_timer_or_a_cycle() {
             _ => {}
         }
     }
-    let p = Project { tasks, ..Default::default() };
+    let p = Project { tasks: tasks.into(), ..Default::default() };
     let bars = plan(&p, p.tasks.iter().collect(), true, day_frac(SystemTime::now()), 0.1, 0.01, &mut HashMap::new());
     assert_eq!(bars[..3].iter().map(|i| i.t.id.as_str()).collect::<Vec<_>>(), ["urgent", "ordinary", "later"]);
     assert!(bars[3..].iter().all(|i| matches!(i.kind, Kind::Plan { held: true, .. })));

@@ -4472,7 +4472,7 @@ impl Shell {
         let mut hash = DefaultHasher::new();
         for p in &w.projects {
             (&p.path, &p.name).hash(&mut hash);
-            for t in p.tasks.iter().chain(&p.backlog) {
+            for t in p.tasks.iter().chain(p.backlog.iter()) {
                 t.id.hash(&mut hash);
             }
             for f in &p.forks {
@@ -4495,7 +4495,7 @@ impl Shell {
             let targets = Rc::new(
                 p.tasks
                     .iter()
-                    .chain(&p.backlog)
+                    .chain(p.backlog.iter())
                     .map(|t| (t.id.clone(), format!("task:{}\t{}", p.name, t.id), false))
                     .chain(p.forks.iter().map(|f| (f.name.clone(), format!("fork:{}\t{}", p.name, f.name), true)))
                     .chain(digit_ids(w, p))
@@ -4519,16 +4519,9 @@ impl Shell {
             .projects
             .iter()
             .map(|p| {
-                let at_work = |t: &Task| {
-                    t.worker.is_some() || t.fork.as_ref().is_some_and(|name| p.forks.iter().any(|f| f.name == *name && f.running))
-                };
                 let known = ProjectFacts {
-                    tasks: p
-                        .tasks
-                        .iter()
-                        .chain(p.backlog.iter())
-                        .map(|t| (t.id.clone(), (t.title.clone(), t.state == TaskState::Blocked, at_work(t))))
-                        .collect(),
+                    tasks: p.tasks.clone(),
+                    backlog: p.backlog.clone(),
                     forks: p.forks.iter().map(|f| (f.name.clone(), f.running)).collect(),
                     boxes: w.runs.iter().filter(|r| r.project == p.name).map(|r| (r.id.clone(), r.agent.clone(), r.name.clone())).collect(),
                     looping: w.runs.iter().any(|r| r.project == p.name && r.kind == RunKind::Loop),
@@ -4600,9 +4593,9 @@ impl Shell {
                 (project.clone(), (!taken && !looping).then(|| format!("No loop is running in {project}.")))
             }
             "approve" | "push" => (project.clone(), None),
-            "run" => match known.and_then(|k| k.tasks.get(&name)) {
+            "run" => match known.and_then(|k| k.task(&name)) {
                 Some((title, _, at_work)) => {
-                    if *at_work {
+                    if at_work {
                         now = Some((
                             wide(format!("\u{201c}{title}\u{201d} is being worked on")),
                             OfferPress::OpenTask(project.clone(), name.clone()),
@@ -4615,7 +4608,7 @@ impl Shell {
             },
             "decide" => {
                 let (id, answer) = name.split_once(' ').unwrap_or((&name, ""));
-                match known.and_then(|k| k.tasks.get(id)) {
+                match known.and_then(|k| k.task(id)) {
                     Some((title, true, _)) => (format!("{}: {}", wide(format!("\u{201c}{title}\u{201d}")), answer.trim()), None),
                     Some((title, false, _)) => {
                         (format!("\u{201c}{title}\u{201d}: {}", answer.trim()), Some("That task is not waiting for an answer.".to_string()))
@@ -5085,7 +5078,7 @@ impl Shell {
                 .spawn(async move {
                     // The answer is one argument. No shell reads it.
                     let mut command = std::process::Command::new(live::find("coop"));
-                    command.args(["tasks", "unblock", &id, &task_text_arg(&answer)]);
+                    command.args(&task_command("unblock", &id)[1..]).arg(task_text_arg(&answer));
                     if let Some(n) = number {
                         command.arg("--question").arg(n.to_string());
                     }
@@ -7216,7 +7209,7 @@ impl Shell {
             this.scope.also.retain(|a| *a != gone);
             cx.notify();
         };
-        let done = format!("Removed worktree {project}. Its branch is kept.");
+        let done = format!("Removed worktree {project}.");
         if self.mode == Mode::Demo {
             self.demo.update(|w| w.projects.retain(|p| p.name != project));
             leave(self, cx);
@@ -7585,7 +7578,7 @@ impl Shell {
         if self.mode == Mode::Demo || before == after {
             return;
         }
-        let mut argv = vec!["tasks".to_string(), "edit".into(), id.clone()];
+        let mut argv = task_command("edit", &id);
         for label in after.iter().filter(|l| !before.contains(l)) {
             argv.extend(["--label".into(), label.clone()]);
         }
@@ -7602,7 +7595,7 @@ impl Shell {
                 .background_executor()
                 .spawn(async move {
                     let out = std::process::Command::new(live::find("coop"))
-                        .args(&argv)
+                        .args(&argv[1..])
                         .current_dir(dir)
                         .env("PATH", live::child_path())
                         .env("NO_COLOR", "1")
@@ -7654,12 +7647,7 @@ impl Shell {
             }
         });
         cx.notify();
-        self.run_quiet(
-            dir,
-            vec!["coop".into(), "backlog".into(), "promote".into(), id.to_string()],
-            "Promoted. It is in todo now.".into(),
-            cx,
-        );
+        self.run_quiet(dir, task_command("promote", id), "Promoted. It is in todo now.".into(), cx);
     }
 
     /// Moves every picked task that can go that way: ideas to todo, or todo and blocked tasks
@@ -7720,10 +7708,7 @@ impl Shell {
                     }
                 }
             });
-            let commands: Vec<Vec<String>> = ids
-                .iter()
-                .map(|id| if to_backlog { words(&format!("coop tasks park {id}")) } else { words(&format!("coop backlog promote {id}")) })
-                .collect();
+            let commands: Vec<Vec<String>> = ids.iter().map(|id| task_command(if to_backlog { "park" } else { "promote" }, id)).collect();
             self.run_series(dir, commands, moved(ids.len()), cx);
         }
         cx.notify();
@@ -7755,12 +7740,7 @@ impl Shell {
             }
         });
         cx.notify();
-        self.run_quiet(
-            dir,
-            vec!["coop".into(), "tasks".into(), "park".into(), id.to_string()],
-            "Parked. It is in the backlog now.".into(),
-            cx,
-        );
+        self.run_quiet(dir, task_command("park", id), "Parked. It is in the backlog now.".into(), cx);
     }
 
     /// Only a second press on the same action during this interval can confirm it.
@@ -7792,7 +7772,7 @@ impl Shell {
         }
         self.run_then(
             dir,
-            vec!["coop".to_string(), "tasks".into(), "rm".into(), id.to_string(), "--yes".into()],
+            task_command("rm", id).into_iter().chain(["--yes".into()]).collect(),
             format!("Deleted \"{short}\""),
             |_, _| {},
             cx,
@@ -7824,7 +7804,7 @@ impl Shell {
             return;
         }
         let Some(dir) = self.project_path(project) else { return };
-        self.run_quiet(dir, vec!["coop".into(), "tasks".into(), "done".into(), id.to_string()], "Done. The task is closed.".into(), cx);
+        self.run_quiet(dir, task_command("done", id), "Done. The task is closed.".into(), cx);
     }
 
     /// Closes a task as it stands, on the person's confirmed press: `coop tasks done <id> --force`.
@@ -7855,12 +7835,7 @@ impl Shell {
             return self.say("Simulated: released the task to Todo.", cx);
         }
         let Some(dir) = self.project_path(project) else { return };
-        self.run_quiet(
-            dir,
-            vec!["coop".into(), "tasks".into(), "release".into(), id.to_string()],
-            "Released. It is in Todo now.".into(),
-            cx,
-        );
+        self.run_quiet(dir, task_command("release", id), "Released. It is in Todo now.".into(), cx);
     }
 
     /// Starts an agent on one task, in the background. Here, the project's loop works that task
@@ -7889,7 +7864,8 @@ impl Shell {
         }
         let Some(dir) = self.project_path(project) else { return };
         if !in_fork {
-            let argv = vec!["coop".into(), "loop".into(), target, "--task".into(), id.to_string(), "-d".into()];
+            let mut argv = vec!["coop".into(), "loop".into(), target, "-d".into()];
+            argv.extend(task_flags(id));
             let (at, label) = (dir.clone(), format!("Loop · {} · {project}", self.task_title(project, id)));
             return self.run_then(
                 dir,
@@ -7899,17 +7875,9 @@ impl Shell {
                 cx,
             );
         }
-        let name = fork_name(id);
-        let argv = vec![
-            "coop".into(),
-            "fork".into(),
-            name.clone(),
-            target,
-            "-d".into(),
-            "--stop-after-review".into(),
-            "--task".into(),
-            id.to_string(),
-        ];
+        let name = fork_name(task_target(id).1);
+        let mut argv = vec!["coop".into(), "fork".into(), name.clone(), target, "-d".into(), "--stop-after-review".into()];
+        argv.extend(task_flags(id));
         let (at, fork, label) = (dir.clone(), name.clone(), format!("Fork loop · {} · {project}", self.task_title(project, id)));
         self.run_then(
             dir,
@@ -8155,16 +8123,25 @@ impl Shell {
         if let Some((project, _)) = self.picked.first().cloned() {
             self.use_picks_of(3, &project);
         }
-        let picked = std::mem::take(&mut self.picked);
-        let Some((project, first)) = picked.first().cloned() else { return };
+        let Some((project, first)) = self.picked.first().cloned() else { return };
         let target = self.run_spec();
-        let count = picked.len();
+        let count = self.picked.len();
         if self.mode == Mode::Demo {
+            let picked = std::mem::take(&mut self.picked);
             self.demo.update(|w| picked.iter().for_each(|(project, id)| demo::run_task(w, project, id, &target)));
             return self.say(format!("Simulated: {target} took {count} tasks"), cx);
         }
         let Some(dir) = self.project_path(&project) else { return };
-        let tasks = picked.iter().filter(|(p, _)| *p == project).flat_map(|(_, id)| ["--task".to_string(), id.clone()]);
+        let tasks = {
+            let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(p) = w.project(&project) else { return };
+            p.pick_flags(&self.picked)
+        };
+        let tasks = match tasks {
+            Ok(flags) => flags,
+            Err(why) => return self.warn(why, cx),
+        };
+        self.picked.clear();
         if !in_fork {
             let argv: Vec<String> =
                 ["coop".to_string(), "loop".to_string(), target].into_iter().chain(tasks).chain(["-d".to_string()]).collect();
@@ -8177,7 +8154,7 @@ impl Shell {
                 cx,
             );
         }
-        let name = fork_name(&first);
+        let name = fork_name(task_target(&first).1);
         let argv: Vec<String> = ["coop", "fork", &name, &target, "-d"].into_iter().map(String::from).chain(tasks).collect();
         let (at, fork, label) = (dir.clone(), name.clone(), format!("Fork loop · {count} tasks · {project}"));
         self.run_then(
@@ -9388,13 +9365,21 @@ struct OfferFacts {
 }
 
 struct ProjectFacts {
-    /// By id: the title, whether it is blocked, and whether an agent is on it now.
-    tasks: HashMap<String, (String, bool, bool)>,
+    tasks: TaskList,
+    backlog: TaskList,
     /// By name: whether its loop runs.
     forks: HashMap<String, bool>,
     /// The running boxes: id, agent, and what the rail calls it.
     boxes: Vec<(String, String, String)>,
     looping: bool,
+}
+
+impl ProjectFacts {
+    fn task(&self, id: &str) -> Option<(&str, bool, bool)> {
+        let task = self.tasks.iter().chain(self.backlog.iter()).find(|t| t.id == id)?;
+        let working = task.worker.is_some() || task.fork.as_ref().is_some_and(|f| self.forks.get(f) == Some(&true));
+        Some((&task.title, task.state == TaskState::Blocked, working))
+    }
 }
 
 /// How an offer reads: see `Shell::offer_look`.

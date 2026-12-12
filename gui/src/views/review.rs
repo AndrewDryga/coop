@@ -2545,11 +2545,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).child(body)
 }
 
-/// Whether a branch has commits that are not on its remote: it tracks nothing, or it is ahead.
-fn only_here(b: &Branch) -> bool {
-    b.upstream.is_empty() || !b.ahead.is_empty()
-}
-
 /// Where a worktree stands, in a few words: what removing it would lose comes first.
 fn worktree_standing(p: &Project, b: &Branch) -> Div {
     match &p.worktree {
@@ -2557,7 +2552,7 @@ fn worktree_standing(p: &Project, b: &Branch) -> Div {
         Some(w) if w.unknown => status("Status unavailable", theme::warning()),
         Some(w) if w.dirty => status("Uncommitted changes", theme::warning()),
         Some(w) if w.missing.is_empty() => status("In main", theme::success()),
-        Some(w) if only_here(b) => status(format!("{} only on this Mac", w.missing.len()), theme::warning()),
+        Some(w) if b.upstream.is_empty() || !b.ahead.is_empty() => status(format!("{} not in main", w.missing.len()), theme::warning()),
         Some(w) => status(format!("{} not in main, pushed", w.missing.len()), theme::cyan()),
     }
 }
@@ -2571,8 +2566,12 @@ fn worktree_line(w: &Worktree, b: &Branch) -> String {
     let commits = if n == 1 { "1 commit is".to_string() } else { format!("{n} commits are") };
     if n == 0 {
         "No commits here that main lacks".into()
-    } else if only_here(b) {
-        format!("{commits} not in main, and only on this Mac")
+    } else if b.name == "HEAD" {
+        format!("{commits} not in main. HEAD is detached")
+    } else if b.upstream.is_empty() {
+        format!("{commits} not in main. No upstream is configured")
+    } else if !b.ahead.is_empty() {
+        format!("{commits} not in main. The branch is ahead of {}", b.upstream)
     } else {
         format!("{commits} not in main, and on {}", b.upstream)
     }
@@ -2741,14 +2740,18 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
             let open = project.counts[0] + project.counts[1] + project.counts[2];
             // (nothing is lost by it, what it says)
             let mut facts: Vec<(bool, String)> = Vec::new();
-            facts.push((true, if n == 0 { "No commits here that main lacks.".to_string() } else { format!("{}. The branch keeps {}.", worktree_line(state, b), if n == 1 { "it" } else { "them" }) }));
+            let detached = b.name == "HEAD";
+            facts.push((!detached || n == 0, worktree_line(state, b)));
             facts.push(if dirty { (false, "Uncommitted changes here are deleted.".into()) } else { (true, "No uncommitted changes.".into()) });
             if open > 0 {
                 facts.push((false, format!("{} in this folder's own queue {} deleted.", if open == 1 { "1 open task".to_string() } else { format!("{open} open tasks") }, if open == 1 { "is" } else { "are" })));
             }
-            let safe = facts.iter().all(|f| f.0);
-            let local = n > 0 && only_here(b);
-            let said = format!("git deletes the folder {}. The branch {} stays. Local files, including ignored tasks and artifacts, are deleted.", project.path, b.name);
+            let retention = if detached {
+                "No branch protects this checkout. Save any commits you need on a branch first.".to_string()
+            } else {
+                format!("The branch {} stays.", b.name)
+            };
+            let said = format!("Git deletes {} and its local files, including ignored tasks and artifacts. {retention}", project.path);
             let name = project.name.clone();
             d.child(
                 div()
@@ -2767,11 +2770,7 @@ fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(match (safe, local) {
-                                (false, _) => format!("Remove worktree {}?", project.name),
-                                (true, true) => format!("Remove worktree {}? Its commits stay on its branch, on this Mac only.", project.name),
-                                (true, false) => format!("Remove worktree {}?", project.name),
-                            }))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Remove worktree {}?", project.name)))
                             .child(div().text_size(px(12.5)).text_color(theme::body()).child(said))
                             .children(facts.into_iter().map(|(fine, text)| div().flex().items_center().gap(px(8.)).text_size(px(12.5)).child(icon(if fine { "check-circle" } else { "alert" }, 13., if fine { theme::success() } else { theme::warning() })).child(div().min_w_0().text_color(if fine { theme::body() } else { theme::text() }).child(text)))),
                     )

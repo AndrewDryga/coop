@@ -41,3 +41,9 @@ reopening it, especially after switching projects.
 After I scroll up to inspect a failure, show a small “Jump to latest” button
 with the number of new lines below. Keep the current selection intact while
 output arrives. Resume following the log when I use the button.
+
+## 8. Show the destination queue when creating a task
+
+In a project with several queues, show the selected queue beside the project
+in New Task. Let me switch it before I save. Remember the last choice for each
+project. Keep the existing form for projects with one queue.

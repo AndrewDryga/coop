@@ -97,6 +97,8 @@ impl OpenDecision {
 /// What a task card shows beyond its title and progress.
 #[derive(Clone, Default)]
 pub struct TaskMore {
+    /// The queue path relative to the project, as accepted by --tasks.
+    pub queue: String,
     pub decision: Option<std::sync::Arc<OpenDecision>>,
     /// `labels:` in the task file's header.
     pub labels: Vec<String>,
@@ -194,7 +196,7 @@ impl Task {
 
     /// Task ids start with the day they were filed.
     pub fn date(&self) -> &str {
-        self.id.get(..10).filter(|s| s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' && s.is_ascii()).unwrap_or("")
+        task_target(&self.id).1.get(..10).filter(|s| s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' && s.is_ascii()).unwrap_or("")
     }
 }
 
@@ -579,6 +581,30 @@ pub fn plain_line(raw: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// Network and container samples republish the same board every few seconds.
+/// Share the snapshot until a task changes, including while editing simulated data.
+#[derive(Clone, Default)]
+pub struct TaskList(Arc<Vec<Task>>);
+
+impl From<Vec<Task>> for TaskList {
+    fn from(tasks: Vec<Task>) -> Self {
+        Self(Arc::new(tasks))
+    }
+}
+
+impl std::ops::Deref for TaskList {
+    type Target = Vec<Task>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for TaskList {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Project {
     pub name: String,
@@ -587,9 +613,9 @@ pub struct Project {
     pub worktree_of: String,
     /// For a worktree, once it has been read.
     pub worktree: Option<Worktree>,
-    pub tasks: Vec<Task>,
+    pub tasks: TaskList,
     /// Todo, in progress, blocked, done. Kept apart from `tasks` because the
-    /// done column shows only its newest cards.
+    /// demo and partial snapshots can contain fewer cards than the queue total.
     pub counts: [u32; 4],
     pub task_warning: Option<String>,
     pub status_problems: Vec<String>,
@@ -598,7 +624,7 @@ pub struct Project {
     /// The checked-out branch and what it has that its upstream lacks.
     pub branch: Option<Branch>,
     /// Ideas saved for later: `.agent/tasks/xx_backlog/`.
-    pub backlog: Vec<Task>,
+    pub backlog: TaskList,
     /// What the network policy allows a new run here to reach.
     pub policy: Option<Policy>,
     /// The project defines services in a Compose file.
@@ -1328,6 +1354,32 @@ pub fn short(text: &str, max: usize) -> String {
     if text.chars().count() <= max { text } else { format!("{}…", text.chars().take(max - 1).collect::<String>().trim_end()) }
 }
 
+/// A folder name never contains a slash. Only collisions across queues use a
+/// queue-qualified key in the window. Coop takes the two parts separately.
+pub fn task_target(key: &str) -> (Option<&str>, &str) {
+    key.rsplit_once('/').map_or((None, key), |(queue, id)| (Some(queue), id))
+}
+
+pub fn task_command(verb: &str, key: &str) -> Vec<String> {
+    let (queue, id) = task_target(key);
+    let family = if verb == "promote" { "backlog" } else { "tasks" };
+    let mut argv = vec!["coop".to_owned(), family.into(), verb.into(), id.into()];
+    if let Some(queue) = queue {
+        argv.extend(["--tasks".into(), queue.into()]);
+    }
+    argv
+}
+
+/// Select a task for a fork or loop without passing a qualified key as a folder name.
+pub fn task_flags(key: &str) -> Vec<String> {
+    let (queue, id) = task_target(key);
+    let mut flags = vec!["--task".into(), id.to_string()];
+    if let Some(queue) = queue {
+        flags.extend(["--tasks".into(), queue.into()]);
+    }
+    flags
+}
+
 /// Coop parses flags even after positional arguments and has no end-of-options
 /// marker here. It trims titles and answers after parsing, so protect leading dashes.
 pub fn task_text_arg(text: &str) -> String {
@@ -1481,6 +1533,7 @@ pub struct World {
     pub cpu_hist: Series,
     /// Things a source could not read, said plainly.
     pub notes: Vec<String>,
+    pub projects_interrupted: bool,
     /// Simulated data only: changes a person asked a fork's agent for.
     pub rounds: Vec<Round>,
 }
@@ -1712,20 +1765,27 @@ pub fn fmt_count(n: u64) -> String {
     out
 }
 
-/// "$12903.86/30d" as "$12,903.86/30d".
+/// Keep cents on small estimates and round larger estimates to whole dollars.
 pub fn fmt_money(s: &str) -> String {
     let Some(start) = s.find('$').map(|i| i + 1) else { return s.to_string() };
     let end = s[start..].find(|c: char| !c.is_ascii_digit()).map(|i| start + i).unwrap_or(s.len());
     match s[start..end].parse::<u64>() {
-        // From a hundred dollars up the cents say nothing.
-        Ok(n) if n >= 100 => {
-            let cents =
-                s[end..].strip_prefix('.').map(|rest| 1 + rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())).unwrap_or(0);
-            format!("{}{}{}", &s[..start], fmt_count(n), &s[end + cents..])
+        Ok(n) if n >= 100 && s[end..].starts_with('.') => {
+            let fraction = &s[end + 1..];
+            let rest = fraction.trim_start_matches(|c: char| c.is_ascii_digit());
+            let up = matches!(fraction.as_bytes().first(), Some(b'5'..=b'9'));
+            format!("{}{}{rest}", &s[..start], fmt_count(n.saturating_add(u64::from(up))))
         }
         Ok(n) => format!("{}{}{}", &s[..start], fmt_count(n), &s[end..]),
         Err(_) => s.to_string(),
     }
+}
+
+#[test]
+fn estimates_round_across_thousands_and_keep_their_qualifier() {
+    assert_eq!(fmt_money("Partial $999.50/30d"), "Partial $1,000/30d");
+    assert_eq!(fmt_money("≈$100.49/30d"), "≈$100/30d");
+    assert_eq!(fmt_money("$99.98/30d"), "$99.98/30d");
 }
 
 pub fn fmt_tokens(n: u64) -> String {
@@ -2542,11 +2602,41 @@ impl Project {
     /// Open queues are complete. The archive may contain only its newest tasks.
     pub fn recount(&mut self) {
         let mut counts = [0; 4];
-        for task in &self.tasks {
+        for task in self.tasks.iter() {
             counts[task.state.index()] += 1;
         }
         counts[3] = counts[3].max(self.counts[3]);
         self.counts = counts;
+    }
+
+    /// --tasks applies to the whole command, not just the --task next to it.
+    /// When a pick needs an explicit queue, include every other selected queue
+    /// and reject combinations that would still resolve to two tasks.
+    pub fn pick_flags(&self, picks: &[(String, String)]) -> Result<Vec<String>, &'static str> {
+        let mut flags = Vec::new();
+        let mut queues = Vec::new();
+        let scoped = picks.iter().any(|(_, key)| task_target(key).0.is_some());
+        for (project, key) in picks {
+            let Some(t) = self.find_task(key).filter(|t| project == &self.name && !t.more.backlog && t.state == TaskState::Todo) else {
+                return Err("The selection changed. Choose tasks from one project's Todo column.");
+            };
+            if scoped && !queues.contains(&t.more.queue.as_str()) {
+                queues.push(t.more.queue.as_str());
+            }
+            flags.extend(["--task".into(), task_target(key).1.to_string()]);
+        }
+        if scoped {
+            for (_, key) in picks {
+                let id = task_target(key).1;
+                if self.tasks.iter().filter(|t| task_target(&t.id).1 == id && queues.contains(&t.more.queue.as_str())).count() != 1 {
+                    return Err("Two selected queues contain the same task ID. Run those queues separately.");
+                }
+            }
+            for queue in queues {
+                flags.extend(["--tasks".into(), queue.to_string()]);
+            }
+        }
+        Ok(flags)
     }
 
     /// A task of the queue or an idea of the backlog, by id.

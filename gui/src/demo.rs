@@ -312,7 +312,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         }
         let done_total = [212, 87, 64, 141][pi];
         p.counts = [0, 0, 0, done_total];
-        for t in &mut p.tasks {
+        for t in p.tasks.iter_mut() {
             t.docs = Some(docs_for(t, name));
             t.path = format!("~/Projects/{name}/.agent/tasks/{}", t.id);
         }

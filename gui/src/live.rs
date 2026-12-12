@@ -15,7 +15,6 @@ use serde_json::Value;
 use crate::model::*;
 
 const MAX_PROJECTS: usize = 40;
-const DONE_KEPT: usize = 1000;
 
 // ---- running commands ----
 
@@ -125,6 +124,7 @@ struct ProjectPart {
     running: Vec<Running>,
     unsigned: bool,
     commits: Vec<Commit>,
+    history_stale: bool,
 }
 
 struct Conn {
@@ -296,8 +296,10 @@ fn publish(parts: &Parts, w: &mut World) {
                     })
                     .collect();
             }
-            for t in &mut project.tasks {
-                if t.more.not_before.is_some_and(|at| at <= SystemTime::now()) {
+            let now = SystemTime::now();
+            for (i, task) in p.project.tasks.iter().enumerate() {
+                if task.more.not_before.is_some_and(|at| at <= now) {
+                    let t = &mut project.tasks[i];
                     t.more.not_before = None;
                     t.waits = t.more.waits_on.as_ref().map(|_| "on another task".into());
                 }
@@ -367,14 +369,18 @@ fn publish(parts: &Parts, w: &mut World) {
             .then(a.label.cmp(&b.label))
     });
     w.notes = parts.notes.iter().map(|n| n.1.clone()).collect();
+    w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");
     for p in &parts.projects {
         w.notes.extend(p.project.status_problems.iter().map(|problem| format!("{} · {problem}", p.project.name)));
+        if p.history_stale {
+            w.notes.push(format!("{} · Git history unavailable. Showing the last successful read.", p.project.name));
+        }
     }
 
     // What waits for a person.
     let mut needs = Vec::new();
     for p in &parts.projects {
-        for t in &p.project.tasks {
+        for t in p.project.tasks.iter() {
             if let Some(reason) = &t.more.needs_host {
                 needs.push(Need {
                     kind: NeedKind::Host,
@@ -938,7 +944,13 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             counts[3] += number(c, "done") as u32;
         }
     }
-    let finished: HashSet<&str> = list(v, "tasks").iter().filter(|t| t["state"] == "done").filter_map(|t| t["id"].as_str()).collect();
+    // Coop resolves a dependency across queues only when exactly one task matches.
+    let mut states = HashMap::new();
+    for task in list(v, "tasks") {
+        if let Some(id) = task["id"].as_str() {
+            states.entry(id).and_modify(|state| *state = None).or_insert(task["state"].as_str());
+        }
+    }
     let mut open = Vec::new();
     let mut done = Vec::new();
     for t in list(v, "tasks") {
@@ -970,6 +982,7 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             subtasks,
             more: TaskMore::default(),
         };
+        task.more.queue = text(t, "queue_label");
         task.more.priority = text(t, "priority");
         if matches!(state, TaskState::Todo | TaskState::InProgress) {
             task.more.needs_host = Some(text(t, "needs_host")).filter(|why| !why.trim().is_empty());
@@ -980,8 +993,8 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             task.more.decision = open_decision(t).map(Arc::new);
             task.needs_answer = task.more.decision.is_some();
         }
-        task.more.waits_on =
-            Some(text(t, "waits_on")).filter(|w| state == TaskState::Todo && !w.is_empty() && !finished.contains(w.as_str()));
+        task.more.waits_on = Some(text(t, "waits_on"))
+            .filter(|w| state == TaskState::Todo && !w.is_empty() && states.get(w.as_str()) != Some(&Some("done")));
         if let Some(s) = t.get("standing").filter(|s| s.is_object()) {
             let standing = Standing {
                 section: text(s, "section"),
@@ -1007,12 +1020,42 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
         }
         if state == TaskState::Done { done.push(task) } else { open.push(task) }
     }
-    // Ids start with the day a task was filed, so this is newest first.
+    // The board pages the cards. Keep the full list for search and the timeline.
     done.sort_by(|a, b| b.id.cmp(&a.id));
-    done.truncate(DONE_KEPT);
     open.sort_by(|a, b| a.state.index().cmp(&b.state.index()).then(a.id.cmp(&b.id)));
     open.extend(done);
     (open, counts)
+}
+
+/// A backlog idea and a task can have the same folder name in two queues.
+/// Keep the common, unambiguous ids usable in links and commit trailers.
+fn qualify_cards(tasks: &mut [Task], backlog: &mut [Task], status: &Value, runs: &mut [Running]) {
+    let mut seen = HashSet::new();
+    let mut collisions = HashSet::new();
+    for t in tasks.iter().chain(backlog.iter()) {
+        if !seen.insert(t.id.as_str()) {
+            collisions.insert(t.id.clone());
+        }
+    }
+    if collisions.is_empty() {
+        return;
+    }
+    for t in tasks.iter_mut().chain(backlog.iter_mut()) {
+        if collisions.contains(&t.id) && !t.more.queue.is_empty() {
+            t.id = format!("{}/{}", t.more.queue, t.id);
+        }
+    }
+    // Runs carry the bare id. Only Coop's validated execution binding can say
+    // which of the identically named cards is actually being worked on.
+    for t in list(status, "tasks").iter().filter(|t| t["id"].as_str().is_some_and(|id| collisions.contains(id))) {
+        for execution in list(t, "executions") {
+            if let Some(id) = execution["Record"]["id"].as_str()
+                && let Some(run) = runs.iter_mut().find(|r| r.id == id)
+            {
+                run.task = format!("{}/{}", text(t, "queue_label"), text(t, "id"));
+            }
+        }
+    }
 }
 
 fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
@@ -1057,17 +1100,15 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
     forks
 }
 
-fn load_commits(live: &Live, path: &str) -> Vec<Commit> {
+fn load_commits(live: &Live, path: &str, head: &str) -> Option<Vec<Commit>> {
     // One header line per commit, marked so it cannot be mistaken for the
     // per-file counts that follow it.
     let format = "--format=%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)";
-    let Some(out) = run(
+    let out = run(
         &live.git,
-        &["-C", path, "log", "--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:", "--numstat", format],
+        &["-C", path, "log", "--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:", "--numstat", format, head, "--"],
         None,
-    ) else {
-        return Vec::new();
-    };
+    )?;
     let mut commits: Vec<Commit> = Vec::new();
     let mut keep = false;
     for line in out.lines() {
@@ -1100,7 +1141,7 @@ fn load_commits(live: &Live, path: &str) -> Vec<Commit> {
             }
         }
     }
-    commits
+    Some(commits)
 }
 
 /// A git worktree's `.git` is a file that points into the main repository's
@@ -1251,6 +1292,7 @@ fn projects_loop(live: Arc<Live>) {
                         running: Vec::new(),
                         unsigned: false,
                         commits: Vec::new(),
+                        history_stale: false,
                     });
                 }
             }
@@ -2598,27 +2640,29 @@ fn status_cache(path: &str) -> PathBuf {
 
 /// Applies one `coop status --json` document to its project.
 fn apply_status(live: &Live, path: &str, line: &str, persist: bool) -> bool {
-    let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
+    let Ok(v) = serde_json::from_str(line) else { return false };
+    apply_document(live, path, line, v, persist)
+}
+
+fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) -> bool {
     if v["project"].as_str() != Some(path) || !v["version"].is_number() || !v.get("queues").is_some_and(|q| q.is_null() || q.is_array()) {
         return false;
     }
-    // Serialize acceptance, publication and caching, without holding the UI lock over disk I/O.
-    let mut snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
     let generated = time_of(&v, "generated_at");
-    if generated.as_ref() < snapshots.get(path) {
-        return false;
-    }
-    if let Some(at) = generated {
-        snapshots.insert(path.to_owned(), at);
-    }
     let problems = list(&v, "problems");
     let failed = |part: &str| problems.iter().any(|s| s.as_str().and_then(|s| s.split_once(':')).is_some_and(|(label, _)| label == part));
-    let missing = list(&v, "queues").iter().filter(|q| !text(q, "error").is_empty() || !q["counts"].is_object()).count();
-    let tasks = (!failed("tasks")).then(|| tasks_from(&v));
+    let queues = list(&v, "queues");
+    let missing = queues.iter().filter(|q| !text(q, "error").is_empty() || !q["counts"].is_object()).count();
+    let unavailable = failed("tasks") || (missing > 0 && missing == queues.len());
+    let mut running = running_from(&v);
+    let tasks = (!unavailable).then(|| {
+        let (mut tasks, counts) = tasks_from(&v);
+        let mut backlog = backlog_from(&v);
+        qualify_cards(&mut tasks, &mut backlog, &v, &mut running);
+        (tasks, backlog, counts)
+    });
     let forks = forks_from(list(&v, "forks"));
-    let backlog = backlog_from(&v);
     let policy = v.get("network").filter(|n| !n.is_null()).map(policy_from);
-    let running = running_from(&v);
     let branch = v.get("branch").filter(|b| !b.is_null()).map(|b| Branch {
         name: text(b, "name"),
         upstream: text(b, "upstream"),
@@ -2633,13 +2677,24 @@ fn apply_status(live: &Live, path: &str, line: &str, persist: bool) -> bool {
             .collect(),
     });
     let checks = v.get("checks").map(Check::list).unwrap_or_default();
+    let compose = has_services(path);
+    // A slower read must not replace a newer one. Do the parsing and project file
+    // reads before serializing acceptance, publication and caching.
+    let mut snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
+    if generated.as_ref() < snapshots.get(path) {
+        return false;
+    }
+    if let Some(at) = generated {
+        snapshots.insert(path.to_owned(), at);
+    }
     live.update(|parts| {
         if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
-            if let Some((tasks, counts)) = tasks {
-                p.project.tasks = tasks;
+            if let Some((tasks, backlog, counts)) = tasks {
+                p.project.backlog = backlog.into();
+                p.project.tasks = tasks.into();
                 p.project.counts = counts;
             }
-            p.project.task_warning = if failed("tasks") {
+            p.project.task_warning = if unavailable {
                 Some("Tasks unavailable. Any cards shown are from the previous read.".into())
             } else if missing > 0 {
                 Some(format!(
@@ -2650,9 +2705,6 @@ fn apply_status(live: &Live, path: &str, line: &str, persist: bool) -> bool {
                 None
             };
             p.project.status_problems = problems.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
-            if !failed("tasks") {
-                p.project.backlog = backlog;
-            }
             if !failed("forks") {
                 p.project.forks = forks;
             }
@@ -2664,15 +2716,15 @@ fn apply_status(live: &Live, path: &str, line: &str, persist: bool) -> bool {
             if !failed("checks") {
                 p.project.checks = checks;
             }
-            p.project.compose = has_services(path);
+            p.project.compose = compose;
             if !failed("execution registry") {
                 p.running = running;
             }
             p.project.background_loop = (!failed("loop")).then(|| flag(&v["loop"], "running"));
-            p.project.loaded = true;
+            p.project.loaded |= !unavailable;
         }
     });
-    if persist {
+    if persist && !unavailable {
         let cache = status_cache(path);
         if let Some(parent) = cache.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -2836,8 +2888,6 @@ fn follow_all(live: Arc<Live>) {
     use std::io::BufRead;
     let list = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/status/projects.txt");
     loop {
-        let started = Instant::now();
-        let mut lines = 0;
         let child = Command::new(find("coop"))
             .args(["status", "--json", "--watch", "--all-projects"])
             .current_dir(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
@@ -2852,13 +2902,12 @@ fn follow_all(live: Arc<Live>) {
             let mut seen: Vec<String> = Vec::new();
             if let Some(out) = child.stdout.take() {
                 for line in BufReader::new(out).lines().map_while(Result::ok) {
-                    lines += 1;
-                    let Some(path) = serde_json::from_str::<Value>(&line).ok().map(|v| text(&v, "project")).filter(|p| is_project(p))
-                    else {
+                    let Ok(doc) = serde_json::from_str::<Value>(&line) else { continue };
+                    let path = text(&doc, "project");
+                    if !is_project(&path) || !apply_document(&live, &path, &line, doc, true) {
                         continue;
-                    };
+                    }
                     // Discovery starts a watcher which immediately consumes the cache.
-                    apply_status(&live, &path, &line, true);
                     if !seen.contains(&path) {
                         seen.push(path.clone());
                         let known = seen.clone();
@@ -2876,33 +2925,67 @@ fn follow_all(live: Arc<Live>) {
             let _ = child.kill();
             let _ = child.wait();
         }
-        if lines == 0 && started.elapsed() < Duration::from_secs(5) {
-            live.update(|parts| parts.note("projects", Some("This coop cannot list its projects. Update coop.".into())));
-        }
+        live.update(|parts| parts.note("projects", Some("Project updates interrupted. Retrying coop status…".into())));
         std::thread::sleep(Duration::from_secs(3));
     }
+}
+
+/// A watcher that exits before its first line otherwise leaves the board reading
+/// forever. The next accepted document replaces both warnings and the old data.
+fn status_interrupted(live: &Live, path: &str) {
+    live.update(|parts| {
+        let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) else { return };
+        let project = &mut p.project;
+        let warning = "Status unavailable. Retrying automatically. Any cards shown are from the previous read.";
+        if project.task_warning.as_deref() != Some(warning) {
+            project.task_warning = Some(warning.into());
+            project.status_problems.push(warning.into());
+        }
+    });
 }
 
 /// Read the saved snapshot, then follow changes from coop status --json --watch.
 fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
     use std::io::BufRead;
     let cache = status_cache(&path);
-    if let Ok(saved) = std::fs::read_to_string(&cache) {
-        apply_status(&live, &path, &saved, false);
+    let restored = std::fs::read_to_string(&cache).is_ok_and(|saved| apply_status(&live, &path, &saved, false));
+    // Discovery can receive a failed queue read before a project has a row.
+    // The failure never replaces its cache. Ask once for the missing status.
+    if !restored && live.snapshots.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&path) {
+        let missing = live
+            .parts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .projects
+            .iter()
+            .any(|p| p.project.path == path && !p.project.loaded && p.project.task_warning.is_none());
+        if missing {
+            read_once(&live, &path);
+        }
     }
     {
         let (live, path) = (live.clone(), path.clone());
         std::thread::spawn(move || {
+            let mut last: Option<(String, Instant)> = None;
             while active.load(Ordering::Acquire) {
-                let commits = load_commits(&live, &path);
-                if !active.load(Ordering::Acquire) {
-                    break;
-                }
-                live.update(|parts| {
-                    if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
-                        p.commits = commits;
+                // Diffing two weeks of commits costs seconds on a large repo. Still refresh
+                // periodically for the moving date cutoff and deepened shallow clones.
+                let head = run(&live.git, &["-C", &path, "rev-parse", "--verify", "HEAD"], None);
+                if !last.as_ref().is_some_and(|(sha, at)| Some(sha) == head.as_ref() && at.elapsed() < Duration::from_secs(300)) {
+                    let commits = head.as_ref().and_then(|sha| load_commits(&live, &path, sha.trim()));
+                    if !active.load(Ordering::Acquire) {
+                        break;
                     }
-                });
+                    last = commits.as_ref().and(head).map(|sha| (sha, Instant::now()));
+                    live.update(|parts| {
+                        if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
+                            p.history_stale = commits.is_none() && !p.commits.is_empty();
+                            if let Some(commits) = commits {
+                                p.commits = commits;
+                            }
+                        }
+                    });
+                }
                 read_worktree(&live, &path);
                 live.shared.pause(Duration::from_secs(if busy(&live, &path) { 30 } else { 300 }));
             }
@@ -2932,6 +3015,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             let _ = child.kill();
             let _ = child.wait();
         }
+        status_interrupted(&live, &path);
         std::thread::sleep(Duration::from_secs(3));
     }
 }
@@ -2963,7 +3047,7 @@ fn backlog_from(v: &Value) -> Vec<Task> {
                 fork: None,
                 phase: String::new(),
                 subtasks,
-                more: TaskMore { labels: header_labels(&header), backlog: true, ..Default::default() },
+                more: TaskMore { queue: text(q, "label"), labels: header_labels(&header), backlog: true, ..Default::default() },
             });
         }
     }
@@ -3263,6 +3347,55 @@ mod tests {
     }
 
     #[test]
+    fn archive_search_keeps_older_cards_and_distinguishes_equal_folder_names() {
+        let mut rows: Vec<Value> = (0..1001).map(|i| json!({"id":format!("2026-12-01-{i}"), "state":"done"})).collect();
+        for queue in [".agent/tasks", "portal/.agent/tasks"] {
+            rows.push(
+                json!({"id":"2026-11-30-link", "state":"done", "queue_label":queue, "path":format!("{queue}/99_done/2026-11-30-link")}),
+            );
+        }
+        rows.push(json!({"id":"waiting","state":"todo","waits_on":"2026-11-30-link"}));
+        rows[1002]["executions"] = json!([{"Record":{"id":"run1"}}]);
+        let status = json!({"tasks": rows, "runs":[{"id":"run1", "task":"2026-11-30-link"}]});
+        let (mut tasks, _) = tasks_from(&status);
+        let mut runs = running_from(&status);
+        qualify_cards(&mut tasks, &mut [], &status, &mut runs);
+        assert_eq!(runs[0].task, "portal/.agent/tasks/2026-11-30-link");
+        let project = Project { tasks: tasks.into(), ..Default::default() };
+        assert_eq!(project.tasks.len(), 1004);
+        assert!(project.find_task("waiting").unwrap().waits.is_some());
+        let task = project.find_task("portal/.agent/tasks/2026-11-30-link").unwrap();
+        assert_eq!(task.date(), "2026-11-30");
+        assert_eq!(task.path, "portal/.agent/tasks/99_done/2026-11-30-link");
+        assert_eq!(task_command("edit", &task.id), ["coop", "tasks", "edit", "2026-11-30-link", "--tasks", "portal/.agent/tasks"]);
+        assert_eq!(task_command("edit", "simple"), ["coop", "tasks", "edit", "simple"]);
+    }
+
+    #[test]
+    fn picked_tasks_resolve_together_without_aliasing_a_backlog_idea() {
+        let status = json!({"tasks":[
+            {"id":"a","state":"todo","queue_label":"api"},
+            {"id":"b","state":"todo","queue_label":"web"},
+            {"id":"c","state":"todo","queue_label":"web"},
+            {"id":"c","state":"todo","queue_label":"api"}
+        ]});
+        let (mut tasks, _) = tasks_from(&status);
+        let mut ideas = vec![tasks[0].clone()];
+        ideas[0].more.queue = "web".into();
+        ideas[0].more.backlog = true;
+        qualify_cards(&mut tasks, &mut ideas, &status, &mut []);
+        let project = Project { name: "demo".into(), tasks: tasks.into(), backlog: ideas.into(), ..Default::default() };
+        assert!(project.find_task("web/a").unwrap().more.backlog);
+        let pick = |key: &str| ("demo".to_string(), key.to_string());
+        assert_eq!(
+            project.pick_flags(&[pick("api/a"), pick("b")]).unwrap(),
+            ["--task", "a", "--task", "b", "--tasks", "api", "--tasks", "web"]
+        );
+        assert!(project.pick_flags(&[pick("api/c"), pick("b")]).is_err());
+        assert!(project.pick_flags(&[pick("api/c"), pick("web/c")]).is_err());
+    }
+
+    #[test]
     fn fork_status_separates_review_progress_activity_and_merge_readiness() {
         let forks = forks_from(&[
             json!({"name":"waiting","status":{"state":"launch-wait","detached_running":true,"launch_wait":["Database busy"],
@@ -3348,8 +3481,13 @@ mod tests {
     #[test]
     fn wrong_project_and_failed_reads_cannot_overwrite_a_valid_queue() {
         let path = "/missing/coop-gui-test";
-        let part =
-            ProjectPart { project: Project { path: path.into(), ..Default::default() }, unsigned: false, commits: vec![], running: vec![] };
+        let part = ProjectPart {
+            project: Project { path: path.into(), ..Default::default() },
+            unsigned: false,
+            commits: vec![],
+            running: vec![],
+            history_stale: false,
+        };
         let live = Live {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
@@ -3363,18 +3501,31 @@ mod tests {
             {"counts":{"todo":3,"done":48}}, {"error":"offline","counts":{"done":7}}
         ]});
         let snapshot = || live.parts.lock().unwrap().projects[0].project.clone();
+        status_interrupted(&live, path);
+        assert!(!snapshot().loaded && snapshot().task_warning.is_some());
+        let unreadable = json!({"project":path,"version":2,"queues":[{"error":"offline","counts":{"todo":0}}]});
+        assert!(apply_status(&live, path, &unreadable.to_string(), false));
+        assert!(!snapshot().loaded && snapshot().task_warning.is_some());
         assert!(apply_status(&live, path, &status.to_string(), false));
         assert_eq!(snapshot().counts, [3, 0, 0, 48]);
         assert!(snapshot().task_warning.is_some());
+        assert!(apply_status(&live, path, &unreadable.to_string(), false));
+        assert_eq!(snapshot().counts, [3, 0, 0, 48]);
         status["queues"] = json!([]);
         status["problems"] = json!(["tasks: offline"]);
         assert!(apply_status(&live, path, &status.to_string(), false));
-        assert!(snapshot().task_warning.unwrap().contains("previous"));
+        assert!(snapshot().loaded && snapshot().task_warning.unwrap().contains("previous"));
         status["problems"] = json!([]);
         status["queues"] = json!([{"counts":{"todo":3,"done":48}}]);
         status["generated_at"] = json!("2026-12-12T18:01:03.9Z");
         status["loop"] = json!({"running":true});
         assert!(apply_status(&live, path, &status.to_string(), false));
+        status_interrupted(&live, path);
+        status_interrupted(&live, path);
+        assert_eq!(snapshot().status_problems.len(), 1);
+        assert_eq!(snapshot().counts, [3, 0, 0, 48]);
+        assert!(apply_status(&live, path, &status.to_string(), false));
+        assert!(snapshot().task_warning.is_none() && snapshot().status_problems.is_empty());
         status["generated_at"] = json!("2026-12-12T18:01:03.899999999Z");
         status["loop"] = json!(null);
         assert!(!apply_status(&live, path, &status.to_string(), false));

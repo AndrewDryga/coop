@@ -61,10 +61,17 @@ Without paths, the window follows the projects known to Coop and the folders you
 
 ## What each page reads
 
-The window follows project changes with `coop status --json --watch`. A normal launch saves
-window state and drafts in the local configuration directory. The project reader may show
-the previous snapshot while it refreshes. A failed task read leaves a warning above the board.
-When only some queues are readable, the counts include those queues alone.
+The window follows known projects with `coop status --json --watch --all-projects`.
+Passing paths starts a separate `coop status --json --watch` for each one. A normal launch
+saves window state and drafts in the local configuration directory.
+
+If every queue fails to load, Tasks keeps the last readable board with a warning. On a
+first read it shows that tasks are unavailable. If only some queues are readable, the
+counts include those queues alone. The window retries a disconnected watcher automatically.
+
+Search covers the whole task archive, including cards beyond the first page. When two
+queues use the same task ID, the cards show their queue and actions use that queue.
+If a selection would still be ambiguous, run the queues separately.
 
 | Page | Reads |
 | --- | --- |

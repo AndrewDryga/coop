@@ -39,13 +39,14 @@ The closing-commit line counts read `git log --numstat` in up to eight calls sid
 (`readNumstats`): git diffs each commit for them, a few milliseconds apiece.
 
 A watch reads a project only when a stamp moved (`statusStamp`), and otherwise every 30 seconds
-while a box runs there and every five minutes when none does. Anything the document shows that
+while a box runs there or its Git folder is still unknown, otherwise every five minutes. Anything the document shows that
 moves no stamped file is late by that much, so a new field needs a stamp or a reason to wait: an
 approval and a sign-in are the known ones without a stamp.
 
-The stamps are file times only. A tick starts no process: the Git folder is resolved once per read
-and passed back in. With `--all-projects` each project is read in its own goroutine, four at a
-time, so a project whose Git does not answer holds back no other project's line.
+The stamps are file times only. The tick uses the last known Git folder, even if the lookup
+failed. A reader resolves that folder and takes the stamp before reading the document, so a
+change during the read triggers the next tick. With `--all-projects` up to four readers run at
+once. Keeping the first Git lookup inside that limit lets other projects report while one stalls.
 
 `--all-projects` reads the project record: one file per project in
 `<state>/coop/projects/<sha256 of path>.json`, written by `rememberProject` from `dispatch` for the
@@ -58,6 +59,7 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+- 2026-12-12 - moved the initial Git lookup off the watch dispatcher and removed the duplicate lookup
 - 2026-12-11 - the socket endpoint follows the docker CLI's order: a set `DOCKER_HOST` wins over `DOCKER_CONTEXT`
 - 2026-12-11 - parts read side by side, container use from the Docker socket (bounded, own deadline, docker stats fallbacks), numstat in parallel, closing log reread after the task states, measured costs
 - 2026-12-10 - created with the project record and `coop status --json --all-projects`

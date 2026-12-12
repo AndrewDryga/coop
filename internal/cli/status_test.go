@@ -457,6 +457,20 @@ func TestStatusWatchPrintsOnApproval(t *testing.T) {
 	}
 }
 
+// A failed lookup must not send every subsequent tick back through Git on the
+// dispatching goroutine. The next full read will try again.
+func TestStatusStampUsesOnlyTheReadersGitDir(t *testing.T) {
+	repo := initRepo(t)
+	before := statusStamp(repo, nil, "")
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(repo, ".git", "refs", "heads"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if statusStamp(repo, nil, "") != before {
+		t.Fatal("tick resolved the Git directory after a failed lookup")
+	}
+}
+
 // A push replaces refs/remotes/<remote>/<branch>. The watch must see it, also for a branch
 // whose name has a slash.
 func TestStatusStampSeesAPushedBranch(t *testing.T) {

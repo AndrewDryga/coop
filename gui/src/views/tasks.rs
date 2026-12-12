@@ -1047,6 +1047,9 @@ fn card(
                                 .child(t.title.clone()),
                         ),
                 )
+                .when_some(task_target(&t.id).0, |d, queue| {
+                    d.child(mono(queue.to_owned()).truncate().text_size(px(11.5)).text_color(theme::muted()))
+                })
                 .when(t.total > 0 && open && !t.more.backlog, |d| {
                     d.child(
                         div()
@@ -1277,10 +1280,13 @@ struct Column<'a> {
 
 pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
-    if projects.is_empty() {
+    if projects.is_empty() && !w.projects_interrupted {
         return div().flex_1().child(empty("No projects yet", "")).into_any_element();
     }
     if projects.iter().all(|p| !p.loaded) {
+        if w.projects_interrupted || projects.iter().any(|p| p.task_warning.is_some()) {
+            return div().flex_1().child(empty("Tasks unavailable", "Coop will try again automatically.")).into_any_element();
+        }
         return div().flex_1().child(empty("Reading tasks…", "")).into_any_element();
     }
     let one = projects.len() == 1;
@@ -1345,6 +1351,7 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
     let mut chips_slot = Some(chips);
     let wrap_toolbar = total < left_w + 300.;
     let toolbar = div()
+        .when(w.projects_interrupted, |d| d.child(status("Reconnecting to Coop…", theme::warning())))
         .children(projects.iter().filter_map(|p| {
             p.task_warning.as_ref().map(|message| div().text_color(theme::warning()).child(format!("{} · {message}", p.name)))
         }))
@@ -1472,9 +1479,9 @@ pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<S
                 // Ids start with the day a task was filed: open work oldest first, the archive newest first.
                 tasks.sort_by(|a, b| {
                     if state == TaskState::Done {
-                        b.1.id.cmp(&a.1.id)
+                        task_target(&b.1.id).1.cmp(task_target(&a.1.id).1)
                     } else {
-                        a.1.priority_order().cmp(&b.1.priority_order()).then(a.1.id.cmp(&b.1.id))
+                        a.1.priority_order().cmp(&b.1.priority_order()).then_with(|| task_target(&a.1.id).1.cmp(task_target(&b.1.id).1))
                     }
                 });
                 let total = projects.iter().map(|p| p.counts[state.index()] as usize).sum::<usize>();

@@ -248,8 +248,11 @@ type statusWatched struct {
 // statusRead is one finished read of a project.
 type statusRead struct {
 	repo   string
+	watch  *statusWatched
 	doc    statusJSON
 	gitDir string
+	stamp  string
+	readAt time.Time
 }
 
 // statusRelist is how many ticks pass between two readings of the project list.
@@ -277,10 +280,11 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 			return 0, nil
 		case read := <-done:
 			w := watched[read.repo]
-			if w == nil {
+			if w != read.watch {
 				continue // it left the list while it was read
 			}
 			w.reading, w.busy, w.gitDir = false, len(read.doc.Runs) > 0, read.gitDir
+			w.stamp, w.readAt = read.stamp, read.readAt
 			// The time it was made changes every time, so it is left out of the comparison.
 			made := read.doc.GeneratedAt
 			read.doc.GeneratedAt = time.Time{}
@@ -317,8 +321,7 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 				relist()
 			}
 			ticks++
-			type dueRead struct{ repo, stamp string }
-			var due []dueRead
+			var due []string
 			for _, repo := range repos {
 				w := watched[repo]
 				if w == nil {
@@ -329,12 +332,11 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					continue
 				}
 				reread := statusRefreshQuiet
-				if w.busy {
+				if w.busy || w.gitDir == "" {
 					reread = statusRefresh
 				}
-				now := statusStamp(repo, a.statusQueues(repo), w.gitDir)
-				if w.readAt.IsZero() || now != w.stamp || time.Since(w.readAt) >= reread {
-					due = append(due, dueRead{repo, now})
+				if time.Since(w.readAt) >= reread || statusStamp(repo, a.statusQueues(repo), w.gitDir) != w.stamp {
+					due = append(due, repo)
 				}
 			}
 			// A folder that was removed moves its stamps too: the list is read again before
@@ -342,15 +344,27 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 			if len(due) > 0 && !relisted {
 				relist()
 			}
-			for _, d := range due {
-				w, repo := watched[d.repo], d.repo
+			for _, repo := range due {
+				w := watched[repo]
 				if w == nil {
 					continue
 				}
-				w.stamp, w.readAt, w.reading = d.stamp, time.Now(), true
+				w.reading = true
 				go func() {
-					slots <- struct{}{}
-					read := statusRead{repo: repo, doc: a.statusDocument(repo), gitDir: forkspace.GitOut(repo, "rev-parse", "--absolute-git-dir")}
+					select {
+					case slots <- struct{}{}:
+					case <-ctx.Done():
+						return
+					}
+					// Even the first Git lookup can stall. Keep it off the tick path
+					// and stamp before reading so a change during the read is seen.
+					read := statusRead{repo: repo, watch: w, readAt: time.Now()}
+					read.gitDir = forkspace.GitOut(repo, "rev-parse", "--absolute-git-dir")
+					if read.gitDir == "" {
+						read.gitDir = w.gitDir // keep watching refs across a transient Git failure
+					}
+					read.stamp = statusStamp(repo, a.statusQueues(repo), read.gitDir)
+					read.doc = a.statusDocument(repo)
 					<-slots
 					select {
 					case done <- read:
@@ -377,8 +391,8 @@ const (
 // answer), the fork records and running-box folders (a fork or box starting or ending), each
 // fork's own Git log (its commits), the branch's Git refs and log (a commit, a sign, a push), the
 // project file (its checks and network rules) and the project's network approval records (an
-// approve or a forget, which change no file in the project but its marker). gitDir is the project's Git folder when the
-// caller already knows it; "" asks git.
+// approve or a forget, which change no file in the project but its marker). Only a reader starts
+// Git, even when the last lookup failed and gitDir is empty.
 func statusStamp(repo string, roots []string, gitDir string) string {
 	var b strings.Builder
 	b.WriteString(tasks.QueueStamps(roots))
@@ -398,9 +412,6 @@ func statusStamp(repo string, roots []string, gitDir string) string {
 	names, _ := forkspace.Names(repo)
 	for _, name := range names {
 		stamp(filepath.Join(forkspace.Workspace(repo, name), ".git", "logs", "HEAD"))
-	}
-	if gitDir == "" {
-		gitDir = forkspace.GitOut(repo, "rev-parse", "--absolute-git-dir")
 	}
 	if gitDir != "" {
 		for _, path := range []string{"HEAD", "packed-refs", filepath.Join("logs", "HEAD"), "refs/heads"} {
