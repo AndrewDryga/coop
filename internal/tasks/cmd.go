@@ -3540,6 +3540,7 @@ func removeTaskFolderAndRecords(root string, task Item) (removed bool, err error
 		removeLeaseAuthorityMetadata(root, task.ID),
 		removeLeaseHolderRecord(root, task.ID),
 		removeAuditReopenRecord(root, task.ID),
+		removeTaskFeedback(root, task.ID),
 		removeCommittedBlock(root, task.ID),
 		removeTrustedDoneDeparture(root, task.ID),
 		removeTaskOwnerRecord(root, task.ID),

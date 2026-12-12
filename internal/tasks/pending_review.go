@@ -991,6 +991,7 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 	if err := activatePreparedPendingReview(l.root, record, writePendingReviewRecord); err != nil {
 		return errors.Join(err, clearLeaseCompletionReceipt(l.authority))
 	}
+	l.answerFeedback()
 	return nil
 }
 
@@ -1579,7 +1580,7 @@ func carryAuditReopen(repo, root, id, oldHead string, rework map[AuditReopenComm
 			return nil
 		}
 	}
-	current.Generation, current.Answered = record.Generation, record.Answered
+	current.Generation, current.Answered, current.Feedback = record.Generation, record.Answered, record.Feedback
 	current.Finding, current.DisputedReceipt, current.Repaired = record.Finding, record.DisputedReceipt, record.Repaired
 	for _, commit := range current.History[len(record.History):] {
 		if commit.TaskID == "" {

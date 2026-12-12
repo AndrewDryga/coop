@@ -71,6 +71,10 @@ type AuditReopenRecord struct {
 	// Answered marks authority a person's unblock granted a task its own attempt committed and then
 	// blocked (answeredBlockReopen), rather than a review's reopen.
 	Answered bool `json:"answered,omitempty"`
+	// Feedback marks authority a person's coop tasks reopen granted, rather than a review's: the
+	// SHA-256 of the feedback round it recorded (taskFeedbackRecord). The prompt quotes that round
+	// from the host registry, never from task.md, which a box can edit.
+	Feedback string `json:"feedback,omitempty"`
 	// TaggedRepair is the exact pair a person's unblock accepted, never inferred from trailers.
 	TaggedRepair *AcceptedTaskRepair `json:"tagged_repair,omitempty"`
 }
@@ -196,7 +200,18 @@ func (l *TaskLease) MarkCompleted(taskDir string) error {
 	if err != nil {
 		return err
 	}
-	return writeLeaseCompletionReceiptValue(l.authority, receipt)
+	if err := writeLeaseCompletionReceiptValue(l.authority, receipt); err != nil {
+		return err
+	}
+	l.answerFeedback()
+	return nil
+}
+
+// answerFeedback marks the task's open feedback rounds answered once its completion is accepted.
+// Best effort: the record only decides which rounds a later prompt quotes, and a completion that
+// already holds is not undone for it.
+func (l *TaskLease) answerFeedback() {
+	_ = markTaskFeedbackAnswered(l.root, l.id, time.Now())
 }
 
 func (l *TaskLease) completionReceipt(taskDir string) (leaseCompletionReceipt, error) {
@@ -562,6 +577,9 @@ func validateAuditReopenRecord(record AuditReopenRecord, id string) error {
 	if record.Finding != "" && !ValidTaskText(record.Finding, false, TaskLineLimit) {
 		return errors.New("invalid audit reopen finding")
 	}
+	if record.Feedback != "" && (record.Answered || !validFeedbackDigest(record.Feedback)) {
+		return errors.New("invalid audit reopen feedback")
+	}
 	if record.DisputedReceipt != "" && (record.Finding == "" || !durableIdentityRE.MatchString(record.DisputedReceipt)) {
 		return errors.New("invalid audit dispute receipt")
 	}
@@ -607,7 +625,7 @@ func AuditReopenRecordsEqual(a, b AuditReopenRecord) bool {
 		a.BaselineHead == b.BaselineHead && a.ReviewedHead == b.ReviewedHead && a.Subject == b.Subject &&
 		slices.Equal(a.History, b.History) && a.UnblockPending == b.UnblockPending &&
 		a.Finding == b.Finding && a.DisputedReceipt == b.DisputedReceipt && a.Repaired == b.Repaired &&
-		a.Answered == b.Answered && acceptedTaskRepairsEqual(a.TaggedRepair, b.TaggedRepair)
+		a.Answered == b.Answered && a.Feedback == b.Feedback && acceptedTaskRepairsEqual(a.TaggedRepair, b.TaggedRepair)
 }
 
 func ReadAuditReopenRecord(root, id string) (AuditReopenRecord, bool, error) {
