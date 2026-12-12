@@ -34,6 +34,7 @@ TASKS: each task is a folder in .agent/tasks/
 
 LOOPS: work through tasks automatically; configure the steps in .agent/loop.yaml
   coop loop [<target|preset>]       run agents until the queue is done
+  coop stop <id>                    stop one running box
 
 EVALUATIONS: check whether a model, preset or loop change helped
   coop eval                         run repeatable checks and compare results

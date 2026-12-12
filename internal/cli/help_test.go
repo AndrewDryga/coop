@@ -493,7 +493,7 @@ var wantManualOrder = []string{
 	"tasks block", "tasks unblock", "tasks park", "tasks done", "tasks edit", "tasks path", "tasks queues",
 	"tasks decisions", "tasks lint", "tasks rm", "tasks watch",
 	"backlog", "backlog ls", "backlog add", "backlog promote", "backlog rm",
-	"context", "loop",
+	"context", "loop", "stop",
 	"eval", "eval run", "eval runs", "eval inspect", "eval compare", "eval ls", "eval init",
 	"fork", "fork acp", "fork ls", "fork review", "fork merge", "fork rm",
 	"fork stop", "fork logs", "fork path", "fork open",

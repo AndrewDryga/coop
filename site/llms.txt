@@ -34,6 +34,7 @@ TASKS: each task is a folder in .agent/tasks/
 
 LOOPS: work through tasks automatically; configure the steps in .agent/loop.yaml
   coop loop [<target|preset>]       run agents until the queue is done
+  coop stop <id>                    stop one running box
 
 EVALUATIONS: check whether a model, preset or loop change helped
   coop eval                         run repeatable checks and compare results
@@ -1211,6 +1212,35 @@ EXIT STATUS
        nothing defines
   3    stopped for a decision
   130  interrupted before the final verdict
+
+==============================================================================
+
+coop stop: stop one running box of this project
+
+Usage: coop stop <id> [--kill] [--json]
+
+  <id> is a box's id in coop status --json, under runs. A prefix of four
+  characters or more is accepted when only one box has it. Without <id>,
+  the running boxes are listed.
+
+  The Coop process that runs the box gets SIGTERM and removes the box and
+  what it started. A process still running after 15 seconds gets SIGKILL.
+  Coop then removes the containers and the record a killed process left.
+  A box whose process had already ended is cleaned the same way.
+
+  In an editor session each box has its own process, so stopping one box
+  keeps the session.
+
+OPTIONS
+  --kill  send SIGKILL at once, without waiting
+  --json  print the result: id, kind, role, pid, result (stopped, killed or
+          already_gone) and containers_removed
+
+  A box started on another operating system, or a process Coop cannot
+  identify, is refused and gets no signal.
+
+Background loop: coop loop stop
+Fork loop:       coop fork stop <name>
 
 ==============================================================================
 

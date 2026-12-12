@@ -908,6 +908,10 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 <td>This project&#39;s whole state in one document. <code>--watch</code> prints it again each time it changes. <code>--all-projects</code> covers every project Coop was run in.</td>
 </tr>
 <tr>
+<td><code>coop stop &lt;id&gt; [--kill] --json</code></td>
+<td>The stopped box&#39;s <code>id</code>, <code>kind</code>, <code>role</code> and <code>pid</code>, the <code>result</code> and <code>containers_<wbr/>removed</code>.</td>
+</tr>
+<tr>
 <td><code>coop net runs</code>, <code>inspect</code>, <code>check</code>, <code>blocked</code> or <code>watch</code> with <code>--json</code></td>
 <td>That view&#39;s records. <code>watch</code> prints one record per update.</td>
 </tr>
@@ -1103,6 +1107,11 @@ process is listed there too, with <code>kind</code> <code>local-loop</code> and 
 <p>One <code>coop acp</code> process keeps several boxes: the one the editor talks to and a warm one for each
 other provider. Each of them has the same <code>session</code>, and <code>label</code> when the session was started
 with <code>coop acp --label &lt;text&gt;</code>. Runs of other kinds have neither.</p>
+<p><code>coop stop &lt;id&gt;</code> stops one of <code>runs</code> by its <code>id</code>. The Coop process that runs the box gets SIGTERM,
+then SIGKILL if it still runs after 15 seconds; <code>--kill</code> sends SIGKILL at once. Coop then removes
+the containers and the record a killed process left. Each box of an editor session has its own
+process, so stopping one box keeps the session. <code>--json</code> prints <code>id</code>, <code>kind</code>, <code>role</code>, <code>pid</code>,
+<code>result</code> (<code>stopped</code>, <code>killed</code> or <code>already_gone</code>) and <code>containers_removed</code>.</p>
 <p><code>loop</code> is the project&#39;s background loop (<code>coop loop -d</code>), left out when none has run: <code>running</code>,
 <code>pid</code>, <code>started_at</code> and <code>log</code>, the file <code>coop loop logs</code> prints. Once it ended, <code>running</code> is false
 and it adds <code>ended_at</code>, <code>exit_code</code> (as listed in <code>coop help loop</code>) and, when it failed or was

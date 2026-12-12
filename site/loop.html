@@ -287,7 +287,8 @@ coop loop stop            # stops it at once, removing its box first
 <p>A background loop never asks for input. When something needs you, such as network access or build
 files to approve, the loop stops and says why in its log. <code>coop status --json</code> shows the loop in
 its <code>loop</code> field: <code>running</code> while it works, and <code>exit_code</code> and <code>error</code> once it ended. Its boxes are
-listed in <code>runs</code>, with their task and stage, as a foreground loop&#39;s are. One loop runs per
+listed in <code>runs</code>, with their task and stage, as a foreground loop&#39;s are. <code>coop stop &lt;id&gt;</code> stops
+one box listed there, of a loop or of any other kind. One loop runs per
 checkout, so a second start, in the background or not, is refused while one runs. <code>--debug-on-fail</code>
 needs a terminal and can&#39;t be combined with <code>-d</code>.</p>
 <h3 id="when-a-task-needs-your-decision">When a task needs your decision</h3>

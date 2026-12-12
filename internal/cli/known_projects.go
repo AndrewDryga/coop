@@ -35,7 +35,7 @@ const (
 
 // projectCommands are the commands that work on the project they are run in. The others (login,
 // usage, doctor, update, prompt…) are about this computer and say nothing of where they ran.
-var projectCommands = []string{"run", "shell", "acp", "fork", "tasks", "backlog", "loop", "up", "down", "init", "approve", "net", "sign", "build", "status", "context"}
+var projectCommands = []string{"run", "shell", "acp", "fork", "tasks", "backlog", "loop", "stop", "up", "down", "init", "approve", "net", "sign", "build", "status", "context"}
 
 func knownProjectsDir() (string, error) {
 	state, err := config.StateHome()

@@ -576,6 +576,8 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return a.cmdBacklog(rest)
 	case "loop":
 		return a.cmdLoop(rest)
+	case "stop": // host-local: end one running box, named by its coop status --json id
+		return a.cmdStop(rest)
 	case "up":
 		return a.cmdUp(rest)
 	case "down":
@@ -655,7 +657,7 @@ func (a *app) cmdBacklog(args []string) (int, error) {
 // completion menu, and the manual's coverage list. Keep in sync with the dispatch switch above.
 var topLevelCommands = []string{
 	"run", "shell", "login", "credentials", "presets", "models", "usage", "acp", "fork", "tasks", "context", "backlog",
-	"loop", "up", "down", "init", "doctor", "approve", "net", "secrets", "eval", "sign", "build", "update", "setup", "completion", "prompt", "status", "sessions", "help", "version",
+	"loop", "stop", "up", "down", "init", "doctor", "approve", "net", "secrets", "eval", "sign", "build", "update", "setup", "completion", "prompt", "status", "sessions", "help", "version",
 }
 
 // helpForPath prints the page for one command PATH, so `coop help tasks add` and

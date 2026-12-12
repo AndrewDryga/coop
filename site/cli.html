@@ -146,6 +146,7 @@
 <li><a href="#coop-backlog-rm-permanently-delete-a-saved-idea">coop backlog rm</a></li>
 <li><a href="#coop-context-show-the-instructions-relevant-to-your-work">coop context</a></li>
 <li><a href="#coop-loop-let-agents-work-through-your-task-queue">coop loop</a></li>
+<li><a href="#coop-stop-stop-one-running-box-of-this-project">coop stop</a></li>
 <li><a href="#coop-eval-check-whether-a-model-preset-or-loop-change-helped">coop eval</a></li>
 <li><a href="#coop-eval-run-plan-or-run-a-repeatable-evaluation">coop eval run</a></li>
 <li><a href="#coop-eval-runs-find-recorded-evaluation-results">coop eval runs</a></li>
@@ -243,6 +244,7 @@ TASKS: each task is a folder in .agent/tasks/
 
 LOOPS: work through tasks automatically; configure the steps in .agent/loop.yaml
   coop loop [&lt;target|preset&gt;]       run agents until the queue is done
+  coop stop &lt;id&gt;                    stop one running box
 
 EVALUATIONS: check whether a model, preset or loop change helped
   coop eval                         run repeatable checks and compare results
@@ -1179,7 +1181,30 @@ EXIT STATUS
   2    rejected input, such as an unknown option or target, or a preset name
        nothing defines
   3    stopped for a decision
-  130  interrupted before the final verdict</code></pre></div></section><section class="doc-section reference-section" id="coop-eval-check-whether-a-model-preset-or-loop-change-helped"><h2>coop eval: check whether a model, preset or loop change helped</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop eval: check whether a model, preset or loop change helped code example" tabindex="0"><code>Usage: coop eval &lt;command&gt;
+  130  interrupted before the final verdict</code></pre></div></section><section class="doc-section reference-section" id="coop-stop-stop-one-running-box-of-this-project"><h2>coop stop: stop one running box of this project</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop stop: stop one running box of this project code example" tabindex="0"><code>Usage: coop stop &lt;id&gt; [--kill] [--json]
+
+  &lt;id&gt; is a box&#39;s id in coop status --json, under runs. A prefix of four
+  characters or more is accepted when only one box has it. Without &lt;id&gt;,
+  the running boxes are listed.
+
+  The Coop process that runs the box gets SIGTERM and removes the box and
+  what it started. A process still running after 15 seconds gets SIGKILL.
+  Coop then removes the containers and the record a killed process left.
+  A box whose process had already ended is cleaned the same way.
+
+  In an editor session each box has its own process, so stopping one box
+  keeps the session.
+
+OPTIONS
+  --kill  send SIGKILL at once, without waiting
+  --json  print the result: id, kind, role, pid, result (stopped, killed or
+          already_gone) and containers_removed
+
+  A box started on another operating system, or a process Coop cannot
+  identify, is refused and gets no signal.
+
+Background loop: coop loop stop
+Fork loop:       coop fork stop &lt;name&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-eval-check-whether-a-model-preset-or-loop-change-helped"><h2>coop eval: check whether a model, preset or loop change helped</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop eval: check whether a model, preset or loop change helped code example" tabindex="0"><code>Usage: coop eval &lt;command&gt;
 
   Run repeatable tasks, grade the work independently, then compare before and
   after. Real runs use your provider account and may spend credits. A dry run

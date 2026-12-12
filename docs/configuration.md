@@ -413,6 +413,7 @@ Most commands that change state report success or failure through exit codes, no
 | `coop usage [<agent>[@<account>]] --json` | Each account's limits and its 30-day estimate. |
 | `coop tasks add … --json`, `coop backlog add … --json` | The new task's `id`, `path` to its `task.md`, and `state`. |
 | `coop status --json [--watch] [--all-projects]` | This project's whole state in one document. `--watch` prints it again each time it changes. `--all-projects` covers every project Coop was run in. |
+| `coop stop <id> [--kill] --json` | The stopped box's `id`, `kind`, `role` and `pid`, the `result` and `containers_removed`. |
 | `coop net runs`, `inspect`, `check`, `blocked` or `watch` with `--json` | That view's records. `watch` prints one record per update. |
 | `coop net watch --all-projects --json` | One record per update of every project's runs, including runs that start later, each with `run_id`, `project_name` and `project_path`. |
 | `coop net export <run>` | A run's network record, always as JSON. |
@@ -523,6 +524,12 @@ process is listed there too, with `kind` `local-loop` and `role` `detached-worke
 One `coop acp` process keeps several boxes: the one the editor talks to and a warm one for each
 other provider. Each of them has the same `session`, and `label` when the session was started
 with `coop acp --label <text>`. Runs of other kinds have neither.
+
+`coop stop <id>` stops one of `runs` by its `id`. The Coop process that runs the box gets SIGTERM,
+then SIGKILL if it still runs after 15 seconds; `--kill` sends SIGKILL at once. Coop then removes
+the containers and the record a killed process left. Each box of an editor session has its own
+process, so stopping one box keeps the session. `--json` prints `id`, `kind`, `role`, `pid`,
+`result` (`stopped`, `killed` or `already_gone`) and `containers_removed`.
 
 `loop` is the project's background loop (`coop loop -d`), left out when none has run: `running`,
 `pid`, `started_at` and `log`, the file `coop loop logs` prints. Once it ended, `running` is false

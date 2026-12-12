@@ -152,6 +152,7 @@ func renderMenu(p ui.Palette, cfg *config.Config, ref bool) string {
 
 	group("LOOPS", "work through tasks automatically; configure the steps in .agent/loop.yaml")
 	row("coop loop [<target|preset>]", "run agents until the queue is done")
+	row("coop stop <id>", "stop one running box")
 
 	group("EVALUATIONS", "check whether a model, preset or loop change helped")
 	row("coop eval", "run repeatable checks and compare results")
@@ -263,7 +264,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"tasks block", "tasks unblock", "tasks park", "tasks done", "tasks edit", "tasks path", "tasks queues",
 	"tasks decisions", "tasks lint", "tasks rm", "tasks watch",
 	"backlog", "backlog ls", "backlog add", "backlog promote", "backlog rm",
-	"context", "loop",
+	"context", "loop", "stop",
 	"eval", "eval run", "eval runs", "eval inspect", "eval compare", "eval ls", "eval init",
 	"fork", "fork acp", "fork ls", "fork review", "fork merge", "fork rm",
 	"fork stop", "fork logs", "fork path", "fork open",
@@ -1902,6 +1903,33 @@ APPROVALS
 Add services:  coop init --services
 Stop services: coop down
 Guide:         https://coop.dryga.com/box.html#project-services`,
+
+	"stop": `coop stop: stop one running box of this project
+
+Usage: coop stop <id> [--kill] [--json]
+
+  <id> is a box's id in coop status --json, under runs. A prefix of four
+  characters or more is accepted when only one box has it. Without <id>,
+  the running boxes are listed.
+
+  The Coop process that runs the box gets SIGTERM and removes the box and
+  what it started. A process still running after 15 seconds gets SIGKILL.
+  Coop then removes the containers and the record a killed process left.
+  A box whose process had already ended is cleaned the same way.
+
+  In an editor session each box has its own process, so stopping one box
+  keeps the session.
+
+OPTIONS
+  --kill  send SIGKILL at once, without waiting
+  --json  print the result: id, kind, role, pid, result (stopped, killed or
+          already_gone) and containers_removed
+
+  A box started on another operating system, or a process Coop cannot
+  identify, is refused and gets no signal.
+
+Background loop: coop loop stop
+Fork loop:       coop fork stop <name>`,
 
 	"down": `coop down: stop this project's services
 

@@ -226,6 +226,8 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) > 1 {
 			return appendCompletionCandidates(loopOptions)
 		}
+	case "stop":
+		return appendCompletionCandidates(a.runningBoxIDs(), []string{"--kill", "--json"})
 	case "acp":
 		if len(prev) == 1 {
 			return appendCompletionCandidates(a.targetCandidates(cur, true, true), a.presetCandidates(), acpOptions)
@@ -542,6 +544,22 @@ func (a *app) taskIDs(states ...string) []string {
 			if len(states) == 0 || slices.Contains(states, it.State) {
 				ids = append(ids, it.ID)
 			}
+		}
+	}
+	return ids
+}
+
+// runningBoxIDs lists the ids of this project's running boxes, for `coop stop <TAB>` completion.
+func (a *app) runningBoxIDs() []string {
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err != nil {
+		return nil
+	}
+	observations, _ := forkspace.Executions(repo)
+	var ids []string
+	for _, observation := range observations {
+		if observation.Running {
+			ids = append(ids, observation.Record.ID)
 		}
 	}
 	return ids
