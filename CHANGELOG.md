@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Each time co:op moves a task into or out of `50_blocked/`, it adds a line with the time to the task's `log.md`, such as `Blocked at 2026-12-12T20:56:06Z on question 1` and `Unblocked at 2026-12-12T21:10:00Z`. `coop status --json` and `coop tasks watch --json` list these periods in each task's `blocked_periods`, with the `question` number and the `since` and `until` times, so a task's earlier periods outlast your answers. A blocked task's `standing.since` is now the time it was blocked, not the last change to its folder. Tasks blocked before this version have no periods until they are blocked again.
 - `coop net check <ip> --run <run>` now says a connection to an approved Compose service's address, on a port its `service:` rule allows, would be allowed by that rule, as the run's firewall allows it. Before, it called that address protected or not allowed. Runs started before this version keep the old answer, because their records don't keep the service addresses.
 
 - A filtered run whose agent connects to an approved Compose service, such as a database, no longer raises a critical "the agent opened a connection outside the gateway's capture" alert for that connection: the network monitor now counts it as the approved service traffic it is. The gateway image changed, so the next filtered run checks the network setup again.

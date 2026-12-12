@@ -35,7 +35,8 @@ const needsHostField = "needs_host"
 // notBeforeExample is a value in the one spelling not_before has, for messages that ask for one.
 const notBeforeExample = "2026-12-01T14:08:00Z"
 
-// clock is the time a not_before line is read against. Tests replace it to stand before or after one.
+// clock is the time a not_before line is read against, and the time noteBlockedMove notes. Tests
+// replace it to stand before or after one.
 var clock = time.Now
 
 // parseNotBefore reads a not_before value.

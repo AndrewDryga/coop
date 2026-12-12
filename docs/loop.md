@@ -165,7 +165,10 @@ coop tasks decisions -i
 coop tasks unblock login-retries "B — refresh first, then ask."
 ```
 
-co:op saves your answer in `decision.md` and returns the task to todo for the next worker.
+co:op saves your answer in `decision.md` and returns the task to todo for the next worker. Each move
+into or out of `50_blocked/` adds a line with the time to the task's `log.md`, such as
+`Blocked at 2026-12-01T14:08:00Z on question 1`, and `coop status --json` lists these periods in
+`blocked_periods`.
 
 A task can wait on several independent questions. Each is its own `# Decision:` section with its
 own `**Resolution:**` line in the one `decision.md`, and the task returns to todo only once every

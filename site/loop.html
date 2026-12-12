@@ -324,7 +324,10 @@ with a <code>decision.md</code>:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a task needs your decision code example" tabindex="0"><code class="language-bash">coop tasks decisions -i
 coop tasks unblock login-retries &#34;B — refresh first, then ask.&#34;
 </code></pre></div>
-<p>co:op saves your answer in <code>decision.md</code> and returns the task to todo for the next worker.</p>
+<p>co:op saves your answer in <code>decision.md</code> and returns the task to todo for the next worker. Each move
+into or out of <code>50_blocked/</code> adds a line with the time to the task&#39;s <code>log.md</code>, such as
+<code>Blocked at 2026-12-01T14:08:00Z on question 1</code>, and <code>coop status --json</code> lists these periods in
+<code>blocked_periods</code>.</p>
 <p>A task can wait on several independent questions. Each is its own <code># Decision:</code> section with its
 own <code>**Resolution:**</code> line in the one <code>decision.md</code>, and the task returns to todo only once every
 question has an answer. <code>coop tasks unblock &lt;id&gt; &#34;&lt;answer&gt;&#34;</code> answers the first open question, and

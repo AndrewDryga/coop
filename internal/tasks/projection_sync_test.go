@@ -83,6 +83,16 @@ func TestForkHandBackKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 		t.Fatalf("tasks unblock = (%d, %v)", code, err)
 	}
 	canonical, _ := mustCurrentTask(t, root, "assigned")
+	// The end of the task's blocked period is the project's own note too: the fork never moved it.
+	unblocked := ""
+	for _, line := range strings.Split(readFileString(filepath.Join(canonical.Dir, "log.md")), "\n") {
+		if strings.HasPrefix(line, "- "+unblockedAtNote) {
+			unblocked = line + "\n"
+		}
+	}
+	if unblocked == "" {
+		t.Fatalf("the unblock noted no end of the blocked period:\n%s", readFileString(filepath.Join(canonical.Dir, "log.md")))
+	}
 	var out bytes.Buffer
 	if code, err := runDecisionBrowser(repo, decisionRefs(root, "", []Item{canonical}), strings.NewReader(second+"\n"), &out); code != 0 || err != nil {
 		t.Fatalf("decision browser = (%d, %v)", code, err)
@@ -109,8 +119,12 @@ func TestForkHandBackKeepsANoteOnlyTheProjectsLogHas(t *testing.T) {
 			t.Fatal(err)
 		}
 		canonical, _ = mustCurrentTask(t, root, "assigned")
-		if log := readFileString(filepath.Join(canonical.Dir, "log.md")); log != forkLog+"\n"+changed {
-			t.Fatalf("project log after the hand-back:\n%s\nwant the fork's log, then the project's own note:\n%s", log, forkLog+"\n"+changed)
+		if want := forkLog + "\n" + unblocked + "\n" + changed; readFileString(filepath.Join(canonical.Dir, "log.md")) != want {
+			t.Fatalf("project log after the hand-back:\n%s\nwant the fork's log, then the project's own notes:\n%s", readFileString(filepath.Join(canonical.Dir, "log.md")), want)
+		}
+		// The fork's copy noted the block, the project the unblock: one period, ended.
+		if periods := blockedPeriods(readFileString(filepath.Join(canonical.Dir, "log.md"))); len(periods) != 1 || periods[0].Until.IsZero() {
+			t.Fatalf("blocked periods after the hand-back = %+v, want one that ended", periods)
 		}
 	}
 }

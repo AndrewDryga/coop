@@ -2433,6 +2433,7 @@ func moveBlockedAuditUnblock(root string, t Item, transition *blockedAuditUnbloc
 // task. (ReadTaskTree dedups such a duplicate on the READ side; this guards the WRITE side.) The
 // queue is opened once and both state folders from it, each a real folder, and the rename goes
 // through their handles: a box that swaps a state folder for a link cannot send the task elsewhere.
+// A move into or out of 50_blocked/ is noted with its time in the task's log.md (noteBlockedMove).
 func MoveTaskDir(root string, t Item, newState string) error {
 	fromState := filepath.Base(filepath.Dir(t.Dir))
 	if filepath.Clean(t.Dir) != filepath.Join(root, fromState, t.ID) {
@@ -2459,7 +2460,13 @@ func MoveTaskDir(root string, t Item, newState string) error {
 	} else if err != nil || fromState == newState {
 		return err
 	}
-	return moveProjectedTask(queue, fromState, newState, t.ID)
+	if err := moveProjectedTask(queue, fromState, newState, t.ID); err != nil {
+		return err
+	}
+	if fromState == StateBlocked || newState == StateBlocked {
+		noteBlockedMove(dest, newState == StateBlocked)
+	}
+	return nil
 }
 
 // openRealRoot opens path, which must be a real folder and not a link, as an os.Root.

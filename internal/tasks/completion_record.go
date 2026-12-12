@@ -62,6 +62,7 @@ func stateTemplateRefusal(t Item, retry string) error {
 // coopLogNotes open the notes Coop appends to log.md itself (AppendTaskLogStrict callers), and
 // coopLogNoteLines are the whole ones. They record what happened to a task — a claim, a block, a
 // review verdict, a refused completion — not what its worker changed or why, so none is an entry.
+// The timed notes of a move into or out of blocked count by their exact shape (parseBlockedNote).
 var (
 	coopLogNotes = []string{
 		"Claimed by ", "Unblocked: ", changedAnswer, "Blocked: ", parkedBy, "review: fail",
@@ -91,6 +92,9 @@ var (
 
 func coopLogNote(text string) bool {
 	if slices.Contains(coopLogNoteLines, text) {
+		return true
+	}
+	if _, ok := parseBlockedNote(text); ok {
 		return true
 	}
 	if slices.ContainsFunc(coopLogNotes, func(prefix string) bool { return strings.HasPrefix(text, prefix) }) {

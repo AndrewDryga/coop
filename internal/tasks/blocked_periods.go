@@ -1,0 +1,149 @@
+package tasks
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// A task waits for a person while its folder sits in 50_blocked/. MoveTaskDir notes the time of each
+// move in and out in the task's log.md, so how long the task waited outlives the answer. Every path
+// that blocks or unblocks a task moves its folder through MoveTaskDir, so none can forget the note.
+
+const (
+	blockedAtNote   = "Blocked at "   // "Blocked at <RFC 3339 time> on question <n>"
+	unblockedAtNote = "Unblocked at " // "Unblocked at <RFC 3339 time>"
+	onQuestion      = " on question "
+)
+
+// BlockedPeriod is one stretch a task spent in 50_blocked/ waiting for a person, read from the notes
+// in its log.md. Question is the decision.md question it waited on first, counting from 1. Until is
+// zero while the task still waits.
+type BlockedPeriod struct {
+	Question int       `json:"question"`
+	Since    time.Time `json:"since"`
+	Until    time.Time `json:"until,omitzero"`
+}
+
+// blockedEvent is one note: a move into blocked (blocked, with its question) or out of it.
+type blockedEvent struct {
+	at       time.Time
+	blocked  bool
+	question int
+}
+
+// parseBlockedNote reads one log.md note, without its "- ", as a move into or out of blocked. Only
+// the exact shapes noteBlockedMove writes count, so a line an agent wrote in its own words is never
+// read as one.
+func parseBlockedNote(note string) (blockedEvent, bool) {
+	if rest, ok := strings.CutPrefix(note, unblockedAtNote); ok {
+		at, err := time.Parse(time.RFC3339, rest)
+		return blockedEvent{at: at}, err == nil
+	}
+	rest, ok := strings.CutPrefix(note, blockedAtNote)
+	if !ok {
+		return blockedEvent{}, false
+	}
+	when, number, ok := strings.Cut(rest, onQuestion)
+	at, err := time.Parse(time.RFC3339, when)
+	question, numberErr := strconv.Atoi(number)
+	if !ok || err != nil || numberErr != nil || question < 1 || strconv.Itoa(question) != number {
+		return blockedEvent{}, false
+	}
+	return blockedEvent{at: at, blocked: true, question: question}, true
+}
+
+// blockedPeriods pairs the move notes in a log.md body into periods, in time order: a fork's copy of
+// the log comes back with the project's own notes after its lines. A move in while a period is open
+// starts nothing, as when the project accepts a block its fork's copy already noted, and a move out
+// with none open ends nothing. The last period is open when no move out followed it.
+func blockedPeriods(log string) []BlockedPeriod {
+	var events []blockedEvent
+	for _, line := range strings.Split(log, "\n") {
+		if note, ok := strings.CutPrefix(line, "- "); ok {
+			if event, ok := parseBlockedNote(note); ok {
+				events = append(events, event)
+			}
+		}
+	}
+	slices.SortStableFunc(events, func(a, b blockedEvent) int { return a.at.Compare(b.at) })
+	var periods []BlockedPeriod
+	open := false
+	for _, event := range events {
+		switch {
+		case event.blocked && !open:
+			periods = append(periods, BlockedPeriod{Question: event.question, Since: event.at.UTC()})
+			open = true
+		case !event.blocked && open:
+			periods[len(periods)-1].Until = event.at.UTC()
+			open = false
+		}
+	}
+	return periods
+}
+
+// stillBlocked reports whether the last of periods has not ended.
+func stillBlocked(periods []BlockedPeriod) bool {
+	return len(periods) > 0 && periods[len(periods)-1].Until.IsZero()
+}
+
+// noteBlockedMove notes in the log.md of the task folder dir that it moved into 50_blocked/ (blocked)
+// or out of it, at the clock's time. The move into blocked names the first open question of
+// decision.md, or 1 when none is open: each block writes its question after the move, and a new
+// round of questions starts at 1. A move in while a period is open and a move out with none open
+// write nothing, so a rollback that restored log.md leaves no stray note, and a task blocked before
+// Coop kept these notes gets no end it never had a start for. Best-effort, like Coop's other notes:
+// the move holds whether or not the note is written.
+func noteBlockedMove(dir string, blocked bool) {
+	root, err := OpenTaskMetadataRoot(dir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	log, _, err := readOptionalTaskMetadataFile(root, "log.md")
+	if err != nil || stillBlocked(blockedPeriods(string(log))) == blocked {
+		return
+	}
+	at := clock().UTC().Format(time.RFC3339)
+	if !blocked {
+		_ = appendTaskLogNoteIn(root, unblockedAtNote+at)
+		return
+	}
+	question := 1
+	if body, _, err := readOptionalTaskMetadataFile(root, "decision.md"); err == nil {
+		if i := slices.IndexFunc(parseDecisions(string(body)), func(s decisionSection) bool { return !s.Answered }); i >= 0 {
+			question = i + 1
+		}
+	}
+	_ = appendTaskLogNoteIn(root, fmt.Sprintf("%s%s%s%d", blockedAtNote, at, onQuestion, question))
+}
+
+// taskBlockedPeriods is the periods item spent blocked, from its log.md. Every block leaves a
+// decision.md, which Coop never removes, so a task without one was never blocked and its log is not
+// read. An open last period on a task that is not blocked now lost the note of its end; Coop does
+// not guess one, so that period is left out. A task blocked before Coop kept these notes has none.
+func taskBlockedPeriods(item Item) []BlockedPeriod {
+	if !item.HasDecision {
+		return nil
+	}
+	log, _, err := readOptionalTaskMetadataPath(filepath.Join(item.Dir, "log.md"))
+	if err != nil {
+		return nil
+	}
+	periods := blockedPeriods(string(log))
+	if stillBlocked(periods) && item.State != StateBlocked {
+		periods = periods[:len(periods)-1]
+	}
+	return periods
+}
+
+// openBlockedSince is when the period item still waits in began, or zero when none is recorded.
+func openBlockedSince(periods []BlockedPeriod) time.Time {
+	if !stillBlocked(periods) {
+		return time.Time{}
+	}
+	return periods[len(periods)-1].Since
+}

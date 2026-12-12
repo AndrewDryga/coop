@@ -526,6 +526,10 @@ Each task also has `priority` (`high`, `low`, or empty for a normal task), `labe
 `task.md` or `decision.md` last changed when it has none) and, when it is blocked, `decisions`:
 one entry per question in its `decision.md`, in order, with the `question`, `why`, `options` (a
 list of strings, one per option), `recommendation`, whether it is `answered`, and the `answer`. A
+task that was blocked has `blocked_periods`: one entry per time in `50_blocked/`, oldest first,
+with the `question` it waited on first (counting from 1), `since` and, once it was unblocked,
+`until`. They come from the lines co:op adds to the task's `log.md` as it moves the task into and
+out of `50_blocked/`, so a task blocked before those lines existed has none. A
 task that is not done has `standing`, which
 is where `coop tasks` lists it: its `section` (`now`, `stopped`, `needs_you`, `up_next`, or `merge`
 for a task its fork's merge stands for), a `reason` such as `working`, `claim_ended`,

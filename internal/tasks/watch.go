@@ -200,7 +200,11 @@ func mergeTasks(repo string, roots []string, snapshot ProjectSnapshot, now time.
 		}
 		switch task.Item.State {
 		case StateBlocked:
-			m.since = folderChanged(task.Item.Dir)
+			// When it was blocked, as its open period says; a task blocked before Coop noted the
+			// time has only its folder's.
+			if m.since = openBlockedSince(task.BlockedPeriods); m.since.IsZero() {
+				m.since = folderChanged(task.Item.Dir)
+			}
 			m.answered = answeredDecision(task.Item)
 		case StateDone:
 			if m.doneToday = changedSince(task.Item.Dir, midnight); m.doneToday {

@@ -2,12 +2,21 @@
 name: task-state-is-the-folder
 description: a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 subsystem: tasks
-sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/tasks/completion_checklist.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh, internal/tasks/reopen.go]
+sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/tasks/completion_checklist.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh, internal/tasks/reopen.go, internal/tasks/blocked_periods.go]
 updated: 2026-12-12
 ---
 A task is a folder, and its STATE is which directory it sits in: `00_todo/` `10_in_progress/`
 `50_blocked/` `99_done/` (the numeric prefix only sorts `ls` in lifecycle order). Moving the folder
 IS the state change — there is no status field.
+
+`MoveTaskDir` (`internal/tasks/cmd.go`) is the one move every path takes, so it also notes each move
+into or out of `50_blocked/` in the task's log.md with its UTC time (`noteBlockedMove` in
+`internal/tasks/blocked_periods.go`): `Blocked at <time> on question <n>`, naming the first open
+question of decision.md or 1, and `Unblocked at <time>`. The project snapshot pairs them into each
+task's `blocked_periods`, and a blocked task's standing counts from its open period. A move in while
+a period is open, and a move out with none open, note nothing, so a rollback that restored log.md
+leaves no stray line. A move that skips `MoveTaskDir` notes nothing: a hand `mv`, or
+`moveProjectedTask` on a fork's copy, which the project notes when it accepts the copy.
 
 Inside a box `coop` isn't installed. A loop work box and an interactive agent box in a plain
 checkout change state through the box's `coop-tasks` tools instead ([[in-box-task-channel]]); a
@@ -96,6 +105,9 @@ argument boundaries before extracting queue flags, then resolves task metadata b
 Git status; task paths still append last so route reasons and scope ordering stay stable.
 
 ## Changelog
+- 2026-12-12 — `MoveTaskDir` notes each move into or out of blocked with its time, read back as
+  `blocked_periods` (task 2026-12-12-record-when-a-task-was-blocked-and-when-it-was-a). Checked
+  against cmd.go, blocked_periods.go, snapshot.go and watch.go.
 - 2026-12-12 — `COOP_REPO` retired; only an override Coop's own code sets reaches a queue outside Git (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-12 — a tolerated trailer is journaled only into the folder named exactly (task
   2026-12-12-resolve-a-commit-trailer-s-task-id-only-by-its-e).

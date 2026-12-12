@@ -68,6 +68,9 @@ type ProjectTaskSnapshot struct {
 	Subtasks  []TaskSubtask  `json:"subtasks"`
 	UpdatedAt time.Time      `json:"updated_at"`          // Item.Updated
 	Decisions []TaskDecision `json:"decisions,omitempty"` // a blocked task's questions, in decision.md's order
+	// BlockedPeriods are the times the task waited in blocked for a person, oldest first, as its
+	// log.md notes them (blocked_periods.go).
+	BlockedPeriods []BlockedPeriod `json:"blocked_periods,omitempty"`
 	// Standing is where coop tasks puts a task that is not done, and why.
 	Standing *TaskStanding `json:"standing,omitempty"`
 	// ClosingCommits are a done task's commits with its Coop-Task trailer, newest first. coop
@@ -389,7 +392,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore, NeedsHost: item.NeedsHost,
 				Screenshots: taskScreenshots(item.Dir),
 				Priority:    taskPriority(item), Labels: nonNil(item.Labels), Subtasks: taskSubtasks(item),
-				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(item),
+				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(item), BlockedPeriods: taskBlockedPeriods(item),
 			}
 			key := snapshotTaskKey("", "", root, item.ID)
 			// The item was just read from this tree, so its owner record is checked against it
