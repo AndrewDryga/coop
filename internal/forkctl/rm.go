@@ -226,6 +226,30 @@ func NoSuchFork(name string) *ui.UsageError {
 	}
 }
 
+// ForkWorkspace is the lookup of every command that acts on one fork by name: it returns the fork's
+// folder, or the refusal to show before any Git command runs in it. A folder that is missing or holds
+// only empty folders (forkspace.WorkspaceGone) is no fork, unless the fork's generation record stays
+// (forkspace.PartlyRemoved): then its removal stopped partway, and the refusal names coop fork rm, as
+// coop fork ls does. Both refusals are rejected input (exit 2).
+func ForkWorkspace(repo, name string) (string, *ui.UsageError) {
+	ws := forkspace.Workspace(repo, name)
+	switch {
+	case pathExists(ws) && !forkspace.WorkspaceGone(repo, name):
+		return ws, nil
+	case forkspace.PartlyRemoved(repo, name):
+		return "", partlyRemovedFork(name)
+	}
+	return "", NoSuchFork(name)
+}
+
+// partlyRemovedFork refuses fork name, whose removal stopped partway, with the command that finishes it.
+func partlyRemovedFork(name string) *ui.UsageError {
+	return &ui.UsageError{
+		Headline: "Fork " + name + " was only partly removed",
+		Rows:     [][2]string{{"Finish removing it:", "coop fork rm " + name}},
+	}
+}
+
 // oneForkName returns the single fork name from the positionals, refusing anything else by the
 // shared rule (ui.ExtraArgument): a second name, since acting on only one and printing success is a
 // data-loss footgun (`fork rm a b` looks like it removed both), and a word starting with "-", which
@@ -660,8 +684,9 @@ func (c *Control) ForkRm(args []string) (int, error) {
 	}
 	if err := DestroyFork(c.rt, repo, name, originalWS, force, box.ConfigExposureRoots(c.cfg)...); err != nil {
 		if forkspace.WorkspaceGone(repo, name) {
-			return 1, ui.CommandFailed("Fork "+name+" was only partly removed", err.Error(),
-				[2]string{"Finish removing it:", "coop fork rm " + name})
+			refusal := partlyRemovedFork(name)
+			refusal.Cause, refusal.ExitCode = err.Error(), 1 // what stopped the removal, as ui.CommandFailed
+			return 1, refusal
 		}
 		return 1, err
 	}
@@ -797,9 +822,9 @@ func (c *Control) ForkPath(args []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	ws := forkspace.Workspace(repo, name)
-	if !pathExists(ws) {
-		return 2, NoSuchFork(name)
+	ws, refusal := ForkWorkspace(repo, name)
+	if refusal != nil {
+		return 2, refusal
 	}
 	fmt.Println(ws)
 	return 0, nil
@@ -824,9 +849,9 @@ func (c *Control) ForkOpenEditor(args []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	ws := forkspace.Workspace(repo, name)
-	if !pathExists(ws) {
-		return 2, NoSuchFork(name)
+	ws, refusal := ForkWorkspace(repo, name)
+	if refusal != nil {
+		return 2, refusal
 	}
 	if _, isolated, err := isolatedForkIdentity(repo, name); err != nil {
 		return 1, err

@@ -206,15 +206,10 @@ func (a *app) cmdFork(args []string) (int, error) {
 	}
 }
 
-// unknownForkErr refuses a bare fork name with no fork behind it: creating one needs the agent or
-// preset that will work in it. Every other fork command refuses a missing fork the same way.
-func unknownForkErr(name string) *ui.UsageError { return forkctl.NoSuchFork(name) }
-
-// missingACPForkErr refuses `coop fork <name> acp` for a fork that does not exist yet: an editor
-// session only uses a fork, so the refusal names the command that creates one. It keeps exit 1,
-// which an editor reports as a failed agent start.
-func missingACPForkErr(name string) error {
-	refusal := unknownForkErr(name)
+// acpForkRefusal is forkctl.ForkWorkspace's refusal for `coop fork <name> acp`: an editor session
+// only uses a fork, so the block names the command that creates the fork, or that finishes removing
+// it. It keeps exit 1, which an editor reports as a failed agent start.
+func acpForkRefusal(refusal *ui.UsageError) error {
 	refusal.ExitCode = 1
 	return refusal
 }
@@ -226,7 +221,9 @@ func forkVerbTypo(cfg *config.Config, args []string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	exists := pathExists(forkspace.Workspace(repo, args[0]))
+	_, refusal := forkctl.ForkWorkspace(repo, args[0])
+	// A partly removed fork is still the fork the name means: continuing it names its coop fork rm.
+	exists := refusal == nil || forkspace.PartlyRemoved(repo, args[0])
 	return forkVerbNearMiss(args, exists, preset.List(repo, cfg.GlobalPresetsDir()))
 }
 
@@ -504,9 +501,12 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 	}
 	ws := forkspace.Workspace(repo, fa.name)
 	// A bare name continues a fork. With no fork by that name there is nothing to continue, so say
-	// that and how to create one, rather than asking for a target as if the fork were there.
-	if !fa.agentSet && fa.preset == "" && forkspace.WorkspaceGone(repo, fa.name) {
-		return 2, unknownForkErr(fa.name)
+	// that and how to create one, or how to finish removing it, rather than asking for a target as if
+	// the fork were there.
+	if !fa.agentSet && fa.preset == "" {
+		if _, refusal := forkctl.ForkWorkspace(repo, fa.name); refusal != nil {
+			return 2, refusal
+		}
 	}
 	fa.isolated, err = forkBoundaryMode(repo, fa.name, fa.isolated, fa.fresh)
 	if err != nil {
@@ -1349,9 +1349,9 @@ func (a *app) forkACP(name string, rest []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	ws := forkspace.Workspace(repo, name)
-	if !pathExists(ws) {
-		return -1, missingACPForkErr(name)
+	ws, refusal := forkctl.ForkWorkspace(repo, name)
+	if refusal != nil {
+		return -1, acpForkRefusal(refusal)
 	}
 	workdir := ws
 	if sessionsvc.RunIDFromEnv() != "" {
@@ -1520,9 +1520,9 @@ func (a *app) forkACPTarget(name string) (agents.Target, string, error) {
 	if err != nil {
 		return agents.Target{}, "", err
 	}
-	ws := forkspace.Workspace(repo, name)
-	if !pathExists(ws) {
-		return agents.Target{}, "", missingACPForkErr(name)
+	ws, refusal := forkctl.ForkWorkspace(repo, name)
+	if refusal != nil {
+		return agents.Target{}, "", acpForkRefusal(refusal)
 	}
 	if saved := forkctl.ReadForkPreset(ws); saved != "" {
 		return agents.Target{}, saved, nil

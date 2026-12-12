@@ -224,9 +224,9 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	ws := forkspace.Workspace(repo, name)
-	if !pathExists(ws) {
-		return 2, NoSuchFork(name)
+	ws, refusal := ForkWorkspace(repo, name)
+	if refusal != nil {
+		return 2, refusal
 	}
 	if identity, isolated, err := isolatedForkIdentity(repo, name); err != nil {
 		return 1, err

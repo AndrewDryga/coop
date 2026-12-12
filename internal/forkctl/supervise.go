@@ -181,7 +181,7 @@ func (c *Control) DetachForkLoop(repo, name, agent string, tasks []string, crede
 		return -1, forkLockError(repo, name, err, "retry the original coop fork command")
 	}
 	defer unlock()
-	if !pathExists(forkspace.Workspace(repo, name)) {
+	if _, refusal := ForkWorkspace(repo, name); refusal != nil {
 		return 1, fmt.Errorf("fork %s was removed before its detached worker could start", name)
 	}
 	if err := requireNoWorkerLocked(repo, name); err != nil {
@@ -276,8 +276,8 @@ func (c *Control) ForkLogs(args []string) (int, error) {
 	}
 	var mu sync.Mutex
 	if name != "" {
-		if !pathExists(forkspace.Workspace(repo, name)) {
-			return 2, NoSuchFork(name) // not a silent exit 0
+		if _, refusal := ForkWorkspace(repo, name); refusal != nil {
+			return 2, refusal // not a silent exit 0
 		}
 		if task != "" {
 			return c.forkTaskLog(repo, name, task, follow)

@@ -3,7 +3,7 @@ name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
 sources: [internal/forkspace/state_root.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
@@ -322,10 +322,10 @@ through the forks folder's handle, a shell is removed, and anything else is kept
 `coop fork rm <name> --force`. `RemoveRemainsLocked` purges the staged tree, removes an empty forks
 folder, the fork's git view (keyed by the resolved forks folder path, so it is found with the
 workspace gone) and the fork's records; the caller removes the generation record and the lock last.
-A name with no generation record is a fork to rm only when `HasRemains` finds a shell, a staged tree,
-its `.pid` or `.lock`, or a record that `RemoveLeftoverRecordsLocked` removes; both read the one
-`leftoverRecordSuffixes` list (log, attempt marks, continue note, last check run), so a new per-fork
-record added there is both removed and found. Things write into a fork's `.git` without its
+A name with no generation record is a fork to rm only when `HasRemains` finds a shell, a staged
+tree, its `.pid` or `.lock`, or a record that `RemoveLeftoverRecordsLocked` removes; both read the
+one `leftoverRecordSuffixes` list (log, attempt marks, continue note, last check run), so a new
+per-fork record added there is both removed and found. Things write into a fork's `.git` without its
 lifecycle lock: a box's bind mount can make a removed path again, and a `coop status` or `coop
 fork ls` read could create `index.lock` until Coop's reads through the git view stopped refreshing
 the index ([[trusted-git-view]]). A delete in place that such a writer stopped partway left a
@@ -341,11 +341,15 @@ with a generation record is `forkspace.PartlyRemoved`: `partly-removed` with `co
 (`forkStatus.PartlyRemoved`, ranked below the running, box and landing states), offered by rm's
 completion (`PartlyRemovedNames`), and its unmatched generation binding is no problem in the
 status or the project snapshot. A gone fork that only another record names gets no rm advice,
-since `coop fork rm` may find nothing of it to remove. `WorkspaceFolders` keeps shells for status
-container matching, since a box can still have one mounted. `RecoverOrphanedGenerationLocked`
-accepts a shell and purges the name's staged trees before `RequireForkNameAvailable`, which
-refuses them and names `coop fork rm`; a shell no generation claims it removes unless a box is on
-record for it. rm's early check is
+since `coop fork rm` may find nothing of it to remove. `forkctl.ForkWorkspace` is the one lookup of
+the commands that act on one fork by name (bare `coop fork <name>`, `acp`, `logs`, `merge` and its
+rechecks under the lock, `review`, `open`, `path`, the detached start): it refuses a gone fork
+before any Git command, with rm's partly-removed block for a `PartlyRemoved` one and `NoSuchFork`
+otherwise. `stop` and `rm` keep their own checks, as both act on a fork's records without its
+folder. `WorkspaceFolders` keeps shells for status container matching, since a box can still have
+one mounted. `RecoverOrphanedGenerationLocked` accepts a shell and purges the name's staged trees
+before `RequireForkNameAvailable`, which refuses them and names `coop fork rm`; a shell no
+generation claims it removes unless a box is on record for it. rm's early check is
 `RequireNoNameReservation` only, and under the lock it purges the name's staged trees before
 `RequireForkNameAvailable`, so it finishes an earlier discard. A shell is removed by `rmdir` only,
 so a file that appears in it fails the removal instead of going. `refuseForkBoxes` refuses rm
@@ -440,6 +444,8 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-12 — one-name fork commands look the fork up through `forkctl.ForkWorkspace`, which
+  refuses a gone fork before Git (task 2026-12-11-refuse-one-name-fork-commands-on-an-empty-folder).
 - 2026-12-11 — `Names` leaves a shell out (`WorkspaceFolders` keeps it for container matching), and
   a gone fork with a generation record is `partly-removed` (`PartlyRemoved`), which rm's
   completion offers; assignment, execution and reservation records also list a gone fork (task

@@ -613,6 +613,54 @@ func TestForkOverAnEmptyShellMakesANewFork(t *testing.T) {
 	}
 }
 
+// A fork whose removal stopped partway, with its folder gone or holding only empty folders while its
+// generation record stays, is still the fork its name means: a bare coop fork <name> and coop fork
+// <name> acp refuse it with the command that finishes removing it (acp with exit 1, which an editor
+// reports as a failed start), even for a name like lss that is near a fork command. A folder of empty
+// folders with no generation record is no fork, so lss is then taken for a mistyped coop fork ls.
+func TestForkCommandsNameTheRmOfAPartlyRemovedFork(t *testing.T) {
+	repo := initRepo(t)
+	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+	ws := forkspace.Workspace(repo, "lss")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := forkspace.LockState(repo, "lss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = forkspace.EnsureGenerationLocked(repo, "lss")
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range []bool{true, false} {
+		if err := os.RemoveAll(ws); err != nil {
+			t.Fatal(err)
+		}
+		if shell {
+			if err := os.MkdirAll(filepath.Join(ws, ".git", "objects"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const want = "Fork lss was only partly removed — Finish removing it: coop fork rm lss"
+		for _, tc := range []struct {
+			args []string
+			code int
+		}{{[]string{"lss"}, 2}, {[]string{"lss", "acp"}, 1}} {
+			if code, err := a.cmdFork(tc.args); code != tc.code || err == nil || err.Error() != want || refusalExit(err) != tc.code {
+				t.Errorf("shell %v: coop fork %s = (%d, %v), want (%d, %q)", shell, strings.Join(tc.args, " "), code, err, tc.code, want)
+			}
+		}
+	}
+	if err := os.Remove(forkspace.GenerationPath(repo, "lss")); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := a.cmdFork([]string{"lss"}); code != 2 || err == nil || !strings.Contains(err.Error(), "coop fork ls") || strings.Contains(err.Error(), "partly removed") {
+		t.Errorf("coop fork lss over empty folders = (%d, %v), want the mistyped-command refusal", code, err)
+	}
+}
+
 // A brand-new fork whose first start stops before the agent runs (here at network admission) is
 // kept, as before, but coop fork ls says it never started and why, instead of calling it idle.
 func TestForkFirstStartThatStopsShortIsShownAsNeverStarted(t *testing.T) {

@@ -492,7 +492,9 @@ and shell completion do not treat it as a fork, <code>rm</code> removes it with 
 <code>--force</code>, and <code>coop fork &lt;name&gt; &lt;target&gt;</code> makes a new fork in its place. A deletion first moves the
 fork&#39;s folder away from its name. If the deletion stops partway, <code>coop fork ls</code> shows the fork as
 <code>partly removed</code> (<code>partly-removed</code> with <code>--json</code>), and shell completion offers its name after
-<code>coop fork rm</code>; run <code>coop fork rm &lt;name&gt;</code> again to finish it.</p>
+<code>coop fork rm</code>; run <code>coop fork rm &lt;name&gt;</code> again to finish it. Until then, <code>coop fork &lt;name&gt;</code> and
+<code>coop fork logs</code>, <code>merge</code>, <code>review</code>, <code>open</code> and <code>path</code> with its name refuse it and name that
+command.</p>
 <p>co:op keeps each project&#39;s fork records in its private state until you delete the forks, so a
 repository you delete without <code>coop fork rm</code> leaves its records. To remove them, run this at a
 terminal, from any folder:</p>

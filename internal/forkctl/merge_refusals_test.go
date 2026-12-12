@@ -78,6 +78,81 @@ func TestEveryForkCommandRefusesAMissingForkInOneBlock(t *testing.T) {
 	}
 }
 
+// A fork whose removal stopped partway, with its folder gone or holding only empty folders while its
+// generation record stays, is refused by every command that acts on it by name with coop fork ls's
+// advice, before any Git command runs in the folder, and coop fork rm still finishes it. A folder of
+// empty folders that no generation record names is no fork.
+func TestEveryForkCommandRefusesAPartlyRemovedForkInOneBlock(t *testing.T) {
+	partly := partlyRemovedFork("partway")
+	if partly.Headline != "Fork partway was only partly removed" || !slices.Equal(partly.Rows, [][2]string{
+		{"Finish removing it:", "coop fork rm partway"}}) {
+		t.Fatalf("the partly-removed block = %#v", partly)
+	}
+	for _, tc := range []struct {
+		name              string
+		shell, generation bool
+		want              *ui.UsageError
+	}{
+		{"shell", true, true, partly},
+		{"missing", false, true, partly},
+		{"shell without a generation record", true, false, NoSuchFork("partway")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := initRepo(t)
+			ws, _ := boundForkWithNotes(t, repo, "partway")
+			if err := os.RemoveAll(ws); err != nil {
+				t.Fatal(err)
+			}
+			objects := filepath.Join(ws, ".git", "objects")
+			if tc.shell {
+				if err := os.MkdirAll(objects, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.generation {
+				if err := os.Remove(forkspace.GenerationPath(repo, "partway")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			parent := parentFingerprint(t, repo)
+			c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+			for name, run := range map[string]func() (int, error){
+				"path":   func() (int, error) { return c.ForkPath([]string{"partway"}) },
+				"open":   func() (int, error) { return c.ForkOpenEditor([]string{"partway"}) },
+				"review": func() (int, error) { return c.ForkReview([]string{"partway"}) },
+				"merge":  func() (int, error) { return c.ForkMerge([]string{"partway", "--yes"}) },
+				"logs":   func() (int, error) { return c.ForkLogs([]string{"partway"}) },
+			} {
+				var code int
+				var err error
+				out := captureStdout(t, func() { code, err = run() })
+				block := requireBlock(t, code, err, 2)
+				if block.Headline != tc.want.Headline || !slices.Equal(block.Rows, tc.want.Rows) || block.ExitCode != 0 || out != "" {
+					t.Errorf("fork %s partway = %#v and printed %q, want the block of %#v", name, block, out, tc.want)
+				}
+			}
+			// Git run in the folder would have written in it, or named it in its error.
+			if entries, err := os.ReadDir(filepath.Join(ws, ".git")); tc.shell && (err != nil || len(entries) != 1) {
+				t.Errorf("the empty folders changed: %v, %v", entries, err)
+			}
+			if parentFingerprint(t, repo) != parent {
+				t.Error("a refused command changed the parent")
+			}
+
+			var code int
+			var err error
+			captureStderr(t, func() { code, err = c.ForkRm([]string{"partway", "--yes"}) })
+			if code != 0 || err != nil || pathExists(ws) {
+				t.Fatalf("coop fork rm partway = (%d, %v), folder left: %v", code, err, pathExists(ws))
+			}
+			// A generation record removed by hand leaves its anchor, which no removal of Coop's does.
+			if left := forkRemains(t, repo, "partway"); tc.generation && len(left) > 0 {
+				t.Fatalf("coop fork rm exited 0 and left: %q", left)
+			}
+		})
+	}
+}
+
 // A fork whose agent is still in its box says so in plain words and how to go on, not the registry's
 // sandbox id, and the merge changes nothing: not the parent, not the fork.
 func TestForkMergeSaysAForkIsStillRunning(t *testing.T) {

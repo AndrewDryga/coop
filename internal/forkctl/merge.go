@@ -561,8 +561,8 @@ func fetchForkForMerge(repo, ws, name string) error {
 		return err
 	}
 	defer unlock()
-	if !pathExists(ws) {
-		return NoSuchFork(name)
+	if _, refusal := ForkWorkspace(repo, name); refusal != nil {
+		return refusal
 	}
 	// Refused here, before the merge's header: a shallow history makes its commit count meaningless.
 	if err := RefuseShallowFork(ws, name); err != nil {
@@ -736,17 +736,17 @@ func (c *Control) noteRebasing(target string) {
 // replay and task authority inspection. Single-fork merge gives an empty fork a no-op landing
 // approval, which cleanup validation also uses.
 func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (outcome mergeOutcome, retErr error) {
-	ws := forkspace.Workspace(repo, name)
-	if !pathExists(ws) {
-		return mergeOutcome{}, NoSuchFork(name)
+	ws, refusal := ForkWorkspace(repo, name)
+	if refusal != nil {
+		return mergeOutcome{}, refusal
 	}
 	unlock, err := lockForkForMerge(repo, name)
 	if err != nil {
 		return mergeOutcome{}, err
 	}
 	defer unlock()
-	if !pathExists(ws) {
-		return mergeOutcome{}, NoSuchFork(name)
+	if _, refusal := ForkWorkspace(repo, name); refusal != nil {
+		return mergeOutcome{}, refusal
 	}
 	if identity, isolated, err := isolatedForkIdentity(repo, name); err != nil {
 		return mergeOutcome{}, err
@@ -1195,8 +1195,8 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 		}
 	} else if err := CheckWorkerStateFormat(repo, name); err != nil {
 		return 1, err
-	} else if !pathExists(forkspace.Workspace(repo, name)) {
-		return 2, NoSuchFork(name) // before a dirty tree or a confirmation asks about it
+	} else if _, refusal := ForkWorkspace(repo, name); refusal != nil {
+		return 2, refusal // before a dirty tree or a confirmation asks about it
 	}
 	if all {
 		for _, n := range names {
@@ -1228,9 +1228,9 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 	if all {
 		return c.forkMergeAll(repo, names, img, force, yes)
 	}
-	ws := forkspace.Workspace(repo, name) // name is non-empty here (the !all && name=="" check above returned)
-	if !pathExists(ws) {
-		return 2, NoSuchFork(name)
+	ws, refusal := ForkWorkspace(repo, name) // name is non-empty here (the !all && name=="" check above returned)
+	if refusal != nil {
+		return 2, refusal
 	}
 	// Rebasing/deleting a fork whose loop is still mid-iteration corrupts the in-flight work and
 	// orphans the worker. Stop the loop first.
