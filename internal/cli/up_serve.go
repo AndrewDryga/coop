@@ -21,8 +21,8 @@ import (
 // rules name on its own private network, which turns the host URLs coop up would print off, and an
 // offline box reaches none, so for those the launch alone decides which services run.
 
-// upServe starts the services, then runs the dev server until it stops.
-func (a *app) upServe(repo string, p *project.Project) (int, error) {
+// upServe starts the services, then runs the dev server until it stops, or under watch until Ctrl-C.
+func (a *app) upServe(repo string, p *project.Project, watch bool) (int, error) {
 	argv, err := serveCommand(p)
 	if err != nil {
 		return 1, err
@@ -34,6 +34,14 @@ func (a *app) upServe(repo string, p *project.Project) (int, error) {
 	access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo)
 	if err != nil {
 		return 1, err
+	}
+	if watch {
+		// Every start would refuse until a person approves, so say it once rather than at each restart.
+		if access.Pending != nil {
+			return 1, reported("The network rules are waiting for approval", access.Pending.Sentence(),
+				"Run coop approve, then run coop up --serve --watch again.")
+		}
+		return a.upServeWatch(repo, p, argv, access.Mode == egress.Open)
 	}
 	if access.Mode == egress.Open {
 		if code, err := a.upServices(repo, p, true); code != 0 || err != nil {

@@ -789,6 +789,42 @@ starts no services.
 variables or `&&`, put the steps in a script, or use `bash -c '...'`. It must be one line of at
 most 4096 bytes.
 
+To keep the dev server running while its setup changes, add `--watch`:
+
+```bash
+coop up --serve --watch
+```
+
+With `--watch`, co:op starts the command again when one of these changes:
+
+- the box's build files: the Dockerfile, `.tool-versions` and the files a project Dockerfile's
+  build reads. In an open project, co:op rebuilds the box first, as `coop build --egress open`
+  does. A filtered project's box runs only a build you approved, so after a change the launch
+  asks you to run `coop build --egress filtered`, and co:op tries again until the build is there.
+- the Compose file. In an open project, co:op starts the services again first, as `coop up` does.
+  A filtered box starts its services itself.
+- a file that matches one of the `serve.watch` globs:
+
+  ```yaml
+  serve:
+    ports: [3000]
+    command: npm run dev -- --host 0.0.0.0
+    watch: [config/*.json, .env.local]
+  ```
+
+  Globs are relative to the repository. `*` matches within one folder and `**` across folders.
+  co:op checks the files every 2 seconds, or less often when one check takes longer than a fifth
+  of a second. It follows no symlink and looks at no more than 10,000 files and folders. Up to 32
+  globs are allowed.
+
+co:op also starts the command again after it crashes: 1 second later, then twice as long after
+each crash, up to 30 seconds. A run that lasted a minute resets the delay. A command that exits
+with status 0, or that a signal stopped, such as `coop stop`, starts again on the next change.
+Your dev server reloads application code itself; `--watch` doesn't watch the source.
+
+Under `--watch`, the command gets no terminal input, so Ctrl-C reaches co:op. co:op stops the box
+as `coop stop` does and exits with status 130. The services keep running.
+
 ## Keeping the box current
 
 ```bash

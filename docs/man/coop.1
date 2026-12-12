@@ -1721,7 +1721,7 @@ EXAMPLES
 coop up: start this project's services and dev server
 
 Usage:
-  coop up [--serve]
+  coop up [--serve [--watch]]
 
   Starts the services in .agent/compose.yml, or the file set as box.compose in
   .agent/project.yaml, and waits until they are ready. Agents reach each
@@ -1734,15 +1734,24 @@ OPTIONS
            running. The exit status is the command's. In a filtered project
            the box starts the services its approved rules name instead; in
            an offline project, none.
+  --watch  with --serve, run the command again when the box's build files,
+           the Compose file or a file serve.watch matches changes, and after
+           it crashes: 1 second later, then twice as long each time, up to
+           30 seconds. In an open project Coop first rebuilds the box or
+           starts the services again. The command reads no terminal input.
+           Ctrl-C stops it, with exit status 130.
 
 DEV SERVER: .agent/project.yaml
   serve:
-    ports: [5173]                        # published at stable host ports
-    command: npm run dev -- --host 0.0.0.0
+    ports: [5173]                           # published at stable host ports
+    command: npm run dev -- --host 0.0.0.0  # run in a box
+    watch: [config/*.json]                  # restart on these with --watch
 
   The command is split into words like gate:, never run by a shell; for
   shell syntax, use bash -c '...'. The box gets each port's host URL in
-  COOP_SERVE_URL_<port> and prints the URLs as it starts.
+  COOP_SERVE_URL_<port> and prints the URLs as it starts. serve.watch globs
+  are relative to the repository: * matches within a folder, ** across
+  folders.
 
 APPROVALS
   Coop asks at a terminal before a service may read a hidden secret file

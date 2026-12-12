@@ -885,6 +885,40 @@ starts no services.</p>
 <p><code>serve.command</code> is split into words like <code>gate:</code> and never runs through a shell. For pipes,
 variables or <code>&amp;&amp;</code>, put the steps in a script, or use <code>bash -c &#39;...&#39;</code>. It must be one line of at
 most 4096 bytes.</p>
+<p>To keep the dev server running while its setup changes, add <code>--watch</code>:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Running the dev server yourself code example" tabindex="0"><code class="language-bash">coop up --serve --watch
+</code></pre></div>
+<p>With <code>--watch</code>, co:op starts the command again when one of these changes:</p>
+<ul>
+<li>
+<p>the box&#39;s build files: the Dockerfile, <code>.tool-versions</code> and the files a project Dockerfile&#39;s
+build reads. In an open project, co:op rebuilds the box first, as <code>coop build --egress open</code>
+does. A filtered project&#39;s box runs only a build you approved, so after a change the launch
+asks you to run <code>coop build --egress filtered</code>, and co:op tries again until the build is there.</p>
+</li>
+<li>
+<p>the Compose file. In an open project, co:op starts the services again first, as <code>coop up</code> does.
+A filtered box starts its services itself.</p>
+</li>
+<li>
+<p>a file that matches one of the <code>serve.watch</code> globs:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Running the dev server yourself code example" tabindex="0" data-copy-source=""><code class="language-yaml">serve:
+  ports: [3000]
+  command: npm run dev -- --host 0.0.0.0
+  watch: [config/*.json, .env.local]
+</code></pre></div>
+<p>Globs are relative to the repository. <code>*</code> matches within one folder and <code>**</code> across folders.
+co:op checks the files every 2 seconds, or less often when one check takes longer than a fifth
+of a second. It follows no symlink and looks at no more than 10,000 files and folders. Up to 32
+globs are allowed.</p>
+</li>
+</ul>
+<p>co:op also starts the command again after it crashes: 1 second later, then twice as long after
+each crash, up to 30 seconds. A run that lasted a minute resets the delay. A command that exits
+with status 0, or that a signal stopped, such as <code>coop stop</code>, starts again on the next change.
+Your dev server reloads application code itself; <code>--watch</code> doesn&#39;t watch the source.</p>
+<p>Under <code>--watch</code>, the command gets no terminal input, so Ctrl-C reaches co:op. co:op stops the box
+as <code>coop stop</code> does and exits with status 130. The services keep running.</p>
 </section><section class="doc-section reference-section" id="keeping-the-box-current"><h2>Keeping the box current</h2>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Keeping the box current code example" tabindex="0"><code class="language-bash">coop update              # the binary, then the project&#39;s box image
 coop update --self-only  # only the coop binary

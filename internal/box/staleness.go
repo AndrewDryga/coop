@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -98,6 +99,27 @@ func StaleImageInputs(cfg *config.Config, repo, img string) bool {
 		return false
 	}
 	return strings.TrimSpace(string(stored)) != hash
+}
+
+// BuildInputsDigest is one digest of what a build of repo's box image reads: the box Dockerfile and
+// .tool-versions (inputsHash) and, with a project Dockerfile, the build context as a filtered build's
+// review digests it, copied scripts included. `coop up --serve --watch` compares it between polls.
+func BuildInputsDigest(ctx context.Context, repo string) (string, error) {
+	h := sha256.New()
+	hash, _ := inputsHash(repo)
+	h.Write([]byte(hash + "\x00"))
+	if filteredProjectDockerfile(repo) != "" {
+		entries, err := buildContextSelection(ctx, repo)
+		if err != nil {
+			return "", err
+		}
+		tree, err := contextDigest(ctx, repo, entries, nil)
+		if err != nil {
+			return "", err
+		}
+		h.Write([]byte(tree))
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // The shared base gets a second stamp: which coop version built it and a hash of the box

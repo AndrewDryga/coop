@@ -115,7 +115,7 @@ func touchedSubprojects(subprojects, scope []string) []string {
 func firstMatch(globs, scope []string) (glob, scopePath string, ok bool) {
 	for _, g := range globs {
 		for _, sp := range scope {
-			if matchGlob(g, sp) {
+			if MatchGlob(g, sp) {
 				return g, sp, true
 			}
 		}
@@ -123,9 +123,10 @@ func firstMatch(globs, scope []string) (glob, scopePath string, ok bool) {
 	return "", "", false
 }
 
-// matchGlob reports whether the slash-path name matches pattern, supporting `*` within a segment
+// MatchGlob reports whether the slash-path name matches pattern, supporting `*` within a segment
 // (via path.Match) and `**` across zero or more segments. Both are cleaned to slash form first.
-func matchGlob(pattern, name string) bool {
+// context: globs and serve.watch share it, so one glob means the same in both.
+func MatchGlob(pattern, name string) bool {
 	return matchSegments(strings.Split(path.Clean(pattern), "/"), strings.Split(path.Clean(name), "/"))
 }
 

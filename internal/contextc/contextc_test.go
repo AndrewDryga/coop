@@ -29,8 +29,8 @@ func TestMatchGlob(t *testing.T) {
 		{"portal//*.ex", "portal/x.ex", true},
 	}
 	for _, c := range cases {
-		if got := matchGlob(c.pat, c.name); got != c.want {
-			t.Errorf("matchGlob(%q, %q) = %v, want %v", c.pat, c.name, got, c.want)
+		if got := MatchGlob(c.pat, c.name); got != c.want {
+			t.Errorf("MatchGlob(%q, %q) = %v, want %v", c.pat, c.name, got, c.want)
 		}
 	}
 }

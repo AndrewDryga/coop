@@ -27,19 +27,24 @@ import (
 // the file and the exact violation rather than retrying around it.
 
 // upSyntax is coop up's usage line, and upOptions the options a mistyped one is measured against.
-const upSyntax = "coop up [--serve]"
+const upSyntax = "coop up [--serve [--watch]]"
 
-var upOptions = []string{"--serve"}
+var upOptions = []string{"--serve", "--watch"}
 
 func (a *app) cmdUp(args []string) (int, error) {
-	serve := false
+	serve, watch := false, false
 	for _, arg := range args {
 		switch arg {
 		case "--serve":
 			serve = true
+		case "--watch":
+			watch = true
 		default:
 			return 2, extraArgErr(arg, "coop up", upSyntax, upOptions)
 		}
+	}
+	if watch && !serve {
+		return 2, ui.OptionNeedsAnother("--watch", "--serve", "coop up")
 	}
 	repo, p, err := loadProject(a.cfg.RepoOverride)
 	if err != nil {
@@ -48,7 +53,7 @@ func (a *app) cmdUp(args []string) (int, error) {
 	if !serve {
 		return a.upServices(repo, p, false)
 	}
-	return a.upServe(repo, p)
+	return a.upServe(repo, p, watch)
 }
 
 // upServices starts this project's Compose services and prints their URLs. For coop up --serve a
