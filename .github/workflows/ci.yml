@@ -73,7 +73,7 @@ jobs:
   check:
     name: check
     if: always()
-    needs: [checks, doctor, review-writes, image-vuln]
+    needs: [checks, doctor, network-runtime, review-writes, image-vuln]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -81,7 +81,7 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          if [ "$RESULTS" != 'success success success success' ]; then
+          if [ "$RESULTS" != 'success success success success success' ]; then
             echo "Every needed job must succeed; their results: $RESULTS"
             exit 1
           fi
@@ -120,6 +120,29 @@ jobs:
         run: make box-runtime-e2e
         env:
           COOP_RUNTIME: ${{ matrix.runtime }}
+
+  # The filtered-network suite the published support matrix rests on. It needs Docker, so it stays
+  # out of `make check`. It runs through the live qualification, which fails on a skip outside
+  # tools/livequal/allow-linux.txt, so a runner that cannot run a test fails instead of passing.
+  network-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/staticcheck.mod
+            tools/staticcheck.sum
+      - name: filtered-network enforcement at the Docker boundary
+        run: make live-qualification QUALIFY_SUITES=network-runtime-e2e OUT="$RUNNER_TEMP/network-qualification"
 
   # Unit tests pin the mount arguments, but this boundary matters at runtime: the whole repository,
   # including task queues, stays read-only during report-only review. Keep it separate

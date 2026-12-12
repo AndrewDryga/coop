@@ -3,7 +3,7 @@ name: local-development-checks
 description: explicit local check scopes, reverse-consumer guard and conservative broad fallback
 subsystem: development
 sources: [Makefile, docs_selection_test.go, tools/testshard/main.go, internal/local_checks_test.go, release_test.go, runtime_selection_test.go, live_selection_test.go, AGENTS.md, CONTRIBUTING.md, .agent/project.yaml, internal/testutil/procharness/binaries.go, internal/testutil/procharness/binaries_test.go, internal/testutil/procharness/stdio.go, internal/testutil/procharness/capture.go, internal/testutil/gitrepo/committed.go, internal/scaffold/adapter_manifest_test.go, internal/scaffold/scaffold_test.go, .github/workflows/ci.yml]
-updated: 2026-12-02
+updated: 2026-12-11
 ---
 
 `make check-local SCOPE=<owner>` has explicit rules/docs and six Go scopes: agent, runtime,
@@ -47,7 +47,8 @@ process benchmarks or live models. A local scope pass is not the completed broad
 
 No scope and no `make check` owner needs a container runtime. CI's doctor job runs `make doctor`
 and `make box-runtime-e2e`, its review-writes job `make review-writes-e2e`; the filtered-network
-suite, `make network-runtime-e2e`, is never in `make check` and not yet in CI ([[restricted-networking]]).
+suite, `make network-runtime-e2e`, is never in `make check`; CI's network-runtime job runs it through
+`make live-qualification` ([[restricted-networking]]).
 Runtime targets pick tests by -run pattern, so `runtime_selection_test.go` (in `make check`) fails
 on a boxruntimee2e, networkruntimee2e, reviewwritee2e or acpe2e test no target runs: none whose own
 -tags build its file, that lists its package and whose pattern matches it. A subprocess helper
@@ -116,3 +117,4 @@ large-output pager, HTTP, session custody and failed-review owners remain.
 - 2026-10-14 — package-owned binary/seed reuse and abort-safe stdio/capture/lease helpers.
   Queued-frame, missing-close, missing-cleanup, output-limit and rune mutations fail the keepers.
   Production signal grace is unchanged; one real tool escalation owner remains.
+- 2026-12-11 — CI now runs the filtered-network suite in its network-runtime job.

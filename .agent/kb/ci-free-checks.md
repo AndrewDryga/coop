@@ -3,7 +3,7 @@ name: ci-free-checks
 description: Make-owned CI partitions, per-owner caches and a status-only required check
 subsystem: development
 sources: [Makefile, .github/workflows/ci.yml, .github/workflows/release.yml, release_test.go]
-updated: 2026-11-10
+updated: 2026-12-11
 ---
 
 CI runs each Make owner in the Makefile's `CI_OWNERS` on its own runner: static, unit (with only
@@ -13,7 +13,9 @@ race suite as three (every package but `internal/sessionsvc`, then that package 
 A shard pair's `-run` and `-skip` share one pattern, so no test falls outside both; a release
 test keeps each side non-empty. Ordinary unit and race package batches stay capped at four.
 Local `make check` runs every owner but `check-unit` ([[local-development-checks]]).
-Docker doctor and review-writes remain unconditional runtime jobs. No live provider calls.
+Docker doctor, review-writes and network-runtime remain unconditional runtime jobs; network-runtime
+runs `make live-qualification QUALIFY_SUITES=network-runtime-e2e`, so a test that skips on the
+runner fails it unless `tools/livequal/allow-linux.txt` names the skip. No live provider calls.
 
 The static runner installs Make's npm pin under `$RUNNER_TEMP/npm` and adds its `bin` to
 `GITHUB_PATH` for later steps. Hosted runners can own their global npm modules directory while
@@ -55,3 +57,4 @@ publication. Related: [[local-development-checks]], [[release-qualification]].
   read the matrix from CI_OWNERS and hold each owner's cache steps; Make tests hold shard sides.
 - 2026-10-14 — created from the approved setup simplification; verified Make owners, raw-Git
   routing, actual aggregate execution and publisher isolation against the listed sources.
+- 2026-12-11 — added the network-runtime job to the runtime jobs the required check needs.

@@ -609,8 +609,8 @@ func TestEveryWorkflowJobIsBoundedAndCheckoutKeepsNoCredentials(t *testing.T) {
 func TestReleaseWorkflowQualification(t *testing.T) {
 	ci := readReleaseWorkflow(t, ".github/workflows/ci.yml")
 	release := readReleaseWorkflow(t, ".github/workflows/release.yml")
-	if len(ci.Jobs) != 5 {
-		t.Fatal("CI must contain exactly its free checks, aggregate, two runtime boundaries and image scanning")
+	if len(ci.Jobs) != 6 {
+		t.Fatal("CI must contain exactly its free checks, aggregate, three runtime boundaries and image scanning")
 	}
 	if len(release.Jobs) != 2 {
 		t.Error("release must have only qualification and its dependent publisher")
@@ -674,13 +674,13 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 			}
 		}
 	}
-	for _, job := range []string{"checks", "check", "doctor", "review-writes", "image-vuln"} {
+	for _, job := range []string{"checks", "check", "doctor", "network-runtime", "review-writes", "image-vuln"} {
 		if _, ok := ci.Jobs[job]; !ok {
 			t.Errorf("release qualification lost CI job %s", job)
 		}
 	}
 	aggregate := ci.Jobs["check"]
-	if !reflect.DeepEqual(aggregate.Needs, []any{"checks", "doctor", "review-writes", "image-vuln"}) || len(aggregate.Steps) != 1 {
+	if !reflect.DeepEqual(aggregate.Needs, []any{"checks", "doctor", "network-runtime", "review-writes", "image-vuln"}) || len(aggregate.Steps) != 1 {
 		t.Fatal("required status must account for every free and runtime job")
 	}
 	if !reflect.DeepEqual(aggregate.Steps[0].Env, map[string]string{"RESULTS": "${{ join(needs.*.result, ' ') }}"}) {

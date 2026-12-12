@@ -189,8 +189,8 @@ Qualification has two halves. The release half is the `networkruntimee2e`-tagged
 enforcement and denial evidence, a lost guard, every transport the grammar accepts and a killed
 run's recovery — and it is what the published support matrix rests on. `make network-runtime-e2e`
 runs it on Docker against a fresh owner-only store (or the one `COOP_NETWORK_TRIAL_STATE` names); it
-is never in `make check`, CI does not run it yet (backlog
-2026-10-15-run-the-network-runtime-test-suite-in-ci), and its fixture container has a fixed name, so
+is never in `make check`; CI's `network-runtime` job runs it through `make live-qualification`,
+which fails on a skip `tools/livequal/allow-linux.txt` does not name. Its fixture container has a fixed name, so
 one run per daemon. Credentialed providers through the gateway are the live
 `make provider-network-live-e2e-all`.
 The per-host half is `SetupNetwork`: it builds the pinned gateway and locked client images for the
@@ -644,3 +644,4 @@ direct runs and remote sessions consume one.
   written for the abandoned custody design. Verified against the sources above.
 - 2026-09-10 — TLS on any granted port: the capture set follows `TLSPorts`, ports come from
   SO_ORIGINAL_DST; refs refreshed (SupportedRule moved within snapshot.go).
+- 2026-12-11 — CI runs the release suite in its `network-runtime` job, through `make live-qualification`.

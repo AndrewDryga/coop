@@ -7,7 +7,7 @@ updated: 2026-12-11
 ---
 
 Release `ci` locally calls ci.yml from the event commit; its Make-owned broad checks, Docker
-doctor, Docker review-write and `image-vuln` jobs must succeed before the privileged publisher
+doctor, Docker review-write, network-runtime and `image-vuln` jobs must succeed before the privileged publisher
 starts (see [[supply-chain-checks]] for the image scan).
 Every checkout explicitly uses github.sha. CI remains contents-read only. It makes no live model
 calls and needs no live-provider run or version-specific waiver.
@@ -68,7 +68,7 @@ writes `qualification.log`, the whole output as `go test -v` prints it with make
 result, the last line each failed or skipped test logged, and the allow-list names that did not
 skip. A rerun into the same OUT replaces both files, so give each run its own folder and keep the
 files as they are; a log is evidence only for the version its summary names.
-`QUALIFY_SUITES=network-runtime-e2e` runs one suite, as CI's network job will.
+`QUALIFY_SUITES=network-runtime-e2e` runs one suite, as CI's network-runtime job does.
 
 A new skip on some runtime fails the qualification until the host is fixed or the test is named in
 that platform's list with the reason. The lists hold only skips that are by design: the child
@@ -113,3 +113,4 @@ that a live test in `internal/box` declares.
 - 2026-09-17 — Podman removed; the qualifying doctor job is Docker only.
 - 2026-09-06 — created from M01; verified workflow dependencies, tag/notes helper fixtures and
   pinned GoReleaser pipeline ordering. No repository settings change or public tag probe.
+- 2026-12-11 — the release also waits on CI's network-runtime job.
