@@ -596,7 +596,7 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return a.cmdInit(rest)
 	case "doctor":
 		return a.cmdDoctor(rest)
-	case "approve": // host-local: the one human-confirmed project access writer
+	case "approve": // host-local: the one project access writer, answered at a terminal or by --digest --yes
 		return a.cmdApprove(rest)
 	case "net": // host-wide: restricted networking setup (no project needed)
 		return a.cmdNet(rest)

@@ -978,9 +978,9 @@ partial record complete.
 ## Asking for access
 
 To give a project more network access, add the rule to `.agent/project.yaml` under
-`box.egress_rules`, then run `coop approve` in a terminal on the host. The file only requests
-access. co:op stores approval outside the repository, so editing or deleting the file can't widen
-access, and nothing inside the box can approve its own request. New runs use the approved rules,
+`box.egress_rules`, then run `coop approve` on the host. The file only requests access. co:op
+stores approval outside the repository, so editing or deleting the file can't widen access, and
+nothing inside the box can approve its own request. New runs use the approved rules,
 and a box that's already running keeps the rules it started with.
 
 A running editor session (`coop acp`) applies a new approval without reconnecting. Once no prompt
@@ -1046,6 +1046,46 @@ Plain `coop approve` doesn't allow any file exposure. With mount protection, a l
 hidden files that stay readable under another letter case. To review that permission as well, use
 `coop approve --case-exposure`. A run that uses eBPF protection keeps those files hidden without this
 approval. See [hiding secrets](secrets.md).
+
+### Approving from a program
+
+Without a terminal, `coop approve` asks nothing and saves nothing. A program on the host, such as
+an app that shows the review in its own window, uses two commands instead:
+
+```bash
+coop approve --json                     # print the review and its digest; saves nothing
+coop approve --digest <digest> --yes    # save that review
+```
+
+`coop approve --json` prints the review as one JSON document:
+
+| Field | Value |
+| --- | --- |
+| `pending` | `false` when nothing needs approval; the document then has no `digest` |
+| `why` | the reason the terminal prints under `Why approval is needed:` |
+| `approved` | the network approval a yes replaces, if there is one |
+| `approve` | the network approval a yes saves: `mode`, `rules`, the digest of each Compose service definition in `services`, `secrets` and `ssh` |
+| `file_access` | with `--case-exposure`, the paths a yes approves, exactly as saved |
+| `file_access_display` | the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as `\u200B`; show these |
+| `ssh_not_approved` | each `box.ssh` host a yes leaves out, and why |
+| `needs_terminal` | why only `coop approve` in a terminal can answer this review; `--yes` refuses it |
+| `services_need_rules` | with nothing pending, why a filtered box can't start because its services have no rules |
+| `digest` | a SHA-256 of everything a yes saves |
+
+`coop approve --digest <digest> --yes` saves the review only if its digest is still `<digest>`. If
+nothing is pending any more, or the project's request, the saved approval or the file access
+changed since, it saves nothing and exits `1`. Run `coop approve --json` again to see the new
+review. Pass `--case-exposure` to both commands or to neither.
+
+The second command saves only what the digest covers, so these stay with `coop approve` in a
+terminal:
+
+- adding rules for project services that have none, which writes `.agent/project.yaml`
+- `box.ssh` hosts whose host keys co:op reads from the server after the yes, or that need a new
+  client key
+- a project or file path that is not valid UTF-8, which JSON can't carry exactly
+
+Any program that runs as you on the host can use these commands. A box can't.
 
 ### Pending requests
 

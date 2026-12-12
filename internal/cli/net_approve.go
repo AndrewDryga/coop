@@ -21,31 +21,74 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
+const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --yes]"
+
 // cmdApprove is the ONE verb that turns a repository's request into host
 // authority. The mode and the rules it approves come from .agent/project.yaml
-// and nowhere else — to change access, edit the file and review it again. It
-// requires a terminal on purpose: an approval is a human's decision, and a pipe
-// that answers "y" is not a human.
+// and nowhere else — to change access, edit the file and review it again. A
+// person answers at a terminal, where a pipe that answers "y" is refused. A host
+// program answers with two commands instead: --json prints the review and its
+// digest, and --digest <digest> --yes saves that review if it has not changed.
 func (a *app) cmdApprove(args []string) (int, error) {
-	caseExposure := false
-	for _, arg := range args {
-		if arg != "--case-exposure" {
-			return 2, extraArgErr(arg, "coop approve", "coop approve [--case-exposure]", []string{"--case-exposure"})
+	var caseExposure, asJSON, yes, digestSet bool
+	var digest string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if value, n, ok, err := flagValue(args, i, "--digest"); ok {
+			if err != nil {
+				return 2, ui.MissingOptionValue("--digest", "coop approve", "coop approve --digest <digest> --yes")
+			}
+			if digestSet {
+				return 2, ui.RepeatedOption("--digest", "coop approve")
+			}
+			digest, digestSet = value, true
+			i += n - 1
+			continue
 		}
-		if caseExposure {
+		var flag *bool
+		switch arg {
+		case "--case-exposure":
+			flag = &caseExposure
+		case "--json":
+			flag = &asJSON
+		case "--yes":
+			flag = &yes
+		default:
+			return 2, extraArgErr(arg, "coop approve", approveUsage, []string{"--case-exposure", "--json", "--digest", "--yes"})
+		}
+		if *flag {
 			return 2, ui.RepeatedOption(arg, "coop approve")
 		}
-		caseExposure = true
+		*flag = true
 	}
-	if !ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr) {
+	switch {
+	case asJSON && yes:
+		return 2, ui.ConflictingOptions("--json", "--yes", "coop approve")
+	case asJSON && digestSet:
+		return 2, ui.ConflictingOptions("--json", "--digest", "coop approve")
+	case yes && !digestSet:
+		return 2, ui.OptionNeedsAnother("--yes", "--digest", "coop approve")
+	case digestSet && !yes:
+		return 2, ui.OptionNeedsAnother("--digest", "--yes", "coop approve")
+	case digestSet && !validApproveDigest(digest):
+		return 2, ui.InvalidOptionValue(digest, "--digest", "coop approve",
+			"Use the digest coop approve --json printed: 64 lowercase hexadecimal characters.", "coop approve --digest <digest> --yes")
+	}
+	if !asJSON && !yes && (!ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr)) {
 		return a.approveWithoutTerminal(caseExposure)
 	}
 	repo, err := netApprovalProject(a.cfg.RepoOverride)
 	if err != nil {
 		return 1, err
 	}
+	if asJSON {
+		return a.approveJSON(repo, caseExposure)
+	}
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	if yes {
+		return a.approveWithDigest(ctx, repo, caseExposure, digest)
+	}
 	return a.approveProject(ctx, repo, caseExposure, func(prompt string) bool {
 		return confirmTerminalPrompt(ctx, prompt)
 	})
@@ -89,7 +132,7 @@ func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool
 	}
 	prompt, done := netApprovePrompt, netApproveApproved
 	if review.Unchanged() {
-		prompt, done = "Remember this file access for future runs and service starts using mount protection?", "File access approved for future runs and service starts using mount protection"
+		prompt, done = netCaseExposurePrompt, netCaseExposureApproved
 	}
 	ssh := projectSSHApproval(review, confirm)
 	err = confirmProjectApproval(ctx, review, caseReview, ssh, os.Stderr, func() bool {
@@ -110,11 +153,15 @@ func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool
 
 // approveWithoutTerminal is `coop approve` with nobody there to answer. It asks nothing and writes
 // nothing. With nothing to approve it says so and succeeds, as a terminal run does, and a refusal is
-// the one a terminal run prints. A real question fails, since nothing got settled. When only service
-// rules hold the box up it says what they are: reading them needs no decision, and the person can act
-// on them later.
+// the one a terminal run prints. A real question fails, since nothing got settled, and names the
+// program path. When only service rules hold the box up it says what they are: reading them needs no
+// decision, and the person can act on them later.
 func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
-	refused := netTerminalOnly("coop approve")
+	review := "coop approve --json"
+	if caseExposure {
+		review = "coop approve --case-exposure --json"
+	}
+	refused := netTerminalOnly("coop approve", [2]string{"From a program:", review})
 	repo, err := netApprovalProject(a.cfg.RepoOverride)
 	if err != nil {
 		return 1, err
@@ -171,8 +218,9 @@ func netCaseExposureSettled(paths []string) string {
 
 // offerServiceRules settles a box stuck on missing service rules in one question. Coop knows the names
 // and ports, so typing them decides nothing: the decision is this review, and yes both writes the rules
-// and approves them. Only the terminal path reaches this, like every other approval. A service with no
-// stated port never gets a guessed one, so its rule stays the person's.
+// and approves them. Only the terminal path reaches this: --yes saves only what its digest covers, and
+// this writes project.yaml. A service with no stated port never gets a guessed one, so its rule stays
+// the person's.
 func (a *app) offerServiceRules(ctx context.Context, repo string, services *box.ServicesNeedRules, confirm func(string) bool) (int, error) {
 	offer := services.Offer()
 	if len(offer) == 0 {
@@ -292,14 +340,17 @@ const (
 
 	serviceRulesPrompt   = "Add these rules and approve them for new runs and running editor sessions?"
 	serviceRulesApproved = "Rules added and approved for new runs and running editor sessions"
+
+	netCaseExposurePrompt   = "Remember this file access for future runs and service starts using mount protection?"
+	netCaseExposureApproved = "File access approved for future runs and service starts using mount protection"
 )
 
-// netTerminalOnly refuses a decision a pipe cannot make. An approval and a
-// withdrawal are both a human's: an unattended run answering "y" is not one.
-func netTerminalOnly(command string) error {
+// netTerminalOnly refuses a prompt nobody can answer: an unattended run answering "y" is not a
+// person. rows come before Help:, such as the program path coop approve also has.
+func netTerminalOnly(command string, rows ...[2]string) error {
 	return &ui.UsageError{
 		Headline: fmt.Sprintf("%q needs your confirmation in a terminal", command),
-		Rows:     [][2]string{{"Help:", ui.HelpCommand(command)}},
+		Rows:     append(rows, [2]string{"Help:", ui.HelpCommand(command)}),
 	}
 }
 
@@ -368,20 +419,25 @@ func confirmProjectApproval(ctx context.Context, review netApprovalReview, cases
 			return fmt.Errorf("nothing was approved: %w", err)
 		}
 	}
-	// Save file access before the network generation wakes editor supervisors.
+	return commitProjectApproval(ctx, review, cases)
+}
+
+// commitProjectApproval saves an answered review: file access first, before the network generation
+// wakes editor supervisors, then the network approval when the review has one.
+func commitProjectApproval(ctx context.Context, review netApprovalReview, cases *box.CaseExposureReview) error {
 	if cases != nil {
 		if err := cases.Commit(ctx); err != nil {
 			return fmt.Errorf("could not save file access approval: %w", err)
 		}
 	}
-	if after != nil {
-		err := review.Commit(ctx)
-		if err != nil && !errors.Is(err, networkstate.ErrSessionsNotTold) && cases != nil && len(cases.Pending) > 0 {
-			return fmt.Errorf("file access was saved, but network approval failed: %w", err)
-		}
-		return err
+	if review.After() == nil {
+		return nil
 	}
-	return nil
+	err := review.Commit(ctx)
+	if err != nil && !errors.Is(err, networkstate.ErrSessionsNotTold) && cases != nil && len(cases.Pending) > 0 {
+		return fmt.Errorf("file access was saved, but network approval failed: %w", err)
+	}
+	return err
 }
 
 // writeNetAccessChange is the review a person reads before approving: the

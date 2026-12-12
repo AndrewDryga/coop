@@ -1783,7 +1783,7 @@ Usage:
 
 coop approve: review and approve this project's requested access
 
-Usage: coop approve [--case-exposure]
+Usage: coop approve [--case-exposure] [--json | --digest <digest> --yes]
 
   Shows what .agent/project.yaml asks for, compared with your last approval.
   Confirm the changes to allow new runs to use them.
@@ -1797,17 +1797,25 @@ Usage: coop approve [--case-exposure]
   you to trust them. Runs then sign in to an approved host without asking.
 
 OPTIONS
-  --case-exposure  additionally review file exposure with mount protection
+  --case-exposure    additionally review file exposure with mount protection
+  --json             print the review and its digest as JSON; saves nothing
+  --digest <digest>  with --yes, save the review only if it has this digest
+  --yes              answer yes without a terminal; needs --digest
 
-  Use it only when a launch refuses hidden files that stay readable under
-  another letter case. Approval applies to those paths and their future
-  contents for agents and services. New paths need approval again.
-  Runs with eBPF protection keep those files hidden without this approval.
+  Use --case-exposure only when a launch refuses hidden files that stay
+  readable under another letter case. Approval applies to those paths and
+  their future contents for agents and services. New paths need approval
+  again. Runs with eBPF protection keep those files hidden without this
+  approval.
+
+  A program answers with --json, then --digest <digest> --yes. If the review
+  changed in between, or nothing is pending, --yes saves nothing and exits 1.
+  --yes adds no service rules, and refuses a review with box.ssh questions
+  after the yes.
 
   Running boxes keep the rules they started with. A running editor session
   (coop acp) that has network rules moves to a new box with these rules
   between prompts.
-  Run this command in your terminal.
 
 See current access: coop net
 

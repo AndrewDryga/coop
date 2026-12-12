@@ -66,21 +66,7 @@ func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egre
 	if err != nil {
 		return ApprovalReview{}, nil, err
 	}
-	if _, err := egress.ParseMode(string(mode)); err != nil {
-		return ApprovalReview{}, nil, err
-	}
-	rules, err := egress.NormalizeRules(requests)
-	if err != nil {
-		return ApprovalReview{}, nil, err
-	}
-	if mode != egress.Filtered && len(rules) != 0 {
-		return ApprovalReview{}, nil, errors.New("remove box.egress_rules from .agent/project.yaml before approving open or offline — rules only apply in filtered mode")
-	}
-	selected, err := egress.SelectedBundles(bundles)
-	if err != nil {
-		return ApprovalReview{}, nil, err
-	}
-	features, err := featureApprovals(rules, selected)
+	after, selected, err := proposedApproval(mode, requests, bundles, services, secrets, ssh)
 	if err != nil {
 		return ApprovalReview{}, nil, err
 	}
@@ -92,17 +78,7 @@ func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egre
 	if err != nil {
 		return ApprovalReview{}, nil, err
 	}
-	after := &Approval{Version: networkApprovalVersion, ProjectID: id, Posture: mode, Envelope: rules,
-		ProjectAnchor: anchor, Features: features}
-	if after.Services, err = approvedServices(rules, services); err != nil {
-		return ApprovalReview{}, nil, err
-	}
-	if after.Secrets, err = CanonicalSecrets(secrets); err != nil {
-		return ApprovalReview{}, nil, err
-	}
-	if after.SSH, err = CanonicalSSH(ssh); err != nil {
-		return ApprovalReview{}, nil, err
-	}
+	after.ProjectID, after.ProjectAnchor = id, anchor
 	if data, err := json.Marshal(after); err != nil || len(data) > maxPrivateRecordBytes {
 		return ApprovalReview{}, nil, errors.New("network approval exceeds byte limit")
 	}
@@ -111,6 +87,46 @@ func (s *Store) reviewApproval(project string, mode egress.Mode, requests []egre
 		return ApprovalReview{}, nil, err
 	}
 	return ApprovalReview{Before: copyApproval(before), After: copyApproval(after), Digest: digest}, selected, nil
+}
+
+// ProposedApproval is what a review of these inputs would save, checked and in the canonical form
+// an approval stores, without the project's identity and anchor. It reads and writes nothing, so
+// `coop approve --json` can show what a yes saves before anything exists to save it in.
+func ProposedApproval(mode egress.Mode, requests []egress.Rule, services map[string]string, secrets map[string][]string, ssh []SSHGrant) (*Approval, error) {
+	after, _, err := proposedApproval(mode, requests, nil, services, secrets, ssh)
+	return after, err
+}
+
+func proposedApproval(mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets map[string][]string, ssh []SSHGrant) (*Approval, []egress.Bundle, error) {
+	if _, err := egress.ParseMode(string(mode)); err != nil {
+		return nil, nil, err
+	}
+	rules, err := egress.NormalizeRules(requests)
+	if err != nil {
+		return nil, nil, err
+	}
+	if mode != egress.Filtered && len(rules) != 0 {
+		return nil, nil, errors.New("remove box.egress_rules from .agent/project.yaml before approving open or offline — rules only apply in filtered mode")
+	}
+	selected, err := egress.SelectedBundles(bundles)
+	if err != nil {
+		return nil, nil, err
+	}
+	features, err := featureApprovals(rules, selected)
+	if err != nil {
+		return nil, nil, err
+	}
+	after := &Approval{Version: networkApprovalVersion, Posture: mode, Envelope: rules, Features: features}
+	if after.Services, err = approvedServices(rules, services); err != nil {
+		return nil, nil, err
+	}
+	if after.Secrets, err = CanonicalSecrets(secrets); err != nil {
+		return nil, nil, err
+	}
+	if after.SSH, err = CanonicalSSH(ssh); err != nil {
+		return nil, nil, err
+	}
+	return after, selected, nil
 }
 
 // DiscardUnapprovedReview undoes what ReviewApproval prepared when the owner declined a project's

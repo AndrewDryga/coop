@@ -140,6 +140,7 @@
 <li class="reference-subsection"><a href="#export-a-runs-record">Export a run&#39;s record</a></li>
 <li><a href="#asking-for-access">Asking for access</a></li>
 <li class="reference-subsection"><a href="#reviewing-a-request">Reviewing a request</a></li>
+<li class="reference-subsection"><a href="#approving-from-a-program">Approving from a program</a></li>
 <li class="reference-subsection"><a href="#pending-requests">Pending requests</a></li>
 <li class="reference-subsection"><a href="#access-for-one-run">Access for one run</a></li>
 <li class="reference-subsection"><a href="#the-approval-follows-the-directory">The approval follows the directory</a></li>
@@ -1248,9 +1249,9 @@ coop net export &lt;run&gt; --include-addresses &gt; network-record.json
 partial record complete.</p>
 </section><section class="doc-section reference-section" id="asking-for-access"><h2>Asking for access</h2>
 <p>To give a project more network access, add the rule to <code>.agent/project.yaml</code> under
-<code>box.egress_rules</code>, then run <code>coop approve</code> in a terminal on the host. The file only requests
-access. co:op stores approval outside the repository, so editing or deleting the file can&#39;t widen
-access, and nothing inside the box can approve its own request. New runs use the approved rules,
+<code>box.egress_rules</code>, then run <code>coop approve</code> on the host. The file only requests access. co:op
+stores approval outside the repository, so editing or deleting the file can&#39;t widen access, and
+nothing inside the box can approve its own request. New runs use the approved rules,
 and a box that&#39;s already running keeps the rules it started with.</p>
 <p>A running editor session (<code>coop acp</code>) applies a new approval without reconnecting. Once no prompt
 is running, co:op starts a box with the new rules, then stops the old box and any processes left in
@@ -1304,6 +1305,76 @@ command says that instead and offers to add them. See <a href="#project-services
 hidden files that stay readable under another letter case. To review that permission as well, use
 <code>coop approve --case-exposure</code>. A run that uses eBPF protection keeps those files hidden without this
 approval. See <a href="secrets.html">hiding secrets</a>.</p>
+<h3 id="approving-from-a-program">Approving from a program</h3>
+<p>Without a terminal, <code>coop approve</code> asks nothing and saves nothing. A program on the host, such as
+an app that shows the review in its own window, uses two commands instead:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Approving from a program code example" tabindex="0"><code class="language-bash">coop approve --json                     # print the review and its digest; saves nothing
+coop approve --digest &lt;digest&gt; --yes    # save that review
+</code></pre></div>
+<p><code>coop approve --json</code> prints the review as one JSON document:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Approving from a program table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Field</th>
+<th scope="col">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pending</code></td>
+<td><code>false</code> when nothing needs approval; the document then has no <code>digest</code></td>
+</tr>
+<tr>
+<td><code>why</code></td>
+<td>the reason the terminal prints under <code>Why approval is needed:</code></td>
+</tr>
+<tr>
+<td><code>approved</code></td>
+<td>the network approval a yes replaces, if there is one</td>
+</tr>
+<tr>
+<td><code>approve</code></td>
+<td>the network approval a yes saves: <code>mode</code>, <code>rules</code>, the digest of each Compose service definition in <code>services</code>, <code>secrets</code> and <code>ssh</code></td>
+</tr>
+<tr>
+<td><code>file_<wbr/>access</code></td>
+<td>with <code>--case-exposure</code>, the paths a yes approves, exactly as saved</td>
+</tr>
+<tr>
+<td><code>file_<wbr/>access_<wbr/>display</code></td>
+<td>the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as <code>\u200B</code>; show these</td>
+</tr>
+<tr>
+<td><code>ssh_<wbr/>not_<wbr/>approved</code></td>
+<td>each <code>box.ssh</code> host a yes leaves out, and why</td>
+</tr>
+<tr>
+<td><code>needs_<wbr/>terminal</code></td>
+<td>why only <code>coop approve</code> in a terminal can answer this review; <code>--yes</code> refuses it</td>
+</tr>
+<tr>
+<td><code>services_<wbr/>need_<wbr/>rules</code></td>
+<td>with nothing pending, why a filtered box can&#39;t start because its services have no rules</td>
+</tr>
+<tr>
+<td><code>digest</code></td>
+<td>a SHA-256 of everything a yes saves</td>
+</tr>
+</tbody>
+</table></div></div>
+<p><code>coop approve --digest &lt;digest&gt; --yes</code> saves the review only if its digest is still <code>&lt;digest&gt;</code>. If
+nothing is pending any more, or the project&#39;s request, the saved approval or the file access
+changed since, it saves nothing and exits <code>1</code>. Run <code>coop approve --json</code> again to see the new
+review. Pass <code>--case-exposure</code> to both commands or to neither.</p>
+<p>The second command saves only what the digest covers, so these stay with <code>coop approve</code> in a
+terminal:</p>
+<ul>
+<li>adding rules for project services that have none, which writes <code>.agent/project.yaml</code></li>
+<li><code>box.ssh</code> hosts whose host keys co:op reads from the server after the yes, or that need a new
+client key</li>
+<li>a project or file path that is not valid UTF-8, which JSON can&#39;t carry exactly</li>
+</ul>
+<p>Any program that runs as you on the host can use these commands. A box can&#39;t.</p>
 <h3 id="pending-requests">Pending requests</h3>
 <p>If the project&#39;s request differs from your saved approval, co:op treats it as pending:</p>
 <ul>

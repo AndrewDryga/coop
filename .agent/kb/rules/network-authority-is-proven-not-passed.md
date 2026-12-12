@@ -2,9 +2,9 @@
 name: network-authority-is-proven-not-passed
 description: a filtered child proves its network authority against the owner-private store; controller grants are admitted once, never passed to the child
 scope: security
-sources: [internal/box/run.go, internal/box/network_session.go, internal/box/authority_mounts.go, internal/networkstate/authority.go, internal/networkstate/job.go, internal/networkstate/approval_review.go, internal/sessionsvc/network.go, internal/sessionsvc/review.go, internal/forkctl/merge.go, internal/cli/net_approve.go, internal/networkstate/approval_generation.go]
+sources: [internal/box/run.go, internal/box/network_session.go, internal/box/authority_mounts.go, internal/networkstate/authority.go, internal/networkstate/job.go, internal/networkstate/approval_review.go, internal/sessionsvc/network.go, internal/sessionsvc/review.go, internal/forkctl/merge.go, internal/cli/net_approve.go, internal/cli/net_approve_json.go, internal/networkstate/approval_generation.go]
 check: "go test ./internal/box -run 'TestFilteredPublicLaunchRequiresCaptureAndRejectsExtraArgs|TestProjectFilteredLaunchRequiresCaptureBeforeRuntime|TestCapturedEgressFromEnvironmentAuthenticatesAgainstTheOwnerStore|TestControllerJobChildReprovesItsOwnSnapshot'"
-updated: 2026-11-05
+updated: 2026-12-11
 ---
 
 # Network authority is proven against the owner store, never accepted from its carrier
@@ -39,7 +39,10 @@ proves it.
 - Keep the capture off every wire shape. `RunSpec.CapturedEgress` is `json:"-"`; a DTO, a worker
   command or a session request that could carry one is the bug.
 - Local approvals have ONE host writer. `Store.Approve` is reached through `coop approve`
-  (`internal/cli/net_approve.go`), which requires a terminal. See [[project-edits-request-access]].
+  (`internal/cli/net_approve.go`): a yes at its terminal prompt, or a program's
+  `coop approve --json` then `coop approve --digest <d> --yes` (`internal/cli/net_approve_json.go`),
+  which saves only the review whose digest it names. Both run on the host; a box reaches neither.
+  See [[project-edits-request-access]].
   Trusted fork creation may snapshot an existing grant to a fresh fork identity without changing
   its reviewed inputs; see [[forks-snapshot-parent-approvals]]. This approves no new access.
   `CaptureJob` is a separate authenticated-controller admission path: it never consumes a local
@@ -57,6 +60,9 @@ Background: [[restricted-networking]] (where authority lives), [[network-consume
 reference).
 
 ## Changelog
+- 2026-12-11 — `coop approve` gained a program path (`--json`, then `--digest <d> --yes`); the
+  single-writer rule holds: it reaches `Store.Approve` through the same commit as the terminal yes.
+  Swept the KB and docs for "requires a terminal" about approval: this card was the one left.
 - 2026-11-05 — documented the creation-only copy of existing host grants; swept new/fresh and
   resume/worker callsites. Only creation invokes the snapshot helper; ordinary admission stays local.
 - 2026-11-04 — removed the sentence about `coop net approve`, which no longer exists.

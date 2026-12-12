@@ -692,7 +692,8 @@ func TestApproveWithoutATerminal(t *testing.T) {
 	// A real question stays a refusal, with nothing to act on until a person sees the review.
 	const onlyTerminal = "needs your confirmation in a terminal"
 	a, repo = servicesProject(t, approveOtherRule, approveCompose)
-	if code, err := a.cmdApprove(nil); code != 1 || err == nil || !strings.Contains(usageBlock(t, err), onlyTerminal) {
+	if code, err := a.cmdApprove(nil); code != 1 || err == nil || !strings.Contains(usageBlock(t, err), onlyTerminal) ||
+		!strings.Contains(usageBlock(t, err), "From a program: coop approve --json\n") {
 		t.Errorf("pending: code=%d err=%v", code, err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(repo, ".agent", "project.yaml")); string(got) != approveOtherRule {
@@ -735,7 +736,8 @@ func TestApproveCaseExposureWithoutATerminal(t *testing.T) {
 	}
 	a := &app{cfg: &config.Config{RepoOverride: repo}}
 	before := directoryListing(t, state, repo)
-	if code, err := a.cmdApprove([]string{"--case-exposure"}); code != 1 || err == nil || !strings.Contains(usageBlock(t, err), "needs your confirmation in a terminal") {
+	if code, err := a.cmdApprove([]string{"--case-exposure"}); code != 1 || err == nil || !strings.Contains(usageBlock(t, err), "needs your confirmation in a terminal") ||
+		!strings.Contains(usageBlock(t, err), "From a program: coop approve --case-exposure --json\n") {
 		t.Fatalf("pending file access: code=%d err=%v", code, err)
 	}
 	if after := directoryListing(t, state, repo); after != before {

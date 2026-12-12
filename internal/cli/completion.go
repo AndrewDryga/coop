@@ -259,8 +259,8 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 			return appendCompletionCandidates(updateOptions)
 		}
 	case "approve":
-		if len(prev) == 1 {
-			return []string{"--case-exposure"}
+		if prev[len(prev)-1] != "--digest" {
+			return []string{"--case-exposure", "--json", "--digest", "--yes"}
 		}
 	case "setup":
 		if len(prev) == 1 {

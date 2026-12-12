@@ -200,6 +200,7 @@ type projectNetworkReviewInputs struct {
 	root      string
 	exposed   []string
 	admission networkstate.Admission
+	before    *networkstate.Approval
 	pending   *networkstate.PendingApproval
 	sshPlan   SSHPlan
 	needs     bool
@@ -235,8 +236,34 @@ func loadProjectNetworkReviewInputs(cfg *config.Config, repo string) (projectNet
 	pending := preview.Pending
 	// An approved SSH key the agent no longer holds is a question too when one key can replace it.
 	plan := projectSSHPlan(p, before)
-	return projectNetworkReviewInputs{canonical: canonical, project: p, root: root, exposed: exposed,
-		admission: input, pending: pending, sshPlan: plan, needs: modeChanged || pending != nil || plan.Repicks()}, nil
+	return projectNetworkReviewInputs{canonical: canonical, project: p, root: root, exposed: exposed, admission: input,
+		before: before, pending: pending, sshPlan: plan, needs: modeChanged || pending != nil || plan.Repicks()}, nil
+}
+
+// PreviewProjectNetwork is the review ReviewProjectNetworkContext would show, read from the same
+// inputs without creating, locking or waiting for anything: the approval a yes would save and the
+// one it would replace. It cannot be committed. `coop approve --json` prints it, and
+// `coop approve --digest <digest> --yes` compares it before it reviews for real.
+func PreviewProjectNetwork(cfg *config.Config, repo string) (*ProjectNetworkApproval, error) {
+	if cfg == nil {
+		return nil, errors.New("network approval requires host configuration")
+	}
+	inputs, err := loadProjectNetworkReviewInputs(cfg, repo)
+	if err != nil {
+		return nil, err
+	}
+	if !inputs.needs {
+		return &ProjectNetworkApproval{project: inputs.canonical, unchanged: true}, nil
+	}
+	mode := approvalMode(inputs.admission, inputs.before)
+	after, err := networkstate.ProposedApproval(mode, inputs.project.Box.EgressRules, inputs.admission.Services,
+		inputs.project.Box.Secrets, inputs.sshPlan.Settled())
+	if err != nil {
+		return nil, err
+	}
+	return &ProjectNetworkApproval{project: inputs.canonical, mode: mode, requests: inputs.project.Box.EgressRules,
+		services: inputs.admission.Services, secrets: inputs.project.Box.Secrets, sshPlan: inputs.sshPlan, ssh: inputs.sshPlan.Settled(),
+		review: networkstate.ApprovalReview{Before: inputs.before, After: after}, pending: inputs.pending}, nil
 }
 
 // ProjectNetworkReviewNeeded reports whether `coop approve` has a network question to ask about this
@@ -345,6 +372,9 @@ func ReviewProjectNetworkContext(ctx context.Context, cfg *config.Config, repo s
 
 func (a *ProjectNetworkApproval) Before() *networkstate.Approval { return a.review.Before }
 func (a *ProjectNetworkApproval) After() *networkstate.Approval  { return a.review.After }
+
+// Project is the canonical project directory the review is for.
+func (a *ProjectNetworkApproval) Project() string { return a.project }
 func (a *ProjectNetworkApproval) Pending() *networkstate.PendingApproval {
 	if a == nil {
 		return nil
