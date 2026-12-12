@@ -325,19 +325,27 @@ workspace gone) and the fork's records; the caller removes the generation record
 A name with no generation record is a fork to rm only when `HasRemains` finds a shell, a staged tree,
 its `.pid` or `.lock`, or a record that `RemoveLeftoverRecordsLocked` removes; both read the one
 `leftoverRecordSuffixes` list (log, attempt marks, continue note, last check run), so a new per-fork
-record added there is both removed and found. Things write into a fork's `.git` without its lifecycle lock: a box's bind mount can make a removed
-path again, and a `coop status` or `coop fork ls` read could create `index.lock` until Coop's reads
-through the git view stopped refreshing the index ([[trusted-git-view]]). A delete in place that
-such a writer stopped partway left a folder at the name (an owner's case: one empty `.git`) with
-every record kept, which no command could finish. `WorkspaceShell` is a bounded no-follow walk that
-accepts folders only; `WorkspaceGone` (missing or a shell) sends `coop fork rm` to
-`removeForkRemains`, and `coop fork <name>` treats it as no fork (`existed`, the recovery under the
-lock, `forkBoundaryMode`). `LifecycleNames` leaves a shell out, so `coop fork ls` and `coop status`
-list one only for a pid file or generation record that names it, and never as an older fork
-(`forkStatus.Legacy` asks `WorkspaceGone`); `Names` still returns it, for the stamps, container
-matching and completion that read the folders as they are. `RecoverOrphanedGenerationLocked`
-accepts a shell and purges the name's staged trees before `RequireForkNameAvailable`, which refuses them and names `coop fork rm`; a
-shell no generation claims it removes unless a box is on record for it. rm's early check is
+record added there is both removed and found. Things write into a fork's `.git` without its
+lifecycle lock: a box's bind mount can make a removed path again, and a `coop status` or `coop
+fork ls` read could create `index.lock` until Coop's reads through the git view stopped refreshing
+the index ([[trusted-git-view]]). A delete in place that such a writer stopped partway left a
+folder at the name (an owner's case: one empty `.git`) with every record kept, which no command
+could finish. `WorkspaceShell` is a bounded no-follow walk that accepts folders only;
+`WorkspaceGone` (missing or a shell) sends `coop fork rm` to `removeForkRemains`, and `coop fork
+<name>` treats it as no fork (`existed`, the recovery under the lock, `forkBoundaryMode`). `Names`
+leaves a shell out, so completion, `coop prompt`, `coop fork logs` with no name and `merge --all`
+skip it. `coop fork ls` and `coop status` list a gone fork only for a record that names it: its pid
+file (`LifecycleNames`), or a generation, assignment, execution or reservation record (the project
+snapshot); never as an older fork (`forkStatus.Legacy` asks `WorkspaceGone`). Only a gone fork
+with a generation record is `forkspace.PartlyRemoved`: `partly-removed` with `coop fork rm <name>`
+(`forkStatus.PartlyRemoved`, ranked below the running, box and landing states), offered by rm's
+completion (`PartlyRemovedNames`), and its unmatched generation binding is no problem in the
+status or the project snapshot. A gone fork that only another record names gets no rm advice,
+since `coop fork rm` may find nothing of it to remove. `WorkspaceFolders` keeps shells for status
+container matching, since a box can still have one mounted. `RecoverOrphanedGenerationLocked`
+accepts a shell and purges the name's staged trees before `RequireForkNameAvailable`, which
+refuses them and names `coop fork rm`; a shell no generation claims it removes unless a box is on
+record for it. rm's early check is
 `RequireNoNameReservation` only, and under the lock it purges the name's staged trees before
 `RequireForkNameAvailable`, so it finishes an earlier discard. A shell is removed by `rmdir` only,
 so a file that appears in it fails the removal instead of going. `refuseForkBoxes` refuses rm
@@ -432,6 +440,10 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-11 — `Names` leaves a shell out (`WorkspaceFolders` keeps it for container matching), and
+  a gone fork with a generation record is `partly-removed` (`PartlyRemoved`), which rm's
+  completion offers; assignment, execution and reservation records also list a gone fork (task
+  2026-12-11-keep-the-remaining-fork-git-reads-and-listings-f).
 - 2026-12-11 — `HasRemains` counts `<name>.checks.json`; it and the leftover removal share
   `leftoverRecordSuffixes` (task 2026-12-11-count-a-fork-s-leftover-checks-record-as-remains).
 - 2026-12-11 — `coop fork ls` and `coop status` no longer list a shell as an older fork

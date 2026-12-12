@@ -32,6 +32,7 @@ type forkStatus struct {
 	Landing                      bool
 	Ins, Del                     int
 	Dirty                        bool
+	PartlyRemoved                bool // its folder is gone while its generation record stays (forkspace.PartlyRemoved)
 	Legacy                       bool
 	Isolated                     bool // made with --isolated: its own Git storage, its commits checked before they merge
 	Counts                       tasks.TaskCounts
@@ -76,6 +77,7 @@ func (c *Control) gatherForkStatuses(repo string, names []string, projectSnapsho
 // once for all its forks.
 func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.ProjectSnapshot) forkStatus {
 	ws := forkspace.Workspace(repo, name)
+	gone := forkspace.WorkspaceGone(repo, name)
 	// The saved target, so the listing names the account and model the fork runs, not only its provider.
 	agent := forkTargetText(ws)
 	if agent == "" {
@@ -126,7 +128,8 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 		if observed.Name != name || observed.Identity != nil && hasIdentity && *observed.Identity != identity {
 			continue
 		}
-		if observed.Identity != nil && hasIdentity && *observed.Identity == identity && !observed.WorkspaceValid {
+		// A folder that is gone matches no generation, and its state says so instead.
+		if observed.Identity != nil && hasIdentity && *observed.Identity == identity && !observed.WorkspaceValid && !gone {
 			problems = append(problems, "workspace: generation binding is missing, replaced, or unreadable")
 		}
 		executionActive, executionParked, executionCleanup, executionUnverified, executionProblems := summarizeForkExecutions(observed.Executions)
@@ -204,7 +207,8 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 		Ins:                 ins,
 		Del:                 del,
 		Dirty:               gitDirty(ws),
-		Legacy:              generationErr == nil && !hasIdentity && !forkspace.WorkspaceGone(repo, name),
+		PartlyRemoved:       gone && generationErr == nil && hasIdentity, // forkspace.PartlyRemoved, from the reads above
+		Legacy:              generationErr == nil && !hasIdentity && !gone,
 		Isolated:            isolated,
 		Counts:              counts,
 		Doing:               doing,
@@ -286,6 +290,12 @@ func (s forkStatus) stateCell() string {
 	if s.Landing {
 		return "landing"
 	}
+	// Its folder is gone and its generation record is not, as a removal that stopped partway leaves
+	// them: coop fork rm removes the rest. It comes after the states of a fork that still runs, has a
+	// box, or is being merged, which rm refuses or must stop first.
+	if s.PartlyRemoved {
+		return "partly-removed"
+	}
 	// Only a textual conflict reads as one; a change that would land changed, or a commit the
 	// branch already has, is a change to review or decide.
 	if s.Ready && (s.Drift == driftConflicts || s.Drift == driftRebasing && s.RebaseCause == tasks.RebaseCauseConflict) {
@@ -335,6 +345,8 @@ func stateWords(state, system string) string {
 		return "stopped"
 	case "legacy":
 		return "older fork format"
+	case "partly-removed":
+		return "partly removed"
 	case "cleanup":
 		return "cleanup needed"
 	case "unknown":

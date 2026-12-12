@@ -92,8 +92,8 @@ func statusContainersRead(rt runtime.Runtime, wantUse bool) ([]runtime.ListedCon
 // project's strays.
 func statusContainers(repo string, runs []statusRun, listed []runtime.ListedContainer, use map[string]runtime.ContainerUse) (map[string][]statusContainer, []statusStray) {
 	workspaces := []string{repo}
-	names, _ := forkspace.Names(repo)
-	for _, name := range names {
+	folders, _ := forkspace.WorkspaceFolders(repo)
+	for _, name := range folders {
 		workspaces = append(workspaces, forkspace.Workspace(repo, name))
 	}
 	ids := make([]string, len(runs))

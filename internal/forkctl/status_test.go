@@ -60,19 +60,20 @@ func TestChangesLine(t *testing.T) {
 // is never rewritten (see forkLsJSON).
 func TestStateWordsCoversEveryState(t *testing.T) {
 	for state, want := range map[string]string{
-		"running":     "background loop running",
-		"launch-wait": "waiting to start services",
-		"elsewhere":   "background loop started on Linux",
-		"active":      "agent running",
-		"session":     "reserved for a session",
-		"parked":      "waiting",
-		"landing":     "merging",
-		"ready":       "ready to merge",
-		"failed":      "stopped",
-		"legacy":      "older fork format",
-		"cleanup":     "cleanup needed",
-		"unknown":     "status unavailable",
-		"idle":        "idle",
+		"running":        "background loop running",
+		"launch-wait":    "waiting to start services",
+		"elsewhere":      "background loop started on Linux",
+		"active":         "agent running",
+		"session":        "reserved for a session",
+		"parked":         "waiting",
+		"landing":        "merging",
+		"ready":          "ready to merge",
+		"failed":         "stopped",
+		"legacy":         "older fork format",
+		"partly-removed": "partly removed",
+		"cleanup":        "cleanup needed",
+		"unknown":        "status unavailable",
+		"idle":           "idle",
 	} {
 		if got := stateWords(state, "Linux"); got != want {
 			t.Errorf("stateWords(%q) = %q, want %q", state, got, want)
@@ -417,6 +418,111 @@ func TestForkListingsLeaveOutAFolderOfEmptyFolders(t *testing.T) {
 	for _, fork := range tasks.ReadProjectSnapshot(repo, nil).Forks {
 		if fork.Name == "shell" {
 			t.Error("the project snapshot lists the shell as a fork")
+		}
+	}
+}
+
+// A fork whose folder is gone, or holds only empty folders, while its generation record stays, as a
+// removal that stopped partway leaves it, is listed as partly removed with the command that finishes
+// the removal, and with no problem: it was "status unavailable" with two warnings. That command
+// removes it.
+func TestForkListingsNameThePartlyRemovedForkAndItsRm(t *testing.T) {
+	for _, shell := range []bool{true, false} {
+		t.Run(map[bool]string{true: "shell", false: "missing"}[shell], func(t *testing.T) {
+			repo := initRepo(t)
+			ws, _ := boundForkWithNotes(t, repo, "partway")
+			if err := os.RemoveAll(ws); err != nil {
+				t.Fatal(err)
+			}
+			if shell {
+				if err := os.MkdirAll(filepath.Join(ws, ".git", "objects"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+			text, stderr, status := listForkStatus(t, c, "partway")
+			if !strings.Contains(text, "\n  partway · partly removed") || !strings.Contains(text, "\n    Finish removing it: coop fork rm partway\n") || stderr != "" {
+				t.Errorf("fork ls printed:\n%s\nand to stderr:\n%s", text, stderr)
+			}
+			if !strings.Contains(status, `"state":"partly-removed"`) || strings.Contains(status, "problems") {
+				t.Errorf("fork ls --json status: %s", status)
+			}
+			if payload, err := c.ForkStatuses(repo, false); err != nil || payload["problems"] != nil {
+				t.Errorf("coop status --json problems = %v, %v", payload["problems"], err)
+			}
+			if !forkspace.PartlyRemoved(repo, "partway") || !slices.Equal(forkspace.PartlyRemovedNames(repo), []string{"partway"}) {
+				t.Error("the fork coop fork ls shows as partly removed is not PartlyRemoved")
+			}
+
+			var code int
+			var err error
+			captureStderr(t, func() { code, err = c.ForkRm([]string{"partway", "--yes"}) })
+			if code != 0 || err != nil {
+				t.Fatalf("coop fork rm partway = (%d, %v)", code, err)
+			}
+			if left := forkRemains(t, repo, "partway"); len(left) > 0 {
+				t.Fatalf("coop fork rm exited 0 and left: %q", left)
+			}
+		})
+	}
+}
+
+// A fork that only another record names, here a task assignment, with its folder and generation
+// record gone, is not partly removed: coop fork rm may find nothing of it to remove, so the listing
+// gives no rm advice for it, and rm completion does not offer it.
+func TestForkListingsGiveNoRmAdviceWithoutAGenerationRecord(t *testing.T) {
+	for _, shell := range []bool{true, false} {
+		t.Run(map[bool]string{true: "shell", false: "missing"}[shell], func(t *testing.T) {
+			repo, _, ws := forkAssignedFixLogin(t)
+			if err := os.RemoveAll(ws); err != nil {
+				t.Fatal(err)
+			}
+			if shell {
+				if err := os.MkdirAll(filepath.Join(ws, ".git"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Remove(forkspace.GenerationPath(repo, "f2")); err != nil {
+				t.Fatal(err)
+			}
+			c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+			text, _, status := listForkStatus(t, c, "f2")
+			if strings.Contains(text, "partly removed") || strings.Contains(text, "coop fork rm f2") || strings.Contains(status, "partly-removed") {
+				t.Errorf("fork ls gives rm advice for a fork with no generation record:\n%s\n%s", text, status)
+			}
+			if forkspace.PartlyRemoved(repo, "f2") || slices.Contains(forkspace.PartlyRemovedNames(repo), "f2") {
+				t.Error("a fork with no generation record counts as partly removed")
+			}
+		})
+	}
+}
+
+// A partly removed fork ranks below every state of a fork that still runs, has a box or is being
+// merged, since coop fork rm refuses those or must stop them first, and above the states of its work.
+func TestPartlyRemovedRanksBelowTheStatesRmWaitsFor(t *testing.T) {
+	for _, tc := range []struct {
+		status forkStatus
+		want   string
+	}{
+		{forkStatus{}, "partly-removed"},
+		{forkStatus{Elsewhere: "Linux"}, "elsewhere"},
+		{forkStatus{UnverifiedSandboxes: 1}, "unknown"},
+		{forkStatus{Cleanup: true}, "cleanup"},
+		{forkStatus{Problems: []string{"generation: unreadable"}}, "unknown"},
+		{forkStatus{LaunchWaiting: true}, "launch-wait"},
+		{forkStatus{Running: true}, "running"},
+		{forkStatus{Active: 1}, "active"},
+		{forkStatus{Reserved: true}, "session"},
+		{forkStatus{Parked: 1}, "parked"},
+		{forkStatus{Landing: true}, "landing"},
+		{forkStatus{Ready: true, Drift: driftConflicts}, "partly-removed"},
+		{forkStatus{Ready: true}, "partly-removed"},
+		{forkStatus{LoopError: "the loop stopped"}, "partly-removed"},
+		{forkStatus{Legacy: true}, "partly-removed"},
+	} {
+		tc.status.PartlyRemoved = true
+		if got := tc.status.stateCell(); got != tc.want {
+			t.Errorf("stateCell(%+v) = %q, want %q", tc.status, got, tc.want)
 		}
 	}
 }

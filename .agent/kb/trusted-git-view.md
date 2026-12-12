@@ -27,9 +27,11 @@ Read-only verbs (`gitReadVerbs`: status, diff, rev-parse, ls-files, log and the 
 that `coop fork rm` is deleting or a checkout an agent commits in; commands that write the index keep
 their locks. Porcelain `git diff` refreshes the index whatever that variable says
 (`refresh_index_quietly` in git's `builtin/diff.c`; only `git status` reads it), so a work-tree diff
-that must not write also passes `-c diff.autoRefreshIndex=false`, as `WorkspaceChanges` does. That
-setting is no view default: it makes `--name-only`, `--raw` and `--quiet` report a file whose index
-entry is only out of date (`TestGitViewReadsOfAForkLeaveItsIndexAlone`).
+that must not write also passes `-c diff.autoRefreshIndex=false`, as `WorkspaceChanges` and merge's
+conflict listing (`forkctl.unmergedPaths`) do. That setting is no view default: it makes
+`--name-only`, `--raw` and `--quiet` report a file whose index entry is only out of date
+(`TestGitViewReadsOfAForkLeaveItsIndexAlone`); the conflict listing's `--diff-filter=U` keeps such a
+file out (`TestUnmergedPathsLeavesTheForksIndexAlone`).
 Every refresh reads the repository config again, but parses it (a `git config --file` process)
 only when its bytes differ from the ones the view last projected (`gitView.configSource`): a
 parse of the same bytes gives the same projection, and each parse is a git process of its own
@@ -282,6 +284,9 @@ person's own git), but `includeIf "gitdir:"`/`"onbranch:"` cannot match without 
 repository config is ever read: trust still starts only at the global file.
 
 ## Changelog
+- 2026-12-11 — merge's conflict listing turns `diff.autoRefreshIndex` off too (task
+  2026-12-11-keep-the-remaining-fork-git-reads-and-listings-f); it was the last work-tree diff of a
+  fork without it.
 - 2026-12-11 — read-only verbs run with `GIT_OPTIONAL_LOCKS=0`, and `WorkspaceChanges` turns
   `diff.autoRefreshIndex` off, so `coop status`, `coop fork ls` and `coop tasks watch` never rewrite a
   stale index under `index.lock` (task keep-coop-s-read-only-git-reads-of-a-fork-from-w). Probed on

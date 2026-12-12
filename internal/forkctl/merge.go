@@ -993,7 +993,7 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name string) error {
 	}
 	if rebaseErr != nil {
 		// Unmerged paths tell a conflict from any other refusal, such as signing, which leave none.
-		conflicts := strings.FieldsFunc(forkspace.GitOut(ws, "diff", "--name-only", "--diff-filter=U", "-z"), func(r rune) bool { return r == 0 })
+		conflicts := unmergedPaths(ws)
 		if len(conflicts) == 0 {
 			_, _ = os.Stderr.Write(signOutput) // what the signer said; a conflict's git hints stay out
 		}
@@ -1005,6 +1005,15 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name string) error {
 	// failing to move it never fails a merge.
 	_ = forkspace.SetWorkspaceBase(ws, head)
 	return nil
+}
+
+// unmergedPaths lists the paths a stopped rebase left unmerged in ws, and leaves the fork's index as
+// it found it: a diff of the work tree rewrites a stale index under index.lock whatever
+// GIT_OPTIONAL_LOCKS says, so this read turns that off, as forkspace.WorkspaceChanges does. A
+// failed read lists none, as the rebase's own error is what the caller reports.
+func unmergedPaths(ws string) []string {
+	out, _ := forkspace.GitOutput(ws, "-c", "diff.autoRefreshIndex=false", "diff", "--name-only", "--diff-filter=U", "-z")
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
 }
 
 // rebaseFailedError is a rebase onto the parent that git refused (a conflict, or signing) and that

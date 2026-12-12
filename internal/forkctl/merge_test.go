@@ -1329,6 +1329,79 @@ func TestMergeOneConflictRollsBack(t *testing.T) {
 	}
 }
 
+// The listing of a stopped rebase's conflicts is a read: with a stale index entry, a diff of the work
+// tree rewrites the fork's index under index.lock, and this one leaves the index as it found it. It
+// keeps each path exactly, a leading space included.
+func TestUnmergedPathsLeavesTheForksIndexAlone(t *testing.T) {
+	t.Setenv("GIT_OPTIONAL_LOCKS", "1") // a caller's own setting turns no refresh back on
+	repo := initRepo(t)
+	writeTaskFile(t, filepath.Join(repo, "notes.txt"), "notes\n")
+	writeTaskFile(t, filepath.Join(repo, " spaced.txt "), "base\n")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "add notes")
+	ws, err := forkspace.Setup(repo, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir, side := range map[string]string{ws: "fork", repo: "parent"} {
+		for _, path := range []string{"README.md", " spaced.txt "} {
+			writeTaskFile(t, filepath.Join(dir, path), side+"-version\n")
+		}
+		git(t, dir, "commit", "-qam", side+" edit")
+	}
+	git(t, ws, "fetch", "--quiet", repo)
+	rebase := exec.Command("git", "-C", ws, "rebase", "FETCH_HEAD")
+	rebase.Env = append(os.Environ(), "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	if out, err := rebase.CombinedOutput(); err == nil {
+		t.Fatalf("the rebase applied with no conflict, so this proves nothing:\n%s", out)
+	}
+	index := filepath.Join(ws, ".git", "index")
+	type indexState struct {
+		data []byte
+		mod  time.Time
+	}
+	// notes.txt keeps its bytes, so only its index entry is out of date.
+	staleIndex := func(seconds int64) indexState {
+		t.Helper()
+		if err := os.Chtimes(filepath.Join(ws, "notes.txt"), time.Unix(seconds, 0), time.Unix(seconds, 0)); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return indexState{data, info.ModTime()}
+	}
+
+	before := staleIndex(1)
+	if got := unmergedPaths(ws); !slices.Equal(got, []string{" spaced.txt ", "README.md"}) {
+		t.Errorf("unmergedPaths = %q, want the two conflicted paths as they are", got)
+	}
+	data, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(index); err != nil || !bytes.Equal(data, before.data) || !info.ModTime().Equal(before.mod) {
+		t.Errorf("the conflict listing rewrote the fork's index: %v", err)
+	}
+	if _, err := os.Lstat(index + ".lock"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the conflict listing left %s.lock: %v", index, err)
+	}
+
+	// The control: the same diff without the setting rewrites this very index.
+	before = staleIndex(2)
+	if out, err := exec.Command("git", "-C", ws, "diff", "--name-only", "--diff-filter=U", "-z").CombinedOutput(); err != nil {
+		t.Fatalf("plain git diff: %v\n%s", err, out)
+	}
+	if data, err := os.ReadFile(index); err != nil || bytes.Equal(data, before.data) {
+		t.Fatalf("plain git diff left the stale index alone, so this proves nothing: %v", err)
+	}
+}
+
 // A coop killed mid-land (host crash, SIGKILL) leaves git's rebase state in the fork's clone. The next
 // merge recovers it — but only when nobody could still own that worktree, because `rebase --abort`
 // resets it.
@@ -2063,12 +2136,10 @@ func TestHostGitHardeningOnPoisonedParent(t *testing.T) {
 
 func TestForkMergeAllRefusesWithoutApproval(t *testing.T) {
 	repo := initRepo(t)
-	// Stage two fork workspaces so forkspace.Names lists them; their mere existence is enough — the
+	// Stage two fork workspaces so forkspace.Names lists them; a file in each is enough — the
 	// approval gate fires before any fetch/land/destroy.
 	for _, n := range []string{"a", "b"} {
-		if err := os.MkdirAll(forkspace.Workspace(repo, n), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		forkFolder(t, repo, n)
 	}
 	c := &Control{cfg: &config.Config{}}
 	// Non-interactive stdin without --yes must fail before fetch, land or deletion.
@@ -2084,6 +2155,31 @@ func TestForkMergeAllRefusesWithoutApproval(t *testing.T) {
 		if !pathExists(forkspace.Workspace(repo, n)) {
 			t.Errorf("fork %s was destroyed without approval", n)
 		}
+	}
+}
+
+// A fork folder that holds only empty folders is no fork to merge: coop fork merge --all passes over
+// it, as coop fork ls does, and leaves it to coop fork rm.
+func TestForkMergeAllPassesOverAFolderOfEmptyFolders(t *testing.T) {
+	repo := initRepo(t)
+	shell := filepath.Join(forkspace.Workspace(repo, "shell"), ".git", "objects")
+	if err := os.MkdirAll(shell, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &Control{
+		cfg: &config.Config{RepoOverride: repo},
+		host: Host{EnsureRuntime: func() (runtime.Runtime, error) {
+			return runtime.Runtime{}, errors.New("runtime must not be consulted")
+		}},
+	}
+	var code int
+	var err error
+	stderr := captureStderr(t, func() { code, err = c.ForkMerge([]string{"--all", "--yes"}) })
+	if code != 0 || err != nil || stderr != "No forks to merge.\n" {
+		t.Fatalf("coop fork merge --all = (%d, %v), printed %q", code, err, stderr)
+	}
+	if !pathExists(shell) {
+		t.Fatal("coop fork merge --all removed the folder it passed over")
 	}
 }
 

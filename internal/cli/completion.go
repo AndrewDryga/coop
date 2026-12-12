@@ -145,6 +145,11 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) == 2 && forkVerbList2(prev[1]) { // coop fork <verb> <name> — an existing fork
 			repo, _ := box.ResolveRepo(a.cfg.RepoOverride)
 			names, _ := forkspace.Names(repo) // shell completion is deliberately best-effort
+			if prev[1] == "rm" {
+				// rm also finishes what coop fork ls shows as partly removed.
+				names = append(names, forkspace.PartlyRemovedNames(repo)...)
+				slices.Sort(names)
+			}
 			return names
 		}
 		if len(prev) == 2 && forkspace.Reserved(prev[1]) {

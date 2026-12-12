@@ -503,10 +503,11 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 		identityCopy := identity
 		fork := ProjectForkSnapshot{Name: identity.Name, Identity: &identityCopy}
 		if current, ok := currentGeneration[identity.Name]; ok && current == identity {
-			if err := forkspace.ValidateGenerationWorkspace(repo, identity); err != nil {
-				appendSnapshotProblem(&snapshot, "fork "+identity.Name+" workspace", err)
-			} else {
+			if err := forkspace.ValidateGenerationWorkspace(repo, identity); err == nil {
 				fork.WorkspaceValid = true
+			} else if !forkspace.WorkspaceGone(repo, identity.Name) {
+				// A folder that is gone was not misread: coop fork ls lists the fork as partly removed.
+				appendSnapshotProblem(&snapshot, "fork "+identity.Name+" workspace", err)
 			}
 			state, stateErr := forkspace.ReadWorkerState(repo, identity.Name)
 			if stateErr == nil {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -594,6 +595,56 @@ func TestCompletionOffersEveryCommandOption(t *testing.T) {
 	}
 }
 
+// Completion offers the forks coop fork ls lists: a folder that holds only empty folders counts as a
+// fork that is gone, and a folder that holds a file is a fork. coop fork rm also offers a fork whose
+// folder is gone or empty while its generation record stays, which coop fork ls shows as partly
+// removed with that command; a folder of empty folders with no generation record it does not.
+func TestCompletionLeavesOutAFolderOfEmptyFolders(t *testing.T) {
+	repo := t.TempDir()
+	writeTaskFile(t, filepath.Join(forkspace.Workspace(repo, "kept"), "README.md"), "fork\n")
+	for _, name := range []string{"kept", "partway", "missing"} {
+		if err := os.MkdirAll(forkspace.Workspace(repo, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := forkspace.LockState(repo, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = forkspace.EnsureGenerationLocked(repo, name)
+		unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "kept" {
+			continue
+		}
+		if err := os.RemoveAll(forkspace.Workspace(repo, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"shell", "partway"} {
+		if err := os.MkdirAll(filepath.Join(forkspace.Workspace(repo, name), ".git", "objects"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+	for _, tc := range []struct {
+		prev []string
+		want []string
+	}{
+		{[]string{"fork", "rm"}, []string{"kept", "missing", "partway"}},
+		{[]string{"fork", "logs"}, []string{"kept"}},
+		{[]string{"fork", "merge"}, []string{"kept"}},
+	} {
+		if got := a.completionCandidates(tc.prev); !slices.Equal(got, tc.want) {
+			t.Errorf("%q completion = %v, want %v", tc.prev, got, tc.want)
+		}
+	}
+	if got := a.completionCandidates([]string{"fork"}); !hasCand(got, "kept") || hasCand(got, "shell") || hasCand(got, "partway") || hasCand(got, "missing") {
+		t.Errorf("fork completion = %v, want the fork and no folder that is gone", got)
+	}
+}
+
 // `coop tasks claim <TAB>` offers the queue's task ids (a local read).
 func TestCompletionTaskIDs(t *testing.T) {
 	repo := t.TempDir()
@@ -604,9 +655,7 @@ func TestCompletionTaskIDs(t *testing.T) {
 			t.Errorf("tasks %s completion should offer task ids, got %v", verb, ids)
 		}
 	}
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeTaskFile(t, filepath.Join(forkspace.Workspace(repo, "perf"), "README.md"), "fork\n")
 	// The logs commands offer the options not given yet, and a fork's name until one is given.
 	for _, c := range []struct {
 		prev       []string

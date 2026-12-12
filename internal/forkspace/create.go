@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"golang.org/x/sys/unix"
 
@@ -412,6 +413,28 @@ func WorkspaceShell(repo, name string) bool {
 func WorkspaceGone(repo, name string) bool {
 	_, err := os.Lstat(Workspace(repo, name))
 	return errors.Is(err, os.ErrNotExist) || err == nil && WorkspaceShell(repo, name)
+}
+
+// PartlyRemoved reports whether fork name's folder is gone (WorkspaceGone) while its generation
+// record stays, as a removal that stopped partway leaves it: coop fork rm removes the rest, and coop
+// fork ls says so. Another record that names the fork, such as an assignment, is not enough: without
+// a generation record coop fork rm may find nothing of the fork to remove.
+func PartlyRemoved(repo, name string) bool {
+	_, bound, err := ReadGeneration(repo, name)
+	return err == nil && bound && WorkspaceGone(repo, name)
+}
+
+// PartlyRemovedNames lists the forks of repo that PartlyRemoved finds, in name order.
+func PartlyRemovedNames(repo string) []string {
+	identities, _ := GenerationIdentities(repo) // a record that does not read is for coop fork ls to report
+	var names []string
+	for _, identity := range identities {
+		if WorkspaceGone(repo, identity.Name) {
+			names = append(names, identity.Name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // removeShell removes the shell at fork name's folder. It removes folders only, each once the folders

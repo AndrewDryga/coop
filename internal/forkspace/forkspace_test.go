@@ -79,6 +79,31 @@ func TestForkDiscoveryDistinguishesMissingAndBrokenRoots(t *testing.T) {
 	}
 }
 
+// A folder that holds only empty folders, or nothing, is no fork: Names leaves it out, as coop fork
+// ls and rm do, and keeps a folder that holds a file however deep. WorkspaceFolders keeps every
+// folder, for the readers that match a box's mounts to the project. Hidden folders are in neither.
+func TestNamesLeaveOutAFolderOfEmptyFolders(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	for _, folder := range []string{"empty", filepath.Join("shell", ".git", "objects"), ".discarding"} {
+		if err := os.MkdirAll(filepath.Join(Home(repo), folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pack := filepath.Join(Workspace(repo, "kept"), ".git", "objects", "pack", "kept.pack")
+	if err := os.MkdirAll(filepath.Dir(pack), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pack, []byte("objects\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := Names(repo); err != nil || !slices.Equal(names, []string{"kept"}) {
+		t.Errorf("Names = %q, %v; want only the folder that holds a file", names, err)
+	}
+	if folders, err := WorkspaceFolders(repo); err != nil || !slices.Equal(folders, []string{"empty", "kept", "shell"}) {
+		t.Errorf("WorkspaceFolders = %q, %v; want every folder that is not hidden", folders, err)
+	}
+}
+
 // A box can put a FIFO, or a link, where a folder of the forks tree belongs. Every listing and
 // folder sync there fails at once with a plain error instead of waiting for a writer, which would
 // freeze coop fork ls, stop and merge.

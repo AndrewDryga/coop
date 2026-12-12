@@ -209,6 +209,27 @@ func fakeStatusRuntime(t *testing.T, repo, run string) runtime.Runtime {
 		`["boxid","2.50%","10MiB / 1GiB"]`+"\n")}
 }
 
+// A box can still have a removed fork's folder mounted, where its bind mount made a folder of empty
+// folders again. No listing counts that folder as a fork, but the containers its box left are the
+// project's, so coop status --json lists them.
+func TestStatusContainersPlaceAFolderOfEmptyFolders(t *testing.T) {
+	repo := t.TempDir()
+	shell := forkspace.Workspace(repo, "shell")
+	if err := os.MkdirAll(filepath.Join(shell, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	host := box.WorkspaceSupervisorLabel(shell)
+	if host == "" {
+		t.Skip("this host has no stable process identity, so no box can be labeled")
+	}
+	left := runtime.ListedContainer{ID: "left", Name: "left", Labels: map[string]string{
+		box.LabelKey: box.LabelBox, box.LabelExecution: "gone", box.LabelHost: host,
+	}}
+	if _, strays := statusContainers(repo, nil, []runtime.ListedContainer{left}, nil); len(strays) != 1 || strays[0].ID != "left" {
+		t.Errorf("strays = %+v, want the container the folder's box left", strays)
+	}
+}
+
 // fakeRuntimeScript is a runtime that prints ps for docker ps and stats for docker stats. It names
 // no context, so resource use is read with docker stats, not from a socket.
 func fakeRuntimeScript(t *testing.T, ps, stats string) string {

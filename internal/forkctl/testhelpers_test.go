@@ -120,6 +120,13 @@ func initRepo(t *testing.T) string {
 	return repo
 }
 
+// forkFolder makes fork name's folder with a file in it, the least a listing counts as a fork: one
+// that holds only empty folders counts as gone (forkspace.WorkspaceShell).
+func forkFolder(t *testing.T, repo, name string) {
+	t.Helper()
+	writeTaskFile(t, filepath.Join(forkspace.Workspace(repo, name), "README.md"), "fork\n")
+}
+
 // writeTaskFile creates path (making its parent dirs) with content, to seed a task folder as a
 // fixture without going through the real `coop tasks` dispatcher.
 func writeTaskFile(t *testing.T, path, content string) {

@@ -144,28 +144,46 @@ func TestProjectSnapshotKeepsStaleExecutionVisibleWithoutCallingItActive(t *test
 	}
 }
 
+// A folder with a file in it at a fork's name that is not the fork's own is a problem to report. A
+// folder that is gone, or holds only empty folders, was not misread: coop fork ls lists the fork as
+// partly removed, so the snapshot reports no problem for it.
 func TestProjectSnapshotReportsReplacedGenerationWorkspace(t *testing.T) {
-	repo := filepath.Join(t.TempDir(), "project")
-	workspace, identity := testAssignmentFork(t, repo, "replaced")
-	old := workspace + "-old"
-	if err := os.Rename(workspace, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(workspace, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := ReadProjectSnapshot(repo, nil)
-	var replaced *ProjectForkSnapshot
-	for index := range snapshot.Forks {
-		if snapshot.Forks[index].Identity != nil && *snapshot.Forks[index].Identity == identity {
-			replaced = &snapshot.Forks[index]
-		}
-	}
-	if replaced == nil || replaced.WorkspaceValid {
-		t.Fatalf("replaced fork snapshot = %+v", snapshot.Forks)
-	}
-	if len(snapshot.Problems) == 0 || !strings.Contains(strings.Join(snapshot.Problems, "\n"), "no longer matches") {
-		t.Fatalf("replacement problem = %v", snapshot.Problems)
+	for _, tc := range []struct {
+		name    string
+		replace func(t *testing.T, workspace string)
+		problem bool
+	}{
+		{"a file", func(t *testing.T, workspace string) {
+			writeTaskFile(t, filepath.Join(workspace, "README.md"), "another folder\n")
+		}, true},
+		{"empty folders", func(t *testing.T, workspace string) {
+			if err := os.MkdirAll(filepath.Join(workspace, ".git", "objects"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"nothing", func(*testing.T, string) {}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := filepath.Join(t.TempDir(), "project")
+			workspace, identity := testAssignmentFork(t, repo, "replaced")
+			if err := os.Rename(workspace, workspace+"-old"); err != nil {
+				t.Fatal(err)
+			}
+			tc.replace(t, workspace)
+			snapshot := ReadProjectSnapshot(repo, nil)
+			var replaced *ProjectForkSnapshot
+			for index := range snapshot.Forks {
+				if snapshot.Forks[index].Identity != nil && *snapshot.Forks[index].Identity == identity {
+					replaced = &snapshot.Forks[index]
+				}
+			}
+			if replaced == nil || replaced.WorkspaceValid {
+				t.Fatalf("replaced fork snapshot = %+v", snapshot.Forks)
+			}
+			if reported := strings.Contains(strings.Join(snapshot.Problems, "\n"), "no longer matches"); reported != tc.problem {
+				t.Fatalf("replacement problem reported %t, want %t: %v", reported, tc.problem, snapshot.Problems)
+			}
+		})
 	}
 }
 

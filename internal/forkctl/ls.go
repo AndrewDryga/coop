@@ -97,6 +97,9 @@ func (c *Control) ForkLs(args []string) (int, error) {
 		if s.stateCell() == "changed" || s.stateCell() == "conflict" {
 			listing("    %s", s.driftLine())
 		}
+		if s.stateCell() == "partly-removed" {
+			listing("    Finish removing it: coop fork rm %s", s.Name)
+		}
 		if s.Agent != "" && s.Agent != "?" {
 			listing("    Agent: %s", ui.SafeInline(s.Agent)) // a target the agent can write, parsed but not escaped
 		}

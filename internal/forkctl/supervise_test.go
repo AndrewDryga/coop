@@ -1590,9 +1590,7 @@ func TestForkLogsNamedMissingIsExplicit(t *testing.T) {
 func TestForkLogsAllKeepsReadableOutputAndReturnsFailures(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	for _, name := range []string{"good", "broken"} {
-		if err := os.MkdirAll(forkspace.Workspace(repo, name), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		forkFolder(t, repo, name)
 	}
 	if err := os.MkdirAll(forkspace.StateDir(repo), 0o700); err != nil {
 		t.Fatal(err)
@@ -1621,9 +1619,7 @@ func TestForkLogsAllKeepsReadableOutputAndReturnsFailures(t *testing.T) {
 func TestForkLogsAllSurvivesALogThatIsNotAFile(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	for _, name := range []string{"fifo", "good", "link"} {
-		if err := os.MkdirAll(forkspace.Workspace(repo, name), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		forkFolder(t, repo, name)
 	}
 	if err := os.MkdirAll(forkspace.StateDir(repo), 0o700); err != nil {
 		t.Fatal(err)
@@ -1660,11 +1656,34 @@ func TestForkLogsAllSurvivesALogThatIsNotAFile(t *testing.T) {
 	}
 }
 
-func TestForkLogsFollowReportsStreamFailure(t *testing.T) {
+// coop fork logs passes over a fork folder that holds only empty folders, as coop fork ls does, even
+// with the log of the fork that was there still in the records.
+func TestForkLogsAllPassesOverAFolderOfEmptyFolders(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "broken"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(forkspace.Workspace(repo, "shell"), ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(forkspace.StateDir(repo), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(forkspace.LogPath(repo, "shell"), []byte("old output\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var notes []string
+	ui.SetLiveSink(func(line string) { notes = append(notes, line) })
+	t.Cleanup(func() { ui.SetLiveSink(nil) })
+	c := &Control{cfg: &config.Config{RepoOverride: repo}}
+	var code int
+	var runErr error
+	out := captureStdout(t, func() { code, runErr = c.ForkLogs(nil) })
+	if code != 0 || runErr != nil || out != "" || !slices.Equal(notes, []string{"No forks yet."}) {
+		t.Fatalf("coop fork logs = (%d, %v), printed %q and notes %q", code, runErr, out, notes)
+	}
+}
+
+func TestForkLogsFollowReportsStreamFailure(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	forkFolder(t, repo, "broken")
 	if err := os.MkdirAll(forkspace.StateDir(repo), 0o700); err != nil {
 		t.Fatal(err)
 	}

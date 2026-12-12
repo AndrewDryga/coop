@@ -141,9 +141,27 @@ func readFolder(path string) ([]os.DirEntry, error) {
 	return entries, err
 }
 
-// Names lists the forks of repo (subdirectories of the forks home, skipping
-// the hidden state dir).
+// Names lists the forks of repo: the folders in the forks home, skipping hidden ones such as the
+// staging folder, and a folder that holds only empty folders (WorkspaceShell), which coop fork rm,
+// coop fork ls and coop fork <name> take for a fork that is gone.
 func Names(repo string) ([]string, error) {
+	folders, err := WorkspaceFolders(repo)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, name := range folders {
+		if !WorkspaceShell(repo, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+// WorkspaceFolders lists every folder in the forks home that a fork's workspace can be, a shell
+// included, in name order. A box can still have a shell mounted, so matching a container to its
+// project reads these; listing forks reads Names.
+func WorkspaceFolders(repo string) ([]string, error) {
 	entries, err := readFolder(Home(repo))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -151,20 +169,17 @@ func Names(repo string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read fork workspace root %s: %w", Home(repo), err)
 	}
-	var names []string
+	var folders []string
 	for _, e := range entries {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-			names = append(names, e.Name())
+			folders = append(folders, e.Name())
 		}
 	}
-	sort.Strings(names)
-	return names, nil
+	return folders, nil
 }
 
 // LifecycleNames includes pidfile-only forks whose workspace was removed after a worker crash.
-// They remain visible until `coop fork stop` can finish exact-owner runtime cleanup. A folder that
-// holds only empty folders (WorkspaceShell) names no fork by itself, as coop fork rm and coop fork
-// <name> take it for a fork that is gone.
+// They remain visible until `coop fork stop` can finish exact-owner runtime cleanup.
 func LifecycleNames(repo string) ([]string, error) {
 	seen := map[string]bool{}
 	names, err := Names(repo)
@@ -172,9 +187,7 @@ func LifecycleNames(repo string) ([]string, error) {
 		return nil, err
 	}
 	for _, name := range names {
-		if !WorkspaceShell(repo, name) {
-			seen[name] = true
-		}
+		seen[name] = true
 	}
 	entries, err := readFolder(StateDir(repo))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
