@@ -453,11 +453,6 @@ func discardForkAssignment(repo string, identity forkspace.Identity, index ForkA
 		return discardReplacedForkAssignment(repo, index, authority, ownerLock)
 	}
 	record, owned, err := ownerLock.Read()
-	if earlier, ok := earlierFolderAssignment(index, err); ok {
-		// The assigned folder itself, whose identity file is gone: its fork's ticks and snapshot are
-		// there, so it goes back like any other.
-		record, owned, err = earlier, true, nil
-	}
 	if err != nil {
 		return err
 	}
@@ -588,16 +583,15 @@ func isForkAssignment(record TaskOwnerRecord, index ForkAssignmentIndex) bool {
 }
 
 // assignedFolderReplaced says whether item, the folder of index's task there now, is another folder
-// than the one the fork was assigned: another instance, or, when an identity file is gone, another
-// folder. The assigned folder whose identity file was deleted is still the assigned folder.
+// than the one the fork was assigned: another instance, or one without an identity file. The inode
+// alone cannot tell the assigned folder whose identity file was deleted from a folder made again,
+// because Linux gives a new folder the inode of one just deleted. So a folder without its identity
+// file counts as replaced, and a discard leaves it as it is instead of moving and unticking a folder
+// the fork may never have owned.
 func assignedFolderReplaced(index ForkAssignmentIndex, item Item) (bool, error) {
 	instance, err := ReadTaskInstance(index.CanonicalRoot, item)
 	if identityFileMissing(err) {
-		generation, err := taskFolderGeneration(item.Dir)
-		if err != nil {
-			return false, err
-		}
-		return !generation.SameInstanceAs(index.Task.Generation), nil
+		return true, nil
 	}
 	if err != nil {
 		return false, err

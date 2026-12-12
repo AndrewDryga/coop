@@ -194,9 +194,10 @@ return it. A task whose folder is gone and not added again counts the same way, 
 unvalidated record, also when that record is gone or another assignment's. The journaled discard ends either (`discardReplacedForkAssignment`, or the
 missing-task branch of `discardForkAssignment`, both through `endForkAssignment`): the record goes
 only while it is still that exact assignment (`isForkAssignment`), any folder there now stays as it
-is, and the index goes. Whether the folder was replaced is judged by `assignedFolderReplaced`: the
-assigned folder whose identity file alone was deleted (same inode) is still the assigned folder,
-and goes back to todo unticked like any other. A whole queue deleted and not added again ends
+is, and the index goes. Whether the folder was replaced is judged by `assignedFolderReplaced`: a
+folder without its identity file counts as replaced, even with the assigned folder's inode, because
+Linux (ext4 on CI) gives a folder made again the inode of the one just deleted; the inode alone never
+proves the folder is the fork's, so the discard leaves it as it is. A whole queue deleted and not added again ends
 the same way: the record's key (`LeaseAuthorityKey`, through `evalSymlinksOfGone`) keeps the names
 of a path that no longer exist under the real path of the rest, so it is the key the record was
 written under, and the discard reads a gone queue as holding no task (`currentTaskOrGoneQueue`). The fork's own loop stops on such an assignment instead of skipping it, in
@@ -205,6 +206,7 @@ names the task and `coop fork rm <fork> --force`. A box's task tools refuse it i
 host command.
 
 ## Changelog
+- 2026-12-12 — a task folder without its identity file counts as replaced in a fork discard (`assignedFolderReplaced`): the inode-only fallback failed on Linux, which reuses a deleted folder's inode
 - 2026-12-12 — `coop fork rm --force` ends an assignment into a whole queue deleted and not added again (`evalSymlinksOfGone`, `currentTaskOrGoneQueue`) (task 2026-12-12-let-coop-fork-rm-finish-when-the-fork-s-whole-ta). Checked lease.go and discard.go.
 - 2026-12-12 — the owning fork's loop stop on an assignment of a deleted or replaced folder names the task and `coop fork rm <fork> --force` (`ownEarlierFolderRefusal`) (task 2026-12-12-name-the-next-command-when-a-fork-s-own-leftover). Checked assignment.go.
 - 2026-12-11 — other forks skip a task with a fork's assignment on an earlier folder instead of failing their whole scan; `coop fork rm --force` also ends an assignment whose task folder is gone and not added again; `ReplacedTasks` is now `DeletedTasks` (task 2026-12-11-keep-one-fork-s-leftover-record-from-stopping-ta). Checked assignment.go, discard.go, owner.go, lease.go and forkctl/rm.go.

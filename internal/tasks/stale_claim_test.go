@@ -563,9 +563,9 @@ func TestDeletingTheForkEndsItsAssignmentOfADeletedTask(t *testing.T) {
 	}
 }
 
-// The assigned folder whose identity file was deleted reads as an earlier folder, but it is still the
-// folder the fork's work ticked: deleting the fork returns it to the queue like any other, unticked.
-func TestDeletingTheForkReturnsItsFolderWhoseIdentityFileWasDeleted(t *testing.T) {
+// The assigned folder whose identity file was deleted cannot be told from a folder made again, which
+// Linux may give the same inode: deleting the fork ends its assignment and leaves the folder as it is.
+func TestDeletingTheForkLeavesItsFolderWhoseIdentityFileWasDeleted(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tasks")
 	repo, identity := assignToForkC(t, root, "owned")
 	dir := filepath.Join(root, StateInProgress, "owned")
@@ -574,14 +574,14 @@ func TestDeletingTheForkReturnsItsFolderWhoseIdentityFileWasDeleted(t *testing.T
 	if _, _, err := ReadTaskOwnerRecord(root, "owned"); err == nil || !strings.Contains(err.Error(), "earlier folder") {
 		t.Fatalf("the record without its identity file = %v; want it read as on an earlier folder", err)
 	}
-	if summary, err := ReadForkTaskStateSummary(repo, identity); err != nil || !slices.Equal(summary.AssignedTasks, []string{"owned"}) || len(summary.DeletedTasks) != 0 {
-		t.Fatalf("fork task state = %+v, %v; want owned, not replaced", summary, err)
+	if summary, err := ReadForkTaskStateSummary(repo, identity); err != nil || !slices.Equal(summary.AssignedTasks, []string{"owned"}) || !slices.Equal(summary.DeletedTasks, []string{"owned"}) {
+		t.Fatalf("fork task state = %+v, %v; want owned, replaced", summary, err)
 	}
 	if err := DiscardForkTaskStateLocked(repo, identity); err != nil {
 		t.Fatalf("discard = %v", err)
 	}
 	current, _ := mustCurrentTask(t, root, "owned")
-	if current.State != StateTodo || !strings.Contains(readFileString(filepath.Join(current.Dir, "task.md")), "- [ ] the fork's step") {
+	if current.State != StateInProgress || !strings.Contains(readFileString(filepath.Join(current.Dir, "task.md")), "- [x] the fork's step") {
 		t.Fatalf("after the discard the task is in %s with task.md:\n%s", current.State, readFileString(filepath.Join(current.Dir, "task.md")))
 	}
 	if _, ok, err := readTaskOwnerRecordUnvalidated(root, "owned"); err != nil || ok {
