@@ -68,7 +68,7 @@ func TestProviderScriptedLoopFinalReviewRunsInParts(t *testing.T) {
 		!slices.Equal(logs[len(logs)-1].ids, []string{first}) {
 		t.Fatalf("review parts = %+v, want part 1, its correction, the later parts, then round 2 for %s", logs, first)
 	}
-	parts := reviewStageParts(t, logs[:len(logs)-1], "signoff", ids)
+	parts := reviewStageParts(t, logs[:len(logs)-1], "signoff", ids, 2)
 	assertReviewPartBanners(t, output, "Final review · Round 1 of 3 · Part", len(parts))
 	if !strings.Contains(output, "Final review · Round 2 of 3") || strings.Contains(output, "Round 2 of 3 · Part") {
 		t.Fatalf("round 2 banner is missing or names parts:\n%s", output)
@@ -173,7 +173,7 @@ func TestProviderScriptedLoopFinalReviewStoppedBetweenPartsFinishesTheRound(t *t
 			if len(logs) < 2 || !slices.Equal(logs[len(logs)-1].ids, []string{first}) {
 				t.Fatalf("resumed review parts = %+v, want the rest of round 1, then round 2 for %s", logs, first)
 			}
-			parts := reviewStageParts(t, logs[:len(logs)-1], "signoff", withoutIDs(ids, reviewed))
+			parts := reviewStageParts(t, logs[:len(logs)-1], "signoff", withoutIDs(ids, reviewed), 1)
 			assertReviewPartBanners(t, output, "Final review · Round 1 of 3 · Remaining part", len(parts))
 			want := append(slices.Repeat([]string{"signoff-model"}, len(parts)), "work-model", "signoff-model")
 			if models := reviewPartsModels(t, suite); !slices.Equal(models, want) {
@@ -213,7 +213,7 @@ func TestProviderScriptedLoopFinalReviewInPartsCountsOneRound(t *testing.T) {
 	if result.Err != nil || result.ExitCode != 3 || !strings.Contains(output, "Review limit reached") {
 		t.Fatalf("capped review in parts = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
 	}
-	parts := reviewStageParts(t, takeReviewPartLogs(t, suite), "signoff", ids)
+	parts := reviewStageParts(t, takeReviewPartLogs(t, suite), "signoff", ids, 2)
 	assertReviewPartBanners(t, output, "Final review · Round 1 of 1 · Part", len(parts))
 	if models := reviewPartsModels(t, suite); !slices.Equal(models, slices.Repeat([]string{"signoff-model"}, len(parts))) {
 		t.Fatalf("provider order = %v, want the %d parts of round 1 only", models, len(parts))
@@ -274,7 +274,7 @@ func TestProviderScriptedLoopFinalReviewPartFailureKeepsEarlierParts(t *testing.
 		!strings.Contains(output, "All tasks passed final review") {
 		t.Fatalf("review after the failed part = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
 	}
-	reviewStageParts(t, takeReviewPartLogs(t, suite), "signoff", withoutIDs(ids, accepted))
+	reviewStageParts(t, takeReviewPartLogs(t, suite), "signoff", withoutIDs(ids, accepted), 1)
 	if records := pendingReviewRecordFiles(t, suite); len(records) != 0 {
 		t.Fatalf("pending review records left after the review: %v", records)
 	}
@@ -319,7 +319,7 @@ func TestProviderScriptedLoopFinalVerificationRunsInParts(t *testing.T) {
 	if len(verifyLogs) < 3 || !slices.Equal(verifyLogs[len(verifyLogs)-1].ids, []string{first}) {
 		t.Fatalf("verification parts = %+v, want the parts of the first verification, then one for %s", logs, first)
 	}
-	parts := reviewStageParts(t, verifyLogs[:len(verifyLogs)-1], "verify", ids)
+	parts := reviewStageParts(t, verifyLogs[:len(verifyLogs)-1], "verify", ids, 2)
 	assertReviewPartBanners(t, output, "Verification · Part", len(parts))
 	// Every part of the first verification ran before the reopened task was worked.
 	want := append([]string{"signoff-model"}, slices.Repeat([]string{"verify-model"}, len(parts))...)
@@ -501,7 +501,7 @@ func TestProviderScriptedLoopFinalVerificationReturnsAChangedTaskBeforeLaterPart
 		logs[2].stage != "signoff" || !slices.Equal(logs[2].ids, every) {
 		t.Fatalf("review parts = %+v, want the signoff, verification part 1, then a signoff of every task", logs)
 	}
-	reviewStageParts(t, logs[3:], "verify", every)
+	reviewStageParts(t, logs[3:], "verify", every, 2)
 	for _, entry := range logs[3:] {
 		if entry.stage != "verify" {
 			t.Fatalf("review parts after the second signoff = %+v, want only the verification", logs[3:])
@@ -661,8 +661,9 @@ func takeReviewPartLogs(t *testing.T, suite *directProcessSuite) []reviewPartLog
 
 // reviewStageParts is the subjects of each part of one review stage, from its review prompts (not
 // its format corrections). Together, in order, they must be want: every subject in exactly one part,
-// parts of consecutive subjects. Each prompt must fit a box, and there must be parts.
-func reviewStageParts(t *testing.T, logs []reviewPartLog, stage string, want []string) [][]string {
+// parts of consecutive subjects. Each prompt must fit a box, and there must be atLeast parts: a
+// review that resumes after a stop may fit what is left in one.
+func reviewStageParts(t *testing.T, logs []reviewPartLog, stage string, want []string, atLeast int) [][]string {
 	t.Helper()
 	var parts [][]string
 	var got []string
@@ -676,8 +677,8 @@ func reviewStageParts(t *testing.T, logs []reviewPartLog, stage string, want []s
 		parts = append(parts, entry.ids)
 		got = append(got, entry.ids...)
 	}
-	if len(parts) < 2 || !slices.Equal(got, want) {
-		t.Fatalf("%s parts = %v, want two or more parts that cover %v in order, once each", stage, parts, want)
+	if len(parts) < atLeast || !slices.Equal(got, want) {
+		t.Fatalf("%s parts = %v, want %d or more parts that cover %v in order, once each", stage, parts, atLeast, want)
 	}
 	return parts
 }
@@ -686,6 +687,9 @@ func reviewStageParts(t *testing.T, logs []reviewPartLog, stage string, want []s
 // part label, then the part's number.
 func assertReviewPartBanners(t *testing.T, output, label string, count int) {
 	t.Helper()
+	if count < 2 {
+		return // a lone part's banner has no part label
+	}
 	for part := 1; part <= count; part++ {
 		if banner := fmt.Sprintf("%s %d of %d", label, part, count); !strings.Contains(output, banner) {
 			t.Fatalf("output is missing %q:\n%s", banner, output)

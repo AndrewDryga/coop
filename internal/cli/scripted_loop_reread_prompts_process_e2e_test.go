@@ -78,7 +78,7 @@ func TestProviderScriptedLoopRereadPromptsRunsAPendingReviewWhosePromptsDoNotFit
 		!strings.Contains(output, "The final review uses signoff.prompt from .agent/loop.yaml") {
 		t.Fatalf("review with %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s", rereadPromptsOption, result.ExitCode, result.Err, result.Stdout, result.Stderr)
 	}
-	reviewStageParts(t, takeReviewPartLogs(t, suite), "signoff", ids)
+	reviewStageParts(t, takeReviewPartLogs(t, suite), "signoff", ids, 2)
 	if models := reviewPartsModels(t, suite); slices.Contains(models, "work-model") {
 		t.Fatalf("provider order = %v, want reviewers only", models)
 	}
