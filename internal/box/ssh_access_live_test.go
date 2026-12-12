@@ -201,7 +201,7 @@ func TestSSHAccessLiveWithARealAgentAndServer(t *testing.T) {
 	const target = "ssh -o BatchMode=yes -o ConnectTimeout=20 -p 2222"
 	workaround := target + " -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null"
 
-	if out, _ := box("ssh -V"); !strings.Contains(out, "OpenSSH_9.2") {
+	if out, _ := box("ssh -V"); !strings.Contains(out, "OpenSSH_10.0") {
 		t.Fatalf("the box image's base ships %q; box.ssh needs OpenSSH 8.9 or newer", out)
 	}
 	if out, ok := box("ssh-add -l"); !ok || strings.Count(out, "SHA256:") != 1 || !strings.Contains(out, approvedKey+" coop: sshd.coop.test") {

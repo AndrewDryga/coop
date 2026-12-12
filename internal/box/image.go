@@ -93,14 +93,14 @@ func npmInstall() string {
 // fetches the newest. Bump pinnedNodeImage when you intentionally move the stable
 // base (e.g. after a `coop update` proves a newer node works).
 const (
-	pinnedNodeImage   = "node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8" // node 24 (slim)
-	floatingNodeImage = "node:24-bookworm-slim"
+	pinnedNodeImage   = "node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818" // node 26 (slim)
+	floatingNodeImage = "node:26-trixie-slim"
 )
 
 // baseDockerfileTemplate is shared by the base and the filtered client image: OS tools, the
 // qualified clients and process supervision. Its slots carry the client installation and each
 // image's PATH.
-const baseDockerfileTemplate = `ARG NODE_IMAGE=node:24-bookworm-slim
+const baseDockerfileTemplate = `ARG NODE_IMAGE=node:26-trixie-slim
 FROM %s AS helpers
 COPY supervisor/main.go /src/main.go
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /coop-supervise /src/main.go
@@ -115,7 +115,7 @@ COPY --from=helpers /asdf /usr/local/bin/asdf
 # Agent CLIs + ACP adapters, plus asdf and the build deps it needs to install or
 # compile toolchains a repo pins in .tool-versions, in the image built on this one. A Postgres client,
 # procps, and inotify-tools come along so the runtime path matches a baked image. openssh-client is
-# for box.ssh: Debian 12 ships OpenSSH 9.2, which binds each agent request to its server with
+# for box.ssh: Debian 13 ships OpenSSH 10.0, which binds each agent request to its server with
 # session-bind@openssh.com (8.9+), the binding Coop's agent proxy signs against.
 # ripgrep/fd/jq/tree are the search + inspect tools agents reach for constantly
 # (Debian ships fd as "fdfind", so it's symlinked to "fd"). ShellCheck rides along because a

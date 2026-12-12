@@ -38,6 +38,7 @@ func TestDoctorSSHRunAccountsForEveryCheck(t *testing.T) {
 		"no output":     {doctorSSHRun{failure: "The SSH probe produced no output."}, doctorTally{probeFailed: 1, uncompleted: 3}},
 		"old client":    {func() doctorSSHRun { r := passingSSHRun(); r.version = "OpenSSH_8.8p1"; return r }(), doctorTally{passed: 2, failed: 1}},
 		"8.9 is enough": {func() doctorSSHRun { r := passingSSHRun(); r.version = "OpenSSH_8.9p1"; return r }(), doctorTally{passed: 3}},
+		"10.0 is newer": {func() doctorSSHRun { r := passingSSHRun(); r.version = "OpenSSH_10.0p2 Debian-7+deb13u4"; return r }(), doctorTally{passed: 3}},
 		"no client":     {doctorSSHRun{version: "sh: ssh: not found", answered: true}, doctorTally{failed: 1, uncompleted: 2}},
 		"no socket":     {func() doctorSSHRun { r := passingSSHRun(); r.socket = false; return r }(), doctorTally{passed: 1, probeFailed: 1, uncompleted: 2}},
 		"no ssh-add":    {func() doctorSSHRun { r := passingSSHRun(); r.checked = false; return r }(), doctorTally{passed: 1, probeFailed: 1, uncompleted: 2}},

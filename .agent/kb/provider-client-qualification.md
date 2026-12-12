@@ -247,6 +247,13 @@ executable or world-writable modes, retaining their paths/types and exact semant
 reflog and index checks.
 
 ## Changelog
+- 2026-12-12 — the Node base moved to node:26-trixie-slim (Node 26.15.0, Debian 13.8, OpenSSH
+  10.0) with the clients unchanged. Same offline kit on the old and new client images, Linux arm64:
+  request classes, API-key and MCP lines with header secrets, ACP option sets, rejected-key output,
+  stream shapes and the box git identity in each client's shell tool are unchanged; only retry and
+  telemetry counts differ, as they do between two runs of one image. R `native-roles-e2e`,
+  `skills-e2e` and `mcp-e2e` pass; Playwright 1.66's `install-deps chromium` knows Debian 13 and its
+  Chromium launches; `ssh-access-e2e` passes with OpenSSH 10.0 on both ends.
 - 2026-12-12 — Claude Code 2.1.346, claude-agent-acp 0.117.1 (SDK claude 2.1.341), Codex 0.176.1
   (not 0.177.3: codex-acp 2.14.0 requires ^0.176.0), codex-acp 2.14.0, Grok 1.0.106, agy 1.5.30,
   Playwright 1.66.0, Node 24.24.0. Same offline method, old and new images through capx and a local

@@ -49,13 +49,20 @@ only the static executable into both final images. The source checksum is archit
 the existing per-platform image build selects the native compiler target. No host Go is needed.
 
 Image OS fixes retain their existing distro families. Both ordinary and fresh Node bases stay on
-Node24/Bookworm; the gateway retains its Envoy digest and installs exact patched Jammy packages
-from a dated snapshot. Updating one base image cannot patch the other image's OS packages. The
-filesystem image ships its Go build stage's libc6, so a glibc fix there is an exact pin of the Go
-base's four glibc packages from the dated bookworm-security snapshot, not a wait for a rebuilt
-golang digest.
+Node 26/trixie; their shared Go helper stage stays on golang:bookworm, since only its static
+binaries reach the image. The gateway retains its Envoy digest and installs exact patched Jammy
+packages from a dated snapshot. Updating one base image cannot patch the other image's OS
+packages. The filesystem image ships its Go build stage's libc6, so a glibc fix there is an exact
+pin of the Go base's four glibc packages from the dated bookworm-security snapshot, not a wait for
+a rebuilt golang digest.
 
 ## Changelog
+- 2026-12-12 — the base and client images moved to node:26-trixie-slim (Debian 13.8). The new
+  client image, scanned in place with Trivy 0.77.0 (`trivy rootfs /` inside the container, the
+  host's refreshed database mounted read-only, image-vuln's scanner options): 0 fixable
+  HIGH/CRITICAL, the 22 npm tar waivers still matched, and 171 findings without a fix against the
+  bookworm image's 264. The four-image `make image-vuln` did not run locally: building the base
+  too would have left under 8 GB free on the host. CI's run covers it.
 - 2026-12-12 — CI run 48958149495 failed on CVE-2026-140118 and CVE-2026-140119 in the same
   npm-bundled tar 7.5.22 (fixed only in tar 8.0.0), now waived with the others: 22 through
   December 31. glibc CVE-2026-136270 was fixed by exact pins, never waived: the filesystem image's
