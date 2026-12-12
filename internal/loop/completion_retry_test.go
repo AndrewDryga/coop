@@ -144,7 +144,11 @@ func TestNoChangeCompletionKeepsFirstAttemptEvidence(t *testing.T) {
 				}
 				if wantDenial {
 					body, err := json.Marshal(reply)
-					if err != nil || !strings.Contains(string(body), "no-change completion changed") {
+					want := `no-change completion found changes in the working tree or index at \"source\"`
+					if scenario == "committed retry" {
+						want = "no-change completion changed Git history"
+					}
+					if err != nil || !strings.Contains(string(body), want) {
 						t.Fatalf("wrong refusal: %s, %v", body, err)
 					}
 				}
@@ -216,6 +220,132 @@ func TestNoChangeCompletionKeepsFirstAttemptEvidence(t *testing.T) {
 				if err != nil || string(body) != "attempt work\n" {
 					t.Fatalf("denial lost work: %q %v", body, err)
 				}
+			}
+		})
+	}
+}
+
+// On 2026-12-11 another session edited an untracked file while a worker closed its task as already
+// satisfied. The refusal was right, but the loop said no commit bound the task, and log.md got the
+// advice for a missing commit. Both now say the no-change outcome was refused and name the file,
+// whether the edit came after the tool accepted the close (the host's recheck) or before it (the
+// tool's refusal, which a work command can exit on). The tool's refusal is reported only while it is
+// the worker's last refused close: a worker that went on to a close refused for its checklist gets
+// the ordinary rejection. An edit undone before the worker exits leaves a repair attempt, whose alert
+// names the refusal too.
+func TestRejectedNoChangeCloseNamesTheChangedFile(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	const refusedOutcome = "The already_satisfied outcome was not accepted"
+	for _, scenario := range []string{"after the close", "before the close", "changed course", "edit undone"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			repo, git := gitrepo.New(t)
+			writeTaskFile(t, filepath.Join(repo, ".gitignore"), ".agent/\n")
+			git("add", ".gitignore")
+			git("commit", "-m", "base")
+			model := filepath.Join(repo, "gui", "src", "model.rs")
+			writeTaskFile(t, model, "struct Model;\n") // untracked, another session's
+			id := "say-hi"
+			dir := filepath.Join(repo, tasksRoot, stateTodo, id)
+			writeTaskFile(t, filepath.Join(dir, "task.md"), "# Say hi\n- [x] Required checks passed\n")
+			writeTaskFile(t, filepath.Join(dir, "state.md"), "# State — Say hi\n\n**Status:** in progress\n**Done so far:** verified\n**Next action:** complete\n**Traps:** none\n")
+			writeTaskFile(t, filepath.Join(dir, "log.md"), "# Log — Say hi\n\n- Verified the required checks.\n")
+			if scenario != "after the close" {
+				// A work command gets no terminal correction, so the tool's refusal reaches the rejection.
+				writeTaskFile(t, filepath.Join(repo, ".agent", "loop.yaml"), "work:\n  command: [say-hi]\n")
+			}
+			cfg := openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), Homes: true})
+			c := New(cfg, runtime.Runtime{Name: "true"}, "test", Host{})
+			closeNoChange := func(tools box.TaskToolServer) (bool, string) {
+				return callTaskTool(t, tools, "tasks_complete", map[string]any{
+					"id": id, "unrun_checks": []string{}, "outcome": "already_satisfied",
+					"reason": "The greeting already exists.", "evidence": "Inspected the source.",
+				})
+			}
+			wantAttempts := 1
+			if scenario == "edit undone" {
+				wantAttempts = 2
+			}
+			attempts := 0
+			c.boxRun = func(spec box.RunSpec) (int, error) {
+				attempts++
+				if attempts > wantAttempts || spec.TaskTools == nil {
+					t.Fatalf("unexpected attempt %d", attempts)
+				}
+				switch {
+				case attempts == 2: // the repair attempt closes over the checkout the first one started from
+					if refused, reply := closeNoChange(spec.TaskTools); refused {
+						t.Fatalf("the repair attempt's close was refused: %s", reply)
+					}
+				case scenario == "after the close":
+					if refused, reply := closeNoChange(spec.TaskTools); refused {
+						t.Fatalf("the close was refused before the edit: %s", reply)
+					}
+					writeTaskFile(t, model, "struct Model { open: bool }\n")
+				default:
+					writeTaskFile(t, model, "struct Model { open: bool }\n")
+					if refused, reply := closeNoChange(spec.TaskTools); !refused || !strings.Contains(reply, `"gui/src/model.rs"`) {
+						t.Fatalf("tool refused = %v, want a refusal naming the changed file: %s", refused, reply)
+					}
+					switch scenario {
+					case "changed course":
+						writeTaskFile(t, filepath.Join(repo, tasksRoot, stateInProgress, id, "task.md"), "# Say hi\n- [ ] Required checks passed\n")
+						if refused, reply := completeThroughTools(t, spec.TaskTools, id); !refused {
+							t.Fatalf("the close with an open checklist was accepted: %s", reply)
+						}
+					case "edit undone":
+						writeTaskFile(t, model, "struct Model;\n")
+					}
+				}
+				_, err := io.WriteString(spec.Stdout, "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"done\"}\n")
+				return 0, err
+			}
+			var code int
+			var runErr error
+			output := captureStderr(t, func() {
+				code, runErr = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, MaxTasks: 1,
+					Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
+			})
+			current, ok, err := tasks.CurrentTask(filepath.Join(repo, tasksRoot), id)
+			if err != nil || !ok || attempts != wantAttempts {
+				t.Fatalf("task %v %v, attempts %d, want %d\n%s", ok, err, attempts, wantAttempts, output)
+			}
+			log, err := os.ReadFile(filepath.Join(current.Dir, "log.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "edit undone" {
+				alert := refusedOutcome + `: no-change completion found changes in the working tree or index at "gui/src/model.rs", starting one repair attempt.`
+				if code != 0 || runErr != nil || current.State != tasks.StateDone || !strings.Contains(output, alert) {
+					t.Fatalf("run = (%d, %v), task %v; want a repair alert naming the refusal, then the task done\n%s", code, runErr, current.State, output)
+				}
+				return
+			}
+			if current.State != tasks.StateInProgress || code == 0 || runErr == nil {
+				t.Fatalf("run = (%d, %v), task %v; want the close rejected and the task in progress\n%s", code, runErr, current.State, output)
+			}
+			if scenario == "changed course" {
+				if !strings.Contains(output, "Task completion rejected") || strings.Contains(output, refusedOutcome) || strings.Contains(string(log), "outcome already_satisfied rejected") {
+					t.Errorf("the rejection reports the no-change refusal the worker went past:\n%s\n%s", output, log)
+				}
+				return
+			}
+			for _, want := range []string{"Task completion rejected", refusedOutcome + ".", `"gui/src/model.rs"`} {
+				if !strings.Contains(output, want) {
+					t.Errorf("the rejection lacks %q:\n%s", want, output)
+				}
+			}
+			for _, wrong := range []string{"does not verify one unique task binding", "nothing new binds"} {
+				if strings.Contains(output, wrong) {
+					t.Errorf("the rejection names the wrong cause %q:\n%s", wrong, output)
+				}
+			}
+			if !strings.Contains(string(log), "outcome already_satisfied rejected because") || !strings.Contains(string(log), `"gui/src/model.rs"`) {
+				t.Errorf("log.md does not name the refusal and the file:\n%s", log)
+			}
+			if strings.Contains(string(log), "Expected exactly one commit") {
+				t.Errorf("log.md gives a no-change close the advice for a missing commit:\n%s", log)
 			}
 		})
 	}

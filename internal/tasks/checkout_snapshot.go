@@ -8,6 +8,8 @@ import (
 	"maps"
 	"os"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -119,8 +121,13 @@ func (s *CheckoutSnapshot) recordPath(name, digest string, mode os.FileMode) {
 
 func (s *CheckoutSnapshot) unchangedExceptCommitted(repo string, current *CheckoutSnapshot) (retErr error) {
 	if s.head == current.head {
-		if s.fingerprint != current.fingerprint || !maps.Equal(s.paths, current.paths) {
-			return errors.New("no-change completion changed the working tree or index")
+		// Another session can edit the checkout while the attempt runs, so the refusal names what
+		// changed: a person can tell an unrelated edit from the worker's own.
+		if changed := changedSnapshotPaths(s.paths, current.paths); len(changed) > 0 {
+			return fmt.Errorf("no-change completion found changes in the working tree or index at %s", quotedPaths(changed))
+		}
+		if s.fingerprint != current.fingerprint {
+			return errors.New("no-change completion found changes in the working tree or index")
 		}
 		return nil
 	}
@@ -136,50 +143,102 @@ func (s *CheckoutSnapshot) unchangedExceptCommitted(repo string, current *Checko
 	for name := range current.paths {
 		names[name] = true
 	}
-	for name := range names {
-		before, after := s.paths[name], current.paths[name]
-		oldTree, newTree := s.tree[name], current.tree[name]
-		// New ignore rules can make a worker's untracked edits disappear from enumeration.
-		// Changed submodules need their own commit authority, not the parent's receipt.
-		if oldTree != newTree && (strings.EqualFold(path.Base(name), ".gitignore") || oldTree.mode == "160000" || newTree.mode == "160000") {
-			return fmt.Errorf("no-change completion cannot attribute changed ignore rules or submodule %q", name)
+	// Sorted, so a refusal names the same paths every time. The first refusal decides, and a
+	// refusal for changes names every changed path, as on an unmoved HEAD.
+	var changed []string
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		dirty, err := s.movedPathRefusal(name, current, batch)
+		if err != nil && len(changed) == 0 {
+			return err
 		}
-		if oldTree == newTree && before == after {
-			continue
-		}
-		// An accepted commit may consume inherited dirt. What remains must be clean, or
-		// exactly the inherited path above; overlapping dirty edits cannot be attributed.
-		if oldTree == newTree || !after.cleanAt(name, newTree, batch) {
-			return fmt.Errorf("no-change completion changed the working tree or index at %q", name)
-		}
-		if before.index != "" && after.index != "" && before.hiddenFlags() != after.hiddenFlags() {
-			return fmt.Errorf("no-change completion changed hidden index flags at %q", name)
-		}
-		const special = os.ModeSetuid | os.ModeSetgid | os.ModeSticky
-		if after.digest != "missing" && before.mode&special != after.mode&special {
-			return fmt.Errorf("no-change completion changed special permissions at %q", name)
-		}
-		if after.mode.IsRegular() && (before.digest == "" || before.digest == "missing" || !before.mode.IsRegular()) {
-			// Git cannot attest a new path's exact creation mode. Allow ordinary checkout
-			// permissions reduced by umask, never extra write or executable permissions.
-			allowed := os.FileMode(0o644)
-			if newTree.mode == "100755" {
-				allowed = 0o755
-			}
-			if after.mode.Perm() & ^allowed != 0 {
-				return fmt.Errorf("no-change completion has uncommitted permissions on new file %q", name)
-			}
-		}
-		permissionMask := os.FileMode(0o777)
-		if oldTree.mode != newTree.mode {
-			permissionMask &^= 0o111 // Git records the executable bit, but no other permissions.
-		}
-		if before.digest != "" && before.digest != "missing" && after.digest != "missing" &&
-			before.mode.Type() == after.mode.Type() && before.mode.Perm()&permissionMask != after.mode.Perm()&permissionMask {
-			return fmt.Errorf("no-change completion changed uncommitted permissions at %q", name)
+		if dirty {
+			changed = append(changed, name)
 		}
 	}
+	if len(changed) > 0 {
+		return fmt.Errorf("no-change completion found changes in the working tree or index at %s", quotedPaths(changed))
+	}
 	return nil
+}
+
+// movedPathRefusal judges one path of a checkout whose HEAD moved by other tasks' accepted commits:
+// changed reports changes in the working tree or index that those commits do not explain, and err
+// any other refusal.
+func (s *CheckoutSnapshot) movedPathRefusal(name string, current *CheckoutSnapshot, batch *auditCommitBatch) (changed bool, err error) {
+	before, after := s.paths[name], current.paths[name]
+	oldTree, newTree := s.tree[name], current.tree[name]
+	// New ignore rules can make a worker's untracked edits disappear from enumeration.
+	// Changed submodules need their own commit authority, not the parent's receipt.
+	if oldTree != newTree && (strings.EqualFold(path.Base(name), ".gitignore") || oldTree.mode == "160000" || newTree.mode == "160000") {
+		return false, fmt.Errorf("no-change completion cannot attribute changed ignore rules or submodule %q", name)
+	}
+	if oldTree == newTree && before == after {
+		return false, nil
+	}
+	// An accepted commit may consume inherited dirt. What remains must be clean, or
+	// exactly the inherited path above; overlapping dirty edits cannot be attributed.
+	if oldTree == newTree || !after.cleanAt(name, newTree, batch) {
+		return true, nil
+	}
+	if before.index != "" && after.index != "" && before.hiddenFlags() != after.hiddenFlags() {
+		return false, fmt.Errorf("no-change completion changed hidden index flags at %q", name)
+	}
+	const special = os.ModeSetuid | os.ModeSetgid | os.ModeSticky
+	if after.digest != "missing" && before.mode&special != after.mode&special {
+		return false, fmt.Errorf("no-change completion changed special permissions at %q", name)
+	}
+	if after.mode.IsRegular() && (before.digest == "" || before.digest == "missing" || !before.mode.IsRegular()) {
+		// Git cannot attest a new path's exact creation mode. Allow ordinary checkout
+		// permissions reduced by umask, never extra write or executable permissions.
+		allowed := os.FileMode(0o644)
+		if newTree.mode == "100755" {
+			allowed = 0o755
+		}
+		if after.mode.Perm() & ^allowed != 0 {
+			return false, fmt.Errorf("no-change completion has uncommitted permissions on new file %q", name)
+		}
+	}
+	permissionMask := os.FileMode(0o777)
+	if oldTree.mode != newTree.mode {
+		permissionMask &^= 0o111 // Git records the executable bit, but no other permissions.
+	}
+	if before.digest != "" && before.digest != "missing" && after.digest != "missing" &&
+		before.mode.Type() == after.mode.Type() && before.mode.Perm()&permissionMask != after.mode.Perm()&permissionMask {
+		return false, fmt.Errorf("no-change completion changed uncommitted permissions at %q", name)
+	}
+	return false, nil
+}
+
+// changedSnapshotPaths lists, sorted, every path whose recorded state differs between two snapshots
+// of the same HEAD, a path only one of them has included.
+func changedSnapshotPaths(before, after map[string]checkoutSnapshotPath) []string {
+	var changed []string
+	for name, entry := range before {
+		if other, ok := after[name]; !ok || other != entry {
+			changed = append(changed, name)
+		}
+	}
+	for name := range after {
+		if _, ok := before[name]; !ok {
+			changed = append(changed, name)
+		}
+	}
+	slices.Sort(changed)
+	return changed
+}
+
+// quotedPaths names the first three paths and counts the rest, so a refusal stays one line.
+func quotedPaths(names []string) string {
+	const shown = 3
+	quoted := make([]string, 0, shown)
+	for _, name := range names[:min(shown, len(names))] {
+		quoted = append(quoted, strconv.Quote(name))
+	}
+	list := strings.Join(quoted, ", ")
+	if rest := len(names) - shown; rest > 0 {
+		list += fmt.Sprintf(" and %d more", rest)
+	}
+	return list
 }
 
 func (p checkoutSnapshotPath) hiddenFlags() byte {

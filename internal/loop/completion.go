@@ -151,10 +151,30 @@ func reportConcurrentHostCompletions(assigned tasks.QueuedTask, ids []string) er
 	return nil
 }
 
-// failRejectedCompletion tells the operator why the run stopped on a task binding Coop cannot verify:
-// problems name each commit and task that broke it, and the next row how to retry.
-func failRejectedCompletion(active, id, continueCmd string, problems []string) {
-	cause := "The new commit range does not verify one unique task binding."
+// unverifiedBinding is failRejectedCompletion's cause for an implementation completion.
+const unverifiedBinding = "The new commit range does not verify one unique task binding."
+
+// noChangeRefusal is a no-change claim the host refused, and why. A rejected completion names this
+// cause: the commit the binding check misses was never required of it.
+type noChangeRefusal struct {
+	outcome string
+	err     error
+}
+
+// stillRefused returns refused, a no-change claim the task tool refused, while latest, the worker's
+// latest refused terminal action, is still that refusal. A later tasks_complete refused before its
+// claim was judged, as for an open checklist, or a refused tasks_block makes it stale.
+func stillRefused(refused *noChangeRefusal, latest taskmcp.AssignedTerminalRefusal) *noChangeRefusal {
+	if refused == nil || latest.Action != "tasks_complete" || !strings.Contains(latest.Detail, refused.err.Error()) {
+		return nil
+	}
+	return refused
+}
+
+// failRejectedCompletion tells the operator why the run stopped on a completion Coop cannot verify:
+// cause says which check refused it, problems name each commit, task or path that broke it, and the
+// next row how to retry.
+func failRejectedCompletion(active, id, continueCmd, cause string, problems []string) {
 	for _, problem := range problems {
 		cause += "\n" + capitalize(problem) + "."
 	}

@@ -1067,6 +1067,8 @@ reviewAgain:
 			// A successful binding precheck is not completion: a later checklist
 			// refusal or failed move must not advance the next attempt's base.
 			var completionClaim atomic.Pointer[taskmcp.CompletionClaim]
+			// The no-change claim the tool's last judged tasks_complete refused.
+			var refusedNoChange atomic.Pointer[noChangeRefusal]
 			readHead := func() (string, error) {
 				return forkspace.GitOutErr(repo, "rev-parse", "--verify", "HEAD^{commit}")
 			}
@@ -1075,11 +1077,13 @@ reviewAgain:
 				Owner: tasks.TaskLeaseOwner{RunID: c.runID, PID: os.Getpid(), Provider: agent, Target: RecordedTarget(c.cfg, target)},
 				ValidateAssignedCompletion: func(claim taskmcp.CompletionClaim) error {
 					completionClaim.Store(nil)
+					refusedNoChange.Store(nil)
 					if claim.NoChange() {
 						if lease.Reopen != nil {
 							return errAuditReworkOutcome
 						}
 						if err := checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority); err != nil {
+							refusedNoChange.Store(&noChangeRefusal{claim.Outcome, err})
 							return err
 						}
 						copy := claim
@@ -1307,7 +1311,7 @@ reviewAgain:
 					bindErr = tasks.AuditCompletionError(assigned.Item.ID, refused, restoreErr)
 				}
 				if restoreErr == nil && departureErr == nil && unownedErr == nil && windowErr == nil && releaseErr == nil {
-					failRejectedCompletion(active, assigned.Item.ID, continueCmd, refused)
+					failRejectedCompletion(active, assigned.Item.ID, continueCmd, unverifiedBinding, refused)
 					return 1, ui.Reported(bindErr)
 				}
 				return 1, errors.Join(bindErr, departureErr, unownedErr, windowErr, releaseErr)
@@ -1551,12 +1555,19 @@ reviewAgain:
 			// boundNoChange: the no-change close is over the task's one older commit. It owes the
 			// final review like implemented work: nothing else has to have reviewed that commit.
 			noChangeAccepted, boundNoChange := false, false
+			// The refused no-change claim a rejection reports: the post-exit recheck's, else the tool's.
+			latestRefusal, _ := taskTools.LatestAssignedTerminalRefusal()
+			noChange := stillRefused(refusedNoChange.Load(), latestRefusal)
 			if assignedCompletion != nil {
 				missing, _ = tasks.CompletionUnbindableTasks(repo, iterHead, headAfter, finished, lease.Reopen, touched)
-				if claim := completionClaim.Load(); claim != nil && claim.NoChange() && checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority) == nil {
-					missing = slices.DeleteFunc(missing, func(id string) bool { return id == assigned.Item.ID })
-					noChangeAccepted = true
-					boundNoChange = len(tasks.CommitsForTask(repo, headAfter, assigned.Item.ID)) > 0
+				if claim := completionClaim.Load(); claim != nil && claim.NoChange() {
+					if err := checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority); err != nil {
+						noChange = &noChangeRefusal{claim.Outcome, err}
+					} else {
+						missing = slices.DeleteFunc(missing, func(id string) bool { return id == assigned.Item.ID })
+						noChangeAccepted = true
+						boundNoChange = len(tasks.CommitsForTask(repo, headAfter, assigned.Item.ID)) > 0
+					}
 				}
 			}
 			if len(missing) > 0 {
@@ -1564,7 +1575,11 @@ reviewAgain:
 				if lease.Reopen == nil {
 					problems = tasks.UnbindableTaskProblems(repo, iterHead, headAfter, missing, touched)
 				}
-				restoreErr = errors.Join(restoreErr, tasks.RestoreQueuedCompletion(*completionCandidate, lease.Reopen != nil, problems...))
+				if noChange != nil {
+					restoreErr = errors.Join(restoreErr, tasks.RestoreRejectedNoChange(*completionCandidate, noChange.outcome, noChange.err))
+				} else {
+					restoreErr = errors.Join(restoreErr, tasks.RestoreQueuedCompletion(*completionCandidate, lease.Reopen != nil, problems...))
+				}
 				canRepair := restoreErr == nil && len(unowned) == 0 && lease.Reopen == nil && classification.outcome == "success" && iterCtx.Err() == nil &&
 					tasks.UncommittedCompletionCanRetry(repo, noChangeBase.head, headAfter, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority)
 				parked := canRepair && completionRepairs[assigned.Item.ID] > 0
@@ -1593,8 +1608,12 @@ reviewAgain:
 						ui.Note("Continuing the task queue.")
 					} else {
 						completionRepairs[assigned.Item.ID]++
+						reason := "No task-bound commit was found"
+						if noChange != nil {
+							reason = fmt.Sprintf("The %s outcome was not accepted: %v", noChange.outcome, noChange.err)
+						}
 						ui.Alert("Completion was not accepted for “"+cleanDiagnosticLine(active)+"”",
-							"No task-bound commit was found, starting one repair attempt.")
+							reason+", starting one repair attempt.")
 					}
 					c.recordStage(repo, runid, "work", outcome, rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
 					continue
@@ -1604,13 +1623,17 @@ reviewAgain:
 					unownedErr = tasks.UnownedCompletionError(unowned, nil)
 				}
 				bindErr := tasks.UnbindableCompletionError(missing, problems, restoreErr)
+				cause := unverifiedBinding
 				if lease.Reopen != nil {
 					// With audit authority, missing is exactly the assigned reopened task and the
 					// failure was the semantic replay validation, not trailer counting.
 					bindErr = tasks.AuditCompletionError(missing[0], nil, restoreErr)
+				} else if noChange != nil {
+					bindErr = errors.Join(fmt.Errorf("outcome %s rejected for task %s: %w", noChange.outcome, assigned.Item.ID, noChange.err), restoreErr)
+					cause, problems = fmt.Sprintf("The %s outcome was not accepted.", noChange.outcome), []string{noChange.err.Error()}
 				}
 				if lease.Reopen == nil && restoreErr == nil && unownedErr == nil && releaseErr == nil {
-					failRejectedCompletion(active, assigned.Item.ID, continueCmd, problems)
+					failRejectedCompletion(active, assigned.Item.ID, continueCmd, cause, problems)
 					return 1, ui.Reported(bindErr)
 				}
 				return 1, errors.Join(bindErr, unownedErr, releaseErr)

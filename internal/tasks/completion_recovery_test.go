@@ -175,6 +175,57 @@ func TestNoChangeCompletionAllowed(t *testing.T) {
 	}
 }
 
+// Another session edited an untracked file while a worker closed its task with no change. The
+// refusal was right but named no file, so nobody could tell that edit from the worker's own. It
+// names the first three changed paths in order and counts the rest.
+func TestNoChangeRefusalNamesTheChangedPaths(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	for _, test := range []struct {
+		name    string
+		changed []string
+		want    string
+	}{
+		{"one untracked file", []string{"gui/src/model.rs"}, `at "gui/src/model.rs"`},
+		{"five files", []string{"e", "d", "c", "b", "a"}, `at "a", "b", "c" and 2 more`},
+		// Another task's accepted commit moved HEAD during the attempt: each path is judged on its own.
+		{"after another task's commit", []string{"e", "d", "c", "b", "a"}, `at "a", "b", "c" and 2 more`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
+			repo, git := gitrepo.New(t)
+			ignoreTaskFolders(t, repo)
+			root := filepath.Join(repo, TasksRoot)
+			other := taskWithCompletedChecklist(t, root, StateInProgress, "other")
+			git("commit", "--allow-empty", "-m", "base")
+			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			for _, name := range test.changed {
+				writeTaskFile(t, filepath.Join(repo, name), "before\n")
+			}
+			baseline, err := CaptureCheckoutSnapshot(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.name == "after another task's commit" {
+				writeTaskFile(t, filepath.Join(repo, "other.txt"), "other work\n")
+				git("add", "other.txt")
+				git("commit", "-m", "Other work\n\nCoop-Task: other")
+				if err := CompleteTrustedTask(repo, root, other); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range test.changed {
+				writeTaskFile(t, filepath.Join(repo, name), "after\n")
+			}
+			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			err = NoChangeCompletionAllowed(repo, base, head, "task", baseline, NoChangeCompletionAuthority{QueueRoots: []string{root}})
+			if err == nil || !strings.Contains(err.Error(), "found changes in the working tree or index "+test.want) {
+				t.Fatalf("refusal = %v, want it to name %s", err, test.want)
+			}
+		})
+	}
+}
+
 // A task committed long ago and then parked for a person could never be closed by a worker: a new
 // binding would be its second, an older commit cannot be amended, and an outcome was refused for
 // any bound task. A worker that changed nothing may now close it over that commit. The two cases

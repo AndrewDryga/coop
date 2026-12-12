@@ -203,6 +203,24 @@ func (a NoChangeCompletionAuthority) CarrySigning(repo, before, after string) (r
 	return nil
 }
 
+// RestoreRejectedNoChange moves a task whose no-change outcome the host refused back to in progress
+// and records why: cause is NoChangeCompletionAllowed's refusal, such as the paths that changed. The
+// note RestoreQueuedCompletion writes is for a missing commit, which a no-change outcome never needed.
+func RestoreRejectedNoChange(task QueuedTask, outcome string, cause error) error {
+	id := task.Item.ID
+	if task.Item.State != StateInProgress {
+		if err := MoveTaskDir(task.Root, task.Item, StateInProgress); err != nil {
+			return fmt.Errorf("restore task %s: %w", id, err)
+		}
+	}
+	dir := filepath.Join(task.Root, StateInProgress, id)
+	note := fmt.Sprintf("outcome %s rejected because %s. A no-change outcome needs the uncommitted content and Git history this task's first attempt in the run started from, apart from other tasks' accepted commits; re-run `coop loop` to check the task again", outcome, cause)
+	return errors.Join(
+		AppendTaskLogStrict(dir, note),
+		NormalizeTaskState(id, dir, "in progress — completion rejected", "re-run `coop loop` to check the task again", "the no-change outcome was rejected", "a no-change outcome needs the checkout and Git history its first attempt in the run started from"),
+	)
+}
+
 // ParkUncommittedCompletion runs under the controller's existing task lease and ref window,
 // after a repeated unchanged completion refusal. It never blesses the task's claimed completion.
 func ParkUncommittedCompletion(task QueuedTask) error {

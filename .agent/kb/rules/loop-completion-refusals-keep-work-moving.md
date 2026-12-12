@@ -3,8 +3,8 @@ name: loop-completion-refusals-keep-work-moving
 description: ordinary completion mistakes get immediate feedback and bounded safe repair without weakening task acceptance
 scope: loop
 sources: [internal/loop/loop.go, internal/loop/completion.go, internal/loop/prompts.go, internal/loop/wait_test.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/tasks/checkout_snapshot.go, internal/tasks/completion_dependency_test.go, internal/tasks/completion_checklist.go, internal/tasks/cmd.go, internal/tasks/audit.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/pending_review.go, internal/tasks/pending_review_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go]
-check: "go test ./internal/tasks -run 'TestNoChangeCompletionDoesNotRefreshIndex|TestNoChangeCompletionAfterAcceptedDependency|TestUncommittedCompletionCanRetry|TestParkUncommittedCompletion|TestTrustedCompletionRequiresCurrentChecklist|TestIncompleteForkCompletionRefusesAcceptanceButCanResume|TestForkChecklistCheckedAgainAtPublicationAndLanding|TestPendingReviewKeepsEarlierDebtAcrossLaterTaskRework|TestCarryReopenedReviewsAcrossSiblingRework|TestPendingReviewResumesInterruptedReworkForItsSiblings|TestIncompleteChecklistNamesOpenItems|TestDoneRefusalShowsOpenItemsAndWhereToTickThem|TestDoneForceClosesAnUnfinishedChecklistAndRecordsIt|TestDoneForceNeedsATerminal|TestDoneForceKeepsEveryOtherRefusal|TestForcedCloseNoteWaitsForTheReceipt|TestDoneFromForkNeedsATerminal|TestDoneFromForkRefusesWithoutALandedCommit'"
-updated: 2026-11-28
+check: "go test ./internal/tasks -run 'TestNoChangeCompletionDoesNotRefreshIndex|TestNoChangeCompletionAfterAcceptedDependency|TestUncommittedCompletionCanRetry|TestParkUncommittedCompletion|TestTrustedCompletionRequiresCurrentChecklist|TestIncompleteForkCompletionRefusesAcceptanceButCanResume|TestForkChecklistCheckedAgainAtPublicationAndLanding|TestPendingReviewKeepsEarlierDebtAcrossLaterTaskRework|TestCarryReopenedReviewsAcrossSiblingRework|TestPendingReviewResumesInterruptedReworkForItsSiblings|TestIncompleteChecklistNamesOpenItems|TestDoneRefusalShowsOpenItemsAndWhereToTickThem|TestDoneForceClosesAnUnfinishedChecklistAndRecordsIt|TestDoneForceNeedsATerminal|TestDoneForceKeepsEveryOtherRefusal|TestForcedCloseNoteWaitsForTheReceipt|TestDoneFromForkNeedsATerminal|TestDoneFromForkRefusesWithoutALandedCommit|TestNoChangeRefusalNamesTheChangedPaths'"
+updated: 2026-12-11
 ---
 
 # Recover ordinary completion mistakes without losing work or acceptance
@@ -50,6 +50,11 @@ lists. Refuse ambiguous remaining dirty overlaps, changed ignore rules (includin
 on case-insensitive filesystems) or gitlinks, and changed
 paths whose checkout bytes cannot be proved against raw blobs (such as CRLF/LFS conversions).
 Disable optional Git index refreshes and do not run checkout filters to prove acceptance.
+A refusal names the changed path, or the first three and a count, whether HEAD moved or not;
+another session can edit the checkout during the attempt. A refused no-change outcome is reported,
+in the loop's rejection or repair alert and in log.md, as that refusal, never as the missing
+commit it never needed. The tool's refusal counts only while it is the worker's latest refused
+terminal action: a later close refused before its claim was judged makes it stale.
 Release the snapshot only after host acceptance, retaining the separate review base.
 Park a repeated eligible refusal with an unanswered decision
 and continue the remaining queue. A blocked task is unfinished, including in the final verdict.
@@ -86,6 +91,16 @@ code. The check above pins the conservative recovery boundary; the tagged script
 also runs in `make check` and proves continuation and both terminal modes.
 
 ## Changelog
+- 2026-12-11 — another session edited an untracked file while a worker closed its task as
+  already satisfied; the refusal was right, but the loop said no commit bound the task and log.md
+  got the missing-commit advice. Swept the no-change refusal sites: the tool's precheck and the
+  post-exit recheck now keep the refusal, and the rejection report and `RestoreRejectedNoChange`
+  name it, as does the repair alert; a tool refusal is reported only while it is the latest
+  refused terminal action; both checkout branches name the changed paths. The
+  terminal-correction stop, which a built-in worker reaches after a refused tool call, still
+  names no cause. Pinned by
+  TestNoChangeRefusalNamesTheChangedPaths and TestRejectedNoChangeCloseNamesTheChangedFile (task
+  2026-12-11-say-which-file-changed-when-a-no-change-close-is).
 - 2026-11-28 — a task waited for a prerequisite whose accepted commit supplied its work, then
   could not close without a fabricated commit. Swept MCP precheck, post-exit acceptance and retry:
   all use one raw-history and immutable-checkout proof. Added receipt/loop-identity, hidden-edit,

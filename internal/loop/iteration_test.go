@@ -464,6 +464,12 @@ func TestCommittedTaskWorkerGetsTheCommitItStartedFrom(t *testing.T) {
 // tool refused it, with its reply.
 func completeThroughTools(t *testing.T, tools box.TaskToolServer, id string) (bool, string) {
 	t.Helper()
+	return callTaskTool(t, tools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}})
+}
+
+// callTaskTool calls one tool over the box's task tools and reports whether it refused, with its reply.
+func callTaskTool(t *testing.T, tools box.TaskToolServer, name string, arguments map[string]any) (bool, string) {
+	t.Helper()
 	client, server := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -481,7 +487,7 @@ func completeThroughTools(t *testing.T, tools box.TaskToolServer, id string) (bo
 	}
 	for _, call := range []map[string]any{
 		{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "0"}}},
-		{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{"name": "tasks_complete", "arguments": map[string]any{"id": id, "unrun_checks": []string{}}}},
+		{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{"name": name, "arguments": arguments}},
 	} {
 		if err := encoder.Encode(call); err != nil {
 			t.Fatal(err)
