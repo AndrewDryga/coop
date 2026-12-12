@@ -1,0 +1,40 @@
+[package]
+name = "coop-gui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "A desktop window onto co:op: what is running, what needs you, and what each box reaches."
+
+[[bin]]
+name = "coop-gui"
+path = "src/main.rs"
+
+[features]
+default = ["shots"]
+# `--shot <file>` renders a view to a PNG without showing a window. It needs
+# GPUI's off-screen renderer, which ships behind its test-support feature.
+shots = ["gpui/test-support", "gpui_platform/test-support"]
+
+[dependencies]
+gpui = "0.3.0"
+# runtime_shaders: compile the Metal shaders at launch, so a build needs only
+# the Command Line Tools and not a full Xcode.
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1"
+anyhow = "1"
+libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# One profile for everything: fast enough to animate at the display's refresh
+# rate, small enough for a nearly full disk.
+[profile.dev]
+opt-level = 1
+debug = false
+strip = false
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

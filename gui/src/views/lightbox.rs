@@ -1,0 +1,781 @@
+//! The screenshot viewer: one picture, or two that zoom and move together, side by side or under
+//! a divider that slides across them. Each place where they differ is outlined and numbered, the
+//! rest is dimmed, and the arrows up and down go from one change to the next.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gpui::Focusable;
+use gpui::{Context, Div, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
+
+use crate::model::*;
+use crate::theme::{self, alpha};
+use crate::ui::*;
+
+/// The open viewer.
+pub struct Lightbox {
+    pub shots: Vec<String>,
+    /// The picture shown, and in a comparison the left one.
+    pub at: usize,
+    /// The right picture of a comparison.
+    pub other: Option<usize>,
+    /// 1.0 fits the picture to its pane.
+    pub zoom: f32,
+    /// How far the picture is moved from the pane's center, in points.
+    pub pan: (f32, f32),
+    /// A drag in progress: where the pointer went down, and the pan then.
+    pub drag: Option<((f32, f32), (f32, f32))>,
+    /// The comparison waits for the person to pick its second picture: no file is named as this
+    /// one's before or after, and taking the next file would compare pictures of different things.
+    pub picking: bool,
+    /// Whether differences are marked.
+    pub marks: bool,
+    pub diff: Option<Diff>,
+    /// The two pictures share one pane, the older left of a divider and the newer right of it.
+    pub swipe: bool,
+    /// Where the divider stands, as a share of the pane's width.
+    pub split: f32,
+    /// The divider is being dragged.
+    pub sliding: bool,
+    /// The change the view last went to.
+    pub change: Option<usize>,
+    /// Whose pictures these are: a fork (true) or a task, its project, and its name or id.
+    /// A comment on a picture goes to that conversation.
+    pub about: Option<(bool, String, String)>,
+    /// A drag draws a box to comment on, not a move of the picture.
+    pub noting: bool,
+    /// Where the box being drawn started, in the picture's pixels.
+    pub boxing: Option<(f32, f32)>,
+    /// How far right of the first pane the box is being drawn.
+    pub box_shift: f32,
+    /// The box drawn: two corners in the picture's pixels.
+    pub mark: Option<(f32, f32, f32, f32)>,
+    /// Where the picture's first pixel is in the window, and its scale, from the last frame.
+    place: Cell<(f32, f32, f32)>,
+    /// The scale that fits the pictures to a pane, from the last frame.
+    fit_scale: Cell<f32>,
+    /// Each picture's size in its own pixels.
+    sizes: HashMap<String, (u32, u32)>,
+    /// What the last frame drew: a pane's size, and the picture's size at zoom 1. For the
+    /// actions that have no pointer to measure from.
+    frame: Cell<(f32, f32, f32, f32)>,
+}
+
+/// Two pictures compared.
+pub struct Diff {
+    pub a: String,
+    pub b: String,
+    pub result: Option<Result<Marks, String>>,
+}
+
+/// Where two pictures differ.
+#[derive(Clone)]
+pub struct Marks {
+    /// A picture to lay over both: dark over what is the same, clear over each change.
+    pub mask: PathBuf,
+    /// The changes, each as the box around it in picture pixels (x, y, width, height), from the
+    /// top down. Changes a few pixels apart are one change.
+    pub regions: Vec<(u32, u32, u32, u32)>,
+    /// The area compared, in picture pixels: the part both pictures have.
+    pub area: (u32, u32),
+    /// The share of that area's pixels that differ.
+    pub share: f32,
+    pub same_size: bool,
+}
+
+impl Lightbox {
+    pub fn new(shots: Vec<String>, at: usize) -> Self {
+        let sizes = shots.iter().filter_map(|s| image::image_dimensions(s).ok().map(|d| (s.clone(), d))).collect();
+        Lightbox { about: None, noting: false, boxing: None, box_shift: 0.0, mark: None, place: Cell::new((0.0, 0.0, 1.0)), at: at.min(shots.len().saturating_sub(1)), shots, other: None, picking: false, zoom: 1.0, pan: (0.0, 0.0), drag: None, marks: false, diff: None, swipe: false, split: 0.5, sliding: false, change: None, fit_scale: Cell::new(1.0), sizes, frame: Cell::new((1.0, 1.0, 1.0, 1.0)) }
+    }
+
+    fn size(&self, shot: &str) -> (f32, f32) {
+        self.sizes.get(shot).map(|(w, h)| (*w as f32, *h as f32)).unwrap_or((1600.0, 1000.0))
+    }
+
+    /// The point of the shown picture, in its own pixels, under a point of the window.
+    pub fn pixel_at(&self, x: f32, y: f32) -> (f32, f32) {
+        let (left, top, scale) = self.place.get();
+        let (w, h) = self.shots.get(self.at).map(|s| self.size(s)).unwrap_or((1.0, 1.0));
+        (((x - left) / scale).clamp(0.0, w), ((y - top) / scale).clamp(0.0, h))
+    }
+
+    /// The box drawn on the shown picture as whole pixels: left, top, right, bottom.
+    pub fn marked(&self) -> Option<(u32, u32, u32, u32)> {
+        let (a, b, c, d) = self.mark?;
+        Some((a.min(c).round() as u32, b.min(d).round() as u32, a.max(c).round() as u32, b.max(d).round() as u32))
+    }
+
+    pub fn shown_size(&self) -> (u32, u32) {
+        let (w, h) = self.shots.get(self.at).map(|s| self.size(s)).unwrap_or((0.0, 0.0));
+        (w as u32, h as u32)
+    }
+
+    /// The pair a comparison shows, left then right.
+    pub fn pair(&self) -> Option<(String, String)> {
+        Some((self.shots.get(self.at)?.clone(), self.shots.get(self.other?)?.clone()))
+    }
+
+    pub fn fit(&mut self) {
+        self.zoom = 1.0;
+        self.pan = (0.0, 0.0);
+    }
+
+    /// Zooms by `by`, keeping the point at `around` (measured from the pane's center) in place.
+    pub fn zoom_at(&mut self, by: f32, around: (f32, f32)) {
+        let (_, _, bw, bh) = self.frame.get();
+        let next = (self.zoom * by).clamp(0.5, 32.0);
+        let (was, now) = ((bw * self.zoom, bh * self.zoom), (bw * next, bh * next));
+        // The fraction of the picture under the pointer stays under it.
+        let u = ((around.0 - self.pan.0 + was.0 / 2.0) / was.0, (around.1 - self.pan.1 + was.1 / 2.0) / was.1);
+        self.pan = (around.0 - u.0 * now.0 + now.0 / 2.0, around.1 - u.1 * now.1 + now.1 / 2.0);
+        self.zoom = next;
+        self.hold();
+    }
+
+    /// One picture pixel on one screen pixel.
+    pub fn actual(&mut self, scale_factor: f32) {
+        let (_, _, bw, _) = self.frame.get();
+        let wide = self.shots.get(self.at).map(|s| self.size(s).0).unwrap_or(bw);
+        self.zoom = (wide / scale_factor / bw).clamp(0.5, 32.0);
+        self.hold();
+    }
+
+    pub fn move_by(&mut self, dx: f32, dy: f32) {
+        self.pan = (self.pan.0 + dx, self.pan.1 + dy);
+        self.hold();
+    }
+
+    /// Keeps the picture from leaving its pane: it moves only as far as it is larger.
+    fn hold(&mut self) {
+        let (pw, ph, bw, bh) = self.frame.get();
+        let (mx, my) = (((bw * self.zoom - pw) / 2.0).max(0.0), ((bh * self.zoom - ph) / 2.0).max(0.0));
+        self.pan = (self.pan.0.clamp(-mx, mx), self.pan.1.clamp(-my, my));
+    }
+
+    /// Turns the comparison on. The second picture is this one's named before or after, or the
+    /// only other picture there is. With neither, the person picks it: see `picking`.
+    pub fn compare(&mut self) {
+        if self.other.take().is_some() || std::mem::take(&mut self.picking) || self.shots.len() < 2 {
+            self.marks = false;
+            return self.fit();
+        }
+        // The picture this one is compared with, and whether it goes on the left: a result is
+        // compared with the view before the change, or with the result before it; the picture
+        // from before the change is compared with the current result.
+        let places: Vec<Option<(String, ShotStage)>> = self.shots.iter().map(|s| shot_place(s)).collect();
+        let twin = places[self.at].as_ref().and_then(|(what, stage)| {
+            let same = |i: &usize| places[*i].as_ref().is_some_and(|(w, _)| w == what) && *i != self.at;
+            let version = |i: usize| match places[i] {
+                Some((_, ShotStage::Version(n))) => Some(n),
+                _ => None,
+            };
+            let others = (0..places.len()).filter(same);
+            match stage {
+                ShotStage::Before => others.filter(|i| version(*i).is_some()).max_by_key(|i| version(*i)).map(|i| (false, i)),
+                ShotStage::Version(n) => {
+                    let before = (0..places.len()).filter(same).find(|i| matches!(places[*i], Some((_, ShotStage::Before))));
+                    before.or_else(|| others.filter(|i| version(*i).is_some_and(|v| v < *n)).max_by_key(|i| version(*i))).map(|i| (true, i))
+                }
+            }
+        });
+        match twin {
+            // The older picture on the left, the newer on the right.
+            Some((true, older)) => {
+                self.other = Some(self.at);
+                self.at = older;
+            }
+            Some((false, newer)) => self.other = Some(newer),
+            None if self.shots.len() == 2 => self.other = Some(1 - self.at),
+            None => self.picking = true,
+        }
+        self.marks = true;
+        self.fit();
+    }
+
+    /// Goes to the next or previous change: centers it and zooms until it is easy to read.
+    pub fn go_change(&mut self, by: isize, scale_factor: f32) {
+        let Some(regions) = self.diff.as_ref().and_then(|d| d.result.as_ref()).and_then(|r| r.as_ref().ok()).map(|m| m.regions.clone()).filter(|r| !r.is_empty()) else { return };
+        let n = regions.len() as isize;
+        let at = match self.change {
+            Some(at) => (at as isize + by).rem_euclid(n) as usize,
+            None if by < 0 => regions.len() - 1,
+            None => 0,
+        };
+        self.change = Some(at);
+        let (x, y, w, h) = regions[at];
+        let (pw, ph, bw, bh) = self.frame.get();
+        let fit = self.fit_scale.get();
+        // The change takes up to half the pane, at no more than twice its real pixels.
+        let most = (2.0 / (fit * scale_factor)).max(1.0);
+        self.zoom = (pw * 0.5 / (w as f32 * fit)).min(ph * 0.5 / (h as f32 * fit)).clamp(1.0, most);
+        let (cx, cy) = (x as f32 + w as f32 / 2.0, y as f32 + h as f32 / 2.0);
+        self.pan = (bw * self.zoom / 2.0 - cx * fit * self.zoom, bh * self.zoom / 2.0 - cy * fit * self.zoom);
+        self.hold();
+    }
+
+    pub fn set_swipe(&mut self, on: bool) {
+        self.swipe = on;
+        self.split = 0.5;
+        self.fit();
+    }
+
+    /// The person's choice of the second picture.
+    pub fn pick(&mut self, other: usize) {
+        if other != self.at && other < self.shots.len() {
+            self.other = Some(other);
+            self.picking = false;
+            self.marks = true;
+            self.fit();
+        }
+    }
+
+    /// Moves one side to its next or previous picture.
+    pub fn step(&mut self, right_side: bool, by: isize) {
+        let n = self.shots.len() as isize;
+        let slot = if right_side { self.other.as_mut() } else { Some(&mut self.at) };
+        if let Some(slot) = slot {
+            *slot = (*slot as isize + by).rem_euclid(n.max(1)) as usize;
+        }
+        self.change = None;
+        if self.other.is_none() {
+            self.fit();
+        }
+    }
+}
+
+/// Compares two pictures and finds each change. Pixels are compared in cells of 4 by 4; a cell
+/// differs when any of its pixels differs by more than a rendering's noise. Differing cells
+/// within a few cells of each other form one change, so a changed word is one box, not a box per
+/// letter.
+pub fn compare(a: &str, b: &str) -> Result<Marks, String> {
+    const CELL: u32 = 4;
+    const NOISE: i16 = 24;
+    /// How far apart, in cells, two differing cells still belong to one change.
+    const REACH: i64 = 3;
+    let open = |p: &str| image::open(p).map(|i| i.to_rgba8()).map_err(|e| format!("{}: {e}", p.rsplit('/').next().unwrap_or(p)));
+    let (ia, ib) = (open(a)?, open(b)?);
+    let (w, h) = (ia.width().min(ib.width()), ia.height().min(ib.height()));
+    if w == 0 || h == 0 {
+        return Err("One of the pictures is empty".into());
+    }
+    let (gw, gh) = (w.div_ceil(CELL), h.div_ceil(CELL));
+    let mut cells = vec![false; (gw * gh) as usize];
+    let mut differing = 0u64;
+    let (ra, rb) = (ia.as_raw(), ib.as_raw());
+    let (sa, sb) = (ia.width() as usize * 4, ib.width() as usize * 4);
+    for y in 0..h as usize {
+        let (row_a, row_b) = (&ra[y * sa..y * sa + w as usize * 4], &rb[y * sb..y * sb + w as usize * 4]);
+        if row_a == row_b {
+            continue;
+        }
+        for x in 0..w as usize {
+            let (p, q) = (&row_a[x * 4..x * 4 + 4], &row_b[x * 4..x * 4 + 4]);
+            if (0..4).any(|c| (p[c] as i16 - q[c] as i16).abs() > NOISE) {
+                differing += 1;
+                cells[(y as u32 / CELL * gw + x as u32 / CELL) as usize] = true;
+            }
+        }
+    }
+    // Group the differing cells: a flood fill that also steps over gaps of up to REACH cells.
+    let mut seen = vec![false; cells.len()];
+    let mut boxes: Vec<(u32, u32, u32, u32)> = Vec::new();
+    let mut stack: Vec<(i64, i64)> = Vec::new();
+    for start in 0..cells.len() {
+        if !cells[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(((start as u32 % gw) as i64, (start as u32 / gw) as i64));
+        let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, 0i64, 0i64);
+        while let Some((x, y)) = stack.pop() {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            for ny in (y - REACH).max(0)..=(y + REACH).min(gh as i64 - 1) {
+                for nx in (x - REACH).max(0)..=(x + REACH).min(gw as i64 - 1) {
+                    let i = (ny as u32 * gw + nx as u32) as usize;
+                    if cells[i] && !seen[i] {
+                        seen[i] = true;
+                        stack.push((nx, ny));
+                    }
+                }
+            }
+        }
+        boxes.push((x0 as u32, y0 as u32, x1 as u32, y1 as u32));
+    }
+    // Boxes that overlap are one change too: a frame around a changed word is not a second one.
+    loop {
+        let mut merged = false;
+        'pairs: for i in 0..boxes.len() {
+            for j in i + 1..boxes.len() {
+                let (p, q) = (boxes[i], boxes[j]);
+                if p.0 <= q.2 + 1 && q.0 <= p.2 + 1 && p.1 <= q.3 + 1 && q.1 <= p.3 + 1 {
+                    boxes[i] = (p.0.min(q.0), p.1.min(q.1), p.2.max(q.2), p.3.max(q.3));
+                    boxes.swap_remove(j);
+                    merged = true;
+                    break 'pairs;
+                }
+            }
+        }
+        if !merged {
+            break;
+        }
+    }
+    boxes.sort_by_key(|b| (b.1, b.0));
+    // Dark over what is the same, clear over each change and a little around it. It is drawn
+    // stretched, which softens its edges.
+    let mut mask = image::RgbaImage::from_pixel(gw, gh, image::Rgba([4, 6, 10, 115]));
+    for (x0, y0, x1, y1) in &boxes {
+        for y in y0.saturating_sub(2)..=(y1 + 2).min(gh - 1) {
+            for x in x0.saturating_sub(2)..=(x1 + 2).min(gw - 1) {
+                mask.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+            }
+        }
+    }
+    use std::hash::{Hash, Hasher};
+    let mut key = std::hash::DefaultHasher::new();
+    "regions-2".hash(&mut key);
+    for p in [a, b] {
+        p.hash(&mut key);
+        std::fs::metadata(p).ok().and_then(|m| m.modified().ok()).hash(&mut key);
+    }
+    let folder = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/diff");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let file = folder.join(format!("{:016x}.png", key.finish()));
+    mask.save(&file).map_err(|e| e.to_string())?;
+    let regions = boxes.iter().map(|(x0, y0, x1, y1)| (x0 * CELL, y0 * CELL, ((x1 - x0 + 1) * CELL).min(w - x0 * CELL), ((y1 - y0 + 1) * CELL).min(h - y0 * CELL))).collect();
+    Ok(Marks { mask: file, regions, area: (w, h), share: differing as f32 / (w as f32 * h as f32), same_size: ia.dimensions() == ib.dimensions() })
+}
+
+fn tool(id: &'static str, on: bool) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(28.))
+        .min_w(px(28.))
+        .px(px(8.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .rounded(px(7.))
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if on { theme::text() } else { theme::body() })
+        .when(on, |d| d.bg(theme::white(0.12)))
+        .hover(|s| s.bg(theme::white(0.10)).text_color(theme::text()))
+}
+
+fn name_of(path: &str) -> String {
+    shot_name(path)
+}
+
+pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
+    let view = shell.lightbox.as_ref()?;
+    let left = view.shots.get(view.at)?.clone();
+    let right = view.other.and_then(|i| view.shots.get(i).cloned());
+    let picking = view.picking && right.is_none();
+    let comparing = right.is_some();
+    let many = view.shots.len() > 1;
+
+    // The panes, from the window's size: a bar of 52 on top, then one pane or two.
+    const BAR: f32 = 52.0;
+    const EDGE: f32 = 16.0;
+    const GAP: f32 = 12.0;
+    let viewport = window.viewport_size();
+    let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
+    let panes: Vec<&String> = std::iter::once(&left).chain(right.iter()).collect();
+    // While the second picture is being picked, its half of the window holds the choices; under
+    // a divider both pictures share one pane.
+    let swipe = view.swipe && comparing;
+    let halves = if picking { 2.0 } else if swipe { 1.0 } else { panes.len() as f32 };
+    let pw = ((vw - 2.0 * EDGE - GAP * (halves - 1.0)) / halves).max(80.0);
+    let ph = (vh - BAR - EDGE).max(80.0);
+    // Both pictures share one scale, set by the larger, so the same pixel is at the same place.
+    let (rw, rh) = panes.iter().map(|p| view.size(p)).fold((1.0f32, 1.0f32), |m, s| (m.0.max(s.0), m.1.max(s.1)));
+    let sf = window.scale_factor();
+    let fit = (pw / rw).min(ph / rh).min(1.0 / sf);
+    let (bw, bh) = (rw * fit, rh * fit);
+    view.frame.set((pw, ph, bw, bh));
+    view.fit_scale.set(fit);
+    let scale = fit * view.zoom;
+    let origin = (pw / 2.0 - bw * view.zoom / 2.0 + view.pan.0, ph / 2.0 - bh * view.zoom / 2.0 + view.pan.1);
+    view.place.set((EDGE + origin.0, BAR + origin.1, scale));
+    let noting = view.noting && !picking;
+    let marks = view.diff.as_ref().filter(|d| view.marks && Some((&d.a, &d.b)) == right.as_ref().map(|r| (&left, r))).and_then(|d| d.result.clone()).and_then(|r| r.ok());
+    let pink = gpui::Hsla::from(gpui::rgb(0xff2e88));
+
+    let picture = |path: &String| {
+        let (iw, ih) = view.size(path);
+        gpui::img(PathBuf::from(path.as_str())).absolute().left(px(origin.0)).top(px(origin.1)).w(px(iw * scale)).h(px(ih * scale)).object_fit(gpui::ObjectFit::Fill)
+    };
+    // What marks the changes on a picture: everything else dimmed, and a box around each. The
+    // one the view went to is drawn heavier and carries its number.
+    let marked = |d: gpui::Stateful<Div>| -> gpui::Stateful<Div> {
+        let Some(m) = marks.as_ref() else { return d };
+        let numbered = m.regions.len() <= 40;
+        d.child(gpui::img(m.mask.clone()).absolute().left(px(origin.0)).top(px(origin.1)).w(px(m.area.0 as f32 * scale)).h(px(m.area.1 as f32 * scale)).object_fit(gpui::ObjectFit::Fill)).children(m.regions.iter().enumerate().take(400).map(|(i, (x, y, w, h))| {
+            let on = view.change == Some(i);
+            const PAD: f32 = 5.0;
+            div()
+                .absolute()
+                .left(px(origin.0 + *x as f32 * scale - PAD))
+                .top(px(origin.1 + *y as f32 * scale - PAD))
+                .w(px(*w as f32 * scale + 2.0 * PAD))
+                .h(px(*h as f32 * scale + 2.0 * PAD))
+                .rounded(px(5.))
+                .map(|d| if on { d.border_2() } else { d.border_1() })
+                .border_color(if on { pink } else { alpha(pink, 0.75) })
+                .when(on || numbered, |d| {
+                    d.child(div().absolute().left(px(-1.)).top(px(-19.)).h(px(16.)).min_w(px(16.)).px(px(4.)).flex().items_center().justify_center().rounded(px(4.)).bg(if on { pink } else { alpha(pink, 0.8) }).text_size(px(10.5)).font_weight(FontWeight::BOLD).font_features(theme::tnum()).text_color(gpui::white()).child((i + 1).to_string()))
+                })
+        }))
+    };
+    // In a comparison each picture says which one it is and can be swapped for the next.
+    let label = |i: usize, path: &String, cx: &mut Context<Shell>| {
+        let side = shot_label(path);
+        let step = |id: (&'static str, usize), glyph: &'static str, by: isize, cx: &mut Context<Shell>| {
+            div().id(id).size(px(24.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().hover(|s| s.bg(theme::white(0.14))).child(icon(glyph, 14., theme::body())).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.lightbox_step(i == 1, by, cx);
+            }))
+        };
+        div()
+            .absolute()
+            .bottom(px(10.))
+            .max_w(px(pw / 2.0 - 30.))
+            .h(px(30.))
+            .pl(px(10.))
+            .pr(px(if many { 4. } else { 10. }))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(8.))
+            .bg(alpha(theme::bg(), 0.86))
+            .border_1()
+            .border_color(theme::white(0.10))
+            .occlude()
+            .when_some(side, |d, side| d.child(div().flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(if side == "Before" { theme::body() } else { theme::success() }).child(side)))
+            .child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme::muted()).child(name_of(path)))
+            .when(many, |d| d.child(div().flex().flex_none().child(step(("pane-prev", i), "left", -1, cx)).child(step(("pane-next", i), "right", 1, cx))))
+    };
+    // A pane: it clips its picture and takes the pointer for moving and zooming it.
+    let stage = |i: usize, cx: &mut Context<Shell>| {
+        let center = (EDGE + i as f32 * (pw + GAP) + pw / 2.0, BAR + ph / 2.0);
+        div()
+            .id(("shot-pane", i))
+            .absolute()
+            .left(px(EDGE + i as f32 * (pw + GAP)))
+            .top(px(BAR))
+            .w(px(pw))
+            .h(px(ph))
+            .overflow_hidden()
+            .rounded(px(10.))
+            .bg(theme::inset())
+            .border_1()
+            .border_color(theme::rule())
+            .cursor(if noting { gpui::CursorStyle::Crosshair } else if view.drag.is_some() { gpui::CursorStyle::ClosedHand } else { gpui::CursorStyle::OpenHand })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                    let at = (f32::from(e.position.x), f32::from(e.position.y));
+                    let sf = window.scale_factor();
+                    if let Some(view) = this.lightbox.as_mut() {
+                        if view.noting && !view.picking {
+                            // The second pane of a comparison shows the same place, one pane over.
+                            view.box_shift = if view.swipe { 0.0 } else { i as f32 * (pw + GAP) };
+                            let p = view.pixel_at(at.0 - view.box_shift, at.1);
+                            view.boxing = Some(p);
+                            view.mark = Some((p.0, p.1, p.0, p.1));
+                        } else if e.click_count == 2 {
+                            // A double click goes between the whole picture and its real pixels, at the pointer.
+                            if (view.zoom - 1.0).abs() < 0.01 {
+                                let (_, _, bw, _) = view.frame.get();
+                                let to = (view.size(&view.shots[view.at]).0 / sf / bw).max(2.0);
+                                view.zoom_at(to, (at.0 - center.0, at.1 - center.1));
+                            } else {
+                                view.fit();
+                            }
+                        } else {
+                            view.drag = Some((at, view.pan));
+                        }
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_scroll(cx.listener(move |this, e: &gpui::ScrollEvent, _, cx| {
+                let d = e.delta.pixel_delta(px(16.));
+                let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+                if let Some(view) = this.lightbox.as_mut() {
+                    if e.modifiers.platform || e.modifiers.control {
+                        view.zoom_at((dy * 0.01).exp(), (f32::from(e.position.x) - center.0, f32::from(e.position.y) - center.1));
+                    } else {
+                        view.move_by(dx, dy);
+                    }
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .on_pinch(cx.listener(move |this, e: &gpui::PinchEvent, _, cx| {
+                if let Some(view) = this.lightbox.as_mut() {
+                    view.zoom_at(1.0 + e.delta, (f32::from(e.position.x) - center.0, f32::from(e.position.y) - center.1));
+                }
+                cx.notify();
+            }))
+    };
+    let stages: Vec<gpui::Stateful<Div>> = match (&right, swipe) {
+        // One pane: the newer picture, and over its left part the older one, up to the divider.
+        (Some(newer), true) => {
+            let at = (view.split.clamp(0.0, 1.0) * pw).round();
+            let grab = |id: &'static str, cx: &mut Context<Shell>| {
+                div().id(id).cursor(gpui::CursorStyle::ResizeLeftRight).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(view) = this.lightbox.as_mut() {
+                            view.sliding = true;
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+            };
+            let pane = stage(0, cx).child(picture(newer)).child(div().absolute().left_0().top_0().w(px(at)).h(px(ph)).overflow_hidden().bg(theme::inset()).child(picture(&left)));
+            vec![
+                marked(pane)
+                    .when_some(view.marked().filter(|_| noting), |d, (l, t, r, b)| d.child(div().absolute().left(px(origin.0 + l as f32 * scale)).top(px(origin.1 + t as f32 * scale)).w(px((r - l) as f32 * scale)).h(px((b - t) as f32 * scale)).rounded(px(3.)).border_2().border_color(theme::amber()).bg(alpha(theme::amber(), 0.10))))
+                    .child(grab("swipe-line", cx).absolute().left(px(at - 8.)).top_0().w(px(16.)).h(px(ph)).flex().justify_center().child(div().w(px(2.)).h_full().bg(gpui::white().opacity(0.9))))
+                    .child(grab("swipe-grip", cx).absolute().left(px(at - 17.)).top(px(ph / 2.0 - 17.)).size(px(34.)).flex().items_center().justify_center().rounded_full().bg(gpui::white()).shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.45), offset: gpui::point(px(0.), px(2.)), blur_radius: px(10.), spread_radius: px(0.), inset: false }]).child(icon("left", 13., theme::bg())).child(icon("right", 13., theme::bg())))
+                    .child(label(0, &left, cx).left(px(10.)))
+                    .child(label(1, newer, cx).right(px(10.))),
+            ]
+        }
+        _ => panes
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                marked(stage(i, cx).child(picture(path))).when(comparing, |d| d.child(label(i, path, cx).left(px(10.)))).when_some(view.marked().filter(|_| noting), |d, (l, t, r, b)| {
+                    d.child(div().absolute().left(px(origin.0 + l as f32 * scale)).top(px(origin.1 + t as f32 * scale)).w(px((r - l) as f32 * scale)).h(px((b - t) as f32 * scale)).rounded(px(3.)).border_2().border_color(theme::amber()).bg(alpha(theme::amber(), 0.10)))
+                })
+            })
+            .collect(),
+    };
+
+    let percent = (scale * sf * 100.0).round() as i32;
+    let verdict = match (&view.diff, comparing && view.marks) {
+        (Some(d), true) if Some((&d.a, &d.b)) == right.as_ref().map(|r| (&left, r)) => Some(match &d.result {
+            None => ("Comparing…".to_string(), theme::muted()),
+            Some(Err(why)) => (format!("Cannot compare: {why}"), theme::danger()),
+            Some(Ok(m)) if m.share == 0.0 => (if m.same_size { "No difference".to_string() } else { "Sizes differ, the shared area is the same".to_string() }, theme::success()),
+            Some(Ok(m)) => (format!("{} · {} of the picture{}", if m.regions.len() == 1 { "1 change".to_string() } else { format!("{} changes", m.regions.len()) }, if m.share < 0.001 { "under 0.1%".to_string() } else { format!("{:.1}%", m.share * 100.0) }, if m.same_size { "" } else { " · sizes differ" }), pink),
+        }),
+        _ => None,
+    };
+    let side = (!comparing).then(|| shot_label(&left)).flatten();
+
+    Some(
+        div()
+            .id("lightbox")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(alpha(theme::bg(), 0.97))
+            // A drag keeps going when the pointer leaves the pane.
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+                let Some(view) = this.lightbox.as_mut() else { return };
+                if view.sliding {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        let wide = (f32::from(window.viewport_size().width) - 2.0 * EDGE).max(80.0);
+                        view.split = ((f32::from(e.position.x) - EDGE) / wide).clamp(0.0, 1.0);
+                    } else {
+                        view.sliding = false;
+                    }
+                    return cx.notify();
+                }
+                if let Some(from) = view.boxing {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        let to = view.pixel_at(f32::from(e.position.x) - view.box_shift, f32::from(e.position.y));
+                        view.mark = Some((from.0, from.1, to.0, to.1));
+                    } else {
+                        view.boxing = None;
+                    }
+                    return cx.notify();
+                }
+                let Some((from, pan)) = view.drag else { return };
+                if e.pressed_button != Some(MouseButton::Left) {
+                    view.drag = None;
+                } else {
+                    view.pan = (pan.0 + f32::from(e.position.x) - from.0, pan.1 + f32::from(e.position.y) - from.1);
+                    view.hold();
+                }
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    let mut drawn = false;
+                    if let Some(view) = this.lightbox.as_mut() {
+                        view.drag = None;
+                        view.sliding = false;
+                        if view.boxing.take().is_some() {
+                            // A click with no drag clears the box.
+                            match view.marked() {
+                                Some((l, t, r, b)) if r - l >= 4 && b - t >= 4 => drawn = true,
+                                _ => view.mark = None,
+                            }
+                        }
+                    }
+                    if drawn {
+                        let focus = this.shot_input.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(BAR))
+                    // Clear of the window's own three buttons.
+                    .pl(px(92.))
+                    .pr(px(EDGE))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .when_some(side, |d, side| {
+                        let color = if side == "Before" { theme::body() } else { theme::success() };
+                        d.child(chip(side, color))
+                    })
+                    .when(!comparing, |d| d.child(div().min_w_0().truncate().text_size(px(13.)).text_color(theme::body()).child(name_of(&left))))
+                    .when(many && !comparing && !picking, |d| d.child(num(format!("{} of {}", view.at + 1, view.shots.len())).flex_none().text_size(px(12.5)).text_color(theme::muted())))
+                    .when_some(verdict, |d, (text, color)| d.child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(color).child(text)))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .h(px(32.))
+                            .p(px(2.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(2.))
+                            .rounded(px(9.))
+                            .bg(theme::white(0.05))
+                            .child(tool("zoom-out", false).child(icon("minus", 14., theme::body())).on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.0 / 1.4, cx))))
+                            .child(tool("zoom-fit", false).min_w(px(54.)).font_features(theme::tnum()).child(SharedString::from(format!("{percent}%"))).tooltip(tip("Fit to the window".to_string())).on_click(cx.listener(|this, _, _, cx| this.lightbox_fit(cx))))
+                            .child(tool("zoom-in", false).child(icon("plus", 14., theme::body())).on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.4, cx))))
+                            .child(tool("zoom-actual", percent == 100).child("1:1").tooltip(tip("One picture pixel per screen pixel".to_string())).on_click(cx.listener(|this, _, window, cx| this.lightbox_actual(window, cx)))),
+                    )
+                    .when(many, |d| {
+                        d.child(
+                            div()
+                                .h(px(32.))
+                                .p(px(2.))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(2.))
+                                .rounded(px(9.))
+                                .bg(theme::white(0.05))
+                                .child(tool("compare", comparing || picking).child(icon("columns", 14., if comparing || picking { theme::text() } else { theme::body() })).child("Compare").on_click(cx.listener(|this, _, _, cx| this.lightbox_compare(cx))))
+                                .when(comparing, |d| {
+                                    d.child(
+                                        segmented()
+                                            .h(px(28.))
+                                            .child(segment("side", "Side by side", !swipe, true).on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(false, cx))))
+                                            .child(segment("swipe", "Swipe", swipe, false).tooltip(tip("Both pictures in one place, with a divider to drag across them")).on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(true, cx)))),
+                                    )
+                                        .child(tool("marks", view.marks).child(div().size(px(8.)).rounded(px(2.)).bg(pink)).child("Differences").on_click(cx.listener(|this, _, _, cx| this.lightbox_marks(cx))))
+                                }),
+                        )
+                    })
+                    .when_some(marks.as_ref().filter(|m| !m.regions.is_empty()), |d, m| {
+                        d.child(
+                            div()
+                                .h(px(32.))
+                                .p(px(2.))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(2.))
+                                .rounded(px(9.))
+                                .bg(theme::white(0.05))
+                                .child(tool("change-prev", false).child(icon("up", 14., theme::body())).tooltip(tip("Previous change  ↑")).on_click(cx.listener(|this, _, window, cx| this.lightbox_change(-1, window, cx))))
+                                .child(div().min_w(px(46.)).text_align(gpui::TextAlign::Center).text_size(px(12.5)).font_features(theme::tnum()).text_color(theme::body()).child(match view.change {
+                                    Some(at) => format!("{} / {}", at + 1, m.regions.len()),
+                                    None => m.regions.len().to_string(),
+                                }))
+                                .child(tool("change-next", false).child(icon("down", 14., theme::body())).tooltip(tip("Next change  ↓")).on_click(cx.listener(|this, _, window, cx| this.lightbox_change(1, window, cx)))),
+                        )
+                    })
+                    .when(view.about.is_some() && !picking, |d| {
+                        d.child(tool("shot-note", view.noting).child(icon("comment", 14., if view.noting { theme::text() } else { theme::body() })).child("Comment").tooltip(tip("Drag a box on the picture and write what should change there. It goes to the agent.")).on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(view) = this.lightbox.as_mut() {
+                                view.noting = !view.noting;
+                                view.mark = None;
+                            }
+                            cx.notify();
+                        })))
+                    })
+                    .child(tool("lightbox-close", false).child(icon("x", 16., theme::body())).on_click(cx.listener(|this, _, _, cx| this.close_lightbox(cx)))),
+            )
+            .children(stages)
+            .when(noting && view.mark.is_some() && view.boxing.is_none(), |d| {
+                let typed = !shell.shot_input.read(cx).text().trim().is_empty();
+                // The same card a message to an agent is written in.
+                d.child(div().absolute().bottom(px(EDGE + 14.)).left(px((vw - 520.0).max(0.0) / 2.0)).w(px(520.0f32.min(vw))).occlude().shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.5), offset: gpui::point(px(0.), px(10.)), blur_radius: px(28.), spread_radius: px(0.), inset: false }]).rounded(px(12.)).child(super::tasks::note_box(
+                    shell.shot_input.clone(),
+                    typed,
+                    "Write what should change in the box first.",
+                    "Add to your message  ⏎",
+                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_shot_note(cx)),
+                )))
+            })
+            .when(picking, |d| {
+                // The other pictures, to choose the one this is compared with.
+                let cell = ((pw - 2.0 * 16.0 - 2.0 * 12.0) / 3.0).max(120.0);
+                d.child(
+                    div()
+                        .id("shot-picker")
+                        .absolute()
+                        .left(px(EDGE + pw + GAP))
+                        .top(px(BAR))
+                        .w(px(pw))
+                        .h(px(ph))
+                        .overflow_y_scroll()
+                        .rounded(px(10.))
+                        .bg(theme::inset())
+                        .border_1()
+                        .border_color(theme::rule())
+                        .p(px(16.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Compare with"))
+                        .child(div().flex().flex_wrap().gap(px(12.)).children(view.shots.iter().enumerate().filter(|(i, _)| *i != view.at).map(|(i, shot)| {
+                            div()
+                                .id(("pick-shot", i))
+                                .w(px(cell))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .cursor_pointer()
+                                .child(div().w_full().h(px(cell * 0.62)).rounded(px(8.)).overflow_hidden().border_1().border_color(theme::ring()).bg(theme::bg()).hover(|s| s.border_color(alpha(theme::cyan(), 0.7))).child(gpui::img(PathBuf::from(shot.as_str())).size_full().object_fit(gpui::ObjectFit::Cover)))
+                                .child(div().truncate().text_size(px(12.)).text_color(theme::muted()).child(name_of(shot)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.lightbox_pick(i, cx)))
+                        }))).scrolled(&shell.scroll("shot-picker")),
+                )
+            })
+            .when(many && !comparing && !picking, |d| {
+                let arrow = |id: &'static str, glyph: &'static str, by: isize, cx: &mut Context<Shell>| {
+                    div().id(id).absolute().top(px(BAR + ph / 2.0 - 20.0)).size(px(40.)).occlude().flex().items_center().justify_center().rounded(px(20.)).bg(alpha(theme::bg(), 0.8)).border_1().border_color(theme::white(0.12)).cursor_pointer().hover(|s| s.bg(theme::raised())).child(icon(glyph, 20., theme::text())).on_click(cx.listener(move |this, _, _, cx| this.lightbox_step(false, by, cx)))
+                };
+                d.child(arrow("lightbox-prev", "left", -1, cx).left(px(EDGE + 12.))).child(arrow("lightbox-next", "right", 1, cx).right(px(EDGE + 12.)))
+            }),
+    )
+}

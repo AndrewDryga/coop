@@ -1,0 +1,885 @@
+//! Talks to an agent the way an editor does: over the Agent Client Protocol that
+//! `coop acp` and `coop fork <name> acp` speak on their standard input and output. The
+//! window uses it to hand a fork's agent a message and show what the agent does with it,
+//! without a terminal.
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use crate::live;
+
+#[derive(Clone, PartialEq)]
+pub enum Stage {
+    /// coop is starting the box and the agent in it.
+    Starting,
+    Working,
+    Done,
+    Failed(String),
+}
+
+/// One message given to an agent, and what came back.
+pub struct Chat {
+    pub lines: Mutex<Vec<String>>,
+    pub stage: Mutex<Stage>,
+    stop: AtomicBool,
+}
+
+impl Chat {
+    pub fn stage(&self) -> Stage {
+        self.stage.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn running(&self) -> bool {
+        matches!(self.stage(), Stage::Starting | Stage::Working)
+    }
+
+    /// Ends the session. The agent keeps what it has already committed.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// A chat with nothing behind it, for a picture of each stage.
+    pub fn shown(lines: &[&str], stage: Stage) -> Arc<Chat> {
+        Arc::new(Chat { lines: Mutex::new(lines.iter().map(|l| l.to_string()).collect()), stage: Mutex::new(stage), stop: AtomicBool::new(false) })
+    }
+
+    fn say(&self, line: impl Into<String>) {
+        self.lines.lock().unwrap_or_else(|e| e.into_inner()).push(line.into());
+    }
+
+    /// Adds text the agent is still writing: it continues the last line until a line ends.
+    fn write(&self, text: &str, fresh: &mut bool) {
+        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+        for (i, part) in text.split('\n').enumerate() {
+            if i > 0 || *fresh || lines.is_empty() {
+                lines.push(String::new());
+            }
+            *fresh = false;
+            if let Some(last) = lines.last_mut() {
+                last.push_str(part);
+            }
+        }
+    }
+}
+
+/// Starts `argv` in `dir`, opens a session for the project folder `root` and sends
+/// `prompt`. With no prompt it only opens the session, which proves the agent starts.
+/// `done` runs once when the session is over.
+pub fn send(dir: String, argv: Vec<String>, root: String, prompt: String, done: impl FnOnce() + Send + 'static) -> Arc<Chat> {
+    let chat = Arc::new(Chat { lines: Mutex::new(Vec::new()), stage: Mutex::new(Stage::Starting), stop: AtomicBool::new(false) });
+    let out = chat.clone();
+    std::thread::spawn(move || {
+        let end = match talk(&out, &dir, &argv, &root, &prompt) {
+            Ok(()) => Stage::Done,
+            Err(why) => Stage::Failed(why),
+        };
+        *out.stage.lock().unwrap_or_else(|e| e.into_inner()) = end;
+        done();
+    });
+    chat
+}
+
+fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) -> Result<(), String> {
+    let mut child = Command::new(live::find(&argv[0])).args(&argv[1..]).current_dir(dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("Could not run coop: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("coop gave no input")?;
+    let stdout = child.stdout.take().ok_or("coop gave no output")?;
+    // What coop prints beside the protocol says why a start failed.
+    let said = Arc::new(Mutex::new(Vec::<String>::new()));
+    if let Some(err) = child.stderr.take() {
+        let said = said.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+                said.push(line);
+                if said.len() > 40 {
+                    said.remove(0);
+                }
+            }
+        });
+    }
+    // A watcher ends the session when the window asks: closing the agent's input is how an
+    // editor says goodbye, and the kill is for an agent that does not listen.
+    {
+        let (chat, pid) = (chat.clone(), child.id());
+        std::thread::spawn(move || {
+            while chat.running() {
+                if chat.stop.load(Ordering::Relaxed) {
+                    let _ = Command::new("/bin/kill").arg(pid.to_string()).status();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+        });
+    }
+    let mut ask = |stdin: &mut std::process::ChildStdin, v: Value| -> Result<(), String> { writeln!(stdin, "{v}").and_then(|_| stdin.flush()).map_err(|e| format!("The agent stopped listening: {e}")) };
+    ask(&mut stdin, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}))?;
+    let mut session = String::new();
+    let mut fresh = true;
+    let mut tools = std::collections::HashMap::<String, usize>::new();
+    let mut finished = false;
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let id = v.get("id").and_then(Value::as_i64);
+        let method = v.get("method").and_then(Value::as_str);
+        if let Some(error) = v.get("error").filter(|_| method.is_none()) {
+            let _ = child.kill();
+            return Err(error.get("message").and_then(Value::as_str).unwrap_or("The agent refused").to_string());
+        }
+        match (method, id) {
+            // The answers to what this side asked, in order.
+            (None, Some(1)) => ask(&mut stdin, json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": root, "mcpServers": []}}))?,
+            (None, Some(2)) => {
+                session = v.pointer("/result/sessionId").and_then(Value::as_str).unwrap_or_default().to_string();
+                if prompt.is_empty() {
+                    chat.say(format!("session {session} opened"));
+                    finished = true;
+                    break;
+                }
+                *chat.stage.lock().unwrap_or_else(|e| e.into_inner()) = Stage::Working;
+                ask(&mut stdin, json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": prompt}]}}))?;
+            }
+            (None, Some(3)) => {
+                finished = true;
+                break;
+            }
+            (Some("session/update"), _) => {
+                let update = v.pointer("/params/update").cloned().unwrap_or(Value::Null);
+                match update.get("sessionUpdate").and_then(Value::as_str).unwrap_or_default() {
+                    "agent_message_chunk" => {
+                        if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
+                            chat.write(text, &mut fresh);
+                        }
+                    }
+                    "tool_call" => {
+                        let title = update.get("title").and_then(Value::as_str).unwrap_or("a tool");
+                        chat.say(format!("▸ {title}"));
+                        if let Some(id) = update.get("toolCallId").and_then(Value::as_str) {
+                            let at = chat.lines.lock().unwrap_or_else(|e| e.into_inner()).len().saturating_sub(1);
+                            tools.insert(id.to_string(), at);
+                        }
+                        fresh = true;
+                    }
+                    // A tool starts under its kind ("Terminal") and gets its real title, such as
+                    // the command, a moment later.
+                    "tool_call_update" => {
+                        let title = update.get("title").and_then(Value::as_str).map(|t| t.lines().next().unwrap_or("").trim()).filter(|t| !t.is_empty());
+                        let at = update.get("toolCallId").and_then(Value::as_str).and_then(|id| tools.get(id));
+                        if let (Some(title), Some(at)) = (title, at) {
+                            if let Some(line) = chat.lines.lock().unwrap_or_else(|e| e.into_inner()).get_mut(*at) {
+                                *line = format!("▸ {title}");
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // The agent asks before a tool runs. It works in coop's box, where coop's own loops
+            // let it run every tool, so the answer here is the same: yes, this once.
+            (Some("session/request_permission"), Some(id)) => {
+                let options = v.pointer("/params/options").and_then(Value::as_array).cloned().unwrap_or_default();
+                let pick = options.iter().find(|o| o.get("kind").and_then(Value::as_str) == Some("allow_once")).or_else(|| options.iter().find(|o| o.get("kind").and_then(Value::as_str).is_some_and(|k| k.starts_with("allow"))));
+                let outcome = match pick.and_then(|o| o.get("optionId")) {
+                    Some(option) => json!({"outcome": "selected", "optionId": option}),
+                    None => json!({"outcome": "cancelled"}),
+                };
+                ask(&mut stdin, json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}}))?;
+            }
+            // Anything else the agent asks of an editor, this window does not do.
+            (Some(_), Some(id)) => ask(&mut stdin, json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "not supported"}}))?,
+            _ => {}
+        }
+    }
+    drop(stdin);
+    if !finished {
+        let _ = child.kill();
+        let _ = child.wait();
+        if chat.stop.load(Ordering::Relaxed) {
+            return Err("Stopped".into());
+        }
+        let said = said.lock().unwrap_or_else(|e| e.into_inner());
+        // coop marks its error line with a cross; the lines after it are next steps.
+        let why = said.iter().find_map(|l| l.trim().strip_prefix('✗').map(|l| l.trim().to_string())).or_else(|| said.iter().rev().map(|l| l.trim().to_string()).find(|l| !l.is_empty()));
+        return Err(why.unwrap_or_else(|| "The agent's session ended before it answered".into()));
+    }
+    // coop stops the box once its input closes.
+    let _ = child.wait();
+    Ok(())
+}
+
+// ---- conversations ----
+
+/// One thing said in a conversation with an agent.
+#[derive(Clone, PartialEq)]
+pub enum Item {
+    You(String),
+    Agent(String),
+    /// A tool the agent ran, by its title.
+    Tool(String),
+    /// Something the window noticed, such as a file changed outside the task.
+    Note(String),
+    /// Something coop said in the session, such as that it is rebuilding the box.
+    Coop(String),
+}
+
+#[derive(Clone, PartialEq)]
+pub enum State {
+    /// No agent runs. What was said stays, and the next message starts the agent again.
+    Off,
+    Starting,
+    Working,
+    /// The agent answered and waits for the next message.
+    Waiting,
+    Failed(String),
+}
+
+/// The command that starts a conversation's agent, without the name it is given: what tells
+/// one agent from another.
+fn agent_of(spec: &Spec) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut skip = false;
+    for a in &spec.argv {
+        if skip { skip = false } else if a == "--label" { skip = true } else { out.push(a) }
+    }
+    out.join(" ")
+}
+
+/// What the window draws from a reply beyond plain markdown, told to every new session.
+const SHOWS: &str = "\n\nYour replies are shown in a window that draws markdown, and more:\n- A picture: `![caption](path/to/file.png)` on its own line, written plainly with no backslash before the `!`, the path from the project folder. Two or more on one line open side by side for comparison, so use that for before and after.\n- A link to a file in the project: `[label](path/to/file)`. A page (.html) opens in the browser, a picture in a viewer, any other file in the editor.\n- A list of steps: when the work has several steps and you have a todo or plan tool, keep the list with it; the window shows it and ticks the steps as you go.\n- Names: a task's id, a commit's id written as code, and a fork's name written as code become links that open them, so name them exactly.\n- Offers: a fenced block with the language `actions` shows buttons the person may press; nothing happens until they do. One per line: `run <task id>` runs that task in a fork, `task <title>` files a new task with that title, `answer <text>` answers this task's open decision with that text and returns the task to todo. You cannot answer a decision or move a task yourself, so when the person agrees on an answer, offer it this way. Use it instead of doing either yourself when the person has not asked for it yet.\n- A question to the person, when you need a decision before going on: a fenced block with the language `ask`, the question on the first line, then one choice per line. `- [ ] choice` lets them pick several, `- choice` exactly one, and no choices asks for a written answer. To ask several things at once, put them in one block: each question on its own line, followed by its choices, with an empty line between questions. Their answer comes back as their next message, each question quoted with the picks and what they wrote under it. Ask only when the answer changes what you do.";
+
+/// What a conversation needs to start its agent.
+#[derive(Clone, Default)]
+pub struct Spec {
+    /// The project folder coop runs in.
+    pub dir: String,
+    pub argv: Vec<String>,
+    /// Told to the agent once, ahead of the first message of a new session.
+    pub brief: String,
+    /// Where what was said is kept between starts of the window. Empty keeps nothing.
+    pub file: String,
+}
+
+struct Wire {
+    stdin: std::process::ChildStdin,
+    pid: u32,
+}
+
+/// A conversation with an agent over `coop acp`: many messages, one session. The agent's
+/// box runs only while the conversation is in use; the session is reopened by its id.
+pub struct Thread {
+    pub spec: Spec,
+    items: Mutex<Vec<Item>>,
+    state: Mutex<State>,
+    session: Mutex<String>,
+    wire: Mutex<Option<Wire>>,
+    /// The message that waits for the session to open.
+    pending: Mutex<Option<String>>,
+    /// The id of the prompt the agent is answering.
+    turn: Mutex<Option<i64>>,
+    /// The checkout as it was when the prompt went out.
+    before: Mutex<Option<String>>,
+    briefed: AtomicBool,
+    /// The steps the agent listed for the answer it is working on, each with how far it is:
+    /// 0 waiting, 1 on it, 2 done.
+    plan: Mutex<Vec<(String, u8)>>,
+    /// The person told this agent to do the task's work here, so its changes are expected.
+    pub works: AtomicBool,
+    /// What the agent sent with a step, as markdown: its command or file edit and what came back.
+    /// Keyed by where the step is in `items`.
+    details: Mutex<std::collections::HashMap<usize, String>>,
+    /// Set when the saved conversation was held with another agent than the one named now: the
+    /// name to show when the next message goes out.
+    handed: Mutex<Option<String>>,
+    ids: std::sync::atomic::AtomicI64,
+    /// Counts every change, so the window knows when to redraw and follow.
+    rev: std::sync::atomic::AtomicU64,
+    /// The change count the person last had on screen.
+    read: std::sync::atomic::AtomicU64,
+    last: Mutex<std::time::Instant>,
+    /// When the message the agent is answering was sent.
+    asked: Mutex<std::time::Instant>,
+}
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The checkout's tracked and untracked changes and its commit, as text to compare.
+fn checkout(dir: &str) -> Option<String> {
+    let git = |args: &[&str]| Command::new(live::find("git")).args(args).current_dir(dir).env("PATH", live::child_path()).stdin(Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string());
+    Some(format!("HEAD {}{}", git(&["rev-parse", "HEAD"]).unwrap_or_default(), git(&["status", "--porcelain"])?))
+}
+
+/// The paths whose line differs between two readings of the checkout.
+fn changed(before: &str, after: &str) -> Vec<String> {
+    let (a, b): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = (before.lines().collect(), after.lines().collect());
+    let mut out: Vec<String> = a.symmetric_difference(&b).map(|l| if l.starts_with("HEAD ") { "a new commit".to_string() } else { l.get(3..).unwrap_or(l).trim().to_string() }).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+const INPUT_MARK: &str = "**Ran**";
+const RESULT_MARK: &str = "**Result**";
+
+/// The most of a step's input or result that is kept.
+const DETAIL_MAX: usize = 16_000;
+
+/// A fenced block that cannot be closed by what is inside it.
+fn fenced(lang: &str, text: &str) -> String {
+    let mut fence = "```".to_string();
+    while text.contains(&fence) {
+        fence.push('`');
+    }
+    let cut: String = if text.len() > DETAIL_MAX { format!("{}\n… ({} more characters)", text.chars().take(DETAIL_MAX).collect::<String>(), text.chars().count().saturating_sub(DETAIL_MAX)) } else { text.to_string() };
+    format!("{fence}{lang}\n{}\n{fence}", cut.trim_end())
+}
+
+/// What a tool event says beyond its title, as markdown: the command or input under "Ran", and
+/// file edits and output under "Result". None when it says nothing more.
+fn step_detail(update: &Value) -> Option<String> {
+    let mut input = String::new();
+    match update.get("rawInput") {
+        Some(Value::Object(raw)) if !raw.is_empty() => {
+            if let Some(command) = raw.get("command").and_then(Value::as_str) {
+                input = fenced("sh", command);
+            } else if let Some(Value::Array(argv)) = raw.get("command") {
+                input = fenced("sh", &argv.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "));
+            } else if let (Some(path), true) = (raw.get("file_path").or_else(|| raw.get("path")).and_then(Value::as_str), raw.contains_key("old_string") || raw.contains_key("new_string")) {
+                // An edit of a file: what went and what came, as a diff.
+                let lines = |key: &str, sign: char| raw.get(key).and_then(Value::as_str).unwrap_or("").lines().map(|l| format!("{sign} {l}")).collect::<Vec<_>>();
+                input = format!("`{path}`\n\n{}", fenced("diff", &lines("old_string", '-').into_iter().chain(lines("new_string", '+')).collect::<Vec<_>>().join("\n")));
+            } else if let (Some(path), Some(text)) = (raw.get("file_path").or_else(|| raw.get("path")).and_then(Value::as_str), raw.get("content").and_then(Value::as_str)) {
+                // A whole file written.
+                input = format!("`{path}`\n\n{}", fenced("", text));
+            } else {
+                // Long texts show cut here; the result has what matters of them.
+                let short: serde_json::Map<String, Value> = raw.iter().map(|(k, v)| (k.clone(), match v { Value::String(t) if t.len() > 400 => Value::String(format!("{}…", t.chars().take(400).collect::<String>())), v => v.clone() })).collect();
+                input = fenced("json", &serde_json::to_string_pretty(&short).unwrap_or_default());
+            }
+        }
+        Some(Value::String(raw)) if !raw.trim().is_empty() => input = fenced("", raw),
+        _ => {}
+    }
+    let mut result = Vec::new();
+    for part in update.get("content").and_then(Value::as_array).into_iter().flatten() {
+        match part.get("type").and_then(Value::as_str) {
+            Some("diff") => {
+                let path = part.get("path").and_then(Value::as_str).unwrap_or("a file");
+                let lines = |key: &str, sign: char| part.get(key).and_then(Value::as_str).unwrap_or("").lines().map(|l| format!("{sign} {l}")).collect::<Vec<_>>();
+                let (old, new) = (lines("oldText", '-'), lines("newText", '+'));
+                result.push(format!("`{path}`\n\n{}", fenced("diff", &old.into_iter().chain(new).collect::<Vec<_>>().join("\n"))));
+            }
+            Some("content") => {
+                if let Some(text) = part.pointer("/content/text").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
+                    // Agents send output already fenced; plain text gets a block of its own.
+                    result.push(if text.contains("```") { text.chars().take(DETAIL_MAX).collect() } else { fenced("", text) });
+                }
+            }
+            _ => {}
+        }
+    }
+    if result.is_empty() {
+        match update.get("rawOutput") {
+            Some(Value::String(out)) if !out.trim().is_empty() => result.push(fenced("", out)),
+            Some(out @ (Value::Object(_) | Value::Array(_))) => result.push(fenced("json", &serde_json::to_string_pretty(out).unwrap_or_default())),
+            _ => {}
+        }
+    }
+    let mut out = String::new();
+    if !input.is_empty() {
+        out.push_str(&format!("{INPUT_MARK}\n\n{input}"));
+    }
+    if !result.is_empty() {
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&format!("{RESULT_MARK}\n\n{}", result.join("\n\n")));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+impl Thread {
+    /// The conversation kept in `spec.file`, or an empty one.
+    pub fn open(spec: Spec) -> Arc<Thread> {
+        let kept = std::fs::read_to_string(&spec.file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+        let mut details = std::collections::HashMap::new();
+        let items = kept.get("items").and_then(Value::as_array).map(|a| {
+            let mut items = Vec::new();
+            for i in a {
+                let (Some(text), Some(kind)) = (i.get("text").and_then(Value::as_str).map(str::to_string), i.get("kind").and_then(Value::as_str)) else { continue };
+                if let Some(detail) = i.get("detail").and_then(Value::as_str).filter(|d| !d.is_empty()) {
+                    details.insert(items.len(), detail.to_string());
+                }
+                items.push(match kind {
+                    "you" => Item::You(text),
+                    "agent" => Item::Agent(text),
+                    "tool" => Item::Tool(text),
+                    "coop" => Item::Coop(text),
+                    _ => Item::Note(text),
+                });
+            }
+            items
+        });
+        let mut session = kept.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
+        // coop reopens a session with the agent that held it, whatever agent the command names.
+        // So a conversation saved with another agent starts a new session with the one named now.
+        let was = kept.get("agent").and_then(Value::as_str).unwrap_or("coop acp");
+        let handed = (!session.is_empty() && was != agent_of(&spec)).then(|| {
+            session.clear();
+            spec.argv.iter().skip(2).filter(|a| *a != "--label").nth(1).cloned().unwrap_or_else(|| "The default agent".into())
+        });
+        Arc::new(Thread { details: Mutex::new(details), handed: Mutex::new(handed), spec, items: Mutex::new(items.unwrap_or_default()), state: Mutex::new(State::Off), session: Mutex::new(session), wire: Mutex::new(None), pending: Mutex::new(None), turn: Mutex::new(None), before: Mutex::new(None), briefed: AtomicBool::new(false), plan: Mutex::new(Vec::new()), works: AtomicBool::new(false), ids: std::sync::atomic::AtomicI64::new(10), rev: std::sync::atomic::AtomicU64::new(0), read: std::sync::atomic::AtomicU64::new(0), last: Mutex::new(std::time::Instant::now()), asked: Mutex::new(std::time::Instant::now()) })
+    }
+
+    /// A conversation with nothing behind it, for a picture or a simulated project.
+    /// What the agent sent with the step at `at`, when it sent anything.
+    pub fn detail(&self, at: usize) -> Option<String> {
+        locked(&self.details).get(&at).cloned()
+    }
+
+    /// Sets what a step shows when opened: for simulated conversations.
+    pub fn set_detail(&self, at: usize, detail: &str) {
+        locked(&self.details).insert(at, detail.to_string());
+    }
+
+    /// Whether the step at `at` has more to show than its title.
+    pub fn has_detail(&self, at: usize) -> bool {
+        locked(&self.details).contains_key(&at)
+    }
+
+    /// Keeps what came with a step. A later update of the same step replaces the part it names.
+    pub fn note_detail(&self, at: usize, update: &Value) {
+        let Some(detail) = step_detail(update) else { return };
+        let mut details = locked(&self.details);
+        let merged = match details.get(&at) {
+            // The first event carries the input, later ones the result.
+            Some(old) if !detail.starts_with(INPUT_MARK) && old.starts_with(INPUT_MARK) => {
+                let input = old.split(RESULT_MARK).next().unwrap_or(old).trim_end();
+                format!("{input}\n\n{detail}")
+            }
+            _ => detail,
+        };
+        details.insert(at, merged);
+    }
+
+    pub fn shown(items: Vec<Item>, state: State) -> Arc<Thread> {
+        let t = Thread::open(Spec::default());
+        *locked(&t.items) = items;
+        *locked(&t.state) = state;
+        t
+    }
+
+    pub fn items(&self) -> Vec<Item> {
+        locked(&self.items).clone()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        locked(&self.items).is_empty()
+    }
+
+    pub fn state(&self) -> State {
+        locked(&self.state).clone()
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(self.state(), State::Starting | State::Working)
+    }
+
+    pub fn rev(&self) -> u64 {
+        self.rev.load(Ordering::Relaxed)
+    }
+
+    /// The person has what was said on screen.
+    pub fn mark_read(&self) {
+        self.read.store(self.rev(), Ordering::Relaxed);
+    }
+
+    /// The agent answered and the person has not looked yet.
+    pub fn unread(&self) -> bool {
+        !self.busy() && self.read.load(Ordering::Relaxed) != self.rev() && matches!(locked(&self.items).last(), Some(Item::Agent(_) | Item::Note(_)))
+    }
+
+    /// Seconds the agent has been on the message it is answering.
+    pub fn busy_for(&self) -> f64 {
+        locked(&self.asked).elapsed().as_secs_f64()
+    }
+
+    /// Seconds since anything was said, for ending an agent nobody talks to.
+    pub fn quiet_for(&self) -> f64 {
+        locked(&self.last).elapsed().as_secs_f64()
+    }
+
+    fn touch(&self) {
+        *locked(&self.last) = std::time::Instant::now();
+        self.rev.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn set(&self, state: State) {
+        *locked(&self.state) = state;
+        self.touch();
+    }
+
+    /// The same conversation with another agent answering: the earlier agent ends, what was
+    /// said stays on screen, and the new agent gets it with its first message.
+    pub fn hand_over(old: &Arc<Thread>, spec: Spec, who: &str) -> Arc<Thread> {
+        old.close();
+        let fresh = Thread::open(spec);
+        *locked(&fresh.items) = old.items();
+        *locked(&fresh.details) = locked(&old.details).clone();
+        locked(&fresh.session).clear();
+        *locked(&fresh.handed) = None;
+        fresh.push(Item::Coop(format!("{who} answers from here.")));
+        fresh.keep();
+        fresh
+    }
+
+    /// What was said before the message being sent, for an agent that has not seen it.
+    fn earlier(&self) -> String {
+        let items = locked(&self.items);
+        let before = items.len().saturating_sub(1); // the last one is the message being sent
+        let mut lines: Vec<String> = items[..before].iter().filter_map(|i| match i {
+            Item::You(t) => Some(format!("Person: {t}")),
+            Item::Agent(t) => Some(format!("Agent: {t}")),
+            _ => None,
+        }).collect();
+        // The newest 12000 characters are enough to carry on from.
+        let mut size = 0;
+        let keep = lines.iter().rev().take_while(|l| { size += l.len(); size <= 12_000 }).count();
+        lines.drain(..lines.len() - keep);
+        lines.join("\n\n")
+    }
+
+    pub fn push(&self, item: Item) {
+        locked(&self.items).push(item);
+        self.touch();
+    }
+
+    fn keep(&self) {
+        if self.spec.file.is_empty() {
+            return;
+        }
+        let details = locked(&self.details).clone();
+        let items: Vec<Value> = locked(&self.items)
+            .iter()
+            .enumerate()
+            .map(|(at, i)| match i {
+                Item::You(t) => json!({"kind": "you", "text": t}),
+                Item::Agent(t) => json!({"kind": "agent", "text": t}),
+                Item::Tool(t) => match details.get(&at) {
+                    Some(detail) => json!({"kind": "tool", "text": t, "detail": detail}),
+                    None => json!({"kind": "tool", "text": t}),
+                },
+                Item::Note(t) => json!({"kind": "note", "text": t}),
+                Item::Coop(t) => json!({"kind": "coop", "text": t}),
+            })
+            .collect();
+        let path = std::path::Path::new(&self.spec.file);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, json!({"session": *locked(&self.session), "agent": agent_of(&self.spec), "items": items}).to_string());
+    }
+
+    fn write(&self, v: Value) -> bool {
+        match locked(&self.wire).as_mut() {
+            Some(w) => writeln!(w.stdin, "{v}").and_then(|_| w.stdin.flush()).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Says `text` to the agent. A conversation whose agent is not running starts it first.
+    pub fn send(self: &Arc<Self>, text: String) {
+        self.send_as(text.clone(), Item::You(text))
+    }
+
+    /// Sends `text` to the agent and puts `shown` in the conversation in its place: for a message
+    /// the app writes, where the person only pressed a button.
+    pub fn send_as(self: &Arc<Self>, text: String, shown: Item) {
+        if self.busy() {
+            return;
+        }
+        if let Some(who) = locked(&self.handed).take() {
+            self.push(Item::Coop(format!("{who} answers from here.")));
+        }
+        self.push(shown);
+        *locked(&self.asked) = std::time::Instant::now();
+        self.keep();
+        if self.state() == State::Waiting && locked(&self.wire).is_some() {
+            let this = self.clone();
+            std::thread::spawn(move || this.prompt(text));
+            self.set(State::Working);
+            return;
+        }
+        *locked(&self.pending) = Some(text);
+        self.set(State::Starting);
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let end = this.run();
+            *locked(&this.wire) = None;
+            *locked(&this.turn) = None;
+            match end {
+                Err(why) => this.set(State::Failed(why)),
+                Ok(()) => this.set(State::Off),
+            }
+            this.keep();
+        });
+    }
+
+    /// Sets the steps shown, for a conversation that is only drawn.
+    pub fn show_plan(&self, steps: Vec<(String, u8)>) {
+        *locked(&self.plan) = steps;
+    }
+
+    /// The steps the agent listed for the answer it is working on.
+    pub fn plan(&self) -> Vec<(String, u8)> {
+        locked(&self.plan).clone()
+    }
+
+    fn prompt(&self, text: String) {
+        locked(&self.plan).clear();
+        *locked(&self.before) = checkout(&self.spec.dir);
+        let said = if self.briefed.swap(true, Ordering::Relaxed) {
+            text
+        } else {
+            // A new session knows nothing: it gets what the conversation is about and what was said.
+            let earlier = self.earlier();
+            let mut said = self.spec.brief.clone();
+            if !said.is_empty() {
+                said.push_str(SHOWS);
+            }
+            if !earlier.is_empty() {
+                said.push_str("\n\nThe conversation so far, which another session had with the person:\n\n");
+                said.push_str(&earlier);
+                said.push_str("\n\nThe person's new message:");
+            }
+            if said.is_empty() { text } else { format!("{said}\n\n{text}") }
+        };
+        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        *locked(&self.turn) = Some(id);
+        let session = locked(&self.session).clone();
+        if !self.write(json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": said}]}})) {
+            *locked(&self.turn) = None;
+        }
+    }
+
+    /// Asks the agent to stop what it is doing. The conversation stays open.
+    pub fn cancel(&self) {
+        let session = locked(&self.session).clone();
+        if locked(&self.turn).is_none() || !self.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}})) {
+            self.close();
+        }
+    }
+
+    /// Ends the agent. What was said stays, and the session can be reopened.
+    pub fn close(&self) {
+        if let Some(w) = locked(&self.wire).take() {
+            let pid = w.pid;
+            drop(w);
+            // Closing the agent's input is how an editor says goodbye; the kill is for an
+            // agent that does not listen.
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                let _ = Command::new("/bin/kill").arg(pid.to_string()).stderr(Stdio::null()).status();
+            });
+        }
+    }
+
+    fn run(self: &Arc<Self>) -> Result<(), String> {
+        let argv = &self.spec.argv;
+        let mut child = Command::new(live::find(&argv[0])).args(&argv[1..]).current_dir(&self.spec.dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("Could not run coop: {e}"))?;
+        let stdin = child.stdin.take().ok_or("coop gave no input")?;
+        let stdout = child.stdout.take().ok_or("coop gave no output")?;
+        let said = Arc::new(Mutex::new(Vec::<String>::new()));
+        if let Some(err) = child.stderr.take() {
+            let said = said.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(err).lines().map_while(Result::ok) {
+                    let mut said = locked(&said);
+                    said.push(line);
+                    if said.len() > 40 {
+                        said.remove(0);
+                    }
+                }
+            });
+        }
+        *locked(&self.wire) = Some(Wire { stdin, pid: child.id() });
+        self.write(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}));
+        let new = json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": self.spec.dir, "mcpServers": []}});
+        // While an earlier session loads, the agent repeats what was said in it. That is
+        // already here.
+        let mut loading = false;
+        let mut tools = std::collections::HashMap::<String, usize>::new();
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            let id = v.get("id").and_then(Value::as_i64);
+            let method = v.get("method").and_then(Value::as_str);
+            let error = v.get("error").filter(|_| method.is_none()).map(|e| e.get("message").and_then(Value::as_str).unwrap_or("The agent refused").to_string());
+            match (method, id) {
+                (None, Some(1)) => {
+                    if let Some(why) = error {
+                        let _ = child.kill();
+                        return Err(why);
+                    }
+                    let earlier = locked(&self.session).clone();
+                    let can_load = v.pointer("/result/agentCapabilities/loadSession").and_then(Value::as_bool).unwrap_or(false);
+                    if !earlier.is_empty() && can_load {
+                        loading = true;
+                        self.write(json!({"jsonrpc": "2.0", "id": 3, "method": "session/load", "params": {"sessionId": earlier, "cwd": self.spec.dir, "mcpServers": []}}));
+                    } else {
+                        self.write(new.clone());
+                    }
+                }
+                // The earlier session is open again, or is gone and a new one starts.
+                (None, Some(3)) => {
+                    loading = false;
+                    if error.is_some() {
+                        self.write(new.clone());
+                    } else {
+                        self.briefed.store(true, Ordering::Relaxed);
+                        self.opened();
+                    }
+                }
+                (None, Some(2)) => {
+                    if let Some(why) = error {
+                        let _ = child.kill();
+                        return Err(why);
+                    }
+                    let fresh = v.pointer("/result/sessionId").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let had = std::mem::replace(&mut *locked(&self.session), fresh);
+                    self.briefed.store(false, Ordering::Relaxed);
+                    let _ = had;
+                    self.opened();
+                }
+                (None, Some(id)) if *locked(&self.turn) == Some(id) => {
+                    *locked(&self.turn) = None;
+                    if let Some(why) = error {
+                        self.push(Item::Note(why));
+                    }
+                    let (before, after) = (locked(&self.before).take(), checkout(&self.spec.dir));
+                    if let (Some(before), Some(after)) = (before, after) {
+                        let files = changed(&before, &after);
+                        if !files.is_empty() {
+                            let shown = files.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
+                            let more = if files.len() > 6 { format!(" and {} more", files.len() - 6) } else { String::new() };
+                            // Work the person asked for is listed plainly; anything else is a warning.
+                            self.push(if self.works.load(Ordering::Relaxed) { Item::Coop(format!("Changed in the project folder: {shown}{more}")) } else { Item::Note(format!("Changed in the checkout during this answer: {shown}{more}")) });
+                        }
+                    }
+                    tools.clear();
+                    self.set(State::Waiting);
+                    self.keep();
+                }
+                (Some("session/update"), _) if !loading => {
+                    let update = v.pointer("/params/update").cloned().unwrap_or(Value::Null);
+                    match update.get("sessionUpdate").and_then(Value::as_str).unwrap_or_default() {
+                        "agent_message_chunk" => {
+                            if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
+                                // coop marks what it says itself. That a session's network is
+                                // filtered is on the Network page and is not repeated here.
+                                if update.get("messageId").and_then(Value::as_str).is_some_and(|id| id.starts_with("coop-notice-")) {
+                                    if !text.trim_start().starts_with("**Internet is filtered.**") {
+                                        self.push(Item::Coop(text.trim().to_string()));
+                                    }
+                                    continue;
+                                }
+                                let mut items = locked(&self.items);
+                                match items.last_mut() {
+                                    Some(Item::Agent(said)) => said.push_str(text),
+                                    _ => items.push(Item::Agent(text.to_string())),
+                                }
+                                drop(items);
+                                self.touch();
+                            }
+                        }
+                        // The agent's own list of steps, sent whole each time it changes.
+                        "plan" => {
+                            let steps = update.get("entries").and_then(Value::as_array).map(|entries| {
+                                entries
+                                    .iter()
+                                    .filter_map(|e| {
+                                        let text = e.get("content").and_then(Value::as_str)?.lines().next()?.trim().to_string();
+                                        let state = match e.get("status").and_then(Value::as_str).unwrap_or_default() {
+                                            "completed" => 2,
+                                            "in_progress" => 1,
+                                            _ => 0,
+                                        };
+                                        (!text.is_empty()).then_some((text, state))
+                                    })
+                                    .collect::<Vec<_>>()
+                            });
+                            *locked(&self.plan) = steps.unwrap_or_default();
+                            self.touch();
+                        }
+                        "tool_call" => {
+                            let title = update.get("title").and_then(Value::as_str).unwrap_or("a tool").lines().next().unwrap_or("").trim().to_string();
+                            let at = locked(&self.items).len();
+                            if let Some(id) = update.get("toolCallId").and_then(Value::as_str) {
+                                tools.insert(id.to_string(), at);
+                            }
+                            self.note_detail(at, &update);
+                            self.push(Item::Tool(title));
+                        }
+                        // A tool starts under its kind ("Terminal") and gets its real title,
+                        // such as the command, a moment later.
+                        "tool_call_update" => {
+                            let title = update.get("title").and_then(Value::as_str).map(|t| t.lines().next().unwrap_or("").trim()).filter(|t| !t.is_empty());
+                            let at = update.get("toolCallId").and_then(Value::as_str).and_then(|id| tools.get(id));
+                            if let Some(at) = at {
+                                self.note_detail(*at, &update);
+                                self.touch();
+                            }
+                            if let (Some(title), Some(at)) = (title, at) {
+                                if let Some(Item::Tool(line)) = locked(&self.items).get_mut(*at) {
+                                    *line = title.to_string();
+                                }
+                                self.touch();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                // The agent asks before a tool runs. It works in coop's box, where coop's own
+                // loops let it run every tool, so the answer here is the same: yes, this once.
+                (Some("session/request_permission"), Some(id)) => {
+                    let options = v.pointer("/params/options").and_then(Value::as_array).cloned().unwrap_or_default();
+                    let pick = options.iter().find(|o| o.get("kind").and_then(Value::as_str) == Some("allow_once")).or_else(|| options.iter().find(|o| o.get("kind").and_then(Value::as_str).is_some_and(|k| k.starts_with("allow"))));
+                    let outcome = match pick.and_then(|o| o.get("optionId")) {
+                        Some(option) => json!({"outcome": "selected", "optionId": option}),
+                        None => json!({"outcome": "cancelled"}),
+                    };
+                    self.write(json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}}));
+                }
+                (Some(_), Some(id)) => {
+                    self.write(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "not supported"}}));
+                }
+                _ => {}
+            }
+        }
+        // The output ended: the agent is gone, because this side closed it or because it failed.
+        let closed = locked(&self.wire).is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        if closed || self.state() == State::Waiting {
+            return Ok(());
+        }
+        let said = locked(&said);
+        let why = said.iter().find_map(|l| l.trim().strip_prefix('✗').map(|l| l.trim().to_string())).or_else(|| said.iter().rev().map(|l| l.trim().to_string()).find(|l| !l.is_empty()));
+        Err(why.unwrap_or_else(|| "The agent's session ended before it answered".into()))
+    }
+
+    /// The session is open: the message that waited for it goes out.
+    fn opened(self: &Arc<Self>) {
+        self.keep();
+        match locked(&self.pending).take() {
+            Some(text) => {
+                self.set(State::Working);
+                self.prompt(text);
+            }
+            None => self.set(State::Waiting),
+        }
+    }
+}

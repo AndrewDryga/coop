@@ -1,0 +1,2712 @@
+use gpui::Focusable;
+use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
+
+use crate::charts;
+use crate::model::*;
+use crate::theme::{self, MONO, alpha};
+use crate::ui::*;
+
+/// The done column shows its newest cards; the count above it is the whole archive.
+/// The cards a column draws at first, and how many more each time its end comes near.
+const CARDS_PAGE: usize = 40;
+
+pub(super) fn state_color(s: TaskState) -> gpui::Hsla {
+    match s {
+        TaskState::Todo => theme::body(),
+        TaskState::InProgress => theme::success(),
+        TaskState::Blocked => theme::amber(),
+        TaskState::Done => theme::muted(),
+    }
+}
+
+/// Renders a task file plainly: headings, bullets and checkboxes. It is a
+/// reading view, so anything it does not know stays as written.
+/// A task file as a person reads it: without the HTML comments that instruct its author, without
+/// a "Resolution:" line nobody has filled in, and without the header block, which is shown as facts
+/// (front_matter).
+fn readable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        rest = rest[start..].find("-->").map(|end| &rest[start + end + 3..]).unwrap_or("");
+    }
+    out.push_str(rest);
+    let (_, body) = front_matter(&out);
+    body.lines()
+        .filter(|l| {
+            let t = l.trim();
+            !(t.ends_with(':') && t.len() < 24 && t.starts_with("Resolution")) && t != "---" && !t.starts_with("# State —") && field_of(t).is_none_or(|(_, v)| v.is_empty() || !placeholder(&v))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The task's text without its "Subtasks" part, and that part's lines without the heading.
+fn split_subtasks(text: &str) -> (String, String) {
+    let level = |l: &str| l.trim_start().bytes().take_while(|b| *b == b'#').count();
+    let (mut rest, mut subs, mut inside) = (Vec::new(), Vec::new(), 0);
+    for line in readable(text).lines() {
+        let n = level(line);
+        if n > 0 && line.trim_start().trim_start_matches('#').trim().eq_ignore_ascii_case("subtasks") {
+            inside = n;
+        } else if inside > 0 && n > 0 && n <= inside {
+            inside = 0;
+            rest.push(line.to_string());
+        } else if inside > 0 {
+            subs.push(line.to_string());
+        } else {
+            rest.push(line.to_string());
+        }
+    }
+    (rest.join("\n").trim_end().to_string(), subs.join("\n").trim().to_string())
+}
+
+/// A "Key: value" line, with the key in bold or not, for a short key.
+fn field_of(line: &str) -> Option<(String, String)> {
+    let (key, value) = line.split_once(':')?;
+    let key = key.trim().trim_matches('*').trim();
+    let value = value.trim().trim_start_matches("**").trim();
+    let short = key.len() < 16 && !key.contains(' ') || matches!(key, "Next action" | "Done so far" | "Status" | "Done" | "Traps");
+    (short && !key.is_empty() && !key.starts_with('-')).then(|| (key.to_string(), value.to_string()))
+}
+
+/// A value nobody filled in: empty, a dash, or a template's "<…>".
+fn placeholder(value: &str) -> bool {
+    let v = value.trim();
+    v.is_empty() || v == "—" || v == "-" || (v.starts_with('<') && (v.ends_with('>') || v.ends_with("—")))
+}
+
+/// Whether a state.md says anything: a field filled in beyond "not started", or any prose.
+fn says_something(state: &str) -> bool {
+    readable(state).lines().any(|l| {
+        let t = l.trim();
+        match field_of(t) {
+            Some((k, v)) => !placeholder(&v) && !(k == "Status" && v == "not started"),
+            None => !t.is_empty() && !t.starts_with('#'),
+        }
+    })
+}
+
+/// The "---" header block a task file starts with, as key and value, and the text after it.
+fn front_matter(text: &str) -> (Vec<(String, String)>, &str) {
+    let trimmed = text.trim_start();
+    let Some(after) = trimmed.strip_prefix("---\n") else { return (Vec::new(), text) };
+    let Some(end) = after.find("\n---") else { return (Vec::new(), text) };
+    let fields = after[..end].lines().filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string())).collect();
+    let body = after[end + 4..].trim_start_matches(|c| c == '-').trim_start_matches('\n');
+    (fields, body)
+}
+
+/// The header block's facts worth a glance: labels as tags, when it may start, when it changed.
+fn task_facts(text: &str) -> Option<Div> {
+    let (fields, _) = front_matter(text);
+    let get = |k: &str| fields.iter().find(|f| f.0 == k).map(|f| f.1.clone()).filter(|v| !v.is_empty() && v != "[]");
+    let mut row = div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(12.5)).text_color(theme::muted());
+    let mut any = false;
+    if let Some(at) = get("not_before").and_then(|v| parse_time(&v)).filter(|at| *at > std::time::SystemTime::now()) {
+        row = row.child(div().flex().items_center().gap(px(5.)).child(icon("clock", 13., theme::amber())).child(format!("Waits until {}", fmt_when(at))));
+        any = true;
+    }
+    if let Some(at) = get("updated").and_then(|v| parse_time(&v)) {
+        row = row.child(div().child(format!("Updated {}", fmt_ago(at))));
+        any = true;
+    }
+    any.then_some(row)
+}
+
+fn prose(text: &str) -> Div {
+    let text = &readable(text);
+    let mut out = div().flex().flex_col();
+    let mut para = String::new();
+    let flush = |out: Div, para: &mut String| {
+        if para.is_empty() {
+            return out;
+        }
+        let p = std::mem::take(para);
+        out.child(div().mt(px(8.)).text_color(theme::body()).line_height(relative(1.6)).child(marked(&p)))
+    };
+    let mut code = false;
+    let all: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    while i < all.len() {
+        let line = all[i].trim_end();
+        i += 1;
+        if line.trim_start().starts_with("```") {
+            out = flush(out, &mut para);
+            code = !code;
+            continue;
+        }
+        if code {
+            out = out.child(div().px(px(10.)).py(px(1.)).bg(theme::inset()).font_family(MONO).text_size(px(12.)).text_color(theme::body()).child(line.to_string()));
+            continue;
+        }
+        let trimmed = line.trim_start();
+        // A table and a quote are drawn as an agent's reply draws them.
+        if trimmed.contains('|') && all.get(i).is_some_and(|next| crate::markdown::is_table_rule(next)) {
+            out = flush(out, &mut para);
+            let from = i - 1;
+            while i < all.len() && all[i].contains('|') {
+                i += 1;
+            }
+            for block in crate::markdown::parse(&all[from..i].join("\n"), None) {
+                if let crate::markdown::Block::Table { head, rows, right } = block {
+                    out = out.child(table_view(&head, &rows, &right, None).mt(px(10.)));
+                }
+            }
+            continue;
+        }
+        if let Some(first) = trimmed.strip_prefix('>') {
+            out = flush(out, &mut para);
+            let mut quote = first.trim().to_string();
+            while i < all.len() && all[i].trim_start().starts_with('>') {
+                quote.push(' ');
+                quote.push_str(all[i].trim_start().trim_start_matches('>').trim());
+                i += 1;
+            }
+            out = out.child(div().mt(px(8.)).flex().gap(px(11.)).child(div().w(px(3.)).flex_none().rounded(px(2.)).bg(theme::white(0.16))).child(div().flex_1().min_w_0().line_height(relative(1.6)).text_color(theme::muted()).child(marked(&quote))));
+            continue;
+        }
+        if trimmed.is_empty() {
+            out = flush(out, &mut para);
+        } else if let Some(h) = trimmed.strip_prefix("# ") {
+            out = flush(out, &mut para);
+            out = out.child(div().mt(px(6.)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(marked(h)));
+        } else if let Some(h) = trimmed.strip_prefix("## ").or_else(|| trimmed.strip_prefix("### ")) {
+            out = flush(out, &mut para);
+            out = out.child(div().mt(px(18.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(marked(h)));
+        } else if let Some(rest) = trimmed.strip_prefix("- [x] ").or_else(|| trimmed.strip_prefix("- [X] ")) {
+            out = flush(out, &mut para);
+            out = out.child(check(true, rest));
+        } else if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
+            out = flush(out, &mut para);
+            out = out.child(check(false, rest));
+        } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+            out = flush(out, &mut para);
+            out = out.child(
+                div().mt(px(6.)).flex().gap(px(9.)).child(div().mt(px(8.)).size(px(4.)).flex_none().rounded(px(2.)).bg(theme::white(0.35))).child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.6)).child(marked(rest))),
+            );
+        } else if let Some(heading) = trimmed.strip_suffix(':').filter(|h| h.len() < 40 && !h.contains(": ")) {
+            // A line that is only "Options:" heads what follows.
+            out = flush(out, &mut para);
+            out = out.child(div().mt(px(14.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(marked(heading.trim_matches('*'))));
+        } else if let Some((key, value)) = field_of(trimmed) {
+            out = flush(out, &mut para);
+            // A key too long for the column sits above its value instead of breaking mid-word.
+            let long = key.chars().count() > 12;
+            out = out.child(div().mt(px(6.)).flex().when(long, |d| d.flex_col().gap(px(2.))).when(!long, |d| d.gap(px(10.))).child(div().when(!long, |d| d.w(px(96.))).flex_none().text_color(theme::muted()).child(key.to_string())).child(div().when(!long, |d| d.flex_1()).min_w_0().text_color(theme::body()).line_height(relative(1.5)).child(marked(&value))));
+        } else {
+            if !para.is_empty() {
+                para.push(' ');
+            }
+            para.push_str(trimmed);
+        }
+    }
+    flush(out, &mut para)
+}
+
+/// A line of a task file with its marks taken out and what they marked set apart.
+fn marked(s: &str) -> gpui::StyledText {
+    styled(&crate::markdown::line(s))
+}
+
+fn clean(s: &str) -> String {
+    s.replace("**", "").replace('`', "")
+}
+
+fn check(done: bool, text: &str) -> Div {
+    div()
+        .mt(px(7.))
+        .flex()
+        .gap(px(9.))
+        .child(
+            div()
+                .mt(px(2.))
+                .size(px(15.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .when(done, |d| d.bg(alpha(theme::success(), 0.16)).child(icon("check", 11., theme::success())))
+                .when(!done, |d| d.border_1().border_color(theme::white(0.22))),
+        )
+        .child(div().flex_1().min_w_0().line_height(relative(1.5)).text_color(if done { theme::muted() } else { theme::body() }).child(marked(text)))
+}
+
+/// How tall a section's title is, in the page and where it stays at an edge.
+pub const SECTION_H: f32 = 38.;
+
+/// A section's title: its sign and name on the left, and on the right what the place adds.
+/// `edge` says where it stays when its section is out of view: at the top (true) or the
+/// bottom (false) of the panel; None is the title in the page itself.
+fn section_title(ix: usize, title: &'static str, glyph: &'static str, edge: Option<bool>, first: bool, right: Option<Div>) -> gpui::Stateful<Div> {
+    div()
+        .id((match edge { None => "section", Some(true) => "section-top", Some(false) => "section-bottom" }, ix))
+        .h(px(SECTION_H))
+        .flex_none()
+        .px(px(20.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .border_color(theme::rule())
+        .map(|d| match edge {
+            // A line over each section but the first, which sits under the panel's own line.
+            None if first => d,
+            None | Some(false) => d.border_t_1(),
+            Some(true) => d.border_b_1(),
+        })
+        .when(edge.is_some(), |d| d.bg(theme::rail()).cursor_pointer().hover(|s| s.bg(theme::surface())))
+        .child(icon(glyph, 13., theme::muted()))
+        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(if edge == Some(false) { theme::muted() } else { theme::body() }).child(title))
+        .child(div().flex_1())
+        .children(right)
+        .when(edge == Some(true), |d| d.child(icon("up", 12., alpha(theme::muted(), 0.7))))
+        .when(edge == Some(false), |d| d.child(icon("down", 12., alpha(theme::muted(), 0.7))))
+}
+
+/// The task panel's body: its sections one under another, a line between them. While a
+/// section is being read its title stays at the top; the titles of the sections further down
+/// stay at the bottom, and a click on one goes there. The conversation's title also goes from
+/// one of the person's messages to the next.
+fn sections(shell: &Shell, parts: Vec<(&'static str, &'static str, gpui::AnyElement)>, progress: Option<(u32, u32, gpui::Hsla)>, counts: Vec<(&'static str, usize)>, cx: &mut Context<Shell>) -> Div {
+    let scroll = shell.scroll("task-body");
+    let handle = scroll.handle.clone();
+    let view = handle.bounds();
+    let (top, bottom) = (f32::from(view.top()), f32::from(view.bottom()));
+    let n = parts.len();
+    // Where each section starts now: its place down the page as last drawn, moved by where the
+    // page is scrolled to at this moment. The drawn places alone are one frame old.
+    let used = f32::from(handle.offset().y);
+    let first_top = handle.bounds_for_item(0).map(|b| f32::from(b.top()));
+    let measured = bottom - top > 1.0;
+    // While the conversation is being read, what grows or goes above it must not move it: the
+    // agent ticks a subtask or the task changes state, and the lines being read stay put. The
+    // page is moved by exactly how far the conversation's start went down or up.
+    if let (Some(ci), Some(first)) = (parts.iter().position(|p| p.0 == "Conversation"), first_top) {
+        if let Some(at) = handle.bounds_for_item(ci).map(|b| f32::from(b.top()) - first) {
+            let key = shell.task.as_ref().map(|(p, id)| format!("{p}\t{id}")).unwrap_or_default();
+            let was = shell.talk_top.replace(Some((key.clone(), at)));
+            if let Some((k, was)) = was {
+                // The conversation is what is being read once it starts in the upper part of the panel.
+                let reading = measured && used + was < (bottom - top) * 0.6;
+                // At the conversation's end the panel follows the end instead, further down.
+                let end = shell.thread_max.get();
+                let at_end = end > 1.0 && used <= -end + 24.0;
+                if k == key && reading && !at_end && (at - was).abs() > 0.5 {
+                    let offset = handle.offset();
+                    handle.set_offset(gpui::point(offset.x, offset.y - px(at - was)));
+                }
+            }
+        }
+    }
+    let used = f32::from(handle.offset().y);
+    let tops: Vec<Option<f32>> = (0..n).map(|i| Some(top + used + (f32::from(handle.bounds_for_item(i)?.top()) - first_top?))).collect();
+    // The section whose title has gone past the top, and those that start under the bottom,
+    // counting the room the titles already there take.
+    let mut over: Vec<usize> = Vec::new();
+    for i in 0..n {
+        match tops[i] {
+            Some(t) if measured && t < top + over.len() as f32 * SECTION_H - 0.5 => over.push(i),
+            _ => break,
+        }
+    }
+    shell.sections_n.set(n);
+    let mut under: Vec<usize> = Vec::new();
+    let mut limit = bottom;
+    for i in (0..n).rev() {
+        match tops[i] {
+            Some(t) if measured && !over.contains(&i) && t + SECTION_H > limit + 0.5 => {
+                under.push(i);
+                limit -= SECTION_H;
+            }
+            _ => break,
+        }
+    }
+    under.reverse();
+    // Where the person's messages are now: their places as last drawn, moved by how far the page
+    // has scrolled since.
+    let said_at: Vec<f32> = shell.question_tops.borrow().iter().map(|t| t + used - shell.question_used.get()).collect();
+    shell.question_used.set(used);
+    shell.question_tops.borrow_mut().clear();
+    let titles: Vec<(&'static str, &'static str)> = parts.iter().map(|p| (p.0, p.1)).collect();
+    // How far the subtasks are, on the right of their title.
+    // How many things a section lists, for those that list files.
+    let listed = move |title: &str| counts.iter().find(|c| c.0 == title && c.1 > 0).map(|c| div().child(num(c.1.to_string()).text_size(px(12.)).text_color(theme::muted())));
+    let count = move || progress.map(|(done, total, color)| div().flex().items_center().gap(px(10.)).child(meter(done as f32 / total as f32, color).w(px(96.))).child(num(format!("{done} of {total}")).text_size(px(12.)).text_color(theme::body())));
+    let pinned = |ix: usize, at_top: bool, cx: &mut Context<Shell>| {
+        let (title, glyph) = titles[ix];
+        let talk = title == "Conversation";
+        let right = if title == "Subtasks" { count() } else { listed(title) };
+        section_title(ix, title, glyph, Some(at_top), false, right).on_click(cx.listener(move |this, _, _, cx| this.jump_section(ix, talk && !at_top, cx)))
+    };
+    let talk_at = titles.iter().position(|t| t.0 == "Conversation");
+    let top_titles: Vec<gpui::Stateful<Div>> = over.iter().map(|ix| pinned(*ix, true, cx)).collect();
+    let bottom_titles: Vec<gpui::Stateful<Div>> = under.iter().map(|ix| pinned(*ix, false, cx)).collect();
+    let last = n.saturating_sub(1);
+    div()
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .child(
+            div()
+                .id("task-body")
+                .size_full()
+                .overflow_y_scroll()
+                // A scroll up stops following the conversation; a scroll back to its end starts it again.
+                .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, _| {
+                    let handle = this.scroll("task-body").handle;
+                    let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
+                    let at_end = f32::from(handle.offset().y) + dy <= -f32::from(handle.max_offset().y) + 24.0;
+                    this.thread_follow.set(dy <= 0.0 && at_end);
+                }))
+                .children(parts.into_iter().enumerate().map(|(ix, (title, glyph, body))| {
+                    let right = if title == "Subtasks" { count() } else { listed(title) };
+                    div().child(section_title(ix, title, glyph, None, ix == 0, right)).child(div().px(px(20.)).pb(px(if ix == last { 28. } else { 20. })).child(body))
+                }))
+                .when(n == 0, |d| d.child(empty("No task.md here", "")))
+                .scrolled(&scroll),
+        )
+        // A scroll set while drawing (following the conversation) lands after this was worked
+        // out, so draw once more when the page is not where it was read.
+        .child({
+            let (handle, id) = (handle.clone(), cx.entity_id());
+            let (tops, known) = (shell.question_tops.clone(), said_at.len());
+            gpui::canvas(move |_, window, _| {
+                // The same when the person's messages were counted differently than they are drawn now.
+                if (f32::from(handle.offset().y) - used).abs() > 0.5 || tops.borrow().len() != known {
+                    window.on_next_frame(move |_, cx| cx.notify(id));
+                }
+            }, |_, _, _, _| {}).absolute().size(px(1.))
+        })
+        .when(!top_titles.is_empty(), |d| d.child(div().absolute().top_0().left_0().right_0().flex().flex_col().block_mouse_except_scroll().children(top_titles)))
+        .when(!bottom_titles.is_empty(), |d| d.child(div().absolute().bottom_0().left_0().right_0().flex().flex_col().block_mouse_except_scroll().children(bottom_titles)))
+        // Inside the conversation: arrows that float over its foot. At the end, one to the person's
+        // message before; anywhere else, to the start, the message before, the one after and the end.
+        .children({
+            let inside = talk_at.is_some_and(|ix| !under.contains(&ix) && tops[ix].is_some_and(|t| t < bottom - SECTION_H));
+            let at_end = used <= -f32::from(handle.max_offset().y) + 40.0;
+            let line = top + n as f32 * SECTION_H + 12.0;
+            let before = said_at.iter().any(|t| *t < line - 2.0);
+            let step = |id: &'static str, glyph: &'static str, says: &'static str, goes: bool, cx: &mut Context<Shell>| {
+                div().id(id).size(px(28.)).flex().items_center().justify_center().rounded_full().tooltip(tip(says)).child(icon(glyph, 15., if goes { theme::body() } else { alpha(theme::muted(), 0.4) })).when(goes, |d| {
+                    d.cursor_pointer().hover(|s| s.bg(theme::white(0.10))).on_click(cx.listener(move |this, _, _, cx| match id {
+                        "talk-start" => {
+                            if let Some(ix) = talk_at {
+                                this.jump_section(ix, false, cx)
+                            }
+                        }
+                        "talk-prev" => this.step_question(false, cx),
+                        "talk-next" => this.step_question(true, cx),
+                        _ => this.jump_section(0, true, cx),
+                    }))
+                })
+            };
+            // All four, always in the same places, so quick presses land on the same arrow. One
+            // that has nowhere to go is dim.
+            let mut steps: Vec<gpui::Stateful<Div>> = Vec::new();
+            if inside && !said_at.is_empty() {
+                steps.push(step("talk-start", "chevrons-up", "The start of the conversation", before, cx));
+                steps.push(step("talk-prev", "chevron-up", "Your previous message, or an open question", before, cx));
+                steps.push(step("talk-next", "chevron-down", "Your next message, or an open question", !at_end, cx));
+                steps.push(step("talk-end", "chevrons-down", "The newest message", !at_end, cx));
+            }
+            (!steps.is_empty()).then(|| {
+                div().absolute().bottom(px(12.)).right(px(18.)).child(
+                    div().id("talk-steps").p(px(2.)).flex().items_center().gap(px(1.)).rounded_full().bg(theme::raised()).border_1().border_color(theme::white(0.14)).opacity(0.4).hover(|s| s.opacity(1.0)).occlude().children(steps),
+                )
+            })
+        })
+}
+
+/// The option letters a decision file offers: a line that starts "- A." or "- **A.**".
+fn option_letters(decision: &str) -> Vec<String> {
+    let mut letters = Vec::new();
+    for line in decision.lines() {
+        let l = line.trim_start().trim_start_matches("- ").trim_start_matches("**");
+        let mut chars = l.chars();
+        if let (Some(c), Some('.')) = (chars.next(), chars.next()) {
+            if c.is_ascii_uppercase() && line.trim_start().starts_with("- ") && !letters.contains(&c.to_string()) {
+                letters.push(c.to_string());
+            }
+        }
+    }
+    letters
+}
+
+fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Window, cx: &mut Context<Shell>) -> Div {
+    let docs = shell.docs.clone().unwrap_or_default();
+    let id = t.id.clone();
+    let color = state_color(t.state);
+    let typed = shell.answer_input.read(cx).text().trim().to_string();
+    let answer_focus = shell.answer_input.read(cx).focus_handle(cx);
+    let thread = shell.open_thread();
+    if let Some(th) = &thread {
+        let rev = th.rev();
+        let handle = shell.scroll("task-body").handle;
+        // At the conversation's end the panel stays there when anything above or in it grows:
+        // a new message, a new line of activity, a section that appears when the task moves.
+        let max = f32::from(handle.max_offset().y);
+        let was = shell.thread_max.replace(max);
+        let at_end = was > 1.0 && f32::from(handle.offset().y) <= -was + 24.0;
+        if (shell.thread_drawn.replace(rev) != rev && shell.thread_follow.get()) || (at_end && (max - was).abs() > 0.5) {
+            handle.scroll_to_bottom();
+        }
+    }
+    if shell.want_focus.take() && !docs.decision.trim().is_empty() && t.state == TaskState::Blocked {
+        window.focus(&answer_focus, cx);
+    }
+    div()
+        .w(px(468.))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(theme::rail())
+        .border_l_1()
+        .border_color(theme::rule())
+        .child(
+            div()
+                .flex_none()
+                .px(px(20.))
+                .pt(px(18.))
+                .pb(px(4.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(status(if t.more.backlog { "Backlog" } else { t.state.label() }, if t.more.backlog { theme::cyan() } else { color }))
+                        .child(dot_sep())
+                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(project.name.clone()))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .id("close-task")
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(8.))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme::white(0.08)))
+                                .on_click(cx.listener(|this, _, _, cx| this.close_task(cx)))
+                                .child(icon("x", 15., theme::muted())),
+                        ),
+                )
+                .child(div().mt(px(10.)).font_family(theme::DISPLAY).text_size(px(19.)).line_height(px(25.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(t.title.clone()))
+                .child(detail_extras(w, project, t, cx)),
+        )
+        .child({
+            let blocked = !docs.decision.trim().is_empty() && t.state == TaskState::Blocked;
+            let mut parts: Vec<(&'static str, &'static str, gpui::AnyElement)> = Vec::new();
+            let (task_text, subtasks) = split_subtasks(&docs.task);
+            if blocked {
+                parts.push(("Decision", "question", div()
+                .when(!docs.decision.trim().is_empty() && t.state == TaskState::Blocked, |d| {
+                    let letters = option_letters(&docs.decision);
+                    d.child(
+                        div()
+                            .mt(px(4.))
+                            .p(px(14.))
+                            .rounded(px(10.))
+                            .bg(alpha(theme::amber(), 0.06))
+                            .border_1()
+                            .border_color(alpha(theme::amber(), 0.35))
+                            .child(div().flex().items_center().gap(px(7.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::amber()).child(icon("question", 13., theme::amber())).child("Needs your answer"))
+                            .child(div().mt(px(4.)).child(prose(&{
+                                // The answer goes under "Resolution": while it is empty the field below stands for it.
+                                let text = readable(&docs.decision);
+                                let kept: Vec<&str> = text.trim_end().lines().collect();
+                                let last = kept.last().map(|l| l.trim().trim_start_matches('#').trim().trim_matches('*').trim_end_matches(':').to_string()).unwrap_or_default();
+                                if last == "Resolution" { kept[..kept.len() - 1].join("\n") } else { text }
+                            })))
+                            .child(
+                                div()
+                                    .mt(px(12.))
+                                    .flex()
+                                    // The letters stay beside the first line when the answer runs over several.
+                                    .items_start()
+                                    .gap(px(6.))
+                                    .children(letters.into_iter().enumerate().map(|(i, letter)| {
+                                        let on = typed == letter;
+                                        let pick = letter.clone();
+                                        toggle_chip(("option", i), letter, None, on, theme::amber()).mt(px(5.)).on_click(cx.listener(move |this, _, window, cx| {
+                                            this.answer_input.update(cx, |input, cx| input.set_text(&pick, cx));
+                                            let focus = this.answer_input.read(cx).focus_handle(cx);
+                                            window.focus(&focus, cx);
+                                            cx.notify();
+                                        }))
+                                    }))
+                                    .child(div().flex_1().min_w_0().child(shell.answer_input.clone())),
+                            )
+                            .child(div().mt(px(10.)).flex().items_center().gap(px(10.)).child(div().flex_1()).child(if shell.sending {
+                                button("send-answer", "Sending…", false)
+                            } else if typed.is_empty() {
+                                idle_button("send-answer", "Send answer", "Type your answer first.")
+                            } else {
+                                button("send-answer", "Send answer", true).on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
+                            })),
+                    )
+                })
+                    .into_any_element()));
+            }
+            if !docs.shots.is_empty() && t.state == TaskState::Done {
+                parts.push(("Screenshots", "image", screenshots(&docs.shots, cx).into_any_element()));
+            }
+            parts.push(("The task", "tasks", div()
+                .child(
+                    div()
+                        .id("copy-id")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .cursor_pointer()
+                        .text_color(theme::muted())
+                        .hover(|s| s.text_color(theme::body()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy(&id, cx)))
+                        .child(div().min_w_0().truncate().font_family(MONO).text_size(px(12.)).child(t.id.clone()))
+                        .child(icon("copy", 13., theme::muted())),
+                )
+                .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(10.)))
+                .children(task_facts(&docs.task).map(|f| f.mt(px(10.))))
+                .when(!task_text.trim().is_empty(), |d| d.child(prose(&task_text).mt(px(16.))))
+                .into_any_element()));
+            if !subtasks.is_empty() {
+                parts.push(("Subtasks", "check", prose(&subtasks).into_any_element()));
+            }
+            if !docs.shots.is_empty() && t.state != TaskState::Done {
+                parts.push(("Screenshots", "image", screenshots(&docs.shots, cx).into_any_element()));
+            }
+            if !docs.files.is_empty() {
+                parts.push(("Artifacts", "paperclip", artifacts(shell, &docs.files, cx).into_any_element()));
+            }
+            if !docs.decision.trim().is_empty() && t.state != TaskState::Blocked {
+                parts.push(("Decision, answered", "question", prose(&docs.decision).into_any_element()));
+            }
+            if says_something(&docs.state) {
+                parts.push(("Where it stands", "gauge", prose(&docs.state).into_any_element()));
+            }
+            parts.push(("Activity", "clock", activity(w, project, t, &docs.log, thread.as_ref().is_some_and(|th| th.busy()), cx).into_any_element()));
+            if let Some(th) = thread.as_ref().filter(|th| !th.is_empty() || th.state() != crate::acp::State::Off) {
+                parts.push(("Conversation", "comment", said(shell, th, blocked, cx).into_any_element()));
+            }
+            sections(shell, parts, (t.total > 0).then(|| (t.done, t.total, color)), vec![("Artifacts", docs.files.len()), ("Screenshots", docs.shots.len())], cx)
+        })
+        .child(
+            div()
+                .flex_none()
+                .px(px(20.))
+                .py(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .border_t_1()
+                .border_color(theme::rule())
+                .bg(theme::rail())
+                // Who works on the task and who answers, with the button that starts the work.
+                .child(div().flex().items_center().gap(px(8.)).child(run_pickers(shell, w, project.path.clone(), cx)).children(thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| div().id("agent-end").size(px(26.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().opacity(0.55).hover(|s| s.opacity(1.0).bg(theme::white(0.08))).tooltip(tip("Stop this task's agent. It stops by itself after ten quiet minutes.")).child(icon("power", 14., theme::body())).on_click(cx.listener(|this, _, _, cx| this.end_thread(cx))))).child(div().flex_1()).children(run_bar(shell, w, project, t, cx)))
+                .child(composer(shell, thread.as_ref(), cx)),
+        )
+}
+
+/// A filter or option that is on or off: its word, a count when it has one, and its color when on.
+pub fn toggle_chip(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, count: Option<usize>, on: bool, color: gpui::Hsla) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(28.))
+        .px(px(10.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(14.))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .border_1()
+        .when(on, |d| d.bg(alpha(color, 0.14)).border_color(alpha(color, 0.5)).text_color(color))
+        .when(!on, |d| d.bg(theme::white(0.04)).border_color(theme::white(0.08)).text_color(theme::body()).hover(|s| s.bg(theme::white(0.08))))
+        .child(label.into())
+        .when_some(count, |d, n| d.child(num(n.to_string()).text_color(if on { color } else { theme::muted() })))
+}
+
+/// Whether a task passes the page's search and labels.
+fn passes(shell: &Shell, search: &str, t: &Task) -> bool {
+    if !search.is_empty() && !t.title.to_lowercase().contains(search) && !t.id.contains(search) && !t.more.labels.iter().any(|l| l.contains(search)) {
+        return false;
+    }
+    if !shell.task_labels.is_empty() && !t.more.labels.iter().any(|l| shell.task_labels.contains(l)) {
+        return false;
+    }
+    true
+}
+
+/// The commit that closed a task, when one carries its id.
+pub(super) fn proof<'a>(w: &'a World, project: &str, t: &Task) -> Option<&'a Shipped> {
+    w.shipped.iter().find(|c| c.project == project && c.task == t.id)
+}
+
+/// One task on the board. Beyond its title and progress it shows what is live about it: the agent
+/// on it and its stage, a flag when it is stuck or waits, its labels, the commit that closed it
+/// and what it cost.
+/// A task card picked up from the board, to be dropped on the backlog or on Todo.
+#[derive(Clone)]
+pub struct DragTask {
+    project: String,
+    id: String,
+    backlog: bool,
+}
+
+/// What follows the pointer while a card is dragged: the card itself, as wide as it was on the
+/// board, raised off it.
+struct DragCard {
+    shared: std::sync::Arc<Shared>,
+    project: String,
+    id: String,
+    labeled: bool,
+    show_state: bool,
+    width: f32,
+    /// How many cards go with it: the others picked, when it is one of them.
+    count: usize,
+}
+
+impl Render for DragCard {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let world = self.shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        let found = world.project(&self.project).and_then(|p| p.tasks.iter().chain(p.backlog.iter()).find(|t| t.id == self.id).map(|t| (p, t)));
+        let count = self.count;
+        div().relative().w(px(self.width)).when(count > 1, |d| d.child(div().absolute().top(px(-9.)).right(px(-9.)).h(px(22.)).px(px(9.)).flex().items_center().rounded_full().bg(theme::cyan()).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::on_accent()).child(format!("{count} tasks")))).children(found.map(|(p, t)| {
+            card(None, &world, p, self.labeled, self.show_state, t, true, false, "drag", 0, None).shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.55), offset: gpui::point(px(0.), px(12.)), blur_radius: px(30.), spread_radius: px(0.), inset: false }])
+        }))
+    }
+}
+
+/// Makes an element a place to drop a card: `to_backlog` takes queue tasks and parks them, the
+/// other kind takes ideas and promotes them. It lights up only under a card it would take.
+fn drop_zone<E: InteractiveElement>(el: E, to_backlog: bool, cx: &mut Context<Shell>) -> E {
+    el.can_drop(move |dragged, _, _| dragged.downcast_ref::<DragTask>().is_some_and(|d| d.backlog != to_backlog))
+        .drag_over::<DragTask>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.07)).border_color(alpha(theme::cyan(), 0.5)))
+        .on_drop(cx.listener(move |this, d: &DragTask, _, cx| this.drop_card(&d.project, &d.id, to_backlog, cx)))
+}
+
+/// `shell` and `cx` are there for a card on the board. The copy that follows the pointer while
+/// it is dragged has neither: it shows the same face and answers no click.
+fn card(shell: Option<&Shell>, w: &World, p: &Project, labeled: bool, show_state: bool, t: &Task, on: bool, picked: bool, key: &str, ix: usize, mut cx: Option<&mut Context<Shell>>) -> gpui::Stateful<Div> {
+    let (project, id) = (p.name.clone(), t.id.clone());
+    let frac = if t.total > 0 { t.done as f32 / t.total as f32 } else { 0.0 };
+    let open = t.state != TaskState::Done;
+    let run = t.run(&p.name, &w.runs);
+    let working = t.worker.is_some() || run.is_some();
+    let stuck = t.stuck(working);
+    // The conversation with an agent about this task, when there is one.
+    let talk = shell.and_then(|s| s.threads.get(&(p.name.clone(), t.id.clone())).cloned());
+    let shipped = proof(w, &p.name, t);
+    let accent = if stuck.is_some() || t.needs_answer { Some(theme::amber()) } else { None };
+    div()
+        .id(SharedString::from(format!("task-{key}-{ix}")))
+        // An idea can be dragged to Todo, and a todo or blocked task to the backlog.
+        .when_some(shell.filter(|_| t.more.backlog || matches!(t.state, TaskState::Todo | TaskState::Blocked)), |d, shell| {
+            let (shared, held, width) = (shell.shared().clone(), shell.drag_task.clone(), shell.card_w.clone());
+            let count = if picked { shell.picked.len() } else { 1 };
+            let measured = width.clone();
+            // The card's own width, so the copy that is picked up is the same size.
+            d.child(gpui::canvas(move |bounds, _, _| measured.set(f32::from(bounds.size.width)), |_, _, _, _| {}).absolute().size_full()).on_drag(DragTask { project: p.name.clone(), id: t.id.clone(), backlog: t.more.backlog }, move |drag, _, _, cx| {
+                *held.borrow_mut() = Some((drag.project.clone(), drag.id.clone()));
+                let card = DragCard { shared: shared.clone(), project: drag.project.clone(), id: drag.id.clone(), labeled, show_state, width: width.get().max(180.), count };
+                cx.new(|_| card)
+            })
+        })
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(px(10.))
+        .bg(if on { theme::raised() } else { theme::surface() })
+        .border_1()
+        .border_color(if on { alpha(theme::cyan(), 0.55) } else if let Some(c) = accent { alpha(c, 0.35) } else if working && open { alpha(theme::success(), 0.3) } else { theme::ring() })
+        .overflow_hidden()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::raised()))
+        // A command-click or a shift-click picks the card along with the others picked.
+        .map(|d| match cx.as_deref_mut() {
+            Some(cx) => d.on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| if e.modifiers().platform || e.modifiers().shift { this.pick_task(&project, &id, cx) } else { this.open_task(&project, &id, cx) })),
+            None => d,
+        })
+        .child(
+            div()
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(9.))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(7.))
+                .when(picked, |d| d.child(div().mt(px(2.)).size(px(15.)).flex_none().flex().items_center().justify_center().rounded(px(4.)).bg(theme::cyan()).child(icon("check", 11., theme::bg()))))
+                .when(t.more.priority == "high", |d| d.child(div().mt(px(3.)).flex_none().child(icon("up", 13., theme::amber()))))
+                .when(t.more.priority == "low", |d| d.child(div().mt(px(3.)).flex_none().child(icon("down", 13., theme::muted()))))
+                .child(div().flex_1().min_w_0().text_size(px(13.5)).line_height(px(19.)).font_weight(FontWeight::MEDIUM).text_color(if open { theme::text() } else { theme::body() }).line_clamp(3).text_ellipsis().child(t.title.clone())),
+        )
+        .when(t.total > 0 && open && !t.more.backlog, |d| {
+            d.child(div().flex().items_center().gap(px(8.)).child(meter(frac, state_color(t.state)).flex_1()).child(num(format!("{}/{}", t.done, t.total)).text_size(px(12.)).text_color(theme::muted())))
+        })
+        .when(t.waits.is_some(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .when_some(t.waits.clone(), |d, what| d.child(div().flex().items_center().gap(px(5.)).min_w_0().text_color(theme::muted()).child(icon(if t.more.waits_on.is_some() { "branch" } else { "clock" }, 12., theme::muted())).child(div().min_w_0().truncate().child(format!("Waits {what}"))))),
+            )
+        })
+        .when(!t.more.labels.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(5.)).children(t.more.labels.iter().map(|l| div().h(px(18.)).px(px(6.)).flex().items_center().rounded(px(5.)).bg(theme::white(0.05)).text_size(px(11.)).text_color(theme::body()).child(l.clone())))))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(6.))
+                .gap_y(px(5.))
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .when(show_state, |d| d.child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(state_color(t.state))).child(div().flex_none().child(t.state.label())).when(labeled, |d| d.child(dot_sep())))
+                .when(labeled, |d| d.child(div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(p.name.clone())))
+                .when(shipped.is_some(), |d| d.when(labeled || show_state, |d| d.child(dot_sep())).child(div().flex_none().child(fmt_day(t.date()))))
+                .child(div().flex_1())
+                // A conversation with an agent about this task: green while the agent is up.
+                .when_some(talk.clone().filter(|th| !th.is_empty() && th.state() == crate::acp::State::Off && !th.unread()), |d, _| {
+                    d.child(div().id(SharedString::from(format!("talk-{key}-{ix}"))).flex_none().flex().items_center().child(icon("comment", 12., theme::muted())).tooltip(tip("This task has a conversation")))
+                })
+                .when(shipped.is_none(), |d| d.child(div().flex_none().child(fmt_day(t.date()))))
+                // What it delivered: the commit that closed it.
+                .when_some(shipped, |d, c| {
+                    let (project, sha) = (p.name.clone(), c.sha.clone());
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("proof-{key}-{ix}")))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(5.))
+                            .rounded(px(5.))
+                            .hover(|s| s.bg(theme::white(0.08)))
+                            .tooltip(tip("Open the commit that closed this task"))
+                            .map(|d| match cx.as_deref_mut() {
+                                Some(cx) => d.on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_commit(&project, &sha, cx)
+                                })),
+                                None => d,
+                            })
+                            .child(icon("commit", 12., theme::success()))
+                            .child(mono(c.sha.chars().take(7).collect::<String>()).text_size(px(11.5)).text_color(theme::body()))
+                            .child(div().text_color(theme::success()).child(format!("+{}", c.added)))
+                            .child(div().text_color(theme::danger()).child(format!("−{}", c.removed))),
+                    )
+                })
+                .when_some(t.more.cost, |d, cost| d.child(num(format!("${cost:.2}")).flex_none().text_color(theme::body()))),
+        )
+        )
+        // What it needs from the owner: the card's bottom edge, as the working state below is.
+        .when(open && (t.needs_answer || stuck.is_some()), |d| {
+            let line = |name: &'static str, text: String| div().flex().items_start().gap(px(6.)).child(div().mt(px(2.)).flex_none().child(icon(name, 12., theme::amber()))).child(div().flex_1().min_w_0().line_height(px(17.)).child(text));
+            d.child(
+                div()
+                    .min_h(px(32.))
+                    .px(px(12.))
+                    .py(px(7.))
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(4.))
+                    .border_t_1()
+                    .border_color(alpha(theme::amber(), 0.22))
+                    .bg(alpha(theme::amber(), 0.08))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::amber())
+                    .when(t.needs_answer, |d| d.child(line("question", "Needs your answer".into())))
+                    .when_some(stuck.clone(), |d, why| d.child(line("alert", why))),
+            )
+        })
+        // An agent the person is talking to about the task: open, or with a reply not read yet.
+        .when_some(talk.clone().filter(|th| th.unread() || th.state() != crate::acp::State::Off), |d, th| {
+            let unread = th.unread();
+            let color = if unread { theme::amber() } else { theme::cyan() };
+            let agent = th.spec.argv.get(4).map(|a| a.split([':', '@', '/']).next().unwrap_or("").to_string()).unwrap_or_default();
+            d.child(
+                div()
+                    .h(px(32.))
+                    .px(px(12.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(7.))
+                    .border_t_1()
+                    .border_color(alpha(color, 0.22))
+                    .bg(alpha(color, 0.08))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if unread { theme::amber() } else { theme::text() })
+                    .child(if agent.is_empty() || unread { icon("comment", 13., color) } else { agent_icon(&agent, RunKind::Editor, 13., theme::text()) })
+                    .child(div().min_w_0().truncate().child(if unread { "Replied" } else if th.busy() { "Answering" } else { "Agent open" })),
+            )
+        })
+        // Who is on it now, and at which stage: the card's own bottom edge, not a block inside it.
+        .when(working && open, |d| {
+            let agent = run.map(|r| r.agent.clone()).filter(|a| !a.is_empty()).or_else(|| t.worker.as_ref().map(|who| who.split(" · ").next().unwrap_or("").to_string())).unwrap_or_default();
+            let who = run.map(|r| r.name.clone()).or_else(|| t.worker.as_ref().and_then(|who| who.split(" · ").nth(1).map(String::from))).unwrap_or_default();
+            let stage = run.map(|r| r.step.clone()).unwrap_or_default();
+            let since = run.map(|r| {
+                let full = fmt_dur(elapsed(r.started));
+                if full.contains('h') || full.contains('d') { full } else { full.split(' ').next().unwrap_or("").to_string() }
+            });
+            let since = since.or_else(|| t.more.standing.as_ref().and_then(|s| s.since).map(|at| fmt_dur(elapsed(at))));
+            d.child(
+                div()
+                    .h(px(32.))
+                    .px(px(12.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .overflow_hidden()
+                    .border_t_1()
+                    .border_color(alpha(theme::success(), 0.22))
+                    .bg(alpha(theme::success(), 0.08))
+                    .text_size(px(12.))
+                    .child(charts::pulse(theme::success(), ix as f32 * 0.37).size(px(12.)).flex_none())
+                    .child(agent_icon(&agent, RunKind::Loop, 13., theme::text()))
+                    .child(div().min_w_0().truncate().text_color(theme::text()).child(if who.is_empty() { agent.clone() } else { who }))
+                    .when(!stage.is_empty(), |d| d.child(div().flex_none().px(px(6.)).rounded(px(5.)).bg(theme::white(0.08)).text_color(if stage == "review" { theme::cyan() } else { theme::body() }).child(stage)))
+                    .child(div().flex_1())
+                    .when_some(since, |d, s| d.child(num(s).flex_none().text_color(theme::muted()))),
+            )
+        })
+}
+
+struct Column<'a> {
+    key: String,
+    title: String,
+    color: gpui::Hsla,
+    count: usize,
+    tasks: Vec<(&'a Project, &'a Task)>,
+    empty: &'static str,
+    form: bool,
+    hidden: usize,
+}
+
+pub fn render(shell: &Shell, w: &World, _window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
+    let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
+    if projects.is_empty() {
+        return div().flex_1().child(empty("No projects yet", "")).into_any_element();
+    }
+    if projects.iter().all(|p| !p.loaded) {
+        return div().flex_1().child(empty("Reading tasks…", "")).into_any_element();
+    }
+    let one = projects.len() == 1;
+    let search = shell.task_search.read(cx).text().trim().to_lowercase();
+    let all: Vec<(&Project, &Task)> = projects.iter().flat_map(|p| p.tasks.iter().map(move |t| (*p, t))).collect();
+    let shown: Vec<(&Project, &Task)> = all.iter().copied().filter(|(_, t)| passes(shell, &search, t)).collect();
+    let filtering = !search.is_empty() || !shell.task_labels.is_empty();
+    let ideas: Vec<(&Project, &Task)> = projects.iter().flat_map(|p| p.backlog.iter().map(move |t| (*p, t))).filter(|(_, t)| passes(shell, &search, t)).collect();
+    let backlog_total: usize = projects.iter().map(|p| p.backlog.len()).sum();
+
+    // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
+    let open_tasks = || all.iter().filter(|(_, t)| t.state != TaskState::Done);
+    let mut labels: Vec<String> = open_tasks().flat_map(|(_, t)| t.more.labels.iter().cloned()).collect();
+    labels.sort();
+    labels.dedup();
+    let group = |cx: &mut Context<Shell>, g: TaskGroup, label: &'static str| {
+        segment(label, label, shell.task_group == g, g == TaskGroup::State).on_click(cx.listener(move |this, _, _, cx| {
+            this.task_group = g;
+            cx.notify();
+        }))
+    };
+    // Search and New task stay on the first line. The label chips join it when they fit, and
+    // take a line of their own when they do not. Widths are those drawn last.
+    let measure = |slot: usize| {
+        let drawn = shell.toolbar_w.clone();
+        gpui::canvas(move |bounds, _, _| { let mut w = drawn.get(); w[slot] = f32::from(bounds.size.width); drawn.set(w) }, |_, _, _, _| {}).absolute().size_full()
+    };
+    let [total, left_w, _] = shell.toolbar_w.get();
+    // Worked out from the text, so it is the same on either line.
+    let chips_w: f32 = labels.iter().map(|l| l.chars().count() as f32 * 7.0 + 38.0).sum::<f32>() + labels.len().saturating_sub(1) as f32 * 8.0;
+    let fits = total < 1.0 || left_w + chips_w + 190.0 + 96.0 + 4.0 * 8.0 <= total;
+    let chips = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .children(labels.iter().enumerate().map(|(i, l)| {
+            let label = l.clone();
+            toggle_chip(("label", i), l.clone(), Some(open_tasks().filter(|(_, t)| t.more.labels.contains(l)).count()), shell.task_labels.contains(l), theme::cyan()).on_click(cx.listener(move |this, _, _, cx| this.toggle_task_label(&label, cx)))
+        }));
+    let mut chips_slot = Some(chips);
+    let toolbar = div()
+        .flex_none()
+        .mb(px(12.))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(measure(0))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(measure(1))
+        .child(segmented().child(group(cx, TaskGroup::State, "State")).child(group(cx, TaskGroup::Project, "Project")).child(group(cx, TaskGroup::Label, "Label")).child(group(cx, TaskGroup::Timeline, "Timeline")))
+        .when(shell.task_group == TaskGroup::State, |d| {
+            // The chip takes a dropped task too, so parking one does not need the column open.
+            d.child(drop_zone(toggle_chip("backlog-toggle", "Backlog", Some(backlog_total), shell.show_backlog, theme::cyan()), true, cx).on_click(cx.listener(|this, _, _, cx| {
+                this.show_backlog = !this.show_backlog;
+                cx.notify();
+            })))
+        })
+        .when(shell.task_group == TaskGroup::Timeline, |d| {
+            d.children(super::timeline::RANGES.iter().map(|(label, days)| {
+                let days = *days;
+                toggle_chip(super::timeline::range_id(days), *label, None, shell.timeline_days == days && shell.timeline_scale == 1.0, theme::cyan()).on_click(cx.listener(move |this, _, _, cx| {
+                    this.timeline_days = days;
+                    (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
+                    cx.notify();
+                }))
+            }))
+        }),
+                )
+                .when(fits && !labels.is_empty(), |d| d.child(chips_slot.take().unwrap()))
+                .child(div().flex_1())
+        .child(div().w(px(190.)).h(px(28.)).px(px(8.)).flex().flex_none().items_center().gap(px(6.)).rounded(px(8.)).bg(theme::white(0.04)).border_1().border_color(theme::white(0.08)).child(icon("search", 13., theme::muted())).child(div().flex_1().min_w_0().child(shell.task_search.clone())).when(!shell.task_search.read(cx).text().is_empty(), |d| {
+            d.child(div().id("search-clear").size(px(16.)).flex().flex_none().items_center().justify_center().rounded_full().cursor_pointer().hover(|s| s.bg(theme::white(0.12))).tooltip(tip("Clear the search")).child(icon("x", 10., theme::muted())).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.task_search.update(cx, |i, cx| i.set_text("", cx));
+                cx.notify();
+            })))
+        }))
+        .child(button("new-task", "New task", true).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx)))),
+        )
+        .when(!fits && !labels.is_empty(), |d| d.child(div().flex().child(chips_slot.take().unwrap().flex_wrap().flex_shrink(1.).min_w_0())));
+
+    // The columns: a state each, or with another grouping a project or a label each.
+    let mut columns: Vec<Column> = Vec::new();
+    match shell.task_group {
+        TaskGroup::State => {
+            if shell.show_backlog {
+                columns.push(Column { key: "backlog".into(), title: "Backlog".into(), color: theme::cyan(), count: ideas.len(), tasks: ideas.clone(), empty: "No ideas saved", form: false, hidden: 0 });
+            }
+            for state in TaskState::ALL {
+                let mut tasks: Vec<(&Project, &Task)> = shown.iter().copied().filter(|(_, t)| t.state == state).collect();
+                // Ids start with the day a task was filed: open work oldest first, the archive newest first.
+                tasks.sort_by(|a, b| if state == TaskState::Done { b.1.id.cmp(&a.1.id) } else { (a.1.more.priority != "high").cmp(&(b.1.more.priority != "high")).then(a.1.id.cmp(&b.1.id)) });
+                let total = projects.iter().map(|p| p.counts[state.index()] as usize).sum::<usize>();
+                let count = if filtering { tasks.len() } else { total.max(tasks.len()) };
+                let hidden = 0;
+                columns.push(Column {
+                    key: format!("s{}", state.index()),
+                    title: state.label().into(),
+                    color: state_color(state),
+                    count,
+                    tasks,
+                    empty: match state {
+                        TaskState::Todo => "Nothing queued",
+                        TaskState::InProgress => "No agent is on a task",
+                        TaskState::Blocked => "Nothing is blocked",
+                        TaskState::Done => "Nothing finished yet",
+                    },
+                    form: false,
+                    hidden,
+                });
+            }
+        }
+        TaskGroup::Project => {
+            for (i, p) in projects.iter().enumerate() {
+                let mut tasks: Vec<(&Project, &Task)> = shown.iter().copied().filter(|(q, t)| q.name == p.name && t.state != TaskState::Done).collect();
+                tasks.sort_by_key(|(_, t)| (t.state != TaskState::InProgress, t.state != TaskState::Blocked, t.id.clone()));
+                columns.push(Column { key: format!("p{i}"), title: p.name.clone(), color: theme::amber(), count: tasks.len(), tasks, empty: "No open task", form: false, hidden: 0 });
+            }
+        }
+        TaskGroup::Timeline => {}
+        TaskGroup::Label => {
+            let open: Vec<(&Project, &Task)> = shown.iter().copied().filter(|(_, t)| t.state != TaskState::Done).collect();
+            for (i, l) in labels.iter().enumerate() {
+                let tasks: Vec<(&Project, &Task)> = open.iter().copied().filter(|(_, t)| t.more.labels.contains(l)).collect();
+                if !tasks.is_empty() {
+                    columns.push(Column { key: format!("l{i}"), title: l.clone(), color: theme::cyan(), count: tasks.len(), tasks, empty: "", form: false, hidden: 0 });
+                }
+            }
+            let bare: Vec<(&Project, &Task)> = open.iter().copied().filter(|(_, t)| t.more.labels.is_empty()).collect();
+            columns.push(Column { key: "l-none".into(), title: "No label".into(), color: theme::muted(), count: bare.len(), tasks: bare, empty: "Every open task has a label", form: false, hidden: 0 });
+        }
+    }
+
+    let timeline = if shell.task_group == TaskGroup::Timeline { super::timeline::render(shell, w, &projects, &shown, cx) } else { div() };
+    // The card in a person's hand. A drag that ended leaves none.
+    if !cx.has_active_drag() {
+        shell.drag_task.borrow_mut().take();
+    }
+    let held = shell.drag_task.borrow().clone();
+    let selected = shell.task.clone();
+    let by_state = shell.task_group == TaskGroup::State;
+    let board = columns.into_iter().enumerate().map(|(ci, col)| {
+        let zone = match col.key.as_str() {
+            "backlog" => Some(true),
+            "s0" if by_state => Some(false),
+            _ => None,
+        };
+        let column = div().rounded(px(12.)).border_1().border_color(gpui::transparent_black());
+        let column = match zone {
+            Some(to_backlog) => drop_zone(column, to_backlog, cx),
+            None => column,
+        };
+        column
+            .w(px(if by_state { 0. } else { 300. }))
+            .when(by_state, |d| d.flex_1())
+            .when(!by_state, |d| d.flex_none())
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(px(36.))
+                    .flex_none()
+                    .px(px(4.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().size(px(7.)).rounded(px(4.)).bg(col.color))
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(col.title.clone()))
+                    .child(num(fmt_count(col.count as u64)).text_color(theme::muted()))
+                    // The Todo column starts and stops the loop that works it.
+                    .when(col.key == format!("s{}", TaskState::Todo.index()), |d| {
+                        let mut names: Vec<&str> = col.tasks.iter().map(|(p, _)| p.name.as_str()).collect();
+                        names.sort();
+                        names.dedup();
+                        let small = |id: &'static str, glyph: &'static str, color: gpui::Hsla| div().id(id).size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).cursor_pointer().hover(|s| s.bg(theme::white(0.08))).child(icon(glyph, 13., color));
+                        let one = match names.as_slice() {
+                            [one] => Some(one.to_string()),
+                            _ => projects.first().filter(|_| projects.len() == 1).map(|p| p.name.clone()),
+                        };
+                        let Some(project) = one else {
+                            return d.when(!col.tasks.is_empty(), |d| d.child(div().flex_1()).child(small("queue-run", "play", alpha(theme::muted(), 0.5)).cursor_default().tooltip(tip("Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first."))));
+                        };
+                        let looping = w.runs.iter().any(|r| r.project == project && r.kind == RunKind::Loop);
+                        let name = project.clone();
+                        if looping {
+                            d.child(div().flex_1()).child(small("queue-stop", "pause", theme::success()).tooltip(tip("Stop the queue after the task the loop is on.")).on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))))
+                        } else if col.tasks.is_empty() {
+                            d
+                        } else {
+                            d.child(div().flex_1()).child(small("queue-run", "play", theme::body()).tooltip(tip(format!("Run {project}'s queue: one loop takes its todo tasks one by one, with the agent picked in a task's run controls."))).on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx))))
+                        }
+                    }),
+            )
+            .child(
+                div()
+                    .id(("column", ci))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pr(px(11.)) // room for the scrollbar beside the cards
+                    .pb(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{ci}"), CARDS_PAGE)).enumerate().map(|(i, (p, t))| {
+                        let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
+                        let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
+                        let it = card(Some(shell), w, p, !one && shell.task_group != TaskGroup::Project, !by_state, t, on, picked, &col.key, i, Some(cx));
+                        // While it is dragged, the card's place is an outline of the same size.
+                        if held.as_ref().is_some_and(|(project, id)| (*project == p.name && *id == t.id) || (picked && shell.picked.iter().any(|(pp, pi)| pp == project && pi == id))) {
+                            div().flex_none().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.22)).bg(theme::white(0.02)).child(it.opacity(0.)).into_any_element()
+                        } else {
+                            it.into_any_element()
+                        }
+                    }))
+                    .when(col.tasks.is_empty() && !col.form, |d| {
+                        d.child(div().h(px(64.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.10)).text_size(px(12.5)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty }))
+                    })
+                    .scrolled(&shell.scroll(&format!("column-{ci}"))),
+            )
+    });
+
+    let open = selected.as_ref().is_some_and(|(project, id)| projects.iter().any(|p| p.name == *project && p.find_task(id).is_some()));
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .child(div().flex_1().min_w_0().h_full().flex().flex_col().px(px(28.)).child(toolbar).child(if shell.task_group == TaskGroup::Timeline { timeline.into_any_element() } else { div().id("board").flex_1().min_h_0().flex().gap(px(14.)).when(!by_state, |d| d.overflow_x_scroll()).children(board).into_any_element() }))
+        // The open task's panel is drawn by the window, over its full height (open_detail).
+        .when(open || shell.creating, |d| d.child(div().w(px(468.)).flex_none()))
+        .into_any_element()
+}
+
+/// The open task's panel, for the window to place on its right edge from the very top.
+/// Whether the Tasks page has its side panel open, without building it.
+pub fn has_detail(shell: &Shell, w: &World) -> bool {
+    shell.creating || shell.picked.len() > 1 || shell.task.as_ref().is_some_and(|(project, id)| w.projects.iter().find(|p| p.name == *project).is_some_and(|p| p.find_task(id).is_some()))
+}
+
+pub fn open_detail(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> Option<Div> {
+    if shell.creating {
+        return Some(create_panel(shell, w, window, cx));
+    }
+    if shell.picked.len() > 1 {
+        return Some(picked_panel(shell, w, cx));
+    }
+    let (project, id) = shell.task.as_ref()?;
+    let p = w.projects.iter().find(|p| p.name == *project)?;
+    let t = p.find_task(id)?;
+    Some(detail(shell, w, p, t, window, cx))
+}
+
+/// A task's labels as chips, and after the last one a small place to type the next, which grows
+/// with what is typed. While it has focus a short list under it offers the labels other tasks
+/// carry that match; Enter or a comma takes the highlighted one, the arrows move the highlight,
+/// Backspace in the empty field takes the last chip off, Escape or a click elsewhere leaves.
+fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window: &mut Window, cx: &mut Context<Shell>) -> Div {
+    let focus = shell.label_input.read(cx).focus_handle(cx);
+    if shell.label_blur.take() {
+        window.blur(cx);
+    }
+    let focused = focus.is_focused(window);
+    let offers = if focused { shell.label_offers(w, cx) } else { Vec::new() };
+    let pick = shell.label_pick.min(offers.len().saturating_sub(1));
+    let typed = label_name(&shell.label_input.read(cx).text());
+    let known: Vec<&String> = w.projects.iter().flat_map(|p| p.tasks.iter().chain(p.backlog.iter())).flat_map(|t| t.more.labels.iter()).collect();
+    let to_focus = focus.clone();
+    let list = (focused && !offers.is_empty()).then(|| {
+        gpui::deferred(
+            div()
+                .absolute()
+                .top(relative(1.))
+                .left_0()
+                .mt(px(5.))
+                .min_w(px(150.))
+                .max_w(px(260.))
+                .p(px(3.))
+                .flex()
+                .flex_col()
+                .occlude()
+                .rounded(px(8.))
+                .bg(theme::raised())
+                .border_1()
+                .border_color(theme::ring())
+                .shadow_lg()
+                .children(offers.iter().enumerate().map(|(i, offer)| {
+                    let label = offer.clone();
+                    let new = *offer == typed && !known.contains(&offer);
+                    div()
+                        .id(("label-offer", i))
+                        .h(px(24.))
+                        .px(px(7.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .whitespace_nowrap()
+                        .when(i == pick, |d| d.bg(alpha(theme::cyan(), 0.14)))
+                        .hover(|s| s.bg(theme::white(0.07)))
+                        // Taken on the press, not the release: the press is also what closes the list.
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.put_label(label.clone(), cx)
+                        }))
+                        .when(new, |d| d.child(icon("plus", 10., theme::cyan())).child(div().flex_none().text_color(theme::muted()).child("Create")))
+                        .child(div().text_color(theme::text()).child(offer.clone()))
+                }))
+        )
+    });
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(5.))
+        .when(boxed, |d| d.min_h(px(36.)).px(px(8.)).py(px(7.)).rounded(px(8.)).bg(theme::inset()).border_1().border_color(theme::white(0.14)))
+        .children(labels.iter().enumerate().map(|(i, l)| {
+            let label = l.clone();
+            div()
+                .h(px(20.))
+                .pl(px(7.))
+                .pr(px(2.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(2.))
+                .rounded(px(6.))
+                .bg(theme::white(0.07))
+                .text_size(px(11.5))
+                .text_color(theme::body())
+                .child(l.clone())
+                .child(
+                    div()
+                        .id(("label-drop", i))
+                        .size(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::white(0.14)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_label(&label, cx)))
+                        .child(icon("x", 10., theme::muted())),
+                )
+        }))
+        .child(
+            div()
+                .id("label-add")
+                .relative()
+                .h(px(22.))
+                .pl(px(6.))
+                .pr(px(8.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(6.))
+                .cursor_text()
+                .border_1()
+                .when(focused, |d| d.bg(theme::inset()).border_color(alpha(theme::cyan(), 0.7)))
+                .when(!focused, |d| d.border_dashed().border_color(theme::white(0.14)).hover(|s| s.border_color(theme::white(0.26))))
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    window.focus(&to_focus, cx);
+                    cx.notify();
+                }))
+                .when(focused, |d| d.on_mouse_down_out(cx.listener(|this, _, _, cx| this.leave_label(cx))))
+                .child(icon("plus", 10., theme::muted()))
+                .child(shell.label_input.clone())
+                .children(list),
+        )
+}
+
+/// A heading of the New task form with its mark.
+fn form_head(glyph: &'static str, title: &'static str) -> Div {
+    div().flex().items_center().gap(px(7.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(icon(glyph, 13., theme::muted())).child(title)
+}
+
+/// One part of the New task form: its heading, then its field.
+fn form_part(glyph: &'static str, title: &'static str, body: impl IntoElement) -> Div {
+    div().flex().flex_col().gap(px(8.)).child(form_head(glyph, title)).child(body)
+}
+
+/// A small picture of a file, square, that opens the full one.
+fn thumb(id: SharedString, path: &str, side: f32) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(side))
+        .flex_none()
+        .rounded(px(8.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(theme::ring())
+        .bg(theme::inset())
+        .cursor_pointer()
+        .child(gpui::img(std::path::PathBuf::from(path)).size_full().object_fit(gpui::ObjectFit::Cover))
+}
+
+/// The form that files a task, in the panel a task opens in.
+fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> Div {
+    let projects: Vec<&Project> = w.projects.iter().collect();
+    let chosen = shell.create_project.clone().unwrap_or_default();
+    let titled = !shell.create_inputs[0].read(cx).text().trim().is_empty();
+    let files: Vec<String> = shell.create_files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
+    let pictures: Vec<String> = files.iter().filter(|f| is_image(f)).cloned().collect();
+    let seg = |cx: &mut Context<Shell>, id: &'static str, label: &'static str, on: bool, set: fn(&mut Shell)| {
+        div()
+            .id(id)
+            .h(px(22.))
+            .px(px(9.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if on { theme::text() } else { theme::muted() })
+            .when(on, |d| d.bg(theme::raised()).border_1().border_color(theme::ring()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                set(this);
+                cx.notify();
+            }))
+            .child(label)
+    };
+    let switch = |a: gpui::Stateful<Div>, b: gpui::Stateful<Div>| div().h(px(28.)).p(px(2.)).flex().flex_none().items_center().gap(px(2.)).rounded(px(8.)).bg(theme::inset()).border_1().border_color(theme::rule()).child(a).child(b);
+    let kind = switch(seg(cx, "create-queue", "Queue", !shell.create_backlog, |s| s.create_backlog = false), seg(cx, "create-backlog", "Backlog", shell.create_backlog, |s| s.create_backlog = true));
+    let priority = switch(seg(cx, "create-low", "Low", shell.create_priority == "low", |s| s.create_priority = "low"), seg(cx, "create-normal", "Normal", shell.create_priority.is_empty(), |s| s.create_priority = "")).child(seg(cx, "create-high", "High", shell.create_priority == "high", |s| s.create_priority = "high"));
+    div()
+        .w(px(468.))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(theme::rail())
+        .border_l_1()
+        .border_color(theme::rule())
+        .child(
+            div()
+                .flex_none()
+                .h(px(56.))
+                .px(px(20.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("New task"))
+                .child(kind)
+                .child(div().id("create-close").size(px(26.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(|this, _, _, cx| this.cancel_task(cx))).child(icon("x", 15., theme::muted()))),
+        )
+        .child(
+            div()
+                .id("create-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(20.))
+                .pt(px(16.))
+                .pb(px(24.))
+                .flex()
+                .flex_col()
+                .gap(px(18.))
+                .when(projects.len() > 1, |d| {
+                    d.child(div().flex().flex_wrap().gap(px(6.)).children(projects.iter().enumerate().map(|(i, p)| {
+                        let name = p.name.clone();
+                        toggle_chip(("create-project", i), p.name.clone(), None, p.name == chosen, theme::amber()).on_click(cx.listener(move |this, _, _, cx| {
+                            this.create_project = Some(name.clone());
+                            cx.notify();
+                        }))
+                    })))
+                })
+                .child(div().pb(px(10.)).border_b_1().border_color(theme::rule()).child(shell.create_inputs[0].clone()))
+                .child(form_part("question", "Context", shell.create_inputs[1].clone()))
+                .child(form_part("check-circle", "Acceptance", shell.create_inputs[2].clone()))
+                .child(form_part("bulb", "Approach", shell.create_inputs[3].clone()))
+                .child(form_part(
+                    "check",
+                    "Subtasks",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(8.))
+                        .bg(theme::inset())
+                        .border_1()
+                        .border_color(theme::white(0.14))
+                        .children(shell.create_subtasks.iter().enumerate().map(|(i, sub)| {
+                            div()
+                                .min_h(px(32.))
+                                .px(px(10.))
+                                .py(px(6.))
+                                .flex()
+                                .items_start()
+                                .gap(px(9.))
+                                .border_b_1()
+                                .border_color(theme::rule())
+                                .child(div().mt(px(2.)).size(px(14.)).flex_none().rounded(px(4.)).border_1().border_color(theme::white(0.22)))
+                                .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(px(19.)).text_color(theme::text()).child(sub.clone()))
+                                .child(div().id(("subtask-drop", i)).size(px(18.)).flex_none().flex().items_center().justify_center().rounded(px(4.)).cursor_pointer().hover(|s| s.bg(theme::white(0.10))).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.create_subtasks.remove(i);
+                                    cx.notify();
+                                })).child(icon("x", 11., theme::muted())))
+                        }))
+                        .child(div().h(px(32.)).px(px(10.)).flex().items_center().gap(px(9.)).child(icon("plus", 13., theme::muted())).child(shell.subtask_input.clone())),
+                ))
+                .child(form_part("layers", "Labels", label_field(shell, w, &shell.create_labels, true, window, cx)))
+                .when(!shell.create_backlog, |d| d.child(div().flex().items_center().child(form_head("up", "Priority").flex_1()).child(priority)))
+                .child(form_part(
+                    "paperclip",
+                    "Attachments",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .when(!pictures.is_empty(), |d| {
+                            d.child(div().flex().flex_wrap().gap(px(8.)).children(pictures.iter().enumerate().map(|(i, path)| {
+                                let (all, drop) = (pictures.clone(), path.clone());
+                                div()
+                                    .relative()
+                                    .child(thumb(SharedString::from(format!("attached-{i}")), path, 84.).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_lightbox(all.clone(), i, cx);
+                                    })))
+                                    .child(div().id(("attached-drop", i)).absolute().top(px(3.)).right(px(3.)).size(px(18.)).flex().items_center().justify_center().rounded(px(9.)).bg(alpha(theme::bg(), 0.85)).cursor_pointer().hover(|s| s.bg(theme::bg())).on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.create_files.retain(|f| f.to_string_lossy() != drop);
+                                        cx.notify();
+                                    })).child(icon("x", 11., theme::text())))
+                            })))
+                        })
+                        .children(files.iter().filter(|f| !is_image(f)).enumerate().map(|(i, path)| {
+                            let drop = path.clone();
+                            let size = std::fs::metadata(path).map(|m| fmt_bytes(m.len() as f64)).unwrap_or_default();
+                            div()
+                                .h(px(34.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .gap(px(9.))
+                                .rounded(px(8.))
+                                .bg(theme::inset())
+                                .border_1()
+                                .border_color(theme::white(0.10))
+                                .child(icon("file", 14., theme::muted()))
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(theme::text()).child(path.rsplit('/').next().unwrap_or(path).to_string()))
+                                .child(num(size).text_size(px(11.5)).text_color(theme::muted()))
+                                .child(div().id(("file-drop", i)).size(px(18.)).flex().items_center().justify_center().rounded(px(4.)).cursor_pointer().hover(|s| s.bg(theme::white(0.10))).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.create_files.retain(|f| f.to_string_lossy() != drop);
+                                    cx.notify();
+                                })).child(icon("x", 11., theme::muted())))
+                        }))
+                        .child(
+                            div()
+                                .id("drop-zone")
+                                .h(px(if files.is_empty() { 86. } else { 44. }))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(5.))
+                                .rounded(px(10.))
+                                .border_1()
+                                .border_dashed()
+                                .border_color(theme::white(0.16))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme::white(0.03)).border_color(theme::white(0.26)))
+                                .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.08)).border_color(alpha(theme::cyan(), 0.7)))
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx)))
+                                .when(files.is_empty(), |d| d.child(icon("image", 20., theme::muted())))
+                                .child(div().text_size(px(12.5)).text_color(theme::body()).child(if files.is_empty() { "Drop screenshots or files here, or click to choose" } else { "Drop or choose more" })),
+                        ),
+                )).scrolled(&shell.scroll("create-body")),
+        )
+        .child(
+            div()
+                .flex_none()
+                .px(px(20.))
+                .py(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .border_t_1()
+                .border_color(theme::rule())
+                .child(div().flex_1())
+                .child(button("create-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_task(cx))))
+                .child(if titled { button("create-go", if shell.create_backlog { "Save idea" } else { "Create task" }, true).on_click(cx.listener(|this, _, _, cx| this.create_task(cx))) } else { idle_button("create-go", "Create task", "Give the task a title first.") }),
+        )
+}
+
+/// A task's other files, two to a row: each as Quick Look draws it, or as its kind when Quick Look
+/// has no picture of it. A click opens a picture in the viewer and any other file in a Quick
+/// Look window; the small button shows the file in the Finder. Nothing here runs a file.
+pub fn artifacts(shell: &Shell, files: &[String], cx: &mut Context<Shell>) -> Div {
+    let pictures: Vec<String> = files.iter().filter(|f| is_image(f)).cloned().collect();
+    // What the files have in common is left out of their names: the folder they are all in.
+    let root = files.iter().map(|f| f.rfind("/artifacts/").map(|i| i + 11).unwrap_or_else(|| f.rfind('/').map(|i| i + 1).unwrap_or(0))).collect::<Vec<_>>();
+    let mut out = div().pt(px(12.)).flex().flex_col().gap(px(14.));
+    for (r, row) in files.chunks(2).enumerate() {
+        out = out.child(div().flex().gap(px(10.)).children(row.iter().enumerate().map(|(c, path)| {
+            let at = r * 2 + c;
+            let name = path[root[at]..].to_string();
+            let kind = path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(_, ext)| ext.to_uppercase()).unwrap_or_default();
+            let size = std::fs::metadata(path).map(|m| fmt_size(m.len())).unwrap_or_default();
+            let thumb = if is_image(path) { Some(std::path::PathBuf::from(path)) } else { shell.thumbs.get(path).cloned().flatten() };
+            let (open, show) = (path.clone(), path.clone());
+            let set = pictures.clone();
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .id(("artifact", at))
+                        .group("artifact")
+                        .relative()
+                        .w_full()
+                        .h(px(128.))
+                        .rounded(px(8.))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(theme::ring())
+                        .bg(theme::inset())
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
+                        .on_click(cx.listener(move |this, _, _, cx| match set.iter().position(|p| *p == open) {
+                            Some(i) => this.open_lightbox(set.clone(), i, cx),
+                            None => this.quick_look(&open, cx),
+                        }))
+                        .map(|d| match thumb {
+                            Some(picture) => d.child(gpui::img(picture).size_full().object_fit(gpui::ObjectFit::Cover)),
+                            None => d.child(div().size_full().flex().flex_col().items_center().justify_center().gap(px(8.)).child(icon("file", 22., theme::muted())).when(!kind.is_empty(), |d| d.child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(kind.clone())))),
+                        })
+                        .child(
+                            div()
+                                .id(("artifact-show", at))
+                                .absolute()
+                                .top(px(6.))
+                                .right(px(6.))
+                                .size(px(24.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .bg(alpha(theme::bg(), 0.86))
+                                .border_1()
+                                .border_color(theme::white(0.12))
+                                .invisible()
+                                .group_hover("artifact", |s| s.visible())
+                                .hover(|s| s.bg(theme::raised()))
+                                .tooltip(tip("Show in Finder"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.reveal(&show, cx);
+                                }))
+                                .child(icon("folder", 13., theme::body())),
+                        ),
+                )
+                .child(div().mt(px(5.)).flex().items_baseline().gap(px(8.)).text_size(px(11.5)).text_color(theme::muted()).child(div().flex_1().min_w_0().truncate().child(name)).child(num(size).flex_none()))
+        })).when(row.len() == 1, |d| d.child(div().flex_1())));
+    }
+    out
+}
+
+/// A task's screenshots: each view as two pictures, the one to compare against and the current
+/// result, then the rest in a grid. A picture opens over the window on its view's whole history.
+pub fn screenshots(shots: &[String], cx: &mut Context<Shell>) -> Div {
+    let (views, alone) = shot_views(shots);
+    let caption = |text: String| div().mt(px(5.)).truncate().text_size(px(11.5)).text_color(theme::muted()).child(text);
+    let picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Vec<String>, at: usize| {
+        div()
+            .id(SharedString::from(id))
+            .w_full()
+            .h(px(128.))
+            .rounded(px(8.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(theme::ring())
+            .bg(theme::inset())
+            .cursor_pointer()
+            .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_lightbox(set.clone(), at, cx);
+            }))
+            .child(gpui::img(std::path::PathBuf::from(path)).size_full().object_fit(gpui::ObjectFit::Cover))
+    };
+    let mut out = div().pt(px(12.)).flex().flex_col().gap(px(14.));
+    for (i, view) in views.iter().enumerate() {
+        let set = view.all();
+        // The current result on the right; on the left what it replaced: the picture from
+        // before the change, or the result before it when the view is new.
+        let last = set.len() - 1;
+        let from = if view.before.is_some() { Some(0) } else { last.checked_sub(1) }.filter(|f| *f != last);
+        let label = |at: usize| shot_label(&set[at]).unwrap_or_default();
+        out = out.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(7.))
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(8.))
+                        .when(!view.what.is_empty(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(view.what.replace(['-', '_'], " "))))
+                        .when(view.versions.len() > 1, |d| d.child(div().flex_none().text_size(px(11.5)).text_color(theme::muted()).child(format!("{} versions", view.versions.len())))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .when_some(from, |d, from| d.child(div().flex_1().min_w_0().child(picture(cx, format!("shot-from-{i}"), &set[from], set.clone(), from)).child(caption(label(from)))))
+                        .child(div().flex_1().min_w_0().child(picture(cx, format!("shot-last-{i}"), &set[last], set.clone(), last)).child(caption(label(last)).when(view.before.is_some() && last > 0, |d| d.text_color(theme::success()))))
+                        .when(from.is_none(), |d| d.child(div().flex_1())),
+                ),
+        );
+    }
+    for (r, row) in alone.chunks(2).enumerate() {
+        out = out.child(div().flex().gap(px(10.)).children(row.iter().enumerate().map(|(c, path)| {
+            let at = r * 2 + c;
+            div().flex_1().min_w_0().child(picture(cx, format!("shot-{at}"), path, alone.clone(), at)).child(caption(shot_name(path)))
+        })).when(row.len() == 1, |d| d.child(div().flex_1())));
+    }
+    out
+}
+
+/// What the open task offers to do next, and the facts that explain it: who works on it, why it
+/// is stuck, what it waits on, what it cost.
+fn detail_extras(w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
+    let run = t.run(&p.name, &w.runs);
+    let working = t.worker.is_some() || run.is_some();
+    let stuck = t.stuck(working);
+    let (name_b, id_b) = (p.name.clone(), t.id.clone());
+    div()
+        .mt(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .when_some(stuck, |d, why| d.child(div().p(px(10.)).flex().gap(px(9.)).rounded(px(8.)).bg(alpha(theme::amber(), 0.08)).border_1().border_color(alpha(theme::amber(), 0.35)).child(div().mt(px(1.)).child(icon("alert", 14., theme::amber()))).child(div().flex_1().min_w_0().text_size(px(12.5)).line_height(relative(1.5)).text_color(theme::body()).child(match t.more.standing.as_ref().map(|s| s.failure.as_str()).filter(|f| !f.is_empty()) { Some(failure) => format!("{why}. {failure}"), None => format!("{why}.") }))
+            .when(t.more.standing.as_ref().is_some_and(|s| s.dead_claim()), |d| {
+                let (name, id) = (p.name.clone(), t.id.clone());
+                d.child(button("release-claim", "Release", false).flex_none().on_click(cx.listener(move |this, _, _, cx| this.release(&name, &id, cx))))
+            })))
+        .when_some(run, |d, r| {
+            d.child(div().flex().items_center().gap(px(8.)).text_size(px(12.5)).child(charts::pulse(theme::success(), 0.2).size(px(14.))).child(agent_icon(&r.agent, r.kind, 14., theme::text())).child(div().min_w_0().truncate().text_color(theme::body()).child(if r.target.is_empty() { r.name.clone() } else { r.target.clone() })).when(!r.step.is_empty(), |d| d.child(tag(r.step.clone()))).child(div().flex_1()).child(num(fmt_dur(elapsed(r.started))).text_color(theme::muted())))
+        })
+        .when_some(t.more.waits_on.clone(), |d, on| {
+            let title = p.find_task(&on).map(|x| x.title.clone()).unwrap_or_else(|| on.clone());
+            let name = p.name.clone();
+            d.child(div().id("waits-on").flex().items_center().gap(px(8.)).text_size(px(12.5)).cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &on, cx))).child(icon("branch", 13., theme::cyan())).child(div().flex_none().text_color(theme::muted()).child("Waits on")).child(div().min_w_0().truncate().text_color(theme::cyan()).child(title)))
+        })
+        .when(t.more.cost.is_some() || t.more.tokens.is_some(), |d| {
+            d.child(div().flex().items_center().gap(px(8.)).text_size(px(12.5)).text_color(theme::muted()).child(icon("gauge", 13., theme::muted())).child(if t.state == TaskState::Done { "Cost" } else { "Cost so far" }).child(div().flex_1()).when_some(t.more.tokens, |d, n| d.child(num(format!("{} tok", fmt_tokens(n))))).when_some(t.more.cost, |d, c| d.child(num(format!("${c:.2}")).text_color(theme::text()).font_weight(FontWeight::MEDIUM))))
+        })
+        .children(delivery(w, p, t, cx))
+        .when(t.more.backlog, |d| d.child(div().flex().child(button("promote-open", "Promote to todo", true).on_click(cx.listener(move |this, _, _, cx| this.promote(&name_b, &id_b, cx))))))
+}
+
+/// One row of what a task changed: a mark, two lines of words, the size of the change, and a
+/// chevron, since the row opens it on the Review page.
+fn change_row(id: SharedString, glyph: &'static str, color: gpui::Hsla, title: String, facts: Div, added: u32, removed: u32) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(52.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(11.))
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::white(0.04)))
+        .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded(px(14.)).bg(alpha(color, 0.13)).child(icon(glyph, 14., color)))
+        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title)).child(facts.flex().items_center().gap(px(6.)).min_w_0().text_size(px(11.5)).text_color(theme::muted())))
+        .when(added + removed > 0, |d| d.child(super::review::counts(added, removed)))
+        .child(icon("right", 14., theme::muted()))
+}
+
+/// What the task changed in the code: the fork that holds its work, and each commit that carries
+/// its id. A row opens that change on the Review page.
+fn delivery(w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Option<Div> {
+    // A fork that changed nothing is not a change to show.
+    let fork = p.forks.iter().find(|f| f.tasks.iter().any(|x| x.id == t.id) || t.fork.as_deref() == Some(f.name.as_str())).filter(|f| f.standing() != "No changes");
+    let commits: Vec<&Shipped> = w.shipped.iter().filter(|c| c.project == p.name && c.task == t.id).collect();
+    if fork.is_none() && commits.is_empty() {
+        return None;
+    }
+    let mut rows: Vec<gpui::Stateful<Div>> = Vec::new();
+    if let Some(f) = fork {
+        let standing = f.standing();
+        let color = match standing {
+            "Ready to merge" => theme::success(),
+            "Running" => theme::cyan(),
+            "Failed" | "Changed after review" => theme::amber(),
+            _ => theme::body(),
+        };
+        let (project, name) = (p.name.clone(), f.name.clone());
+        let facts = div().child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(color).child(standing)).when(!f.agent.is_empty(), |d| d.child(dot_sep()).child(div().truncate().child(f.agent.clone()))).when(!f.updated.is_empty(), |d| d.child(dot_sep()).child(div().flex_none().child(f.updated.clone())));
+        rows.push(change_row("change-fork".into(), "branch", color, format!("Fork {}", f.name), facts, f.added, f.removed).on_click(cx.listener(move |this, _, _, cx| this.open_fork(&project, &name, cx))));
+    }
+    for (i, c) in commits.iter().enumerate() {
+        let (project, sha) = (p.name.clone(), c.sha.clone());
+        let facts = div().child(mono(c.sha.chars().take(7).collect::<String>()).flex_none().text_size(px(11.5))).child(dot_sep()).child(div().flex_none().child(if c.files == 1 { "1 file".to_string() } else { format!("{} files", c.files) })).child(dot_sep()).child(div().flex_none().child(fmt_ago(c.at)));
+        rows.push(change_row(SharedString::from(format!("change-commit-{i}")), "commit", theme::success(), c.subject.clone(), facts, c.added, c.removed).on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx))));
+    }
+    let last = rows.len() - 1;
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Changes"))
+            .child(div().rounded(px(10.)).bg(theme::bg()).border_1().border_color(theme::ring()).overflow_hidden().children(rows.into_iter().enumerate().map(|(i, row)| row.when(i < last, |d| d.border_b_1().border_color(theme::rule())))))
+    )
+}
+
+/// A menu that opens above the control it belongs to and closes on a click anywhere else.
+fn menu(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    menu_card(id, width, cx).bottom(relative(1.)).left_0().mb(px(6.))
+}
+
+/// A menu's card, for its owner to place.
+pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .w(px(width))
+        .max_h(px(340.))
+        .overflow_y_scroll()
+        .p(px(4.))
+        .flex()
+        .flex_col()
+        .rounded(px(10.))
+        .bg(theme::raised())
+        .border_1()
+        .border_color(theme::white(0.14))
+        .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.5), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.), inset: false }])
+        .occlude()
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_run_menu(cx)))
+}
+
+fn menu_head(text: &'static str) -> Div {
+    div().h(px(26.)).px(px(8.)).flex().flex_none().items_center().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text)
+}
+
+/// A choice in a menu: what it is, a quieter note beside it, and a check on the one chosen.
+pub fn menu_row(id: impl Into<gpui::ElementId>, mark: Option<gpui::AnyElement>, label: String, note: Option<String>, on: bool) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(30.))
+        .px(px(8.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .text_size(px(13.))
+        .text_color(theme::text())
+        .when(on, |d| d.bg(theme::white(0.07)))
+        .hover(|s| s.bg(theme::white(0.09)))
+        .children(mark)
+        .child(div().min_w_0().truncate().child(label))
+        .when_some(note, |d, note| d.child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(note)))
+        .child(div().flex_1())
+        .when(on, |d| d.child(icon("check", 14., theme::amber())))
+}
+
+/// A control that opens a menu: quiet until hovered, lit while its menu is open.
+fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(28.))
+        .px(px(8.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(7.))
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if open { theme::text() } else { theme::body() })
+        .when(open, |d| d.bg(theme::white(0.08)))
+        .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
+}
+
+/// What a run starts with, as three quiet controls: the agent or preset, its model, and a menu
+/// for the account and the effort. Each opens a menu above it.
+fn run_pickers(shell: &Shell, w: &World, dir: String, cx: &mut Context<Shell>) -> Div {
+    // The agents a run can start with: the ones that have an account signed in here.
+    let mut agents: Vec<String> = w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)).map(|pr| pr.name.to_lowercase()).collect();
+    if agents.is_empty() {
+        agents = vec!["claude".into(), "codex".into()];
+    }
+    let target = shell.run_target.clone();
+    let preset = shell.run_presets.contains(&target);
+    let accounts: Vec<&Account> = w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()).collect();
+    let models = shell.models.get(&target).cloned().unwrap_or_default();
+    let chevron = || icon("chevron-down", 12., theme::muted());
+    let changed = shell.run_account.is_some() || shell.run_effort.is_some();
+
+    let agent = div().relative().flex_none().child(picker("pick-agent", shell.run_menu == Some("agent")).child(if preset { icon("layers", 14., theme::amber()) } else { agent_icon(&target, RunKind::Run, 14., theme::text()) }).child(target.clone()).child(chevron()).on_click({ let dir = dir.clone(); cx.listener(move |this, _, _, cx| this.toggle_run_menu("agent", &dir, cx)) })).when(shell.run_menu == Some("agent"), |d| {
+        d.child(
+            gpui::deferred(
+                menu("menu-agent", 220., cx)
+                    .child(menu_head("Agent"))
+                    .children(agents.iter().enumerate().map(|(i, a)| menu_row(("agent", i), Some(agent_icon(a, RunKind::Run, 14., theme::text()).into_any_element()), a.clone(), None, *a == target).on_click({ let value: Option<String> = Some(a.clone()); cx.listener(move |this, _, _, cx| this.pick_run("agent", value.clone(), cx)) })))
+                    .when(!shell.run_presets.is_empty(), |d| {
+                        d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())).child(menu_head("Preset")).children(shell.run_presets.iter().enumerate().map(|(i, name)| menu_row(("preset", i), Some(icon("layers", 14., theme::amber()).into_any_element()), name.clone(), None, *name == target).on_click({ let value: Option<String> = Some(name.clone()); cx.listener(move |this, _, _, cx| this.pick_run("agent", value.clone(), cx)) })))
+                    }),
+            )
+            .with_priority(2),
+        )
+    });
+    // A preset names its own models, accounts and efforts.
+    if preset {
+        return div().flex().items_center().gap(px(2.)).min_w_0().child(agent);
+    }
+    let model = div().relative().min_w_0().child(picker("pick-model", shell.run_menu == Some("model")).flex_shrink(1.).min_w_0().child(div().min_w_0().truncate().child(shell.run_model.clone().unwrap_or_else(|| "Default".into()))).child(chevron()).on_click({ let dir = dir.clone(); cx.listener(move |this, _, _, cx| this.toggle_run_menu("model", &dir, cx)) })).when(shell.run_menu == Some("model"), |d| {
+        d.child(
+            gpui::deferred(
+                menu("menu-model", 230., cx)
+                    .child(menu_head("Model"))
+                    .child(menu_row("model-default", None, "Default".into(), None, shell.run_model.is_none()).on_click({ let value: Option<String> = None; cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)) }))
+                    .children(models.iter().enumerate().map(|(i, m)| menu_row(("model", i), None, m.clone(), None, shell.run_model.as_deref() == Some(m.as_str())).on_click({ let value: Option<String> = Some(m.clone()); cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)) }))),
+            )
+            .with_priority(2),
+        )
+    });
+    let options = div()
+        .relative()
+        .flex_none()
+        .child(picker("pick-options", shell.run_menu == Some("options")).px(px(7.)).child(icon("sliders", 14., if changed { theme::amber() } else { theme::body() })).tooltip(tip("Account and effort")).on_click({ let dir = dir.clone(); cx.listener(move |this, _, _, cx| this.toggle_run_menu("options", &dir, cx)) }))
+        .when(shell.run_menu == Some("options"), |d| {
+            d.child(
+                gpui::deferred(
+                    menu("menu-options", 230., cx)
+                        .child(menu_head("Account"))
+                        .child(menu_row("account-default", None, "Default".into(), accounts.iter().find(|a| a.default).map(|a| a.name.clone()), shell.run_account.is_none()).on_click({ let value: Option<String> = None; cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx)) }))
+                        .children(accounts.iter().enumerate().map(|(i, a)| menu_row(("account", i), None, a.name.clone(), (!a.ok).then(|| "signed out".to_string()), shell.run_account.as_deref() == Some(a.name.as_str())).on_click({ let value: Option<String> = Some(a.name.clone()); cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx)) })))
+                        .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                        .child(menu_head("Effort"))
+                        .child(menu_row("effort-default", None, "Default".into(), None, shell.run_effort.is_none()).on_click({ let value: Option<String> = None; cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx)) }))
+                        .children(["low", "medium", "high", "xhigh", "max"].into_iter().enumerate().map(|(i, e)| menu_row(("effort", i), None, e[..1].to_uppercase() + &e[1..], None, shell.run_effort.as_deref() == Some(e)).on_click({ let value: Option<String> = Some(e.to_string()); cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx)) }))),
+                )
+                .with_priority(2),
+            )
+        });
+    div().flex().items_center().gap(px(2.)).min_w_0().child(agent).child(model).child(options)
+}
+
+/// The panel for several picked tasks: one row per task, and at the foot one run for all of them.
+fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
+    let tasks: Vec<(&Project, &Task)> = shell.picked.iter().filter_map(|(project, id)| w.projects.iter().find(|p| p.name == *project).and_then(|p| p.find_task(id).map(|t| (p, t)))).collect();
+    let (done, total) = tasks.iter().fold((0, 0), |c, (_, t)| (c.0 + t.done, c.1 + t.total));
+    let mut projects: Vec<&str> = tasks.iter().map(|(p, _)| p.name.as_str()).collect();
+    projects.dedup();
+    projects.sort();
+    projects.dedup();
+    // One run takes them all only when they sit in one project's queue and none has started.
+    let why_not = if projects.len() > 1 {
+        Some("These tasks are in different projects. One run works one project.")
+    } else if tasks.iter().any(|(_, t)| t.more.backlog) {
+        Some("An idea in the backlog cannot be run. Move it to Todo first.")
+    } else if tasks.iter().any(|(_, t)| t.state != TaskState::Todo) {
+        Some("Only tasks in Todo can be started.")
+    } else {
+        None
+    };
+    let rows = tasks.iter().enumerate().map(|(i, (p, t))| {
+        let (project, id) = (p.name.clone(), t.id.clone());
+        let color = if t.more.backlog { theme::cyan() } else { state_color(t.state) };
+        div()
+            .id(("picked", i))
+            .group("picked-row")
+            // A click on a task's card is not a click on the empty space around it.
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .p(px(12.))
+            .flex()
+            .items_start()
+            .gap(px(10.))
+            .rounded(px(10.))
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::ring())
+            .child(div().mt(px(6.)).size(px(7.)).flex_none().rounded_full().bg(color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.))
+                    .child(div().text_size(px(13.5)).line_height(px(19.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).line_clamp(2).text_ellipsis().child(t.title.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(12.))
+                            .text_color(theme::muted())
+                            .child(div().flex_none().child(if t.more.backlog { "Backlog" } else { t.state.label() }))
+                            .child(dot_sep())
+                            .child(div().min_w_0().truncate().child(p.name.clone()))
+                            .when(t.total > 0, |d| d.child(div().flex_1()).child(meter(t.done as f32 / t.total as f32, color).w(px(72.)).flex_none()).child(num(format!("{}/{}", t.done, t.total)).flex_none())),
+                    ),
+            )
+            .child(
+                div()
+                    .id(("unpick", i))
+                    .size(px(22.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::white(0.08)))
+                    .tooltip(tip("Take it out of the selection"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_task(&project, &id, cx)))
+                    .child(icon("x", 13., theme::muted())),
+            )
+    });
+    div()
+        .w(px(468.))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(theme::rail())
+        .border_l_1()
+        .border_color(theme::rule())
+        .child(
+            div()
+                .flex_none()
+                .px(px(20.))
+                .pt(px(18.))
+                .pb(px(16.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_1().min_w_0().font_family(theme::DISPLAY).text_size(px(19.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("{} tasks", tasks.len())))
+                        .child(div().id("clear-picked").size(px(28.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).cursor_pointer().hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(|this, _, _, cx| this.clear_picked(cx))).child(icon("x", 15., theme::muted()))),
+                )
+                .when(total > 0, |d| d.child(div().mt(px(12.)).flex().items_center().gap(px(10.)).child(meter(done as f32 / total as f32, theme::white(0.5)).flex_1()).child(num(format!("{done} of {total} subtasks")).text_size(px(12.)).text_color(theme::muted())))),
+        )
+        .child(div().id("picked-list").flex_1().min_h_0().overflow_y_scroll().p(px(20.)).flex().flex_col().gap(px(8.)).on_click(cx.listener(|this, _, _, cx| this.clear_picked(cx))).children(rows).scrolled(&shell.scroll("picked-list")))
+        .child(
+            div()
+                .flex_none()
+                .px(px(20.))
+                .py(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .border_t_1()
+                .border_color(theme::rule())
+                .bg(theme::rail())
+                .child(div().flex().items_center().gap(px(8.)).child(run_pickers(shell, w, tasks.first().map(|(p, _)| p.path.clone()).unwrap_or_default(), cx)).child(div().flex_1()).child(picked_actions(shell, &tasks, why_not, cx))),
+        )
+}
+
+/// The bar at the foot of the panel that starts work on the task: which agent, and where it runs.
+fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Option<Div> {
+    let working = t.worker.is_some() || t.run(&p.name, &w.runs).is_some();
+    // A task a dead session still claims has to be released first: a loop will not take it.
+    // An idea in the backlog has one thing to do: go to the queue.
+    if t.more.backlog {
+        let (name, id) = (p.name.clone(), t.id.clone());
+        return Some(div().flex().flex_none().child(button("promote-task", "Move to todo", true).on_click(cx.listener(move |this, _, _, cx| this.promote(&name, &id, cx)))));
+    }
+    if t.more.standing.as_ref().is_some_and(|s| s.dead_claim()) {
+        return None;
+    }
+    // A task that cannot be started has the rest of the menu under one plain button.
+    if !(t.state == TaskState::Todo || t.stuck(working).is_some()) {
+        // One an agent is on now is left alone.
+        if working && t.state == TaskState::InProgress {
+            return None;
+        }
+        let open = shell.run_menu == Some("task-more");
+        let (name_a, id_a) = (p.name.clone(), t.id.clone());
+        let (name_b, id_b) = (p.name.clone(), t.id.clone());
+        let (name_c, id_c, title_c) = (p.name.clone(), t.id.clone(), t.title.clone());
+        let (blocked, done) = (t.state == TaskState::Blocked, t.state == TaskState::Done);
+        return Some(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .child(button("task-more", "Actions", false).gap(px(6.)).child(icon("chevron-down", 12., theme::body())).on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("task-more", "", cx))))
+                .when(open, |d| {
+                    d.child(
+                        gpui::deferred(
+                            menu_card("menu-task-more", 190., cx)
+                                .bottom(relative(1.))
+                                .right_0()
+                                .mb(px(6.))
+                                .when(!done, |d| {
+                                    d.child(menu_row("more-done", None, "Move to done".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.run_menu = None;
+                                        this.mark_done(&name_a, &id_a, cx)
+                                    })))
+                                })
+                                .when(blocked, |d| {
+                                    d.child(menu_row("more-park", None, "Move to backlog".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.run_menu = None;
+                                        this.park(&name_b, &id_b, cx)
+                                    })))
+                                })
+                                .when(!done, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())))
+                                .child(menu_row("more-delete", None, if shell.delete_waits(&t.id) { "Press again to delete".into() } else { "Delete".into() }, None, false).text_color(theme::danger()).on_click(cx.listener(move |this, _, _, cx| this.delete_task(&name_c, &id_c, &title_c, cx)))),
+                        )
+                        .with_priority(2),
+                    )
+                }),
+        );
+    }
+    let (name_f, id_f) = (p.name.clone(), t.id.clone());
+    let (name_g, id_g, title_g) = (p.name.clone(), t.id.clone(), t.title.clone());
+    let parkable = matches!(t.state, TaskState::Todo | TaskState::Blocked);
+    let (name_c, id_c) = (p.name.clone(), t.id.clone());
+    let (name_d, id_d) = (p.name.clone(), t.id.clone());
+    let (name_e, id_e) = (p.name.clone(), t.id.clone());
+    let open = shell.run_menu == Some("task-run");
+    Some(
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(1.))
+            .child(button("run-fork", "Run in a fork", true).rounded_r(px(0.)).tooltip(tip("Starts a fork on this task in the background. It stops when the task passes review, ready for you to merge.")).on_click(cx.listener(move |this, _, _, cx| this.run_task(&name_c, &id_c, true, cx))))
+            .child(
+                div()
+                    .id("run-more")
+                    .h(px(28.))
+                    .w(px(24.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded_r(px(8.))
+                    .cursor_pointer()
+                    .bg(if open { theme::amber_hover() } else { theme::amber() })
+                    .hover(|s| s.bg(theme::amber_hover()))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("task-run", "", cx)))
+                    .child(icon("chevron-down", 13., theme::on_accent())),
+            )
+            .when(open, |d| {
+                d.child(
+                    gpui::deferred(
+                        menu_card("menu-task-run", 210., cx)
+                            .bottom(relative(1.))
+                            .right_0()
+                            .mb(px(6.))
+                            .child(menu_row("run-loop", None, "Run in the project folder".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                                this.run_menu = None;
+                                this.work_here(&name_d, &id_d, cx)
+                            })))
+                            .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                            .child(menu_row("mark-done", None, "Move to done".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                                this.run_menu = None;
+                                this.mark_done(&name_e, &id_e, cx)
+                            })))
+                            .when(parkable, |d| {
+                                d.child(menu_row("park-task", None, "Move to backlog".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_menu = None;
+                                    this.park(&name_f, &id_f, cx)
+                                })))
+                            })
+                            .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                            .child(menu_row("delete-task", None, if shell.delete_waits(&t.id) { "Press again to delete".into() } else { "Delete".into() }, None, false).text_color(theme::danger()).on_click(cx.listener(move |this, _, _, cx| this.delete_task(&name_g, &id_g, &title_g, cx)))),
+                    )
+                    .with_priority(2),
+                )
+            }),
+    )
+}
+
+/// What can be done with the picked tasks: one button, with the rest in its menu. Ideas alone
+/// have one thing to do, which is to go to todo.
+fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'static str>, cx: &mut Context<Shell>) -> Div {
+    let ideas = tasks.iter().filter(|(_, t)| t.more.backlog).count();
+    let parkable = tasks.iter().filter(|(_, t)| !t.more.backlog && matches!(t.state, TaskState::Todo | TaskState::Blocked)).count();
+    if ideas == tasks.len() {
+        return div().flex().flex_none().child(button("picked-todo", "Move to todo", true).on_click(cx.listener(|this, _, _, cx| this.move_picked(false, cx))));
+    }
+    let open = shell.run_menu == Some("picked-run");
+    let lead = match why_not {
+        Some(why) => idle_button("run-picked-fork", "Run in one fork", why),
+        None => button("run-picked-fork", "Run in one fork", true).tooltip(tip("Starts one fork in the background. It works these tasks one at a time, in the order picked, and nothing else.")).on_click(cx.listener(|this, _, _, cx| this.run_picked(true, cx))),
+    };
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(1.))
+        .child(lead.rounded_r(px(0.)))
+        .child(
+            div()
+                .id("picked-more")
+                .h(px(28.))
+                .w(px(24.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded_r(px(8.))
+                .cursor_pointer()
+                .map(|d| if why_not.is_some() { d.border_1().border_color(theme::white(0.10)).bg(if open { theme::white(0.10) } else { theme::white(0.04) }).hover(|s| s.bg(theme::white(0.10))) } else { d.bg(if open { theme::amber_hover() } else { theme::amber() }).hover(|s| s.bg(theme::amber_hover())) })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("picked-run", "", cx)))
+                .child(icon("chevron-down", 13., if why_not.is_some() { theme::body() } else { theme::on_accent() })),
+        )
+        .when(open, |d| {
+            d.child(
+                gpui::deferred(
+                    menu_card("menu-picked-run", 210., cx)
+                        .bottom(relative(1.))
+                        .right_0()
+                        .mb(px(6.))
+                        .when(why_not.is_none(), |d| {
+                            d.child(menu_row("picked-loop", None, "Run in the project folder".into(), None, false).on_click(cx.listener(|this, _, _, cx| {
+                                this.run_menu = None;
+                                this.run_picked(false, cx)
+                            })))
+                            .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                        })
+                        .when(ideas > 0, |d| {
+                            d.child(menu_row("picked-to-todo", None, "Move to todo".into(), None, false).on_click(cx.listener(|this, _, _, cx| {
+                                this.run_menu = None;
+                                this.move_picked(false, cx)
+                            })))
+                        })
+                        .when(parkable > 0, |d| {
+                            d.child(menu_row("picked-to-backlog", None, "Move to backlog".into(), None, false).on_click(cx.listener(|this, _, _, cx| {
+                                this.run_menu = None;
+                                this.move_picked(true, cx)
+                            })))
+                        }),
+                )
+                .with_priority(2),
+            )
+        })
+}
+
+/// Where a message to the task's agent is typed, with the agent that will answer.
+fn composer(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread>>, cx: &mut Context<Shell>) -> Div {
+    let typed = !shell.thread_input.read(cx).text().trim().is_empty() || shell.has_answers(thread, cx);
+    // Where the message area starts: a file dropped under that line is named in the message.
+    let top = shell.composer_top.clone();
+    div().relative().child(gpui::canvas(move |bounds, _, _| top.set(f32::from(bounds.top()) - 60.0), |_, _, _, _| {}).absolute().size(px(1.))).child(composer_box(shell, thread, typed, cx))
+}
+
+fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread>>, typed: bool, cx: &mut Context<Shell>) -> Div {
+    message_box(
+        shell.thread_input.clone(),
+        None,
+        thread.is_some_and(|t| t.busy()),
+        typed,
+        "Type a message first.",
+        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_thread(cx)),
+        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.stop_thread(cx)),
+    )
+}
+
+/// One card for writing to an agent: the message on top, and under it what the place adds
+/// (such as which agent answers) and the button that sends. Return sends too. While the agent
+/// works the button stops it.
+pub fn message_box(input: gpui::Entity<crate::input::TextInput>, tools: Option<Div>, busy: bool, ready: bool, why: &'static str, send: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static, stop: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static) -> Div {
+    let round = |id: &'static str| div().id(id).size(px(28.)).flex().flex_none().items_center().justify_center().rounded(px(8.));
+    let act = if busy {
+        round("message-stop").bg(theme::white(0.10)).cursor_pointer().hover(|s| s.bg(theme::white(0.16))).child(div().size(px(9.)).rounded(px(2.)).bg(theme::text())).tooltip(tip("Stop the agent")).on_click(stop)
+    } else if ready {
+        round("message-send").bg(theme::amber()).cursor_pointer().hover(|s| s.bg(theme::amber_hover())).child(icon("up", 15., theme::on_accent())).tooltip(tip("Send  ⏎")).on_click(send)
+    } else {
+        round("message-send").bg(theme::white(0.06)).child(icon("up", 15., theme::muted())).tooltip(tip(why))
+    };
+    let focus = input.clone();
+    div()
+        .rounded(px(12.))
+        .bg(theme::inset())
+        .border_1()
+        .border_color(theme::white(0.12))
+        .cursor(gpui::CursorStyle::IBeam)
+        // A click anywhere on the card is a click into the message.
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            let handle = focus.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        })
+        .child(div().px(px(14.)).pt(px(13.)).pb(px(12.)).child(input))
+        .child(div().pl(px(8.)).pr(px(7.)).pb(px(7.)).flex().items_center().gap(px(8.)).children(tools).child(div().flex_1()).child(act))
+}
+
+/// The message card for a note that is added, not sent: a plus where the arrow is.
+pub fn note_box(input: gpui::Entity<crate::input::TextInput>, ready: bool, why: &'static str, does: &'static str, add: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static) -> Div {
+    let round = div().id("note-add").size(px(28.)).flex().flex_none().items_center().justify_center().rounded(px(8.));
+    let act = if ready { round.bg(theme::amber()).cursor_pointer().hover(|s| s.bg(theme::amber_hover())).child(icon("plus", 15., theme::on_accent())).tooltip(tip(does)).on_click(add) } else { round.bg(theme::white(0.06)).child(icon("plus", 15., theme::muted())).tooltip(tip(why)) };
+    let focus = input.clone();
+    div()
+        .rounded(px(12.))
+        .bg(theme::inset())
+        .border_1()
+        .border_color(theme::white(0.12))
+        .cursor(gpui::CursorStyle::IBeam)
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            let handle = focus.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        })
+        .child(div().px(px(14.)).pt(px(13.)).pb(px(4.)).child(input))
+        .child(div().pr(px(7.)).pb(px(7.)).flex().justify_end().child(act))
+}
+
+/// The messages of a conversation, oldest first. An agent's message is text to select and
+/// copy. The tools of a finished answer fold to its last two; while the agent works, one line
+/// says what it is doing. On a blocked task a message can become the answer.
+/// Writing that is shown but not selected, set apart by its marks: a table cell, a line of a task file.
+fn styled(rich: &crate::markdown::Rich) -> gpui::StyledText {
+    use crate::markdown as md;
+    let marks = rich.spans.iter().map(|(range, kind)| {
+        let mut style = gpui::HighlightStyle::default();
+        if kind & md::BOLD != 0 {
+            style.font_weight = Some(FontWeight::SEMIBOLD);
+        }
+        if kind & md::ITALIC != 0 {
+            style.font_style = Some(gpui::FontStyle::Italic);
+        }
+        if kind & md::STRIKE != 0 {
+            style.color = Some(theme::muted());
+            style.strikethrough = Some(gpui::StrikethroughStyle { thickness: px(1.), color: Some(theme::muted()) });
+        }
+        if kind & md::LINK != 0 {
+            style.color = Some(theme::cyan());
+        }
+        (range.clone(), style)
+    });
+    gpui::StyledText::new(rich.text.clone()).with_highlights(marks.collect::<Vec<_>>())
+}
+
+/// A table as a grid. Each column gets room by its longest cell, within bounds, so one long
+/// cell does not starve the rest.
+fn table_view(head: &[crate::markdown::Rich], rows: &[Vec<crate::markdown::Rich>], right: &[bool], mut open: Option<(usize, &mut Context<Shell>)>) -> Div {
+    use crate::markdown::Rich;
+    let cols = head.len().max(1);
+    let weight = |c: usize| std::iter::once(head.get(c)).chain(rows.iter().map(move |r| r.get(c))).flatten().map(|r| r.text.chars().count()).max().unwrap_or(0).clamp(5, 34) as f32;
+    let total: f32 = (0..cols).map(weight).sum();
+    let mut row = |cells: &[Rich], top: bool, at: usize| {
+        let mut line = div().flex().when(!top, |d| d.border_t_1().border_color(theme::white(0.07))).when(top, |d| d.bg(theme::white(0.04)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()));
+        for c in 0..cols {
+            let at_right = right.get(c).copied().unwrap_or(false);
+            line = line.child(div().w(relative(weight(c) / total)).min_w_0().px(px(10.)).py(px(6.)).when(c > 0, |d| d.border_l_1().border_color(theme::white(0.07))).when(at_right, |d| d.flex().justify_end()).children(cells.get(c).map(|cell| {
+                // A cell is not selected, so a click anywhere in it opens what it names.
+                match (cell.links.first(), open.as_mut()) {
+                    (Some((_, target)), Some((uid, cx))) => {
+                        let target = target.clone();
+                        div().id(("cell-link", *uid + at * 64 + c)).cursor_pointer().hover(|s| s.opacity(0.8)).on_click(cx.listener(move |this, _, _, cx| this.open_link(&target, cx))).child(styled(cell)).into_any_element()
+                    }
+                    _ => styled(cell).into_any_element(),
+                }
+            })));
+        }
+        line
+    };
+    let mut table = div().rounded(px(8.)).border_1().border_color(theme::white(0.10)).overflow_hidden().text_size(px(12.5)).line_height(px(19.)).text_color(theme::body()).child(row(head, true, 0));
+    for (at, cells) in rows.iter().enumerate() {
+        table = table.child(row(cells, false, at + 1));
+    }
+    table
+}
+
+/// Markdown blocks as they are read: writing that can be selected, headings by size, framed
+/// code with a copy button, tables as a grid, quotes behind a bar, check lists and rules.
+pub fn rich_view(shell: &Shell, key: (usize, usize), blocks: &[crate::markdown::Block], dir: &str, asking: Option<&std::sync::Arc<crate::acp::Thread>>, answered: Option<&[crate::markdown::Answer]>, cx: &mut Context<Shell>) -> Div {
+    use crate::markdown::{self as md, Block, Rich};
+    let reader = |part: usize, rich: &Rich, cx: &mut Context<Shell>| shell.reader((key.0, key.1, part), rich, cx);
+    let mut out = div().flex().flex_col().gap(px(10.)).text_size(px(13.5)).line_height(px(21.)).text_color(theme::text());
+    for (bi, block) in blocks.iter().enumerate() {
+        let part = bi * 1000;
+        // Ids are told apart between messages too: two replies have the same parts.
+        let uid = key.1 * 1_000_000 + part;
+        // Questions that follow one another are one card, drawn at the first.
+        if matches!(block, Block::Ask { .. }) && bi > 0 && matches!(blocks[bi - 1], Block::Ask { .. }) {
+            continue;
+        }
+        out = out.child(match block {
+            Block::Text(rich) => div().child(reader(part, rich, cx)),
+            Block::Heading(level, rich) => {
+                let (size, line, gap) = match level {
+                    1 => (18., 26., 8.),
+                    2 => (15.5, 23., 6.),
+                    _ => (13.5, 21., 2.),
+                };
+                div().when(bi > 0, |d| d.mt(px(gap))).text_size(px(size)).line_height(px(line)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(reader(part, rich, cx))
+            }
+            Block::Code { lang, body } => {
+                let rich = Rich { text: body.clone(), spans: md::code_spans(lang, body), links: Vec::new() };
+                let copied = body.clone();
+                let copy = div().id(("code-copy", key.1 * 1000 + bi)).size(px(22.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).cursor_pointer().opacity(0.55).hover(|s| s.opacity(1.0).bg(theme::white(0.10))).child(icon("copy", 13., theme::muted())).on_click(cx.listener(move |this, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()));
+                    this.say("Copied", cx);
+                }));
+                let named = !lang.is_empty() && lang != "text";
+                div()
+                    .relative()
+                    .rounded(px(8.))
+                    .bg(theme::inset())
+                    .border_1()
+                    .border_color(theme::white(0.08))
+                    .font_family(MONO)
+                    .text_size(px(12.5))
+                    .line_height(px(19.))
+                    // A named block has a line of its own for the name and the copy button.
+                    .when(named, |d| d.child(div().h(px(28.)).pl(px(12.)).pr(px(5.)).flex().items_center().justify_between().border_b_1().border_color(theme::white(0.06)).child(div().text_size(px(11.5)).text_color(theme::muted()).child(lang.clone())).child(copy)))
+                    .child(div().pl(px(12.)).pr(px(if named { 12. } else { 34. })).py(px(9.)).child(reader(part, &rich, cx)))
+                    .when(!named, |d| {
+                        let copied = body.clone();
+                        d.child(div().id(("code-copy-bare", key.1 * 1000 + bi)).absolute().top(px(6.)).right(px(6.)).size(px(22.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().opacity(0.55).hover(|s| s.opacity(1.0).bg(theme::white(0.10))).child(icon("copy", 13., theme::muted())).on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()));
+                            this.say("Copied", cx);
+                        })))
+                    })
+            }
+            Block::Table { head, rows, right } => table_view(head, rows, right, Some((uid, &mut *cx))),
+            Block::Quote(rich) => div().flex().gap(px(11.)).child(div().w(px(3.)).flex_none().rounded(px(2.)).bg(theme::white(0.16))).child(div().flex_1().min_w_0().text_color(theme::muted()).child(reader(part, rich, cx))),
+            Block::Checks(items) => {
+                let mut list = div().flex().flex_col().gap(px(5.));
+                for (k, (done, rich)) in items.iter().enumerate() {
+                    let done = *done;
+                    list = list.child(
+                        div()
+                            .flex()
+                            .gap(px(9.))
+                            .child(div().mt(px(3.)).size(px(15.)).flex_none().flex().items_center().justify_center().rounded(px(4.)).when(done, |d| d.bg(alpha(theme::success(), 0.16)).child(icon("check", 11., theme::success()))).when(!done, |d| d.border_1().border_color(theme::white(0.22))))
+                            .child(div().flex_1().min_w_0().when(done, |d| d.text_color(theme::muted())).child(reader(part + 1 + k, rich, cx))),
+                    );
+                }
+                list
+            }
+            Block::Rule => div().my(px(4.)).h(px(1.)).bg(theme::white(0.09)),
+            Block::Images(shots) => {
+                let files: Vec<String> = shots.iter().map(|s| s.1.clone()).collect();
+                let mut row = div().flex().flex_wrap().items_start().gap(px(10.));
+                for (k, (caption, file)) in shots.iter().enumerate() {
+                    let all = files.clone();
+                    row = row.child(
+                        div()
+                            .id(("reply-shot", uid + k))
+                            .w(px(176.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_pictures(all.clone(), k, false, cx)))
+                            .child(div().w_full().h(px(112.)).rounded(px(8.)).overflow_hidden().border_1().border_color(theme::ring()).bg(theme::inset()).hover(|s| s.border_color(theme::white(0.30))).child(gpui::img(std::path::PathBuf::from(file)).size_full().object_fit(gpui::ObjectFit::Cover)))
+                            .when(!caption.is_empty(), |d| d.child(div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(theme::muted()).child(caption.clone()))),
+                    );
+                }
+                // Two or more open side by side from one button under them.
+                div().flex().flex_col().items_start().gap(px(8.)).child(row).when(files.len() > 1, |d| {
+                    let all = files.clone();
+                    d.child(crate::ui::button(("reply-compare", uid), "Compare", false).on_click(cx.listener(move |this, _, _, cx| this.open_pictures(all.clone(), 0, true, cx))))
+                })
+            }
+            Block::Actions(offers) => {
+                let mut row = div().flex().flex_wrap().gap(px(8.));
+                for (k, (kind, about)) in offers.iter().enumerate() {
+                    let offer_key = (key.0, key.1, part + k);
+                    let taken = shell.offers_taken.contains(&offer_key);
+                    // A decision takes one answer: once one was pressed, the others offered up to
+                    // then are closed. Offers in a later message are for a later decision.
+                    let closed = kind == "answer" && !taken && shell.answers_taken.iter().any(|(thread, message)| *thread == key.0 && *message >= key.1);
+                    let label = match (kind.as_str(), taken) {
+                        ("answer", false) if closed => format!("Not chosen: {about}"),
+                        ("answer", false) => format!("Answer the decision: {about}"),
+                        ("answer", true) => format!("Answered: {about}"),
+                        ("run", false) => format!("Run {about} in a fork"),
+                        ("run", true) => format!("Started {about}"),
+                        (_, false) => format!("File task: {about}"),
+                        (_, true) => format!("Filed: {about}"),
+                    };
+                    // An answer is read whole before it is pressed; the others are one line.
+                    let wraps = kind == "answer";
+                    let (dir, kind, about) = (dir.to_string(), kind.clone(), about.clone());
+                    row = row.child(
+                        div()
+                            .id(("offer", uid + k))
+                            .max_w_full()
+                            .min_h(px(30.))
+                            .py(px(5.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .when(taken, |d| d.border_color(theme::white(0.08)).text_color(theme::muted()).child(icon("check", 12., theme::success())))
+                            .when(closed, |d| d.border_color(theme::white(0.06)).text_color(alpha(theme::muted(), 0.7)))
+                            .when(!taken && !closed, |d| d.border_color(alpha(theme::amber(), 0.45)).text_color(theme::text()).cursor_pointer().hover(|s| s.bg(alpha(theme::amber(), 0.10))).child(icon(match kind.as_str() { "run" => "play", "answer" => "check", _ => "plus" }, 12., theme::amber())).on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
+                            .child(div().min_w_0().when(wraps, |d| d.line_height(px(18.))).when(!wraps, |d| d.truncate()).child(label)),
+                    );
+                }
+                row
+            }
+            Block::Ask { .. } => {
+                // The questions of the card: where each is in the message, and what it asks.
+                let run: Vec<(usize, &String, bool, &Vec<String>)> = blocks[bi..].iter().enumerate().map_while(|(n, b)| match b { Block::Ask { question, multi, options } => Some(((bi + n) * 1000, question, *multi, options)), _ => None }).collect();
+                // Answered questions are read only; so are ones something newer was said after.
+                let live = asking.filter(|_| answered.is_none());
+                let mut card = div().flex().flex_col().p(px(14.)).rounded(px(10.)).border_1();
+                card = if live.is_some() { card.bg(alpha(theme::amber(), 0.05)).border_color(alpha(theme::amber(), 0.28)) } else { card.bg(theme::white(0.03)).border_color(theme::white(0.08)) };
+                // A question that waits for an answer is a stop for the conversation's arrows.
+                let stops = live.filter(|th| shell.open_thread().is_some_and(|open| std::sync::Arc::ptr_eq(&open, th))).map(|_| shell.question_tops.clone());
+                for (n, (qpart, question, multi, options)) in run.iter().enumerate() {
+                    if let Some(tops) = stops.clone() {
+                        card = card.child(gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top()) - 14.0), |_, _, _, _| {}).h(px(0.)).w(px(1.)));
+                    }
+                    let (multi, of) = (*multi, options.len());
+                    let ask_key = (key.0, key.1, *qpart);
+                    let answer = answered.and_then(|all| all.iter().find(|a| a.question == **question));
+                    let sign = match (live.is_some(), answer.is_some()) {
+                        (true, _) => icon("question", 14., theme::amber()),
+                        (_, true) => icon("check", 14., theme::success()),
+                        _ => icon("question", 14., theme::muted()),
+                    };
+                    let title = div().flex().items_start().gap(px(8.)).child(div().pt(px(3.)).child(sign)).child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child((*question).clone()));
+                    let mut body = div().flex().flex_col().gap(px(8.)).when(n > 0, |d| d.mt(px(14.)).pt(px(14.)).border_t_1().border_color(theme::white(0.07))).child(title);
+                    let box_of = |on: bool, color: gpui::Hsla| div().mt(px(3.)).size(px(15.)).flex_none().flex().items_center().justify_center().border_1().when(multi, |d| d.rounded(px(4.))).when(!multi, |d| d.rounded_full()).border_color(if on { color } else { theme::white(0.26) }).when(on && multi, |d| d.bg(color).child(icon("check", 11., theme::on_accent()))).when(on && !multi, |d| d.child(div().size(px(7.)).rounded_full().bg(color)));
+                    match (live, answer) {
+                        (Some(_), _) => {
+                            let picked = shell.asks.get(&ask_key).cloned().unwrap_or_default();
+                            let mut list = div().flex().flex_col().gap(px(4.));
+                            for (k, option) in options.iter().enumerate() {
+                                let on = picked.get(k).copied().unwrap_or(false);
+                                list = list.child(div().id(("ask-choice", key.1 * 1_000_000 + qpart + k)).flex().gap(px(9.)).px(px(8.)).py(px(5.)).rounded(px(7.)).cursor_pointer().hover(|s| s.bg(theme::white(0.05))).when(on, |d| d.bg(theme::white(0.05))).on_click(cx.listener(move |this, _, _, cx| this.pick_ask(ask_key, k, of, multi, cx))).child(box_of(on, theme::amber())).child(div().flex_1().min_w_0().child(option.clone())));
+                            }
+                            body = body.children((!options.is_empty()).then_some(list)).child(div().child(shell.ask_field(ask_key, cx)));
+                        }
+                        // What was answered: the choices with the picked ones ticked, then what was written.
+                        (None, Some(answer)) => {
+                            let mut list = div().pl(px(8.)).flex().flex_col().gap(px(5.));
+                            for option in options.iter() {
+                                let on = answer.picks.contains(option);
+                                list = list.child(div().flex().gap(px(9.)).when(!on, |d| d.opacity(0.45)).child(box_of(on, theme::success())).child(div().flex_1().min_w_0().text_color(if on { theme::text() } else { theme::muted() }).child(option.clone())));
+                            }
+                            // A pick that is not among the choices is still shown.
+                            for pick in answer.picks.iter().filter(|p| !options.contains(p)) {
+                                list = list.child(div().flex().gap(px(9.)).child(box_of(true, theme::success())).child(div().flex_1().min_w_0().child(pick.clone())));
+                            }
+                            body = body.children((!options.is_empty() || !answer.picks.is_empty()).then_some(list)).children((!answer.note.is_empty()).then(|| div().ml(px(8.)).pl(px(10.)).border_l_2().border_color(alpha(theme::success(), 0.55)).text_color(theme::text()).child(answer.note.clone())));
+                        }
+                        (None, None) => {
+                            body = body.children((!options.is_empty()).then(|| div().pl(px(8.)).flex().flex_col().gap(px(3.)).text_color(theme::muted()).children(options.iter().map(|o| div().child(format!("•  {o}")))))).children(answered.is_some().then(|| div().pl(px(8.)).text_size(px(12.5)).text_color(theme::muted()).child("Not answered")));
+                        }
+                    }
+                    card = card.child(body);
+                }
+                // Answers go out with the person's next message, from the message box.
+                card
+            }
+        });
+    }
+    out
+}
+
+pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
+    use crate::acp::{Item, State};
+    let items = thread.items();
+    let state = thread.state();
+    let busy = thread.busy();
+    let as_answer = |ix: usize, text: &str, cx: &mut Context<Shell>| {
+        let text = text.to_string();
+        div()
+            .id(("use-answer", ix))
+            .mt(px(6.))
+            .text_size(px(12.))
+            .text_color(theme::muted())
+            .cursor_pointer()
+            .hover(|s| s.text_color(theme::amber()))
+            .on_click(cx.listener(move |this, _, window, cx| this.use_as_answer(&text, window, cx)))
+            .child("Use as answer")
+    };
+    // The tools the agent is on now are told by the line at the end, not listed.
+    let live_from = if busy { items.iter().rposition(|i| !matches!(i, Item::Tool(_))).map(|i| i + 1).unwrap_or(0) } else { items.len() };
+    let mut out = div().pt(px(12.)).flex().flex_col().gap(px(12.));
+    // A message that answers an agent's questions is shown in the questions' card, not as a
+    // message of its own: which reply it answers, and the message left out.
+    let mut answered: std::collections::HashMap<usize, Vec<crate::markdown::Answer>> = std::collections::HashMap::new();
+    let mut folded: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    for (at, item) in items.iter().enumerate() {
+        let Item::Agent(text) = item else { continue };
+        let Some((next, Item::You(reply))) = items.iter().enumerate().skip(at + 1).find(|(_, i)| matches!(i, Item::You(_) | Item::Agent(_))) else { continue };
+        if !text.contains("```ask") || !reply.starts_with("> ") {
+            continue;
+        }
+        let Some((answers, rest)) = crate::markdown::answers(reply) else { continue };
+        let blocks = shell.blocks((std::sync::Arc::as_ptr(thread) as usize, at), text, &thread.spec.dir);
+        if answers.iter().all(|a| blocks.iter().any(|b| matches!(b, crate::markdown::Block::Ask { question, .. } if *question == a.question))) {
+            answered.insert(at, answers);
+            folded.insert(next, rest);
+        }
+    }
+    let mut asked = 0;
+    let mut ix = 0;
+    while ix < live_from {
+        match &items[ix] {
+            Item::You(_) if folded.get(&ix).is_some_and(|rest| rest.is_empty()) => {}
+            Item::You(full) => {
+                // What was said after the answers, when the message began with them.
+                let text = folded.get(&ix).unwrap_or(full);
+                let open = shell.open_thread().is_some_and(|open| std::sync::Arc::ptr_eq(&open, thread));
+                let tops = open.then(|| shell.question_tops.clone());
+                let k: usize = asked;
+                asked += 1;
+                out = out.child(
+                    div()
+                        .id(("question", k))
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(6.))
+                        .children(tops.map(|tops| gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top())), |_, _, _, _| {}).absolute().top_0().size(px(1.))))
+                        .child(div().max_w(relative(0.82)).px(px(12.)).py(px(8.)).rounded(px(12.)).bg(theme::white(0.07)).text_size(px(13.5)).line_height(px(20.)).text_color(theme::text()).child(shell.reader((std::sync::Arc::as_ptr(thread) as usize, ix, usize::MAX), &shell.said_rich((std::sync::Arc::as_ptr(thread) as usize, ix), text, &thread.spec.dir), cx))),
+                );
+            }
+            Item::Agent(text) => {
+                let key = (std::sync::Arc::as_ptr(thread) as usize, ix);
+                let blocks = shell.blocks(key, text, &thread.spec.dir);
+                // A question can be answered while it is the last thing said.
+                let last = !busy && !items[ix + 1..].iter().any(|i| matches!(i, Item::You(_) | Item::Agent(_)));
+                out = out.child(rich_view(shell, key, &blocks, &thread.spec.dir, last.then_some(thread), answered.get(&ix).map(|a| a.as_slice()), cx).when(blocked && !busy, |d| d.child(as_answer(ix, text, cx))));
+            }
+            Item::Tool(_) => {
+                let end = items[ix..live_from].iter().position(|i| !matches!(i, Item::Tool(_))).map(|n| ix + n).unwrap_or(live_from);
+                let key = (std::sync::Arc::as_ptr(thread) as usize, ix);
+                let all = shell.steps_open.borrow().contains(&key);
+                let folded = (end - ix).saturating_sub(2);
+                let hidden = if all { 0 } else { folded };
+                let mut run = div().flex().flex_col().gap(px(3.));
+                if folded > 0 {
+                    let label = match (all, folded) {
+                        (true, _) => "Show fewer steps".to_string(),
+                        (false, 1) => "1 earlier step".to_string(),
+                        (false, n) => format!("{n} earlier steps"),
+                    };
+                    run = run.child(div().id(("steps-fold", ix)).flex().items_center().gap(px(4.)).text_size(px(12.)).text_color(alpha(theme::muted(), 0.7)).cursor_pointer().hover(|s| s.text_color(theme::body())).child(label).child(icon(if all { "chevron-up" } else { "chevron-down" }, 11., alpha(theme::muted(), 0.7))).on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(key, cx))));
+                }
+                for (at, item) in items.iter().enumerate().take(end).skip(ix + hidden) {
+                    if let Item::Tool(title) = item {
+                        // A step that came with more (a command, an edit, output) opens on a click.
+                        let more = thread.has_detail(at);
+                        let dkey = (key.0, at + (1 << 40));
+                        let opened = more && shell.steps_open.borrow().contains(&dkey);
+                        run = run.child(
+                            div()
+                                .id(("step", at))
+                                .flex()
+                                .items_start()
+                                .gap(px(6.))
+                                .child(div().pt(px(3.)).child(icon("check", 11., alpha(theme::muted(), 0.7))))
+                                // In full, a long step shows all of its text.
+                                .child(div().min_w_0().when(!all && !opened, |d| d.truncate()).font_family(MONO).text_size(px(12.)).text_color(if opened { theme::body() } else { theme::muted() }).child(title.clone()))
+                                .when(more, |d| d.cursor_pointer().hover(|s| s.text_color(theme::body())).child(div().pt(px(3.)).flex_none().child(icon(if opened { "chevron-up" } else { "chevron-down" }, 11., alpha(theme::muted(), 0.7)))).on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(dkey, cx)))),
+                        );
+                        if opened {
+                            if let Some(detail) = thread.detail(at) {
+                                let blocks = shell.blocks(dkey, &detail, &thread.spec.dir);
+                                run = run.child(div().ml(px(17.)).mb(px(6.)).pl(px(10.)).border_l_1().border_color(theme::white(0.10)).text_size(px(12.5)).child(rich_view(shell, dkey, &blocks, &thread.spec.dir, None, None, cx)));
+                            }
+                        }
+                    }
+                }
+                out = out.child(run);
+                ix = end;
+                continue;
+            }
+            Item::Coop(text) => {
+                out = out.child(div().px(px(10.)).pb(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(prose(text)));
+            }
+            Item::Note(text) => {
+                out = out.child(div().flex().items_start().gap(px(7.)).px(px(10.)).py(px(7.)).rounded(px(8.)).bg(alpha(theme::amber(), 0.07)).child(div().pt(px(2.)).child(icon("alert", 13., theme::amber()))).child(div().min_w_0().text_size(px(12.5)).line_height(px(18.)).text_color(theme::body()).child(text.clone())));
+            }
+        }
+        ix += 1;
+    }
+    // What the agent is doing now, as one quiet line where its next message will be: a pulse,
+    // the words breathing slowly, and how long it has been at it.
+    let doing = |color: gpui::Hsla, text: String, mono: bool| {
+        let secs = thread.busy_for();
+        let breath = 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5);
+        let took = if secs < 60.0 { format!("{}s", secs as u64) } else { format!("{}m {:02}s", secs as u64 / 60, secs as u64 % 60) };
+        div()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .gap(px(9.))
+            .child(charts::pulse(color, 0.0).size(px(12.)).flex_none())
+            .child(div().min_w_0().truncate().text_size(px(13.)).text_color(alpha(theme::text(), breath)).when(mono, |d| d.font_family(MONO).text_size(px(12.))).child(text))
+            .child(num(took).flex_none().text_size(px(12.)).text_color(alpha(theme::muted(), 0.7)))
+    };
+    // The steps the agent listed for this answer, ticked as it goes.
+    let plan = thread.plan();
+    if state == State::Working && !plan.is_empty() {
+        let mut steps = div().flex().flex_col().gap(px(5.)).px(px(12.)).py(px(10.)).rounded(px(10.)).bg(theme::white(0.03)).border_1().border_color(theme::white(0.07));
+        for (text, at) in &plan {
+            let mark = div().mt(px(3.)).size(px(14.)).flex_none().flex().items_center().justify_center().rounded_full();
+            let mark = match at {
+                2 => mark.bg(alpha(theme::success(), 0.16)).child(icon("check", 10., theme::success())),
+                1 => mark.border_1().border_color(theme::success()).child(div().size(px(6.)).rounded_full().bg(theme::success())),
+                _ => mark.border_1().border_color(theme::white(0.22)),
+            };
+            steps = steps.child(div().flex().gap(px(9.)).text_size(px(12.5)).line_height(px(19.)).text_color(match at {
+                2 => theme::muted(),
+                1 => theme::text(),
+                _ => theme::body(),
+            }).child(mark).child(div().flex_1().min_w_0().child(text.clone())));
+        }
+        out = out.child(steps);
+    }
+    match state {
+        State::Starting => out.child(doing(theme::cyan(), "Starting the agent".into(), false)),
+        State::Working => match items.last() {
+            Some(Item::Tool(title)) => out.child(doing(theme::success(), title.clone(), true)),
+            Some(Item::Agent(_)) => out.child(doing(theme::success(), "Writing".into(), false)),
+            _ => out.child(doing(theme::success(), "Thinking".into(), false)),
+        },
+        State::Failed(why) => out.child(div().text_size(px(12.5)).line_height(px(18.)).text_color(theme::danger()).child(why)),
+        State::Off | State::Waiting => out,
+    }
+}
+
+/// What happened to a task, oldest first: when it was filed, what its agents noted in log.md,
+/// the commit that closed it, and where it stands now.
+fn activity(w: &World, p: &Project, t: &Task, log: &str, talking: bool, cx: &mut Context<Shell>) -> Div {
+    let mut rows: Vec<(&'static str, gpui::Hsla, String, String, Option<String>)> = Vec::new();
+    if !t.date().is_empty() {
+        rows.push(("plus", theme::muted(), if t.more.backlog { "Saved as an idea".into() } else { "Filed".into() }, fmt_day(t.date()), None));
+    }
+    // A log starts as a template whose instructions sit in comments, some over several lines.
+    let mut log = log.to_string();
+    while let Some(a) = log.find("<!--") {
+        let b = log[a..].find("-->").map(|i| a + i + 3).unwrap_or(log.len());
+        log.replace_range(a..b, "");
+    }
+    for line in log.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('>') && !l.starts_with("```")).take(40) {
+        // A log that quotes its decision file repeats what the panel shows above: quoted lines stay out.
+        rows.push(("dot", theme::body(), clean(line.trim_start_matches("- ").trim_start_matches("* ")).to_string(), String::new(), None));
+    }
+    if let Some(c) = proof(w, &p.name, t) {
+        rows.push(("commit", theme::success(), format!("Committed {}", c.subject), fmt_ago(c.at), Some(c.sha.clone())));
+    }
+    let run = t.run(&p.name, &w.runs);
+    let now = match t.state {
+        _ if t.more.backlog => None,
+        TaskState::Blocked if t.needs_answer => Some(("question", theme::amber(), "Waiting for your answer".to_string())),
+        TaskState::Blocked => Some(("ban", theme::amber(), "Blocked".to_string())),
+        TaskState::InProgress => Some(match run {
+            Some(r) => ("bot", theme::success(), format!("{} is working on it{}", if r.agent.is_empty() { "An agent".to_string() } else { r.agent.clone() }, if r.step.is_empty() { String::new() } else { format!(" · {}", r.step) })),
+            None if talking => ("bot", theme::success(), "The conversation's agent is working on it".to_string()),
+            None => ("clock", theme::muted(), "In progress, with no agent on it now".to_string()),
+        }),
+        TaskState::Done => Some(("check-circle", theme::success(), "Done".to_string())),
+        TaskState::Todo => None,
+    };
+    if let Some((glyph, color, text)) = now {
+        let when = if t.state == TaskState::Done && proof(w, &p.name, t).is_some() { String::new() } else { t.more.changed.map(fmt_ago).unwrap_or_default() };
+        rows.push((glyph, color, text, when, None));
+    }
+    let last = rows.len().saturating_sub(1);
+    let project = p.name.clone();
+    div().pt(px(10.)).flex().flex_col().children(rows.into_iter().enumerate().map(move |(i, (glyph, color, text, when, sha))| {
+        let project = project.clone();
+        div()
+            .id(("activity", i))
+            .flex()
+            .gap(px(10.))
+            .child(div().w(px(16.)).flex_none().flex().flex_col().items_center().child(div().h(px(20.)).flex().items_center().child(icon(glyph, 13., color))).when(i < last, |d| d.child(div().w(px(1.)).flex_1().min_h(px(8.)).bg(theme::white(0.10)))))
+            .child(div().flex_1().min_w_0().pb(px(8.)).line_height(px(20.)).text_color(if glyph == "dot" { theme::body() } else { theme::text() }).child(text))
+            .when(!when.is_empty(), |d| d.child(num(when).flex_none().line_height(px(20.)).text_size(px(12.)).text_color(theme::muted())))
+            .when_some(sha, |d, sha| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx))))
+    }))
+}
+

@@ -1,0 +1,1774 @@
+//! co:op's desktop window. It shows what the `coop` on this machine reports:
+//! what runs, what waits for a person, what each box reaches. It holds no
+//! state of its own, so closing it stops nothing.
+
+mod acp;
+mod approve;
+mod charts;
+mod demo;
+mod input;
+mod live;
+mod markdown;
+mod model;
+mod theme;
+mod ui;
+mod views;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{Action, App, Bounds, Global, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, actions, point, prelude::*, px, size};
+use gpui_platform::application;
+
+use model::Shared;
+use ui::{Mode, Page, Shell};
+
+actions!(coop_gui, [AskAgent, Quit, CloseWindow, GoOverview, GoNeeds, GoTasks, GoReview, GoNetwork, GoBoxes, GoAccounts, GoBack, GoForward, Dismiss, ZoomIn, ZoomOut, ZoomFit, StepLeft, StepRight, StepUp, StepDown, CopyDebugInfo]);
+
+/// The one window, so a menu item or a shortcut can reach its view.
+struct Main(WindowHandle<Shell>);
+
+impl Global for Main {}
+
+/// Runs `f` on the window's view once the current event is finished. A key
+/// press is handled while the window is already borrowed, so the view cannot
+/// be reached until that is over.
+fn with_shell(cx: &mut App, f: impl FnOnce(&mut Shell, &mut gpui::Context<Shell>) + 'static) {
+    cx.defer(move |cx| {
+        if let Some(window) = cx.try_global::<Main>().map(|m| m.0) {
+            let _ = window.update(cx, |shell, _, cx| f(shell, cx));
+        }
+    });
+}
+
+fn with_window(cx: &mut App, f: impl FnOnce(&mut Shell, &mut gpui::Window, &mut gpui::Context<Shell>) + 'static) {
+    cx.defer(move |cx| {
+        if let Some(window) = cx.try_global::<Main>().map(|m| m.0) {
+            let _ = window.update(cx, |shell, window, cx| f(shell, window, cx));
+        }
+    });
+}
+
+fn go_on<A: Action>(cx: &mut App, page: Page) {
+    cx.on_action(move |_: &A, cx| with_shell(cx, move |shell, cx| shell.go(page, cx)));
+}
+
+fn menus_and_keys(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &CloseWindow, cx| cx.quit());
+    cx.on_action(|_: &CopyDebugInfo, cx| with_shell(cx, |shell, cx| shell.copy_debug_info(cx)));
+    cx.on_action(|_: &AskAgent, cx| with_shell(cx, |shell, cx| shell.ask_agent(cx)));
+    cx.on_action(|_: &GoBack, cx| with_shell(cx, |shell, cx| shell.go_back(cx)));
+    cx.on_action(|_: &GoForward, cx| with_shell(cx, |shell, cx| shell.go_forward(cx)));
+    // The screenshot viewer's keys. They do nothing while it is closed.
+    cx.on_action(|_: &Dismiss, cx| with_shell(cx, |shell, cx| shell.dismiss(cx)));
+    cx.on_action(|_: &ZoomIn, cx| with_shell(cx, |shell, cx| shell.lightbox_zoom(1.4, cx)));
+    cx.on_action(|_: &ZoomOut, cx| with_shell(cx, |shell, cx| shell.lightbox_zoom(1.0 / 1.4, cx)));
+    cx.on_action(|_: &ZoomFit, cx| with_shell(cx, |shell, cx| shell.lightbox_fit(cx)));
+    cx.on_action(|_: &StepLeft, cx| with_shell(cx, |shell, cx| if shell.lightbox.is_some() { shell.lightbox_step(false, -1, cx) }));
+    cx.on_action(|_: &StepRight, cx| with_shell(cx, |shell, cx| if shell.lightbox.is_some() { shell.lightbox_step(false, 1, cx) }));
+    cx.on_action(|_: &StepUp, cx| with_window(cx, |shell, window, cx| shell.lightbox_change(-1, window, cx)));
+    cx.on_action(|_: &StepDown, cx| with_window(cx, |shell, window, cx| shell.lightbox_change(1, window, cx)));
+    go_on::<GoOverview>(cx, Page::Overview);
+    go_on::<GoNeeds>(cx, Page::Needs);
+    go_on::<GoTasks>(cx, Page::Tasks);
+    go_on::<GoReview>(cx, Page::Review);
+    go_on::<GoNetwork>(cx, Page::Network);
+    go_on::<GoBoxes>(cx, Page::Boxes);
+    go_on::<GoAccounts>(cx, Page::Accounts);
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-j", AskAgent, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-1", GoOverview, None),
+        KeyBinding::new("cmd-2", GoNeeds, None),
+        KeyBinding::new("cmd-3", GoTasks, None),
+        KeyBinding::new("cmd-4", GoReview, None),
+        KeyBinding::new("cmd-5", GoNetwork, None),
+        KeyBinding::new("cmd-6", GoBoxes, None),
+        KeyBinding::new("cmd-7", GoAccounts, None),
+        KeyBinding::new("cmd-[", GoBack, None),
+        KeyBinding::new("cmd-]", GoForward, None),
+        KeyBinding::new("escape", Dismiss, None),
+        KeyBinding::new("cmd-=", ZoomIn, None),
+        KeyBinding::new("cmd--", ZoomOut, None),
+        KeyBinding::new("cmd-0", ZoomFit, None),
+        KeyBinding::new("left", StepLeft, None),
+        KeyBinding::new("right", StepRight, None),
+        KeyBinding::new("up", StepUp, None),
+        KeyBinding::new("down", StepDown, None),
+    ]);
+    // After the window's own keys: a key both bind, such as an arrow, goes to the text field that has
+    // focus, and to the window only when none has.
+    input::bind_keys(cx);
+    cx.set_menus([
+        Menu::new("co:op").items([MenuItem::action("Close Window", CloseWindow), MenuItem::separator(), MenuItem::action("Quit co:op", Quit)]),
+        Menu::new("View").items([
+            MenuItem::action("Overview", GoOverview),
+            MenuItem::action("Needs You", GoNeeds),
+            MenuItem::action("Tasks", GoTasks),
+            MenuItem::action("Review", GoReview),
+            MenuItem::action("Network", GoNetwork),
+            MenuItem::action("Boxes", GoBoxes),
+            MenuItem::action("Accounts", GoAccounts),
+            MenuItem::separator(),
+            MenuItem::action("Ask an Agent", AskAgent),
+            MenuItem::separator(),
+            MenuItem::action("Back", GoBack),
+            MenuItem::action("Forward", GoForward),
+        ]),
+        Menu::new("Help").items([MenuItem::action("Copy Debug Info", CopyDebugInfo)]),
+    ]);
+}
+
+const HELP: &str = "coop-gui: a window onto co:op
+
+Usage: coop-gui [options] [<project path>...]
+
+  With no paths, shows the projects coop has run in lately.
+
+OPTIONS
+  --demo            start on simulated data
+  --page <name>     overview, needs-you, tasks, review, network, boxes or accounts
+  --size <WxH>      window size, for example 1440x900
+  --shot <file>     render one frame to a PNG and quit
+  --shot-after <s>  seconds to wait before --shot (default 3)
+  --open-task       with --shot: open the first blocked task's detail
+  --scope <p[:a]>   start narrowed to a project, or to one agent in it named
+                    as the rail names it, for example atlas-api:loop
+  --selftest        click through a hidden window on simulated data and
+                    report what worked; exits 1 on a failure
+  --notify-test     post one test notification and quit
+  --answer-test <a> with one project path: answer its first blocked task with
+                    <a> through the window, for real, and report what coop said
+  --land <what>     open the Review page on fork:<project>/<name>,
+                    branch:<project> or commit:<project> (its newest commit
+                    that closed a task); --tab summary, files, checks or
+                    activity
+  --comment <r:t>   with --shot and --land: put comment <t> on diff row <r>;
+                    repeat for more. --compose <r> opens the field on row <r>
+  --box <name>      open the Boxes page with that container's log
+  --hover-block     with --shot: point at a blocked attempt on the chart
+  --land-test <f>   with one project path: merge its fork <f> through the
+                    window, for real, and print what coop said
+  --checks-test <f> with one project path: run the checks of its fork <f>
+                    through the window, and print how the Checks tab reads them
+  --comment-test <t> with one project path: comment <t> on its newest commit
+                    that closed a task and send it, for real, as a task
+  --push-test       with one project path: sign and push its branch through
+                    the window, for real, and print what was printed
+
+KEYS
+  cmd-1 to cmd-7    Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
+  cmd-d             switch between this Mac and simulated data
+  cmd-w, cmd-q      close the window and quit
+";
+
+struct Args {
+    mode: Mode,
+    page: Page,
+    size: (f32, f32),
+    shot: Option<String>,
+    shot_after: f32,
+    open_task: bool,
+    scope: Option<String>,
+    selftest: bool,
+    notify_test: bool,
+    answer_test: Option<String>,
+    comment_test: Option<String>,
+    push_test: bool,
+    land: Option<String>,
+    tab: Option<String>,
+    land_test: Option<String>,
+    checks_test: Option<String>,
+    open_box: Option<String>,
+    hover_block: bool,
+    /// For --shot: comments to place on diff rows, and the row whose comment field is open.
+    comments: Vec<(usize, String)>,
+    compose: Option<usize>,
+    projects: Vec<String>,
+}
+
+fn args() -> Args {
+    let mut a = Args { mode: Mode::Live, page: Page::Overview, size: (1440.0, 900.0), shot: None, shot_after: 3.0, open_task: false, scope: None, selftest: false, notify_test: false, answer_test: None, comment_test: None, push_test: false, land: None, comments: Vec::new(), compose: None, tab: None, land_test: None, checks_test: None, open_box: None, hover_block: false, projects: Vec::new() };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                print!("{HELP}");
+                std::process::exit(0);
+            }
+            "--demo" => a.mode = Mode::Demo,
+            "--open-task" => a.open_task = true,
+            "--scope" => match it.next() {
+                Some(s) => a.scope = Some(s),
+                None => fail("--scope takes a project, or project:agent"),
+            },
+            "--notify-test" => a.notify_test = true,
+            "--land" => match it.next() {
+                Some(spec) => {
+                    a.land = Some(spec);
+                    a.page = Page::Review;
+                }
+                None => fail("--land takes fork:<project>/<name>, branch:<project> or commit:<project>"),
+            },
+            "--box" => match it.next() {
+                Some(name) => {
+                    a.open_box = Some(name);
+                    a.page = Page::Boxes;
+                }
+                None => fail("--box takes part of a container's name"),
+            },
+            "--hover-block" => a.hover_block = true,
+            "--comment" => match it.next().as_deref().and_then(|s| s.split_once(':')).and_then(|(row, text)| row.parse().ok().map(|row| (row, text.to_string()))) {
+                Some(comment) => a.comments.push(comment),
+                None => fail("--comment takes <diff row>:<text>"),
+            },
+            "--compose" => match it.next().and_then(|row| row.parse().ok()) {
+                Some(row) => a.compose = Some(row),
+                None => fail("--compose takes a diff row"),
+            },
+            "--tab" => match it.next() {
+                Some(tab) => a.tab = Some(tab),
+                None => fail("--tab takes summary, files, checks or activity"),
+            },
+            "--land-test" => match it.next() {
+                Some(fork) => a.land_test = Some(fork),
+                None => fail("--land-test takes a fork's name"),
+            },
+            "--checks-test" => match it.next() {
+                Some(fork) => a.checks_test = Some(fork),
+                None => fail("--checks-test takes a fork's name"),
+            },
+            "--answer-test" => match it.next() {
+                Some(text) => a.answer_test = Some(text),
+                None => fail("--answer-test takes the answer to send"),
+            },
+            "--comment-test" => match it.next() {
+                Some(text) => a.comment_test = Some(text),
+                None => fail("--comment-test takes the comment to send"),
+            },
+            "--push-test" => a.push_test = true,
+            "--selftest" => {
+                a.selftest = true;
+                a.mode = Mode::Demo;
+                a.size = (1440.0, 900.0);
+            }
+            "--page" => match it.next().as_deref().and_then(Page::parse) {
+                Some(p) => a.page = p,
+                None => fail("--page takes overview, needs-you, tasks, review, network, boxes or accounts"),
+            },
+            "--size" => match it.next().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
+                Some(s) => a.size = s,
+                None => fail("--size takes WxH, for example 1440x900"),
+            },
+            "--shot" => match it.next() {
+                Some(p) => a.shot = Some(p),
+                None => fail("--shot takes a file path"),
+            },
+            "--shot-after" => match it.next().and_then(|s| s.parse().ok()) {
+                Some(s) => a.shot_after = s,
+                None => fail("--shot-after takes seconds"),
+            },
+            flag if flag.starts_with('-') => fail(&format!("unknown option {flag}")),
+            path => a.projects.push(path.to_string()),
+        }
+    }
+    a
+}
+
+fn fail(msg: &str) -> ! {
+    eprintln!("coop-gui: {msg}\n\n{HELP}");
+    std::process::exit(2);
+}
+
+fn main() {
+    // `--approve-probe <dir> <y|n|close>` checks the approval session against a real coop, with no window.
+    let probe: Vec<String> = std::env::args().collect();
+    if probe.get(1).map(String::as_str) == Some("--approve-probe") {
+        std::process::exit(approve::probe(probe.get(2).map(String::as_str).unwrap_or("."), probe.get(3).map(String::as_str).unwrap_or("n")));
+    }
+    // `--acp-probe <dir> <coop args...>` opens an agent session in a folder and closes it, with
+    // no window and no message, so no model is called. It proves the agent starts and answers.
+    // COOP_GUI_PROBE_SAY gives it one message to send, which does call the model.
+    // `--thread-probe <dir> <file> <message>...` holds a conversation in a folder with no
+    // window: each message is sent, and the agent is ended and started again between them, so
+    // the second answer shows whether the session reopened.
+    // `--force-close-probe <dir> <id>` closes a task as it stands, as the window's "Close anyway"
+    // does on its confirming press, with no window. For a scratch repo only.
+    if probe.get(1).map(String::as_str) == Some("--force-close-probe") {
+        let (dir, id) = (probe.get(2).cloned().unwrap_or_default(), probe.get(3).cloned().unwrap_or_default());
+        ui::fill_state_template(&dir, &id);
+        let argv = ui::force_close_argv(&id);
+        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).current_dir(&dir).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).output().expect("run");
+        println!("{}", model::command_failure(&out.stdout, &out.stderr).unwrap_or_default());
+        std::process::exit(out.status.code().unwrap_or(1));
+    }
+    if probe.get(1).map(String::as_str) == Some("--thread-probe") {
+        let (dir, file) = (probe.get(2).cloned().unwrap_or_default(), probe.get(3).cloned().unwrap_or_default());
+        // COOP_GUI_PROBE_SWITCH names another agent: it takes the conversation over from the
+        // second message on, as a change in the window's agent picker does.
+        let switch = std::env::var("COOP_GUI_PROBE_SWITCH").ok();
+        for (n, said) in probe.iter().skip(4).enumerate() {
+            let thread = acp::Thread::open(acp::Spec { dir: dir.clone(), argv: vec!["coop".into(), "acp".into()], brief: std::env::var("COOP_GUI_PROBE_BRIEF").unwrap_or_else(|_| "Answer in one short sentence.".into()), file: file.clone() });
+            // COOP_GUI_PROBE_REOPEN names another agent too, but as a restart of the window finds
+            // it: the saved conversation is opened with the new agent already named.
+            let thread = match std::env::var("COOP_GUI_PROBE_REOPEN").ok().filter(|_| n == 1) {
+                Some(to) => {
+                    let mut spec = thread.spec.clone();
+                    spec.argv.push(to);
+                    acp::Thread::open(spec)
+                }
+                None => thread,
+            };
+            let thread = match switch.as_ref().filter(|_| n == 1) {
+                Some(to) => {
+                    let mut spec = thread.spec.clone();
+                    spec.argv.push(to.clone());
+                    acp::Thread::hand_over(&thread, spec, to)
+                }
+                None => thread,
+            };
+            thread.send(said.clone());
+            while thread.busy() {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            for item in thread.items() {
+                match item {
+                    acp::Item::You(t) => println!("you: {t}"),
+                    acp::Item::Agent(t) => println!("agent: {t}"),
+                    acp::Item::Tool(t) => println!("tool: {t}"),
+                    acp::Item::Note(t) => println!("note: {t}"),
+                    acp::Item::Coop(t) => println!("coop: {t}"),
+                }
+            }
+            if let acp::State::Failed(why) = thread.state() {
+                println!("failed: {why}");
+                std::process::exit(1);
+            }
+            thread.close();
+            println!("--");
+            std::thread::sleep(Duration::from_secs(8));
+        }
+        std::process::exit(0);
+    }
+    if probe.get(1).map(String::as_str) == Some("--acp-probe") {
+        let dir = probe.get(2).cloned().unwrap_or_else(|| ".".into());
+        let argv: Vec<String> = std::iter::once("coop".to_string()).chain(probe.iter().skip(3).cloned()).collect();
+        let chat = acp::send(dir.clone(), argv, dir, std::env::var("COOP_GUI_PROBE_SAY").unwrap_or_default(), || {});
+        while chat.running() {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        for line in chat.lines.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            println!("{line}");
+        }
+        std::process::exit(match chat.stage() {
+            acp::Stage::Done => 0,
+            acp::Stage::Failed(why) => {
+                println!("failed: {why}");
+                1
+            }
+            _ => 2,
+        });
+    }
+    let args = args();
+    let live = Arc::new(Shared::default());
+    let demo = Arc::new(Shared::default());
+    demo::spawn(demo.clone());
+    live::spawn(live.clone(), args.projects.clone());
+
+    application().with_assets(theme::Assets).run(move |cx: &mut App| {
+        if let Err(err) = cx.text_system().add_fonts(theme::fonts()) {
+            eprintln!("coop-gui: could not load the bundled fonts: {err:#}");
+        }
+        // A start with no arguments is a person opening the app: it shows what it showed last,
+        // where it was on screen.
+        let remember = std::env::args().len() == 1;
+        let last: Vec<f32> = if remember { std::fs::read_to_string(live::state_file()).unwrap_or_default().lines().find_map(|l| l.strip_prefix("window=").map(|w| w.split(',').filter_map(|n| n.parse().ok()).collect())).unwrap_or_default() } else { Vec::new() };
+        let bounds = match last[..] {
+            [x, y, w, h] if w >= 1180.0 && h >= 720.0 => Bounds::new(point(px(x), px(y)), size(px(w), px(h))),
+            _ => Bounds::centered(None, size(px(args.size.0), px(args.size.1)), cx),
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions { title: Some("co:op".into()), appears_transparent: true, traffic_light_position: Some(point(px(18.), px(18.))) }),
+            window_min_size: Some(size(px(1180.), px(720.))),
+            show: args.shot.is_none() && !args.selftest && args.answer_test.is_none() && args.land_test.is_none() && args.comment_test.is_none() && !args.push_test && args.checks_test.is_none(),
+            focus: args.shot.is_none() && !args.selftest && args.answer_test.is_none() && args.land_test.is_none() && args.comment_test.is_none() && !args.push_test && args.checks_test.is_none(),
+            ..Default::default()
+        };
+        let (mode, page, shot, shot_after, open_task, selftest, scope, notify_test, answer_test) = (args.mode, args.page, args.shot.clone(), args.shot_after, args.open_task, args.selftest, args.scope.clone(), args.notify_test, args.answer_test.clone());
+        let (land, tab, land_test, open_box, hover_block) = (args.land.clone(), args.tab.clone(), args.land_test.clone(), args.open_box.clone(), args.hover_block);
+        let checks_test = args.checks_test.clone();
+        let (comments, compose, comment_test, push_test) = (args.comments.clone(), args.compose, args.comment_test.clone(), args.push_test);
+        let window = cx.open_window(options, move |_, cx| cx.new(|cx| Shell::new(live, demo, mode, page, cx)));
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        menus_and_keys(cx);
+        // The name macOS shows on a notification from this app.
+        cx.set_app_identity("com.dryga.coop.gui", "co:op");
+        cx.spawn(async move |cx| {
+            let window = match window.await {
+                Ok(w) => w,
+                Err(err) => {
+                    eprintln!("coop-gui: could not open a window: {err:#}");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
+            cx.update(|cx| cx.set_global(Main(window)));
+            if remember {
+                let _ = window.update(cx, |shell, _, cx| shell.restore_last(cx));
+            }
+            if notify_test {
+                cx.update(|cx| cx.show_system_notification(gpui::SystemNotification { tag: "coop-gui-test".into(), title: "co:op can notify you".into(), body: "This is the test notification. A real one names what is waiting for you.".into(), actions: Vec::new() }));
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                cx.update(|cx| cx.quit());
+                return;
+            }
+            if let Some(fork) = checks_test {
+                let ok = land_for_real(window, fork, model::OpKind::Checks, cx).await;
+                cx.update(|cx| cx.quit());
+                std::process::exit(if ok { 0 } else { 1 });
+            }
+            if let Some(fork) = land_test {
+                let ok = land_for_real(window, fork, model::OpKind::Merge, cx).await;
+                cx.update(|cx| cx.quit());
+                std::process::exit(if ok { 0 } else { 1 });
+            }
+            if let Some(answer) = answer_test {
+                // "@work-here" has the first todo task's agent do the task in the project folder.
+                let ok = if answer == "@work-here" { work_for_real(window, cx).await } else { answer_for_real(window, answer, cx).await };
+                cx.update(|cx| cx.quit());
+                std::process::exit(if ok { 0 } else { 1 });
+            }
+            if let Some(text) = comment_test {
+                let ok = comment_for_real(window, text, cx).await;
+                cx.update(|cx| cx.quit());
+                std::process::exit(if ok { 0 } else { 1 });
+            }
+            if push_test {
+                let ok = push_for_real(window, cx).await;
+                cx.update(|cx| cx.quit());
+                std::process::exit(if ok { 0 } else { 1 });
+            }
+            if selftest {
+                let ok = self_test(window, cx).await;
+                cx.update(|cx| cx.quit());
+                std::process::exit(if ok { 0 } else { 1 });
+            }
+            if page == Page::Review {
+                cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 600 } else { 9000 })).await;
+                let _ = window.update(cx, |shell, _, cx| {
+                    match land.as_deref().and_then(|spec| spec.split_once(':')) {
+                        Some(("fork", rest)) => {
+                            if let Some((project, name)) = rest.split_once('/') {
+                                shell.open_fork(project, name, cx);
+                            }
+                        }
+                        Some(("branch", project)) => shell.open_branch(project, cx),
+                        Some(("commit", project)) => {
+                            let sha = shell.shared().world.lock().ok().and_then(|w| w.shipped.iter().find(|c| c.project == project).map(|c| c.sha.clone()));
+                            match sha {
+                                Some(sha) => shell.open_commit(project, &sha, cx),
+                                None => shell.go(Page::Review, cx),
+                            }
+                        }
+                        _ => shell.go(Page::Review, cx),
+                    }
+                    shell.tab = match tab.as_deref() {
+                        Some("files") => ui::Tab::Files,
+                        Some("checks") => ui::Tab::Checks,
+                        Some("activity") => ui::Tab::Activity,
+                        _ => shell.tab,
+                    };
+                });
+            }
+            if !comments.is_empty() || compose.is_some() {
+                // The diff has to be read before a comment can name its line.
+                cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 300 } else { 4000 })).await;
+                let _ = window.update(cx, |shell, _, cx| {
+                    for (row, text) in comments {
+                        shell.composing = Some(row);
+                        shell.comment_input.update(cx, |input, cx| input.set_text(&text, cx));
+                        shell.add_comment(cx);
+                    }
+                    shell.composing = compose;
+                    cx.notify();
+                });
+            }
+            if let Some(part) = open_box {
+                cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 600 } else { 9000 })).await;
+                let _ = window.update(cx, |shell, _, cx| {
+                    let found = shell.shared().world.lock().ok().and_then(|w| w.boxes.iter().find(|b| b.container.contains(&part)).map(|b| (b.container.clone(), b.role.clone())));
+                    if let Some((container, role)) = found {
+                        shell.open_log(&container, &role, cx);
+                    }
+                });
+            }
+            if let Some(scope) = scope {
+                // The agents are known once the first data has arrived.
+                cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 600 } else { 6000 })).await;
+                let _ = window.update(cx, |shell, _, cx| shell.scope_by_name(&scope, cx));
+            }
+            let Some(path) = shot else {
+                cx.update(|cx| cx.activate(true));
+                return;
+            };
+            cx.background_executor().timer(Duration::from_secs_f32(shot_after)).await;
+            if open_task {
+                let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+            }
+            // COOP_GUI_TASKS sets up the Tasks page for a shot: "group=project,backlog,new,open=<title part>".
+            if let Ok(spec) = std::env::var("COOP_GUI_TASKS") {
+                let _ = window.update(cx, |shell, window, cx| {
+                    for part in spec.split(',') {
+                        match part.split_once('=').unwrap_or((part, "")) {
+                            ("group", "project") => shell.task_group = model::TaskGroup::Project,
+                            ("group", "label") => shell.task_group = model::TaskGroup::Label,
+                            ("group", "timeline") => shell.task_group = model::TaskGroup::Timeline,
+                            ("days", n) => shell.timeline_days = n.parse().unwrap_or(7),
+                            // The timeline moved by some days and zoomed by a factor.
+                            ("pan", n) => shell.timeline_pan = n.parse().unwrap_or(0.0),
+                            ("zoom", n) => shell.timeline_scale = n.parse().unwrap_or(1.0),
+                            ("backlog", _) => shell.show_backlog = true,
+                            // The console after a command that printed a few lines. Live mode only.
+                            ("console", _) => shell.console("Loop · Say hi", "/tmp", &["sh".to_string(), "-c".to_string(), std::env::var("COOP_GUI_CONSOLE_CMD").unwrap_or_else(|_| "echo first line; seq 1 30; echo a long line that should wrap when the window is narrow enough to need it: the quick brown fox jumps over the lazy dog again and again and again and again and again and again and again and again and again and again".to_string())], false, cx),
+                            ("discard", _) => shell.confirm_discard = true,
+                            // The drawer with a project's conversation.
+                            ("agent", _) => {
+                                shell.show_agent("atlas-api", cx);
+                                if let Some(t) = shell.project_threads.get("atlas-api") {
+                                    t.push(acp::Item::You("What is stuck?".into()));
+                                    t.push(acp::Item::Tool("tasks_list".into()));
+                                    t.push(acp::Item::Agent("Two tasks wait for your answer, and the csv-export fork failed its checks.".into()));
+                                }
+                            }
+                            // Several cards picked: "pick=todo" two todo tasks, "pick=mixed" one with an idea.
+                            ("pick", kind) => {
+                                let found = {
+                                    let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                                    world.projects.iter().find(|p| p.tasks.iter().filter(|t| t.state == model::TaskState::Todo).count() >= 2 && !p.backlog.is_empty()).map(|p| {
+                                        let mut ids: Vec<(String, String)> = p.tasks.iter().filter(|t| t.state == model::TaskState::Todo).take(2).map(|t| (p.name.clone(), t.id.clone())).collect();
+                                        if kind == "mixed" {
+                                            ids[1] = (p.name.clone(), p.backlog[0].id.clone());
+                                        }
+                                        ids
+                                    })
+                                };
+                                for (project, id) in found.unwrap_or_default() {
+                                    shell.pick_task(&project, &id, cx);
+                                }
+                            }
+                            // The open task with a conversation under way.
+                            ("thread", stage) => {
+                                let (up, stage) = (stage.ends_with("-up"), stage.trim_end_matches("-up"));
+                                if let Some(key) = shell.task.clone() {
+                                    use acp::{Item, State};
+                                    let mut said = vec![Item::You("Is option B safe if two workers close at once?".into()), Item::Tool("Read task.md".into()), Item::Tool("Read decision.md".into()), Item::Tool("grep -n lease internal/tasks".into()), Item::Agent("Yes. The lease is taken before the close, so the second worker is refused.\n\n- Option A needs a new lock file.\n- Option B reuses the lease.\n\nI would pick **B**. The config would read:\n\n```yaml\nchecks:\n  - name: static\n    run: make check-static\n```\n\nThe old line keeps working.".into()), Item::You("Show me every kind of block.".into()), Item::Agent(std::env::var("COOP_GUI_MD").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "## Sample\n\n**Bold**, *italic*, ~~gone~~, `code` and a [link](https://example.com).\n\n> A quote.\n\n- [x] Done\n- [ ] Open\n\n| State | Count |\n|:--|--:|\n| Todo | 1 |\n\n```diff\n- old\n+ new\n```".to_string())), Item::Note("Changed in the checkout during this answer: src/export.rs".into()), Item::You("Add that to the task's approach, and see [@before.png](shots/before.png) for the old look.".into())];
+                                    // A reply given to look at stays the last thing said, so its question can be answered.
+                                    if std::env::var("COOP_GUI_MD").is_ok() {
+                                        said.truncate(said.len() - 2);
+                                    }
+                                    // What the person said to it, for an answered question.
+                                    if let Some(reply) = std::env::var("COOP_GUI_REPLY").ok().and_then(|f| std::fs::read_to_string(f).ok()) {
+                                        said.push(Item::You(reply.trim().to_string()));
+                                        said.push(Item::Agent("Noted.".into()));
+                                    }
+                                    // A second reply after it, for what two replies with the same parts do.
+                                    if let Some(after) = std::env::var("COOP_GUI_MD_AFTER").ok().and_then(|f| std::fs::read_to_string(f).ok()) {
+                                        said.push(Item::You("Again.".into()));
+                                        said.push(Item::Agent(after));
+                                    }
+                                    let state = match stage { "starting" => State::Starting, "failed" => State::Failed("No provider is signed in".into()), "waiting" => State::Waiting, _ => State::Working };
+                                    let thread = acp::Thread::shown(said, state);
+                                    thread.set_detail(3, "**Ran**\n\n```sh\ngrep -n lease internal/tasks\n```\n\n**Result**\n\n```\ninternal/tasks/lease.go:12:func takeLease(dir string) (*Lease, error) {\ninternal/tasks/close.go:48:\tlease, err := takeLease(dir)\n```");
+                                    thread.set_detail(2, "**Result**\n\n`decision.md`\n\n```diff\n- Option B: reuse the lease\n+ Option B: reuse the lease (picked)\n```");
+                                    if stage == "working" {
+                                        thread.show_plan(vec![("Read the task and the decision".into(), 2), ("Compare the two options".into(), 1), ("Write the recommendation".into(), 0)]);
+                                        shell.attach_to_message(vec!["/tmp/before.png".into()], cx);
+                                        shell.thread_input.update(cx, |f, cx| f.insert("why can I not select text there?", cx));
+                                    }
+                                    shell.threads.insert(key, thread);
+                                    shell.thread_follow.set(true);
+                                    // "thread=waiting-up": the same, read from a little above its end.
+                                    if up {
+                                        shell.thread_follow.set(false);
+                                        shell.scroll("task-body").handle.set_offset(gpui::point(gpui::px(0.), gpui::px(-1150.)));
+                                    }
+                                    shell.thread_drawn.set(u64::MAX);
+                                }
+                            }
+                            // The open fork's agent at one stage of answering comments.
+                            ("chat", stage) => {
+                                if let Some(ui::Landing::Fork { project, name }) = shell.landing.clone() {
+                                    let said = ["I read the two comments on src/export.rs.", "▸ Read src/export.rs", "▸ Edit src/export.rs", "▸ go test ./...", "The retry loop now stops after five attempts, and the test covers the sixth.", "▸ git commit -m \"Stop the export retry after five attempts\""];
+                                    use acp::{Item, State};
+                                    let items: Vec<Item> = std::iter::once(Item::You("Two comments on src/export.rs: stop the retry loop after five tries, and name the constant.".into())).chain(said.iter().map(|l| match l.strip_prefix("▸ ") { Some(t) => Item::Tool(t.to_string()), None => Item::Agent(l.to_string()) })).collect();
+                                    let thread = match stage {
+                                        "starting" => acp::Thread::shown(items[..1].to_vec(), State::Starting),
+                                        "failed" => acp::Thread::shown(items[..1].to_vec(), State::Failed("No fork named \"csv-export\"".into())),
+                                        "done" => acp::Thread::shown(items, State::Waiting),
+                                        _ => acp::Thread::shown(items[..5].to_vec(), State::Working),
+                                    };
+                                    shell.fork_threads.insert((project, name), thread);
+                                    shell.tab = ui::Tab::Activity;
+                                }
+                            }
+                            // Every session on the Boxes page with its containers listed.
+                            ("boxes-open", _) => {
+                                let all: Vec<String> = shell.shared().world.lock().map(|w| w.boxes.iter().map(|b| b.container.clone()).collect()).unwrap_or_default();
+                                shell.box_open.extend(all);
+                            }
+                            // The nth recorded run open beside the Network page.
+                            ("record", n) => {
+                                let run = shell.shared().world.lock().ok().and_then(|w| w.net.runs.get(n.parse::<usize>().unwrap_or(0)).map(|r| (r.project.clone(), r.id.clone())));
+                                if let Some((project, id)) = run {
+                                    shell.open_record(&project, &id, cx);
+                                }
+                            }
+                            // The open diff: the nth file marked as viewed or folded, lines a-b
+                            // marked for one comment, the review menu with a note typed in it.
+                            ("viewed", n) | ("fold", n) => {
+                                let path = shell.open_files().get(n.parse::<usize>().unwrap_or(0)).map(|f| f.path.clone());
+                                if let Some(path) = path {
+                                    if part.starts_with("viewed") { shell.toggle_viewed(&path, cx) } else { shell.toggle_fold(&path, cx) }
+                                }
+                            }
+                            ("span", rows) => {
+                                if let Some((a, b)) = rows.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
+                                    shell.comment_span(a, b, window, cx);
+                                }
+                            }
+                            ("review", note) => {
+                                shell.review_note.update(cx, |input, cx| input.set_text(note, cx));
+                                shell.run_menu = Some("review");
+                            }
+                            ("approval", project) => shell.open_approval(project, cx),
+                            ("blocked", at) => {
+                                let (project, host) = at.split_once(':').unwrap_or((at, ""));
+                                shell.open_blocked(project, host, cx)
+                            }
+                            // The panel as it is before coop approve has printed anything.
+                            ("approval-wait", project) => {
+                                shell.open_approval(project, cx);
+                                shell.approve = Some(approve::Session::simulated(project, String::new()));
+                            }
+                            ("new", _) => shell.start_task(window, cx),
+                            ("open", title) => shell.open_task_titled(title, cx),
+                            ("attach", list) => shell.attach(list.split(';').map(std::path::PathBuf::from).collect(), cx),
+                            // "tag=<file>;<file>": files tagged in the open task's message box.
+                            ("tag", list) => shell.attach_to_message(list.split(';').map(std::path::PathBuf::from).collect(), cx),
+                            ("title", text) => shell.create_inputs[0].update(cx, |i, cx| i.set_text(text, cx)),
+                            ("context", text) => shell.create_inputs[1].update(cx, |i, cx| i.set_text(text, cx)),
+                            ("subtask", text) => shell.create_subtasks.push(text.to_string()),
+                            ("create", _) => shell.create_task(cx),
+                            ("lightbox", n) => {
+                                let shots = shell.docs.as_ref().map(|d| d.shots.clone()).unwrap_or_default();
+                                shell.open_lightbox(shots, n.parse().unwrap_or(0), cx);
+                            }
+                            // The viewer on the files named, then "compare" and "zoom=<times>" for a shot.
+                            // A box drawn on the open picture, waiting for its comment.
+                            ("note", _) => {
+                                if let Some(view) = shell.lightbox.as_mut() {
+                                    view.about.get_or_insert((false, "atlas-api".into(), "x".into()));
+                                    view.noting = true;
+                                    view.mark = Some((300.0, 200.0, 900.0, 520.0));
+                                }
+                            }
+                            ("shots", list) => shell.open_lightbox(list.split(';').map(String::from).collect(), 0, cx),
+                            ("compare", _) => shell.lightbox_compare(cx),
+                            ("swipe", _) => shell.lightbox_swipe(true, cx),
+                            // One of the run bar's menus, open: agent, model or options.
+                            ("run-menu", which) => {
+                                let menu = match which {
+                                    "model" => "model",
+                                    "options" => "options",
+                                    "push" => "push",
+                                    _ => "agent",
+                                };
+                                shell.toggle_run_menu(menu, "", cx);
+                            }
+                            // The comparison is made here and now, then the view goes to change n.
+                            ("change", n) => {
+                                let steps: usize = n.parse().unwrap_or(1);
+                                if let Some(view) = shell.lightbox.as_mut() {
+                                    if let Some((a, b)) = view.pair() {
+                                        view.diff = Some(views::lightbox::Diff { result: Some(views::lightbox::compare(&a, &b)), a, b });
+                                    }
+                                }
+                                // After a frame, so the view knows its pane's size.
+                                cx.spawn(async move |this, cx| {
+                                    cx.background_executor().timer(Duration::from_millis(700)).await;
+                                    let _ = this.update(cx, |shell, cx| {
+                                        if let Some(view) = shell.lightbox.as_mut() {
+                                            (0..steps).for_each(|_| view.go_change(1, 2.0));
+                                        }
+                                        cx.notify();
+                                    });
+                                })
+                                .detach();
+                            }
+                            // The open task with the artifacts named.
+                            ("files", list) => {
+                                let files: Vec<String> = list.split(';').map(String::from).collect();
+                                if let Some(docs) = shell.docs.as_mut() {
+                                    docs.files = files.clone();
+                                }
+                                shell.want_thumbs(files, cx);
+                            }
+                            // A fork's Summary with the pictures named.
+                            ("fork-shots", list) => shell.fork_shots = list.split(';').map(String::from).collect(),
+                            ("zoom", by) => shell.lightbox_zoom(by.parse().unwrap_or(2.0), cx),
+                            // "answer=<file>": the file's text goes into a blocked task's answer field.
+                            ("answer", file) => shell.use_as_answer(&std::fs::read_to_string(file).unwrap_or_default(), window, cx),
+                            ("label", typed) => {
+                                shell.label_input.update(cx, |i, cx| i.set_text(typed, cx));
+                                let focus = gpui::Focusable::focus_handle(shell.label_input.read(cx), cx);
+                                window.focus(&focus, cx);
+                            }
+                            _ => {}
+                        }
+                    }
+                    cx.notify();
+                });
+                cx.background_executor().timer(Duration::from_millis(600)).await;
+            }
+            // An invisible window draws no frames on its own. Draw one to start
+            // the image loads, then draw the frame that is captured.
+            let any: gpui::AnyWindowHandle = window.into();
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            // "hover=<x>x<y>" in COOP_GUI_TASKS: the pointer rests there long enough for a tooltip.
+            if let Some((x, y)) = std::env::var("COOP_GUI_TASKS").ok().and_then(|v| v.split(',').find_map(|k| k.strip_prefix("hover=").and_then(|at| at.split_once('x')).and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))))) {
+                let _ = cx.update_window(any, |_, window, cx| {
+                    window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: gpui::point(gpui::px(x), gpui::px(y)), pressed_button: None, modifiers: Default::default() }), cx);
+                });
+                cx.background_executor().timer(Duration::from_millis(900)).await;
+            }
+            // "click=<x>x<y>" in COOP_GUI_TASKS, any number of times: a click at each point in turn.
+            for (x, y) in std::env::var("COOP_GUI_TASKS").ok().into_iter().flat_map(|v| v.split(',').filter_map(|k| k.strip_prefix("click=").and_then(|at| at.split_once('x')).and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)))).collect::<Vec<_>>()) {
+                let at = gpui::point(gpui::px(x), gpui::px(y));
+                let _ = cx.update_window(any, |_, window, cx| {
+                    window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() }), cx);
+                    window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1, first_mouse: false }), cx);
+                });
+                // As a hand does it: the button comes up a moment after it went down, with a frame between.
+                cx.background_executor().timer(Duration::from_millis(40)).await;
+                let _ = cx.update_window(any, |_, window, cx| {
+                    window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1 }), cx);
+                });
+                cx.background_executor().timer(Duration::from_millis(std::env::var("COOP_GUI_CLICK_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(500))).await;
+                let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            }
+            // "grow" in COOP_GUI_TASKS: the open task's text gets longer after it was drawn, as when
+            // an agent edits the task while its conversation is being read.
+            if std::env::var("COOP_GUI_TASKS").is_ok_and(|v| v.split(',').any(|k| k == "grow")) {
+                let _ = window.update(cx, |shell, _, cx| {
+                    if let Some(docs) = shell.docs.as_mut() {
+                        docs.task.push_str("\n\nA line the agent added.\n\nAnother one.\n\nAnd a third, so the page above the conversation is taller.\n");
+                    }
+                    cx.notify();
+                });
+                for _ in 0..3 {
+                    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+                    cx.background_executor().timer(Duration::from_millis(120)).await;
+                }
+            }
+            if hover_block {
+                if let Some(at) = window.update(cx, |shell, _, _| blocked_mark(shell)).ok().flatten() {
+                    let _ = cx.update_window(any, |_, window, cx| {
+                        window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() }), cx);
+                    });
+                }
+            }
+            let result = cx.update_window(any, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                capture(window)
+            });
+            match result {
+                Ok(Ok(image)) => match image.save(&path) {
+                    Ok(()) => println!("{path} {}x{}", image.width(), image.height()),
+                    Err(err) => eprintln!("coop-gui: could not write {path}: {err}"),
+                },
+                Ok(Err(err)) => eprintln!("coop-gui: could not render the frame: {err:#}"),
+                Err(err) => eprintln!("coop-gui: the window closed before the shot: {err:#}"),
+            }
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+}
+
+#[cfg(feature = "shots")]
+fn capture(window: &mut gpui::Window) -> anyhow::Result<image::RgbaImage> {
+    window.render_to_image()
+}
+
+#[cfg(not(feature = "shots"))]
+fn capture(_window: &mut gpui::Window) -> anyhow::Result<image::RgbaImage> {
+    anyhow::bail!("this build has no off-screen renderer; build with the shots feature")
+}
+
+/// Sends real mouse and key events into the hidden window and checks what the
+/// view did with them. Positions assume the 1440x900 layout on simulated data.
+async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool {
+    use gpui::{KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+
+    let any: gpui::AnyWindowHandle = window.into();
+    cx.background_executor().timer(Duration::from_millis(1500)).await;
+    let send = |cx: &mut gpui::AsyncApp, events: Vec<PlatformInput>| {
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            for event in events {
+                window.dispatch_event(event, cx);
+            }
+            window.draw(cx).clear(cx);
+        });
+    };
+    let click = |cx: &mut gpui::AsyncApp, x: f32, y: f32| {
+        let position = point(px(x), px(y));
+        let modifiers = Modifiers::default();
+        send(
+            cx,
+            vec![
+                PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }),
+                PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }),
+                PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }),
+            ],
+        );
+    };
+    let key = |cx: &mut gpui::AsyncApp, stroke: &'static str| {
+        if let Ok(keystroke) = Keystroke::parse(stroke) {
+            send(cx, vec![PlatformInput::KeyDown(KeyDownEvent { keystroke, is_held: false, prefer_character_input: false })]);
+        }
+    };
+    let state = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| (shell.page, shell.task.is_some(), shell.mode == Mode::Demo, shell.toast.is_some())).unwrap_or((Page::Overview, false, true, false));
+    let scope = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.scope.clone()).unwrap_or_default();
+
+    // With COOP_GUI_SNAPS set to a folder, the test saves what the window
+    // showed at each named point, to see why a click missed.
+    let snap = |cx: &mut gpui::AsyncApp, name: &str| {
+        if let Ok(dir) = std::env::var("COOP_GUI_SNAPS") {
+            if let Ok(Ok(image)) = cx.update_window(any, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                capture(window)
+            }) {
+                let _ = image.save(format!("{dir}/{name}.png"));
+            }
+        }
+    };
+    let mut failed = 0;
+    let mut check = |name: &str, ok: bool| {
+        println!("{}  {name}", if ok { "ok  " } else { "FAIL" });
+        if !ok {
+            failed += 1;
+        }
+    };
+
+    let ticks = window.update(cx, |shell, _, _| shell.ticks).unwrap_or(0);
+    check("the repaint timer runs", ticks >= 5);
+    let wrong = markdown::selftest();
+    if !wrong.is_empty() {
+        println!("     markdown: {}", wrong.join(", "));
+    }
+    check("markdown is cut into the right blocks", wrong.is_empty());
+    // Drag the fourth project onto the first: it takes the place above it.
+    {
+        let names = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.shared().world.lock().map(|w| w.projects.iter().map(|p| p.name.clone()).collect::<Vec<_>>()).unwrap_or_default()).unwrap_or_default();
+        let before = names(cx);
+        let (from, mid, to, modifiers) = (gpui::point(gpui::px(70.), gpui::px(626.)), gpui::point(gpui::px(74.), gpui::px(560.)), gpui::point(gpui::px(70.), gpui::px(426.)), Modifiers::default());
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }), PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers, click_count: 1, first_mouse: false })]);
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position: mid, pressed_button: Some(MouseButton::Left), modifiers })]);
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), modifiers })]);
+        snap(cx, "project-drag");
+        send(cx, vec![PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers, click_count: 1 })]);
+        let after = names(cx);
+        check("a project row dragged onto another takes the place above it", before.len() >= 4 && after.first() == before.get(3) && after.get(1) == before.first());
+        let _ = window.update(cx, |shell, _, cx| shell.move_project(&before[3], None, cx));
+        check("a project moved to the end is last", names(cx) == before);
+        let _ = window.update(cx, |shell, _, cx| shell.set_scope(None, None, cx));
+    }
+    click(cx, 988.0, 131.0);
+    check("the Shipped today tile opens the Review page", state(cx).0 == Page::Review);
+    key(cx, "cmd-1");
+    click(cx, 1171.0, 754.0);
+    snap(cx, "limit-row");
+    check("an account's limit on the Overview opens the Accounts page", state(cx).0 == Page::Accounts);
+    key(cx, "cmd-1");
+    check("cmd-1 returns to the Overview", state(cx).0 == Page::Overview);
+    key(cx, "cmd-3");
+    key(cx, "cmd-4");
+    key(cx, "cmd-[");
+    check("cmd-[ goes back to the page before", state(cx).0 == Page::Tasks);
+    key(cx, "cmd-]");
+    check("cmd-] goes forward again", state(cx).0 == Page::Review);
+    // Dropping a card: a todo task is parked in the backlog, and an idea is promoted back.
+    let place = |cx: &mut gpui::AsyncApp, id: &str| {
+        let id = id.to_string();
+        window
+            .update(cx, |shell, _, _| {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.projects.iter().find_map(|p| if p.backlog.iter().any(|t| t.id == id) { Some("backlog") } else if p.tasks.iter().any(|t| t.id == id && t.state == model::TaskState::Todo) { Some("todo") } else { None })
+            })
+            .ok()
+            .flatten()
+    };
+    let queued = window
+        .update(cx, |shell, _, _| {
+            let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.projects.iter().find_map(|p| p.tasks.iter().find(|t| t.state == model::TaskState::Todo).map(|t| (p.name.clone(), t.id.clone())))
+        })
+        .ok()
+        .flatten();
+    if let Some((project, id)) = queued {
+        let _ = window.update(cx, |shell, _, cx| shell.park(&project, &id, cx));
+        check("a todo task dropped on the backlog is parked there", place(cx, &id) == Some("backlog"));
+        let _ = window.update(cx, |shell, _, cx| shell.promote(&project, &id, cx));
+        check("an idea dropped on Todo is promoted", place(cx, &id) == Some("todo"));
+    } else {
+        check("the simulated queue has a todo task to drag", false);
+    }
+
+    // The screenshot viewer: a before and after pair compares with before on the left, and
+    // escape closes it.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.open_lightbox(vec!["/x/after-login.png".into(), "/x/other.png".into(), "/x/before-login.png".into()], 0, cx);
+        shell.lightbox_compare(cx);
+    });
+    let sides = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| (v.at, v.other))).ok().flatten();
+    check("comparing an after picture puts its before on the left", sides == Some((2, Some(0))));
+    // A view's folder: before.png, then numbered results. A result is compared with before.
+    let folder: Vec<String> = ["/t/screenshots/login/before.png", "/t/screenshots/login/v1.png", "/t/screenshots/login/v10.png", "/t/screenshots/login/v2.png", "/t/screenshots/wide.png"].map(String::from).to_vec();
+    let (views, alone) = model::shot_views(&folder);
+    check("a view's folder reads as before and its results in number order", views.len() == 1 && views[0].what == "login" && views[0].before.as_deref() == Some("/t/screenshots/login/before.png") && views[0].versions.last().map(String::as_str) == Some("/t/screenshots/login/v10.png") && alone == vec!["/t/screenshots/wide.png".to_string()]);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.open_lightbox(views[0].all(), 3, cx);
+        shell.lightbox_compare(cx);
+    });
+    let sides = window.update(cx, |shell, _, _| shell.lightbox.as_ref().and_then(|v| v.pair())).ok().flatten();
+    check("the current result is compared with the picture from before", sides == Some(("/t/screenshots/login/before.png".to_string(), "/t/screenshots/login/v10.png".to_string())));
+    // Two pictures that differ in two places far apart, one of them two marks close together.
+    let dir = std::env::temp_dir().join(format!("coop-gui-diff-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let mut one = image::RgbaImage::from_pixel(400, 300, image::Rgba([20, 20, 20, 255]));
+    let (pa, pb) = (dir.join("a.png"), dir.join("b.png"));
+    let _ = one.save(&pa);
+    for (x0, y0) in [(40u32, 30u32), (52, 30), (300, 220)] {
+        for y in y0..y0 + 8 {
+            for x in x0..x0 + 8 {
+                one.put_pixel(x, y, image::Rgba([240, 240, 240, 255]));
+            }
+        }
+    }
+    let _ = one.save(&pb);
+    let found = views::lightbox::compare(&pa.to_string_lossy(), &pb.to_string_lossy()).map(|m| m.regions);
+    check("a comparison finds each change as one box", found == Ok(vec![(40, 28, 20, 12), (300, 220, 8, 8)]) || found.as_ref().is_ok_and(|r| r.len() == 2 && r[0].0 <= 40 && r[0].0 + r[0].2 >= 60 && r[1].0 <= 300 && r[1].1 <= 220));
+    let same = views::lightbox::compare(&pa.to_string_lossy(), &pa.to_string_lossy()).map(|m| m.regions.len());
+    check("the same picture twice has no change", same == Ok(0));
+    let _ = std::fs::remove_dir_all(&dir);
+    check("a run's target joins the agent, model, effort and account", model::run_spec("codex", Some("gpt-6-astra"), Some("high"), Some("personal")) == "codex:gpt-6-astra/high@personal" && model::run_spec("claude", None, Some("low"), None) == "claude/low" && model::run_spec("grok", None, None, None) == "grok");
+    let listed = model::parse_models("Refreshing…\nClaude\n  sonnet · opus\n\nCodex\n  gpt-6.2-sol · gpt-6.2-astra\n  gpt-6-luna\n\nStart Claude with a model\n  → coop claude:opus\n");
+    check("the model list is read per agent", listed.get("claude") == Some(&vec!["sonnet".to_string(), "opus".to_string()]) && listed.get("codex").map(Vec::len) == Some(3) && listed.len() == 2);
+    // Picking tasks together: two picks show the selection, Escape drops it, one run takes both.
+    let todo: Vec<(String, String)> = window.update(cx, |shell, _, _| {
+        let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        world.projects.iter().map(|p| p.tasks.iter().filter(|t| t.state == model::TaskState::Todo).take(2).map(|t| (p.name.clone(), t.id.clone())).collect::<Vec<_>>()).find(|v| v.len() == 2).unwrap_or_default()
+    }).unwrap_or_default();
+    if todo.len() == 2 {
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.close_lightbox(cx);
+            shell.open_task(&todo[0].0, &todo[0].1, cx);
+            shell.pick_task(&todo[1].0, &todo[1].1, cx);
+        });
+        check("a command-click on a second task selects both", window.update(cx, |shell, _, _| shell.picked == todo && shell.task.is_none()).unwrap_or(false));
+        key(cx, "escape");
+        check("escape drops the selection", window.update(cx, |shell, _, _| shell.picked.is_empty()).unwrap_or(false));
+        // A selection moves to the backlog and back as one.
+        let places = |window: &gpui::WindowHandle<ui::Shell>, cx: &mut gpui::AsyncApp| {
+            window.update(cx, |shell, _, _| {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                todo.iter().map(|(p, id)| world.project(p).map(|p| (p.backlog.iter().any(|t| t.id == *id), p.tasks.iter().any(|t| t.id == *id && t.state == model::TaskState::Todo))).unwrap_or_default()).collect::<Vec<_>>()
+            }).unwrap_or_default()
+        };
+        // What is typed for a task and not sent waits for it while another task is open.
+        let kept = window.update(cx, |shell, _, cx| {
+            shell.open_task(&todo[0].0, &todo[0].1, cx);
+            shell.thread_input.update(cx, |i, cx| i.set_text("half a thought", cx));
+            shell.open_task(&todo[1].0, &todo[1].1, cx);
+            let other = shell.thread_input.read(cx).text().to_string();
+            shell.open_task(&todo[0].0, &todo[0].1, cx);
+            let back = shell.thread_input.read(cx).text().to_string();
+            shell.thread_input.update(cx, |i, cx| i.set_text("", cx));
+            shell.close_task(cx);
+            (other, back)
+        }).unwrap_or_default();
+        check("an unsent message waits for its task", kept == (String::new(), "half a thought".to_string()));
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.pick_task(&todo[0].0, &todo[0].1, cx);
+            shell.pick_task(&todo[1].0, &todo[1].1, cx);
+            shell.move_picked(true, cx);
+        });
+        check("a selection moves to the backlog together", places(&window, cx) == vec![(true, false); 2] && window.update(cx, |shell, _, _| shell.picked.is_empty()).unwrap_or(false));
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.pick_task(&todo[0].0, &todo[0].1, cx);
+            shell.pick_task(&todo[1].0, &todo[1].1, cx);
+            // Dropping one picked card on Todo takes the other with it.
+            shell.drop_card(&todo[0].0, &todo[0].1, false, cx);
+        });
+        check("a picked card dropped on todo takes the selection with it", places(&window, cx) == vec![(false, true); 2]);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.pick_task(&todo[0].0, &todo[0].1, cx);
+            shell.pick_task(&todo[1].0, &todo[1].1, cx);
+            shell.run_picked(true, cx);
+        });
+        let started = window.update(cx, |shell, _, _| {
+            let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            todo.iter().all(|(p, id)| world.project(p).and_then(|p| p.find_task(id)).is_some_and(|t| t.state == model::TaskState::InProgress))
+        }).unwrap_or(false);
+        check("one run takes every selected task", started);
+    } else {
+        check("the demo has two todo tasks to select", false);
+    }
+    // A picture with no named pair is not compared with whatever file comes next: the person picks.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.open_lightbox(vec!["/x/after-login.png".into(), "/x/other.png".into(), "/x/before-login.png".into()], 1, cx);
+        shell.lightbox_compare(cx);
+    });
+    let asks = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| (v.picking, v.other))).ok().flatten();
+    check("a picture with no named pair asks which one to compare with", asks == Some((true, None)));
+    let _ = window.update(cx, |shell, _, cx| shell.lightbox_pick(2, cx));
+    let picked = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| (v.picking, v.other))).ok().flatten();
+    check("the picked picture becomes the other side", picked == Some((false, Some(2))));
+    key(cx, "escape");
+    check("escape closes the screenshot viewer", window.update(cx, |shell, _, _| shell.lightbox.is_none()).unwrap_or(false));
+
+    // The approval panel: it shows coop's review and waits; a yes clears the request.
+    let _ = window.update(cx, |shell, _, cx| shell.open_approval("ledger", cx));
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    let asked = window.update(cx, |shell, _, _| shell.approve.as_ref().map(|s| (s.review().question.is_some(), s.review().parts.len())).unwrap_or_default()).unwrap_or_default();
+    check("an open request shows coop's review and its question", asked.0 && asked.1 >= 3);
+    let waiting = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project("ledger").and_then(|p| p.policy.as_ref()).is_some_and(|p| p.pending.is_some())
+            })
+            .unwrap_or(false)
+    };
+    check("a request nobody answered still waits", waiting(cx));
+    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    check("approving in the panel settles the request", !waiting(cx));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.scope = Default::default();
+    });
+
+    // The label field of an open task: a comma ends a label, and another task starts empty.
+    let labels_of = |cx: &mut gpui::AsyncApp, title: &'static str| {
+        window
+            .update(cx, |shell, _, _| {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.projects.iter().flat_map(|p| p.tasks.iter()).find(|t| t.title.contains(title)).map(|t| t.more.labels.clone()).unwrap_or_default()
+            })
+            .unwrap_or_default()
+    };
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.open_task_titled("Store API keys hashed", cx);
+        shell.label_input.update(cx, |i, cx| i.set_text("Needs Design,", cx));
+    });
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    check("a comma in the label field adds the label, in the form a header holds", labels_of(cx, "Store API keys hashed").contains(&"needs-design".to_string()));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.label_input.update(cx, |i, cx| i.set_text("half", cx));
+        shell.open_task_titled("Lock a closed", cx);
+    });
+    let left = window.update(cx, |shell, _, cx| shell.label_input.read(cx).text()).unwrap_or_default();
+    check("opening another task empties the label field", left.is_empty());
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.put_label("billing".into(), cx);
+        shell.remove_label("billing", cx);
+        shell.close_task(cx);
+    });
+    check("a label taken off a task is gone", !labels_of(cx, "Lock a closed").contains(&"billing".to_string()));
+    key(cx, "cmd-1");
+    click(cx, 100.0, 424.0);
+    check("a click on a project narrows to it", scope(cx).project.as_deref() == Some("atlas-api") && scope(cx).run.is_none());
+    click(cx, 120.0, 452.0);
+    check("a click on an agent under it narrows to that agent", scope(cx).run.as_deref() == Some("a41c"));
+    click(cx, 100.0, 392.0);
+    check("All projects clears the scope", scope(cx).is_all());
+    click(cx, 100.0, 179.0);
+    check("a click on Tasks in the rail opens the Tasks page", state(cx).0 == Page::Tasks);
+    click(cx, 400.0, 185.0);
+    check("a click on a task card opens its detail", state(cx).1);
+    click(cx, 1404.0, 45.0);
+    check("the close button closes the detail", !state(cx).1);
+    click(cx, 100.0, 247.0);
+    check("a click on Network opens the Network page", state(cx).0 == Page::Network);
+    key(cx, "cmd-6");
+    check("cmd-6 opens Boxes", state(cx).0 == Page::Boxes);
+    // Boxes: coop's helpers are folded, a click opens a log, and a project's
+    // services stop and start.
+    let boxes = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let w = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                (w.boxes.iter().filter(|b| b.internal).count(), w.boxes.iter().filter(|b| b.group == "atlas-api" && b.is_service()).count(), shell.show_helpers, shell.tail.as_ref().map(|t| t.lines.lock().map(|l| l.len()).unwrap_or(0)))
+            })
+            .unwrap_or((0, 0, true, None))
+    };
+    check("coop's own helper containers start folded away", boxes(cx).0 > 0 && !boxes(cx).2);
+    click(cx, 500.0, 306.0);
+    snap(cx, "boxes-log");
+    check("a click on a container opens the end of its log", boxes(cx).3.is_some_and(|lines| lines > 0));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_log();
+        cx.notify();
+    });
+    click(cx, 1341.0, 264.0);
+    check("Stop services stops a project's services", boxes(cx).1 == 0 && window.update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.text.contains("Stopped"))).unwrap_or(false));
+    let _ = window.update(cx, |shell, _, cx| shell.services("atlas-api", "", true, cx));
+    check("Start services brings them back", boxes(cx).1 > 0);
+    key(cx, "cmd-4");
+    let review = window.update(cx, |shell, _, _| (shell.page, shell.landing.clone(), shell.review.as_ref().map(|r| (r.commits.len(), r.diff.rows.len())).unwrap_or((0, 0)))).unwrap_or((Page::Overview, None, (0, 0)));
+    check("cmd-4 opens Review on the fork that is ready to merge", review.0 == Page::Review && review.1 == Some(ui::Landing::Fork { project: "atlas-api".into(), name: "quota".into() }) && review.2.0 > 0 && review.2.1 > 5);
+
+    // Land a fork: run its checks, merge it with the two-press confirm, then
+    // sign what another project's loop left unsigned.
+    let wait_op = async |cx: &mut gpui::AsyncApp| {
+        for _ in 0..120 {
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            if !window.update(cx, |shell, _, _| shell.op_running()).unwrap_or(false) {
+                break;
+            }
+        }
+        cx.background_executor().timer(Duration::from_millis(400)).await;
+        window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().and_then(|s| s.exit))).ok().flatten()
+    };
+    click(cx, 1300.0, 90.0);
+    check("Run checks starts the fork's checks and opens the Checks tab", window.update(cx, |shell, _, _| shell.tab == ui::Tab::Checks && shell.op.as_ref().is_some_and(|op| op.kind == model::OpKind::Checks)).unwrap_or(false));
+    check("the checks finish and pass", wait_op(cx).await == Some(0));
+    snap(cx, "checks-passed");
+    let steps = window.update(cx, |shell, _, _| shell.check_run("atlas-api", "quota").map(|op| op.state.lock().map(|s| model::read_checks(&s.lines, s.exit)).ok())).ok().flatten().flatten();
+    check("the Checks tab reads the rebase and the project's checks out of coop's output", steps.is_some_and(|r| r.rebase == model::StepState::Passed && r.gate == model::StepState::Passed && r.command == "make check" && !r.gate_lines.is_empty()));
+    let ahead = |cx: &mut gpui::AsyncApp, project: &'static str| window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.project(project).and_then(|p| p.branch.as_ref().map(|b| (b.ahead.len(), b.unsigned()))))).ok().flatten().unwrap_or((0, 0));
+    let before_merge = ahead(cx, "atlas-api").0;
+    click(cx, 1390.0, 90.0);
+    check("Merge asks before it merges", window.update(cx, |shell, _, _| shell.confirm_merge && !shell.op_running()).unwrap_or(false));
+    snap(cx, "merge-confirm");
+    click(cx, 1316.0, 198.0);
+    let merged = wait_op(cx).await == Some(0);
+    let after = window.update(cx, |shell, _, _| (shell.landing.clone(), shell.shared().world.lock().map(|w| w.project("atlas-api").is_some_and(|p| p.forks.iter().any(|f| f.name == "quota"))).unwrap_or(true))).unwrap_or((None, true));
+    check("the merge lands the fork's commits on the branch and removes the fork", merged && !after.1 && ahead(cx, "atlas-api").0 > before_merge);
+    check("after a merge the window moves to the branch, the next step", after.0 == Some(ui::Landing::Branch { project: "atlas-api".into() }));
+    // Discard a fork: the first press only asks, the second deletes it.
+    let has_fork = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.shared().world.lock().map(|w| w.project("dispatch").is_some_and(|p| p.forks.iter().any(|f| f.name == "leases"))).unwrap_or(false)).unwrap_or(false);
+    let _ = window.update(cx, |shell, _, cx| shell.open_fork("dispatch", "leases", cx));
+    send(cx, Vec::new());
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.confirm_discard = true;
+        cx.notify();
+    });
+    send(cx, Vec::new());
+    snap(cx, "discard-confirm");
+    check("Discard asks before it deletes the fork", has_fork(cx));
+    let _ = window.update(cx, |shell, _, cx| shell.open_fork("dispatch", "leases", cx));
+    check("opening a fork again drops the question", window.update(cx, |shell, _, _| !shell.confirm_discard).unwrap_or(false));
+    let _ = window.update(cx, |shell, _, cx| shell.discard_fork("dispatch", "leases", cx));
+    send(cx, Vec::new());
+    check("the second press deletes the fork and leaves its page", !has_fork(cx) && window.update(cx, |shell, _, _| shell.landing.is_none()).unwrap_or(false));
+    let _ = window.update(cx, |shell, _, cx| shell.open_branch("dispatch", cx));
+    send(cx, Vec::new());
+    snap(cx, "branch");
+    {
+        let sha = window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.project("dispatch").and_then(|p| p.branch.as_ref().and_then(|b| b.ahead.first().map(|c| c.sha.clone()))))).ok().flatten().unwrap_or_default();
+        let _ = window.update(cx, |shell, _, cx| shell.open_commit("dispatch", &sha, cx));
+        send(cx, Vec::new());
+        check("a commit opened from a branch remembers the way back", !sha.is_empty() && window.update(cx, |shell, _, _| shell.commit_from.as_deref() == Some("dispatch")).unwrap_or(false));
+        let _ = window.update(cx, |shell, _, cx| shell.open_branch("dispatch", cx));
+        send(cx, Vec::new());
+    }
+    let unsigned_before = ahead(cx, "dispatch").1;
+    click(cx, 1275.0, 93.0);
+    let signed = wait_op(cx).await == Some(0);
+    check("Sign signs the branch's unsigned commits", unsigned_before > 0 && signed && ahead(cx, "dispatch").1 == 0);
+
+    // Push one branch, then every branch that is left. The button pushes at once.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.open_branch("ledger", cx);
+        shell.ask_push(vec!["ledger".to_string()], false, cx);
+    });
+    let pushed = wait_op(cx).await == Some(0);
+    check("Push pushes the branch at once, and nothing waits on it after", pushed && ahead(cx, "ledger").0 == 0);
+    snap(cx, "pushed");
+    let _ = window.update(cx, |shell, _, cx| shell.ask_push(vec!["atlas-api".to_string(), "dispatch".to_string()], true, cx));
+    let pushed_all = wait_op(cx).await == Some(0);
+    check("Push all pushes every branch that is left", pushed_all && ahead(cx, "atlas-api").0 == 0 && ahead(cx, "dispatch").0 == 0);
+
+    // Answer a decision: open the blocked task, type, press enter.
+    let blocked = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.shared().world.lock().map(|w| w.needs.iter().filter(|n| n.task.is_some()).count()).unwrap_or(0)).unwrap_or(0);
+    let before_answer = blocked(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
+    send(cx, Vec::new());
+    let _ = window.update(cx, |shell, _, cx| shell.answer_input.update(cx, |i, cx| i.set_text("B", cx)));
+    send(cx, Vec::new());
+    let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
+    check("typing lands in the answer field", field == "B");
+    send(cx, vec![PlatformInput::KeyDown(KeyDownEvent { keystroke: Keystroke { modifiers: Modifiers::default(), key: "enter".into(), key_char: None }, is_held: false, prefer_character_input: false })]);
+    check("enter sends the answer and the decision leaves the list", blocked(cx) + 1 == before_answer);
+    // The next task that waits for an answer opens at once, so answers can follow one another.
+    let open_now = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.task.clone()).ok().flatten();
+    let next = open_now(cx);
+    let waits = |cx: &mut gpui::AsyncApp, id: &str| {
+        let id = id.to_string();
+        window.update(cx, |shell, _, _| shell.shared().world.lock().map(|w| w.needs.iter().any(|n| n.task.as_deref() == Some(id.as_str()))).unwrap_or(false)).unwrap_or(false)
+    };
+    check("after an answer the next blocked task is open", next.as_ref().is_some_and(|(_, id)| waits(cx, id)));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.answer_input.update(cx, |i, cx| i.set_text("A", cx));
+        shell.send_answer(cx);
+    });
+    check("after the last answer the panel closes", blocked(cx) + 2 == before_answer && (open_now(cx).is_none() || blocked(cx) > 0));
+    key(cx, "cmd-1");
+    check("cmd-1 opens Overview", state(cx).0 == Page::Overview);
+
+    // Point at a blocked attempt on the throughput chart.
+    send(cx, Vec::new());
+    let at = window.update(cx, |shell, _, _| blocked_mark(shell)).ok().flatten();
+    if let Some(position) = at {
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
+    }
+    snap(cx, "chart-hover");
+    check("pointing at a blocked attempt on the chart shows what was blocked", at.is_some() && window.update(cx, |shell, _, _| shell.hovered_blocks.get() > 0).unwrap_or(false));
+
+    // The blocked-host item's button opens why it was blocked, and the rule, beside the Network page.
+    let before = cx.update(|cx| cx.read_from_clipboard());
+    let row = window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.needs.iter().position(|n| n.kind == model::NeedKind::Blocked))).ok().flatten().unwrap_or(0);
+    snap(cx, "needs");
+    click(cx, 790.0, 292.0 + 62.0 * row as f32);
+    let opened = window.update(cx, |shell, _, _| (shell.page, shell.blocked.clone(), shell.blocked_info.as_ref().is_some_and(|(_, _, b)| b.fix.is_some()))).ok();
+    check("the blocked-host button opens the host and its rule beside the Network page", opened.is_some_and(|(page, open, fix)| page == Page::Network && open.is_some_and(|(_, host)| host == "registry.yarnpkg.com") && fix));
+    let _ = window.update(cx, |shell, _, cx| shell.close_blocked(cx));
+
+    // Comment on a line of a commit that landed, and send it as a task.
+    let comments = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| (shell.composing.is_some(), shell.open_comments().to_vec())).unwrap_or((false, Vec::new()));
+    let enter = || PlatformInput::KeyDown(KeyDownEvent { keystroke: Keystroke { modifiers: Modifiers::default(), key: "enter".into(), key_char: None }, is_held: false, prefer_character_input: false });
+    let _ = window.update(cx, |shell, _, cx| {
+        let sha = shell.shared().world.lock().ok().and_then(|w| w.shipped.iter().find(|c| c.project == "ledger").map(|c| c.sha.clone())).unwrap_or_default();
+        shell.open_commit("ledger", &sha, cx);
+    });
+    send(cx, Vec::new());
+    click(cx, 910.0, 316.0);
+    check("a click on a line of a diff opens the comment field under it", comments(cx).0);
+    let _ = window.update(cx, |shell, _, cx| shell.comment_input.update(cx, |input, cx| input.set_text("Cover the empty case too", cx)));
+    send(cx, Vec::new());
+    snap(cx, "comment-typed");
+    send(cx, vec![enter()]);
+    let kept = comments(cx);
+    check("enter keeps the comment on its line and sends nothing", !kept.0 && kept.1.len() == 1 && kept.1[0].text == "Cover the empty case too" && kept.1[0].sent.is_none() && kept.1[0].line > 0);
+    snap(cx, "comment-kept");
+    let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
+    send(cx, Vec::new());
+    let sent = comments(cx).1.first().and_then(|c| c.sent.clone()).unwrap_or_default();
+    let task = window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.project("ledger").and_then(|p| p.tasks.iter().find(|t| t.id == sent).map(|t| (t.state == model::TaskState::Todo, t.docs.as_ref().map(|d| d.task.clone()).unwrap_or_default()))))).ok().flatten();
+    check("Send as a task adds one task that carries the comment, its line and the commit", task.as_ref().is_some_and(|(todo, text)| *todo && text.contains("Cover the empty case too") && text.contains("git show") && text.contains(&kept.1[0].place())));
+    snap(cx, "comment-sent");
+
+    // Comment on a fork that is not merged, and ask its agent for changes.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.open_fork("ledger", "csv-export", cx);
+        shell.tab = ui::Tab::Files;
+        cx.notify();
+    });
+    send(cx, Vec::new());
+    // A double click in the review note selects the word under it, as in every other field.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.review_note.update(cx, |input, cx| input.set_text("alpha beta gamma", cx));
+        shell.run_menu = Some("review");
+        cx.notify();
+    });
+    send(cx, Vec::new());
+    {
+        let (position, modifiers) = (point(px(1070.), px(270.)), Modifiers::default());
+        let press = |count| vec![PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: count, first_mouse: false }), PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: count })];
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers })]);
+        send(cx, press(1));
+        send(cx, press(2));
+    }
+    let word = window.update(cx, |shell, _, cx| shell.review_note.read(cx).selected()).unwrap_or_default();
+    check("a double click in the review note selects the word", word == "beta");
+    if word != "beta" {
+        println!("      selected {word:?}");
+    }
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.review_note.update(cx, |input, cx| input.set_text("", cx));
+        shell.run_menu = None;
+        cx.notify();
+    });
+    send(cx, Vec::new());
+    click(cx, 910.0, 348.0);
+    let _ = window.update(cx, |shell, _, cx| shell.comment_input.update(cx, |input, cx| input.set_text("Stop after five attempts, not maxAttempts", cx)));
+    send(cx, Vec::new());
+    send(cx, vec![enter()]);
+    snap(cx, "fork-comment");
+    let on_fork = comments(cx).1;
+    let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
+    send(cx, Vec::new());
+    let fork = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| (shell.shared().world.lock().map(|w| w.project("ledger").is_some_and(|p| p.forks.iter().any(|f| f.name == "csv-export" && f.running))).unwrap_or(false), shell.asked.get(&("ledger".to_string(), "csv-export".to_string())).copied())).unwrap_or((false, None));
+    let on_activity = window.update(cx, |shell, _, _| shell.tab == ui::Tab::Activity).unwrap_or(false);
+    check("Request changes hands the comment to the fork's agent", on_fork.len() == 1 && fork(cx).0 && fork(cx).1.is_some_and(|a| !a.answered) && on_activity);
+    snap(cx, "fork-asked");
+    let mut waited = 0;
+    while !fork(cx).1.is_some_and(|a| a.answered) && waited < 80 {
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+        waited += 1;
+    }
+    send(cx, Vec::new());
+    let after = comments(cx).1;
+    check("when the agent answers, the fork is ready again and the comment says its line changed", !fork(cx).0 && fork(cx).1.is_some_and(|a| a.answered) && after.len() == 1 && after[0].row.is_none() && after[0].sent.is_some());
+    snap(cx, "fork-answered");
+    cx.update(|cx| cx.write_to_clipboard(before.unwrap_or_else(|| gpui::ClipboardItem::new_string(String::new()))));
+
+    // What the model reads out of text coop prints.
+    // The timeline: a sideways scroll moves through time wherever the pointer is, an up-down one
+    // does not, and a drag moves the chart without opening the task under the pointer.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_task(cx);
+        shell.go(Page::Tasks, cx);
+        shell.task_group = model::TaskGroup::Timeline;
+        cx.notify();
+    });
+    send(cx, Vec::new());
+    send(cx, Vec::new());
+    let chart = window.update(cx, |shell, _, _| shell.timeline_box.get()).unwrap_or_default();
+    let pan = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.timeline_pan).unwrap_or(0.0);
+    let wheel = |cx: &mut gpui::AsyncApp, x: gpui::Pixels, by: (f32, f32)| {
+        send(cx, vec![PlatformInput::Scroll(gpui::ScrollEvent { position: point(x, chart.bottom() + px(120.)), delta: gpui::ScrollDelta::Pixels(point(px(by.0), px(by.1))), modifiers: Modifiers::default(), touch_phase: gpui::TouchPhase::Moved, source: Default::default() })]);
+    };
+    wheel(cx, chart.left() + px(200.), (0., -60.));
+    let up_down = pan(cx);
+    wheel(cx, chart.left() - px(80.), (-60., 8.));
+    let over_titles = pan(cx);
+    wheel(cx, chart.left() + px(200.), (-60., 0.));
+    let over_chart = pan(cx);
+    check("a sideways scroll moves the timeline through time anywhere, and an up-down one does not", chart.size.width > px(100.) && up_down == 0.0 && over_titles > 0.0 && over_chart > over_titles);
+    {
+        let (from, to, modifiers) = (point(chart.left() + px(200.), chart.bottom() + px(120.)), point(chart.left() + px(120.), chart.bottom() + px(120.)), Modifiers::default());
+        send(
+            cx,
+            vec![
+                PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }),
+                PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers, click_count: 1, first_mouse: false }),
+                PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), modifiers }),
+                PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers, click_count: 1 }),
+            ],
+        );
+    }
+    check("a drag over the chart moves it and opens no task", pan(cx) > over_chart && !state(cx).1);
+
+    // A list inside a scrolling page. The wheel moves the list under the pointer and leaves the
+    // page where it is, a list at its end keeps the gesture, and the next gesture moves the page.
+    {
+        // Every project, so the map is taller than the window and the page has somewhere to go.
+        let was = window.update(cx, |shell, _, cx| (std::mem::take(&mut shell.scope), shell.go(Page::Network, cx)).0).unwrap_or_default();
+        send(cx, Vec::new());
+        send(cx, Vec::new());
+        let (list, page) = window.update(cx, |shell, _, _| (shell.scroll("net-log").handle, shell.scroll("network").handle)).unwrap_or_default();
+        let over = list.bounds().center();
+        let at = |h: &gpui::ScrollHandle| f32::from(h.offset().y);
+        let turn = |cx: &mut gpui::AsyncApp, dy: f32, touch_phase: gpui::TouchPhase| {
+            send(cx, vec![PlatformInput::Scroll(gpui::ScrollEvent { position: over, delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))), modifiers: Modifiers::default(), touch_phase, source: Default::default() })]);
+        };
+        let room = (f32::from(list.max_offset().y), f32::from(page.max_offset().y));
+        turn(cx, -40., gpui::TouchPhase::Started);
+        turn(cx, -40., gpui::TouchPhase::Moved);
+        let first = (at(&list), at(&page));
+        for _ in 0..40 {
+            turn(cx, -400., gpui::TouchPhase::Moved);
+        }
+        let (ended, end) = ((at(&list), at(&page)), -f32::from(list.max_offset().y));
+        turn(cx, 0., gpui::TouchPhase::Ended);
+        turn(cx, -40., gpui::TouchPhase::Started);
+        turn(cx, -40., gpui::TouchPhase::Moved);
+        let next = (at(&list), at(&page));
+        turn(cx, 0., gpui::TouchPhase::Ended);
+        // Back up, pointer still over the list: the list goes first, as it is the one that can.
+        turn(cx, 40., gpui::TouchPhase::Started);
+        turn(cx, 40., gpui::TouchPhase::Moved);
+        let back = (at(&list), at(&page));
+        let ok = room.0 > 100. && room.1 > 100. && first.0 <= -70. && first.1 == 0. && (ended.0 - end).abs() < 1. && ended.1 == 0. && next.0 == ended.0 && next.1 <= -70. && back.0 > next.0 && back.1 == next.1;
+        check("the wheel moves a list inside a page alone, and the page on the next gesture once the list is at its end", ok);
+        if !ok {
+            println!("      room {room:?} first {first:?} ended {ended:?} end {end} next {next:?} back {back:?}");
+        }
+        let _ = window.update(cx, |shell, _, cx| (shell.scope = was, cx.notify()));
+    }
+    let lines: Vec<String> = ["Checking the changes after rebasing onto main", "  Running: make check", "ok", "--- FAIL: TestX", "Changes in fork x", "✗ Project checks failed for fork x"].iter().map(|l| l.to_string()).collect();
+    let read = model::read_checks(&lines, Some(1));
+    check("a failed check run reads as a passed rebase and failed project checks", read.rebase == model::StepState::Passed && read.gate == model::StepState::Failed && read.gate_lines == (2..4));
+    let conflict: Vec<String> = ["✗ Fork x conflicts with main", "      Project checks did not run."].iter().map(|l| l.to_string()).collect();
+    let read = model::read_checks(&conflict, Some(1));
+    check("a conflict reads as a failed rebase and checks that did not run", read.rebase == model::StepState::Failed && read.gate == model::StepState::NotRun && read.conflict);
+    check("a line of the Files list splits into its status, path and counts", model::file_stat("    M  internal/api/errors.go  +4 -1") == Some(model::FileStat { status: 'M', path: "internal/api/errors.go".into(), counts: Some((4, 1)) }) && model::file_stat("  Tests:").is_none());
+    check("a change's five squares keep one for the smaller side", model::diff_blocks(48, 4) == (4, 1) && model::diff_blocks(1, 1) == (1, 1) && model::diff_blocks(0, 0) == (0, 0));
+    let argv = |editor: &str| model::editor_argv(&live::shell_split(editor), "/p/a.go", 12);
+    check("each editor gets the line the way it reads one", argv("code --wait") == (vec!["code".into(), "--goto".into(), "/p/a.go:12".into()], false) && argv("zed") == (vec!["zed".into(), "/p/a.go:12".into()], false) && argv("idea") == (vec!["idea".into(), "--line".into(), "12".into(), "/p/a.go".into()], false) && argv("nvim") == (vec!["nvim".into(), "+12".into(), "/p/a.go".into()], true) && argv("'/Apps/My Editor' -n").0 == vec!["/Apps/My Editor".to_string(), "-n".into(), "/p/a.go".into()]);
+
+    // A host name comes from what a box tried to reach, so it must never be
+    // able to end the command it is passed to.
+    let hostile = vec!["coop".to_string(), "net".to_string(), "blocked".to_string(), "x.io'; touch /tmp/owned #".to_string()];
+    let script = model::terminal_script("/usr/bin", "/tmp/it's here", &hostile);
+    let last = script.lines().last().unwrap_or("");
+    check("a hostile argument stays one quoted argument", last == r#"coop net blocked 'x.io'\''; touch /tmp/owned #'"# && script.contains(r#"cd '/tmp/it'\''s here'"#));
+
+    // The console's hidden terminal: the command sees a terminal, its question shows before it
+    // is answered, and the typed line reaches it.
+    {
+        use std::io::Write;
+        let ask = vec!["/bin/sh".to_string(), "-c".to_string(), "test -t 0 && test -t 1 && echo terminal; printf '\\033[1mAnswer?\\033[0m [y/N] '; read x; echo \"got $x\"; exit 3".to_string()];
+        let text = std::sync::Arc::new(std::sync::Mutex::new(live::ConsoleText::default()));
+        let ok = match live::spawn_in_terminal("/tmp", &ask) {
+            Ok((child, terminal)) => {
+                let mut keys = terminal.try_clone().ok();
+                let reader = {
+                    let text = text.clone();
+                    std::thread::spawn(move || live::read_terminal(child, terminal, &text))
+                };
+                let asked = (0..100).any(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    text.lock().unwrap().partial == "Answer? [y/N] "
+                });
+                if let Some(keys) = keys.as_mut() {
+                    let _ = keys.write_all(b"yes\n");
+                }
+                let _ = reader.join();
+                let t = text.lock().unwrap();
+                asked && t.lines.first().map(String::as_str) == Some("terminal") && t.lines.iter().any(|l| l == "got yes") && t.exit == Some(3)
+            }
+            Err(_) => false,
+        };
+        check("a console command sees a terminal, shows its question and takes the typed answer", ok);
+    }
+    // A click in the message box under a task puts the caret where the pointer is.
+    {
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.page = Page::Tasks;
+            shell.scope = Default::default();
+            shell.task_group = model::TaskGroup::State;
+            shell.open_task_titled("Store API keys hashed", cx);
+            shell.thread_input.update(cx, |i, cx| i.set_text("one two three four five", cx));
+        });
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        send(cx, vec![]);
+        let caret = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, cx| shell.thread_input.read(cx).caret()).unwrap_or(999);
+        let end = caret(cx);
+        snap(cx, "composer");
+        click(cx, 1040.0, 830.0);
+        let left = window.update(cx, |shell, _, cx| shell.thread_input.read(cx).text()).unwrap_or_default();
+        println!("     text after the click: {left:?}");
+        let near = caret(cx);
+        click(cx, 1090.0, 830.0);
+        let far = caret(cx);
+        // A drag selects what it passes over, and a click under the text goes to its end.
+        let at = |x: f32| point(px(x), px(830.0));
+        let modifiers = Modifiers::default();
+        send(cx, vec![
+            PlatformInput::MouseMove(MouseMoveEvent { position: at(1040.0), pressed_button: None, modifiers }),
+            PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at(1040.0), modifiers, click_count: 1, first_mouse: false }),
+            PlatformInput::MouseMove(MouseMoveEvent { position: at(1065.0), pressed_button: Some(MouseButton::Left), modifiers }),
+            PlatformInput::MouseMove(MouseMoveEvent { position: at(1090.0), pressed_button: Some(MouseButton::Left), modifiers }),
+            PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at(1090.0), modifiers, click_count: 1 }),
+        ]);
+        let picked = window.update(cx, |shell, _, cx| shell.thread_input.read(cx).selected()).unwrap_or_default();
+        click(cx, 1040.0, 838.0);
+        let under = caret(cx);
+        println!("     a drag selected {picked:?}; a click under the text put the caret at {under}");
+        check("a drag in a task's message box selects text", picked.len() >= 4);
+        check("a click under the text of a message box lands on the nearest character", under == near);
+        // The arrow keys move the caret in a focused field.
+        click(cx, 1090.0, 830.0);
+        let before = caret(cx);
+        key(cx, "left");
+        key(cx, "left");
+        let lefted = caret(cx);
+        key(cx, "right");
+        let righted = caret(cx);
+        println!("     arrows: caret {before}, after two lefts {lefted}, after a right {righted}");
+        check("the arrow keys move the caret in a task's message box", lefted + 2 == before && righted + 1 == before);
+        println!("     caret: end {end}, after a click at 1040 {near}, at 1090 {far}");
+        check("a click in a task's message box moves the caret there", near > 0 && near < far && far < end);
+    }
+    // A reply of several lines goes into the answer field of a blocked task and is drawn.
+    {
+        let _ = window.update(cx, |shell, _, cx| shell.open_task_titled("Store API keys hashed", cx));
+        cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+        let _ = window.update(cx, |shell, window, cx| shell.use_as_answer(&std::env::var("COOP_GUI_ANSWER").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "Pick B.\n\n- It reuses the lease.\n- No new lock file.".to_string()), window, cx));
+        cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+        let held = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text().to_string()).unwrap_or_default();
+        check("a reply of several lines becomes the answer without stopping the window", !held.is_empty());
+    }
+    println!("{}", if failed == 0 { "all checks passed".to_string() } else { format!("{failed} checks failed") });
+    failed == 0
+}
+
+/// Comments on a real project's newest commit that closed a task and sends
+/// the comment, which runs `coop tasks add` there. Meant for a throwaway
+/// project.
+async fn comment_for_real(window: WindowHandle<Shell>, text: String, cx: &mut gpui::AsyncApp) -> bool {
+    let newest = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.shipped.first().map(|c| (c.project.clone(), c.sha.clone())))).ok().flatten();
+    let mut waited = 0;
+    while newest(cx).is_none() && waited < 60 {
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+        waited += 1;
+    }
+    let Some((project, sha)) = newest(cx) else {
+        println!("FAIL  no commit with a Coop-Task trailer appeared within 30 seconds");
+        return false;
+    };
+    let _ = window.update(cx, |shell, _, cx| shell.open_commit(&project, &sha, cx));
+    let row = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.open_rows().and_then(|rows| (0..rows.len()).find(|ix| model::row_place(&rows, *ix).is_some()))).ok().flatten();
+    waited = 0;
+    while row(cx).is_none() && waited < 40 {
+        cx.background_executor().timer(Duration::from_millis(250)).await;
+        waited += 1;
+    }
+    let Some(row) = row(cx) else {
+        println!("FAIL  the commit's diff has no line to comment on");
+        return false;
+    };
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.composing = Some(row);
+        shell.comment_input.update(cx, |input, cx| input.set_text(&text, cx));
+        shell.add_comment(cx);
+        shell.send_review(cx);
+    });
+    for _ in 0..40 {
+        cx.background_executor().timer(Duration::from_millis(250)).await;
+        let (sending, said, sent) = window.update(cx, |shell, _, _| (shell.sending, shell.toast.as_ref().map(|t| t.text.to_string()), shell.open_comments().first().and_then(|c| c.sent.clone()))).unwrap_or((false, None, None));
+        if !sending {
+            println!("the window said: {}", said.unwrap_or_default());
+            println!("the comment went to: {}", sent.clone().unwrap_or_else(|| "nowhere".into()));
+            return sent.is_some_and(|id| id.starts_with("20"));
+        }
+    }
+    println!("FAIL  coop did not add the task within 10 seconds");
+    false
+}
+
+/// Signs and pushes a real project's branch through the window: wait for its
+/// commits to show, ask, confirm, wait, and print what was printed. Meant for
+/// a throwaway project whose remote is a folder on this Mac, because the
+/// commits do get pushed.
+async fn push_for_real(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool {
+    let waiting = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.projects.iter().find_map(|p| p.branch.as_ref().filter(|b| !b.ahead.is_empty() && !b.upstream.is_empty()).map(|b| (p.name.clone(), b.ahead.len(), b.unsigned()))))).ok().flatten();
+    let mut found = None;
+    for _ in 0..80 {
+        found = waiting(cx);
+        if found.is_some() {
+            break;
+        }
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+    }
+    let Some((project, ahead, unsigned)) = found else {
+        println!("FAIL  no branch with commits to push appeared within 40 seconds");
+        return false;
+    };
+    println!("{project}: {ahead} ahead, {unsigned} unsigned");
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.open_branch(&project, cx);
+        shell.ask_push(vec![project.clone()], false, cx);
+    });
+    let mut exit = None;
+    for _ in 0..480 {
+        cx.background_executor().timer(Duration::from_millis(250)).await;
+        exit = window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().and_then(|s| s.exit))).ok().flatten();
+        if exit.is_some() {
+            break;
+        }
+    }
+    let lines = window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().map(|s| s.lines.clone())).unwrap_or_default()).unwrap_or_default();
+    println!("--- what was printed");
+    for line in &lines {
+        println!("{line}");
+    }
+    println!("--- exit {exit:?}");
+    // The branch is read again within a few seconds of the command ending.
+    let mut left = ahead;
+    for _ in 0..60 {
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+        left = window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.project(&project).and_then(|p| p.branch.as_ref().map(|b| b.ahead.len()))).unwrap_or(0)).unwrap_or(0);
+        if left == 0 {
+            break;
+        }
+    }
+    println!("commits still ahead after the push: {left}");
+    let said = window.update(cx, |shell, _, _| shell.toast.as_ref().map(|t| t.text.to_string())).ok().flatten().unwrap_or_default();
+    println!("the window said: {said}");
+    exit == Some(0) && left == 0
+}
+
+/// Answers a real project's first blocked task through the window, the way a
+/// person would: open it, type, press enter. Meant for a throwaway project.
+async fn answer_for_real(window: WindowHandle<Shell>, answer: String, cx: &mut gpui::AsyncApp) -> bool {
+    use gpui::{KeyDownEvent, Keystroke, Modifiers, PlatformInput};
+    let any: gpui::AnyWindowHandle = window.into();
+    let blocked = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.shared().world.lock().map(|w| w.needs.iter().filter(|n| n.task.is_some()).count()).unwrap_or(0)).unwrap_or(0);
+    let mut waited = 0;
+    while blocked(cx) == 0 && waited < 60 {
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+        waited += 1;
+    }
+    if blocked(cx) == 0 {
+        println!("FAIL  no blocked task appeared within 30 seconds");
+        return false;
+    }
+    let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
+    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+    let mut events: Vec<PlatformInput> =
+        answer.chars().map(|c| PlatformInput::KeyDown(KeyDownEvent { keystroke: Keystroke { modifiers: Modifiers::default(), key: c.to_lowercase().to_string(), key_char: Some(c.to_string()) }, is_held: false, prefer_character_input: false })).collect();
+    events.push(PlatformInput::KeyDown(KeyDownEvent { keystroke: Keystroke { modifiers: Modifiers::default(), key: "enter".into(), key_char: None }, is_held: false, prefer_character_input: false }));
+    let _ = cx.update_window(any, |_, window, cx| {
+        for event in events {
+            window.draw(cx).clear(cx);
+            window.dispatch_event(event, cx);
+        }
+    });
+    for _ in 0..40 {
+        cx.background_executor().timer(Duration::from_millis(250)).await;
+        let (sending, said) = window.update(cx, |shell, _, _| (shell.sending, shell.toast.as_ref().map(|t| t.text.to_string()))).unwrap_or((false, None));
+        if !sending {
+            let said = said.unwrap_or_default();
+            println!("the window said: {said}");
+            return said.starts_with("Answered");
+        }
+    }
+    println!("FAIL  coop did not answer within 10 seconds");
+    false
+}
+
+/// Has a real project's first todo task worked in the project folder by its conversation's
+/// agent, through the window, and prints what was said. Meant for a throwaway project: it makes
+/// a model call and the agent commits there.
+async fn work_for_real(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool {
+    let todo = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.projects.iter().find_map(|p| p.tasks.iter().find(|t| t.state == model::TaskState::Todo).map(|t| (p.name.clone(), t.id.clone()))))).ok().flatten();
+    let mut found = None;
+    for _ in 0..60 {
+        found = todo(cx);
+        if found.is_some() {
+            break;
+        }
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+    }
+    let Some((project, id)) = found else {
+        println!("FAIL  no todo task appeared within 30 seconds");
+        return false;
+    };
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.open_task(&project, &id, cx);
+        shell.work_here(&project, &id, cx);
+    });
+    let key = (project.clone(), id.clone());
+    let mut done = false;
+    for tick in 0..1200 {
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+        let state = window.update(cx, |shell, _, _| shell.threads.get(&key).map(|t| (t.busy(), t.items().len()))).ok().flatten();
+        if tick % 40 == 0 {
+            println!("  {}s: {state:?}", tick / 2);
+        }
+        if matches!(state, Some((false, n)) if n > 1) && tick > 10 {
+            done = true;
+            break;
+        }
+    }
+    let items = window.update(cx, |shell, _, _| shell.threads.get(&key).map(|t| t.items()).unwrap_or_default()).unwrap_or_default();
+    for item in &items {
+        let (who, text) = match item {
+            acp::Item::You(t) => ("you", t),
+            acp::Item::Agent(t) => ("agent", t),
+            acp::Item::Tool(t) => ("tool", t),
+            acp::Item::Coop(t) => ("coop", t),
+            acp::Item::Note(t) => ("note", t),
+        };
+        println!("{who}: {}", text.chars().take(400).collect::<String>().replace('\n', " | "));
+    }
+    cx.background_executor().timer(Duration::from_millis(6000)).await;
+    let state = window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.project(&project).and_then(|p| p.find_task(&id)).map(|t| format!("{:?}", t.state)))).ok().flatten();
+    println!("task state: {state:?}; finished: {done}");
+    done
+}
+
+/// Merges a real project's fork through the window: open it, read its
+/// review, run the merge, wait, and print what coop said. Meant for a
+/// throwaway project, because it changes the branch and deletes the fork.
+async fn land_for_real(window: WindowHandle<Shell>, fork: String, kind: model::OpKind, cx: &mut gpui::AsyncApp) -> bool {
+    let project = |cx: &mut gpui::AsyncApp| {
+        let fork = fork.clone();
+        window.update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.projects.iter().find(|p| p.forks.iter().any(|f| f.name == fork)).map(|p| p.name.clone()))).ok().flatten()
+    };
+    let mut name = None;
+    for _ in 0..80 {
+        name = project(cx);
+        if name.is_some() {
+            break;
+        }
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+    }
+    let Some(name) = name else {
+        println!("FAIL  no project with a fork named {fork} appeared within 40 seconds");
+        return false;
+    };
+    let _ = window.update(cx, |shell, _, cx| shell.open_fork(&name, &fork, cx));
+    let mut review = (0, 0);
+    for _ in 0..60 {
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+        review = window.update(cx, |shell, _, _| shell.review.as_ref().map(|r| (r.commits.len(), r.diff.rows.len())).unwrap_or((0, 0))).unwrap_or((0, 0));
+        if review.0 > 0 {
+            break;
+        }
+    }
+    println!("review read: {} commits, {} diff rows", review.0, review.1);
+    if review.0 == 0 {
+        println!("FAIL  coop fork review printed no commits");
+        return false;
+    }
+    let _ = window.update(cx, |shell, _, cx| shell.start_op(kind, cx));
+    let mut exit = None;
+    for _ in 0..1200 {
+        cx.background_executor().timer(Duration::from_millis(250)).await;
+        exit = window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().and_then(|s| s.exit))).ok().flatten();
+        if exit.is_some() {
+            break;
+        }
+    }
+    let lines = window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().map(|s| s.lines.clone())).unwrap_or_default()).unwrap_or_default();
+    println!("--- what coop printed");
+    for line in &lines {
+        println!("{line}");
+    }
+    println!("--- exit {exit:?}");
+    // What the Checks tab makes of that output.
+    let json = window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().and_then(|s| s.json.clone()))).ok().flatten();
+    let read = model::read_check_run(&lines, exit, json.as_deref());
+    println!("--- read as: rebase {:?}, project checks {:?}, command {:?}, {} lines of their output", read.rebase, read.gate, read.command, read.gate_lines.len());
+    for line in &lines[read.gate_lines.clone()] {
+        println!("  | {line}");
+    }
+    exit == Some(0)
+}
+
+/// Where a blocked attempt's mark sits on the throughput chart right now, for
+/// the checks that point at one. The chart keeps moving, so this is good for
+/// the next frame only.
+fn blocked_mark(shell: &Shell) -> Option<gpui::Point<gpui::Pixels>> {
+    let place = shell.chart_box.get();
+    let world = shell.shared().world.lock().ok()?;
+    let traffic = world.throughput(&shell.scope);
+    let window_s = if shell.page == Page::Network { 120.0 } else { 90.0 };
+    let end = model::now() - traffic.lag;
+    let start = end - window_s;
+    let event = world.net.blocks.iter().find(|e| e.t > start + window_s * 0.25 && e.t < end - window_s * 0.25 && shell.scope.has_run(&e.project, &e.run))?;
+    let x = f32::from(place.origin.x) + ((event.t - start) / window_s) as f32 * f32::from(place.size.width);
+    Some(point(px(x), place.origin.y + place.size.height / 2.0))
+}

@@ -1,0 +1,388 @@
+use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Stateful, Window, div, prelude::*, px};
+
+use crate::charts::{self, Line};
+use crate::model::*;
+use crate::theme::{self, MONO};
+use crate::ui::*;
+
+/// Where a loop or a fork is in its cycle, and what that step means.
+fn step_of(step: &str) -> (usize, gpui::Hsla, &'static str) {
+    match step {
+        "work" => (1, theme::text(), "the agent is making the change"),
+        "gate" => (2, theme::amber(), "the project's checks are running"),
+        "review" => (3, theme::cyan(), "a reviewer is reading the diff"),
+        _ => (0, theme::text(), ""),
+    }
+}
+
+/// A run's facts as one pill: what kind it is and which step it is on, the
+/// roles its preset gave it, and the model and account it runs as. Each
+/// section explains itself when the pointer rests on it.
+///
+/// A role's name is whatever its preset calls it, so the name is never what
+/// picks an icon. The icon is the role's mode, which coop defines: an eye for
+/// one that only reads, a pencil for one that may edit. The name is in the
+/// tooltip, and beside the icon while that role works.
+pub(super) fn facts(ix: usize, r: &Run) -> Div {
+    let (at, color, meaning) = step_of(&r.step);
+    let kind_icon = match r.kind {
+        RunKind::Loop => "loop",
+        RunKind::Fork => "branch",
+        RunKind::Editor => "editor",
+        RunKind::Run | RunKind::Task => "boxes",
+    };
+    let about_step = match (at, r.kind) {
+        (0, RunKind::Editor) => format!("Editor session, {}", r.step),
+        (0, _) if r.step.is_empty() => r.kind.label().to_string(),
+        (0, _) => format!("{} · {}", r.kind.label(), r.step),
+        _ => format!("{} · step {at} of 3, {}: {meaning}", r.kind.label(), r.step),
+    };
+    let busy = r.peers.iter().filter(|p| p.busy).count();
+    // The model and account, without the agent's name: the mark on the row says that.
+    let model = r.target.split_once(':').map(|x| x.1).unwrap_or(&r.target).to_string();
+
+    joined()
+        .child(
+            section(("step", ix), true, if at > 1 { Some(color) } else { None })
+                .tooltip(tip(about_step))
+                .child(icon(kind_icon, 12., if at > 1 { color } else { theme::muted() }))
+                // Three pips: work, gate, review. The lit ones are done or under way.
+                .when(at > 0, |d| d.child(div().flex().items_center().gap(px(2.)).children((1..=3).map(|i| div().w(px(4.)).h(px(4.)).rounded(px(1.)).bg(if i <= at { color } else { theme::white(0.18) })))))
+                .when(!r.step.is_empty(), |d| d.child(div().font_weight(FontWeight::MEDIUM).text_color(if at > 1 { color } else { theme::text() }).whitespace_nowrap().child(r.step.clone()))),
+        )
+        .when(!r.peers.is_empty(), |d| {
+            d.child(section(("advisers", ix), false, if busy > 0 { Some(theme::cyan()) } else { None }).gap(px(6.)).children(r.peers.iter().enumerate().map(|(k, p)| {
+                div()
+                    .id(SharedString::from(format!("adviser-{ix}-{k}")))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .tooltip(tip(format!("{} · {} · {} · {}", p.role, if p.busy { "working now" } else { "idle" }, p.mode.means(), p.target)))
+                    .child(icon(p.mode.icon(), 13., if p.busy { theme::cyan() } else { theme::white(0.32) }))
+                    .when(p.busy, |d| d.child(div().font_weight(FontWeight::MEDIUM).text_color(theme::cyan()).whitespace_nowrap().child(p.role.clone())))
+            })))
+        })
+        .when(!model.is_empty(), |d| {
+            d.child(
+                section(("model", ix), false, None)
+                    .min_w_0()
+                    .tooltip(tip(format!("{}  ·  agent:model/effort@account", r.target)))
+                    .child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.5)).text_color(theme::body()).child(model)),
+            )
+        })
+}
+
+/// One running agent: whose mark it carries, what it works on, what it did
+/// last, and how long and how much so far.
+pub fn run_row(ix: usize, r: &Run) -> Div {
+    let secs = elapsed(r.started);
+    div()
+        .flex_none()
+        .min_h(px(76.))
+        .px(px(16.))
+        .py(px(9.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .when(ix > 0, |d| d.border_t_1().border_color(theme::rule()))
+        .child(
+            div()
+                .relative()
+                .size(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .bg(theme::white(0.06))
+                .child(agent_icon(&r.agent, r.kind, 16., theme::text()))
+                .child(div().absolute().right(px(-4.)).bottom(px(-4.)).size(px(14.)).child(charts::pulse(theme::success(), ix as f32 * 0.31).size_full())),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).truncate().child(r.title.clone()))
+                .child(div().flex().items_center().gap(px(8.)).text_size(px(12.5)).child(div().flex_none().text_color(theme::body()).child(r.project.clone())).child(facts(ix, r)))
+                .when(!r.last.is_empty(), |d| d.child(div().font_family(MONO).text_size(px(12.)).text_color(theme::muted()).truncate().child(r.last.clone())))
+                .when(r.last.is_empty() && r.loading, |d| d.child(scramble(40, ix).text_size(px(12.)))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(2.))
+                .child(num(fmt_dur(secs)).text_color(theme::text()).font_weight(FontWeight::MEDIUM))
+                .when(r.loading && r.egress.is_empty() && r.tokens.is_none() && r.progress.is_none(), |d| d.child(scramble(6, ix + 40).text_size(px(12.))))
+                .child(num(match (r.tokens, r.cost) {
+                    (Some(t), Some(c)) => format!("{} tok · ${c:.2}", fmt_tokens(t)),
+                    (Some(t), None) => format!("{} tok", fmt_tokens(t)),
+                    _ => match r.progress {
+                        Some((d, n)) => format!("{d} of {n} subtasks"),
+                        None => r.egress.clone(),
+                    },
+                })
+                .text_size(px(12.))
+                .text_color(theme::muted())),
+        )
+}
+
+/// The throughput chart for a scope, with its axis. Each blocked attempt in
+/// view is a dotted red line at the moment it happened. Pointing at one shows
+/// what was blocked.
+pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, height: f32, window_s: f64) -> Div {
+    let peak = t.rx.iter().chain(t.tx.iter()).filter(|p| p.0 > now() - window_s - t.lag).map(|p| p.1).fold(0.0f32, f32::max);
+    let max = charts::nice_max(peak.max(1000.0) * 1.15);
+    let axis = |v: f32| div().text_size(px(12.)).text_color(theme::muted()).font_features(theme::tnum()).child(fmt_rate(v as f64));
+
+    let end = now() - t.lag;
+    let start = end - window_s;
+    let place = shell.chart_box.get();
+    let (x0, width) = (f32::from(place.origin.x), f32::from(place.size.width));
+    // Attempts a few pixels apart share one line, so a burst of them is one
+    // mark and not a red wall.
+    let mut groups: Vec<(f64, f32, Vec<&NetEvent>)> = Vec::new();
+    for e in w.net.blocks.iter().rev().filter(|e| e.t >= start && e.t <= end && shell.scope.has_run(&e.project, &e.run)) {
+        let x = x0 + ((e.t - start) / window_s) as f32 * width;
+        match groups.last_mut() {
+            Some(g) if (x - g.1).abs() < 4.0 => g.2.push(e),
+            _ => groups.push((e.t, x, vec![e])),
+        }
+    }
+    let mouse = window.mouse_position();
+    let mx = f32::from(mouse.x);
+    let hot = if width > 0.0 && place.contains(&mouse) { groups.iter().enumerate().filter(|(_, g)| (g.1 - mx).abs() < 7.0).min_by(|a, b| (a.1.1 - mx).abs().total_cmp(&(b.1.1 - mx).abs())).map(|(i, _)| i) } else { None };
+    shell.hovered_blocks.set(hot.map(|i| groups[i].2.len()).unwrap_or(0));
+    let marks = groups.iter().enumerate().map(|(i, g)| charts::Mark { t: g.0, hot: hot == Some(i) }).collect();
+
+    let popup = hot.map(|i| {
+        let events = &groups[i].2;
+        // One line per host, with how many times it was tried.
+        let mut hosts: Vec<(&NetEvent, usize)> = Vec::new();
+        for e in events {
+            match hosts.iter_mut().find(|h| h.0.host == e.host && h.0.source == e.source) {
+                Some(h) => h.1 += 1,
+                None => hosts.push((e, 1)),
+            }
+        }
+        let more = hosts.len().saturating_sub(4);
+        div()
+            .w(px(300.))
+            .p(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .rounded(px(10.))
+            .bg(theme::raised())
+            .border_1()
+            .border_color(theme::white(0.14))
+            .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.5), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.), inset: false }])
+            .child(div().flex().items_center().gap(px(8.)).child(status("Blocked", theme::danger())).child(num(crate::model::clock(events[0].at)).text_size(px(12.)).text_color(theme::muted())).when(events.len() > 1, |d| d.child(num(format!("{} attempts", events.len())).text_size(px(12.)).text_color(theme::muted()))))
+            .children(hosts.iter().take(4).map(|(e, n)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(12.5)).text_color(theme::text()).child(e.host.clone())).when(*n > 1, |d| d.child(num(format!("{n}×")).flex_none().text_size(px(12.)).text_color(theme::muted()))))
+                    .child(div().text_size(px(12.)).text_color(theme::muted()).truncate().child(if e.note.is_empty() { e.source.clone() } else { format!("{} · {}", e.source, e.note) }))
+            }))
+            .when(more > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("and {more} more"))))
+    });
+
+    div()
+        .h(px(height))
+        .flex()
+        .gap(px(10.))
+        .child(div().w(px(62.)).flex_none().flex().flex_col().justify_between().items_end().child(axis(max)).child(axis(max / 2.0)).child(axis(0.0)))
+        .child(
+            div().flex_1().min_w_0().py(px(9.)).child(
+                charts::time_chart(vec![Line { pts: t.rx.clone(), color: theme::cyan(), fill: 0.16 }, Line { pts: t.tx.clone(), color: theme::amber(), fill: 0.0 }], marks, window_s, t.lag, max, 2, shell.chart_box.clone()).size_full(),
+            ),
+        )
+        // The popup floats above everything, beside the pointer.
+        .when_some(popup, |d, popup| d.child(gpui::deferred(gpui::anchored().position(gpui::point(mouse.x + px(14.), mouse.y + px(16.))).snap_to_window().child(popup)).with_priority(1)))
+}
+
+pub fn legend(t: &Throughput) -> Div {
+    let (rx, tx) = t.now();
+    let item = |glyph: &str, color, text: String| div().flex().items_center().gap(px(5.)).child(icon(glyph, 13., color)).child(num(text).text_size(px(12.5)).text_color(theme::body()));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .child(div().flex().items_center().gap(px(6.)).child(div().size(px(6.)).rounded(px(3.)).bg(theme::danger())).child(div().text_size(px(12.5)).text_color(theme::body()).child("blocked attempt")))
+        .child(item("down", theme::cyan(), format!("{} received", fmt_rate(rx as f64))))
+        .child(item("up", theme::amber(), format!("{} sent", fmt_rate(tx as f64))))
+}
+
+pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>) -> impl IntoElement {
+    let scope = &shell.scope;
+    let runs: Vec<&Run> = w.runs_in(scope).collect();
+    let needs: Vec<&Need> = w.needs_in(scope).collect();
+
+    let mut parts = Vec::new();
+    for (kind, one, many) in [(RunKind::Loop, "loop", "loops"), (RunKind::Fork, "fork", "forks"), (RunKind::Editor, "editor session", "editor sessions"), (RunKind::Run, "box", "boxes"), (RunKind::Task, "task", "tasks")] {
+        let n = runs.iter().filter(|r| r.kind == kind).count();
+        if n > 0 {
+            parts.push(format!("{n} {}", if n == 1 { one } else { many }));
+        }
+    }
+    let running_caption = if parts.is_empty() { "Nothing is running".to_string() } else { parts.join(" · ") };
+    let oldest = needs.iter().filter_map(|n| n.since).min();
+    let needs_caption = match (needs.len(), oldest) {
+        (0, _) => "Nothing waits for you".to_string(),
+        (_, Some(at)) => format!("oldest {}", fmt_ago(at)),
+        _ => "waiting for a person".to_string(),
+    };
+    let shipped = w.shipped_in(scope);
+    let today = shipped.last().copied().unwrap_or(0);
+    let total: u32 = shipped.iter().sum();
+    let traffic = w.throughput(scope);
+    let (rx, tx) = traffic.now();
+    let sources = w.sources_in(scope);
+    let (mut allowed, mut blocked) = (0u64, 0u64);
+    for l in w.net.links.iter().filter(|l| sources.contains(&l.src)) {
+        match w.net.dests.get(l.dst).map(|d| d.verdict) {
+            Some(Verdict::Blocked) => blocked += l.conns as u64,
+            Some(_) => allowed += l.conns as u64,
+            None => {}
+        }
+    }
+    let cpu: Vec<f32> = sum_series(w.boxes_in(scope).map(|b| &b.cpu_hist)).iter().rev().take(60).rev().map(|p| p.1).collect();
+    let rx_tail: Vec<f32> = traffic.rx.iter().rev().take(80).rev().map(|p| p.1).collect();
+
+    let mut kinds: Vec<NeedKind> = Vec::new();
+    for n in &needs {
+        if !kinds.contains(&n.kind) {
+            kinds.push(n.kind);
+        }
+    }
+    let need_marks = div().size_full().flex().items_end().justify_end().gap(px(6.)).children(kinds.into_iter().take(4).map(|kind| {
+        let (glyph, color) = need_look(kind);
+        div().size(px(26.)).flex().items_center().justify_center().rounded(px(7.)).bg(theme::alpha(color, 0.10)).child(icon(glyph, 14., color))
+    }));
+
+    let tile = |id: &'static str, page: Page, tile: Div, cx: &mut Context<Shell>| tile.id(id).cursor_pointer().hover(|s| s.border_color(theme::white(0.20))).on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)));
+    let tiles = div()
+        .flex()
+        .flex_none()
+        .gap(px(16.))
+        .child(tile("tile-running", Page::Boxes, stat_tile("bot", "Agents running", runs.len().to_string(), running_caption, charts::sparkline(cpu, theme::success()).size_full()), cx))
+        .child(tile("tile-needs", Page::Needs, stat_tile("inbox", "Needs you", needs.len().to_string(), needs_caption, need_marks), cx))
+        .child(tile("tile-shipped", Page::Review, stat_tile("commit", "Shipped today", today.to_string(), format!("{total} in the last {} days", shipped.len()), charts::bars(shipped, theme::white(0.16), theme::amber()).size_full()), cx))
+        .child(tile("tile-network", Page::Network, stat_tile("network", "Network", fmt_rate((rx + tx) as f64), format!("{} allowed · {} blocked", fmt_count(allowed), fmt_count(blocked)), charts::sparkline(rx_tail, theme::cyan()).size_full()), cx));
+
+
+    let needs_panel = panel().flex_1().min_w_0().flex().flex_col().child(panel_head("Needs you", page_link("all-needs", "All", Page::Needs, cx))).children(if needs.is_empty() {
+        vec![empty("Nothing waits for you", "").into_any_element()]
+    } else {
+        needs.iter().take(5).enumerate().map(|(i, n)| need_row(i, n, true, cx).into_any_element()).collect()
+    });
+
+    let running = panel().flex_1().min_w_0().flex().flex_col().child(panel_head("Running", page_link("all-running", format!("{} now", runs.len()), Page::Boxes, cx))).children(if runs.is_empty() {
+        vec![empty("Nothing is running", "").into_any_element()]
+    } else {
+        runs.iter().take(5).enumerate().map(|(i, r)| run_row(i, r).into_any_element()).collect()
+    });
+
+    let network = panel()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(panel_head("Network", page_link("to-network", "Connections", Page::Network, cx)))
+        .child(div().px(px(16.)).child(throughput(shell, w, window, &traffic, 124., 90.0)))
+        .child(div().px(px(16.)).py(px(12.)).flex().items_center().justify_end().child(legend(&traffic)));
+
+    // Accounts are this Mac's, not a project's, so the scope does not narrow
+    // them. The ones that stop work come first: a lost sign-in, then the
+    // fullest limit.
+    let mut accounts: Vec<(&str, &Account)> = w.providers.iter().flat_map(|p| p.accounts.iter().map(move |a| (p.name.as_str(), a))).collect();
+    let fullness = |a: &Account| if a.ok { a.tightest().and_then(|l| l.used).unwrap_or(-1.0) } else { f32::MAX };
+    accounts.sort_by(|a, b| fullness(b.1).partial_cmp(&fullness(a.1)).unwrap_or(std::cmp::Ordering::Equal));
+    let limits = panel().flex_1().min_w_0().flex().flex_col().child(panel_head("Account limits", page_link("all-accounts", "All", Page::Accounts, cx))).children(if accounts.is_empty() {
+        vec![empty(if w.usage_loaded { "No accounts" } else { "Reading accounts…" }, "coop login <agent> signs one in.").into_any_element()]
+    } else {
+        accounts.iter().take(4).enumerate().map(|(i, (provider, a))| limit_line(i, provider, a, w.usage_loaded, cx).into_any_element()).collect()
+    });
+
+    div()
+        .id("overview")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(28.))
+        .pb(px(28.))
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(tiles)
+        .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(needs_panel).child(running))
+        .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(network).child(limits))
+        .children(notes(w)).scrolled(&shell.scroll("overview"))
+}
+
+/// One account: the limit that will stop it first, and when that limit
+/// resets. The row opens the Accounts page, which lists every limit.
+fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Context<Shell>) -> Stateful<Div> {
+    let name = format!("{}@{}", provider.to_lowercase(), a.name);
+    let tight = a.tightest();
+    let (color, word) = limit_look(tight.and_then(|l| l.used));
+    let about = match tight {
+        _ if !a.ok => "Loops skip it".to_string(),
+        Some(l) if l.note.is_empty() => l.label.clone(),
+        Some(l) => format!("{} · {}", l.label, l.note),
+        None if loaded => "No limits reported".to_string(),
+        None => "Reading limits…".to_string(),
+    };
+    let hint = if !a.ok {
+        format!("{name} needs a sign-in. A loop skips it until then.")
+    } else if a.limits.is_empty() {
+        format!("{name}: {}", about.to_lowercase())
+    } else {
+        a.limits
+            .iter()
+            .map(|l| {
+                let used = l.used.map(|u| format!("{u:.0}% used")).unwrap_or_else(|| "usage unknown".into());
+                if l.note.is_empty() { format!("{}: {used}", l.label) } else { format!("{}: {used}, {}", l.label, l.note) }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    div()
+        .id(("limit", ix))
+        .h(px(40.))
+        .flex_none()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::white(0.03)))
+        .when(ix > 0, |d| d.border_t_1().border_color(theme::rule()))
+        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Accounts, cx)))
+        .tooltip(tip(hint))
+        .child(agent_icon(provider, RunKind::Run, 14., theme::text()))
+        .child(div().flex_none().max_w(px(230.)).truncate().font_family(MONO).text_size(px(12.5)).text_color(theme::text()).child(name))
+        .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(theme::muted()).child(about))
+        .when(!a.ok, |d| d.child(status("Sign in again", theme::warning())))
+        .when_some(tight.filter(|_| a.ok), |d, l| {
+            let used = l.used.unwrap_or(0.0);
+            d.child(meter(used / 100.0, color).w(px(56.)).flex_none()).child(
+                div().w(px(58.)).flex_none().text_align(gpui::TextAlign::Right).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(if word.is_empty() { theme::text() } else { color }).map(|d| if used >= 99.5 { d.child(word) } else { d.child(num(format!("{used:.0}%"))) }),
+            )
+        })
+}
+
+pub fn notes(w: &World) -> Option<Div> {
+    if w.notes.is_empty() {
+        return None;
+    }
+    Some(div().flex().flex_col().gap(px(4.)).children(w.notes.iter().map(|n| div().flex().items_center().gap(px(8.)).text_size(px(12.5)).text_color(theme::muted()).child(icon("alert", 13., theme::warning())).child(n.clone()))))
+}

@@ -1,0 +1,492 @@
+//! Charts drawn straight onto the GPU canvas. Each one is a pure function of
+//! its data and the app clock, so they scroll and pulse with no stored state.
+//! The shell repaints on a timer; a chart never asks for a frame itself.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{
+    Background, BorderStyle, Bounds, ContentMask, Hsla, IntoElement, Path, PathBuilder, Pixels, Point, Styled, Window, canvas, fill,
+    linear_color_stop, linear_gradient, point, px, quad, size,
+};
+
+use crate::model::{Verdict, now};
+use crate::theme::{self, alpha};
+
+fn pt(x: f32, y: f32) -> Point<Pixels> {
+    point(px(x), px(y))
+}
+
+/// Tangents for a monotone cubic through the points: the curve is smooth and
+/// never rises above a peak or dips below a valley that the data does not have.
+fn tangents(p: &[(f32, f32)]) -> Vec<f32> {
+    let n = p.len();
+    let mut d = vec![0.0; n.saturating_sub(1)];
+    for i in 0..n.saturating_sub(1) {
+        let dx = (p[i + 1].0 - p[i].0).max(1e-3);
+        d[i] = (p[i + 1].1 - p[i].1) / dx;
+    }
+    let mut m = vec![0.0; n];
+    if n < 2 {
+        return m;
+    }
+    m[0] = d[0];
+    m[n - 1] = d[n - 2];
+    for i in 1..n - 1 {
+        m[i] = if d[i - 1] * d[i] <= 0.0 { 0.0 } else { 2.0 * d[i - 1] * d[i] / (d[i - 1] + d[i]) };
+    }
+    m
+}
+
+fn trace(b: &mut PathBuilder, p: &[(f32, f32)], start: bool) {
+    if p.is_empty() {
+        return;
+    }
+    if start {
+        b.move_to(pt(p[0].0, p[0].1));
+    } else {
+        b.line_to(pt(p[0].0, p[0].1));
+    }
+    let m = tangents(p);
+    for i in 0..p.len() - 1 {
+        let dx = (p[i + 1].0 - p[i].0) / 3.0;
+        b.cubic_bezier_to(pt(p[i + 1].0, p[i + 1].1), pt(p[i].0 + dx, p[i].1 + m[i] * dx), pt(p[i + 1].0 - dx, p[i + 1].1 - m[i + 1] * dx));
+    }
+}
+
+fn stroke(p: &[(f32, f32)], width: f32) -> Option<Path> {
+    if p.len() < 2 {
+        return None;
+    }
+    let mut b = PathBuilder::stroke(px(width));
+    trace(&mut b, p, true);
+    b.build().ok()
+}
+
+fn area(p: &[(f32, f32)], base: f32) -> Option<Path> {
+    if p.len() < 2 {
+        return None;
+    }
+    let mut b = PathBuilder::fill();
+    b.move_to(pt(p[0].0, base));
+    trace(&mut b, p, false);
+    b.line_to(pt(p[p.len() - 1].0, base));
+    b.close();
+    b.build().ok()
+}
+
+fn fade(color: Hsla, top: f32) -> Background {
+    linear_gradient(180.0, linear_color_stop(alpha(color, top), 0.0), linear_color_stop(alpha(color, 0.0), 1.0))
+}
+
+fn dot(window: &mut Window, x: f32, y: f32, r: f32, color: Hsla) {
+    // A dot placed between device pixels is rounded to them, and its size then changes from frame
+    // to frame as it moves, which reads as flicker. It is placed on whole device pixels instead.
+    let scale = window.scale_factor();
+    let snap = |v: f32| (v * scale).round() / scale;
+    let r = (r * scale).round() / scale;
+    let (x, y) = (snap(x - r) + r, snap(y - r) + r);
+    let b = Bounds { origin: pt(x - r, y - r), size: size(px(r * 2.0), px(r * 2.0)) };
+    window.paint_quad(fill(b, color).corner_radii(px(r)));
+}
+
+fn ring(window: &mut Window, x: f32, y: f32, r: f32, width: f32, color: Hsla) {
+    let b = Bounds { origin: pt(x - r, y - r), size: size(px(r * 2.0), px(r * 2.0)) };
+    window.paint_quad(quad(b, px(r), gpui::transparent_black(), px(width), color, BorderStyle::default()));
+}
+
+/// The next round number at or above `v`, so an axis reads 1.5 MB/s and not 1.37.
+pub fn nice_max(v: f32) -> f32 {
+    if v <= 0.0 {
+        return 1.0;
+    }
+    let pow = 10f32.powf(v.log10().floor());
+    for k in [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.5, 10.0] {
+        if v <= k * pow {
+            return k * pow;
+        }
+    }
+    10.0 * pow
+}
+
+/// A small trend line with a soft fill and a dot on its newest value.
+pub fn sparkline(values: Vec<f32>, color: Hsla) -> impl IntoElement + Styled {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            if values.len() < 2 || w < 8.0 {
+                window.paint_quad(fill(Bounds { origin: pt(x0, y0 + h - 1.0), size: size(px(w), px(1.0)) }, theme::rule()));
+                return;
+            }
+            // These are counts and rates, so the baseline is zero and a flat
+            // zero series is a line along the bottom.
+            let max = values.iter().cloned().fold(0.0f32, f32::max);
+            let low = values.iter().cloned().fold(f32::MAX, f32::min);
+            let min = if low > max * 0.5 { low - (max - low).max(max * 0.1) } else { 0.0 };
+            let span = (max - min).max(1e-6);
+            let pad = 3.0;
+            let step = (w - pad) / (values.len() - 1) as f32;
+            let pts: Vec<(f32, f32)> =
+                values.iter().enumerate().map(|(i, v)| (x0 + i as f32 * step, y0 + pad + (h - pad * 2.0) * (1.0 - (v - min) / span))).collect();
+            if let Some(p) = area(&pts, y0 + h) {
+                window.paint_path(p, fade(color, 0.22));
+            }
+            if let Some(p) = stroke(&pts, 1.5) {
+                window.paint_path(p, color);
+            }
+            let (lx, ly) = pts[pts.len() - 1];
+            dot(window, lx, ly, 2.5, color);
+        },
+    )
+}
+
+/// A trend drawn faintly, to sit behind a figure without competing with it.
+/// It rises from a zero baseline and has no dot, because the figure in front
+/// is the value.
+pub fn backdrop(values: Vec<f32>, color: Hsla) -> impl IntoElement + Styled {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let max = values.iter().cloned().fold(0.0f32, f32::max);
+            if values.len() < 2 || max <= 0.0 || w < 8.0 {
+                return;
+            }
+            let step = w / (values.len() - 1) as f32;
+            let pts: Vec<(f32, f32)> = values.iter().enumerate().map(|(i, v)| (x0 + i as f32 * step, y0 + 1.0 + (h - 2.0) * (1.0 - v / max))).collect();
+            if let Some(p) = area(&pts, y0 + h) {
+                window.paint_path(p, fade(color, 0.16));
+            }
+            if let Some(p) = stroke(&pts, 1.1) {
+                window.paint_path(p, alpha(color, 0.34));
+            }
+        },
+    )
+}
+
+/// One bar per value, the newest one in the accent color.
+pub fn bars(values: Vec<u32>, color: Hsla, newest: Hsla) -> impl IntoElement + Styled {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let n = values.len().max(1) as f32;
+            let gap = 3.0;
+            let bw = ((w - gap * (n - 1.0)) / n).max(1.0);
+            let max = values.iter().cloned().max().unwrap_or(1).max(1) as f32;
+            for (i, v) in values.iter().enumerate() {
+                let bh = (h * *v as f32 / max).max(2.0);
+                let b = Bounds { origin: pt(x0 + i as f32 * (bw + gap), y0 + h - bh), size: size(px(bw), px(bh)) };
+                let c = if i + 1 == values.len() { newest } else { color };
+                window.paint_quad(fill(b, c).corner_radii(px((bw / 2.0).min(2.0))));
+            }
+        },
+    )
+}
+
+pub struct Line {
+    pub pts: Vec<(f64, f32)>,
+    pub color: Hsla,
+    pub fill: f32,
+}
+
+/// A moment marked on a time chart with a dotted vertical line.
+pub struct Mark {
+    pub t: f64,
+    /// The pointer is on it.
+    pub hot: bool,
+}
+
+/// Lines over the last `window_s` seconds, scrolling left as time passes.
+///
+/// `lag` is how far behind the clock the right edge sits. It must exceed the
+/// sampling interval, so the newest stretch of line is always between two
+/// known samples and never jumps when the next one arrives.
+///
+/// `place` receives where the chart was drawn, so the page can tell which
+/// mark the pointer is on.
+pub fn time_chart(lines: Vec<Line>, marks: Vec<Mark>, window_s: f64, lag: f64, max: f32, rules: usize, place: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + Styled {
+    canvas(
+        move |bounds, _, _| place.set(bounds),
+        move |bounds, _, window, _| {
+            let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            for i in 0..=rules {
+                let y = y0 + (h - 1.0) * i as f32 / rules.max(1) as f32;
+                let c = if i == rules { theme::white(0.10) } else { theme::white(0.045) };
+                window.paint_quad(fill(Bounds { origin: pt(x0, y.round()), size: size(px(w), px(1.0)) }, c));
+            }
+            let end = now() - lag;
+            let start = end - window_s;
+            let max = max.max(1e-3);
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                for line in &lines {
+                    let first = line.pts.iter().rposition(|p| p.0 < start).unwrap_or(0);
+                    let shown = &line.pts[first..];
+                    // Where samples are missing the line stops and starts
+                    // again. A line drawn across the gap would claim a steady
+                    // rate nobody measured.
+                    let mut steps: Vec<f64> = shown.windows(2).map(|p| p[1].0 - p[0].0).collect();
+                    steps.sort_by(|a, b| a.total_cmp(b));
+                    let usual = steps.get(steps.len() / 2).copied().unwrap_or(1.0);
+                    let gap = (usual * 4.0).max(2.0);
+                    let mut runs: Vec<Vec<(f32, f32)>> = vec![Vec::new()];
+                    let mut last_t = f64::MIN;
+                    for (t, v) in shown {
+                        if last_t > f64::MIN && t - last_t > gap {
+                            runs.push(Vec::new());
+                        }
+                        last_t = *t;
+                        let x = x0 + ((t - start) / window_s) as f32 * w;
+                        let y = y0 + (h - 2.0) * (1.0 - (v / max).clamp(0.0, 1.0)) + 1.0;
+                        if let Some(run) = runs.last_mut() {
+                            run.push((x, y));
+                        }
+                        if *t > end {
+                            break;
+                        }
+                    }
+                    // The newest run reaches the right edge while it is fresh.
+                    if end - last_t < gap {
+                        if let Some(&(lx, ly)) = runs.last().and_then(|r| r.last()) {
+                            if lx < x0 + w {
+                                if let Some(run) = runs.last_mut() {
+                                    run.push((x0 + w + 1.0, ly));
+                                }
+                            }
+                        }
+                    }
+                    for pts in &runs {
+                        if line.fill > 0.0 {
+                            if let Some(p) = area(pts, y0 + h) {
+                                window.paint_path(p, fade(line.color, line.fill));
+                            }
+                        }
+                        if let Some(p) = stroke(pts, 1.6) {
+                            window.paint_path(p, line.color);
+                        }
+                    }
+                }
+                for mark in &marks {
+                    let x = x0 + ((mark.t - start) / window_s) as f32 * w;
+                    if x < x0 || x > x0 + w {
+                        continue;
+                    }
+                    let mut b = if mark.hot { PathBuilder::stroke(px(1.5)) } else { PathBuilder::stroke(px(1.0)).dash_array(&[px(2.0), px(3.0)]) };
+                    b.move_to(pt(x, y0 + 1.0));
+                    b.line_to(pt(x, y0 + h - 1.0));
+                    if let Ok(p) = b.build() {
+                        window.paint_path(p, alpha(theme::danger(), if mark.hot { 1.0 } else { 0.7 }));
+                    }
+                    dot(window, x, y0 + 3.0, if mark.hot { 3.5 } else { 2.5 }, theme::danger());
+                }
+            });
+        },
+    )
+}
+
+/// One connection path in the boundary diagram, in pixels from the canvas's
+/// top-left corner.
+pub struct FlowLink {
+    pub y0: f32,
+    pub y1: f32,
+    /// 0..1, on a log scale of bytes per second, already eased over time.
+    pub weight: f32,
+    pub verdict: Verdict,
+    /// App-clock time of the newest attempt, for the blocked pulse.
+    pub seen: f64,
+    pub phase: f32,
+}
+
+pub struct FlowGeometry {
+    /// Where links leave the source cards.
+    pub x_src: f32,
+    /// The workspace boundary: the filter every connection crosses.
+    pub x_edge: f32,
+    /// Distance from the right edge to where links meet the destination cards.
+    pub right_inset: f32,
+}
+
+fn cubic(p0: (f32, f32), c0: (f32, f32), c1: (f32, f32), p1: (f32, f32), t: f32) -> (f32, f32) {
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    (a * p0.0 + b * c0.0 + c * c1.0 + d * p1.0, a * p0.1 + b * c0.1 + c * c1.1 + d * p1.1)
+}
+
+/// The traffic between boxes and destinations. Allowed connections flow
+/// through the boundary. A blocked one travels to the boundary and stops there.
+pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            // The dots move every frame: ask for the next one from the display, which paces frames
+            // evenly where a timer does not.
+            window.request_animation_frame();
+            let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+            let w = f32::from(bounds.size.width);
+            let (xs, xe, xd) = (ox + g.x_src, ox + g.x_edge, ox + w - g.right_inset);
+            for l in &links {
+                let (p0, p1) = ((xs, oy + l.y0), (xd, oy + l.y1));
+                let bend = (xd - xs) * 0.5;
+                let (c0, c1) = ((xs + bend, p0.1), (xd - bend, p1.1));
+                // The point where this path meets the boundary.
+                let mut te = 0.0;
+                for i in 0..=40 {
+                    te = i as f32 / 40.0;
+                    if cubic(p0, c0, c1, p1, te).0 >= xe {
+                        break;
+                    }
+                }
+                let at_edge = cubic(p0, c0, c1, p1, te);
+                match l.verdict {
+                    Verdict::Blocked => {
+                        let age = (now() - l.seen) as f32;
+                        let hot = (1.0 - age / 2.4).clamp(0.0, 1.0);
+                        let mut b = PathBuilder::stroke(px(1.0));
+                        b.move_to(pt(p0.0, p0.1));
+                        for i in 1..=12 {
+                            let q = cubic(p0, c0, c1, p1, te * i as f32 / 12.0);
+                            b.line_to(pt(q.0, q.1));
+                        }
+                        if let Ok(p) = b.build() {
+                            window.paint_path(p, alpha(theme::danger(), 0.16 + 0.5 * hot));
+                        }
+                        let mut b = PathBuilder::stroke(px(1.0)).dash_array(&[px(2.0), px(5.0)]);
+                        b.move_to(pt(at_edge.0 + 7.0, at_edge.1));
+                        for i in 1..=14 {
+                            let q = cubic(p0, c0, c1, p1, te + (1.0 - te) * i as f32 / 14.0);
+                            b.line_to(pt(q.0, q.1));
+                        }
+                        if let Ok(p) = b.build() {
+                            window.paint_path(p, theme::white(0.09));
+                        }
+                        // A short bar across the path: the attempt ends here.
+                        let bar = Bounds { origin: pt(at_edge.0 - 1.5, at_edge.1 - 5.0), size: size(px(3.0), px(10.0)) };
+                        window.paint_quad(fill(bar, alpha(theme::danger(), 0.55 + 0.45 * hot)).corner_radii(px(1.5)));
+                        if age < 0.7 {
+                            let s = (age / 0.7).clamp(0.0, 1.0);
+                            let q = cubic(p0, c0, c1, p1, te * s);
+                            dot(window, q.0, q.1, 2.4, theme::danger());
+                        } else if age < 1.8 {
+                            let s = (age - 0.7) / 1.1;
+                            ring(window, at_edge.0, at_edge.1, 5.0 + 11.0 * s, 1.5, alpha(theme::danger(), 0.8 * (1.0 - s)));
+                        }
+                    }
+                    _ => {
+                        let wgt = l.weight.clamp(0.0, 1.0);
+                        let mut b = PathBuilder::stroke(px(1.0 + 1.4 * wgt));
+                        b.move_to(pt(p0.0, p0.1));
+                        b.cubic_bezier_to(pt(p1.0, p1.1), pt(c0.0, c0.1), pt(c1.0, c1.1));
+                        if let Ok(p) = b.build() {
+                            window.paint_path(p, theme::white(0.07 + 0.09 * wgt));
+                        }
+                        // Every dot moves at one fixed speed, so a changing rate
+                        // never moves a dot. A busier link lights more of its
+                        // four dots, and each one fades in and out.
+                        const DOTS: usize = 4;
+                        let speed = 0.17 + 0.05 * l.phase as f64;
+                        for k in 0..DOTS {
+                            let lit = if k == 0 { (wgt * 12.0).clamp(0.0, 1.0) } else { (wgt * DOTS as f32 - k as f32 + 0.5).clamp(0.0, 1.0) };
+                            if lit <= 0.01 {
+                                continue;
+                            }
+                            let s = (now() * speed + (k as f64 / DOTS as f64) + l.phase as f64).fract() as f32;
+                            let edge = (s / 0.07).min((1.0 - s) / 0.07).clamp(0.0, 1.0);
+                            for (back, r, a) in [(0.0, 2.4, 0.95), (0.016, 1.8, 0.42), (0.032, 1.3, 0.18)] {
+                                let q = cubic(p0, c0, c1, p1, (s - back).max(0.0));
+                                dot(window, q.0, q.1, r, alpha(theme::success(), a * lit * edge));
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/// A dot that breathes, for something that is working right now.
+pub fn pulse(color: Hsla, phase: f32) -> impl IntoElement + Styled {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let c = bounds.center();
+            let (cx, cy) = (f32::from(c.x), f32::from(c.y));
+            let r = f32::from(bounds.size.width).min(f32::from(bounds.size.height)) / 2.0;
+            let s = ((now() as f32 * 0.9 + phase).fract()).clamp(0.0, 1.0);
+            ring(window, cx, cy, r * (0.45 + 0.55 * s), 1.0, alpha(color, 0.55 * (1.0 - s)));
+            dot(window, cx, cy, r * 0.42, color);
+        },
+    )
+}
+
+/// One arrow from the end of a bar to the start of another, in the canvas's own coordinates.
+pub struct Join {
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+    pub color: Hsla,
+    pub width: f32,
+}
+
+/// A path through corner points with each corner rounded.
+fn elbow(p: &[(f32, f32)], width: f32) -> Option<Path> {
+    let mut b = PathBuilder::stroke(px(width));
+    b.move_to(pt(p[0].0, p[0].1));
+    for i in 1..p.len() {
+        let (at, last) = (p[i], i == p.len() - 1);
+        if last {
+            b.line_to(pt(at.0, at.1));
+            break;
+        }
+        let (before, after) = (p[i - 1], p[i + 1]);
+        let toward = |a: (f32, f32), b: (f32, f32)| {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+            let r = 5.0f32.min(len / 2.0);
+            (a.0 + dx / len * r, a.1 + dy / len * r)
+        };
+        let (into, out) = (toward(at, before), toward(at, after));
+        b.line_to(pt(into.0, into.1));
+        b.cubic_bezier_to(pt(out.0, out.1), pt(at.0, at.1), pt(at.0, at.1));
+    }
+    b.build().ok()
+}
+
+/// The dependency arrows of a Gantt chart: out of the blocker's end, along the gutter between
+/// rows when the next bar starts further left, and into the start of the task that waits.
+pub fn joins(joins: Vec<Join>, row: f32) -> impl IntoElement + Styled {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+            for j in &joins {
+                // Out of the underside of the blocker's bar near its end, so the words beside the
+                // bar stay clear; then down or up to the row of the task that waits.
+                let side = (j.to.1 - j.from.1).signum();
+                let (ax, ay, bx, by) = (x0 + j.from.0 - 9.0, y0 + j.from.1 + side * 7.0, x0 + j.to.0, y0 + j.to.1);
+                let tip = bx - 6.0;
+                let points = if tip - ax >= 10.0 {
+                    vec![(ax, ay), (ax, by), (tip, by)]
+                } else {
+                    let gutter = y0 + j.from.1 + side * row / 2.0;
+                    vec![(ax, ay), (ax, gutter), (tip - 11.0, gutter), (tip - 11.0, by), (tip, by)]
+                };
+                if let Some(p) = elbow(&points, j.width) {
+                    window.paint_path(p, j.color);
+                }
+                let mut head = PathBuilder::fill();
+                head.move_to(pt(bx, by));
+                head.line_to(pt(tip - 1.0, by - 4.0));
+                head.line_to(pt(tip - 1.0, by + 4.0));
+                head.close();
+                if let Ok(p) = head.build() {
+                    window.paint_path(p, j.color);
+                }
+                dot(window, ax, ay, 2.5, j.color);
+            }
+        },
+    )
+}

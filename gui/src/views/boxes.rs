@@ -1,0 +1,504 @@
+use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*, px};
+
+use crate::charts;
+use crate::model::*;
+use crate::theme::{self, MONO};
+use crate::ui::*;
+
+fn head(label: &str, w: f32, right: bool) -> Div {
+    div().w(px(w)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).when(right, |d| d.text_align(gpui::TextAlign::Right)).child(label.to_string())
+}
+
+/// How a row stands in the table: a container on its own, a session with the helpers coop
+/// runs for it added in (open or not), or one of the containers under an open session.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Alone,
+    Total(bool),
+    Part,
+    /// A box of an editor session, under the session's row: its sum, open or shut.
+    SubTotal(bool),
+    /// A container of such a box.
+    SubPart,
+}
+
+/// One container. A click opens the end of its log, which changes nothing. A session's row
+/// carries the sum of its containers, and a click shows them.
+fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut Context<Shell>) -> AnyElement {
+    let busy = b.cpu > 150.0;
+    let hue = if busy { theme::amber() } else { theme::success() };
+    let mem_frac = if b.mem_limit > 0 { b.mem as f32 / b.mem_limit as f32 } else { 0.0 };
+    let rate = |v: f32| num(fmt_rate(v as f64)).w(px(78.)).flex_none().text_align(gpui::TextAlign::Right).text_color(if v > 1.0 { theme::body() } else { theme::muted() });
+    let on = !matches!(place, Place::Total(_) | Place::SubTotal(_)) && shell.tail.as_ref().is_some_and(|t| t.container == b.container);
+    let (container, role) = (b.container.clone(), b.role.clone());
+    let total = matches!(place, Place::Total(_) | Place::SubTotal(_));
+    let nested = matches!(place, Place::Part | Place::SubTotal(_) | Place::SubPart);
+    let part = matches!(place, Place::Part | Place::SubPart);
+    div()
+        .id(("box", ix))
+        .h(px(44.))
+        .flex_none()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .border_b_1()
+        .border_color(theme::rule())
+        .cursor_pointer()
+        .when(on, |d| d.bg(theme::white(0.05)))
+        .when(!on, |d| d.hover(|s| s.bg(theme::white(0.025))))
+        .when(nested, |d| d.bg(theme::white(0.015)))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if total {
+                if !this.box_open.remove(&container) {
+                    this.box_open.insert(container.clone());
+                }
+                cx.notify();
+            } else {
+                this.open_log(&container, &role, cx)
+            }
+        }))
+        // What it is, in a person's words; then the container's own name, for the terminal.
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .when(matches!(place, Place::SubTotal(_)), |d| d.child(div().w(px(23.)).flex_none()))
+                .when(place == Place::SubPart, |d| d.child(div().w(px(46.)).flex_none()))
+                .when_some(Some(place).and_then(|p| if let Place::Total(open) | Place::SubTotal(open) = p { Some(open) } else { None }), |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, 13., theme::muted())))
+                .when(place == Place::Part, |d| d.child(div().w(px(23.)).flex_none()))
+                .child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(hue))
+                .when(!b.agent.is_empty() && !part, |d| d.child(agent_icon(&b.agent, RunKind::Run, 14., theme::text())))
+                .child(div().flex_none().max_w(px(260.)).truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(if part { theme::body() } else { theme::text() }).child(b.label.clone()))
+                // A container coop did not start is called by its own name, said once.
+                .when(b.label != b.container, |d| d.child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.5)).text_color(theme::white(0.3)).child(b.name.clone()))),
+        )
+        .child({
+            // A service's name is already in front, so its role is one word. After it, where
+            // the container answers on this Mac.
+            let role = if part && b.role == b.label {
+                String::new()
+            } else if b.role.strip_prefix("service: ") == Some(b.label.as_str()) {
+                "service".to_string()
+            } else {
+                b.role.clone()
+            };
+            div().w(px(176.)).flex_none().flex().items_center().gap(px(8.)).text_size(px(12.5)).text_color(theme::body()).child(div().flex_none().child(role)).when(!b.ports.is_empty(), |d| {
+                // Each address opens in the browser. The click stays here: it does not open the log.
+                d.child(div().min_w_0().flex().items_center().gap(px(8.)).overflow_hidden().children(b.ports.iter().enumerate().map(|(i, port)| {
+                    let url = format!("http://{}", port.replace("0.0.0.0:", "localhost:"));
+                    div()
+                        .id(SharedString::from(format!("port-{}-{i}", b.container)))
+                        .flex_none()
+                        .font_family(MONO)
+                        .text_size(px(11.5))
+                        .text_color(theme::cyan())
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            cx.open_url(&url)
+                        })
+                        .child(port.clone())
+                })))
+            })
+        })
+        .child(div().w(px(92.)).flex_none().text_size(px(12.5)).text_color(theme::muted()).truncate().child(b.uptime.clone()))
+        .child(div().w(px(164.)).flex_none().flex().items_center().gap(px(10.)).child(div().w(px(100.)).h(px(22.)).child(charts::sparkline(b.cpu_hist.tail(40), hue).size_full())).child(num(format!("{:.0}%", b.cpu)).flex_1().text_align(gpui::TextAlign::Right).text_color(if busy { theme::amber() } else { theme::body() })))
+        .child(div().w(px(150.)).flex_none().flex().items_center().gap(px(10.)).child(meter(mem_frac, theme::body()).w(px(60.)).flex_none()).child(num(fmt_bytes(b.mem as f64)).text_color(theme::body())))
+        .child(rate(b.rx_rate))
+        .child(rate(b.tx_rate))
+        .child(num(b.pids.to_string()).w(px(44.)).flex_none().text_align(gpui::TextAlign::Right).text_color(theme::muted()))
+        // A box's own row can stop it. The first press offers Stop and Kill; one of them does it.
+        .child({
+            let top = matches!(place, Place::Alone | Place::Total(_) | Place::SubTotal(_)) && !b.is_service() && !b.internal;
+            let cell = div().relative().w(px(26.)).flex_none().flex().justify_end();
+            if !top {
+                cell
+            } else {
+                let how = shell.box_stop(w, &b.group, &b.role, &b.session_label);
+                // What coop calls the boxes of this row: one box, or every box of an editor session.
+                let mut ids: Vec<String> = match b.container.strip_prefix("session:") {
+                    Some(session) => w.boxes.iter().filter(|x| x.session.as_deref() == Some(session)).filter_map(|x| x.exec.clone()).collect(),
+                    None => b.exec.clone().into_iter().collect(),
+                };
+                ids.dedup();
+                let armed = shell.delete_waits(&format!("box:{}", b.container));
+                let key = b.container.clone();
+                let able = how.is_some() || !ids.is_empty();
+                let choice = |name: &'static str, kill: bool, about: String, cx: &mut Context<Shell>| {
+                    let (project, how, ids) = (b.group.clone(), how.clone(), ids.clone());
+                    div()
+                        .id((if kill { "box-kill" } else { "box-halt" }, ix))
+                        .h(px(24.))
+                        .px(px(9.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if kill { theme::danger() } else { theme::text() })
+                        .bg(if kill { theme::alpha(theme::danger(), 0.14) } else { theme::white(0.08) })
+                        .hover(|s| s.bg(if kill { theme::alpha(theme::danger(), 0.26) } else { theme::white(0.16) }))
+                        .tooltip(tip(about))
+                        .child(name)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.stop_box(&project, how.clone(), ids.clone(), kill, cx);
+                        }))
+                };
+                let gentle = match &how {
+                    Some(crate::ui::BoxStop::Loop) => "Stops the loop now. Its task stays in progress.".to_string(),
+                    Some(crate::ui::BoxStop::Fork(name)) => format!("Stops fork {name}'s loop. Its work is kept."),
+                    Some(_) => "Stops this agent. Your next message starts it again.".to_string(),
+                    None if ids.len() > 1 => format!("Asks each of its {} boxes to stop and waits up to 15 seconds for each.", ids.len()),
+                    None => "Asks the box to stop and waits up to 15 seconds.".to_string(),
+                };
+                cell.child(
+                    div()
+                        .id(("box-stop", ix))
+                        .size(px(22.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(5.))
+                        .when(armed, |d| d.bg(theme::white(0.10)))
+                        .when(able && !armed, |d| d.opacity(0.45).hover(|s| s.opacity(1.0).bg(theme::white(0.10))))
+                        .when(!able, |d| d.opacity(0.2))
+                        .tooltip(tip(if able { "Stop or kill this box" } else { "coop does not list this box, so it cannot be stopped from here." }))
+                        .child(icon(if armed { "x" } else { "power" }, 13., theme::muted()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if able {
+                                this.arm_box(&key, cx);
+                            }
+                        })),
+                )
+                .when(armed, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(30.))
+                            .top(px(-1.))
+                            .occlude()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .p(px(3.))
+                            .rounded(px(8.))
+                            .bg(theme::surface())
+                            .border_1()
+                            .border_color(theme::white(0.10))
+                            .child(choice("Stop", false, gentle, cx))
+                            .when(!ids.is_empty(), |d| d.child(choice("Kill", true, "Ends its process at once, without waiting, and removes its containers.".to_string(), cx))),
+                    )
+                })
+            }
+        })
+        .into_any_element()
+}
+
+fn group_row() -> Div {
+    div().h(px(40.)).flex_none().px(px(16.)).flex().items_center().gap(px(10.)).bg(theme::white(0.02)).border_b_1().border_color(theme::rule())
+}
+
+/// The end of a container's log, in a drawer under the table. Log lines are
+/// long, so the drawer takes the page's full width and the table keeps its own.
+fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
+    let lines = tail.lines.lock().unwrap_or_else(|e| e.into_inner());
+    if shell.tail_follow.get() {
+        shell.tail_scroll.scroll_to_bottom();
+    }
+    div()
+        .h(px(340.))
+        .flex_none()
+        .w_full()
+        .flex()
+        .flex_col()
+        .bg(theme::rail())
+        .border_t_1()
+        .border_color(theme::white(0.10))
+        .child(
+            div()
+                .flex_none()
+                .px(px(28.))
+                .pt(px(12.))
+                .pb(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::text()).child(tail.container.clone()))
+                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(format!("{} · the last {} lines of its log", tail.role, lines.len()))),
+                )
+                // At the end of the log the view stays there as lines arrive. Scrolled up, it
+                // holds still, and this button goes back to the end.
+                .child(if shell.tail_follow.get() {
+                    div().flex().flex_none().items_center().gap(px(7.)).child(charts::pulse(theme::success(), 0.0).size(px(12.))).child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Following")).into_any_element()
+                } else {
+                    button("follow-log", "Follow", false)
+                        .h(px(26.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tail_follow.set(true);
+                            this.tail_scroll.scroll_to_bottom();
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                })
+                .child(
+                    div()
+                        .id("close-log")
+                        .size(px(28.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::white(0.08)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_log();
+                            cx.notify();
+                        }))
+                        .child(icon("x", 15., theme::muted())),
+                ),
+        )
+        .child(
+            div()
+                .id("container-log")
+                .track_scroll(&shell.tail_scroll)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                // A scroll up stops following; a scroll back to the end starts it again.
+                .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
+                    let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
+                    let at_end = f32::from(this.tail_scroll.offset().y) + dy <= -f32::from(this.tail_scroll.max_offset().y) + 24.0;
+                    this.tail_follow.set(dy <= 0.0 && at_end);
+                    cx.notify();
+                }))
+                .px(px(28.))
+                .py(px(10.))
+                .flex()
+                .flex_col()
+                .font_family(MONO)
+                .text_size(px(12.))
+                .line_height(px(19.))
+                .children(lines.iter().map(|line| div().flex_none().min_h(px(19.)).text_color(theme::body()).child(line.clone())))
+                .when(lines.is_empty(), |d| d.child(div().font_family(theme::SANS).text_color(theme::muted()).child("This container has printed nothing yet."))).scrolled(&shell.scroll_on("container-log", &shell.tail_scroll)),
+        )
+}
+
+pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
+    let boxes: Vec<&BoxStat> = w.boxes_in(&shell.scope).collect();
+    // An empty sum of floats is negative zero, which prints as -0.
+    let cpu: f32 = boxes.iter().map(|b| b.cpu).sum::<f32>() + 0.0;
+    let mem: u64 = boxes.iter().map(|b| b.mem).sum();
+    // The filter carries every box's traffic a second time, so it is left
+    // out of the totals.
+    let own = || boxes.iter().filter(|b| b.role != "network filter");
+    let rx: f32 = own().map(|b| b.rx_rate).sum::<f32>() + 0.0;
+    let tx: f32 = own().map(|b| b.tx_rate).sum::<f32>() + 0.0;
+    // A helper that serves one session is listed with that session. The rest are coop's own.
+    let sessions: Vec<&Option<String>> = boxes.iter().filter(|b| !b.internal && b.exec.is_some()).map(|b| &b.exec).collect();
+    let attached: Vec<&BoxStat> = boxes.iter().filter(|b| b.internal && sessions.contains(&&b.exec)).copied().collect();
+    let helpers: Vec<&BoxStat> = boxes.iter().filter(|b| b.internal && !sessions.contains(&&b.exec)).copied().collect();
+    let tail = |points: Vec<(f64, f32)>| -> Vec<f32> { points.iter().rev().take(60).rev().map(|p| p.1).collect() };
+    let cpu_hist = tail(sum_series(boxes.iter().map(|b| &b.cpu_hist)));
+    let net_hist = tail(sum_series(own().flat_map(|b| [&b.rx_hist, &b.tx_hist])));
+
+    let tiles = div()
+        .flex()
+        .flex_none()
+        .gap(px(16.))
+        .child(stat_tile("boxes", "Containers", boxes.len().to_string(), format!("{} yours · {} of coop's own", boxes.iter().filter(|b| !b.internal).count(), boxes.iter().filter(|b| b.internal).count()), div()))
+        .child(stat_tile("gauge", "CPU", format!("{cpu:.0}%"), "100% is one core".to_string(), charts::sparkline(cpu_hist, theme::success()).size_full()))
+        .child(stat_tile("layers", "Memory", fmt_bytes(mem as f64), "resident, all containers".to_string(), div()))
+        .child(stat_tile("network", "Container traffic", fmt_rate((rx + tx) as f64), format!("{} in · {} out", fmt_rate(rx as f64), fmt_rate(tx as f64)), charts::sparkline(net_hist, theme::cyan()).size_full()));
+
+    let header = div()
+        .h(px(38.))
+        .flex_none()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .border_b_1()
+        .border_color(theme::rule())
+        .child(div().flex_1().min_w_0().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Container"))
+        .child(head("Role", 176., false))
+        .child(head("Up", 92., false))
+        .child(head("CPU", 164., false))
+        .child(head("Memory", 150., false))
+        .child(head("In", 78., true))
+        .child(head("Out", 78., true))
+        .child(head("Procs", 44., true))
+        .child(div().w(px(26.)).flex_none());
+
+    // A project's containers, under a line that can stop its services.
+    let mut groups: Vec<&str> = Vec::new();
+    for b in boxes.iter().filter(|b| !b.internal) {
+        if !groups.contains(&b.group.as_str()) {
+            groups.push(&b.group);
+        }
+    }
+    let mut rows: Vec<AnyElement> = Vec::new();
+    let mut ix = 0;
+    for (gi, g) in groups.iter().enumerate() {
+        let members: Vec<&BoxStat> = boxes.iter().filter(|b| !b.internal && b.group == *g).copied().collect();
+        let services = members.iter().filter(|b| b.is_service()).count();
+        let dir = members.iter().find(|b| b.is_service() && !b.dir.is_empty()).map(|b| b.dir.clone());
+        let with: Vec<&BoxStat> = attached.iter().filter(|h| members.iter().any(|b| b.exec == h.exec)).copied().collect();
+        let memory: u64 = members.iter().chain(with.iter()).map(|b| b.mem).sum();
+        let name = g.to_string();
+        rows.push(
+            group_row()
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(name.clone()))
+                .child(num(format!("{} {} · {}", members.len() + with.len(), if members.len() + with.len() == 1 { "container" } else { "containers" }, fmt_bytes(memory as f64))).text_size(px(12.5)).text_color(theme::muted()))
+                .child(div().flex_1())
+                .when_some(dir.filter(|_| services > 0), |d, dir| {
+                    // coop down stops the services and keeps their volumes.
+                    d.child(button(SharedString::from(format!("down-{gi}")), "Stop services", false).h(px(26.)).on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, false, cx))))
+                })
+                .into_any_element(),
+        );
+        // One box with the containers coop runs for it (its network guard and controller, and
+        // the one that serves its files), which are counted with it. `sub` puts it under an
+        // editor session's row.
+        let one = |b: &BoxStat, sub: bool, rows: &mut Vec<AnyElement>, ix: &mut usize, cx: &mut Context<Shell>| {
+            let parts: Vec<&BoxStat> = attached.iter().filter(|h| h.exec.is_some() && h.exec == b.exec).copied().collect();
+            if parts.is_empty() {
+                rows.push(row(shell, w, b, if sub { Place::SubPart } else { Place::Alone }, *ix, cx));
+                *ix += 1;
+                return;
+            }
+            let open = shell.box_open.contains(&b.container);
+            let mut sum = b.clone();
+            sum.cpu += parts.iter().map(|h| h.cpu).sum::<f32>();
+            sum.mem += parts.iter().map(|h| h.mem).sum::<u64>();
+            sum.pids += parts.iter().map(|h| h.pids).sum::<u32>();
+            sum.name = format!("{} containers", parts.len() + 1);
+            rows.push(row(shell, w, &sum, if sub { Place::SubTotal(open) } else { Place::Total(open) }, *ix, cx));
+            *ix += 1;
+            if open {
+                let mut own = b.clone();
+                if !b.is_service() {
+                    own.label = "agent".into();
+                    own.role = String::new();
+                }
+                for part in std::iter::once(&own).chain(parts.iter().copied()) {
+                    rows.push(row(shell, w, part, if sub { Place::SubPart } else { Place::Part }, *ix, cx));
+                    *ix += 1;
+                }
+            }
+        };
+        let mut told: Vec<&str> = Vec::new();
+        for b in members.iter().copied() {
+            let Some(session) = b.session.as_deref() else {
+                one(b, false, &mut rows, &mut ix, cx);
+                continue;
+            };
+            if told.contains(&session) {
+                continue;
+            }
+            told.push(session);
+            // An editor session: one row for everything it keeps, the box in use first.
+            let mut kept: Vec<&BoxStat> = members.iter().copied().filter(|m| m.session.as_deref() == Some(session)).collect();
+            kept.sort_by_key(|m| m.role == "standby");
+            let parts: Vec<&BoxStat> = attached.iter().filter(|h| h.exec.is_some() && kept.iter().any(|m| m.exec == h.exec)).copied().collect();
+            let key = format!("session:{session}");
+            let open = shell.box_open.contains(&key);
+            let lead = kept[0];
+            let mut sum = lead.clone();
+            sum.container = key;
+            sum.cpu = kept.iter().chain(parts.iter()).map(|h| h.cpu).sum();
+            sum.mem = kept.iter().chain(parts.iter()).map(|h| h.mem).sum();
+            sum.pids = kept.iter().chain(parts.iter()).map(|h| h.pids).sum();
+            sum.rx_rate = kept.iter().chain(parts.iter()).map(|h| h.rx_rate).sum();
+            sum.tx_rate = kept.iter().chain(parts.iter()).map(|h| h.tx_rate).sum();
+            sum.label = if !lead.session_label.is_empty() { lead.session_label.clone() } else if lead.session_fork.is_empty() { "Editor session".into() } else { format!("Editor session in fork {}", lead.session_fork) };
+            sum.agent = String::new();
+            sum.name = if kept.len() == 1 { "1 agent".into() } else { format!("{} agents", kept.len()) };
+            // Who is in use says more than the word for the row's kind.
+            sum.role = match kept.iter().find(|m| m.role != "standby") {
+                Some(m) => m.label.clone(),
+                None => "standby".into(),
+            };
+            rows.push(row(shell, w, &sum, Place::Total(open), ix, cx));
+            ix += 1;
+            if open {
+                for m in kept {
+                    one(m, true, &mut rows, &mut ix, cx);
+                }
+            }
+        }
+    }
+    // A project whose Compose file has services and none of them is running.
+    for (pi, p) in w.projects.iter().filter(|p| shell.scope.has_project(&p.name) && p.compose && !boxes.iter().any(|b| b.group == p.name && b.is_service())).enumerate() {
+        let (name, dir) = (p.name.clone(), p.path.clone());
+        rows.push(
+            group_row()
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(p.name.clone()))
+                .child(div().text_size(px(12.5)).text_color(theme::muted()).child("its services are stopped"))
+                .child(div().flex_1())
+                .child(button(SharedString::from(format!("up-{pi}")), "Start services", false).h(px(26.)).on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, true, cx))))
+                .into_any_element(),
+        );
+    }
+    // coop's own helpers are one line. coop starts and removes them itself,
+    // so there is nothing to do with them but look.
+    if !helpers.is_empty() {
+        let memory: u64 = helpers.iter().map(|b| b.mem).sum();
+        let load: f32 = helpers.iter().map(|b| b.cpu).sum::<f32>() + 0.0;
+        let open = shell.show_helpers;
+        rows.push(
+            group_row()
+                .id("helpers")
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::white(0.04)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_helpers = !this.show_helpers;
+                    cx.notify();
+                }))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("coop's own helpers"))
+                .child(num(format!("{} containers · {} · {load:.0}% CPU", helpers.len(), fmt_bytes(memory as f64))).text_size(px(12.5)).text_color(theme::muted()))
+                .child(div().flex_1())
+                .child(icon(if open { "chevron-up" } else { "chevron-down" }, 15., theme::muted()))
+                .into_any_element(),
+        );
+        if open {
+            for b in &helpers {
+                rows.push(row(shell, w, b, Place::Alone, ix, cx));
+                ix += 1;
+            }
+        }
+    }
+
+    let table = div()
+        .id("boxes")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scroll()
+        .px(px(28.))
+        .pb(px(28.))
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(tiles)
+        .child(panel().flex().flex_col().child(header).children(rows).when(boxes.is_empty(), |d| d.child(empty("No co:op containers are running here", ""))))
+        .children(super::overview::notes(w)).scrolled(&shell.scroll("boxes"));
+
+    div().flex_1().min_h_0().flex().flex_col().child(table).when_some(shell.tail.clone(), |d, tail| d.child(log_panel(shell, &tail, cx)))
+}

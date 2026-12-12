@@ -1,0 +1,26 @@
+#!/bin/sh
+# Builds coop-gui and opens it as a Mac app.
+#
+#   ./run            this Mac's real coop state
+#   ./run --demo     simulated data, so every view moves
+#
+# Options after ./run go to the app; see target/debug/coop-gui --help.
+set -eu
+cd "$(dirname "$0")"
+
+# GPUI follows the newest stable Rust. When this Mac's cargo is older, the
+# toolchain kept in ~/.cache/coop-gui/rust is used instead, if it is there.
+if [ -x "$HOME/.cache/coop-gui/rust/bin/cargo" ]; then
+  PATH="$HOME/.cache/coop-gui/rust/bin:$PATH"
+fi
+cargo build
+
+app="target/co-op.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+# Copy, then rename: a window that is already open keeps running its old
+# binary, where writing over that file in place would kill it.
+cp target/debug/coop-gui "$app/Contents/MacOS/coop-gui.new"
+mv -f "$app/Contents/MacOS/coop-gui.new" "$app/Contents/MacOS/coop-gui"
+cp assets/Info.plist "$app/Contents/Info.plist"
+cp assets/coop.icns "$app/Contents/Resources/coop.icns"
+exec open -n "$app" --args "$@"

@@ -1,0 +1,1871 @@
+//! A simulated machine: four projects with loops, forks and an editor session
+//! at work. It exists so every view can be seen moving without spending a
+//! token. Nothing here reads or changes the real machine, and its clock runs
+//! faster than real work does.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use crate::model::*;
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    /// 0..1
+    fn f(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.f()
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+    fn chance(&mut self, p: f32) -> bool {
+        self.f() < p
+    }
+    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
+    }
+}
+
+fn ago(secs: u64) -> SystemTime {
+    SystemTime::now() - Duration::from_secs(secs)
+}
+
+fn slug(title: &str) -> String {
+    let mut s: String = title.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    while s.contains("--") {
+        s = s.replace("--", "-");
+    }
+    s.trim_matches('-').chars().take(42).collect::<String>().trim_matches('-').to_string()
+}
+
+fn task(day: &str, title: &str, state: TaskState, done: u32, total: u32) -> Task {
+    Task {
+        id: format!("{day}-{}", slug(title)),
+        title: title.to_string(),
+        state,
+        path: String::new(),
+        done,
+        total,
+        waits: None,
+        needs_answer: false,
+        worker: None,
+        docs: None,
+        fork: None,
+        phase: String::new(),
+        subtasks: Vec::new(),
+        more: TaskMore::default(),
+    }
+}
+
+fn docs_for(t: &Task, project: &str) -> TaskDocs {
+    let mut subtasks = String::new();
+    let steps = [
+        "Write the failing test for the reported case",
+        "Make the change in the owning package",
+        "Cover the failure path",
+        "Run the owner's checks",
+        "Update the docs that name the old behavior",
+    ];
+    for i in 0..t.total as usize {
+        let mark = if (i as u32) < t.done { "x" } else { " " };
+        subtasks.push_str(&format!("- [{mark}] {}\n", steps[i % steps.len()]));
+    }
+    let body = format!(
+        "# {title}\n\n## Problem\n\n{project} does not do this today. A user reported it, and the code path that should handle it returns early.\n\n## Acceptance\n\n- The reported case passes in a test that fails before the change.\n- The failure path has its own test.\n- Not done: a change that only silences the error.\n\n## Approach\n\nKeep the change inside the owning package. Reuse the existing helper before adding a new one.\n\n## Subtasks\n\n{subtasks}",
+        title = t.title
+    );
+    let state = match t.state {
+        TaskState::InProgress => "Status: in progress\nDone: the failing test, the main change\nNext action: cover the failure path, then run the checks\nTraps: the retry test needs the fake clock".to_string(),
+        TaskState::Done => "Status: complete\nNext action: none".to_string(),
+        _ => String::new(),
+    };
+    TaskDocs { task: body, state, decision: String::new(), log: String::new(), shots: Vec::new(), files: Vec::new() }
+}
+
+const DONE_POOL: &[&str] = &[
+    "Return 404, not 500, for an unknown customer",
+    "Stop logging the full request body",
+    "Close the database rows on every return path",
+    "Reject a page size above the documented limit",
+    "Time out a stalled upstream after 30 seconds",
+    "Name the missing field in a validation error",
+    "Make the health check wait for the migrations",
+    "Sort audit entries by time, then by id",
+    "Remove the unused v1 pagination helper",
+    "Keep a deleted user's invoices readable",
+    "Fix the off-by-one in the monthly rollup",
+    "Send the welcome email once per account",
+    "Show the server's time zone in the export",
+    "Trim whitespace from an imported SKU",
+    "Fail the build on a missing translation",
+    "Cache the permission lookup per request",
+    "Refuse a negative quantity on a line item",
+    "Wait for the queue to drain before shutdown",
+];
+
+const TODO_POOL: &[&str] = &[
+    "Paginate the events endpoint by cursor",
+    "Warn before deleting a project with open jobs",
+    "Limit the avatar upload to 2 MB",
+    "Keep the search box focused after a result loads",
+    "Record who changed a webhook's secret",
+    "Skip weekends in the reminder schedule",
+    "Show a job's last error in the list",
+    "Return the created object from the bulk import",
+    "Reject a coupon that expired mid-checkout",
+    "Keep the sidebar width across reloads",
+    "Stop retrying a request the client cancelled",
+    "Show the plan's renewal date on the invoice",
+    "Refuse an API key with no scopes",
+    "Collapse repeated errors in the job log",
+    "Send one digest email per day, not per event",
+    "Return 409 when two edits collide",
+    "Mask the card number in the support view",
+    "Let an admin transfer a project's ownership",
+    "Validate the webhook URL before saving it",
+    "Count a refunded order once in the report",
+    "Keep keyboard focus inside an open dialog",
+    "Rename a queue without losing its jobs",
+    "Expire an invite link after seven days",
+    "Sort the member list by last activity",
+];
+
+/// The newest action shown on a running row, per project, so a web project
+/// is not seen editing Go files.
+fn work_lines(project: &str) -> &'static [&'static str] {
+    match project {
+        "ledger" => &[
+            "Read internal/invoice/number.go",
+            "Edit internal/invoice/number.go",
+            "go test ./internal/invoice -run TestDuplicate",
+            "Search \"InvoiceNumber\" in internal/",
+            "Edit internal/invoice/number_test.go",
+            "Consult thinker: lock the row or the sequence?",
+            "Read migrations/0042_invoice_numbers.sql",
+            "go vet ./internal/invoice",
+        ],
+        "orbit-web" => &[
+            "Edit src/components/FilterBar.tsx",
+            "Read src/hooks/useTable.ts",
+            "npm test -- FilterBar",
+            "Edit src/components/FilterBar.test.tsx",
+            "Search \"position: sticky\" in src/",
+            "Read src/styles/table.css",
+            "npx tsc --noEmit",
+        ],
+        "dispatch" => &[
+            "Read internal/queue/lease.go",
+            "Edit internal/queue/lease.go",
+            "go test ./internal/queue -run TestLeaseExpiry",
+            "Edit internal/worker/stop.go",
+            "Search \"LeaseTTL\" in internal/",
+            "go vet ./internal/queue",
+        ],
+        _ => &[
+            "Read internal/webhook/deliver.go",
+            "Edit internal/webhook/retry.go",
+            "go test ./internal/webhook -run TestBackoff",
+            "Edit internal/webhook/retry_test.go",
+            "Search \"MaxAttempts\" in internal/",
+            "Read docs/webhooks.md",
+            "go vet ./internal/webhook",
+            "Edit internal/webhook/deliver.go",
+            "go test ./internal/webhook -run TestGiveUp",
+            "Edit CHANGELOG.md",
+        ],
+    }
+}
+
+const GATE: &[&str] = &["make check", "make lint", "make test"];
+const REVIEW: &[&str] = &["Reviewer reads the diff: 4 files, +212 −38", "Reviewer checks the failure-path test", "Reviewer: no findings"];
+
+/// The simulation's state for one box-to-destination path.
+struct Wire {
+    src: usize,
+    dst: usize,
+    rate: f32,
+    target: f32,
+    base: f32,
+    burst: f32,
+    hold: f32,
+}
+
+struct Sim {
+    rng: Rng,
+    links: Vec<Wire>,
+    src_rate: Vec<f32>,
+    /// Seconds until each run's step changes.
+    timers: Vec<f32>,
+    block_in: f32,
+    need_in: f32,
+    sample_in: f32,
+    commits: u32,
+}
+
+const SHA: &[u8] = b"0123456789abcdef";
+
+fn sha(rng: &mut Rng) -> String {
+    (0..8).map(|_| SHA[rng.below(16)] as char).collect()
+}
+
+fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
+    let mut w = World { demo: true, version: "simulated".into(), ..Default::default() };
+
+    let mut projects = Vec::new();
+    let specs: [(&str, &[(&str, TaskState, u32, u32)]); 4] = [
+        (
+            "atlas-api",
+            &[
+                ("Retry webhook deliveries with backoff", TaskState::InProgress, 2, 5),
+                ("Return 429 with Retry-After over quota", TaskState::Todo, 0, 3),
+                ("Move search indexing to a background job", TaskState::InProgress, 1, 4),
+                ("Reject uploads whose size differs from the body", TaskState::Todo, 0, 2),
+                ("Add a request ID to every log line", TaskState::Todo, 0, 2),
+                ("Store API keys hashed, not encrypted", TaskState::Blocked, 1, 4),
+            ],
+        ),
+        (
+            "ledger",
+            &[
+                ("Reject duplicate invoice numbers", TaskState::InProgress, 1, 3),
+                ("Round tax per line, not per invoice", TaskState::Todo, 0, 3),
+                ("Export a month as CSV", TaskState::Todo, 0, 4),
+                ("Lock a closed period against edits", TaskState::Todo, 0, 3),
+            ],
+        ),
+        (
+            "orbit-web",
+            &[
+                ("Keep the filter bar visible while the table scrolls", TaskState::Todo, 0, 2),
+                ("Show an empty state on the first visit", TaskState::Todo, 0, 2),
+                ("Pick the date library for the new calendar", TaskState::Blocked, 0, 3),
+            ],
+        ),
+        (
+            "dispatch",
+            &[
+                ("Stop a job when its lease expires", TaskState::InProgress, 3, 4),
+                ("Retry a job that lost its worker", TaskState::Todo, 0, 3),
+                ("Show queue depth per priority", TaskState::Todo, 0, 2),
+            ],
+        ),
+    ];
+    for (pi, (name, tasks)) in specs.iter().enumerate() {
+        let mut p = Project { name: name.to_string(), path: format!("~/Projects/{name}"), gate: if *name == "orbit-web" { "npm run check".into() } else { "make check".into() }, loaded: true, ..Default::default() };
+        for (i, (title, state, done, total)) in tasks.iter().enumerate() {
+            let mut t = task(&format!("2026-12-{:02}", 9 - (i as u32 % 5)), title, *state, *done, *total);
+            if *state == TaskState::Blocked {
+                t.needs_answer = true;
+            }
+            // Work that waits on other work: on a task under way, on one behind it, on a blocked one.
+            for (waits, on) in [("Add a request ID to every log line", "Retry webhook deliveries"), ("Return 429 with Retry-After over quota", "Add a request ID"), ("Reject uploads whose size differs from the body", "Store API keys hashed"), ("Show queue depth per priority", "Retry a job that lost")] {
+                if *title == waits {
+                    t.waits = Some(format!("after {on}"));
+                }
+            }
+            p.tasks.push(t);
+        }
+        for i in 0..(9 + pi * 3) {
+            let title = DONE_POOL[(i * 5 + pi * 3) % DONE_POOL.len()];
+            let day = 8 - (i as i32 / 3);
+            let day = if day >= 1 { format!("2026-12-{day:02}") } else { format!("2026-11-{:02}", 30 + day) };
+            let total = 2 + (i as u32 % 3);
+            p.tasks.push(task(&day, title, TaskState::Done, total, total));
+        }
+        let done_total = [212, 87, 64, 141][pi];
+        p.counts = [0, 0, 0, done_total];
+        for t in &mut p.tasks {
+            t.docs = Some(docs_for(t, name));
+            t.path = format!("~/Projects/{name}/.agent/tasks/{}", t.id);
+        }
+        projects.push(p);
+    }
+    let fork = |project: &str, name: &str, agent: &str, state: &str, running: bool, candidate: bool, updated: &str, done: u32| {
+        let diff = parse_diff(&diff_for(project, &format!("fork-{name}")), usize::MAX);
+        let failed = state == "failed";
+        Fork {
+            name: name.into(),
+            state: state.into(),
+            running,
+            in_progress: (running || failed) as u32,
+            done,
+            candidate,
+            agent: agent.into(),
+            branch: name.into(),
+            added: diff.added,
+            removed: diff.removed,
+            updated: updated.into(),
+            path: format!("~/Projects/{project}-forks/{name}"),
+            tasks: fork_tasks(name, done, running, failed),
+            ..Default::default()
+        }
+    };
+    projects[0].forks = vec![fork("atlas-api", "quota", "claude@work", "idle", false, true, "41 minutes ago", 3), fork("atlas-api", "search", "codex@personal", "running", true, false, "just now", 3)];
+    projects[1].forks = vec![fork("ledger", "csv-export", "codex@work", "idle", false, false, "2 hours ago", 2)];
+    projects[2].forks = vec![Fork { uncommitted: true, error: "iteration failed 5 times since the last success".into(), ..fork("orbit-web", "calendar", "claude@personal", "failed", false, false, "yesterday", 1) }];
+    projects[3].forks = vec![fork("dispatch", "leases", "grok@default", "running", true, false, "just now", 4)];
+    let ahead = |subject: &str, signed: bool, mins: u64, rng: &mut Rng| Ahead { sha: sha(rng), subject: subject.into(), signed, at: ago(mins * 60) };
+    let branches: [Vec<Ahead>; 4] = [
+        vec![ahead("Reject a page size above the documented limit", true, 52, rng), ahead("Time out a stalled upstream after 30 seconds", true, 87, rng)],
+        vec![ahead("Refuse a negative quantity on a line item", true, 9, rng)],
+        Vec::new(),
+        vec![ahead("Wait for the queue to drain before shutdown", false, 22, rng), ahead("Cache the permission lookup per request", false, 152, rng), ahead("Stop logging the full request body", false, 190, rng)],
+    ];
+    for (p, ahead) in projects.iter_mut().zip(branches) {
+        p.branch = Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead });
+    }
+    let key_task = projects[0].tasks.iter_mut().find(|t| t.state == TaskState::Blocked).unwrap();
+    key_task.docs.as_mut().unwrap().decision = "# Decision: keep the \"show key again\" button?\n\n## Why it is blocked\n\nA hashed key cannot be shown again. The settings page has a button that shows the current key, and three customers use it in their runbooks.\n\n## Options\n\n- **A.** Drop the button. A lost key is replaced with a new one.\n- **B.** Keep the button for 24 hours after creation by holding the key encrypted for that long, then store only the hash.\n- **C.** Keep encrypting and close this task.\n\n## Recommendation\n\nA. It is the smallest change, and it is what the three customers' own security reviews ask for. B keeps a second copy of every new key for a day, which is the risk this task exists to remove.".into();
+    let key_id = key_task.id.clone();
+    let cal_task = projects[2].tasks.iter_mut().find(|t| t.state == TaskState::Blocked).unwrap();
+    cal_task.docs.as_mut().unwrap().decision = "# Decision: which date library?\n\n## Why it is blocked\n\nThe calendar needs time zone math. The project has no date library today, and adding one is a dependency the owner approves.\n\n## Options\n\n- **A.** Temporal, with the polyfill until Safari ships it.\n- **B.** date-fns with date-fns-tz.\n\n## Recommendation\n\nA. The polyfill is removed later with no code change, and B's time zone add-on is a second dependency.".into();
+    let cal_id = cal_task.id.clone();
+    enrich(&mut projects);
+    for p in &mut projects {
+        recount(p);
+    }
+    w.projects = projects;
+
+    let run = |id: &str, project: &str, kind, title: &str, step: &str, target: &str, mins: u64, tokens: u64, cost: f32, progress, peers: Vec<Peer>| Run {
+        id: id.into(),
+        project: project.into(),
+        kind,
+        name: String::new(),
+        agent: agent_of(target),
+        title: title.into(),
+        step: step.into(),
+        target: target.into(),
+        started: ago(mins * 60 + 17),
+        tokens: Some(tokens),
+        cost: Some(cost),
+        last: String::new(),
+        progress,
+        egress: "filtered".into(),
+        peers,
+        task: String::new(),
+        load: Series::default(),
+        loading: false,
+    };
+    // The roles of coop's own frontier preset: two that only read, one that may edit.
+    let peer = |role: &str, mode: RoleMode, target: &str| Peer { role: role.into(), mode, target: target.into(), busy: false };
+    w.runs = vec![
+        run("a41c", "atlas-api", RunKind::Loop, "Retry webhook deliveries with backoff", "work", "claude:fable-5.2/high@work", 38, 1_840_000, 6.42, Some((3, 7)), vec![peer("critic", RoleMode::Consult, "codex:gpt-6.1-sol/xhigh"), peer("fast", RoleMode::Delegate, "codex:gpt-6-luna/xhigh")]),
+        run(
+            "9e07",
+            "ledger",
+            RunKind::Loop,
+            "Reject duplicate invoice numbers",
+            "work",
+            "codex:gpt-6-astra/high@work",
+            12,
+            610_000,
+            2.18,
+            Some((1, 4)),
+            vec![peer("thinker", RoleMode::Consult, "claude:fable-5.2/xhigh"), peer("critic", RoleMode::Consult, "codex:gpt-6.1-sol/xhigh"), peer("fast", RoleMode::Delegate, "codex:gpt-6-luna/xhigh")],
+        ),
+        run("c2d8", "atlas-api", RunKind::Fork, "Move search indexing to a background job", "work", "codex:gpt-6-astra/xhigh@personal", 64, 2_930_000, 11.07, Some((4, 5)), vec![]),
+        run("51fb", "dispatch", RunKind::Fork, "Stop a job when its lease expires", "gate", "grok:grok-5/high@default", 27, 980_000, 1.96, Some((5, 7)), vec![]),
+        run("e7a0", "orbit-web", RunKind::Editor, "Editor session", "turn 14", "claude:opus-5.5/high@personal", 96, 420_000, 3.31, None, vec![]),
+    ];
+    for (r, name) in w.runs.iter_mut().zip(["loop", "loop", "fork search", "fork leases", "editor"]) {
+        r.name = name.into();
+    }
+    w.runs[0].last = work_lines("atlas-api")[1].into();
+    w.runs[1].last = "Read internal/invoice/number.go".into();
+    w.runs[2].last = "Edit internal/search/indexer.go".into();
+    w.runs[3].last = GATE[1].into();
+    w.runs[4].last = "Edit src/components/FilterBar.tsx".into();
+    for (pi, ti) in [(0usize, 0usize), (0, 2), (1, 0), (3, 0)] {
+        let worker = match (pi, ti) {
+            (0, 0) => "claude · loop",
+            (0, 2) => "codex · fork search",
+            (1, 0) => "codex · loop",
+            _ => "grok · fork leases",
+        };
+        w.projects[pi].tasks[ti].worker = Some(worker.into());
+    }
+
+    w.needs = vec![
+        Need {
+            kind: NeedKind::Decision,
+            title: "Keep the \"show key again\" button?".into(),
+            project: "atlas-api".into(),
+            detail: "A hashed key cannot be shown again. The settings page has a button that shows the current key, and three customers use it in their runbooks.".into(),
+            since: Some(ago(2 * 3600 + 400)),
+            action: "Answer",
+            argv: vec!["coop".into(), "tasks".into(), "unblock".into(), key_id.clone(), "A".into()],
+            task: Some(key_id),
+            fork: None,
+        },
+        Need {
+            kind: NeedKind::Review,
+            title: "Fork quota is ready to merge".into(),
+            project: "atlas-api".into(),
+            detail: "+212 −38 · 3 tasks done · reviewed 41 minutes ago".into(),
+            since: Some(ago(41 * 60)),
+            action: "Review",
+            argv: words("coop fork review quota"),
+            task: None,
+            fork: Some("quota".into()),
+        },
+        Need {
+            kind: NeedKind::Blocked,
+            title: "A box asked for registry.yarnpkg.com".into(),
+            project: "orbit-web".into(),
+            detail: "7 attempts in 10 minutes".into(),
+            since: Some(ago(9 * 60)),
+            action: "See how to allow",
+            argv: words("coop net blocked registry.yarnpkg.com"),
+            task: None,
+            fork: None,
+        },
+        Need {
+            kind: NeedKind::Decision,
+            title: "Which date library for the calendar?".into(),
+            project: "orbit-web".into(),
+            detail: "The calendar needs time zone math. The project has no date library today, and adding one is a dependency the owner approves.".into(),
+            since: Some(ago(5 * 3600)),
+            action: "Answer",
+            argv: vec!["coop".into(), "tasks".into(), "unblock".into(), cal_id.clone(), "A".into()],
+            task: Some(cal_id),
+            fork: None,
+        },
+        Need {
+            kind: NeedKind::SignIn,
+            title: "codex@personal needs you to sign in again".into(),
+            project: "This Mac".into(),
+            detail: "The fork search falls back to codex@work until then".into(),
+            since: Some(ago(17 * 60)),
+            action: "Sign in",
+            argv: words("coop login codex@personal"),
+            task: None,
+            fork: None,
+        },
+    ];
+
+    w.net.sources = w
+        .runs
+        .iter()
+        .map(|r| NetSource {
+            record: r.id.clone(),
+            name: r.project.clone(),
+            detail: if r.peers.is_empty() { r.name.clone() } else { format!("{} · {} roles", r.name, r.peers.len()) },
+            project: r.project.clone(),
+            run: r.id.clone(),
+            agent: r.agent.clone(),
+            live: true,
+            ..Default::default()
+        })
+        .collect();
+    let dest = |host: &str, port: u16, verdict, group: &'static str, reason: &str| Dest { host: host.into(), port, proto: if port == 443 { "TLS".into() } else { "TCP".into() }, verdict, group, reason: reason.into() };
+    w.net.dests = vec![
+        dest("api.anthropic.com", 443, Verdict::Allowed, "Model provider", "Claude's provider access"),
+        dest("chatgpt.com", 443, Verdict::Allowed, "Model provider", "Codex's provider access"),
+        dest("cli-chat-proxy.grok.com", 443, Verdict::Allowed, "Model provider", "Grok's provider access"),
+        dest("github.com", 443, Verdict::Allowed, "Project rules", "approved rule"),
+        dest("proxy.golang.org", 443, Verdict::Allowed, "Project rules", "approved rule"),
+        dest("registry.npmjs.org", 443, Verdict::Allowed, "Project rules", "approved rule"),
+        dest("docs.stripe.com", 443, Verdict::Allowed, "Project rules", "approved rule"),
+        dest("registry.yarnpkg.com", 443, Verdict::Blocked, "Blocked", ""),
+        dest("telemetry.vendor-sdk.io", 443, Verdict::Blocked, "Blocked", ""),
+        dest("169.254.169.254", 80, Verdict::Blocked, "Blocked", "link-local address"),
+    ];
+    // What the policy allows, used or not: each agent's provider access, and
+    // the rules each project approved.
+    let provider = |agent: &str, host: &str| Rule { host: host.into(), port: 443, proto: "TLS".into(), agent: agent.into(), pending: false };
+    w.provider_rules = vec![
+        provider("claude", "api.anthropic.com"),
+        provider("claude", "mcp-proxy.anthropic.com"),
+        provider("claude", "downloads.claude.ai"),
+        provider("codex", "chatgpt.com"),
+        provider("grok", "cli-chat-proxy.grok.com"),
+        provider("grok", "code.grok.com"),
+        provider("antigravity", "daily-cloudcode-pa.googleapis.com"),
+        provider("antigravity", "www.googleapis.com"),
+    ];
+    let approved: [&[&str]; 4] = [
+        &["github.com", "proxy.golang.org", "sum.golang.org", "vuln.go.dev"],
+        &["github.com", "proxy.golang.org", "sum.golang.org", "docs.stripe.com"],
+        &["github.com", "registry.npmjs.org"],
+        &["github.com", "proxy.golang.org", "sum.golang.org"],
+    ];
+    for (p, hosts) in w.projects.iter_mut().zip(approved) {
+        p.policy = Some(Policy {
+            summary: "New runs reach only your agent's provider and the traffic this project approved.".into(),
+            rules: hosts.iter().map(|h| Rule { host: h.to_string(), port: 443, proto: "TLS".into(), agent: String::new(), pending: false }).collect(),
+            attention: String::new(),
+            pending: None,
+            services_need_rules: false,
+        });
+    }
+    // One project whose file asks for more than was approved.
+    if let Some(policy) = w.projects.get_mut(1).and_then(|p| p.policy.as_mut()) {
+        let rule = |host: &str, port, pending| Rule { host: host.into(), port, proto: "TLS".into(), agent: String::new(), pending };
+        let add = vec![rule("api.stripe.com", 443, true), rule("files.stripe.com", 443, true)];
+        policy.attention = "New runs need your approval. .agent/project.yaml requests changes to network access.".into();
+        policy.rules.extend(add.clone());
+        policy.pending = Some(Pending {
+            headline: "New runs need your approval".into(),
+            reason: ".agent/project.yaml requests changes to network access.".into(),
+            refused: false,
+            mode: "filtered".into(),
+            requested_mode: "filtered".into(),
+            add,
+            remove: vec![rule("docs.stripe.com", 443, false)],
+        });
+    }
+    // (box, destination, steady bytes/s, burst bytes/s). Boxes are in the
+    // order of `w.runs`: atlas-api loop, ledger loop, fork search, fork leases, editor.
+    let wiring: &[(usize, usize, f32, f32)] = &[
+        (0, 0, 46_000.0, 120_000.0),
+        (0, 3, 2_500.0, 90_000.0),
+        (0, 4, 900.0, 260_000.0),
+        (1, 1, 52_000.0, 140_000.0),
+        (1, 0, 14_000.0, 60_000.0),
+        (1, 2, 7_000.0, 30_000.0),
+        (1, 6, 600.0, 70_000.0),
+        (2, 1, 38_000.0, 110_000.0),
+        (2, 4, 900.0, 320_000.0),
+        (2, 3, 1_800.0, 80_000.0),
+        (3, 2, 24_000.0, 70_000.0),
+        (3, 4, 700.0, 240_000.0),
+        (4, 0, 21_000.0, 90_000.0),
+        (4, 5, 900.0, 300_000.0),
+        (4, 7, 0.0, 0.0),
+        (2, 8, 0.0, 0.0),
+        (3, 9, 0.0, 0.0),
+    ];
+    let links: Vec<Wire> = wiring.iter().map(|&(src, dst, base, burst)| Wire { src, dst, rate: base, target: base, base, burst, hold: 0.0 }).collect();
+    w.net.links = wiring
+        .iter()
+        .map(|&(src, dst, base, _)| {
+            let recv = if base > 0.0 { (rng.range(2.0, 60.0) * 1e6) as u64 } else { 0 };
+            Link { src, dst, rate: base, conns: if base > 0.0 { 20 + rng.below(180) as u32 } else { 2 + rng.below(9) as u32 }, sent: recv / (6 + rng.below(20) as u64), recv, seen: f64::MIN, hist: Series::default() }
+        })
+        .collect();
+    w.net.lag = 0.45;
+    for (i, r) in w.runs.iter().enumerate() {
+        w.net.runs.push(NetRun { id: format!("{}{:04x}", r.id, 0x3f1a + i * 977), project: r.project.clone(), started: r.started, live: true });
+    }
+    w.net.runs_total = 412;
+
+    for (name, group, role, cpu, gb) in BOXES {
+        w.boxes.push(sim_box(name, group, role, *cpu, *gb, w.boxes.len(), rng.below(90) as u32));
+    }
+    for p in &mut w.projects {
+        p.compose = BOXES.iter().any(|b| b.1 == p.name && b.2.starts_with("service"));
+    }
+
+    let limit = |label: &str, used: f32, note: &str| Limit { label: label.into(), used: Some(used), note: note.into(), pace: None };
+    let acct = |name: &str, ok: bool, status: &str, default: bool, limits: Vec<Limit>, est: &str| Account {
+        name: name.into(),
+        ok,
+        status: status.into(),
+        default,
+        limits,
+        facts: Vec::new(),
+        estimate: Some(est.into()),
+        command: if ok { None } else { Some(format!("coop login {name}")) },
+    };
+    w.providers = vec![
+        Provider {
+            name: "Claude".into(),
+            accounts: vec![
+                acct("work", true, "refreshed 12 minutes ago", true, vec![limit("Weekly", 62.0, "resets in 2d 4h"), limit("Fable", 41.0, "resets in 2d 4h"), limit("5-hour", 78.0, "resets in 1h 12m")], "≈$1,284/30d"),
+                acct("personal", true, "refreshed 3 hours ago", false, vec![limit("Weekly", 18.0, "resets in 4d 9h"), limit("5-hour", 9.0, "resets in 3h 40m")], "≈$212/30d"),
+            ],
+            subtotal: Some("≈$1,496/30d".into()),
+        },
+        Provider {
+            name: "Codex".into(),
+            accounts: vec![
+                acct("work", true, "refreshed 1 hour ago", true, vec![limit("Weekly", 87.0, "resets in 1d 2h"), limit("5-hour", 54.0, "resets in 2h 05m")], "≈$903/30d"),
+                Account {
+                    name: "personal".into(),
+                    ok: false,
+                    status: "Sign in again".into(),
+                    command: Some("coop login codex@personal".into()),
+                    estimate: Some("≈$48/30d".into()),
+                    ..Default::default()
+                },
+            ],
+            subtotal: Some("≈$951/30d".into()),
+        },
+        Provider {
+            name: "Grok".into(),
+            accounts: vec![acct("default", true, "refreshed 4 hours ago", true, vec![limit("Weekly credits", 35.0, "resets in 2d 0h")], "≈$96/30d")],
+            subtotal: Some("≈$96/30d".into()),
+        },
+        Provider {
+            name: "Antigravity".into(),
+            accounts: vec![acct("default", true, "refreshed 57 minutes ago", true, vec![limit("Gemini models · weekly", 2.0, "resets in 3d 10h")], "≈$7/30d")],
+            subtotal: Some("≈$7/30d".into()),
+        },
+    ];
+    w.total_estimate = Some("≈$2,550/30d".into());
+    w.usage_loaded = true;
+
+    let commits: &[(u64, &str, &str)] = &[
+        (140, "atlas-api", "Return 404, not 500, for an unknown customer"),
+        (520, "ledger", "Refuse a negative quantity on a line item"),
+        (1300, "dispatch", "Wait for the queue to drain before shutdown"),
+        (3100, "atlas-api", "Reject a page size above the documented limit"),
+        (5200, "atlas-api", "Time out a stalled upstream after 30 seconds"),
+        (9100, "dispatch", "Cache the permission lookup per request"),
+    ];
+    for (secs, project, text) in commits {
+        let tag = sha(rng);
+        w.shipped.push(shipped(project, text, &tag, ago(*secs)));
+    }
+    let days = ["Nov 26", "Nov 27", "Nov 28", "Nov 29", "Nov 30", "Dec 1", "Dec 2", "Dec 3", "Dec 4", "Dec 5", "Dec 6", "Dec 7", "Dec 8", "Today"];
+    let counts = [6, 9, 4, 3, 11, 13, 8, 10, 15, 5, 4, 12, 14, 7];
+    w.days = days.iter().map(|d| d.to_string()).collect();
+    for (pi, p) in w.projects.iter_mut().enumerate() {
+        // Split each day's count between the four projects.
+        p.shipped = counts.iter().map(|c| [c * 2 / 5, c / 4, c - c * 2 / 5 - c / 4 - c / 5, c / 5][pi]).collect();
+    }
+    (w, links)
+}
+
+fn recount(p: &mut Project) {
+    let done_total = p.counts[3].max(p.tasks.iter().filter(|t| t.state == TaskState::Done).count() as u32);
+    let mut c = [0u32; 4];
+    for t in &p.tasks {
+        c[t.state.index()] += 1;
+    }
+    c[3] = done_total;
+    p.counts = c;
+}
+
+impl Sim {
+    /// Advances the world by `dt` seconds to app-clock time `t`. The clock is a
+    /// parameter so the first frame can start with two minutes of history.
+    fn step(&mut self, w: &mut World, dt: f32, t: f64) {
+        let wall = SystemTime::now() - Duration::from_secs_f64((now() - t).max(0.0));
+        let rng = &mut self.rng;
+
+        // Traffic: each link drifts around its steady rate and bursts now and then.
+        let Net { sources, dests, links, log, blocks, .. } = &mut w.net;
+        let event = |src: &NetSource, d: &Dest, verdict: Verdict, bytes: Option<u64>| NetEvent {
+            aside: false,
+            record: src.run.clone(),
+            t,
+            at: wall,
+            project: src.project.clone(),
+            run: src.run.clone(),
+            source: format!("{} · {}", src.name, src.detail.split(" · ").next().unwrap_or("")),
+            host: d.host.clone(),
+            proto: d.proto.clone(),
+            verdict,
+            bytes,
+            note: if verdict == Verdict::Blocked { d.reason.clone() } else { String::new() },
+        };
+        let mut src_rate = vec![0.0f32; sources.len()];
+        for (wire, link) in self.links.iter_mut().zip(links.iter_mut()) {
+            if wire.base == 0.0 {
+                continue;
+            }
+            wire.hold -= dt;
+            if wire.hold <= 0.0 {
+                if rng.chance(0.14) {
+                    wire.target = wire.burst * rng.range(0.35, 1.0);
+                    wire.hold = rng.range(1.0, 3.2);
+                } else {
+                    wire.target = wire.base * rng.range(0.25, 1.7);
+                    wire.hold = rng.range(1.5, 6.0);
+                }
+            }
+            wire.rate += (wire.target - wire.rate) * (1.0 - (-dt * 3.2).exp());
+            let rate = (wire.rate * rng.range(0.94, 1.06)).max(0.0);
+            link.rate = rate;
+            link.hist.push(t, rate);
+            link.recv += (rate * dt * 0.86) as u64;
+            link.sent += (rate * dt * 0.14) as u64;
+            src_rate[wire.src] += rate;
+            let burst = rate > wire.base * 2.5 && rng.chance(0.10);
+            if burst || rng.chance(0.006) {
+                link.conns += 1;
+                link.seen = t;
+                let bytes = if burst { rate * rng.range(0.4, 2.2) } else { wire.base * rng.range(0.5, 6.0) };
+                push_event(log, event(&sources[wire.src], &dests[wire.dst], Verdict::Allowed, Some(bytes as u64)));
+            }
+        }
+        self.block_in -= dt;
+        if self.block_in <= 0.0 {
+            self.block_in = rng.range(3.5, 9.0);
+            let refused: Vec<usize> = self.links.iter().enumerate().filter(|(_, l)| l.base == 0.0).map(|(i, _)| i).collect();
+            let i = *rng.pick(&refused);
+            links[i].conns += 1;
+            links[i].seen = t;
+            let blocked = event(&sources[self.links[i].src], &dests[self.links[i].dst], Verdict::Blocked, None);
+            blocks.push_front(blocked.clone());
+            blocks.truncate(300);
+            push_event(log, blocked);
+        }
+        let (mut rx, mut tx) = (0.0f32, 0.0f32);
+        for (source, rate) in sources.iter_mut().zip(&src_rate) {
+            source.rx.push(t, rate * 0.86);
+            source.tx.push(t, rate * 0.14);
+            rx += rate * 0.86;
+            tx += rate * 0.14;
+        }
+        self.src_rate = src_rate;
+
+        // Boxes follow their run's step: a gate is the busy part.
+        let mut total_cpu = 0.0;
+        for b in &mut w.boxes {
+            let busy = w.runs.iter().any(|r| b.name.ends_with(&r.id) && r.step == "gate");
+            let (lo, hi) = match (b.role.as_str(), busy) {
+                ("agent box", true) => (180.0, 420.0),
+                ("agent box", false) => (8.0, 85.0),
+                ("service", _) => (0.5, 9.0),
+                _ => (1.0, 7.0),
+            };
+            let target = rng.range(lo, hi);
+            b.cpu += (target - b.cpu) * 0.12;
+            b.mem = ((b.mem as f32) * rng.range(0.997, 1.0035)).clamp(3.0e7, 5.5e9) as u64;
+            let source = b.run.as_ref().and_then(|run| w.net.sources.iter().position(|s| &s.run == run));
+            let src_rate = match source {
+                Some(i) => self.src_rate.get(i).copied().unwrap_or(0.0),
+                None => rng.range(0.0, 1800.0),
+            };
+            b.rx_rate = if b.role == "network filter" { rx } else { src_rate * 0.86 };
+            b.tx_rate = if b.role == "network filter" { tx } else { src_rate * 0.14 };
+            total_cpu += b.cpu;
+        }
+
+        self.sample_in -= dt;
+        if self.sample_in <= 0.0 {
+            self.sample_in = 1.0;
+            for b in &mut w.boxes {
+                b.cpu_hist.push(t, b.cpu);
+                b.rx_hist.push(t, b.rx_rate);
+                b.tx_hist.push(t, b.tx_rate);
+            }
+            w.cpu_hist.push(t, total_cpu);
+            w.running_hist.push(t, w.runs.len() as f32);
+            for (i, r) in w.runs.iter_mut().enumerate() {
+                r.load.push(t, self.src_rate.get(i).copied().unwrap_or(0.0));
+            }
+            for p in &mut w.providers {
+                for a in &mut p.accounts {
+                    for l in &mut a.limits {
+                        if let Some(u) = &mut l.used {
+                            *u = (*u + rng.range(0.0, 0.035)).min(100.0);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Agents: tokens climb, the newest action changes, loops move through steps.
+        for i in 0..w.runs.len() {
+            if let Some(tok) = &mut w.runs[i].tokens {
+                let add = (rng.range(200.0, 2600.0) * dt) as u64;
+                *tok += add;
+                if let Some(c) = &mut w.runs[i].cost {
+                    *c += add as f32 * 3.4e-6;
+                }
+            }
+            for p in &mut w.runs[i].peers {
+                if rng.chance(0.03) {
+                    p.busy = !p.busy;
+                }
+            }
+            self.timers[i] -= dt;
+            let step = w.runs[i].step.clone();
+            if rng.chance(0.07) {
+                w.runs[i].last = match step.as_str() {
+                    "gate" => rng.pick(GATE).to_string(),
+                    "review" => rng.pick(REVIEW).to_string(),
+                    _ => rng.pick(work_lines(&w.runs[i].project)).to_string(),
+                };
+            }
+            if self.timers[i] > 0.0 || w.runs[i].kind == RunKind::Editor {
+                if w.runs[i].kind == RunKind::Editor && self.timers[i] <= 0.0 {
+                    self.timers[i] = rng.range(20.0, 45.0);
+                    let turn: u32 = step.trim_start_matches("turn ").parse().unwrap_or(14);
+                    w.runs[i].step = format!("turn {}", turn + 1);
+                }
+                continue;
+            }
+            let project = w.runs[i].project.clone();
+            let title = w.runs[i].title.clone();
+            match step.as_str() {
+                "work" => {
+                    w.runs[i].step = "gate".into();
+                    w.runs[i].last = GATE[0].into();
+                    self.timers[i] = rng.range(7.0, 12.0);
+                    tick_subtask(w, &project, &title, false);
+                }
+                "gate" => {
+                    w.runs[i].step = "review".into();
+                    w.runs[i].last = REVIEW[0].into();
+                    self.timers[i] = rng.range(7.0, 11.0);
+                    tick_subtask(w, &project, &title, false);
+                }
+                _ => {
+                    // Review passed: the commit lands and the loop takes the next task.
+                    tick_subtask(w, &project, &title, true);
+                    let tag = sha(rng);
+                    if w.runs[i].kind == RunKind::Loop {
+                        if let Some(branch) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut()) {
+                            branch.ahead.insert(0, Ahead { sha: tag.clone(), subject: title.clone(), signed: project != "dispatch", at: wall });
+                            // The oldest ones count as pushed, so the list stays short.
+                            branch.ahead.truncate(8);
+                        }
+                    }
+                    w.shipped.insert(0, shipped(&project, &title, &tag, wall));
+                    w.shipped.truncate(120);
+                    if let Some(day) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.shipped.last_mut()) {
+                        *day += 1;
+                    }
+                    self.commits += 1;
+                    let worker = finish_task(w, &project, &title);
+                    let next = next_task(w, &project, worker, rng);
+                    w.runs[i].title = next;
+                    w.runs[i].step = "work".into();
+                    w.runs[i].last = work_lines(&project)[0].into();
+                    if let Some((d, n)) = &mut w.runs[i].progress {
+                        *d += 1;
+                        if *d >= *n {
+                            *n += 3;
+                        }
+                    }
+                    self.timers[i] = rng.range(26.0, 48.0);
+                }
+            }
+        }
+        for i in 0..w.runs.len() {
+            if w.runs[i].step == "work" && rng.chance(0.012) {
+                let (project, title) = (w.runs[i].project.clone(), w.runs[i].title.clone());
+                tick_subtask(w, &project, &title, false);
+            }
+        }
+
+        // Commits made in a box are unsigned until you sign them. A while
+        // after dispatch's are signed, its loop makes more.
+        self.need_in -= dt;
+        if let Some(branch) = w.projects.iter_mut().find(|p| p.name == "dispatch").and_then(|p| p.branch.as_mut()) {
+            if branch.unsigned() > 0 {
+                self.need_in = rng.range(35.0, 55.0);
+            } else if self.need_in <= 0.0 {
+                let tag = sha(rng);
+                branch.ahead.insert(0, Ahead { sha: tag, subject: TODO_POOL[self.commits as usize % TODO_POOL.len()].into(), signed: false, at: wall });
+            }
+        }
+        unsigned_needs(w, wall);
+        land_rounds(w, t, wall);
+    }
+}
+
+/// One "sign these" item per project whose branch has unsigned commits.
+fn unsigned_needs(w: &mut World, at: SystemTime) {
+    for p in &w.projects {
+        let unsigned = p.branch.as_ref().map(|b| b.unsigned()).unwrap_or(0);
+        let have = w.needs.iter().position(|n| n.kind == NeedKind::Unsigned && n.project == p.name);
+        match (unsigned, have) {
+            (0, Some(i)) => {
+                w.needs.remove(i);
+            }
+            (n, Some(i)) => w.needs[i].title = format!("{n} {} on main wait for your signature", if n == 1 { "commit" } else { "commits" }),
+            (n, None) if n > 0 => w.needs.insert(
+                1.min(w.needs.len()),
+                Need {
+                    kind: NeedKind::Unsigned,
+                    title: format!("{n} {} on main wait for your signature", if n == 1 { "commit" } else { "commits" }),
+                    project: p.name.clone(),
+                    detail: "Made in a box, which holds no signing key".into(),
+                    since: Some(at),
+                    action: "Sign",
+                    argv: words("coop sign"),
+                    task: None,
+                    fork: None,
+                },
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn push_event(log: &mut VecDeque<NetEvent>, e: NetEvent) {
+    log.push_front(e);
+    log.truncate(160);
+}
+
+fn tick_subtask(w: &mut World, project: &str, title: &str, all: bool) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    let name = p.name.clone();
+    if let Some(t) = p.tasks.iter_mut().find(|t| t.title == title && t.state == TaskState::InProgress) {
+        t.done = if all { t.total } else { (t.done + 1).min(t.total.saturating_sub(1)) };
+        t.docs = Some(docs_for(t, &name));
+    }
+}
+
+fn finish_task(w: &mut World, project: &str, title: &str) -> Option<String> {
+    let p = w.projects.iter_mut().find(|p| p.name == project)?;
+    let name = p.name.clone();
+    let i = p.tasks.iter().position(|t| t.title == title && t.state == TaskState::InProgress)?;
+    let mut t = p.tasks.remove(i);
+    let worker = t.worker.take();
+    t.state = TaskState::Done;
+    t.done = t.total;
+    t.docs = Some(docs_for(&t, &name));
+    let at = p.tasks.iter().position(|t| t.state == TaskState::Done).unwrap_or(p.tasks.len());
+    p.tasks.insert(at, t);
+    p.counts[3] += 1;
+    recount(p);
+    worker
+}
+
+fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng) -> String {
+    // A title open in another project is skipped, so the board of every
+    // project never shows the same card twice.
+    let elsewhere: Vec<String> = w.projects.iter().filter(|p| p.name != project).flat_map(|p| p.tasks.iter().filter(|t| t.state != TaskState::Done).map(|t| t.title.clone())).collect();
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return String::new() };
+    let name = p.name.clone();
+    if p.tasks.iter().filter(|t| t.state == TaskState::Todo && t.waits.is_none()).count() < 2 {
+        // File the next unused title. Once every title has been used, an old
+        // finished one is filed again, so the simulation never runs dry.
+        let start = rng.below(TODO_POOL.len());
+        let pool = (0..TODO_POOL.len()).map(|i| TODO_POOL[(start + i) % TODO_POOL.len()]).filter(|title| !elsewhere.iter().any(|t| t == title));
+        let fresh = pool.clone().find(|title| !p.tasks.iter().any(|t| t.title == *title));
+        let title = fresh.or_else(|| pool.clone().find(|title| p.tasks.iter().any(|t| t.title == *title && t.state == TaskState::Done)));
+        if let Some(title) = title {
+            p.tasks.retain(|t| t.title != title);
+            let mut t = task("2026-12-09", title, TaskState::Todo, 0, 2 + rng.below(3) as u32);
+            t.docs = Some(docs_for(&t, &name));
+            t.path = format!("~/Projects/{name}/.agent/tasks/{}", t.id);
+            let at = p.tasks.iter().position(|t| t.state == TaskState::Done).unwrap_or(p.tasks.len());
+            p.tasks.insert(at, t);
+        }
+    }
+    for t in &mut p.tasks {
+        if t.state == TaskState::Todo && t.waits.is_some() {
+            t.waits = None;
+        }
+    }
+    let title = match p.tasks.iter_mut().find(|t| t.state == TaskState::Todo) {
+        Some(t) => {
+            t.state = TaskState::InProgress;
+            t.worker = worker;
+            t.done = 0;
+            t.title.clone()
+        }
+        None => String::new(),
+    };
+    if let Some(t) = p.tasks.iter().find(|t| t.title == title) {
+        let docs = docs_for(t, &name);
+        if let Some(t) = p.tasks.iter_mut().find(|t| t.title == title) {
+            t.docs = Some(docs);
+        }
+    }
+    recount(p);
+    title
+}
+
+pub fn spawn(shared: Arc<Shared>) {
+    std::thread::spawn(move || {
+        let mut rng = Rng(0x9E3779B97F4A7C15);
+        let (world, links) = seed(&mut rng);
+        let runs = world.runs.len();
+        let mut sim = Sim { rng, links, src_rate: Vec::new(), timers: vec![19.0, 33.0, 41.0, 6.0, 12.0][..runs].to_vec(), block_in: 2.0, need_in: 18.0, sample_in: 0.0, commits: 0 };
+        let dt = 0.2f32;
+        let mut world = world;
+        let start = now();
+        for i in (1..=600).rev() {
+            sim.step(&mut world, dt, start - i as f64 * dt as f64);
+        }
+        if let Ok(mut w) = shared.world.lock() {
+            *w = world;
+        }
+        loop {
+            if !shared.is_active() {
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            shared.update(|w| sim.step(w, dt, now()));
+            std::thread::sleep(Duration::from_secs_f32(dt));
+        }
+    });
+}
+
+// ---- what a simulated commit changed ----
+
+const GO_FILES: &[&str] = &[
+    r#"diff --git a/internal/webhook/retry.go b/internal/webhook/retry.go
+index 3f1a9c2..b77e041 100644
+--- a/internal/webhook/retry.go
++++ b/internal/webhook/retry.go
+@@ -38,14 +38,27 @@ func (d *Deliverer) Deliver(ctx context.Context, e Event) error {
+ 	var last error
+-	for attempt := 0; attempt < 3; attempt++ {
++	for attempt := 0; attempt < d.maxAttempts; attempt++ {
+ 		if err := d.attempt(ctx, e); err != nil {
+ 			last = err
+-			time.Sleep(time.Second)
++			wait := backoff(attempt, d.base, d.limit)
++			select {
++			case <-ctx.Done():
++				return fmt.Errorf("deliver %s: %w", e.ID, ctx.Err())
++			case <-d.clock.After(wait):
++			}
+ 			continue
+ 		}
+ 		return nil
+ 	}
+-	return last
++	return fmt.Errorf("deliver %s: gave up after %d attempts: %w", e.ID, d.maxAttempts, last)
+ }
++
++// backoff doubles the wait on every attempt and stops growing at limit, so a
++// receiver that is down for an hour is not asked again every second.
++func backoff(attempt int, base, limit time.Duration) time.Duration {
++	wait := base << attempt
++	if wait > limit || wait <= 0 {
++		return limit
++	}
++	return wait
++}
+"#,
+    r#"diff --git a/internal/webhook/retry_test.go b/internal/webhook/retry_test.go
+index 91c0d1e..4a2f6b7 100644
+--- a/internal/webhook/retry_test.go
++++ b/internal/webhook/retry_test.go
+@@ -12,6 +12,31 @@ import (
+ 	"time"
+ )
+ 
++func TestBackoffStopsAtTheLimit(t *testing.T) {
++	cases := []struct {
++		attempt int
++		want    time.Duration
++	}{
++		{0, time.Second},
++		{1, 2 * time.Second},
++		{4, 16 * time.Second},
++		{9, time.Minute},
++	}
++	for _, c := range cases {
++		if got := backoff(c.attempt, time.Second, time.Minute); got != c.want {
++			t.Errorf("backoff(%d) = %v, want %v", c.attempt, got, c.want)
++		}
++	}
++}
++
++func TestDeliverGivesUp(t *testing.T) {
++	d := newDeliverer(failing{}, fakeClock{})
++	err := d.Deliver(context.Background(), Event{ID: "evt_1"})
++	if err == nil || !strings.Contains(err.Error(), "gave up after 5 attempts") {
++		t.Fatalf("Deliver = %v, want a give-up error", err)
++	}
++}
++
+ func TestDeliverRetriesOnce(t *testing.T) {
+ 	d := newDeliverer(failOnce{}, fakeClock{})
+"#,
+    r#"diff --git a/internal/api/errors.go b/internal/api/errors.go
+index 7d20b4a..c18e9f3 100644
+--- a/internal/api/errors.go
++++ b/internal/api/errors.go
+@@ -21,9 +21,13 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
+ 	switch {
+ 	case errors.Is(err, store.ErrNotFound):
+ 		status = http.StatusNotFound
++	case errors.Is(err, quota.ErrExceeded):
++		status = http.StatusTooManyRequests
++		w.Header().Set("Retry-After", strconv.Itoa(quota.RetryAfter(err)))
+ 	case errors.Is(err, errInvalid):
+ 		status = http.StatusBadRequest
+ 	}
+-	log.Printf("request failed: %v", err)
++	log.Printf("request %s failed: %v", requestID(r), err)
+ 	http.Error(w, http.StatusText(status), status)
+ }
+"#,
+    r#"diff --git a/docs/webhooks.md b/docs/webhooks.md
+index 0c4e8aa..5b9d3f0 100644
+--- a/docs/webhooks.md
++++ b/docs/webhooks.md
+@@ -30,5 +30,7 @@ Each delivery carries the event's ID in `X-Event-ID`.
+ 
+ ## Retries
+ 
+-A failed delivery is tried again three times, one second apart.
++A failed delivery is tried again up to five times. The wait doubles after each
++attempt, from one second to at most one minute. After the last attempt the
++event is marked failed and shown in the delivery log.
+ 
+"#,
+    r#"diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5e1f0b2..a94c7d8 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,7 @@
+ 
+ ## Unreleased
+ 
++- Webhook deliveries are retried with a growing wait, up to five times.
+ - The export endpoint lists the server's time zone.
+ 
+"#,
+];
+
+const WEB_FILES: &[&str] = &[
+    r#"diff --git a/src/components/FilterBar.tsx b/src/components/FilterBar.tsx
+index 8a31c07..e52b9d4 100644
+--- a/src/components/FilterBar.tsx
++++ b/src/components/FilterBar.tsx
+@@ -14,10 +14,15 @@ export function FilterBar({ filters, onChange }: Props) {
+   const active = filters.filter((f) => f.value !== undefined);
+ 
+   return (
+-    <div className="filter-bar">
++    <div className="filter-bar" data-stuck={stuck || undefined} ref={bar}>
+       {filters.map((f) => (
+         <FilterChip key={f.id} filter={f} onChange={onChange} />
+       ))}
++      {active.length > 0 && (
++        <button type="button" className="filter-clear" onClick={() => onChange(null)}>
++          Clear {active.length}
++        </button>
++      )}
+     </div>
+   );
+ }
+"#,
+    r#"diff --git a/src/styles/table.css b/src/styles/table.css
+index 2c7f9e1..90ab4d3 100644
+--- a/src/styles/table.css
++++ b/src/styles/table.css
+@@ -8,6 +8,14 @@
+   gap: 8px;
+   padding: 12px 16px;
++  position: sticky;
++  top: 0;
++  z-index: 2;
+   background: var(--surface);
+ }
++
++.filter-bar[data-stuck] {
++  border-bottom: 1px solid var(--line);
++}
+"#,
+    r#"diff --git a/src/components/FilterBar.test.tsx b/src/components/FilterBar.test.tsx
+index 4e0d2aa..7fb1c95 100644
+--- a/src/components/FilterBar.test.tsx
++++ b/src/components/FilterBar.test.tsx
+@@ -22,3 +22,14 @@ test("renders one chip per filter", () => {
+   render(<FilterBar filters={filters} onChange={() => {}} />);
+   expect(screen.getAllByRole("button")).toHaveLength(filters.length);
+ });
++
++test("clear resets every filter", async () => {
++  const onChange = vi.fn();
++  render(<FilterBar filters={withValues} onChange={onChange} />);
++  await userEvent.click(screen.getByRole("button", { name: "Clear 2" }));
++  expect(onChange).toHaveBeenCalledWith(null);
++});
++
++test("no clear button when nothing is set", () => {
++  render(<FilterBar filters={filters} onChange={() => {}} />);
++  expect(screen.queryByText(/^Clear/)).toBeNull();
++});
+"#,
+];
+
+/// The diff a simulated commit is shown with. The commit's id picks which
+/// files it touched, so the same commit always shows the same change.
+pub fn diff_for(project: &str, sha: &str) -> String {
+    let pool = if project == "orbit-web" { WEB_FILES } else { GO_FILES };
+    let bits = sha.bytes().fold(7usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+    let mut out = String::new();
+    for (i, file) in pool.iter().enumerate() {
+        if i == bits % pool.len() || (bits >> (i + 3)) & 1 == 1 {
+            out.push_str(file);
+        }
+    }
+    out
+}
+
+fn shipped(project: &str, subject: &str, sha: &str, at: SystemTime) -> Shipped {
+    let diff = parse_diff(&diff_for(project, sha), usize::MAX);
+    Shipped { sha: sha.to_string(), project: project.to_string(), at, subject: subject.to_string(), task: format!("2026-12-09-{}", slug(subject)), files: diff.files, added: diff.added, removed: diff.removed }
+}
+
+/// What answering a decision does in the simulated world: the task goes back
+/// to todo and the item leaves the list.
+pub fn answer(w: &mut World, project: &str, id: &str, text: &str) {
+    if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
+        if let Some(t) = p.tasks.iter_mut().find(|t| t.id == id) {
+            t.state = TaskState::Todo;
+            t.needs_answer = false;
+            if let Some(docs) = &mut t.docs {
+                docs.decision = String::new();
+                docs.state = format!("Status: todo\nAnswer: {text}\nNext action: continue with the answer above");
+            }
+        }
+        recount(p);
+    }
+    w.needs.retain(|n| n.task.as_deref() != Some(id));
+}
+
+// ---- landing work ----
+
+/// The subjects of a simulated fork's commits: one for each task it finished.
+fn fork_commits(f: &Fork) -> Vec<String> {
+    let mut subjects: Vec<String> = f.tasks.iter().filter(|t| t.state == TaskState::Done).map(|t| t.title.clone()).collect();
+    if subjects.is_empty() {
+        subjects.extend(f.tasks.first().map(|t| t.title.clone()));
+    }
+    subjects
+}
+
+/// What `coop fork review <name>` would print for a simulated fork.
+/// What `coop tasks add` does in the simulated world: one more task in the
+/// project's todo, with the text the real command would write. Returns its id.
+pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {
+    let title = argv.get(3).cloned().unwrap_or_default();
+    let mut t = task("2026-12-09", &title, TaskState::Todo, 0, 0);
+    let (mut context, mut acceptance, mut approach, mut subtasks) = (Vec::new(), Vec::new(), Vec::new(), String::new());
+    let mut args = argv.iter().skip(4);
+    while let (Some(flag), Some(value)) = (args.next(), args.next()) {
+        match flag.as_str() {
+            "--context" => context.push(value.clone()),
+            "--acceptance" => acceptance.push(value.clone()),
+            "--approach" => approach.push(value.clone()),
+            "--subtask" => {
+                subtasks.push_str(&format!("- [ ] {value}\n"));
+                t.total += 1;
+            }
+            _ => {}
+        }
+    }
+    t.docs = Some(TaskDocs {
+        task: format!("# {title}\n\n**Context:** {}\n\n**Acceptance criteria:** {}\n\n**Approach:** {}\n\n## Subtasks\n\n{subtasks}", context.join("\n\n"), acceptance.join("\n\n"), approach.join("\n\n")),
+        state: "Status: todo\nNext action: start with the first comment".into(),
+        decision: String::new(),
+        log: String::new(),
+        shots: Vec::new(),
+        files: Vec::new(),
+    });
+    t.path = format!("~/Projects/{project}/.agent/tasks/{}", t.id);
+    let id = t.id.clone();
+    if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
+        p.tasks.retain(|old| old.id != id);
+        p.tasks.insert(0, t);
+        recount(p);
+    }
+    id
+}
+
+/// How long the simulated agent takes to answer review comments.
+const ROUND_SECS: f64 = 14.0;
+
+/// What asking a fork for changes does in the simulated world: its agent runs
+/// again and, a little later, commits a change to each added line that was
+/// commented on. On this Mac the comments reach the agent through a terminal.
+pub fn request_changes(w: &mut World, project: &str, fork: &str, lines: Vec<(String, String)>) {
+    if let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == fork)) {
+        f.running = true;
+        f.candidate = false;
+        f.state = "background loop running".into();
+        f.updated = "just now".into();
+    }
+    w.needs.retain(|n| !(n.project == project && n.fork.as_deref() == Some(fork)));
+    w.rounds.push(Round { project: project.to_string(), fork: fork.to_string(), lines, due: now() + ROUND_SECS, landed: false });
+}
+
+/// The fork's diff with every answered request applied: an added line that
+/// was commented on carries a note, so it reads as changed.
+fn fork_diff(w: &World, project: &str, name: &str) -> String {
+    let text = diff_for(project, &format!("fork-{name}"));
+    let asked: Vec<&(String, String)> = w.rounds.iter().filter(|r| r.landed && r.project == project && r.fork == name).flat_map(|r| &r.lines).collect();
+    if asked.is_empty() {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut file = "";
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            file = rest.rsplit_once(" b/").map(|p| p.1).unwrap_or(rest);
+        }
+        out.push_str(line);
+        let added = line.strip_prefix('+').filter(|_| !line.starts_with("+++"));
+        if added.is_some_and(|code| asked.iter().any(|(f, c)| f == file && *c == code.replace('\t', "    "))) {
+            out.push_str(" // changed after review");
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn land_rounds(w: &mut World, t: f64, wall: SystemTime) {
+    let due: Vec<(String, String)> = w.rounds.iter().filter(|r| !r.landed && t >= r.due).map(|r| (r.project.clone(), r.fork.clone())).collect();
+    for (project, fork) in due {
+        for r in w.rounds.iter_mut().filter(|r| r.project == project && r.fork == fork) {
+            r.landed = true;
+        }
+        let diff = parse_diff(&fork_diff(w, &project, &fork), usize::MAX);
+        let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == fork)) else { continue };
+        f.running = false;
+        f.candidate = true;
+        f.state = "idle".into();
+        f.updated = "just now".into();
+        f.added = diff.added;
+        f.removed = diff.removed;
+        w.needs.insert(0, Need { kind: NeedKind::Review, title: format!("Fork {fork} answered your comments"), project: project.clone(), detail: "1 new commit · review it again".into(), since: Some(wall), action: "Review", argv: vec!["coop".into(), "fork".into(), "review".into(), fork.clone()], task: None, fork: Some(fork.clone()) });
+    }
+}
+
+pub fn review_text(w: &World, project: &str, name: &str) -> String {
+    let Some(f) = w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == name)) else { return String::new() };
+    let diff_text = fork_diff(w, project, name);
+    let diff = parse_diff(&diff_text, usize::MAX);
+    let subjects = fork_commits(f);
+    let commits = subjects.len();
+    let answered = w.rounds.iter().filter(|r| r.landed && r.project == project && r.fork == name).count();
+    let total = commits + answered;
+    let mut out = format!("Changes in fork {name}\n  Into: main\n  {total} {} · {} files · +{} −{}\n\nCommits\n", if total == 1 { "commit" } else { "commits" }, diff.files, diff.added, diff.removed);
+    for i in 0..answered {
+        let id = name.bytes().fold(i as u32 * 104729 + 91, |acc, b| acc.wrapping_mul(137).wrapping_add(b as u32));
+        out.push_str(&format!("  {:08x} Address review comments\n", id));
+    }
+    for (i, subject) in subjects.iter().enumerate() {
+        let id = name.bytes().fold(i as u32 * 7919 + 17, |acc, b| acc.wrapping_mul(131).wrapping_add(b as u32));
+        out.push_str(&format!("  {:08x} {subject}\n", id));
+    }
+    // The agent's own account of its newest finished task.
+    if let Some(t) = f.tasks.iter().rev().find(|t| t.state == TaskState::Done).or(f.tasks.first()) {
+        out.push_str(&format!("\n{}\n", t.title));
+        for (_, step) in t.subtasks.iter().filter(|s| s.0) {
+            out.push_str(&format!("  - {step}.\n"));
+        }
+        out.push_str("  - Ran the package's own checks: ok.\n");
+    }
+    out.push_str("\nFiles\n");
+    for row in diff.rows.iter().filter(|r| r.kind == RowKind::File) {
+        out.push_str(&format!("    M  {}  +{} -{}\n", row.text, row.counts.0, row.counts.1));
+    }
+    out.push_str("\nProject checks will run when you merge.\n");
+    if f.uncommitted {
+        out.push_str("\n⚠ Uncommitted fork changes\n\n      Uncommitted changes are omitted from this review's counts and committed diff. Open the fork, commit intended work, then review again.\n");
+    }
+    out.push_str("  Reported cost: $4.12 · 2.1M in / 38k out\n");
+    out.push_str(&diff_text);
+    out
+}
+
+/// The lines a simulated command prints, each with the pause before it. A
+/// push takes the projects it covers; the others take a fork.
+pub fn op_script(w: &World, kind: OpKind, project: &str, target: &str, projects: &[String]) -> Vec<(u64, String)> {
+    let gate = w.project(project).map(|p| p.gate.clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| "make check".into());
+    let mut lines = Vec::new();
+    match kind {
+        OpKind::Checks => lines.extend(check_lines(project, target, &gate, true, false)),
+        OpKind::Merge => {
+            lines.push((300, format!("Merge fork {target} into main")));
+            lines.push((600, "Rebasing onto main".to_string()));
+            lines.extend(check_lines(project, target, &gate, true, true));
+            lines.push((500, "Signing the merged commits with your key".to_string()));
+            lines.push((500, format!("✓ Merged fork {target} into main")));
+            lines.push((400, "  its tasks are complete in the project queue".to_string()));
+            lines.push((400, format!("✓ Deleted fork {target}")));
+        }
+        OpKind::Sign => {
+            lines.push((300, "Signing commits after origin/main".to_string()));
+            lines.push((900, "  ✓ signed with your host key".to_string()));
+            lines.push((300, "Their IDs changed.".to_string()));
+        }
+        OpKind::Push => {
+            for name in projects {
+                let Some(b) = w.project(name).and_then(|p| p.branch.as_ref()) else { continue };
+                let (count, unsigned) = (b.ahead.len(), b.unsigned());
+                let commits = |n: usize| format!("{n} {}", if n == 1 { "commit" } else { "commits" });
+                lines.push((300, format!("{name} · {}", b.name)));
+                if unsigned > 0 {
+                    lines.push((400, format!("  Signing {}", commits(unsigned))));
+                    lines.push((800, "  ✓ signed with your host key".to_string()));
+                }
+                lines.push((400, format!("  Pushing {} to {}", commits(count), b.upstream)));
+                lines.push((900, format!("  To github.com:acme/{name}.git")));
+                let (old, new) = (b.ahead.last().map(|c| c.sha.clone()).unwrap_or_default(), b.ahead.first().map(|c| c.sha.clone()).unwrap_or_default());
+                lines.push((300, format!("     {}..{}  {} -> {}", &old[..old.len().min(7)], &new[..new.len().min(7)], b.name, b.name)));
+                lines.push((200, format!("  ✓ {} on {}", if count == 1 { "1 commit is".to_string() } else { format!("{count} commits are") }, b.upstream)));
+            }
+        }
+    }
+    lines
+}
+
+/// What a simulated command changes once it has finished.
+pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projects: &[String]) {
+    match kind {
+        OpKind::Checks => {}
+        OpKind::Push => {
+            // Everything ahead is on the upstream now, signed.
+            for p in w.projects.iter_mut().filter(|p| projects.contains(&p.name)) {
+                if let Some(branch) = p.branch.as_mut() {
+                    branch.ahead.clear();
+                }
+            }
+            unsigned_needs(w, SystemTime::now());
+        }
+        OpKind::Sign => {
+            if let Some(branch) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut()) {
+                for c in &mut branch.ahead {
+                    c.signed = true;
+                }
+            }
+            unsigned_needs(w, SystemTime::now());
+        }
+        OpKind::Merge => {
+            let text = review_text(w, project, target);
+            let review = parse_review(&text);
+            let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+            let Some(i) = p.forks.iter().position(|f| f.name == target) else { return };
+            let fork = p.forks.remove(i);
+            w.rounds.retain(|r| !(r.project == project && r.fork == target));
+            p.counts[3] += fork.done;
+            if let Some(day) = p.shipped.last_mut() {
+                *day += review.commits.len() as u32;
+            }
+            let now = SystemTime::now();
+            for (sha, subject) in review.commits.iter().rev() {
+                if let Some(branch) = p.branch.as_mut() {
+                    branch.ahead.insert(0, Ahead { sha: sha.clone(), subject: subject.clone(), signed: true, at: now });
+                }
+                w.shipped.insert(0, Shipped { sha: sha.clone(), project: project.to_string(), at: now, subject: subject.clone(), task: format!("2026-12-09-{}", slug(subject)), files: review.diff.files, added: review.diff.added, removed: review.diff.removed });
+            }
+            w.needs.retain(|n| !(n.project == project && n.fork.as_deref() == Some(target)));
+        }
+    }
+}
+
+// ---- containers ----
+
+/// (name, project, role, CPU percent, memory in GB)
+const BOXES: &[(&str, &str, &str, f32, f32)] = &[
+    ("atlas-api-loop-a41c", "atlas-api", "agent box", 38.0, 1.9),
+    ("atlas-api-search-c2d8", "atlas-api", "agent box", 64.0, 2.6),
+    ("atlas-api-postgres", "atlas-api", "service: postgres", 3.0, 0.31),
+    ("ledger-loop-9e07", "ledger", "agent box", 51.0, 2.2),
+    ("ledger-postgres", "ledger", "service: postgres", 2.0, 0.28),
+    ("dispatch-leases-51fb", "dispatch", "agent box", 212.0, 3.4),
+    ("dispatch-redis", "dispatch", "service: redis", 1.0, 0.04),
+    ("orbit-web-editor-e7a0", "orbit-web", "agent box", 17.0, 1.2),
+    ("coop-filter", "This Mac", "network filter", 4.0, 0.09),
+    ("coop-files-atlas-api", "This Mac", "files: owner", 0.2, 0.005),
+    ("coop-files-ledger", "This Mac", "files: owner", 0.2, 0.005),
+    ("coop-files-dispatch", "This Mac", "files: owner", 0.1, 0.006),
+    ("coop-agent-tools", "This Mac", "agent tools", 0.4, 0.18),
+];
+
+fn sim_box(name: &str, group: &str, role: &str, cpu: f32, gb: f32, ix: usize, pids: u32) -> BoxStat {
+    BoxStat {
+        session: None,
+        session_label: String::new(),
+        session_fork: String::new(),
+        label: role.strip_prefix("service: ").unwrap_or(name).to_string(),
+        agent: String::new(),
+        exec: None,
+        net: None,
+        name: name.to_string(),
+        group: group.to_string(),
+        run: if role == "agent box" { name.rsplit('-').next().map(String::from) } else { None },
+        role: role.to_string(),
+        cpu,
+        mem: (gb * 1e9) as u64,
+        mem_limit: 8_000_000_000,
+        pids: 12 + pids,
+        uptime: ["38 minutes", "1 hour", "3 days", "12 minutes", "3 days", "27 minutes", "5 days", "2 hours", "5 days"][ix % 9].into(),
+        container: name.to_string(),
+        dir: format!("~/Projects/{group}"),
+        internal: group == "This Mac",
+        ports: match role {
+            "service: db" | "service: postgres" => vec!["localhost:31372".into()],
+            "service: web" => vec!["localhost:4310".into()],
+            _ => Vec::new(),
+        },
+        ..Default::default()
+    }
+}
+
+/// `coop down` and `coop up` in the simulated world: a project's service
+/// containers go away and come back.
+pub fn services(w: &mut World, project: &str, up: bool) {
+    w.boxes.retain(|b| !(b.group == project && b.is_service()));
+    if up {
+        for (name, group, role, cpu, gb) in BOXES.iter().filter(|b| b.1 == project && b.2.starts_with("service")) {
+            let at = w.boxes.iter().rposition(|b| b.group == project).map(|i| i + 1).unwrap_or(0);
+            let mut fresh = sim_box(name, group, role, *cpu, *gb, 3, 20);
+            fresh.uptime = "just now".into();
+            w.boxes.insert(at, fresh);
+        }
+    }
+}
+
+/// The end of a simulated container's log.
+pub fn log_lines(container: &str, role: &str) -> Vec<String> {
+    let t = |i: usize| format!("2026-12-09 14:{:02}:{:02}", 30 + i / 6, (i * 10) % 60);
+    let line = |i: usize| -> String {
+        if role.contains("postgres") {
+            match i % 4 {
+                0 => format!("{} UTC [1] LOG:  checkpoint starting: time", t(i)),
+                1 => format!("{} UTC [1] LOG:  checkpoint complete: wrote {} buffers (0.{}%)", t(i), 40 + i * 3, 2 + i % 7),
+                2 => format!("{} UTC [{}] LOG:  connection authorized: user=app database=app", t(i), 80 + i),
+                _ => format!("{} UTC [{}] LOG:  duration: {}.{:03} ms  statement: SELECT 1", t(i), 80 + i, i % 9, i * 37 % 1000),
+            }
+        } else if role.contains("redis") {
+            match i % 3 {
+                0 => format!("1:M {} * {} changes in 60 seconds. Saving...", t(i), 100 + i * 11),
+                1 => format!("1:M {} * Background saving started by pid {}", t(i), 30 + i),
+                _ => format!("1:M {} * Background saving terminated with success", t(i)),
+            }
+        } else if role == "agent box" {
+            match i % 5 {
+                0 => format!("{} tool: read internal/webhook/deliver.go", t(i)),
+                1 => format!("{} tool: edit internal/webhook/retry.go (+{} -{})", t(i), 4 + i % 9, i % 3),
+                2 => format!("{} tool: run go test ./internal/webhook -run TestBackoff", t(i)),
+                3 => format!("{} ok   atlas-api/internal/webhook  0.{}s", t(i), 412 + i * 7 % 500),
+                _ => format!("{} turn {} finished", t(i), 10 + i / 5),
+            }
+        } else {
+            format!("{} {container}: healthy", t(i))
+        }
+    };
+    (0..48).map(line).collect()
+}
+
+/// `coop fork stop` in the simulated world: the fork's agent goes away and
+/// its work stays.
+pub fn stop_fork(w: &mut World, project: &str, name: &str) {
+    if let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == name)) {
+        f.running = false;
+        f.state = "idle".into();
+        f.updated = "just now".into();
+    }
+}
+
+/// `coop fork rm --force` in the simulated world: the fork and its work go,
+/// and the tasks it had not finished return to the project's queue.
+pub fn discard_fork(w: &mut World, project: &str, name: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    let Some(i) = p.forks.iter().position(|f| f.name == name) else { return };
+    let fork = p.forks.remove(i);
+    p.counts[0] += fork.todo + fork.in_progress + fork.blocked;
+    w.rounds.retain(|r| !(r.project == project && r.fork == name));
+}
+
+// ---- a fork's tasks, its loop log and its checks ----
+
+/// The tasks each simulated fork was given, oldest first, each with its
+/// subtasks. The first `done` are finished; a running fork works on the next.
+const FORK_TASKS: &[(&str, &[(&str, &[&str])])] = &[
+    (
+        "quota",
+        &[
+            ("Return 429 with Retry-After over quota", &["Add quota.ErrExceeded and map it to 429", "Take Retry-After from the bucket's refill time", "Cover the over-quota path in the API test"]),
+            ("Cover the quota error path", &["Test a burst that empties the bucket", "Test the header when the wait is under a second"]),
+            ("Document the retry behavior", &["Describe 429 and Retry-After in docs/api.md", "Add a CHANGELOG line"]),
+        ],
+    ),
+    (
+        "search",
+        &[
+            ("Index tags as exact terms", &["Stop splitting a tag at its dash", "Reindex the tag field"]),
+            ("Return an empty page past the last result", &["Return 200 with no rows", "Cover the page after the last"]),
+            ("Escape reserved characters in the query", &["Escape the reserved set before parsing", "Cover a query that is only punctuation"]),
+            ("Move search indexing to a background job", &["Add the indexing queue and its worker", "Enqueue on write and not inline", "Retry a failed index job with backoff", "Drain the queue on shutdown", "Report queue depth on /metrics"]),
+        ],
+    ),
+    ("csv-export", &[("Export invoices as CSV", &["Stream rows and do not build the file in memory", "Name the columns in the first row"]), ("Quote fields that contain a comma", &["Quote and double the quotes inside", "Cover a customer name with a comma"])]),
+    ("calendar", &[("Show the week view", &["Lay out seven columns", "Mark today"]), ("Keep the selected day across views", &["Hold the day in the URL", "Restore it when the view changes", "Cover a day in another month"])]),
+    (
+        "leases",
+        &[
+            ("Record when a lease was taken", &["Add taken_at to the lease row", "Backfill the open leases"]),
+            ("Renew a lease while its job reports progress", &["Renew on each heartbeat", "Cover a job that stops reporting"]),
+            ("Refuse a second worker on a held lease", &["Take the lease with a conditional update", "Cover two workers racing"]),
+            ("Free a lease when its worker exits", &["Release on clean exit", "Release on a crash, from the supervisor"]),
+            ("Stop a job when its lease expires", &["Cancel the job's context at expiry", "Mark the job as abandoned", "Cover a job that ignores the cancel", "Document the timeout in docs/jobs.md"]),
+        ],
+    ),
+];
+
+fn fork_tasks(name: &str, done: u32, running: bool, failed: bool) -> Vec<ForkTask> {
+    let Some((_, pool)) = FORK_TASKS.iter().find(|(fork, _)| *fork == name) else { return Vec::new() };
+    let mut tasks = Vec::new();
+    for (i, (title, steps)) in pool.iter().enumerate() {
+        let i = i as u32;
+        let finished = i < done;
+        if !finished && !(running || failed) || i > done {
+            break;
+        }
+        // The task in hand has all but its last step or two ticked.
+        let ticked = if finished { steps.len() } else { steps.len().saturating_sub(if failed { 2 } else { 1 }) };
+        tasks.push(ForkTask {
+            id: format!("2026-12-0{}-{}", 9 - (i % 4), slug(title)),
+            title: title.to_string(),
+            state: if finished { TaskState::Done } else { TaskState::InProgress },
+            phase: if finished { "ready".into() } else { String::new() },
+            subtasks: steps.iter().enumerate().map(|(k, s)| (k < ticked, s.to_string())).collect(),
+        });
+    }
+    tasks
+}
+
+/// What the project's checks print in the simulated world, in the words coop
+/// uses around them, so the window reads it the way it reads the real thing.
+fn check_lines(project: &str, fork: &str, gate: &str, passed: bool, merge: bool) -> Vec<(u64, String)> {
+    let module = project;
+    let mut lines = vec![(300, if merge { "Running project checks".to_string() } else { "Checking the changes after rebasing onto main".to_string() }), (500, format!("  Running: {gate}"))];
+    if project == "orbit-web" {
+        lines.extend([(600, "> orbit-web@2.14.0 check".to_string()), (500, "> tsc --noEmit && vitest run".to_string()), (900, " ✓ src/components/FilterBar.test.tsx (6 tests) 48ms".to_string()), (500, " ✓ src/routes/calendar.test.tsx (11 tests) 132ms".to_string()), (400, " Test Files  2 passed (2)".to_string())]);
+    } else {
+        lines.extend([(700, "go vet ./...".to_string()), (900, "go test -race ./...".to_string()), (800, format!("ok  \t{module}/internal/api\t1.204s"))]);
+        if passed {
+            lines.extend([(500, format!("ok  \t{module}/internal/quota\t0.611s")), (600, format!("ok  \t{module}/internal/webhook\t2.038s"))]);
+        } else {
+            lines.extend([
+                (500, "--- FAIL: TestExportQuotesComma (0.01s)".to_string()),
+                (100, "    export_test.go:48: row 2: got `Acme, Inc.,120.00`, want `\"Acme, Inc.\",120.00`".to_string()),
+                (100, "FAIL".to_string()),
+                (300, format!("FAIL\t{module}/internal/export\t0.311s")),
+                (300, format!("ok  \t{module}/internal/invoice\t0.842s")),
+                (200, "make: *** [check] Error 1".to_string()),
+            ]);
+        }
+    }
+    if !merge {
+        lines.push((300, format!("Changes in fork {fork}")));
+        lines.push((100, "  Into: main".to_string()));
+        if passed {
+            lines.push((200, "  ✓ Project checks passed".to_string()));
+        } else {
+            lines.push((200, format!("✗ Project checks failed for fork {fork}")));
+            lines.push((100, "      They ran on a temporary copy rebased onto main.".to_string()));
+        }
+    }
+    lines
+}
+
+/// The check runs the simulated world starts with: one that passed and one
+/// that failed, each as (project, fork, passed, minutes ago, seconds it took).
+pub const SEEDED_CHECKS: &[(&str, &str, bool, u64, f64)] = &[("atlas-api", "quota", true, 38, 72.0), ("ledger", "csv-export", false, 104, 41.0)];
+
+/// What a seeded check run printed.
+pub fn seeded_check_lines(project: &str, fork: &str, passed: bool) -> Vec<String> {
+    check_lines(project, fork, "make check", passed, false).into_iter().map(|(_, line)| line).collect()
+}
+
+/// What `coop fork logs <name>` would print for a simulated fork: its loop's
+/// own account of each task. A running fork's log grows while you watch.
+pub fn fork_log(w: &World, project: &str, name: &str) -> Vec<String> {
+    let Some(f) = w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == name)) else { return Vec::new() };
+    let agent = f.agent.split('@').next().unwrap_or("agent");
+    let mut out = vec![format!("coop loop · fork {name} · {} · filtered network", f.agent), String::new()];
+    for (i, t) in f.tasks.iter().enumerate() {
+        let done = t.state == TaskState::Done;
+        out.push(format!("Task {} · {}", i + 1, t.title));
+        out.push(format!("  {}", t.id));
+        for (k, (ticked, step)) in t.subtasks.iter().enumerate() {
+            if !*ticked {
+                break;
+            }
+            out.push(format!("✦ {step}."));
+            if k == 0 {
+                out.push(format!("· {agent} read {} files and ran the package tests", 3 + (i * 2 + k) % 5));
+            }
+        }
+        if done {
+            out.push("  Gate: make check-local passed".to_string());
+            out.push("  Review: no findings".to_string());
+            out.push(format!("✓ Committed: {}", t.title));
+            out.push(format!("· {}.{}M input / {}.{}k output", 1 + i % 3, 2 + i * 3 % 8, 9 + i * 4 % 20, i % 10));
+        }
+        out.push(String::new());
+    }
+    if !f.error.is_empty() {
+        out.push("⚠ The loop stopped".to_string());
+        out.push(format!("      {}", f.error));
+        out.push(String::new());
+        out.push(format!("  Continue it: coop fork {name} -d"));
+    } else if f.running {
+        // One more line every few seconds, so the tab reads as live.
+        let lines = work_lines(project);
+        let shown = ((now() / 4.0) as usize) % (lines.len() + 1);
+        let offset = (now() / (4.0 * (lines.len() + 1) as f64)) as usize;
+        for k in 0..shown {
+            out.push(format!("· {}", lines[(offset + k) % lines.len()]));
+        }
+    } else {
+        let done = f.tasks.iter().filter(|t| t.state == TaskState::Done).count();
+        out.push(format!("Stopped after review · {done}/{} tasks done", f.tasks.len()));
+        out.push(format!("  Review it: coop fork review {name}"));
+    }
+    out
+}
+
+// ---- what a task card shows beyond its title ----
+
+const LABELS: &[&str] = &["api", "bug", "billing", "ux", "infra", "docs", "perf"];
+
+/// Simulated ideas for the backlog lane, per project.
+const IDEAS: &[(&str, &[&str])] = &[
+    ("atlas-api", &["Let customers rotate API keys on a schedule", "Move rate limits to a sliding window", "Offer webhooks for quota events"]),
+    ("ledger", &["Support invoices in more than one currency", "Archive closed periods to cold storage"]),
+    ("orbit-web", &["Offline drafts for the editor"]),
+    ("dispatch", &["Priority lanes per tenant", "Replay a dead-lettered job from the dashboard"]),
+];
+
+/// Gives every simulated task its labels, cost, last change, log and waits, and each project its
+/// backlog, so the Tasks page has the same things to show as a real project.
+fn enrich(projects: &mut [Project]) {
+    for p in projects.iter_mut() {
+        let ids: Vec<(String, String)> = p.tasks.iter().map(|t| (t.title.clone(), t.id.clone())).collect();
+        for (i, t) in p.tasks.iter_mut().enumerate() {
+            let h = t.title.bytes().fold(7usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+            t.more.labels = (0..(h % 3)).map(|k| LABELS[(h / 7 + k * 3) % LABELS.len()].to_string()).collect();
+            t.more.labels.dedup();
+            let spent = 0.4 + (h % 560) as f32 / 100.0;
+            match t.state {
+                TaskState::Done => {
+                    t.more.cost = Some(spent);
+                    t.more.tokens = Some((spent * 310_000.0) as u64);
+                    t.more.changed = Some(ago(3600 * (2 + i as u64 * 5)));
+                }
+                TaskState::InProgress => {
+                    t.more.cost = Some(spent * 0.5);
+                    t.more.tokens = Some((spent * 150_000.0) as u64);
+                    t.more.changed = Some(ago(40 + (h % 200) as u64));
+                }
+                _ => t.more.changed = Some(ago(3600 * (1 + (h % 30) as u64))),
+            }
+            if let Some(what) = t.waits.clone().and_then(|w| w.strip_prefix("after ").map(String::from)) {
+                t.more.waits_on = ids.iter().find(|(title, _)| title.starts_with(&what)).map(|(_, id)| id.clone());
+            }
+            if let Some(docs) = &mut t.docs {
+                docs.log = match t.state {
+                    TaskState::Todo => String::new(),
+                    TaskState::Blocked => "- Read the code path and the three callers.\n- Found a choice only the owner can make; wrote decision.md.\n".into(),
+                    TaskState::InProgress => "- Wrote the failing test for the reported case.\n- Made the change in the owning package.\n".into(),
+                    TaskState::Done => "- Wrote the failing test for the reported case.\n- Made the change in the owning package.\n- Covered the failure path.\n- Ran the owner's checks: ok.\n- Review: no findings.\n".into(),
+                };
+            }
+        }
+        if let Some((_, ideas)) = IDEAS.iter().find(|(name, _)| *name == p.name) {
+            for (i, title) in ideas.iter().enumerate() {
+                let mut idea = task(&format!("2026-11-{:02}", 28 - i * 6), title, TaskState::Todo, 0, 0);
+                idea.more.backlog = true;
+                idea.more.labels = vec![LABELS[(i * 2 + p.name.len()) % LABELS.len()].to_string()];
+                idea.docs = Some(TaskDocs { task: format!("# {title}\n\n## Problem\n\nAn idea that needs a spec before anyone can start. Customers asked for it twice this quarter.\n\n## Open questions\n\n- What is the smallest version worth shipping?\n- Who decides the defaults?\n"), ..Default::default() });
+                p.backlog.push(idea);
+            }
+        }
+    }
+    // One task nobody works on any more, to show what stuck looks like.
+    if let Some(p) = projects.iter_mut().find(|p| p.name == "orbit-web") {
+        let mut stuck = task("2026-12-08", "Debounce the search box", TaskState::InProgress, 2, 4);
+        stuck.more.changed = Some(ago(5 * 3600 + 900));
+        stuck.more.labels = vec!["ux".into()];
+        stuck.more.cost = Some(1.84);
+        stuck.docs = Some(TaskDocs { log: "- Wrote the failing test.\n- Added the debounce hook.\n".into(), ..docs_for(&stuck, "orbit-web") });
+        p.tasks.insert(0, stuck);
+        recount(p);
+    }
+    // Queued work that waits on other work: on the task under way, on one queued behind it, and
+    // on one that waits for a person.
+    if let Some(p) = projects.iter_mut().find(|p| p.name == "atlas-api") {
+        let first = |p: &Project, state| p.tasks.iter().find(|t| t.state == state).map(|t| t.id.clone());
+        let (running, blocked) = (first(p, TaskState::InProgress), first(p, TaskState::Blocked));
+        let mut sign = task("2026-12-09", "Sign webhook payloads with a rotating key", TaskState::Todo, 0, 3);
+        sign.more.waits_on = running;
+        let mut document = task("2026-12-10", "Document the webhook signature", TaskState::Todo, 0, 2);
+        document.more.waits_on = Some(sign.id.clone());
+        let mut rotate = task("2026-12-08", "Rotate API keys without downtime", TaskState::Todo, 0, 4);
+        rotate.more.waits_on = blocked;
+        for mut t in [sign, document, rotate] {
+            t.waits = Some("on another task".into());
+            t.docs = Some(docs_for(&t, "atlas-api"));
+            p.tasks.push(t);
+        }
+        recount(p);
+    }
+}
+
+/// What promoting an idea does in the simulated world: it moves into todo.
+pub fn promote(w: &mut World, project: &str, id: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    let Some(i) = p.backlog.iter().position(|t| t.id == id) else { return };
+    let mut t = p.backlog.remove(i);
+    t.more.backlog = false;
+    t.docs = Some(docs_for(&t, project));
+    p.tasks.insert(0, t);
+    recount(p);
+}
+
+/// What "run this task" does in the simulated world: an agent claims it.
+pub fn run_task(w: &mut World, project: &str, id: &str, target: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    let Some(t) = p.tasks.iter_mut().find(|t| t.id == id) else { return };
+    t.state = TaskState::InProgress;
+    t.worker = Some(format!("{} · fork", agent_of(target)));
+    t.more.changed = Some(SystemTime::now());
+    recount(p);
+}
+
+/// What `coop approve` would print for a project's waiting request, in coop's own layout.
+pub fn approval_text(w: &World, project: &str) -> String {
+    let Some(policy) = w.project(project).and_then(|p| p.policy.as_ref()) else { return String::new() };
+    let Some(pending) = &policy.pending else { return String::new() };
+    let line = |r: &Rule| format!("{}:{} · {}", r.host, r.port, r.proto);
+    let gone = |r: &Rule| pending.remove.iter().any(|x| x.host == r.host);
+    let mut text = String::from("Review the requested project access.\n\nNETWORK ACCESS\n  Filtered: only approved network traffic is allowed.\n\nNETWORK RULES (+ new, - removed)\n");
+    for r in policy.rules.iter().filter(|r| !r.pending && !gone(r)) {
+        text.push_str(&format!("    {}\n", line(r)));
+    }
+    for r in &pending.add {
+        text.push_str(&format!("  + {}\n", line(r)));
+    }
+    for r in &pending.remove {
+        text.push_str(&format!("  - {}\n", line(r)));
+    }
+    text.push_str("\nSECRETS (+ new)\n  STRIPE_API_KEY may be used for:\n    + POST api.stripe.com/v1/charges\n    + GET api.stripe.com/v1/balance\n  Filtered runs also allow these requests without the secret.\n");
+    text.push_str("\nSSH (+ new)\n  + deploy@bastion.ledger.example:22\n      key  SHA256:u1Yq…e9Xw  ~/.ssh/id_ed25519\n      host keys are read from the server after you approve\n");
+    text.push_str("Approve this access for new runs and running editor sessions? [y/N] ");
+    text
+}
+
+/// The request is approved: what it asked for is now the project's access.
+pub fn approve(w: &mut World, project: &str) {
+    let Some(policy) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.policy.as_mut()) else { return };
+    if let Some(pending) = policy.pending.take() {
+        policy.rules.retain(|r| !pending.remove.iter().any(|x| x.host == r.host));
+        policy.rules.iter_mut().for_each(|r| r.pending = false);
+        policy.attention.clear();
+    }
+}
+
+/// A todo or blocked task set aside: it leaves the queue for the backlog.
+pub fn park(w: &mut World, project: &str, id: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    let Some(i) = p.tasks.iter().position(|t| t.id == id && matches!(t.state, TaskState::Todo | TaskState::Blocked)) else { return };
+    let mut t = p.tasks.remove(i);
+    t.more.backlog = true;
+    t.state = TaskState::Todo;
+    t.needs_answer = false;
+    p.backlog.insert(0, t);
+    recount(p);
+    w.needs.retain(|n| !(n.project == project && n.task.as_deref() == Some(id)));
+}

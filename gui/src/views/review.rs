@@ -1,0 +1,2061 @@
+//! Landing work: a fork is reviewed and merged like a pull request, the
+//! commits it leaves on the branch are signed and pushed, and what already
+//! shipped stays readable below.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime};
+
+use gpui::{AnyElement, Context, Div, Focusable, FontWeight, Hsla, IntoElement, ListOffset, SharedString, Stateful, div, list, prelude::*, px, relative};
+
+use crate::charts;
+use crate::demo;
+use crate::live;
+use crate::model::*;
+use crate::theme::{self, DISPLAY, MONO, alpha};
+use crate::ui::*;
+
+/// The height of one line of a diff.
+const ROW: f32 = 22.0;
+
+/// Five squares that show how a change splits into added and removed lines.
+fn blocks(added: u32, removed: u32) -> Div {
+    let (green, red) = diff_blocks(added, removed);
+    div().flex().flex_none().items_center().gap(px(2.)).children((0..5).map(|i| div().size(px(7.)).rounded(px(1.5)).bg(if i < green { theme::success() } else if i < green + red { theme::danger() } else { theme::white(0.13) })))
+}
+
+/// The size of a change: lines added in green, removed in red, then the squares.
+pub(super) fn counts(added: u32, removed: u32) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(7.))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .font_features(theme::tnum())
+        .child(div().text_color(theme::success()).child(format!("+{added}")))
+        .child(div().text_color(theme::danger()).child(format!("−{removed}")))
+        .child(blocks(added, removed))
+}
+
+/// Shows a row of the open diff at the top of the Files tab.
+fn show_row(shell: &mut Shell, row: usize) {
+    shell.tab = Tab::Files;
+    let files = shell.open_files();
+    if let Some(file) = files.iter().find(|f| row > f.row && row < f.end) {
+        shell.folded.insert(file.path.clone(), false);
+    }
+    if let Some(rows) = shell.open_rows() {
+        let items = diff_items(&rows, shell.open_comments(), shell.composing, &files, |f| shell.is_folded(f));
+        if let Some(at) = items.iter().position(|item| matches!(item, Item::Row(r) if *r == row)) {
+            shell.diff_rows.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
+        }
+    }
+}
+
+fn standing_color(standing: &str) -> Hsla {
+    match standing {
+        "Ready to merge" => theme::success(),
+        "To review" | "Changes requested" => theme::amber(),
+        "Failed" | "Checks failed" => theme::danger(),
+        "Changed after review" => theme::warning(),
+        "Running" => theme::cyan(),
+        _ => theme::muted(),
+    }
+}
+
+/// The header of one file of a diff: fold it, open it in the editor, mark
+/// it as viewed.
+fn file_row(ix: usize, rows: &[DiffRow], project: &str, editor: Option<&str>, folded: bool, viewed: bool, cx: &mut Context<Shell>) -> AnyElement {
+    let row = &rows[ix];
+    // The first changed line of the file is where the editor opens.
+    let line = rows[ix + 1..].iter().take_while(|r| r.kind != RowKind::File).find_map(|r| r.new).unwrap_or(1);
+    let (project, path, fold, mark) = (project.to_string(), row.text.clone(), row.text.clone(), row.text.clone());
+    div()
+        .id(("file", ix))
+        .h(px(FILE_ROW))
+        .w_full()
+        .pl(px(8.))
+        .pr(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .bg(theme::white(0.05))
+        .border_t_1()
+        .when(!folded, |d| d.border_b_1())
+        .border_color(theme::rule())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::white(0.07)))
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&fold, cx)))
+        .child(icon(if folded { "right" } else { "chevron-down" }, 14., theme::muted()))
+        .child(div().min_w_0().truncate().font_family(MONO).text_size(px(12.5)).text_color(if viewed { theme::muted() } else { theme::text() }).child(row.text.clone()))
+        .when_some(editor, |d, editor| {
+            d.child(
+                div()
+                    .id(("open", ix))
+                    .size(px(22.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.))
+                    .hover(|s| s.bg(theme::white(0.10)))
+                    .tooltip(tip(format!("Open at line {line} in {editor}")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_in_editor(&project, &path, line, cx)
+                    }))
+                    .child(icon("external", 12.5, theme::muted())),
+            )
+        })
+        .child(div().flex_1())
+        .child(counts(row.counts.0, row.counts.1))
+        .child(
+            div()
+                .id(("viewed", ix))
+                .h(px(22.))
+                .ml(px(6.))
+                .pl(px(6.))
+                .pr(px(8.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(if viewed { alpha(theme::success(), 0.35) } else { theme::white(0.10) })
+                .when(viewed, |d| d.bg(alpha(theme::success(), 0.10)))
+                .hover(|s| s.bg(theme::white(0.09)))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if viewed { theme::text() } else { theme::body() })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_viewed(&mark, cx)
+                }))
+                .child(
+                    div()
+                        .size(px(13.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.))
+                        .when(viewed, |d| d.bg(theme::success()).child(icon("check", 10., theme::on_accent())))
+                        .when(!viewed, |d| d.border_1().border_color(theme::white(0.30))),
+                )
+                .child("Viewed"),
+        )
+        .into_any_element()
+}
+
+/// The height of a file's header, and of the space above it.
+const FILE_ROW: f32 = 36.0;
+const FILE_GAP: f32 = 14.0;
+
+/// One line of a diff. `marked` is a line a comment is being made on.
+fn diff_row(ix: usize, rows: &[DiffRow], marked: bool, cx: &mut Context<Shell>) -> AnyElement {
+    let row = &rows[ix];
+    let line_no = |n: Option<u32>| div().w(px(46.)).flex_none().pr(px(8.)).text_align(gpui::TextAlign::Right).text_color(theme::white(if marked { 0.5 } else { 0.28 })).child(n.map(|n| n.to_string()).unwrap_or_default());
+    // Full width, so a row's tint runs to the edge and not just to the end of its text.
+    let base = div().h(px(ROW)).w_full().flex().items_center().font_family(MONO).text_size(px(12.)).whitespace_nowrap().overflow_hidden();
+    match row.kind {
+        RowKind::File => div().into_any_element(),
+        RowKind::Hunk => base.px(px(14.)).bg(alpha(theme::cyan(), 0.06)).text_color(theme::muted()).child(row.text.clone()).into_any_element(),
+        RowKind::Note => base.px(px(14.)).font_family(theme::SANS).text_color(theme::muted()).child(row.text.clone()).into_any_element(),
+        kind => {
+            let (bg, sign, color) = match kind {
+                RowKind::Add => (alpha(theme::success(), 0.09), "+", theme::text()),
+                RowKind::Del => (alpha(theme::danger(), 0.10), "−", theme::text()),
+                _ => (gpui::transparent_black(), "", theme::body()),
+            };
+            base.id(("line", ix))
+                .group("line")
+                .relative()
+                .bg(if marked { alpha(theme::amber(), 0.16) } else { bg })
+                .cursor_pointer()
+                // A press starts a comment on this line. Dragging to another
+                // line, or a shift-click on one, makes it a comment on all of them.
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        match this.composing.filter(|_| event.modifiers.shift) {
+                            Some(last) => {
+                                let from = this.compose_from.unwrap_or(last);
+                                // The end that is farther from the click stays.
+                                let anchor = if ix >= last { from } else { last };
+                                this.comment_span(anchor, ix, window, cx)
+                            }
+                            None => this.selecting = Some((ix, ix)),
+                        }
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                    let Some((anchor, to)) = this.selecting else { return };
+                    if event.pressed_button != Some(gpui::MouseButton::Left) {
+                        this.comment_span(anchor, to, window, cx);
+                    } else if to != ix {
+                        this.selecting = Some((anchor, ix));
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        if let Some((anchor, _)) = this.selecting {
+                            this.comment_span(anchor, ix, window, cx);
+                        }
+                    }),
+                )
+                .when(marked, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(theme::amber())))
+                // Shown while the pointer is on the line: a click comments on it.
+                .child(div().absolute().left(px(4.)).top(px(3.)).size(px(16.)).flex().items_center().justify_center().rounded(px(4.)).bg(theme::amber()).invisible().group_hover("line", |s| s.visible()).child(icon("plus", 12., theme::on_accent())))
+                .child(line_no(row.old))
+                .child(line_no(row.new))
+                .child(div().w(px(16.)).flex_none().text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() }).child(sign))
+                .child(div().text_color(color).child(row.text.clone()))
+                .into_any_element()
+        }
+    }
+}
+
+/// What the diff list draws: a line of the diff, a comment under its line,
+/// the field a comment is typed in, or the space between two files.
+#[derive(Clone, Copy)]
+enum Item {
+    Row(usize),
+    Note(usize),
+    Field,
+    Gap,
+}
+
+/// The diff's rows with each comment after the line it is on. A folded file
+/// is its header alone.
+fn diff_items(rows: &[DiffRow], comments: &[Comment], composing: Option<usize>, files: &[FileSpan], folded: impl Fn(&FileSpan) -> bool) -> Vec<Item> {
+    let mut notes: Vec<(usize, usize)> = comments.iter().enumerate().filter_map(|(i, c)| c.row.map(|r| (r, i))).collect();
+    notes.sort();
+    let mut next = 0;
+    let mut file = 0;
+    let mut items = Vec::with_capacity(rows.len() + notes.len() + files.len() + 1);
+    let mut ix = 0;
+    while ix < rows.len() {
+        if files.get(file).is_some_and(|f| f.row == ix) {
+            if file > 0 {
+                items.push(Item::Gap);
+            }
+            items.push(Item::Row(ix));
+            let span = &files[file];
+            file += 1;
+            if folded(span) {
+                ix = span.end;
+                while next < notes.len() && notes[next].0 < ix {
+                    next += 1;
+                }
+                continue;
+            }
+            ix += 1;
+            continue;
+        }
+        items.push(Item::Row(ix));
+        while next < notes.len() && notes[next].0 == ix {
+            items.push(Item::Note(notes[next].1));
+            next += 1;
+        }
+        if composing == Some(ix) {
+            items.push(Item::Field);
+        }
+        ix += 1;
+    }
+    items
+}
+
+/// Where a comment and the comment field start: under the code, past the two
+/// columns of line numbers.
+const UNDER_CODE: f32 = 108.0;
+
+/// A comment under its line. One that was not sent can be changed or removed.
+fn note_row(ix: usize, c: &Comment, cx: &mut Context<Shell>) -> AnyElement {
+    let sent = c.sent.clone();
+    let tint = if sent.is_some() { theme::success() } else { theme::amber() };
+    div()
+        .w_full()
+        .pl(px(UNDER_CODE))
+        .pr(px(20.))
+        .py(px(7.))
+        .bg(theme::white(0.025))
+        .child(
+            div()
+                .max_w(px(760.))
+                .p(px(10.))
+                .flex()
+                .gap(px(10.))
+                .rounded(px(8.))
+                .bg(theme::raised())
+                .border_1()
+                .border_color(alpha(tint, 0.4))
+                .child(div().mt(px(2.)).child(icon("comment", 14., tint)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .when(!c.above.is_empty(), |d| d.child(div().font_family(theme::SANS).text_size(px(11.5)).font_features(theme::tnum()).text_color(theme::muted()).child(format!("Lines {}–{}", c.first, c.line))))
+                        .child(div().font_family(theme::SANS).text_size(px(13.)).line_height(px(20.)).text_color(theme::text()).child(c.text.clone()))
+                        .child(match &sent {
+                            // The bar above the diff names the task; the card only says it went.
+                            Some(to) => status(if to.contains("agent") { format!("Sent to {to}") } else { "Sent as a task".to_string() }, theme::success()),
+                            None => div().font_family(theme::SANS).text_size(px(12.)).text_color(theme::muted()).child("Not sent yet"),
+                        }),
+                )
+                .when(sent.is_none(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_start()
+                            .gap(px(12.))
+                            .font_family(theme::SANS)
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(div().id(("note-edit", ix)).cursor_pointer().text_color(theme::cyan()).hover(|s| s.text_color(theme::text())).on_click(cx.listener(move |this, _, window, cx| this.edit_comment(ix, window, cx))).child("Edit"))
+                            .child(div().id(("note-remove", ix)).cursor_pointer().text_color(theme::muted()).hover(|s| s.text_color(theme::text())).on_click(cx.listener(move |this, _, _, cx| this.remove_comment(ix, cx))).child("Remove")),
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
+/// The field a comment is typed in, under the line it is about.
+fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let empty = shell.comment_input.read(cx).text().trim().is_empty();
+    // The numbers of the lines a comment on several is about.
+    let span = shell.open_rows().and_then(|rows| {
+        let (from, last) = (shell.compose_from?, shell.composing?);
+        let number = |ix: usize| rows.get(ix).and_then(|r| r.new.or(r.old));
+        Some((number(from)?, number(last)?))
+    });
+    div()
+        .w_full()
+        .pl(px(UNDER_CODE))
+        .pr(px(20.))
+        .py(px(8.))
+        .bg(theme::white(0.025))
+        .child(
+            div()
+                .max_w(px(760.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .font_family(theme::SANS)
+                .child(shell.comment_input.clone())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .when_some(span, |d, (first, last)| d.child(div().flex_none().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::body()).child(format!("Lines {first}–{last}"))))
+                        .child(div().flex().flex_none().items_center().gap(px(5.)).text_size(px(11.5)).text_color(theme::white(0.36)).child(keycap("⇧", theme::muted())).child(keycap("↵", theme::muted())).child("new line"))
+                        .child(div().flex_1())
+                        .child(button("comment-cancel", "Cancel", false).gap(px(7.)).child(keycap("esc", theme::muted())).on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))))
+                        .child(if empty { idle_button("comment-add", "Add comment", "Type a comment first.") } else { button("comment-add", "Add comment", true).gap(px(7.)).child(keycap("↵", theme::on_accent())).on_click(cx.listener(|this, _, _, cx| this.add_comment(cx))) }),
+                ),
+        )
+        .into_any_element()
+}
+
+/// A diff as a list that draws only what is on screen. A line of code opens
+/// a comment field under it when clicked.
+fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Option<String>, cx: &mut Context<Shell>) -> Div {
+    if rows.is_empty() {
+        return blank("No text changed", "");
+    }
+    let comments: Arc<Vec<Comment>> = Arc::new(shell.open_comments().to_vec());
+    let files = shell.open_files();
+    let items = Arc::new(diff_items(&rows, &comments, shell.composing, &files, |f| shell.is_folded(f)));
+    // The list keeps each row's measured height, so it has to be told when
+    // its rows change. A different diff starts at the top. A comment added
+    // to the same diff, or a file folded in it, keeps the place it was scrolled to.
+    let mut hasher = DefaultHasher::new();
+    shell.landing.hash(&mut hasher);
+    (Arc::as_ptr(&rows) as usize).hash(&mut hasher);
+    let shape = hasher.finish();
+    let mut hasher = DefaultHasher::new();
+    for file in files.iter() {
+        shell.is_folded(file).hash(&mut hasher);
+    }
+    (items.len(), shell.composing).hash(&mut hasher);
+    let folds = hasher.finish();
+    let state = shell.diff_rows.clone();
+    if shell.diff_shape.replace(shape) != shape {
+        state.reset(items.len());
+    } else if shell.diff_folds.replace(folds) != folds {
+        // Keep the same row at the top when it is still there.
+        let top = state.logical_scroll_top();
+        let was = shell.diff_top.get();
+        state.reset(items.len());
+        let at = was.and_then(|row| items.iter().position(|item| matches!(item, Item::Row(r) if *r == row)));
+        state.scroll_to(match at {
+            Some(item_ix) => ListOffset { item_ix, offset_in_item: top.offset_in_item },
+            None => top,
+        });
+    }
+    shell.diff_folds.set(folds);
+    // The row at the top now, to find again after the list is rebuilt.
+    shell.diff_top.set(items.get(state.logical_scroll_top().item_ix).and_then(|item| match item {
+        Item::Row(row) => Some(*row),
+        _ => None,
+    }));
+    let project = project.to_string();
+    div()
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .child(
+            list(
+                state.clone(),
+                cx.processor(move |this: &mut Shell, ix: usize, _, cx| match items.get(ix) {
+                    Some(Item::Row(row)) if rows[*row].kind == RowKind::File => {
+                        let file = files.iter().find(|f| f.row == *row);
+                        file_row(*row, &rows, &project, editor.as_deref(), file.is_some_and(|f| this.is_folded(f)), file.is_some_and(|f| this.is_viewed(f)), cx)
+                    }
+                    Some(Item::Row(row)) => diff_row(*row, &rows, this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last), cx),
+                    Some(Item::Note(c)) => note_row(*c, &comments[*c], cx),
+                    Some(Item::Field) => field_row(this, cx),
+                    Some(Item::Gap) => div().h(px(FILE_GAP)).into_any_element(),
+                    None => div().into_any_element(),
+                }),
+            )
+            .size_full(),
+        )
+        .child(shell.scroll("diff").list_bar(&state))
+}
+
+/// The line above a diff: how many files are viewed, where the last review
+/// went, and the button that sends this one.
+fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
+    let fork = matches!(shell.landing, Some(Landing::Fork { .. }));
+    let files = shell.open_files();
+    let viewed = files.iter().filter(|f| shell.is_viewed(f)).count();
+    let note = shell.review_note.read(cx).text();
+    let draft = shell.review_draft(w, &note);
+    let pending = shell.open_comments().iter().filter(|c| c.sent.is_none()).count();
+    let count = pending + usize::from(!note.trim().is_empty());
+    let sent = shell.landing.as_ref().and_then(|l| shell.review_sent.get(l)).cloned().filter(|_| count == 0);
+    let label = if fork { "Request changes" } else { "Send as a task" };
+    let open = shell.run_menu == Some("review");
+    // An agent takes one message at a time: not while its loop runs or it is on the last comments.
+    let fork_busy = match &shell.landing {
+        Some(Landing::Fork { project, name }) => w.project(project).and_then(|p| p.forks.iter().find(|f| &f.name == name)).is_some_and(|f| f.running) || shell.fork_thread(project, name).is_some_and(|t| t.busy()),
+        _ => false,
+    };
+    let went = sent.map(|to| match &shell.landing {
+        Some(Landing::Commit { project, .. }) => {
+            let (project, id) = (project.clone(), to.clone());
+            div()
+                .id("open-sent-task")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .text_size(px(12.))
+                .text_color(theme::body())
+                .hover(|s| s.text_color(theme::text()))
+                .tooltip(tip(to))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &id, cx)))
+                .child(icon("check", 13., theme::success()))
+                .child("Sent as a task")
+                .child(icon("arrow", 12., theme::muted()))
+                .into_any_element()
+        }
+        _ => div().flex().flex_none().items_center().gap(px(6.)).text_size(px(12.)).text_color(theme::body()).child(icon("check", 13., theme::success())).child("Sent to the fork's agent").into_any_element(),
+    });
+    div()
+        .flex_none()
+        .h(px(40.))
+        .pl(px(14.))
+        .pr(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .border_b_1()
+        .border_color(theme::rule())
+        .font_family(theme::SANS)
+        .when(!files.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap(px(8.)).child(div().w(px(56.)).child(meter(viewed as f32 / files.len() as f32, theme::success()))).child(num(format!("{viewed} / {} viewed", files.len())).text_size(px(12.)).text_color(theme::muted()))))
+        .children(went)
+        .child(div().flex_1())
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .child(
+                    div()
+                        .id("review-open")
+                        .h(px(26.))
+                        .pl(px(10.))
+                        .pr(px(7.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(count > 0, |d| d.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover())))
+                        .when(count == 0, |d| d.bg(theme::white(if open { 0.10 } else { 0.06 })).border_1().border_color(theme::white(0.10)).text_color(theme::text()).hover(|s| s.bg(theme::white(0.10))))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_run_menu("review", "", cx);
+                            if this.run_menu == Some("review") {
+                                let focus = this.review_note.read(cx).focus_handle(cx);
+                                window.focus(&focus, cx);
+                            }
+                        }))
+                        .child("Review")
+                        .when(count > 0, |d| d.child(div().h(px(16.)).min_w(px(16.)).px(px(4.)).flex().items_center().justify_center().rounded(px(8.)).bg(gpui::black().opacity(0.22)).text_size(px(11.)).font_features(theme::tnum()).child(count.to_string())))
+                        .child(icon("chevron-down", 13., if count > 0 { theme::on_accent() } else { theme::muted() })),
+                )
+                .when(open, |d| {
+                    d.child(
+                        gpui::deferred(
+                            super::tasks::menu_card("menu-review", 420., cx)
+                                .top(relative(1.))
+                                .right_0()
+                                .mt(px(6.))
+                                .max_h(px(460.))
+                                .p(px(12.))
+                                .gap(px(10.))
+                                .child(shell.review_note.clone())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(num(match pending {
+                                            0 => "No comments on lines".to_string(),
+                                            1 => "1 comment on a line".to_string(),
+                                            n => format!("{n} comments on lines"),
+                                        }).text_size(px(12.)).text_color(theme::muted()))
+                                        .child(div().flex_1())
+                                        .when(draft.is_some(), |d| d.child(button("review-discard", "Discard", false).tooltip(tip("Drops this comment and every comment on a line that was not sent.")).on_click(cx.listener(|this, _, _, cx| this.discard_review(cx)))))
+                                        .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
+                                        .child(if draft.is_none() {
+                                            idle_button("review-send", label, "Comment on a line or write a comment here first.")
+                                        } else if shell.sending {
+                                            idle_button("review-send", label, "Sending now.")
+                                        } else if fork_busy {
+                                            idle_button("review-send", label, "The fork's agent is working. Stop it or wait for it first.")
+                                        } else {
+                                            button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
+                                        }),
+                                ),
+                        )
+                        .with_priority(2),
+                    )
+                }),
+        )
+}
+
+/// Every comment on the open fork in one list, with what became of each
+/// line since: the check a person makes after the agent answers.
+fn comment_summary(shell: &Shell, asked: Option<Asked>, cx: &mut Context<Shell>) -> Option<Div> {
+    let comments = shell.open_comments();
+    if comments.is_empty() {
+        return None;
+    }
+    let answered = asked.is_some_and(|a| a.answered);
+    Some(block(
+        "Your comments",
+        Some(comments.len().to_string()),
+        div().flex().flex_col().gap(px(12.)).children(comments.iter().enumerate().map(|(i, c)| {
+            let (word, color) = match (&c.sent, c.row) {
+                (None, _) => ("Not sent yet", theme::amber()),
+                (Some(_), None) => ("The line changed since", theme::success()),
+                (Some(_), Some(_)) if answered => ("The line is unchanged", theme::warning()),
+                (Some(_), Some(_)) => ("Sent", theme::muted()),
+            };
+            let row = c.row;
+            div()
+                .id(("your-comment", i))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .when(row.is_some(), |d| {
+                    d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                        // Shows the line in the diff. The row's place in the list counts the comments above it.
+                        if let Some(row) = row {
+                            show_row(this, row);
+                        }
+                        cx.notify();
+                    }))
+                })
+                .child(div().flex().items_center().gap(px(10.)).child(div().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(theme::body()).child(c.place())).child(status(word, color)))
+                .child(div().text_color(theme::text()).line_height(relative(1.5)).child(c.text.clone()))
+        })),
+    ))
+}
+
+/// The frame the Files, Checks and Activity tabs sit in.
+fn well() -> Div {
+    panel().mx(px(20.)).mb(px(20.)).flex_1().min_h_0().flex().flex_col().overflow_hidden().bg(theme::inset())
+}
+
+/// An empty state in the middle of its pane.
+fn blank(title: &str, hint: &str) -> Div {
+    div().flex_1().min_h_0().flex().items_center().justify_center().child(empty(title, hint))
+}
+
+/// The color a line of command output is shown in.
+fn line_color(line: &str) -> Hsla {
+    let t = line.trim_start();
+    if t.starts_with('✓') || t.starts_with("ok ") || t.starts_with("ok\t") || t.starts_with("PASS") {
+        theme::success()
+    } else if t.starts_with('✗') || t.starts_with("FAIL") || t.starts_with("--- FAIL") || t.starts_with("make: ***") || t.starts_with("error:") || t.starts_with("fatal:") || t.starts_with("! [") {
+        theme::danger()
+    } else if t.starts_with('⚠') {
+        theme::warning()
+    } else if t.starts_with('✦') || t.starts_with("Task ") {
+        theme::text()
+    } else if t.starts_with('·') || t.starts_with("hint:") {
+        theme::muted()
+    } else {
+        theme::body()
+    }
+}
+
+/// Command output, the newest 600 lines of it.
+fn console<'a>(id: &'static str, scroll: &Scroll, lines: impl Iterator<Item = &'a String>) -> Stateful<Div> {
+    let lines: Vec<&String> = lines.collect();
+    let skip = lines.len().saturating_sub(600);
+    div()
+        .id(id)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(14.))
+        .py(px(10.))
+        .flex()
+        .flex_col()
+        .font_family(MONO)
+        .text_size(px(12.))
+        .line_height(px(19.))
+        .children(lines.into_iter().skip(skip).map(|line| div().flex_none().min_h(px(19.)).text_color(line_color(line)).child(line.replace('\t', "  ")))).scrolled(scroll)
+}
+
+/// What the running or last sign or push printed.
+fn activity(shell: &Shell, about: impl Fn(&Op) -> bool) -> Div {
+    let Some(op) = shell.op.as_ref().filter(|op| about(op)) else {
+        return well().child(blank("Nothing has run here yet", ""));
+    };
+    let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+    let (word, color) = match state.exit {
+        None => (op.kind.running(), theme::cyan()),
+        Some(0) => ("Finished", theme::success()),
+        Some(_) => ("Failed", theme::danger()),
+    };
+    well()
+        .child(
+            div()
+                .flex_none()
+                .h(px(40.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(if state.exit.is_none() { charts::pulse(color, 0.0).size(px(14.)).into_any_element() } else { div().size(px(6.)).rounded(px(3.)).bg(color).into_any_element() })
+                .child(div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(match state.exit {
+                    Some(code) if code != 0 => format!("{word}, exit {code}"),
+                    _ => word.to_string(),
+                }))
+                .child(div().min_w_0().truncate().text_size(px(12.5)).text_color(theme::muted()).child({
+                    // A push that had nothing to sign is only a push.
+                    let label = if op.kind == OpKind::Push && !state.lines.iter().any(|l| l.trim_start().starts_with("Signing")) { "Push" } else { op.kind.label() };
+                    let ago = fmt_ago(op.started);
+                    format!("{label} · started {}", if ago == "now" { "just now".to_string() } else { ago })
+                })),
+        )
+        .child(console("op-log", &shell.scroll_on("op-log", &shell.log_scroll), state.lines.iter()))
+}
+
+/// What a tab carries beside its name.
+enum Mark {
+    None,
+    Busy,
+    Dot(Hsla),
+}
+
+fn tabs(shell: &Shell, items: Vec<(Tab, String, Mark)>, cx: &mut Context<Shell>) -> Div {
+    div().flex_none().px(px(20.)).mb(px(12.)).flex().items_center().gap(px(4.)).border_b_1().border_color(theme::rule()).children(items.into_iter().enumerate().map(|(i, (tab, label, mark))| {
+        let on = shell.tab == tab;
+        div()
+            .id(("tab", i))
+            .h(px(34.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .cursor_pointer()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if on { theme::text() } else { theme::muted() })
+            .border_b_2()
+            .border_color(if on { theme::amber() } else { gpui::transparent_black() })
+            .hover(|s| s.text_color(theme::text()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.tab = tab;
+                cx.notify();
+            }))
+            .child(label)
+            .map(|d| match mark {
+                Mark::None => d,
+                Mark::Busy => d.child(charts::pulse(theme::cyan(), 0.0).size(px(12.))),
+                Mark::Dot(color) => d.child(div().size(px(6.)).rounded(px(3.)).bg(color)),
+            })
+    }))
+}
+
+fn callout(color: Hsla, title: String, text: String) -> Div {
+    note("alert", color, title, text)
+}
+
+/// A boxed note with its own icon.
+fn note(glyph: &'static str, color: Hsla, title: String, text: String) -> Div {
+    div()
+        .flex_none()
+        .p(px(12.))
+        .flex()
+        .gap(px(10.))
+        .rounded(px(10.))
+        .bg(alpha(color, 0.07))
+        .border_1()
+        .border_color(alpha(color, 0.3))
+        .child(div().mt(px(2.)).child(icon(glyph, 15., color)))
+        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title)).when(!text.is_empty(), |d| d.child(div().text_color(theme::body()).line_height(relative(1.55)).child(text))))
+}
+
+/// A titled panel of the Summary tab. `count` sits beside the title.
+fn block(title: &str, count: Option<String>, body: Div) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(div().flex().items_center().gap(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(title.to_string()).when_some(count, |d, c| d.child(num(c).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.38)))))
+        .child(panel().bg(theme::bg()).p(px(14.)).child(body))
+}
+
+/// A fork's standing as this window knows it: `coop fork ls`, and whether a
+/// person asked its agent for changes it has not answered.
+fn standing_of(shell: &Shell, project: &str, f: &Fork) -> &'static str {
+    if f.running {
+        return f.standing();
+    }
+    if shell.asked.get(&(project.to_string(), f.name.clone())).is_some_and(|a| !a.answered) {
+        return "Changes requested";
+    }
+    // The last checks failed, and the fork is still what they ran on.
+    match run_read(shell, project, f) {
+        Some(run) if !run.stale && (run.read.gate == StepState::Failed || run.read.rebase == StepState::Failed) => "Checks failed",
+        _ => f.standing(),
+    }
+}
+
+/// The project tasks a fork was given, each with where it stands. A task
+/// that is not finished lists its subtasks, ticked or not.
+fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<Div> {
+    if f.tasks.is_empty() {
+        return None;
+    }
+    let done = f.tasks.iter().filter(|t| t.standing().1).count();
+    let rows = f.tasks.iter().enumerate().map(|(i, t)| {
+        let (word, finished) = t.standing();
+        let ticked = t.subtasks.iter().filter(|s| s.0).count();
+        // A task still in the project's queue opens on the Tasks page.
+        let known = project.tasks.iter().any(|p| p.id == t.id);
+        let color = match word {
+            "Reviewed" | "Done" => theme::success(),
+            "Blocked" => theme::amber(),
+            "Todo" => theme::muted(),
+            _ => theme::cyan(),
+        };
+        let mark = match word {
+            "Reviewed" | "Done" => icon("check-circle", 16., color).into_any_element(),
+            "Blocked" => icon("alert", 16., color).into_any_element(),
+            "In review" => icon("eye", 16., color).into_any_element(),
+            "In progress" if f.running => charts::pulse(color, i as f32 * 0.4).size(px(16.)).into_any_element(),
+            _ => icon("ring", 16., color).into_any_element(),
+        };
+        let (name, id) = (project.name.clone(), t.id.clone());
+        let head = div()
+            .id(("fork-task", i))
+            .min_h(px(30.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().size(px(16.)).flex_none().child(mark))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(if finished { theme::body() } else { theme::text() }).child(t.title.clone()))
+            .when(!t.subtasks.is_empty(), |d| d.child(num(format!("{ticked} of {}", t.subtasks.len())).flex_none().text_size(px(12.)).text_color(theme::muted())))
+            .child(div().w(px(96.)).flex_none().flex().justify_end().child(status(word, color)))
+            .when(known, |d| d.cursor_pointer().hover(|s| s.bg(theme::white(0.03))).tooltip(tip("Open this task on the Tasks page")).on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &id, cx))));
+        div().flex().flex_col().when(i > 0, |d| d.mt(px(6.)).pt(px(6.)).border_t_1().border_color(theme::rule())).child(head).when(!finished && !t.subtasks.is_empty(), |d| {
+            d.child(div().pl(px(26.)).pt(px(2.)).pb(px(4.)).flex().flex_col().gap(px(6.)).children(t.subtasks.iter().map(|(done, text)| {
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(div().mt(px(2.5)).flex_none().child(icon(if *done { "box-check" } else { "box" }, 14., if *done { theme::success() } else { theme::white(0.32) })))
+                    .child(div().flex_1().min_w_0().text_color(if *done { theme::muted() } else { theme::body() }).child(text.clone()))
+            })))
+        })
+    });
+    Some(block("Tasks", Some(format!("{done} of {} done", f.tasks.len())), div().flex().flex_col().children(rows)))
+}
+
+/// The files a fork changes, as `coop fork review` lists them: how each one
+/// changed, its folder dimmed before its name, and the size of the change.
+/// A click shows the file in the diff.
+fn files_block(r: &ForkReview, cx: &mut Context<Shell>) -> Div {
+    let rows = r.files.iter().enumerate().map(|(i, line)| {
+        let Some(stat) = file_stat(line) else {
+            // A group's title, such as "Tests:".
+            let title = line.trim().trim_end_matches(':');
+            let title: String = title.chars().take(1).flat_map(char::to_uppercase).chain(title.chars().skip(1)).collect();
+            return div().pt(px(if i > 0 { 8. } else { 0. })).pb(px(2.)).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(title).into_any_element();
+        };
+        let (color, word) = match stat.status {
+            'A' => (theme::success(), "Added"),
+            'D' => (theme::danger(), "Deleted"),
+            'R' => (theme::cyan(), "Renamed"),
+            'M' => (theme::warning(), "Modified"),
+            _ => (theme::muted(), "Changed"),
+        };
+        let (folder, name) = match stat.path.rsplit_once('/') {
+            Some((folder, name)) => (format!("{folder}/"), name.to_string()),
+            None => (String::new(), stat.path.clone()),
+        };
+        let path = stat.path.clone();
+        div()
+            .id(("file-stat", i))
+            .h(px(26.))
+            .mx(px(-6.))
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::white(0.04)))
+            .tooltip(tip(word.to_string()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let row = this.open_rows().and_then(|rows| rows.iter().position(|r| r.kind == RowKind::File && r.text == path));
+                match row {
+                    Some(row) => show_row(this, row),
+                    None => this.tab = Tab::Files,
+                }
+                cx.notify();
+            }))
+            .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().rounded(px(5.)).bg(alpha(color, 0.14)).font_family(MONO).text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(color).child(stat.status.to_string()))
+            .child(div().flex_1().min_w_0().flex().items_center().font_family(MONO).text_size(px(12.)).child(div().min_w_0().truncate().text_color(theme::muted()).child(folder)).child(div().flex_none().text_color(theme::text()).child(name)))
+            .when_some(stat.counts, |d, (added, removed)| d.child(counts(added, removed)))
+            .into_any_element()
+    });
+    block("Files", None, div().flex().flex_col().children(rows))
+}
+
+fn step_mark(state: StepState, phase: f32) -> AnyElement {
+    match state {
+        StepState::NotRun => icon("ring", 16., theme::white(0.28)).into_any_element(),
+        StepState::Running => charts::pulse(theme::cyan(), phase).size(px(16.)).into_any_element(),
+        StepState::Passed => icon("check-circle", 16., theme::success()).into_any_element(),
+        StepState::Failed => icon("x-circle", 16., theme::danger()).into_any_element(),
+        StepState::Attention => icon("alert", 16., theme::warning()).into_any_element(),
+    }
+}
+
+fn step_color(state: StepState) -> Hsla {
+    match state {
+        StepState::NotRun => theme::muted(),
+        StepState::Running => theme::cyan(),
+        StepState::Passed => theme::success(),
+        StepState::Failed => theme::danger(),
+        StepState::Attention => theme::warning(),
+    }
+}
+
+fn lasted(secs: f64) -> String {
+    if secs < 1.0 { "under a second".into() } else { fmt_dur(secs as u64) }
+}
+
+/// What a check or merge that this window ran on a fork found, read from its
+/// output: how it stands now, and whether the fork changed after it.
+struct RunRead {
+    read: CheckRead,
+    exit: Option<i32>,
+    stale: bool,
+}
+
+fn run_read(shell: &Shell, project: &str, f: &Fork) -> Option<RunRead> {
+    let op = shell.check_run(project, &f.name)?;
+    let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+    // The newest commit is known for the fork that is open. The size of the
+    // change is known for every fork.
+    let open = matches!(&shell.landing, Some(Landing::Fork { project: p, name }) if p == project && *name == f.name);
+    let head = shell.review.as_ref().filter(|_| open).and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
+    let moved = (!op.basis.is_empty() && !head.is_empty() && head != op.basis) || (f.has_changes() && op.size != (0, 0) && op.size != (f.added, f.removed));
+    Some(RunRead { read: read_check_run(&state.lines, state.exit, state.json.as_deref()), exit: state.exit, stale: state.exit.is_some() && moved })
+}
+
+/// The checks a fork goes through before it lands, each with how it stands,
+/// and the output of the one that is picked. The first two need a run: Run
+/// checks, or a merge. The other two come from reading the fork.
+/// Two ways to look at what a fork's folder holds: in the Finder and in the editor.
+fn look_buttons(key: &'static str, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
+    let (folder, project, name) = (f.path.clone(), project.name.clone(), f.name.clone());
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(8.))
+        .child(button((key, 0usize), "Show in Finder", false).h(px(26.)).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.reveal(&folder, cx)
+        })))
+        .child(button((key, 1usize), "Open in editor", false).h(px(26.)).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.open_fork_in_editor(&project, &name, cx)
+        })))
+}
+
+/// A fork coop could not read: its reason, what coop's fork list still says about the fork, and
+/// ways to look inside, since nothing here can say what discarding it loses.
+fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) -> Div {
+    let fact = |label: &str, value: Div| div().h(px(34.)).px(px(14.)).flex().items_center().gap(px(12.)).border_t_1().border_color(theme::rule()).child(div().w(px(150.)).flex_none().text_color(theme::muted()).child(label.to_string())).child(value.flex_1().min_w_0().truncate().text_color(theme::text()));
+    div().flex_1().min_h_0().p(px(20.)).flex().flex_col().gap(px(14.)).child(
+        panel()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(div().px(px(14.)).py(px(12.)).flex().gap(px(10.)).child(div().mt(px(2.)).child(icon("alert", 15., theme::warning()))).child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("coop could not read this fork")).child(div().text_size(px(12.5)).text_color(theme::body()).child(why.to_string()))))
+            .child(fact("Changed lines", if f.added + f.removed > 0 { div().flex().gap(px(8.)).child(num(format!("+{}", f.added)).text_color(theme::success())).child(num(format!("−{}", f.removed)).text_color(theme::danger())) } else { div().child("None reported") }))
+            .child(fact("Uncommitted work", div().child(if f.uncommitted { "Yes" } else { "No" })))
+            .when(!f.updated.is_empty(), |d| d.child(fact("Last change", div().child(f.updated.clone()))))
+            .child(fact("Folder", div().font_family(MONO).text_size(px(12.)).child(f.path.clone())))
+            .child(div().px(px(14.)).py(px(10.)).flex().border_t_1().border_color(theme::rule()).child(look_buttons("unread", project, f, cx))),
+    )
+}
+
+fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkReview>, into: &str, cx: &mut Context<Shell>) -> Div {
+    let run = shell.check_run(&project.name, &f.name);
+    let guard = run.as_ref().map(|op| op.state.lock().unwrap_or_else(|e| e.into_inner()));
+    let none: Vec<String> = Vec::new();
+    let (lines, at, exit, ended, json): (&Vec<String>, &[f64], Option<i32>, Option<f64>, Option<&str>) = match &guard {
+        Some(state) => (&state.lines, &state.at, state.exit, state.ended, state.json.as_deref()),
+        None => (&none, &[], None, None, None),
+    };
+    let read = if run.is_some() { read_check_run(lines, exit, json) } else { CheckRead::not_run() };
+    let merge = run.as_ref().is_some_and(|op| op.kind == OpKind::Merge);
+    let head = review.and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
+    let stale = run.as_ref().is_some_and(|op| exit.is_some() && ((!op.basis.is_empty() && !head.is_empty() && head != op.basis) || (f.has_changes() && op.size != (0, 0) && op.size != (f.added, f.removed))));
+
+    // The project's checks: the command coop said it ran, else the one the project file sets.
+    let command = if !read.command.is_empty() { read.command.clone() } else { project.gate.clone() };
+    let unset = review.is_some_and(|r| r.warnings.iter().map(|w| &w.0).chain(r.notes.iter()).any(|n| n.contains("No project checks are configured")));
+    let gate_time = {
+        let from = read.gate_lines.start.checked_sub(1).and_then(|i| at.get(i)).copied();
+        let to = at.get(read.gate_lines.end).copied().or(ended).unwrap_or_else(now);
+        from.map(|from| (to - from).max(0.0))
+    };
+    let gate_state = if run.is_none() && unset { StepState::Attention } else { read.gate };
+    let gate_says = match gate_state {
+        StepState::Attention => "None are configured, so a merge runs nothing. Set gate: in .agent/project.yaml.".to_string(),
+        StepState::NotRun if read.conflict => "Did not run, because the rebase stopped.".to_string(),
+        StepState::NotRun => "Not run yet. They also run when you merge.".to_string(),
+        StepState::Running => format!("Running for {}", lasted(gate_time.unwrap_or(0.0))),
+        StepState::Passed => format!("Passed in {}", lasted(gate_time.unwrap_or(0.0))),
+        StepState::Failed => format!("Failed after {}", lasted(gate_time.unwrap_or(0.0))),
+    };
+    let rebase_says = match read.rebase {
+        StepState::NotRun => format!("Not run yet. Run checks rebases a temporary copy of the fork onto {into}."),
+        StepState::Running => "Rebasing a temporary copy".to_string(),
+        StepState::Passed => format!("The fork's commits apply on {into} with no conflict."),
+        StepState::Failed if read.conflict => format!("The fork conflicts with {into}."),
+        _ => "coop stopped here. Its output says why.".to_string(),
+    };
+    let flagged: Vec<&(String, String)> = review.map(|r| r.warnings.iter().filter(|w| !w.0.contains("Uncommitted") && !w.0.contains("No project checks")).collect()).unwrap_or_default();
+    let (flag_state, flag_says) = match (review, flagged.len()) {
+        (None, _) => (StepState::NotRun, "Reading the fork…".to_string()),
+        (_, 0) => (StepState::Passed, "coop flagged nothing in this change.".to_string()),
+        (_, 1) => (StepState::Attention, flagged[0].0.clone()),
+        (_, n) => (StepState::Attention, format!("{n} notes: {}", flagged[0].0)),
+    };
+    let (left_state, left_says) = if f.uncommitted { (StepState::Attention, "The fork has work that is not committed. A merge leaves it behind.") } else { (StepState::Passed, "Everything in the fork is committed.") };
+
+    // The step whose output shows: the one clicked, else the checks once they have printed.
+    let picked = shell.step.unwrap_or(if read.gate != StepState::NotRun { "gate" } else { "rebase" });
+    let ran = run.is_some();
+    let row = |key: &'static str, state: StepState, name: String, chip: Option<String>, says: String, right: String, has_output: bool| {
+        let on = has_output && picked == key;
+        div()
+            .id(key)
+            .flex_none()
+            .min_h(px(52.))
+            .px(px(14.))
+            .py(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .when(key != "rebase", |d| d.border_t_1().border_color(theme::rule()))
+            .when(on, |d| d.bg(theme::white(0.045)))
+            .when(has_output, |d| {
+                d.cursor_pointer().hover(|s| s.bg(theme::white(0.035))).on_click(cx.listener(move |this, _, _, cx| {
+                    this.step = Some(key);
+                    cx.notify();
+                }))
+            })
+            .child(div().size(px(16.)).flex_none().child(step_mark(state, 0.0)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(div().flex().items_center().gap(px(8.)).child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(name)).when_some(chip, |d, c| d.child(div().min_w_0().truncate().px(px(6.)).rounded(px(5.)).bg(theme::white(0.06)).font_family(MONO).text_size(px(11.5)).text_color(theme::body()).child(c))))
+                    .child(div().truncate().text_size(px(12.5)).text_color(if matches!(state, StepState::Failed | StepState::Attention) { step_color(state) } else { theme::muted() }).child(says)),
+            )
+            .when(!right.is_empty(), |d| d.child(num(right).flex_none().text_size(px(12.)).text_color(theme::muted())))
+            .when(has_output, |d| d.child(icon("arrow", 13., if on { theme::text() } else { theme::white(0.25) })))
+    };
+    let steps = panel()
+        .mx(px(20.))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .child(row("rebase", read.rebase, format!("Rebase onto {into}"), None, rebase_says, String::new(), ran))
+        .child(row("gate", gate_state, "Project checks".into(), Some(command.clone()).filter(|c| !c.is_empty()), gate_says, String::new(), ran && read.gate != StepState::NotRun))
+        .child(row("flags", flag_state, "Changes that need your review".into(), None, flag_says, String::new(), false))
+        .child(row("left", left_state, "Uncommitted work".into(), None, left_says.to_string(), String::new(), false).when(f.uncommitted, |d| d.child(look_buttons("left", project, f, cx))));
+
+    // One sentence above the steps: when they last ran, and on what.
+    let lead = match &run {
+        None => div().flex().items_center().gap(px(8.)).child(icon("ring", 14., theme::muted())).child(div().text_color(theme::muted()).child("Nothing has run on this fork from this window. Run checks tests a temporary copy and changes nothing.")),
+        Some(op) => div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().flex_none().text_color(theme::body()).child(format!("{} {} {}", if merge { "The merge" } else { "The checks" }, if exit.is_none() { "started" } else { "ran" }, fmt_ago(op.started))))
+            .when(!op.basis.is_empty(), |d| d.child(div().flex_none().text_color(theme::muted()).child("on")).child(mono(op.basis.chars().take(8).collect::<String>()).flex_none().text_color(theme::body())))
+            .when(stale, |d| d.child(status("The fork has a newer commit. Run the checks again.", theme::warning()))),
+    };
+
+    let output = if !ran {
+        well().mt(px(12.)).child(blank("No output yet", ""))
+    } else {
+        let (name, state, shown): (String, StepState, Vec<&String>) = if picked == "gate" {
+            (if command.is_empty() { "Project checks".into() } else { command.clone() }, read.gate, lines[read.gate_lines.clone()].iter().collect())
+        } else {
+            // Everything coop itself printed, around the checks' own output.
+            let marker = read.gate_lines.start.min(lines.len());
+            (if merge { "Merge".into() } else { format!("Rebase onto {into}") }, read.rebase, lines[..marker].iter().chain(lines[read.gate_lines.end..].iter()).collect())
+        };
+        let word = match state {
+            StepState::NotRun => "Not run",
+            StepState::Running => "Running",
+            StepState::Passed => "Passed",
+            StepState::Failed => "Failed",
+            StepState::Attention => "Look",
+        };
+        well()
+            .mt(px(12.))
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(38.))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .border_b_1()
+                    .border_color(theme::rule())
+                    .child(div().size(px(16.)).flex_none().child(step_mark(state, 0.0)))
+                    .child(div().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(theme::text()).child(name))
+                    .child(status(word, step_color(state)))
+                    .child(div().flex_1())
+                    .when_some(exit.filter(|code| *code != 0), |d, code| d.child(num(format!("exit {code}")).text_size(px(12.)).text_color(theme::muted()))),
+            )
+            .child(if shown.is_empty() { blank("This step printed nothing", "").into_any_element() } else { console("check-log", &shell.scroll_on("check-log", &shell.log_scroll), shown.into_iter()).into_any_element() })
+    };
+    div().flex_1().min_h_0().flex().flex_col().child(div().flex_none().px(px(20.)).pb(px(10.)).text_size(px(12.5)).child(lead)).child(steps).child(output)
+}
+
+/// What happened to a fork: what this window did to it, newest first, and
+/// under that the fork's own loop output.
+fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: Option<Asked>, cx: &mut Context<Shell>) -> Div {
+    let mut events: Vec<(SystemTime, &'static str, Hsla, String, String, Option<Tab>)> = Vec::new();
+    let on_clock = |t: f64| SystemTime::now() - Duration::from_secs_f64((now() - t).max(0.0));
+    if let Some(op) = shell.check_run(&project.name, &f.name) {
+        let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+        let read = read_check_run(&state.lines, state.exit, state.json.as_deref());
+        let what = if op.kind == OpKind::Merge { "The merge" } else { "The checks" };
+        let (glyph, color, word) = match state.exit {
+            None => ("loop", theme::cyan(), "are running"),
+            Some(0) => ("check-circle", theme::success(), "passed"),
+            Some(_) => ("x-circle", theme::danger(), "failed"),
+        };
+        let word = if op.kind == OpKind::Merge { word.replace("are running", "is running") } else { word.to_string() };
+        events.push((op.started, glyph, color, format!("{what} {word}"), read.command, Some(Tab::Checks)));
+    }
+    if let Some(a) = asked {
+        let noun = if a.count == 1 { "comment" } else { "comments" };
+        events.push((on_clock(a.at), "comment", theme::amber(), "You asked for changes".into(), format!("{} {noun}", a.count), Some(Tab::Summary)));
+        if a.answered {
+            events.push((on_clock(a.answered_at), "commit", theme::success(), "The agent answered".into(), "the fork changed after your comments".into(), Some(Tab::Files)));
+        }
+    }
+    events.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let (lines, loaded): (Vec<String>, bool) = if w.demo {
+        (demo::fork_log(w, &project.name, &f.name), true)
+    } else {
+        match shell.fork_tail.as_ref().filter(|t| t.container == f.name && t.role == project.name) {
+            Some(tail) => (tail.lines.lock().map(|l| l.clone()).unwrap_or_default(), tail.loaded.load(Ordering::Relaxed)),
+            None => (Vec::new(), false),
+        }
+    };
+    let log = well()
+        .child(
+            div()
+                .flex_none()
+                .h(px(38.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(icon("terminal", 14., theme::muted()))
+                .child(div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("The fork's loop output"))
+                .child(div().flex_1())
+                .when(f.running, |d| d.child(div().flex().items_center().gap(px(7.)).child(charts::pulse(theme::success(), 0.0).size(px(12.))).child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Running")))),
+        )
+        .child(if !loaded {
+            blank("Reading the fork's log…", "").into_any_element()
+        } else if lines.iter().all(|l| l.trim().is_empty()) {
+            blank("This fork has printed nothing", "").into_any_element()
+        } else {
+            console("fork-log", &shell.scroll_on("fork-log", &shell.fork_tail_scroll), lines.iter()).into_any_element()
+        });
+
+    // The conversation with the fork's agent takes the place of the loop's output once there is one.
+    let thread = shell.fork_thread(&project.name, &f.name);
+    let log = match thread.as_ref().filter(|t| !t.is_empty() || t.state() != crate::acp::State::Off) {
+        None => log,
+        Some(t) => {
+            let rev = t.rev();
+            if shell.fork_drawn.replace(rev) != rev && shell.fork_follow.get() {
+                shell.scroll("fork-thread").handle.scroll_to_bottom();
+            }
+            well().child(
+                div()
+                    .id("fork-thread")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, _| {
+                        let handle = this.scroll("fork-thread").handle;
+                        let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
+                        let at_end = f32::from(handle.offset().y) + dy <= -f32::from(handle.max_offset().y) + 24.0;
+                        this.fork_follow.set(dy <= 0.0 && at_end);
+                    }))
+                    .px(px(18.))
+                    .pt(px(6.))
+                    .pb(px(16.))
+                    .child(div().max_w(px(760.)).child(super::tasks::said(shell, t, false, cx)))
+                    .scrolled(&shell.scroll("fork-thread")),
+            )
+        }
+    };
+    // Under it, the place to write to the agent. Comments not yet sent go with the message.
+    let pending = shell.open_comments().iter().filter(|c| c.sent.is_none()).count();
+    let typed = !shell.fork_input.read(cx).text().trim().is_empty() || shell.has_answers(thread.as_ref(), cx);
+    let composer = div()
+        .flex_none()
+        .mx(px(20.))
+        .mt(px(12.))
+        .mb(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .when(pending > 0, |d| d.child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(theme::muted()).child(icon("comment", 13., theme::muted())).child(if pending == 1 { "1 comment goes with this message".to_string() } else { format!("{pending} comments go with this message") })))
+        .child(super::tasks::message_box(
+            shell.fork_input.clone(),
+            None,
+            thread.as_ref().is_some_and(|t| t.busy()),
+            (typed || pending > 0) && !f.running,
+            if f.running { "This fork's loop is running. Its agent takes a message once it stops." } else { "Type a message first." },
+            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_fork(cx)),
+            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.stop_fork_thread(cx)),
+        ));
+
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .when(!events.is_empty(), |d| {
+            d.child(panel().mx(px(20.)).mb(px(12.)).flex_none().flex().flex_col().children(events.into_iter().enumerate().map(|(i, (at, glyph, color, title, detail, tab))| {
+                div()
+                    .id(("event", i))
+                    .h(px(38.))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+                    .child(icon(glyph, 15., color))
+                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
+                    .when(!detail.is_empty(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).text_color(theme::muted()).child(detail)))
+                    .child(div().flex_1())
+                    .child(num(fmt_ago(at)).flex_none().text_size(px(12.)).text_color(theme::muted()))
+                    // The row stays here. Its link names the tab that holds the rest.
+                    .when_some(tab, |d, tab| {
+                        let label = match tab {
+                            Tab::Checks => "Open checks",
+                            Tab::Files => "Open changes",
+                            _ => "Open comments",
+                        };
+                        d.child(div().id(("event-open", i)).flex().flex_none().items_center().gap(px(5.)).h(px(24.)).px(px(8.)).rounded(px(6.)).cursor_pointer().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).hover(|s| s.bg(theme::white(0.07)).text_color(theme::text())).child(label).child(icon("arrow", 12., theme::muted())).on_click(cx.listener(move |this, _, _, cx| {
+                            this.tab = tab;
+                            cx.notify();
+                        })))
+                    })
+            })))
+        })
+        .child(log)
+        .child(composer)
+}
+
+fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
+    let asked = shell.asked.get(&(project.name.clone(), f.name.clone())).copied();
+    let review = shell.review.clone();
+    let busy = shell.op_running();
+    let mine = |op: &Op| op.project == project.name && op.target == f.name;
+    let into = review.as_ref().map(|r| r.into.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| project.branch.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "your branch".into()));
+    let commits = review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
+    // Why a button is not live, when it is not. The button says it when the
+    // pointer rests on it.
+    let held = |what: &str| -> Option<String> {
+        if busy {
+            Some("Another command is running. Wait for it to finish.".into())
+        } else if f.running {
+            Some("This fork is running. Stop it first.".into())
+        } else if review.is_none() {
+            Some("Still reading the fork.".into())
+        } else if let Some(why) = review.as_ref().map(|r| &r.failed).filter(|w| !w.is_empty()) {
+            Some(format!("coop could not read this fork: {why}"))
+        } else if commits == 0 {
+            Some(format!("This fork has no commits to {what}."))
+        } else {
+            None
+        }
+    };
+    let (name_a, project_a) = (f.name.clone(), project.name.clone());
+    let broken = matches!(standing_of(shell, &project.name, f), "Failed" | "Checks failed");
+
+    let actions = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .child(if busy {
+            idle_button("fork-discard", "Discard", "Another command is running. Wait for it to finish.")
+        } else {
+            button("fork-discard", "Discard", false).text_color(theme::danger()).on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_merge = false;
+                this.confirm_discard = true;
+                cx.notify();
+            }))
+        })
+        .when(f.running, |d| {
+            // coop fork stop keeps the fork's work and its task.
+            let (project, name) = (project.name.clone(), f.name.clone());
+            d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
+        })
+        .child(button("fork-open", "Open in editor", false).on_click(cx.listener(move |this, _, _, cx| this.open_fork_in_editor(&project_a, &name_a, cx))))
+        .child(match held("check") {
+            Some(why) => idle_button("fork-checks", "Run checks", why),
+            None => button("fork-checks", "Run checks", false).tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Checks, cx))),
+        })
+        // A fork that failed needs fixing before it can land: the agent goes back to work
+        // on it, or you open its session and say what to do.
+        .when(broken && !f.running, |d| {
+            let (project_r, name_r, agent) = (project.name.clone(), f.name.clone(), f.agent.clone());
+            d.child(if busy { idle_button("fork-restart", "Restart loop", "Another command is running. Wait for it to finish.") } else { button("fork-restart", "Restart loop", true).tooltip(tip("The agent works through the fork's tasks again in the background.")).on_click(cx.listener(move |this, _, _, cx| this.restart_fork(&project_r, &name_r, &agent, cx))) })
+        })
+        .when(!broken, |d| {
+            d.child(match held("merge") {
+                Some(why) => idle_button("fork-merge", "Merge", why),
+                None => button("fork-merge", "Merge", true).on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm_discard = false;
+                    this.confirm_merge = true;
+                    cx.notify();
+                })),
+            })
+        });
+
+    // The size of the change, from the diff once it is read.
+    let (added, removed) = review.as_ref().map(|r| (r.diff.added, r.diff.removed)).unwrap_or((f.added, f.removed));
+    let tasks_total = if f.tasks.is_empty() { f.done + f.todo + f.in_progress + f.blocked } else { f.tasks.len() as u32 };
+    let tasks_done = if f.tasks.is_empty() { f.done } else { f.tasks.iter().filter(|t| t.standing().1).count() as u32 };
+    let header = div()
+        .flex_none()
+        .px(px(20.))
+        .pb(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(9.)).bg(theme::white(0.06)).child(agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text())))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().min_w_0().truncate().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(f.name.clone()))
+                        .child(icon("arrow", 14., theme::muted()))
+                        .child(div().flex_none().font_family(MONO).text_size(px(13.)).text_color(theme::body()).child(into.clone()))
+                        .when(f.isolated, |d| d.child(tag("isolated"))),
+                )
+                .child(actions),
+        )
+        .child(
+            // What the tabs below do not already say: where, who, how big, how far.
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.))
+                .text_size(px(12.5))
+                .text_color(theme::muted())
+                .child(div().flex_none().text_color(theme::body()).child(project.name.clone()))
+                .when(!f.agent.is_empty(), |d| d.child(dot_sep()).child(mono(f.agent.clone()).flex_none().text_color(theme::body())))
+                .when(added + removed > 0, |d| d.child(dot_sep()).child(counts(added, removed)))
+                .when(tasks_total > 0, |d| {
+                    d.child(dot_sep())
+                        .child(div().flex().flex_none().items_center().gap(px(7.)).child(meter(tasks_done as f32 / tasks_total as f32, theme::success()).w(px(40.))).child(num(format!("{tasks_done} of {tasks_total} {} done", if tasks_total == 1 { "task" } else { "tasks" }))))
+                        .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::amber())))
+                })
+                .when(!f.updated.is_empty(), |d| d.child(dot_sep()).child(div().flex_none().child(format!("updated {}", f.updated)))),
+        )
+        .when(shell.confirm_merge, |d| {
+            // The second press. It says everything the merge will do.
+            d.child(
+                div()
+                    .p(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .rounded(px(10.))
+                    .bg(alpha(theme::amber(), 0.08))
+                    .border_1()
+                    .border_color(alpha(theme::amber(), 0.4))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Merge {commits} {} into {into}?", if commits == 1 { "commit" } else { "commits" })))
+                            .when(asked.is_some_and(|a| !a.answered), |d| d.child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::warning()).child("You asked this fork's agent for changes, and it has not answered yet.")))
+                            .child(div().text_size(px(12.5)).text_color(theme::body()).child("coop rebases them onto your branch, runs the project checks, signs them if you sign commits, and then deletes the fork.")),
+                    )
+                    .child(button("merge-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_merge = false;
+                        cx.notify();
+                    })))
+                    .child(button("merge-go", "Merge and delete the fork", true).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))),
+            )
+        })
+        .when(shell.confirm_discard, |d| {
+            // The second press. It says everything the fork holds that goes with it.
+            let open = tasks_total.saturating_sub(tasks_done);
+            let mut lost = Vec::new();
+            if commits > 0 {
+                lost.push(format!("{commits} unmerged {}", if commits == 1 { "commit" } else { "commits" }));
+            }
+            if f.uncommitted {
+                lost.push("its uncommitted changes".to_string());
+            }
+            let unread = review.as_ref().is_some_and(|r| !r.failed.is_empty());
+            let mut said = match lost.len() {
+                // An unread fork's commits could not be counted, so nothing here says it is empty.
+                _ if unread => format!("coop deletes the fork's folder and its session. It could not read this fork, so the commits it holds are not counted here.{}", if f.uncommitted { " It has uncommitted changes." } else { "" }),
+                0 => "coop deletes the fork's folder and its session.".to_string(),
+                _ => format!("coop deletes the fork's folder and its session, with {}.", lost.join(" and ")),
+            };
+            if f.running {
+                said.push_str(" Its loop is stopped first.");
+            }
+            if open > 0 {
+                said.push_str(&format!(" {open} unfinished {} to the project queue.", if open == 1 { "task returns" } else { "tasks return" }));
+            }
+            let (project_d, name_d) = (project.name.clone(), f.name.clone());
+            d.child(
+                div()
+                    .p(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .rounded(px(10.))
+                    .bg(alpha(theme::danger(), 0.08))
+                    .border_1()
+                    .border_color(alpha(theme::danger(), 0.4))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Discard fork {}? This cannot be undone.", f.name)))
+                            .child(div().text_size(px(12.5)).text_color(theme::body()).child(said)),
+                    )
+                    .child(button("discard-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_discard = false;
+                        cx.notify();
+                    })))
+                    .child(danger_button("discard-go", "Discard the fork").on_click(cx.listener(move |this, _, _, cx| this.discard_fork(&project_d, &name_d, cx)))),
+            )
+        });
+
+    let files = review.as_ref().map(|r| r.diff.files).unwrap_or(0);
+    let ran = run_read(shell, &project.name, f);
+    let check_mark = match &ran {
+        Some(r) if r.exit.is_none() => Mark::Busy,
+        Some(r) if r.stale => Mark::Dot(theme::warning()),
+        Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Dot(theme::danger()),
+        // A check that reads the fork asks for a look even when the run passed or never ran.
+        _ if f.uncommitted || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Dot(theme::warning()),
+        Some(r) if r.read.gate == StepState::Passed => Mark::Dot(theme::success()),
+        _ => Mark::None,
+    };
+    let bar = tabs(
+        shell,
+        vec![
+            (Tab::Summary, "Summary".into(), Mark::None),
+            (Tab::Files, if files > 0 { format!("Files changed  {files}") } else { "Files changed".into() }, Mark::None),
+            (Tab::Checks, "Checks".into(), check_mark),
+            (Tab::Activity, "Conversation".into(), if f.running || shell.fork_thread(&project.name, &f.name).is_some_and(|t| t.busy()) { Mark::Busy } else { Mark::None }),
+        ],
+        cx,
+    );
+    let _ = mine;
+
+    // A file of an ordinary fork opens from the fork's folder. An isolated
+    // fork's editor gets a private copy from coop, so only the whole fork opens.
+    let editor = Some(live::editor_name()).filter(|_| !f.isolated);
+    let body = match (shell.tab, &review) {
+        (Tab::Activity, _) => fork_activity(shell, w, project, f, asked, cx),
+        (Tab::Checks, r) => checks_tab(shell, project, f, r.as_deref(), &into, cx),
+        (_, None) => blank("Reading the fork…", ""),
+        (_, Some(r)) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
+        (Tab::Files, Some(r)) => well().child(review_bar(shell, w, cx)).child(diff_list(shell, r.diff.rows.clone(), &project.name, editor, cx)),
+        (Tab::Summary, Some(r)) => div().flex_1().min_h_0().flex().flex_col().child(
+            div()
+                .id("fork-summary")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(20.))
+                .pb(px(24.))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .when(!f.error.is_empty(), |d| d.child(callout(theme::danger(), "The fork's loop stopped".into(), f.error.clone())))
+                .when_some(asked, |d, a| {
+                    let noun = if a.count == 1 { "comment" } else { "comments" };
+                    let secs = (now() - a.at).max(0.0) as u64;
+                    let since = if secs < 5 { "just now".to_string() } else { format!("{} ago", fmt_dur(secs)) };
+                    d.child(if f.running {
+                        note("loop", theme::cyan(), format!("The agent is working on your {} {noun}", a.count), format!("You asked {since}. This page reads the fork again when it changes."))
+                    } else if a.answered {
+                        let new = r.commits.len().saturating_sub(a.commits).max(1);
+                        note("check", theme::success(), format!("{new} new {} since your {noun}", if new == 1 { "commit" } else { "commits" }), "Each comment below says whether its line changed. Read the diff again, then merge.".into())
+                    } else {
+                        note("comment", theme::amber(), format!("You asked for changes {since}"), format!("{} {noun} went to this fork's agent. The fork has no new commit since.", a.count))
+                    })
+                })
+                .children(comment_summary(shell, asked, cx))
+                .children(r.warnings.iter().enumerate().map(|(i, (title, text))| {
+                    // Each warning leads to the Checks tab, which lists it with its state and what
+                    // to do about it.
+                    callout(theme::warning(), title.clone(), text.clone()).items_center().child(button(("warn-checks", i), "Go to checks", false).h(px(26.)).flex_none().on_click(cx.listener(|this, _, _, cx| {
+                        this.tab = Tab::Checks;
+                        cx.notify();
+                    })))
+                }))
+                .children(tasks_block(project, f, cx))
+                .when(!shell.fork_shots.is_empty(), |d| d.child(block("Screenshots", Some(shell.fork_shots.len().to_string()), super::tasks::screenshots(&shell.fork_shots, cx).pt(px(0.)))))
+                .when(!shell.fork_files.is_empty(), |d| d.child(block("Artifacts", Some(shell.fork_files.len().to_string()), super::tasks::artifacts(shell, &shell.fork_files, cx).pt(px(0.)))))
+                .when(!r.commits.is_empty(), |d| {
+                    d.child(block(
+                        "Commits",
+                        Some(r.commits.len().to_string()),
+                        div().flex().flex_col().gap(px(8.)).children(r.commits.iter().map(|(sha, subject)| div().flex().items_center().gap(px(12.)).child(mono(sha.chars().take(8).collect::<String>()).flex_none().text_color(theme::muted())).child(div().min_w_0().truncate().text_color(theme::text()).child(subject.clone())))),
+                    ))
+                })
+                .when(!r.notes.is_empty(), |d| {
+                    d.child(block(
+                        "What coop and the agent say",
+                        None,
+                        div().flex().flex_col().gap(px(5.)).children(r.notes.iter().map(|line| match line.strip_prefix("- ") {
+                            Some(item) => div().flex().gap(px(9.)).child(div().mt(px(8.)).size(px(4.)).flex_none().rounded(px(2.)).bg(theme::white(0.35))).child(div().flex_1().min_w_0().text_color(theme::body()).child(item.to_string())),
+                            None => div().text_color(theme::body()).child(line.clone()),
+                        })),
+                    ))
+                })
+                .when(!r.files.is_empty(), |d| d.child(files_block(r, cx))).scrolled(&shell.scroll("fork-summary")),
+        ),
+    };
+    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).child(body)
+}
+
+/// Whether a branch has commits that are not on its remote: it tracks nothing, or it is ahead.
+fn only_here(b: &Branch) -> bool {
+    b.upstream.is_empty() || !b.ahead.is_empty()
+}
+
+/// Where a worktree stands, in a few words: what removing it would lose comes first.
+fn worktree_standing(p: &Project, b: &Branch) -> Div {
+    match &p.worktree {
+        None => status("Reading", theme::muted()),
+        Some(w) if w.dirty => status("Uncommitted changes", theme::warning()),
+        Some(w) if w.missing.is_empty() => status("In main", theme::success()),
+        Some(w) if only_here(b) => status(format!("{} only on this Mac", w.missing.len()), theme::warning()),
+        Some(w) => status(format!("{} not in main, pushed", w.missing.len()), theme::cyan()),
+    }
+}
+
+/// The same in one sentence, for the line under a worktree's name.
+fn worktree_line(w: &Worktree, b: &Branch) -> String {
+    let n = w.missing.len();
+    let commits = if n == 1 { "1 commit is".to_string() } else { format!("{n} commits are") };
+    if n == 0 {
+        "No commits here that main lacks".into()
+    } else if only_here(b) {
+        format!("{commits} not in main, and only on this Mac")
+    } else {
+        format!("{commits} not in main, and on {}", b.upstream)
+    }
+}
+
+fn branch_detail(shell: &Shell, _w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Div {
+    let unsigned = b.unsigned();
+    let busy = shell.op_running();
+    let mine = |op: &Op| matches!(op.kind, OpKind::Sign | OpKind::Push) && op.covers(&project.name);
+    let name = project.name.clone();
+    let sub = if b.upstream.is_empty() {
+        "This branch tracks nothing, so there is nothing to compare it with.".to_string()
+    } else if b.ahead.is_empty() {
+        format!("Everything here is on {}", b.upstream)
+    } else {
+        format!("{} {} not on {} yet", b.ahead.len(), if b.ahead.len() == 1 { "commit is" } else { "commits are" }, b.upstream)
+    };
+    let sub = project.worktree.as_ref().map(|w| worktree_line(w, b)).unwrap_or(sub);
+    let held = |signing: bool| -> Option<&'static str> {
+        if busy {
+            Some("Another command is running. Wait for it to finish.")
+        } else if b.upstream.is_empty() {
+            Some("This branch tracks no upstream. Set one in a terminal first: git push -u origin <branch>")
+        } else if b.ahead.is_empty() {
+            Some("Nothing here waits to be pushed.")
+        } else if signing && unsigned == 0 {
+            Some("Every commit here is already signed.")
+        } else {
+            None
+        }
+    };
+    let worktree = !project.worktree_of.is_empty();
+    let boxed = _w.runs.iter().any(|r| r.project == project.name);
+    let actions = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .when(worktree, |d| {
+            let open = project.name.clone();
+            d.child(if busy {
+                idle_button("worktree-remove", "Remove", "Another command is running. Wait for it to finish.")
+            } else if boxed {
+                idle_button("worktree-remove", "Remove", "An agent is running in this worktree. Stop it first.")
+            } else {
+                button("worktree-remove", "Remove", false).text_color(theme::danger()).on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm_discard = true;
+                    cx.notify();
+                }))
+            })
+            .child(button("worktree-open", "Open in editor", false).on_click(cx.listener(move |this, _, _, cx| this.open_folder_in_editor(&open, cx))))
+        })
+        .child(match held(true) {
+            Some(why) => idle_button("branch-sign", "Sign", why),
+            None => button("branch-sign", "Sign", false).tooltip(tip("Signs the unsigned commits with your key. Their IDs change. Nothing is pushed.")).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx))),
+        })
+        // Push, and beside it the other things a branch does with its remote.
+        .child({
+            let (fetch, pull, terminal) = (project.name.clone(), project.name.clone(), project.name.clone());
+            let open = shell.run_menu == Some("push");
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(1.))
+                .child(match held(false) {
+                    Some(why) => idle_button("branch-push", if unsigned > 0 { "Sign and push" } else { "Push" }, why).rounded_r(px(0.)),
+                    None => button("branch-push", if unsigned > 0 { "Sign and push" } else { "Push" }, true).rounded_r(px(0.)).on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx))),
+                })
+                .child(
+                    div()
+                        .id("branch-more")
+                        .h(px(28.))
+                        .w(px(24.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded_r(px(8.))
+                        .cursor_pointer()
+                        // Fetch and Pull still work when there is nothing to push, so the arrow
+                        // stays live. It is amber only while Push is.
+                        .map(|d| match held(false) {
+                            Some(_) => d.bg(theme::white(if open { 0.10 } else { 0.06 })).border_1().border_color(theme::white(0.10)).hover(|s| s.bg(theme::white(0.10))),
+                            None => d.bg(if open { theme::amber_hover() } else { theme::amber() }).hover(|s| s.bg(theme::amber_hover())),
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("push", "", cx)))
+                        .child(icon("chevron-down", 13., if held(false).is_some() { theme::text() } else { theme::on_accent() })),
+                )
+                .when(open, |d| {
+                    d.child(
+                        gpui::deferred(
+                            super::tasks::menu_card("menu-push", 230., cx)
+                                .top(relative(1.))
+                                .right_0()
+                                .mt(px(6.))
+                                .child(super::tasks::menu_row("push-fetch", None, "Fetch".into(), None, false).on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))))
+                                .child(super::tasks::menu_row("push-pull", None, "Pull".into(), Some("fast-forward only".into()), false).on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))))
+                                .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                                .child(super::tasks::menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_menu = None;
+                                    this.push_in_terminal(&terminal, cx)
+                                }))),
+                        )
+                        .with_priority(2),
+                    )
+                })
+        });
+    // A push that failed may need a password or a key the window cannot give.
+    let failed = shell.op.as_ref().is_some_and(|op| op.kind == OpKind::Push && op.covers(&project.name) && op.state.lock().map(|s| s.exit.is_some_and(|code| code != 0)).unwrap_or(false));
+    let header = div()
+        .flex_none()
+        .px(px(20.))
+        .pb(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div().flex().items_center().gap(px(12.)).child(div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(9.)).bg(theme::white(0.06)).child(icon("up", 18., theme::text()))).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(div().flex_none().max_w(px(280.)).truncate().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(project.name.clone()))
+                            .child(div().min_w_0().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::body()).child(b.name.clone()))
+                            .when(unsigned > 0, |d| d.child(status(format!("{unsigned} unsigned"), theme::warning())))
+                            .when(unsigned == 0 && !b.ahead.is_empty(), |d| d.child(status("Signed, ready to push", theme::success()))),
+                    )
+                    .child(div().text_size(px(12.5)).text_color(theme::muted()).truncate().child(sub)),
+            )
+            .child(actions),
+        )
+        .when(worktree && shell.confirm_discard, |d| {
+            // The second press. It says, fact by fact, what exists only in this folder.
+            let state = project.worktree.clone().unwrap_or_default();
+            let (dirty, n) = (state.dirty, state.missing.len());
+            let open = project.counts[0] + project.counts[1] + project.counts[2];
+            // (nothing is lost by it, what it says)
+            let mut facts: Vec<(bool, String)> = Vec::new();
+            facts.push((true, if n == 0 { "No commits here that main lacks.".to_string() } else { format!("{}. The branch keeps {}.", worktree_line(&state, b), if n == 1 { "it" } else { "them" }) }));
+            facts.push(if dirty { (false, "Uncommitted changes here are deleted.".into()) } else { (true, "No uncommitted changes.".into()) });
+            if open > 0 {
+                facts.push((false, format!("{} in this folder's own queue {} deleted.", if open == 1 { "1 open task".to_string() } else { format!("{open} open tasks") }, if open == 1 { "is" } else { "are" })));
+            }
+            let safe = facts.iter().all(|f| f.0);
+            let local = n > 0 && only_here(b);
+            let said = format!("git deletes the folder {}. The branch {} is kept.", project.path, b.name);
+            let name = project.name.clone();
+            d.child(
+                div()
+                    .p(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .rounded(px(10.))
+                    .bg(alpha(theme::danger(), 0.08))
+                    .border_1()
+                    .border_color(alpha(theme::danger(), 0.4))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(match (safe, local) {
+                                (false, _) => format!("Remove worktree {}?", project.name),
+                                (true, true) => format!("Remove worktree {}? Its commits stay on its branch, on this Mac only.", project.name),
+                                (true, false) => format!("Remove worktree {}? Nothing is lost.", project.name),
+                            }))
+                            .child(div().text_size(px(12.5)).text_color(theme::body()).child(said))
+                            .children(facts.into_iter().map(|(fine, text)| div().flex().items_center().gap(px(8.)).text_size(px(12.5)).child(icon(if fine { "check-circle" } else { "alert" }, 13., if fine { theme::success() } else { theme::warning() })).child(div().min_w_0().text_color(if fine { theme::body() } else { theme::text() }).child(text)))),
+                    )
+                    .child(button("worktree-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_discard = false;
+                        cx.notify();
+                    })))
+                    .child(danger_button("worktree-go", "Remove the worktree").on_click(cx.listener(move |this, _, _, cx| this.remove_worktree(&name, dirty, cx)))),
+            )
+        })
+        .when(failed && !busy, |d| {
+            let name = project.name.clone();
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().flex_1().min_w_0().child(callout(theme::danger(), "The push stopped".into(), "Its output is on the Activity tab. If the remote asks for a password or a key, push from a terminal, where you can answer.".into())))
+                    .child(button("push-terminal", "Push in a terminal", false).on_click(cx.listener(move |this, _, _, cx| this.push_in_terminal(&name, cx)))),
+            )
+        });
+
+    let running = busy && shell.op.as_ref().is_some_and(|op| mine(op));
+    // A branch lists what its upstream lacks. A worktree with nothing to push lists what main
+    // lacks, which is what a person weighs before removing it.
+    let plain = b.ahead.is_empty();
+    let listed: Vec<Ahead> = if plain { project.worktree.iter().flat_map(|w| w.missing.iter()).map(|(sha, subject)| Ahead { sha: sha.clone(), subject: subject.clone(), signed: false, at: std::time::SystemTime::UNIX_EPOCH }).collect() } else { b.ahead.clone() };
+    let bar = tabs(shell, vec![(Tab::Summary, format!("Commits  {}", listed.len()), Mark::None), (Tab::Activity, "Activity".into(), if running { Mark::Busy } else { Mark::None })], cx);
+    let body = if shell.tab == Tab::Activity {
+        activity(shell, mine)
+    } else if listed.is_empty() {
+        blank(if worktree { "No commits here that main lacks" } else { "Nothing waits to be pushed" }, "")
+    } else {
+        div().flex_1().min_h_0().flex().flex_col().child(div().id("branch-commits").flex_1().min_h_0().overflow_y_scroll().px(px(20.)).pb(px(24.)).child(panel().flex().flex_col().children(listed.iter().enumerate().map(|(i, c)| {
+            let (project, sha) = (project.name.clone(), c.sha.clone());
+            div()
+                .id(("ahead", i))
+                .flex_none()
+                .h(px(44.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .cursor_pointer()
+                .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+                .hover(|s| s.bg(theme::white(0.03)))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
+                .when(!plain, |d| d.child(div().w(px(78.)).flex_none().child(if c.signed { status("Signed", theme::success()) } else { status("Unsigned", theme::warning()) })))
+                .child(mono(c.sha.chars().take(8).collect::<String>()).flex_none().text_color(theme::muted()))
+                .child(div().flex_1().min_w_0().truncate().text_color(theme::text()).child(c.subject.clone()))
+                .when(!plain, |d| d.child(num(fmt_ago(c.at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
+        }))).scrolled(&shell.scroll("branch-commits")))
+    };
+    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).child(body)
+}
+
+fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Context<Shell>) -> Div {
+    let shipped = w.shipped.iter().find(|c| c.project == project && c.sha == sha);
+    let ahead = w.project(project).and_then(|p| p.branch.as_ref()).and_then(|b| b.ahead.iter().find(|c| c.sha == sha));
+    let subject = shipped.map(|c| c.subject.clone()).or_else(|| ahead.map(|c| c.subject.clone())).unwrap_or_else(|| sha.to_string());
+    let at = shipped.map(|c| c.at).or_else(|| ahead.map(|c| c.at));
+    let task = shipped.map(|c| c.task.clone()).unwrap_or_default();
+    let totals = shell.diff.as_ref().map(|d| (d.files, d.added, d.removed)).or_else(|| shipped.map(|c| (c.files, c.added, c.removed)));
+    let body = match &shell.diff {
+        None => blank("Reading the diff…", ""),
+        Some(diff) => diff_list(shell, diff.rows.clone(), project, Some(live::editor_name()), cx),
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex_none()
+                .px(px(20.))
+                .pb(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                // Opened from a branch's page: the way back to it.
+                .when_some(shell.commit_from.clone(), |d, from| {
+                    let to = from.clone();
+                    d.child(div().id("commit-back").flex().flex_none().items_center().gap(px(6.)).h(px(24.)).pr(px(8.)).rounded(px(6.)).cursor_pointer().text_size(px(12.5)).text_color(theme::body()).hover(|s| s.text_color(theme::text())).on_click(cx.listener(move |this, _, _, cx| this.open_branch(&to, cx))).child(icon("left", 13., theme::muted())).child(from))
+                })
+                .child(div().font_family(DISPLAY).text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(subject))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .text_size(px(12.5))
+                        .text_color(theme::muted())
+                        .child(div().flex_none().text_color(theme::body()).child(project.to_string()))
+                        .child(dot_sep())
+                        .child(mono(sha.to_string()))
+                        .when_some(at, |d, at| d.child(dot_sep()).child(num(fmt_ago(at))))
+                        .when_some(totals, |d, (files, added, removed)| d.child(dot_sep()).child(num(format!("{files} {}", if files == 1 { "file" } else { "files" }))).child(counts(added, removed)))
+                        .when(!task.is_empty(), |d| {
+                            let (project, id) = (project.to_string(), task.clone());
+                            d.child(dot_sep()).child(
+                                div()
+                                    .id("commit-task")
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .cursor_pointer()
+                                    .hover(|s| s.text_color(theme::text()))
+                                    .tooltip(tip(task.clone()))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &id, cx)))
+                                    .child(icon("tasks", 12.5, theme::muted()))
+                                    .child("Task"),
+                            )
+                        }),
+                )
+
+        )
+        .child(well().when(shell.diff.is_some(), |d| d.child(review_bar(shell, w, cx))).child(body))
+}
+
+fn section(title: &str, count: usize) -> Div {
+    div().flex_none().h(px(30.)).mt(px(6.)).px(px(16.)).flex().items_center().gap(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(title.to_string()).child(num(count.to_string()).font_weight(FontWeight::MEDIUM))
+}
+
+fn item(id: SharedString, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(14.))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .rounded(px(10.))
+        .cursor_pointer()
+        .border_1()
+        .border_color(if on { alpha(theme::amber(), 0.5) } else { gpui::transparent_black() })
+        .when(on, |d| d.bg(theme::raised()))
+        .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
+}
+
+/// The width of the list on the left, with its right border.
+pub const LIST_W: f32 = 396.0;
+
+pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
+    let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
+    // A repository and its worktrees share their history, so a commit is listed once.
+    let mut seen = std::collections::HashSet::new();
+    let commits: Vec<&Shipped> = w.shipped.iter().filter(|c| shell.scope.has_project(&c.project) && seen.insert(c.sha.as_str())).take(shell.rows_shown("landing", 60)).collect();
+
+    // Forks: what waits to merge first, then what is still being worked on.
+    let mut forks: Vec<(&Project, &Fork)> = projects.iter().flat_map(|p| p.forks.iter().map(move |f| (*p, f))).collect();
+    forks.sort_by_key(|(_, f)| match f.standing() {
+        "Ready to merge" => 0,
+        "To review" => 1,
+        "Changed after review" => 2,
+        "Failed" => 3,
+        "Running" => 4,
+        _ => 5,
+    });
+    let branches: Vec<(&Project, &Branch)> = projects.iter().filter_map(|p| p.branch.as_ref().filter(|b| !b.ahead.is_empty()).map(|b| (*p, b))).collect();
+    // A repository's git worktrees, when the repository is on the list too.
+    let worktrees: Vec<&Project> = projects.iter().copied().filter(|p| !p.worktree_of.is_empty() && p.branch.is_some() && w.projects.iter().any(|m| m.path == p.worktree_of)).collect();
+    if forks.is_empty() && branches.is_empty() && commits.is_empty() && worktrees.is_empty() {
+        return blank("Nothing to land here yet", "").into_any_element();
+    }
+
+    let mut list: Vec<AnyElement> = Vec::new();
+    if !forks.is_empty() {
+        list.push(section("Forks", forks.len()).into_any_element());
+    }
+    for (i, (p, f)) in forks.iter().enumerate() {
+        let on = shell.landing == Some(Landing::Fork { project: p.name.clone(), name: f.name.clone() });
+        let standing = standing_of(shell, &p.name, f);
+        let (project, name) = (p.name.clone(), f.name.clone());
+        list.push(
+            item(SharedString::from(format!("fork-{i}")), on)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_fork(&project, &name, cx)))
+                .child(div().size(px(30.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(theme::white(0.06)).child(agent_icon(&agent_of(&f.agent), RunKind::Fork, 15., theme::text())))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(div().flex().items_center().gap(px(8.)).child(div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(f.name.clone())).child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(p.name.clone())))
+                        .child(div().flex().items_center().gap(px(8.)).child(if f.running { div().flex().items_center().gap(px(6.)).child(charts::pulse(theme::success(), i as f32 * 0.3).size(px(12.))).child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("Running")) } else { status(standing, standing_color(standing)) }).when(!f.updated.is_empty(), |d| d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme::muted()).child(f.updated.clone())))),
+                )
+                // Numbers alone here: the squares would push the age off the row.
+                .when(f.has_changes(), |d| d.child(div().flex().flex_none().items_center().gap(px(7.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).font_features(theme::tnum()).child(div().text_color(theme::success()).child(format!("+{}", f.added))).child(div().text_color(theme::danger()).child(format!("−{}", f.removed)))))
+                .into_any_element(),
+        );
+    }
+    if !worktrees.is_empty() {
+        list.push(section("Worktrees", worktrees.len()).into_any_element());
+    }
+    for (i, p) in worktrees.iter().enumerate() {
+        let Some(b) = p.branch.as_ref() else { continue };
+        let on = shell.landing == Some(Landing::Branch { project: p.name.clone() }) || (matches!(shell.landing, Some(Landing::Commit { .. })) && shell.commit_from.as_deref() == Some(p.name.as_str()));
+        let project = p.name.clone();
+        let main = w.projects.iter().find(|m| m.path == p.worktree_of).map(|m| m.name.clone()).unwrap_or_default();
+        let shown = p.name.strip_prefix(&format!("{main}-")).unwrap_or(&p.name).to_string();
+        list.push(
+            item(SharedString::from(format!("worktree-{i}")), on)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
+                .child(div().size(px(30.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(theme::white(0.06)).child(icon("branch", 15., theme::text())))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(div().flex().items_center().gap(px(8.)).child(div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(shown)).child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(main)))
+                        .child(div().flex().items_center().gap(px(8.)).child(worktree_standing(p, b)).child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).child(b.name.clone()))),
+                )
+                .into_any_element(),
+        );
+    }
+    if !branches.is_empty() {
+        // Every branch that has somewhere to push to, for the one button that lands them all.
+        let pushable: Vec<String> = branches.iter().filter(|(_, b)| !b.upstream.is_empty()).map(|(p, _)| p.name.clone()).collect();
+        let unsigned: usize = branches.iter().map(|(_, b)| b.unsigned()).sum();
+        let label = match (unsigned > 0, pushable.len() > 1) {
+            (true, true) => "Sign and push all",
+            (true, false) => "Sign and push",
+            (false, true) => "Push all",
+            (false, false) => "Push",
+        };
+        list.push(
+            section("Not pushed", branches.len())
+                .child(div().flex_1())
+                .when(!pushable.is_empty(), |d| {
+                    d.child(if shell.op_running() {
+                        idle_button("push-all", label, "Another command is running. Wait for it to finish.").h(px(24.)).px(px(9.)).text_size(px(12.))
+                    } else {
+                        let projects = pushable.clone();
+                        button("push-all", label, false).h(px(24.)).px(px(9.)).text_size(px(12.)).tooltip(tip("Signs what is unsigned, then pushes each branch to its upstream.")).on_click(cx.listener(move |this, _, _, cx| this.ask_push(projects.clone(), true, cx)))
+                    })
+                })
+                .into_any_element(),
+        );
+    }
+    for (i, (p, b)) in branches.iter().enumerate() {
+        let on = shell.landing == Some(Landing::Branch { project: p.name.clone() });
+        let project = p.name.clone();
+        let unsigned = b.unsigned();
+        list.push(
+            item(SharedString::from(format!("branch-{i}")), on)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
+                .child(div().size(px(30.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(theme::white(0.06)).child(icon("up", 15., theme::text())))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(div().flex().items_center().gap(px(8.)).child(div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(p.name.clone())).child(div().flex_none().font_family(MONO).text_size(px(12.)).text_color(theme::muted()).child(b.name.clone())))
+                        .child(div().flex().items_center().gap(px(8.)).child(if unsigned > 0 { status(format!("{unsigned} unsigned"), theme::warning()) } else { status("Ready to push", theme::success()) })),
+                )
+                .child(num(format!("{} ahead", b.ahead.len())).flex_none().text_size(px(12.)).text_color(theme::muted()))
+                .into_any_element(),
+        );
+    }
+    if !commits.is_empty() {
+        list.push(section("Shipped", commits.len()).into_any_element());
+    }
+    for (i, c) in commits.iter().enumerate() {
+        let on = shell.landing == Some(Landing::Commit { project: c.project.clone(), sha: c.sha.clone() });
+        let (project, sha) = (c.project.clone(), c.sha.clone());
+        list.push(
+            item(SharedString::from(format!("commit-{i}")), on)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(div().text_size(px(13.5)).line_height(px(19.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).line_clamp(2).child(c.subject.clone()))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_size(px(12.))
+                                .text_color(theme::muted())
+                                .child(div().flex_none().max_w(px(110.)).truncate().text_color(theme::body()).child(c.project.clone()))
+                                .child(dot_sep())
+                                .child(mono(c.sha.chars().take(7).collect::<String>()))
+                                .child(dot_sep())
+                                .child(num(fmt_ago(c.at)))
+                                .child(div().flex_1())
+                                .child(counts(c.added, c.removed)),
+                        ),
+                )
+                .into_any_element(),
+        );
+    }
+
+    let detail = match &shell.landing {
+        Some(Landing::Fork { project, name }) => match w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == *name).map(|f| (p, f))) {
+            Some((p, f)) => fork_detail(shell, w, p, f, cx),
+            None => blank("That fork is gone", ""),
+        },
+        Some(Landing::Branch { project }) => match w.project(project).and_then(|p| p.branch.as_ref().map(|b| (p, b))) {
+            Some((p, b)) => branch_detail(shell, w, p, b, cx),
+            None => blank("That project has no branch checked out", ""),
+        },
+        Some(Landing::Commit { project, sha }) => commit_detail(shell, w, project, sha, cx),
+        None => blank("Pick a fork, a branch or a commit", ""),
+    };
+
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .child(div().w(px(LIST_W)).flex_none().h_full().flex().flex_col().border_r_1().border_color(theme::rule()).child(div().id("landing").flex_1().min_h_0().overflow_y_scroll().px(px(12.)).pb(px(20.)).flex().flex_col().gap(px(2.)).children(list).scrolled(&shell.scroll("landing"))))
+        .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(detail))
+        .into_any_element()
+}

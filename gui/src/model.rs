@@ -1,0 +1,2280 @@
+//! What the window shows. Both sources (the real `coop` on this machine and the
+//! simulated one) fill the same `World`, so every view is written once.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+static START: OnceLock<Instant> = OnceLock::new();
+
+/// Seconds since the app started. Every animation and chart is a function of
+/// this clock, so a frame needs no per-element animation state.
+pub fn now() -> f64 {
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+/// A bounded run of (time, value) samples for one chart line.
+#[derive(Clone, Default)]
+pub struct Series {
+    pub pts: VecDeque<(f64, f32)>,
+}
+
+impl Series {
+    pub fn push(&mut self, t: f64, v: f32) {
+        self.pts.push_back((t, v));
+        while self.pts.len() > 720 {
+            self.pts.pop_front();
+        }
+    }
+
+    /// The newest `n` values, oldest first, for sparklines that ignore time.
+    pub fn tail(&self, n: usize) -> Vec<f32> {
+        let skip = self.pts.len().saturating_sub(n);
+        self.pts.iter().skip(skip).map(|p| p.1).collect()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TaskState {
+    Todo,
+    InProgress,
+    Blocked,
+    Done,
+}
+
+impl TaskState {
+    pub const ALL: [TaskState; 4] = [TaskState::Todo, TaskState::InProgress, TaskState::Blocked, TaskState::Done];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TaskState::Todo => "Todo",
+            TaskState::InProgress => "In progress",
+            TaskState::Blocked => "Blocked",
+            TaskState::Done => "Done",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct TaskDocs {
+    pub task: String,
+    pub state: String,
+    pub decision: String,
+    /// The task's log.md: what its agents noted as they worked.
+    pub log: String,
+    /// The image files in the task's screenshots/ folder, as paths, in name order.
+    pub shots: Vec<String>,
+    /// The files in the task's artifacts/ folder, as paths, in name order.
+    pub files: Vec<String>,
+}
+
+/// What a task card shows beyond its title and progress.
+#[derive(Clone, Default)]
+pub struct TaskMore {
+    /// `labels:` in the task file's header.
+    pub labels: Vec<String>,
+    /// The task this one waits on, by id.
+    pub waits_on: Option<String>,
+    /// The time it waits for, while that is still ahead.
+    pub not_before: Option<SystemTime>,
+    /// When any of the task's files last changed.
+    pub changed: Option<SystemTime>,
+    /// What its agents' work cost and used, when coop reports it.
+    pub cost: Option<f32>,
+    pub tokens: Option<u64>,
+    /// `priority:` in the header: high moves it to the front of the queue.
+    pub priority: String,
+    /// The loop that held it was stopped by a person.
+    pub stopped: bool,
+    /// An idea in the backlog, not in the queue yet.
+    pub backlog: bool,
+    /// Where `coop tasks` lists it and why, as coop reports it.
+    pub standing: Option<Standing>,
+}
+
+/// A task's `standing` in `coop status --json`.
+#[derive(Clone, Default)]
+pub struct Standing {
+    /// now, stopped, needs_you, up_next or merge.
+    pub section: String,
+    pub reason: String,
+    pub agent: String,
+    pub since: Option<SystemTime>,
+    /// The error a stopped fork loop reported.
+    pub failure: String,
+}
+
+impl Standing {
+    /// A stopped task's reason, as a person reads it.
+    pub fn stopped(&self) -> Option<String> {
+        if self.section != "stopped" {
+            return None;
+        }
+        let idle = || self.since.map(|at| format!(" · idle for {}", fmt_dur(elapsed(at)))).unwrap_or_default();
+        Some(match self.reason.as_str() {
+            "claim_ended" => format!("Claimed by a session that has ended{}", idle()),
+            "worker_gone" => format!("Its worker is gone{}", idle()),
+            "stopped_by_you" => "Its loop was stopped".into(),
+            "network_not_approved" => "Network access not approved".into(),
+            "sign_in_refused" => "Sign-in no longer accepted".into(),
+            "build_needed" => "Its project box needs a build".into(),
+            "build_refused" => "Its project build was refused".into(),
+            "loop_failed" => "Its fork's loop failed".into(),
+            _ => "Its fork's loop stopped".into(),
+        })
+    }
+
+    /// The claim is held by a session that ended: only `coop tasks release` frees the task.
+    pub fn dead_claim(&self) -> bool {
+        self.section == "stopped" && self.reason == "claim_ended"
+    }
+}
+
+#[derive(Clone)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub state: TaskState,
+    pub path: String,
+    pub done: u32,
+    pub total: u32,
+    /// Set while the task waits on a time or on another task.
+    pub waits: Option<String>,
+    pub needs_answer: bool,
+    /// The agent working on it now, when one is.
+    pub worker: Option<String>,
+    /// Present in the simulated world; the real one reads the files on demand.
+    pub docs: Option<TaskDocs>,
+    /// The fork this task was given to, and coop's word for that work's
+    /// phase, when a fork has it.
+    pub fork: Option<String>,
+    pub phase: String,
+    /// The check boxes of its task file.
+    pub subtasks: Vec<(bool, String)>,
+    pub more: TaskMore,
+}
+
+impl Task {
+    /// Task ids start with the day they were filed.
+    pub fn date(&self) -> &str {
+        if self.id.len() >= 10 && self.id.as_bytes()[4] == b'-' { &self.id[..10] } else { "" }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Fork {
+    pub name: String,
+    pub state: String,
+    pub running: bool,
+    pub todo: u32,
+    pub in_progress: u32,
+    pub done: u32,
+    pub blocked: u32,
+    /// Reviewed and ready to merge.
+    pub candidate: bool,
+    /// As `coop fork ls` prints them.
+    pub agent: String,
+    pub branch: String,
+    pub added: u32,
+    pub removed: u32,
+    pub updated: String,
+    /// The fork has work that is not committed, which a merge leaves behind.
+    pub uncommitted: bool,
+    pub error: String,
+    pub isolated: bool,
+    /// The fork's folder.
+    pub path: String,
+    /// The project tasks it was given.
+    pub tasks: Vec<ForkTask>,
+}
+
+impl Fork {
+    pub fn has_changes(&self) -> bool {
+        self.added + self.removed > 0
+    }
+
+    /// What a person can do with it now, in a word.
+    pub fn standing(&self) -> &'static str {
+        if self.running {
+            "Running"
+        } else if !self.error.is_empty() || self.state == "failed" {
+            "Failed"
+        } else if self.state == "changed" || self.state == "conflict" || self.state.contains("changed after review") {
+            "Changed after review"
+        } else if self.candidate {
+            "Ready to merge"
+        } else if self.has_changes() {
+            "To review"
+        } else {
+            "No changes"
+        }
+    }
+}
+
+/// One destination the network policy allows, used or not.
+#[derive(Clone, Default)]
+pub struct Rule {
+    pub host: String,
+    pub port: u16,
+    pub proto: String,
+    /// The agent whose provider access allows it. Empty for a project's own rule.
+    pub agent: String,
+    /// The project file asks for it and you have not approved it yet.
+    pub pending: bool,
+}
+
+/// What `coop net` says a project's new runs can reach.
+#[derive(Clone, Default)]
+pub struct Policy {
+    /// coop's own sentence about the mode.
+    pub summary: String,
+    pub rules: Vec<Rule>,
+    /// Set when new runs wait for `coop approve`, with coop's reason.
+    pub attention: String,
+    /// The request that waits for `coop approve`, when there is one.
+    pub pending: Option<Pending>,
+    /// The project has services, and no approved rule lets a filtered box reach them: no box
+    /// starts until `coop approve` adds the rules.
+    pub services_need_rules: bool,
+}
+
+/// What a project file asks for that you have not approved: coop's own words, and the change.
+#[derive(Clone, Default)]
+pub struct Pending {
+    pub headline: String,
+    pub reason: String,
+    /// True when `coop approve` would refuse the request as written.
+    pub refused: bool,
+    /// The approved mode and the one asked for; equal or empty when the mode does not change.
+    pub mode: String,
+    pub requested_mode: String,
+    pub add: Vec<Rule>,
+    pub remove: Vec<Rule>,
+}
+
+/// A commit on the project's branch that its upstream does not have yet.
+#[derive(Clone)]
+pub struct Ahead {
+    pub sha: String,
+    pub subject: String,
+    pub signed: bool,
+    pub at: SystemTime,
+}
+
+/// Where a git worktree stands against the remote's main branch.
+#[derive(Clone, Default)]
+pub struct Worktree {
+    /// Its commits that carry a change main lacks, oldest first: id and subject.
+    pub missing: Vec<(String, String)>,
+    /// It holds changes that are not committed.
+    pub dirty: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Branch {
+    pub name: String,
+    /// Empty when the branch tracks nothing.
+    pub upstream: String,
+    pub ahead: Vec<Ahead>,
+}
+
+impl Branch {
+    pub fn unsigned(&self) -> usize {
+        self.ahead.iter().filter(|c| !c.signed).count()
+    }
+}
+
+/// What `coop fork review` prints for one fork: the summary, then the diff.
+#[derive(Default)]
+pub struct ForkReview {
+    /// coop's own reason when it could not read the fork. Nothing else is set then.
+    pub failed: String,
+    pub into: String,
+    /// "2 commits · 2 files · +18 −1"
+    pub headline: String,
+    pub commits: Vec<(String, String)>,
+    pub files: Vec<String>,
+    /// A warning's title and the text under it.
+    pub warnings: Vec<(String, String)>,
+    /// Everything else coop printed: the agent's notes, checks, cost.
+    pub notes: Vec<String>,
+    pub diff: Diff,
+    /// The project's checks, when the review came as JSON.
+    pub checks: Option<ReviewChecks>,
+    /// The pictures and the other files the fork's tasks kept, as paths.
+    pub shots: Vec<String>,
+    pub artifacts: Vec<String>,
+}
+
+/// Reads `coop fork review <name>`. The parts it knows are picked out; any
+/// line it does not know is kept and shown as written.
+pub fn parse_review(text: &str) -> ForkReview {
+    let split = text.find("\ndiff --git ").map(|i| i + 1).unwrap_or(text.len());
+    let mut r = ForkReview { diff: parse_diff(&text[split..], 6000), ..Default::default() };
+    let mut section = "";
+    for line in text[..split].lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let indented = line.starts_with(' ');
+        if let Some(title) = t.strip_prefix('⚠') {
+            r.warnings.push((title.trim().to_string(), String::new()));
+            section = "warning";
+        } else if !indented {
+            section = match t {
+                "Commits" => "commits",
+                "Files" => "files",
+                _ if t.starts_with("Changes in fork") => "head",
+                _ => {
+                    r.notes.push(t.to_string());
+                    "notes"
+                }
+            };
+        } else {
+            match section {
+                "head" => match t.strip_prefix("Into:") {
+                    Some(into) => r.into = into.trim().to_string(),
+                    None if r.headline.is_empty() => r.headline = t.to_string(),
+                    None => r.notes.push(t.to_string()),
+                },
+                "commits" => {
+                    let (sha, subject) = t.split_once(' ').unwrap_or((t, ""));
+                    r.commits.push((sha.to_string(), subject.to_string()));
+                }
+                "files" => r.files.push(line.trim_end().to_string()),
+                "warning" => {
+                    if let Some(w) = r.warnings.last_mut() {
+                        if !w.1.is_empty() {
+                            w.1.push(' ');
+                        }
+                        w.1.push_str(t);
+                    }
+                }
+                _ => r.notes.push(t.to_string()),
+            }
+        }
+    }
+    r
+}
+
+/// A command the window runs and shows the output of: a fork's checks, a
+/// merge, a signing. Its output goes to a file, so the command keeps running
+/// and keeps its log if the window closes.
+pub struct Op {
+    pub kind: OpKind,
+    pub project: String,
+    /// The fork, for a check or a merge.
+    pub target: String,
+    /// Every project it works in. A push of every branch has several.
+    pub projects: Vec<String>,
+    pub started: SystemTime,
+    /// The fork's newest commit when it started, and the size of its
+    /// change, to tell that the fork changed afterwards.
+    pub basis: String,
+    pub size: (u32, u32),
+    pub state: Mutex<OpState>,
+}
+
+impl Op {
+    pub fn covers(&self, project: &str) -> bool {
+        self.project == project || self.projects.iter().any(|p| p == project)
+    }
+
+    pub fn say(&self, line: impl Into<String>) {
+        if let Ok(mut state) = self.state.lock() {
+            state.at.push(now());
+            state.lines.push(line.into());
+        }
+    }
+
+    pub fn end(&self, exit: i32) {
+        if let Ok(mut state) = self.state.lock() {
+            state.ended = Some(now());
+            state.exit = Some(exit);
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OpKind {
+    Checks,
+    Merge,
+    Sign,
+    /// Signs what is unsigned, then pushes.
+    Push,
+}
+
+impl OpKind {
+    pub fn running(self) -> &'static str {
+        match self {
+            OpKind::Checks => "Running the checks",
+            OpKind::Merge => "Merging",
+            OpKind::Sign => "Signing",
+            OpKind::Push => "Pushing",
+        }
+    }
+
+    /// What the command is, as its button names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            OpKind::Checks => "Checks",
+            OpKind::Merge => "Merge",
+            OpKind::Sign => "Sign",
+            OpKind::Push => "Sign and push",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct OpState {
+    pub lines: Vec<String>,
+    /// When each line arrived, in seconds on the window's clock.
+    pub at: Vec<f64>,
+    /// The exit status once the command has ended, and when that was.
+    pub exit: Option<i32>,
+    pub ended: Option<f64>,
+    /// What the command printed on stdout as JSON, for one run with --json: the review a check
+    /// ended with.
+    pub json: Option<String>,
+}
+
+/// Removes color codes and keeps what a line showed last, for output written
+/// for a terminal.
+pub fn plain_line(raw: &str) -> String {
+    let last = raw.rsplit('\r').find(|part| !part.is_empty()).unwrap_or("");
+    let mut out = String::new();
+    let mut chars = last.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // An escape sequence ends at its first letter.
+            for e in chars.by_ref() {
+                if e.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else if !c.is_control() || c == '\t' {
+            out.push(c);
+        }
+    }
+    out.trim_end().to_string()
+}
+
+#[derive(Clone, Default)]
+pub struct Project {
+    pub name: String,
+    pub path: String,
+    /// The folder of the repository this one is a git worktree of, or empty.
+    pub worktree_of: String,
+    /// For a worktree, once it has been read.
+    pub worktree: Option<Worktree>,
+    pub tasks: Vec<Task>,
+    /// Todo, in progress, blocked, done. Kept apart from `tasks` because the
+    /// done column shows only its newest cards.
+    pub counts: [u32; 4],
+    pub forks: Vec<Fork>,
+    /// Commits that closed a task on each of the last 14 days, oldest first.
+    pub shipped: Vec<u32>,
+    /// The checked-out branch and what it has that its upstream lacks.
+    pub branch: Option<Branch>,
+    /// Ideas saved for later: `.agent/tasks/xx_backlog/`.
+    pub backlog: Vec<Task>,
+    /// What the network policy allows a new run here to reach.
+    pub policy: Option<Policy>,
+    /// The project defines services in a Compose file.
+    pub compose: bool,
+    /// The command coop runs as this project's checks before a fork merges:
+    /// `gate:` in `.agent/project.yaml`. Empty when none is set there.
+    pub gate: String,
+    pub loaded: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RunKind {
+    Loop,
+    Fork,
+    Editor,
+    Run,
+    Task,
+}
+
+impl RunKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            RunKind::Loop => "Loop",
+            RunKind::Fork => "Fork",
+            RunKind::Editor => "Editor",
+            RunKind::Run => "Box",
+            RunKind::Task => "Task",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Peer {
+    /// The name the preset gives the role. It can be any word.
+    pub role: String,
+    pub mode: RoleMode,
+    /// agent:model/effort, as the preset writes it.
+    pub target: String,
+    pub busy: bool,
+}
+
+#[derive(Clone)]
+pub struct Run {
+    pub id: String,
+    pub project: String,
+    pub kind: RunKind,
+    /// What the rail calls it: loop, fork search, editor.
+    pub name: String,
+    /// claude, codex, grok or antigravity, when known.
+    pub agent: String,
+    pub title: String,
+    /// The loop step or session phase: work, gate, review.
+    pub step: String,
+    /// agent:model/effort@account, as `coop` writes a target.
+    pub target: String,
+    pub started: SystemTime,
+    pub tokens: Option<u64>,
+    pub cost: Option<f32>,
+    /// The newest thing the agent did.
+    pub last: String,
+    pub progress: Option<(u32, u32)>,
+    pub egress: String,
+    /// The id of the task it works on, when coop says.
+    pub task: String,
+    pub peers: Vec<Peer>,
+    pub load: Series,
+    /// Its network figures are still being read.
+    pub loading: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NeedKind {
+    Decision,
+    Review,
+    SignIn,
+    Blocked,
+    Approval,
+    Unsigned,
+    /// An agent answered in a conversation and waits for the person.
+    Reply,
+}
+
+#[derive(Clone)]
+pub struct Need {
+    pub kind: NeedKind,
+    pub title: String,
+    pub project: String,
+    pub detail: String,
+    pub since: Option<SystemTime>,
+    /// The button's word, and the command it runs, one argument per element.
+    /// It is never joined into a string for a shell to read: a host name here
+    /// comes from what a box tried to reach.
+    pub action: &'static str,
+    pub argv: Vec<String>,
+    /// Opens this task in the Tasks view when the item is about one.
+    pub task: Option<String>,
+    /// Opens this fork on the Review page when the item is about one.
+    pub fork: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Allowed,
+    Blocked,
+    Unknown,
+}
+
+/// A box that sends traffic through the filter.
+#[derive(Clone, Default)]
+pub struct NetSource {
+    /// A record opened from the list of runs: shown in its own panel, not on the page.
+    pub aside: bool,
+    /// The id of the network record this came from.
+    pub record: String,
+    pub name: String,
+    pub detail: String,
+    pub project: String,
+    /// The id of the run this box belongs to.
+    pub run: String,
+    pub agent: String,
+    pub live: bool,
+    /// Bytes per second received and sent, sampled over time.
+    pub rx: Series,
+    pub tx: Series,
+}
+
+#[derive(Clone)]
+pub struct Dest {
+    pub host: String,
+    pub port: u16,
+    pub proto: String,
+    pub verdict: Verdict,
+    pub group: &'static str,
+    pub reason: String,
+}
+
+/// What one box did with one destination. Every total on the Network page is
+/// a sum of these, so narrowing to a project or an agent is a filter.
+#[derive(Clone, Default)]
+pub struct Link {
+    pub src: usize,
+    pub dst: usize,
+    /// Bytes per second now, smoothed.
+    pub rate: f32,
+    pub conns: u32,
+    pub sent: u64,
+    pub recv: u64,
+    /// App-clock time of the newest connection or refusal.
+    pub seen: f64,
+    /// The rate over time, for the small graph behind a connection's size.
+    pub hist: Series,
+}
+
+#[derive(Clone)]
+pub struct NetEvent {
+    pub aside: bool,
+    /// The id of the network record this came from.
+    pub record: String,
+    pub t: f64,
+    pub at: SystemTime,
+    pub project: String,
+    pub run: String,
+    pub source: String,
+    pub host: String,
+    pub proto: String,
+    pub verdict: Verdict,
+    pub bytes: Option<u64>,
+    pub note: String,
+}
+
+#[derive(Clone)]
+pub struct NetRun {
+    pub id: String,
+    pub project: String,
+    pub started: SystemTime,
+    pub live: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Net {
+    pub sources: Vec<NetSource>,
+    pub dests: Vec<Dest>,
+    pub links: Vec<Link>,
+    pub log: VecDeque<NetEvent>,
+    /// The blocked attempts alone, newest first, for the marks on the
+    /// throughput chart. Kept apart so allowed connections cannot push them out.
+    pub blocks: VecDeque<NetEvent>,
+    pub runs: Vec<NetRun>,
+    pub runs_total: usize,
+    /// Said above the diagram when it shows a finished record.
+    pub note: String,
+    /// How far behind the clock the throughput chart draws: a little more
+    /// than the time between two samples.
+    pub lag: f64,
+}
+
+#[derive(Clone, Default)]
+pub struct BoxStat {
+    /// The ports it publishes on this Mac, as "localhost:5432".
+    pub ports: Vec<String>,
+    /// What a person calls it: an agent's target, a service's name, or what a helper does.
+    pub label: String,
+    /// The agent that works in it, for an agent's box.
+    pub agent: String,
+    /// The id `coop status` gives the box this container is or serves, when its labels say.
+    pub exec: Option<String>,
+    /// The network record of that box.
+    pub net: Option<String>,
+    pub name: String,
+    pub group: String,
+    /// The run this container belongs to, when that is known.
+    pub run: Option<String>,
+    /// The editor session that keeps this box, the name that session was given, and its fork.
+    pub session: Option<String>,
+    pub session_label: String,
+    pub session_fork: String,
+    pub role: String,
+    pub cpu: f32,
+    pub mem: u64,
+    pub mem_limit: u64,
+    pub rx_rate: f32,
+    pub tx_rate: f32,
+    pub pids: u32,
+    pub uptime: String,
+    pub cpu_hist: Series,
+    pub rx_hist: Series,
+    pub tx_hist: Series,
+    /// The container's real name, for reading its log.
+    pub container: String,
+    /// The project folder its services are started and stopped from.
+    pub dir: String,
+    /// One of coop's own helpers, which coop starts and removes itself.
+    pub internal: bool,
+}
+
+impl BoxStat {
+    pub fn is_service(&self) -> bool {
+        self.role.starts_with("service")
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Limit {
+    pub label: String,
+    pub used: Option<f32>,
+    pub note: String,
+    /// "Limit in 4d 7h": when the limit is reached at the pace so far, if that is before it resets.
+    pub pace: Option<String>,
+}
+
+/// How long until a limit is reached at the pace of its window so far, when that comes before
+/// the reset. coop reports no window length: a limit named weekly, or one that resets more than
+/// five hours from now, is taken as a week, and any other as five hours.
+pub fn limit_pace(name: &str, used: f32, resets_in: f64) -> Option<String> {
+    let window = if name.to_lowercase().contains("week") || resets_in > 5.0 * 3600.0 { 7.0 * 86400.0 } else { 5.0 * 3600.0 };
+    let elapsed = window - resets_in;
+    // Too early in the window, the pace is a guess from a few minutes of use.
+    if !(1.0..100.0).contains(&used) || resets_in <= 0.0 || elapsed < window * 0.05 {
+        return None;
+    }
+    let left = (100.0 - used as f64) / (used as f64 / elapsed);
+    (left < resets_in).then(|| format!("Limit in {}", fmt_dur(left as u64)))
+}
+
+#[derive(Clone, Default)]
+pub struct Account {
+    pub name: String,
+    pub ok: bool,
+    pub status: String,
+    pub default: bool,
+    pub limits: Vec<Limit>,
+    pub facts: Vec<(String, String)>,
+    pub estimate: Option<String>,
+    pub command: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct Provider {
+    pub name: String,
+    pub accounts: Vec<Account>,
+    pub subtotal: Option<String>,
+}
+
+impl Account {
+    /// The limit nearest to used up: the one that stops this account first.
+    pub fn tightest(&self) -> Option<&Limit> {
+        self.limits.iter().filter(|l| l.used.is_some()).max_by(|a, b| a.used.partial_cmp(&b.used).unwrap_or(std::cmp::Ordering::Equal))
+    }
+}
+
+/// A commit that closed a task.
+#[derive(Clone)]
+pub struct Shipped {
+    pub sha: String,
+    pub project: String,
+    pub at: SystemTime,
+    pub subject: String,
+    /// The task id from the commit's Coop-Task trailer.
+    pub task: String,
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RowKind {
+    File,
+    Hunk,
+    Context,
+    Add,
+    Del,
+    Note,
+}
+
+/// One line of the diff view. Every row is the same height, so a long diff
+/// draws only the rows on screen.
+#[derive(Clone)]
+pub struct DiffRow {
+    pub kind: RowKind,
+    pub text: String,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    /// For a file row: lines added and removed in that file.
+    pub counts: (u32, u32),
+}
+
+#[derive(Default)]
+pub struct Diff {
+    /// Shared with the list that draws them.
+    pub rows: Arc<Vec<DiffRow>>,
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// Reads the unified diff `git show` prints. Past `max_rows` it stops and says
+/// so, because a generated file can run to a million lines.
+pub fn parse_diff(text: &str, max_rows: usize) -> Diff {
+    let mut d = Diff::default();
+    let mut rows: Vec<DiffRow> = Vec::new();
+    let (mut old, mut new) = (0u32, 0u32);
+    let mut file_row: Option<usize> = None;
+    for line in text.lines() {
+        if rows.len() >= max_rows {
+            rows.push(DiffRow { kind: RowKind::Note, text: "The rest of this diff is not shown. git show prints all of it.".into(), old: None, new: None, counts: (0, 0) });
+            break;
+        }
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            let path = rest.rsplit_once(" b/").map(|p| p.1).unwrap_or(rest).to_string();
+            d.files += 1;
+            file_row = Some(rows.len());
+            rows.push(DiffRow { kind: RowKind::File, text: path, old: None, new: None, counts: (0, 0) });
+        } else if line.starts_with("@@") {
+            // @@ -12,7 +12,9 @@ func name
+            let mut parts = line.split(' ');
+            let from = parts.nth(1).unwrap_or("-0");
+            let to = parts.next().unwrap_or("+0");
+            old = from.trim_start_matches('-').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            new = to.trim_start_matches('+').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            rows.push(DiffRow { kind: RowKind::Hunk, text: line.to_string(), old: None, new: None, counts: (0, 0) });
+        } else if file_row.is_none() || line.starts_with("index ") || line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("new file") || line.starts_with("deleted file") || line.starts_with("similarity ") || line.starts_with("rename ") || line.starts_with("old mode") || line.starts_with("new mode") {
+            continue;
+        } else if line.starts_with("Binary files") {
+            rows.push(DiffRow { kind: RowKind::Note, text: "Binary file".into(), old: None, new: None, counts: (0, 0) });
+        } else if let Some(body) = line.strip_prefix('+') {
+            d.added += 1;
+            if let Some(i) = file_row {
+                rows[i].counts.0 += 1;
+            }
+            rows.push(DiffRow { kind: RowKind::Add, text: body.replace('\t', "    "), old: None, new: Some(new), counts: (0, 0) });
+            new += 1;
+        } else if let Some(body) = line.strip_prefix('-') {
+            d.removed += 1;
+            if let Some(i) = file_row {
+                rows[i].counts.1 += 1;
+            }
+            rows.push(DiffRow { kind: RowKind::Del, text: body.replace('\t', "    "), old: Some(old), new: None, counts: (0, 0) });
+            old += 1;
+        } else if let Some(body) = line.strip_prefix(' ') {
+            rows.push(DiffRow { kind: RowKind::Context, text: body.replace('\t', "    "), old: Some(old), new: Some(new), counts: (0, 0) });
+            old += 1;
+            new += 1;
+        }
+    }
+    d.rows = Arc::new(rows);
+    d
+}
+
+/// A person's comment on one line of a diff.
+#[derive(Clone)]
+pub struct Comment {
+    /// The row it sits under, in the diff as it was last read. `None` once
+    /// that line is no longer in the diff.
+    pub row: Option<usize>,
+    pub file: String,
+    /// The line in the new file, or in the old file for a removed line.
+    pub line: u32,
+    pub removed: bool,
+    /// The line it is about, as the diff showed it.
+    pub code: String,
+    pub text: String,
+    /// Where it went once sent: a task's id, or "the fork's agent".
+    pub sent: Option<String>,
+    /// For a comment on several lines: the lines above the one it sits
+    /// under, and the number of the first.
+    pub above: Vec<String>,
+    pub first: u32,
+}
+
+impl Comment {
+    pub fn place(&self) -> String {
+        if self.above.is_empty() { format!("{}:{}", self.file, self.line) } else { format!("{}:{}-{}", self.file, self.first, self.line) }
+    }
+
+    /// The comment as an agent should read it: where, the line, what is asked.
+    pub fn brief(&self) -> String {
+        if !self.above.is_empty() {
+            let code: String = self.above.iter().chain([&self.code]).map(|l| format!("    {}\n", l.chars().take(160).collect::<String>())).collect();
+            return format!("`{}`, these lines:\n{code}Comment: {}", self.place(), self.text.trim());
+        }
+        let line = if self.removed { "removed line" } else { "line" };
+        format!("`{}` on the {line} {}\nComment: {}", self.place(), code_quote(&self.code), self.text.trim())
+    }
+}
+
+/// A line of code inside a sentence. Cut short when long, and fenced with
+/// more backticks than it contains, so it stays one quote.
+pub fn code_quote(code: &str) -> String {
+    let mut code: String = code.trim().chars().take(160).collect();
+    if code.is_empty() {
+        code = "(blank line)".into();
+    }
+    let fence = if code.contains('`') { "``" } else { "`" };
+    format!("{fence}{code}{fence}")
+}
+
+/// The file a diff row belongs to, and the line a comment on it names.
+pub fn row_place(rows: &[DiffRow], ix: usize) -> Option<(String, u32, bool)> {
+    let row = rows.get(ix)?;
+    let (line, removed) = match row.kind {
+        RowKind::Add | RowKind::Context => (row.new?, false),
+        RowKind::Del => (row.old?, true),
+        _ => return None,
+    };
+    let file = rows[..ix].iter().rev().find(|r| r.kind == RowKind::File)?.text.clone();
+    Some((file, line, removed))
+}
+
+/// The rows a comment covers when it starts on `anchor` and is dragged to
+/// `to`: lines of code that follow each other, so it stops at the edge of a
+/// hunk or a file.
+pub fn span(rows: &[DiffRow], anchor: usize, to: usize) -> (usize, usize) {
+    let code = |i: usize| rows.get(i).is_some_and(|r| matches!(r.kind, RowKind::Add | RowKind::Del | RowKind::Context));
+    let mut end = anchor;
+    while end != to {
+        let next = if to > end { end + 1 } else { end - 1 };
+        if !code(next) {
+            break;
+        }
+        end = next;
+    }
+    (anchor.min(end), anchor.max(end))
+}
+
+/// One file of a diff: its header row, the row after its last, and a sum of
+/// its lines that changes when the file's diff does.
+pub struct FileSpan {
+    pub row: usize,
+    pub end: usize,
+    pub path: String,
+    pub sum: u64,
+}
+
+pub fn file_spans(rows: &[DiffRow]) -> Vec<FileSpan> {
+    use std::hash::{Hash, Hasher};
+    let mut out: Vec<FileSpan> = Vec::new();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for (ix, row) in rows.iter().enumerate() {
+        if row.kind == RowKind::File {
+            if let Some(last) = out.last_mut() {
+                last.end = ix;
+                last.sum = hasher.finish();
+            }
+            hasher = std::collections::hash_map::DefaultHasher::new();
+            out.push(FileSpan { row: ix, end: rows.len(), path: row.text.clone(), sum: 0 });
+        } else {
+            (row.kind as u8, &row.text).hash(&mut hasher);
+        }
+    }
+    if let Some(last) = out.last_mut() {
+        last.sum = hasher.finish();
+    }
+    out
+}
+
+/// What a file is remembered as viewed under: the project and the path.
+pub fn viewed_key(project: &str, path: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (project, path).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Puts each comment back on its line after the diff was read again: the row
+/// in the same file with the same text, nearest to where it was. A comment
+/// whose line is gone keeps its words and loses its row.
+pub fn reanchor(comments: &mut [Comment], rows: &[DiffRow]) {
+    for c in comments.iter_mut() {
+        let mut best: Option<(u32, usize)> = None;
+        let mut file = "";
+        for (ix, row) in rows.iter().enumerate() {
+            if row.kind == RowKind::File {
+                file = &row.text;
+            }
+            let line = match row.kind {
+                RowKind::Del if c.removed => row.old,
+                RowKind::Add | RowKind::Context if !c.removed => row.new,
+                _ => None,
+            };
+            let Some(line) = line else { continue };
+            if file == c.file && row.text == c.code {
+                let far = line.abs_diff(c.line);
+                if best.is_none_or(|b| far < b.0) {
+                    best = Some((far, ix));
+                }
+            }
+        }
+        c.row = best.map(|b| b.1);
+        if let Some((_, ix)) = best {
+            let line = if c.removed { rows[ix].old } else { rows[ix].new }.unwrap_or(c.line);
+            c.first = (c.first + line).saturating_sub(c.line).max(1);
+            c.line = line;
+        }
+    }
+}
+
+/// One line of at most `max` characters, for a title or a checklist item.
+pub fn short(text: &str, max: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= max { text } else { format!("{}…", text.chars().take(max - 1).collect::<String>().trim_end()) }
+}
+
+/// Review comments on a commit that is already on the branch, as the
+/// arguments of `coop tasks add`. The task has to stand on its own: the agent
+/// that takes it has not seen this window.
+pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comment], note: &str) -> Vec<String> {
+    let note = note.trim();
+    let n = comments.len() + usize::from(!note.is_empty());
+    let noun = if n == 1 { "comment" } else { "comments" };
+    let sha: String = sha.chars().take(12).collect();
+    // coop names the task's folder after its title, and refuses a name that
+    // exists. The first comment's words come early in the title, so a second
+    // round of comments on the same commit gets its own task.
+    let first = if note.is_empty() { comments.first().map(|c| short(&c.text, 60)).unwrap_or_default() } else { short(note, 60) };
+    let title = format!("Fix {} on {}: {first}", if n == 1 { "a review comment".to_string() } else { format!("{n} review comments") }, sha.chars().take(7).collect::<String>());
+    let mut argv = vec!["coop".to_string(), "tasks".into(), "add".into(), title];
+    let mut about = format!("A person reviewed commit {sha} (\"{}\") after it landed and left {n} {noun}.", short(subject, 120));
+    if !closed.is_empty() {
+        about.push_str(&format!(" That commit closed task {closed}. Its folder among the finished tasks holds the original instructions and the notes of the agent that did the work."));
+    }
+    argv.extend(["--context".into(), about]);
+    if !note.is_empty() {
+        argv.extend(["--context".into(), format!("About the commit as a whole: {note}")]);
+    }
+    for c in comments {
+        argv.extend(["--context".into(), c.brief()]);
+    }
+    if n == 1 {
+        argv.extend(["--acceptance".into(), "The comment above is resolved in the code, or this task's log says why the code stays as it is.".into()]);
+        argv.extend(["--acceptance".into(), "Not done: a change that only removes the line or the test the comment is about.".into()]);
+    } else {
+        argv.extend(["--acceptance".into(), format!("Each of the {n} comments above is resolved in the code, or this task's log says why the code stays as it is.")]);
+        argv.extend(["--acceptance".into(), "Not done: a change that only removes the line or the test a comment is about, or a fix for one comment that leaves another open.".into()]);
+    }
+    argv.extend(["--approach".into(), format!("Read the commit first: git show {sha}. Change only what the {noun} {} for. A comment about behavior also needs a test that fails without the fix.", if n == 1 { "asks" } else { "ask" })]);
+    if !note.is_empty() {
+        argv.extend(["--subtask".into(), short(note, 110)]);
+    }
+    for c in comments {
+        argv.extend(["--subtask".into(), format!("`{}`: {}", c.place(), short(&c.text, 110))]);
+    }
+    argv
+}
+
+/// Review comments on a fork that is not merged, as one message for the
+/// agent that works in that fork.
+pub fn review_message(fork: &str, comments: &[Comment], note: &str) -> String {
+    let note = note.trim();
+    let n = comments.len() + usize::from(!note.is_empty());
+    let mut out = format!("I reviewed the commits in this fork ({fork}) and I am not merging them yet. Please resolve {}:\n", if n == 1 { "this comment".to_string() } else { format!("these {n} comments") });
+    let mut at = 0;
+    if !note.is_empty() {
+        at = 1;
+        out.push_str(&format!("\n1. About the fork as a whole: {note}\n"));
+    }
+    for (i, c) in comments.iter().enumerate() {
+        out.push_str(&format!("\n{}. {}\n", at + i + 1, c.brief()));
+    }
+    out.push_str("\nChange only what the comments ask for, commit the result in this fork, and tell me what you changed for each comment. If you think a comment is wrong, say why and leave that code as it is.");
+    out
+}
+
+
+#[derive(Default)]
+pub struct World {
+    pub demo: bool,
+    pub version: String,
+    pub projects: Vec<Project>,
+    pub runs: Vec<Run>,
+    pub needs: Vec<Need>,
+    pub net: Net,
+    pub boxes: Vec<BoxStat>,
+    pub providers: Vec<Provider>,
+    pub total_estimate: Option<String>,
+    pub usage_loaded: bool,
+    /// Commits that closed a task, newest first.
+    pub shipped: Vec<Shipped>,
+    /// The hosts each agent's own provider access allows, as coop confirms them.
+    pub provider_rules: Vec<Rule>,
+    /// Labels for the 14 days `Project::shipped` counts, oldest first.
+    pub days: Vec<String>,
+    pub running_hist: Series,
+    pub cpu_hist: Series,
+    /// Things a source could not read, said plainly.
+    pub notes: Vec<String>,
+    /// Simulated data only: changes a person asked a fork's agent for.
+    pub rounds: Vec<Round>,
+}
+
+/// Simulated data only: one request for changes on a fork.
+pub struct Round {
+    pub project: String,
+    pub fork: String,
+    /// The file and the text of each line that was commented on.
+    pub lines: Vec<(String, String)>,
+    /// When the simulated agent finishes, on the app clock.
+    pub due: f64,
+    pub landed: bool,
+}
+
+/// What the window is narrowed to: every project, one project, or one agent
+/// in a project. The rail sets it and every page reads through it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Scope {
+    pub project: Option<String>,
+    pub run: Option<String>,
+    /// The project's git worktrees, which are narrowed to along with it.
+    pub also: Vec<String>,
+}
+
+impl Scope {
+    pub fn is_all(&self) -> bool {
+        self.project.is_none()
+    }
+
+    pub fn has_project(&self, project: &str) -> bool {
+        self.project.as_deref().is_none_or(|p| p == project) || self.also.iter().any(|a| a == project)
+    }
+
+    pub fn has_run(&self, project: &str, run: &str) -> bool {
+        self.has_project(project) && self.run.as_deref().is_none_or(|r| r == run)
+    }
+}
+
+/// The lines of a throughput chart and what they measure.
+pub struct Throughput {
+    pub rx: Vec<(f64, f32)>,
+    pub tx: Vec<(f64, f32)>,
+    pub basis: &'static str,
+    pub lag: f64,
+}
+
+impl Throughput {
+    pub fn now(&self) -> (f32, f32) {
+        (self.rx.last().map(|p| p.1).unwrap_or(0.0), self.tx.last().map(|p| p.1).unwrap_or(0.0))
+    }
+}
+
+/// Adds series sample by sample. Sources are sampled on one clock tick, so
+/// samples that belong together carry the same time.
+pub fn sum_series<'a>(list: impl Iterator<Item = &'a Series>) -> Vec<(f64, f32)> {
+    let mut sum: BTreeMap<i64, f32> = BTreeMap::new();
+    for series in list {
+        for (t, v) in &series.pts {
+            *sum.entry((t * 1000.0).round() as i64).or_default() += v;
+        }
+    }
+    sum.into_iter().map(|(t, v)| (t as f64 / 1000.0, v)).collect()
+}
+
+impl World {
+    pub fn project(&self, name: &str) -> Option<&Project> {
+        self.projects.iter().find(|p| p.name == name)
+    }
+
+    pub fn needs_for(&self, project: &str) -> usize {
+        self.needs.iter().filter(|n| n.project == project).count()
+    }
+
+    pub fn runs_for(&self, project: &str) -> usize {
+        self.runs.iter().filter(|r| r.project == project).count()
+    }
+
+    pub fn runs_in<'a>(&'a self, scope: &'a Scope) -> impl Iterator<Item = &'a Run> {
+        self.runs.iter().filter(move |r| scope.has_run(&r.project, &r.id))
+    }
+
+    /// Items about the whole machine, such as a sign-in, belong to no project
+    /// and show only when nothing is narrowed.
+    pub fn needs_in<'a>(&'a self, scope: &'a Scope) -> impl Iterator<Item = &'a Need> {
+        self.needs.iter().filter(move |n| scope.has_project(&n.project))
+    }
+
+    /// A container with no known run, such as a project's database, counts for
+    /// every agent in its project.
+    pub fn boxes_in<'a>(&'a self, scope: &'a Scope) -> impl Iterator<Item = &'a BoxStat> {
+        // An editor session is one thing in the rail: narrowing to it keeps every box it holds,
+        // the standby ones too, and the containers that serve them.
+        let session = scope.run.as_ref().and_then(|run| self.boxes.iter().find(|b| b.run.as_ref() == Some(run) && b.session.is_some())).and_then(|b| b.session.clone());
+        let runs: Vec<&String> = match &session {
+            Some(session) => self.boxes.iter().filter(|b| b.session.as_ref() == Some(session)).filter_map(|b| b.run.as_ref()).collect(),
+            None => Vec::new(),
+        };
+        self.boxes.iter().filter(move |b| scope.has_project(&b.group) && (scope.run.is_none() || b.run.is_none() || b.run == scope.run || b.run.as_ref().is_some_and(|run| runs.contains(&run))))
+    }
+
+    /// Indexes of the boxes whose traffic the scope includes.
+    pub fn sources_in(&self, scope: &Scope) -> Vec<usize> {
+        self.net.sources.iter().enumerate().filter(|(_, s)| !s.aside && scope.has_run(&s.project, &s.run)).map(|(i, _)| i).collect()
+    }
+
+    /// Commits that closed a task per day, for the projects in scope.
+    pub fn shipped_in(&self, scope: &Scope) -> Vec<u32> {
+        let mut days = vec![0u32; self.days.len()];
+        for p in self.projects.iter().filter(|p| scope.has_project(&p.name)) {
+            for (i, n) in p.shipped.iter().enumerate().take(days.len()) {
+                days[i] += n;
+            }
+        }
+        days
+    }
+
+    /// Traffic for the scope. Live boxes are measured at the filter. With
+    /// none, the only figure there is comes from the containers themselves.
+    pub fn throughput(&self, scope: &Scope) -> Throughput {
+        let live: Vec<&NetSource> = self.net.sources.iter().filter(|s| s.live && !s.aside && scope.has_run(&s.project, &s.run)).collect();
+        if !live.is_empty() {
+            return Throughput { rx: sum_series(live.iter().map(|s| &s.rx)), tx: sum_series(live.iter().map(|s| &s.tx)), basis: "", lag: if self.net.lag > 0.0 { self.net.lag } else { 2.4 } };
+        }
+        let boxes: Vec<&BoxStat> = self.boxes_in(scope).collect();
+        Throughput {
+            rx: sum_series(boxes.iter().map(|b| &b.rx_hist)),
+            tx: sum_series(boxes.iter().map(|b| &b.tx_hist)),
+            basis: "",
+            lag: 4.6,
+        }
+    }
+}
+
+/// One world, and whether the window is showing it.
+#[derive(Default)]
+pub struct Shared {
+    pub world: Mutex<World>,
+    /// Sources idle while the window shows the other world.
+    pub active: AtomicBool,
+    /// Set by the window after it changed something, to ask for a fresh read now.
+    pub poke: AtomicBool,
+}
+
+impl Shared {
+    pub fn update(&self, f: impl FnOnce(&mut World)) {
+        if let Ok(mut world) = self.world.lock() {
+            f(&mut world);
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Relaxed)
+    }
+
+    /// Sleeps for `d`, waking early when the window switches to this world.
+    pub fn pause(&self, d: Duration) {
+        let step = Duration::from_millis(200);
+        let mut left = d;
+        let was = self.is_active();
+        while left > Duration::ZERO {
+            let nap = left.min(step);
+            std::thread::sleep(nap);
+            left = left.saturating_sub(nap);
+            if (!was && self.is_active()) || self.poke.load(Ordering::Relaxed) {
+                return;
+            }
+        }
+    }
+}
+
+pub fn fmt_bytes(n: f64) -> String {
+    let units = ["B", "kB", "MB", "GB", "TB"];
+    let mut v = n.max(0.0);
+    let mut u = 0;
+    while v >= 1000.0 && u < units.len() - 1 {
+        v /= 1000.0;
+        u += 1;
+    }
+    if u == 0 {
+        format!("{v:.0} {}", units[u])
+    } else if v >= 100.0 {
+        format!("{v:.0} {}", units[u])
+    } else if v >= 10.0 {
+        format!("{v:.1} {}", units[u])
+    } else {
+        format!("{v:.2} {}", units[u])
+    }
+}
+
+pub fn fmt_rate(bytes_per_s: f64) -> String {
+    format!("{}/s", fmt_bytes(bytes_per_s))
+}
+
+pub fn fmt_count(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// "$12903.86/30d" as "$12,903.86/30d".
+pub fn fmt_money(s: &str) -> String {
+    let Some(start) = s.find('$').map(|i| i + 1) else { return s.to_string() };
+    let end = s[start..].find(|c: char| !c.is_ascii_digit()).map(|i| start + i).unwrap_or(s.len());
+    match s[start..end].parse::<u64>() {
+        // From a hundred dollars up the cents say nothing.
+        Ok(n) if n >= 100 => {
+            let cents = s[end..].strip_prefix('.').map(|rest| 1 + rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())).unwrap_or(0);
+            format!("{}{}{}", &s[..start], fmt_count(n), &s[end + cents..])
+        }
+        Ok(n) => format!("{}{}{}", &s[..start], fmt_count(n), &s[end..]),
+        Err(_) => s.to_string(),
+    }
+}
+
+pub fn fmt_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1e6)
+    } else if n >= 1_000 {
+        format!("{:.0}k", n as f64 / 1e3)
+    } else {
+        n.to_string()
+    }
+}
+
+/// "42s", "12m", "3h 05m", "2d 4h".
+pub fn fmt_dur(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    } else if secs < 86400 {
+        format!("{}h {:02}m", secs / 3600, (secs % 3600) / 60)
+    } else {
+        format!("{}d {}h", secs / 86400, (secs % 86400) / 3600)
+    }
+}
+
+/// "now", "40s ago", "5m ago", "3h ago", "2d ago".
+pub fn fmt_ago(at: SystemTime) -> String {
+    let secs = SystemTime::now().duration_since(at).map(|d| d.as_secs()).unwrap_or(0);
+    if secs < 5 {
+        "now".into()
+    } else if secs < 60 {
+        format!("{secs}s ago")
+    } else if secs < 3600 {
+        format!("{}m ago", (secs + 30) / 60)
+    } else if secs < 86400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86400)
+    }
+}
+
+pub fn elapsed(at: SystemTime) -> u64 {
+    SystemTime::now().duration_since(at).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+// ---- time, without a date library ----
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+/// Parses the RFC 3339 times coop prints, such as 2026-12-09T19:13:39.455173Z.
+pub fn parse_time(s: &str) -> Option<SystemTime> {
+    if s.len() < 20 || !s.is_char_boundary(19) {
+        return None;
+    }
+    let num = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
+    let (y, mo, d, h, mi, se) = (num(0, 4)?, num(5, 7)?, num(8, 10)?, num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let tail = &s[19..];
+    let mut offset = 0;
+    if let Some(pos) = tail.rfind(['+', '-']) {
+        let z = &tail[pos..];
+        if z.len() >= 6 {
+            let sign = if z.starts_with('-') { -1 } else { 1 };
+            offset = sign * (z[1..3].parse::<i64>().ok()? * 3600 + z[4..6].parse::<i64>().ok()? * 60);
+        }
+    }
+    let unix = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset;
+    Some(UNIX_EPOCH + Duration::from_secs(unix.max(0) as u64))
+}
+
+/// This machine's UTC offset in seconds, asked of the system once.
+pub fn utc_offset() -> i64 {
+    static OFFSET: OnceLock<i64> = OnceLock::new();
+    *OFFSET.get_or_init(|| {
+        let out = std::process::Command::new("date").arg("+%z").output().ok();
+        let s = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        if s.len() == 5 {
+            let sign = if s.starts_with('-') { -1 } else { 1 };
+            sign * (s[1..3].parse::<i64>().unwrap_or(0) * 3600 + s[3..5].parse::<i64>().unwrap_or(0) * 60)
+        } else {
+            0
+        }
+    })
+}
+
+pub fn unix(at: SystemTime) -> i64 {
+    at.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// The local calendar day a moment falls on, as days since 1970.
+pub fn local_day(at: SystemTime) -> i64 {
+    (unix(at) + utc_offset()).div_euclid(86400)
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// "Dec 9" for a day number from `local_day`.
+pub fn day_label(day: i64) -> String {
+    let (_, m, d) = civil_from_days(day);
+    format!("{} {d}", MONTHS[(m - 1).clamp(0, 11) as usize])
+}
+
+/// "Dec 9" for the 2026-12-09 that starts a task id, with the year when it is not this one.
+pub fn fmt_day(ymd: &str) -> String {
+    let part = |a: usize, b: usize| ymd.get(a..b).and_then(|v| v.parse::<i64>().ok());
+    let (Some(y), Some(m), Some(d)) = (part(0, 4), part(5, 7), part(8, 10)) else { return ymd.to_string() };
+    let (this_year, _, _) = civil_from_days(local_day(SystemTime::now()));
+    let month = MONTHS[(m - 1).clamp(0, 11) as usize];
+    if y == this_year { format!("{month} {d}") } else { format!("{month} {d}, {y}") }
+}
+
+/// The local wall-clock time, HH:MM:SS.
+pub fn clock(at: SystemTime) -> String {
+    let day = (unix(at) + utc_offset()).rem_euclid(86400);
+    format!("{:02}:{:02}:{:02}", day / 3600, (day % 3600) / 60, day % 60)
+}
+
+/// Where a wall-clock moment sits on the app clock. It is negative for
+/// anything that happened before the window opened.
+pub fn app_time(at: SystemTime) -> f64 {
+    let age = SystemTime::now().duration_since(at).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    now() - age
+}
+
+/// The agent a target such as `codex:gpt-6-astra/high@work` names.
+pub fn agent_of(target: &str) -> String {
+    target.split([':', '@', '/']).next().unwrap_or("").to_string()
+}
+
+/// One argument as a shell would need it written.
+pub fn shell_quote(arg: &str) -> String {
+    let plain = !arg.is_empty() && arg.chars().all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if plain { arg.to_string() } else { format!("'{}'", arg.replace('\'', "'\\''")) }
+}
+
+/// A command as you would type it, with each argument quoted where it must be.
+pub fn shell_line(argv: &[String]) -> String {
+    argv.iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" ")
+}
+
+/// Splits a command written in code into its arguments.
+pub fn words(command: &str) -> Vec<String> {
+    command.split_whitespace().map(String::from).collect()
+}
+
+impl Need {
+    pub fn command(&self) -> String {
+        shell_line(&self.argv)
+    }
+}
+
+/// The script a terminal runs for a command: go to the folder, show the
+/// command, run it. Every part is quoted, so nothing in an argument can end
+/// the command and start another.
+pub fn terminal_script(path_env: &str, dir: &str, argv: &[String]) -> String {
+    let line = shell_line(argv);
+    format!("#!/bin/sh\nexport PATH={}\ncd {} || exit 1\nclear\necho {}\n{line}\n", shell_quote(path_env), shell_quote(dir), shell_quote(&format!("$ {line}")))
+}
+
+// ---- roles, fork tasks, changed files, checks, editors ----
+
+/// How a preset role works for its lead. A role's name is anything a person
+/// wrote in the preset; its mode is one of these two, so the mode picks the
+/// icon and the name is only ever shown as text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RoleMode {
+    /// `mode: consult`: it reads and answers, and cannot edit files.
+    Consult,
+    /// `mode: delegate`: it may edit the worktree; the lead commits.
+    Delegate,
+    /// `mode: native`: a subagent inside the lead's own CLI.
+    Native,
+}
+
+impl RoleMode {
+    pub fn icon(self) -> &'static str {
+        match self {
+            RoleMode::Consult => "eye",
+            RoleMode::Delegate => "pencil",
+            RoleMode::Native => "layers",
+        }
+    }
+
+    pub fn means(self) -> &'static str {
+        match self {
+            RoleMode::Consult => "consult: reads and answers, cannot edit",
+            RoleMode::Delegate => "delegate: may edit files, never commits",
+            RoleMode::Native => "native: a subagent inside the lead's own CLI",
+        }
+    }
+
+    /// The mode as a preset writes it.
+    pub fn parse(word: &str) -> RoleMode {
+        match word {
+            "delegate" => RoleMode::Delegate,
+            "native" => RoleMode::Native,
+            _ => RoleMode::Consult,
+        }
+    }
+}
+
+/// A project task a fork was given, with its subtasks.
+#[derive(Clone)]
+pub struct ForkTask {
+    pub id: String,
+    pub title: String,
+    pub state: TaskState,
+    /// coop's word for where the fork's work on it stands, when it has one:
+    /// reviewing, ready.
+    pub phase: String,
+    pub subtasks: Vec<(bool, String)>,
+}
+
+impl ForkTask {
+    /// The word and whether the work on it has finished.
+    pub fn standing(&self) -> (&'static str, bool) {
+        match (self.phase.as_str(), self.state) {
+            ("ready", _) => ("Reviewed", true),
+            ("reviewing", _) => ("In review", false),
+            ("blocked", _) | (_, TaskState::Blocked) => ("Blocked", false),
+            (_, TaskState::Done) => ("Done", true),
+            (_, TaskState::Todo) => ("Todo", false),
+            _ => ("In progress", false),
+        }
+    }
+}
+
+/// The check boxes of a task file: whether each is ticked, and its text.
+pub fn subtasks_of(task_md: &str) -> Vec<(bool, String)> {
+    task_md
+        .lines()
+        .filter_map(|line| {
+            let l = line.trim_start();
+            let (done, rest) = if let Some(rest) = l.strip_prefix("- [x]").or_else(|| l.strip_prefix("- [X]")) {
+                (true, rest)
+            } else if let Some(rest) = l.strip_prefix("- [ ]") {
+                (false, rest)
+            } else {
+                return None;
+            };
+            Some((done, rest.trim().to_string()))
+        })
+        .filter(|s| !template_line(&s.1))
+        .collect()
+}
+
+/// A task file without the parts its template left unfilled (a check box or a labelled line that
+/// still holds only "<…>"), and without a Subtasks heading that then has nothing under it.
+pub fn without_template(task_md: &str) -> String {
+    let kept: Vec<&str> = task_md
+        .lines()
+        .filter(|line| {
+            // "- [ ] <…>" and "**Context:** <…>": the label with nothing written after it.
+            let l = line.trim();
+            let rest = l.strip_prefix("- [ ]").or_else(|| l.strip_prefix("**").and_then(|r| r.split_once(":**")).map(|(_, rest)| rest));
+            !rest.is_some_and(|rest| template_line(rest.trim()))
+        })
+        .collect();
+    let mut out: Vec<&str> = Vec::new();
+    for (i, line) in kept.iter().enumerate() {
+        let next = kept[i + 1..].iter().find(|l| !l.trim().is_empty());
+        if line.starts_with('#') && i > 0 && next.is_none_or(|n| n.starts_with('#')) && kept.len() != task_md.lines().count() && line.trim_start_matches('#').trim() == "Subtasks" {
+            continue;
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+/// A line coop's task template leaves for the writer to replace, such as "<a small step>".
+pub fn template_line(text: &str) -> bool {
+    text.starts_with('<') && text.ends_with('>')
+}
+
+/// One line of the Files list in `coop fork review`: "M  path  +18 -3".
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileStat {
+    pub status: char,
+    pub path: String,
+    /// Missing for a binary file.
+    pub counts: Option<(u32, u32)>,
+}
+
+pub fn file_stat(line: &str) -> Option<FileStat> {
+    let t = line.trim();
+    let (status, rest) = t.split_once("  ")?;
+    let mut letters = status.chars();
+    let status = letters.next().filter(|c| c.is_ascii_uppercase())?;
+    if letters.next().is_some() {
+        return None;
+    }
+    let rest = rest.trim();
+    // The counts are the last two words when they read "+N -N".
+    let counts = rest.rsplit_once("  ").and_then(|(path, tail)| {
+        let (a, r) = tail.trim().split_once(' ')?;
+        let added = a.strip_prefix('+')?.parse().ok()?;
+        let removed = r.strip_prefix('-').or_else(|| r.strip_prefix('−'))?.parse().ok()?;
+        Some((path.trim().to_string(), (added, removed)))
+    });
+    Some(match counts {
+        Some((path, counts)) => FileStat { status, path, counts: Some(counts) },
+        None => FileStat { status, path: rest.to_string(), counts: None },
+    })
+}
+
+/// How many of five squares stand for added lines and for removed lines. A
+/// side that changed anything keeps at least one square.
+pub fn diff_blocks(added: u32, removed: u32) -> (u32, u32) {
+    let total = added + removed;
+    if total == 0 {
+        return (0, 0);
+    }
+    if total <= 5 {
+        return (added, removed);
+    }
+    let mut green = ((added as f32 / total as f32) * 5.0).round() as u32;
+    let mut red = ((removed as f32 / total as f32) * 5.0).round() as u32;
+    if added > 0 && green == 0 {
+        green = 1;
+    }
+    if removed > 0 && red == 0 {
+        red = 1;
+    }
+    while green + red > 5 {
+        if green >= red { green -= 1 } else { red -= 1 }
+    }
+    (green, red)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StepState {
+    NotRun,
+    Running,
+    Passed,
+    Failed,
+    /// Nothing failed, and a person should look.
+    Attention,
+}
+
+/// What a check or a merge printed, split at the lines coop marks its steps
+/// with: the rebase of a temporary copy, then the project's checks.
+#[derive(Debug)]
+pub struct CheckRead {
+    pub rebase: StepState,
+    pub gate: StepState,
+    /// The command coop said it runs as the project's checks.
+    pub command: String,
+    /// Where the project checks' own output starts and ends in the lines.
+    pub gate_lines: std::ops::Range<usize>,
+    /// coop said the fork conflicts with the branch.
+    pub conflict: bool,
+}
+
+impl CheckRead {
+    /// Nothing has run.
+    pub fn not_run() -> CheckRead {
+        CheckRead { rebase: StepState::NotRun, gate: StepState::NotRun, command: String::new(), gate_lines: 0..0, conflict: false }
+    }
+}
+
+/// Reads the output of `coop fork review --gate` or `coop fork merge`.
+/// `exit` is the command's exit status once it has ended.
+pub fn read_checks(lines: &[String], exit: Option<i32>) -> CheckRead {
+    let has = |needle: &str| lines.iter().position(|l| l.contains(needle));
+    let start = lines.iter().position(|l| {
+        let t = l.trim();
+        t.starts_with("Checking the changes after rebasing onto") || t == "Running project checks"
+    });
+    let command_at = start.and_then(|s| lines[s..].iter().position(|l| l.trim().starts_with("Running: ")).map(|i| s + i));
+    let command = command_at.and_then(|i| lines[i].trim().strip_prefix("Running: ")).unwrap_or("").to_string();
+    let first = command_at.or(start).map(|i| i + 1).unwrap_or(lines.len());
+    // The checks' own output ends where coop speaks again.
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(first)
+        .find(|(_, l)| {
+            let t = l.trim();
+            t.starts_with("Changes in fork ") || t.contains("Project checks passed") || t.contains("Project checks failed") || t.contains("Project checks changed files") || t.contains("Merged fork") || t.starts_with("Signing the merged")
+        })
+        .map(|(i, _)| i)
+        .unwrap_or(lines.len());
+    // A blank line coop prints before its own next line is not the checks' output.
+    let end = (first.min(end)..end).rev().find(|i| !lines[*i].trim().is_empty()).map(|i| i + 1).unwrap_or(first.min(end));
+    let conflict = has("conflicts with").or_else(|| has("could not be rebased"));
+    let passed = has("Project checks passed").or_else(|| has("Merged fork"));
+    let failed = has("Project checks failed").or_else(|| has("Project checks changed files"));
+    let none = has("No project checks are configured");
+    let ended = exit.is_some();
+    let gate = match (start, passed, failed) {
+        (_, _, Some(_)) => StepState::Failed,
+        (_, Some(_), _) => StepState::Passed,
+        (Some(_), ..) if !ended => StepState::Running,
+        (Some(_), ..) if exit == Some(0) => StepState::Passed,
+        (Some(_), ..) => StepState::Failed,
+        (None, ..) if none.is_some() => StepState::Attention,
+        _ => StepState::NotRun,
+    };
+    let rebase = if conflict.is_some() {
+        StepState::Failed
+    } else if start.is_some() || passed.is_some() || none.is_some() {
+        StepState::Passed
+    } else if !ended {
+        StepState::Running
+    } else if exit == Some(0) {
+        StepState::Passed
+    } else {
+        StepState::Failed
+    };
+    CheckRead { rebase, gate, command, gate_lines: first.min(end)..end, conflict: conflict.is_some() }
+}
+
+/// The arguments that open a file at a line in an editor, and whether the
+/// editor needs a terminal. `editor` is the editor's own command, split into
+/// words, as coop reads it from `COOP_EDITOR` or Git's `core.editor`.
+///
+/// Editors disagree on how a line is given. The ones named here are the ones
+/// coop looks for, the JetBrains family and the usual terminal editors. Any
+/// other command gets the file alone.
+pub fn editor_argv(editor: &[String], file: &str, line: u32) -> (Vec<String>, bool) {
+    let mut argv: Vec<String> = editor.iter().filter(|a| *a != "--wait" && *a != "-w").cloned().collect();
+    let name = argv.first().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
+    let at = format!("{file}:{line}");
+    let mut terminal = false;
+    match name.as_str() {
+        "code" | "code-insiders" | "codium" | "cursor" | "windsurf" => argv.extend(["--goto".to_string(), at]),
+        "zed" | "zeditor" | "subl" | "hx" | "helix" => {
+            terminal = matches!(name.as_str(), "hx" | "helix");
+            argv.push(at)
+        }
+        "idea" | "goland" | "pycharm" | "webstorm" | "rubymine" | "clion" | "rustrover" | "phpstorm" | "fleet" => argv.extend(["--line".to_string(), line.to_string(), file.to_string()]),
+        "mate" => argv.extend(["-l".to_string(), line.to_string(), file.to_string()]),
+        "vi" | "vim" | "nvim" | "nano" | "emacs" | "micro" | "kak" => {
+            terminal = true;
+            argv.extend([format!("+{line}"), file.to_string()])
+        }
+        _ => argv.push(file.to_string()),
+    }
+    (argv, terminal)
+}
+
+/// The project's checks as `coop fork review --json` reports them.
+#[derive(Clone, Default, Debug)]
+pub struct ReviewChecks {
+    pub configured: bool,
+    /// The command coop runs as the project's checks.
+    pub command: String,
+    /// not_run, not_configured, passed, failed, changed_files or conflict.
+    pub state: String,
+}
+
+impl ReviewChecks {
+    pub fn from_json(v: &serde_json::Value) -> ReviewChecks {
+        let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+        ReviewChecks { configured: v.get("configured").and_then(serde_json::Value::as_bool).unwrap_or(false), command: s("command"), state: s("state") }
+    }
+}
+
+/// Reads `coop fork review <name> --json` into what the Review page shows. The files keep the
+/// review's groups, written the way the printed review lists them.
+/// coop's reason from a failed `--json` command: its JSON error on stdout, else the first line of
+/// stderr after its ✗ mark.
+pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stdout);
+    if let Some(error) = text.lines().rev().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).and_then(|v| v.get("error").cloned()) {
+        let headline = error.get("headline").and_then(|h| h.as_str()).unwrap_or("").to_string();
+        let cause = error.get("cause").and_then(|c| c.as_str()).unwrap_or("");
+        if !headline.is_empty() {
+            return Some(if cause.is_empty() { headline } else { format!("{headline}. {cause}") });
+        }
+    }
+    // coop prints what failed, a blank line, then why. Both are told; the lines after the next
+    // blank one are what to run, which the window does not repeat.
+    // A command run on a terminal prints everything to one stream, after the terminal's own ^D.
+    let text = String::from_utf8_lossy(if stderr.iter().all(u8::is_ascii_whitespace) { stdout } else { stderr });
+    let mut lines = text.lines().map(|l| plain_line(l).trim().trim_start_matches("^D").trim_start_matches(['✗', ' ', '\u{8}']).to_string()).skip_while(|l| l.is_empty());
+    let headline = lines.next()?;
+    let cause: Vec<String> = lines.skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty()).collect();
+    Some(if cause.is_empty() { headline } else { format!("{}. {}", headline.trim_end_matches('.'), cause.join(" ")) })
+}
+
+pub fn parse_review_json(text: &str) -> ForkReview {
+    use serde_json::Value;
+    let Ok(v) = serde_json::from_str::<Value>(text) else { return ForkReview::default() };
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let items = |v: &Value, k: &str| v.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut r = ForkReview { into: s(&v, "into"), ..Default::default() };
+    for task in items(&v, "tasks") {
+        let dir = std::path::Path::new(task.get("dir").and_then(Value::as_str).unwrap_or(""));
+        let under = |k: &str, sub: &str| items(&task, k).iter().filter_map(Value::as_str).map(|rel| dir.join(sub).join(rel).to_string_lossy().into_owned()).collect::<Vec<_>>();
+        r.shots.extend(under("screenshots", "screenshots"));
+        r.artifacts.extend(under("artifacts", "artifacts"));
+    }
+    let commits = items(&v, "commits");
+    let files = items(&v, "files");
+    r.headline = format!(
+        "{} {} · {} {} · +{} −{}",
+        commits.len(),
+        if commits.len() == 1 { "commit" } else { "commits" },
+        files.len(),
+        if files.len() == 1 { "file" } else { "files" },
+        n(&v, "insertions"),
+        n(&v, "deletions")
+    );
+    r.commits = commits.iter().map(|c| (s(c, "id"), s(c, "subject"))).collect();
+    for (group, title) in [("config", "config & instructions"), ("code", "code"), ("tests", "tests"), ("docs", "docs")] {
+        let in_group: Vec<&Value> = files.iter().filter(|f| s(f, "group") == group).collect();
+        if in_group.is_empty() {
+            continue;
+        }
+        r.files.push(format!("  {title}:"));
+        for f in in_group {
+            let counts = match (f.get("insertions").and_then(Value::as_u64), f.get("deletions").and_then(Value::as_u64)) {
+                (Some(a), Some(d)) => format!("  +{a} -{d}"),
+                _ => String::new(),
+            };
+            r.files.push(format!("    {}  {}{counts}", s(f, "status"), s(f, "path")));
+        }
+    }
+    let attention = v.get("attention").cloned().unwrap_or(Value::Null);
+    let blocked: Vec<String> = items(&attention, "merge_blocked").iter().filter_map(|b| b.as_str().map(String::from)).collect();
+    if !blocked.is_empty() {
+        r.warnings.push(("Merge is blocked by the project's merge policy".into(), blocked.join(" ")));
+    }
+    let review: Vec<String> = items(&attention, "review").iter().map(|f| format!("{}: {}", s(f, "path"), s(f, "reason"))).collect();
+    if !review.is_empty() {
+        r.warnings.push(("This change needs your review before merging".into(), review.join(" ")));
+    }
+    if v.get("uncommitted").and_then(Value::as_bool).unwrap_or(false) {
+        r.warnings.push(("Uncommitted fork changes".into(), "This review does not count them, and a merge leaves them behind.".into()));
+    }
+    for note in items(&v, "notes") {
+        r.notes.push(s(&note, "title"));
+        for line in s(&note, "notes").lines().map(str::trim).filter(|l| !l.is_empty()) {
+            r.notes.push(if line.starts_with("- ") { line.to_string() } else { format!("- {line}") });
+        }
+    }
+    let checks = ReviewChecks::from_json(&v.get("checks").cloned().unwrap_or(Value::Null));
+    match checks.state.as_str() {
+        "not_configured" => r.warnings.push(("No project checks are configured".into(), "Set gate: in .agent/project.yaml, or COOP_GATE, to check a fork before it merges.".into())),
+        "not_run" if !checks.configured => r.warnings.push(("No project checks are configured".into(), "Set gate: in .agent/project.yaml, or COOP_GATE, to check a fork before it merges.".into())),
+        "not_run" => r.notes.push("Project checks will run when you merge.".into()),
+        _ => {}
+    }
+    if let Some(cost) = v.get("reported_cost_usd").and_then(Value::as_f64) {
+        r.notes.push(format!("Reported cost: ${cost:.2}"));
+    }
+    r.checks = Some(checks);
+    r.diff = parse_diff(&s(&v, "diff"), 6000);
+    r
+}
+
+/// What a check run found: read from its output, and, when coop printed the review as JSON at the
+/// end, its verdict taken from that instead of from coop's wording.
+pub fn read_check_run(lines: &[String], exit: Option<i32>, json: Option<&str>) -> CheckRead {
+    let mut read = read_checks(lines, exit);
+    let Some(doc) = json.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok()) else { return read };
+    let checks = ReviewChecks::from_json(doc.get("checks").unwrap_or(&serde_json::Value::Null));
+    if !checks.command.is_empty() {
+        read.command = checks.command;
+    }
+    read.conflict = checks.state == "conflict";
+    read.rebase = if read.conflict { StepState::Failed } else { StepState::Passed };
+    read.gate = match checks.state.as_str() {
+        "passed" => StepState::Passed,
+        "failed" | "changed_files" => StepState::Failed,
+        "not_configured" => StepState::Attention,
+        _ => StepState::NotRun,
+    };
+    read
+}
+
+/// A time as a person reads it: "today 14:24", or "Dec 12, 08:24".
+pub fn fmt_when(at: SystemTime) -> String {
+    let day = local_day(at);
+    let time = clock(at).chars().take(5).collect::<String>();
+    if day == local_day(SystemTime::now()) { format!("today {time}") } else { format!("{}, {time}", day_label(day)) }
+}
+
+/// How long an in-progress task may show no change before it reads as stuck.
+pub const STUCK_AFTER: u64 = 2 * 3600;
+
+impl Task {
+    /// The box working on this task now: the one that names it, or, where coop names none, the
+    /// one in its project with its title.
+    pub fn run<'a>(&self, project: &str, runs: &'a [Run]) -> Option<&'a Run> {
+        runs.iter().find(|r| r.project == project && (r.task == self.id || (r.task.is_empty() && r.title == self.title)))
+    }
+
+    /// Why an in-progress task looks stuck, when it does: its loop was stopped, or nothing works
+    /// on it and none of its files changed for a while.
+    pub fn stuck(&self, working: bool) -> Option<String> {
+        if self.state != TaskState::InProgress {
+            return None;
+        }
+        // coop knows who holds the task and whether that holder is alive; the guess from file
+        // times below is for a world that does not say.
+        if let Some(standing) = &self.more.standing {
+            return standing.stopped();
+        }
+        if working {
+            return None;
+        }
+        if self.more.stopped {
+            return Some("Its loop was stopped".into());
+        }
+        let idle = self.more.changed.map(elapsed).filter(|secs| *secs > STUCK_AFTER)?;
+        Some(format!("No change for {}", fmt_dur(idle)))
+    }
+}
+
+impl Project {
+    /// A task of the queue or an idea of the backlog, by id.
+    pub fn find_task(&self, id: &str) -> Option<&Task> {
+        self.tasks.iter().chain(self.backlog.iter()).find(|t| t.id == id)
+    }
+}
+
+/// The `key: value` lines of a task file's "---" header.
+pub fn task_header(task_md: &str) -> Vec<(String, String)> {
+    let Some(after) = task_md.trim_start().strip_prefix("---\n") else { return Vec::new() };
+    let Some(end) = after.find("\n---") else { return Vec::new() };
+    after[..end].lines().filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string())).collect()
+}
+
+/// `labels: [a, b]` as a list.
+pub fn header_labels(header: &[(String, String)]) -> Vec<String> {
+    header.iter().find(|f| f.0 == "labels").map(|f| f.1.trim_matches(['[', ']']).split(',').map(|l| l.trim().trim_matches('"').to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default()
+}
+
+/// What the label field offers for what is typed: the labels other tasks carry that match and are
+/// not on this task yet, the project's own first, and after them the typed text itself when no
+/// label has that exact name.
+pub fn label_options(projects: &[Project], project: &str, have: &[String], typed: &str) -> Vec<String> {
+    let typed = label_name(typed);
+    let mut known: Vec<String> = Vec::new();
+    let ordered = projects.iter().filter(|p| p.name == project).chain(projects.iter().filter(|p| p.name != project));
+    for l in ordered.flat_map(|p| p.tasks.iter().chain(p.backlog.iter())).flat_map(|t| t.more.labels.iter()) {
+        if !known.contains(l) && !have.contains(l) && l.contains(&typed) {
+            known.push(l.clone());
+        }
+    }
+    known.truncate(6);
+    if !typed.is_empty() && !known.contains(&typed) && !have.contains(&typed) {
+        known.push(typed);
+    }
+    known
+}
+
+/// Whether a file is a picture the window can show.
+pub fn is_image(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|ext| lower.ends_with(ext))
+}
+
+/// Which picture of a view a screenshot is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ShotStage {
+    /// The view before the change.
+    Before,
+    /// A numbered result. The highest is the current one.
+    Version(u32),
+}
+
+/// What a screenshot shows and which picture of that view it is. A view has a folder:
+/// "login/before.png", then "login/v1.png", "login/v2.png". The older flat names still read:
+/// "before-login.png" and "after-login.png" are the before picture and the first result.
+pub fn shot_place(path: &str) -> Option<(String, ShotStage)> {
+    let mut parts = path.rsplit('/');
+    let name = parts.next()?;
+    let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name).to_lowercase();
+    if let Some(what) = parts.next().filter(|f| *f != "screenshots" && !f.is_empty()) {
+        if stem == "before" {
+            return Some((what.to_string(), ShotStage::Before));
+        }
+        if let Some(n) = stem.strip_prefix('v').and_then(|n| n.parse::<u32>().ok()) {
+            return Some((what.to_string(), ShotStage::Version(n)));
+        }
+    }
+    for (side, stage) in [("before", ShotStage::Before), ("after", ShotStage::Version(1))] {
+        if stem == side {
+            return Some((String::new(), stage));
+        }
+        for sep in ['-', '_', ' '] {
+            if let Some(rest) = stem.strip_prefix(&format!("{side}{sep}")).or_else(|| stem.strip_suffix(&format!("{sep}{side}"))) {
+                return Some((rest.to_string(), stage));
+            }
+        }
+    }
+    None
+}
+
+/// The word for a screenshot's place: "Before", "v2", or "After" for an older flat name.
+pub fn shot_label(path: &str) -> Option<String> {
+    let flat = path.rsplit('/').next().unwrap_or(path).to_lowercase().contains("after");
+    shot_place(path).map(|(_, stage)| match stage {
+        ShotStage::Before => "Before".to_string(),
+        ShotStage::Version(_) if flat => "After".to_string(),
+        ShotStage::Version(n) => format!("v{n}"),
+    })
+}
+
+/// A screenshot's name as a person reads it: the file, with its view's folder when it has one.
+pub fn shot_name(path: &str) -> String {
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or(path);
+    match parts.next().filter(|f| *f != "screenshots" && !f.is_empty()) {
+        Some(folder) if matches!(shot_place(path), Some((what, _)) if what == folder) => format!("{folder}/{name}"),
+        _ => name.to_string(),
+    }
+}
+
+/// One view's pictures: before the change, then each result in order.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct ShotView {
+    pub what: String,
+    pub before: Option<String>,
+    pub versions: Vec<String>,
+}
+
+impl ShotView {
+    /// Every picture, oldest first: the order the viewer steps through.
+    pub fn all(&self) -> Vec<String> {
+        self.before.iter().chain(self.versions.iter()).cloned().collect()
+    }
+}
+
+/// A task's screenshots as the panel lays them out: each view with its history, then the
+/// pictures whose names place them in no view.
+pub fn shot_views(shots: &[String]) -> (Vec<ShotView>, Vec<String>) {
+    let (mut views, mut alone): (Vec<ShotView>, Vec<String>) = (Vec::new(), Vec::new());
+    let mut numbered: Vec<(usize, u32, String)> = Vec::new();
+    for shot in shots {
+        let Some((what, stage)) = shot_place(shot) else {
+            alone.push(shot.clone());
+            continue;
+        };
+        let at = views.iter().position(|v| v.what == what).unwrap_or_else(|| {
+            views.push(ShotView { what, ..Default::default() });
+            views.len() - 1
+        });
+        match stage {
+            ShotStage::Before => views[at].before = Some(shot.clone()),
+            ShotStage::Version(n) => numbered.push((at, n, shot.clone())),
+        }
+    }
+    numbered.sort_by_key(|(at, n, _)| (*at, *n));
+    for (at, _, shot) in numbered {
+        views[at].versions.push(shot);
+    }
+    (views, alone)
+}
+
+/// The files under an artifacts/ folder, three folders deep at most and eighty at most. Links
+/// are skipped: a link could name anything on the disk.
+pub fn read_files(folder: &std::path::Path) -> Vec<String> {
+    fn walk(dir: &std::path::Path, depth: u32, out: &mut Vec<String>) {
+        let mut entries: Vec<std::fs::DirEntry> = std::fs::read_dir(dir).map(|d| d.flatten().collect()).unwrap_or_default();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let Ok(kind) = e.file_type() else { continue };
+            if out.len() >= 80 || e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if kind.is_file() {
+                out.push(e.path().to_string_lossy().into_owned());
+            } else if kind.is_dir() && depth < 3 {
+                walk(&e.path(), depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(folder, 1, &mut out);
+    out
+}
+
+/// The models `coop models` lists, by agent in lower case. It prints each agent's name on a
+/// line of its own and the models under it, indented and joined by " · ".
+pub fn parse_models(text: &str) -> std::collections::HashMap<String, Vec<String>> {
+    let mut out: std::collections::HashMap<String, Vec<String>> = Default::default();
+    let mut agent: Option<String> = None;
+    for line in text.lines() {
+        if line.starts_with("  ") {
+            if let Some(a) = &agent {
+                out.entry(a.clone()).or_default().extend(line.split(" · ").map(|m| m.trim().to_string()).filter(|m| !m.is_empty()));
+            }
+        } else {
+            let t = line.trim();
+            agent = (!t.is_empty() && !t.contains(' ')).then(|| t.to_lowercase());
+        }
+    }
+    out
+}
+
+/// What `coop net blocked <host> --json` says about one host: why each attempt was refused, and
+/// the entry to add to the project's file to allow it, when the record proves one.
+#[derive(Default, Clone)]
+pub struct Blocked {
+    pub host: String,
+    /// How many times, and coop's sentence for why.
+    pub causes: Vec<(u64, String)>,
+    pub fix: Option<BlockedFix>,
+    /// coop's reason when it could not answer. Nothing else is set then.
+    pub failed: String,
+}
+
+#[derive(Default, Clone)]
+pub struct BlockedFix {
+    pub file: String,
+    pub key: String,
+    pub yaml: String,
+    /// The record shows only a lookup, so the rule assumes TLS on port 443.
+    pub likely: bool,
+}
+
+pub fn parse_blocked_json(text: &str) -> Blocked {
+    use serde_json::Value;
+    let v: Value = serde_json::from_str(text).unwrap_or_default();
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let causes = v.get("causes").and_then(Value::as_array).into_iter().flatten().map(|c| (c.get("count").and_then(Value::as_u64).unwrap_or(1), c.get("explanation").map(|e| s(e, "message")).unwrap_or_default())).collect();
+    let fix = v.get("fix").map(|f| BlockedFix { file: s(f, "file"), key: s(f, "key"), yaml: s(f, "yaml"), likely: f.get("likely").and_then(Value::as_bool).unwrap_or(false) });
+    Blocked { host: s(&v, "host"), causes, fix, failed: String::new() }
+}
+
+/// `coop models --json`: each agent's models.
+pub fn parse_models_json(text: &str) -> std::collections::HashMap<String, Vec<String>> {
+    let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    v.get("agents").and_then(|a| a.as_array()).into_iter().flatten().filter_map(|a| {
+        let name = a.get("agent")?.as_str()?.to_string();
+        let models = a.get("models")?.as_array()?.iter().filter_map(|m| m.as_str().map(String::from)).collect();
+        Some((name, models))
+    }).collect()
+}
+
+/// `coop presets --json`: the names of the presets that load, sorted.
+pub fn parse_presets_json(text: &str) -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let mut names: Vec<String> = v.get("presets").and_then(|p| p.as_array()).into_iter().flatten().filter(|p| p.get("error").is_none()).filter_map(|p| p.get("name")?.as_str().map(String::from)).collect();
+    names.sort();
+    names
+}
+
+/// A run's target as coop reads it: agent[:model][/effort][@account].
+pub fn run_spec(agent: &str, model: Option<&str>, effort: Option<&str>, account: Option<&str>) -> String {
+    let mut out = agent.to_string();
+    if let Some(m) = model {
+        out.push_str(&format!(":{m}"));
+    }
+    if let Some(e) = effort {
+        out.push_str(&format!("/{e}"));
+    }
+    if let Some(a) = account {
+        out.push_str(&format!("@{a}"));
+    }
+    out
+}
+
+/// "12 KB" for a file's size.
+pub fn fmt_size(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 20 => format!("{:.1} MB", b as f64 / (1u64 << 20) as f64),
+        b if b >= 1 << 10 => format!("{} KB", b >> 10),
+        b => format!("{b} B"),
+    }
+}
+
+/// The pictures under a screenshots/ folder: the files in it, and the files of each view's
+/// folder in it. Links are skipped: a link could name anything on the disk.
+pub fn read_shots(folder: &std::path::Path) -> Vec<String> {
+    let pictures = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(dir).map(|d| d.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path()).filter(|p| is_image(&p.to_string_lossy())).collect()).unwrap_or_default()
+    };
+    let mut shots = pictures(folder);
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            shots.extend(pictures(&entry.path()));
+        }
+    }
+    let mut shots: Vec<String> = shots.into_iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    shots.sort();
+    shots
+}
+
+/// A task file that lists its attachments under a heading, for the agent that reads it.
+pub fn with_attachments(task_md: &str, files: &[String]) -> String {
+    let mut out = task_md.trim_end().to_string();
+    out.push_str("\n\n## Attachments\n\n");
+    for f in files {
+        out.push_str(&format!("- `{f}`\n"));
+    }
+    out
+}
+
+/// A label as a header can hold it: lower case, words joined by dashes.
+pub fn label_name(typed: &str) -> String {
+    typed.trim().to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect::<String>().trim_matches('-').to_string()
+}
+
+/// A moment as local days since 1970, with the time of day as its fraction.
+pub fn day_frac(at: SystemTime) -> f64 {
+    let unix = at.duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    (unix + utc_offset() as f64) / 86400.0
+}
+
+/// The local day number of a "2026-12-08" date.
+pub fn day_of(ymd: &str) -> Option<i64> {
+    let part = |a: usize, b: usize| ymd.get(a..b).and_then(|v| v.parse::<i64>().ok());
+    Some(days_from_civil(part(0, 4)?, part(5, 7)?, part(8, 10)?))
+}
+
+/// "Dec 8" for a local day number, and its weekday with Monday as 0.
+pub fn fmt_daynum(day: i64) -> (String, i64) {
+    let (_, m, d) = civil_from_days(day);
+    (format!("{} {d}", MONTHS[(m - 1).clamp(0, 11) as usize]), (day + 3).rem_euclid(7))
+}
+
+/// A fork name made from a task id: its words without the date, short enough to type.
+pub fn fork_name(task_id: &str) -> String {
+    let words = if task_id.len() > 11 && task_id.as_bytes()[4] == b'-' { &task_id[11..] } else { task_id };
+    let name: String = words.chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').take(28).collect();
+    name.trim_matches('-').to_string()
+}
+
+/// How the Tasks board is arranged: a column per state, per project or per label.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TaskGroup {
+    State,
+    Project,
+    Label,
+    /// Not a grouping of the board: the tasks drawn along a time axis.
+    Timeline,
+}
