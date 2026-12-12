@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -57,7 +58,7 @@ func TestHostWaitSelectionAndDisplay(t *testing.T) {
 			root := t.TempDir()
 			item := hostTask(t, root, state, "alpha")
 			taskForLease(t, root, StateTodo, "zeta")
-			if _, candidates, _, err := forkAssignmentCandidates([]string{root}); err != nil || len(candidates) != 1 || candidates[0].Item.ID != "zeta" {
+			if _, candidates, _, err := forkAssignmentCandidates([]string{root}, forkspace.Identity{}); err != nil || len(candidates) != 1 || candidates[0].Item.ID != "zeta" {
 				t.Fatalf("fork candidates: %+v %v", candidates, err)
 			}
 			got, err := AssignLoopTaskOnly([]string{root}, testLeaseOwner(), "")

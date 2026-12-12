@@ -61,10 +61,10 @@ func validateForkAssignmentRequest(request ForkAssignmentRequest) error {
 	return nil
 }
 
-// forkAssignmentCandidates lists the tasks a fork may take from hosts, its queues in the order they are
+// forkAssignmentCandidates lists the tasks fork may take from hosts, its queues in the order they are
 // configured, in the order coop loop claims them: tasks in progress first, then todo tasks by a person's
 // priority, each in queue order and then folder order.
-func forkAssignmentCandidates(hosts []string) (owned, unowned []QueuedTask, foreign bool, err error) {
+func forkAssignmentCandidates(hosts []string, fork forkspace.Identity) (owned, unowned []QueuedTask, foreign bool, err error) {
 	index := queueIndex{}
 	for _, root := range hosts {
 		items, readErr := ReadTaskTree(root)
@@ -78,8 +78,17 @@ func forkAssignmentCandidates(hosts []string) (owned, unowned []QueuedTask, fore
 			if item.State != StateInProgress && item.State != StateTodo {
 				continue
 			}
-			// A person's or an agent's claim made on an earlier folder of the task is still theirs.
+			// A person's or an agent's claim made on an earlier folder of the task is still theirs. A
+			// fork's assignment there is refused (staleClaimError): no fork may take the task until
+			// deleting that fork ends it, and the other tasks stay free, as the plain loop skips it.
+			// The fork it names stops instead: draining past its own task would send it to review
+			// without that task's work.
 			record, ok, _, readErr := claimOf(readTaskOwnerRecordOf(root, item))
+			var stale *staleClaimError
+			if errors.As(readErr, &stale) && (stale.record.Fork == nil || stale.record.Fork.Fork != fork) {
+				foreign = true
+				continue
+			}
 			if readErr != nil {
 				return nil, nil, false, fmt.Errorf("read owner record for task %s: %w", item.ID, readErr)
 			}
@@ -206,7 +215,7 @@ func AssignForkTask(hosts []string, request ForkAssignmentRequest) (ForkAssignme
 		}
 	}
 	for attempt := 0; attempt < maxLeaseRescans; attempt++ {
-		owned, unowned, foreign, err := forkAssignmentCandidates(hosts)
+		owned, unowned, foreign, err := forkAssignmentCandidates(hosts, request.Fork)
 		if err != nil {
 			return ForkAssignment{}, err
 		}

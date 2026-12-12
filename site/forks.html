@@ -484,6 +484,10 @@ they recorded is deleted with the fork. The task&#39;s <code>log.md</code> lists
 returned task&#39;s <code>state.md</code> no longer describes the discarded work as done. Check <code>coop fork ls</code> and
 <code>coop fork review</code> before you discard a fork. On <code>coop fork merge</code>, <code>--force</code> has a different
 effect, which <a href="#land-it">Land it</a> explains.</p>
+<p>A task whose folder was deleted after the fork took it stays assigned to the fork, also when the
+task is added to the queue again. Other forks and <code>coop loop</code> skip the task, and <code>coop tasks</code>
+commands on it refuse and name <code>coop fork rm &lt;name&gt; --force</code>. Only that command ends the assignment:
+it deletes the fork and leaves any new folder of the task as it is.</p>
 <p><code>--force</code> stops the fork&#39;s background loop, but any other box of the fork that is open or waits for
 cleanup, such as an editor session&#39;s, makes <code>rm</code> refuse even with <code>--force</code>. The refusal names the
 <code>coop stop</code> command for each box. A fork folder that holds nothing but empty folders counts as

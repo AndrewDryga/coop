@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -99,7 +100,7 @@ func TestTheLoopAndForksSkipATaskBeforeItsTime(t *testing.T) {
 	writeTaskFile(t, filepath.Join(root, StateTodo, "zeta-ready", "task.md"), "# Ready\n- [ ] work\n")
 	clockAt(t, notBeforeAt.Add(-time.Hour))
 
-	if _, unowned, _, err := forkAssignmentCandidates([]string{root}); err != nil || len(unowned) != 1 || unowned[0].Item.ID != "zeta-ready" {
+	if _, unowned, _, err := forkAssignmentCandidates([]string{root}, forkspace.Identity{}); err != nil || len(unowned) != 1 || unowned[0].Item.ID != "zeta-ready" {
 		t.Fatalf("fork candidates before the time = %+v, %v; want only zeta-ready", unowned, err)
 	}
 	assignment, err := AssignLoopTaskOnly([]string{root}, testLeaseOwner(), "")
@@ -134,7 +135,7 @@ func TestTheLoopAndForksSkipATaskBeforeItsTime(t *testing.T) {
 	}
 
 	clockAt(t, notBeforeAt)
-	if _, unowned, _, err := forkAssignmentCandidates([]string{root}); err != nil || len(unowned) != 1 || unowned[0].Item.ID != "alpha-early" {
+	if _, unowned, _, err := forkAssignmentCandidates([]string{root}, forkspace.Identity{}); err != nil || len(unowned) != 1 || unowned[0].Item.ID != "alpha-early" {
 		t.Fatalf("fork candidates at the time = %+v, %v; want alpha-early", unowned, err)
 	}
 	due, err := AssignLoopTaskOnly([]string{root}, testLeaseOwner(), "")

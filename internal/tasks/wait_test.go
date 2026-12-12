@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
 // lintedTask writes a task.md lint has nothing to say about, waiting for waitsOn when it is set.
@@ -322,7 +324,7 @@ func TestForkSchedulerSkipsAWaitingTask(t *testing.T) {
 	root := t.TempDir()
 	writeTaskFile(t, filepath.Join(root, StateTodo, "alpha-docs", "task.md"), "---\nwaits_on: zeta-bridge\n---\n# Docs\n")
 	writeTaskFile(t, filepath.Join(root, StateTodo, "zeta-bridge", "task.md"), "# Bridge\n")
-	_, unowned, _, err := forkAssignmentCandidates([]string{root})
+	_, unowned, _, err := forkAssignmentCandidates([]string{root}, forkspace.Identity{})
 	if err != nil || len(unowned) != 1 || unowned[0].Item.ID != "zeta-bridge" {
 		t.Fatalf("fork candidates = %+v, %v", unowned, err)
 	}

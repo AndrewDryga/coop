@@ -22,7 +22,7 @@ import (
 type ForkTaskStateSummary struct {
 	Assignments       int      `json:"assignments"`
 	AssignedTasks     []string `json:"assigned_tasks,omitempty"` // their task IDs, so a refusal can name them
-	ReplacedTasks     []string `json:"replaced_tasks,omitempty"` // of those, the tasks whose folder was made again since
+	DeletedTasks      []string `json:"deleted_tasks,omitempty"`  // of those, the tasks whose assigned folder was deleted since, or replaced
 	Candidate         bool     `json:"candidate"`
 	CandidatePhase    string   `json:"candidate_phase,omitempty"`
 	CandidateRound    uint64   `json:"candidate_round,omitempty"`
@@ -114,12 +114,21 @@ func ReadForkTaskStateSummary(repo string, identity forkspace.Identity) (ForkTas
 	var pending []string
 	for _, index := range indexes {
 		owner, err := ownerForProposalIndex(index)
-		if earlier, ok := earlierFolderAssignment(index, err); ok {
-			// The task's folder was made again after the fork took it. The assignment still counts,
-			// and its proposals too, until deleting the fork ends it (discardReplacedForkAssignment).
+		if earlier, ok := deletedFolderAssignment(index, err); ok {
+			// The task's folder, or its whole queue, was deleted after the fork took it, and may have
+			// been made again. The assignment still counts, and its proposals too, until deleting the
+			// fork ends it (endForkAssignment).
 			owner, err = *earlier.Fork, nil
 			if assignedFolderReplacedNow(index) {
-				summary.ReplacedTasks = append(summary.ReplacedTasks, index.Task.Ref.ID)
+				summary.DeletedTasks = append(summary.DeletedTasks, index.Task.Ref.ID)
+			}
+		} else if err != nil && taskFolderDeleted(index) {
+			// The folder is gone and the owner record is gone too, or another assignment's: this
+			// assignment holds nothing in the queue, and deleting the fork ends it alone
+			// (discardForkAssignment). Its proposals are still in its outbox.
+			if _, _, readErr := readTaskOwnerRecordUnvalidated(index.CanonicalRoot, index.Task.Ref.ID); readErr == nil {
+				owner, err = ForkTaskOwner{Fork: index.Fork, AssignmentID: index.AssignmentID, Projection: index.Projection, BaselineHead: index.BaselineHead}, nil
+				summary.DeletedTasks = append(summary.DeletedTasks, index.Task.Ref.ID)
 			}
 		}
 		if err != nil {
@@ -163,7 +172,7 @@ func ReadForkTaskStateSummary(repo string, identity forkspace.Identity) (ForkTas
 			return ForkTaskStateSummary{}, err
 		}
 	}
-	sort.Strings(summary.ReplacedTasks)
+	sort.Strings(summary.DeletedTasks)
 	sort.Strings(pending)
 	summary.PendingProposals = len(pending)
 	if err := write("pending-proposals", pending); err != nil {
@@ -427,7 +436,14 @@ func discardForkAssignment(repo string, identity forkspace.Identity, index ForkA
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("discard assignment %s: canonical task is missing", index.AssignmentID)
+		// The task's folder, or its whole queue, was deleted after the fork took it and is not there
+		// now: nothing goes back to the queue, and the assignment ends as one on a folder made again
+		// does.
+		record, recorded, err := readTaskOwnerRecordUnvalidated(root, id)
+		if err != nil {
+			return fmt.Errorf("discard assignment %s: %w", index.AssignmentID, err)
+		}
+		return endForkAssignment(repo, index, authority, recorded && isForkAssignment(record, index))
 	}
 	replaced, err := assignedFolderReplaced(index, item)
 	if err != nil {
@@ -487,25 +503,34 @@ func discardForkAssignment(repo string, identity forkspace.Identity, index ForkA
 // discardReplacedForkAssignment ends an assignment whose task folder, or whole queue, was deleted and
 // made again after the fork took it. The folder there now is another instance of the task, which the
 // fork never owned, so it stays as it is. The owner record goes only while it is still this exact
-// assignment on the earlier folder (earlierFolderAssignment), with the completion receipt of that
-// time, cleared first so a replay after a crash between the two still clears it; a claim on the
-// folder there now is left alone. Deleting the fork is the one way such an assignment ends: every
-// other command refuses it.
+// assignment on the earlier folder (earlierFolderAssignment); a claim on the folder there now is
+// left alone. Deleting the fork is the one way such an assignment ends: every other command refuses
+// it.
 func discardReplacedForkAssignment(repo string, index ForkAssignmentIndex, authority *os.File, ownerLock *taskOwnerLock) error {
 	record, owned, err := ownerLock.Read()
 	if _, ours := earlierFolderAssignment(index, err); ours {
-		if err := clearLeaseCompletionReceipt(authority); err != nil {
-			return err
-		}
-		if err := removeTaskOwnerRecordFile(index.CanonicalRoot, index.Task.Ref.ID); err != nil {
-			return err
-		}
+		return endForkAssignment(repo, index, authority, true)
 	} else if owned && record.Kind == TaskOwnerFork && record.Fork != nil && record.Fork.AssignmentID == index.AssignmentID {
 		// The folder read as this assignment's own a moment after it read as another: its identity
 		// file came back. Removing the index alone would leave the task owned by a deleted fork.
 		return errors.New("canonical task owner changed during fork discard")
 	} else if err != nil && !errors.As(err, new(*staleClaimError)) {
 		return err
+	}
+	return endForkAssignment(repo, index, authority, false)
+}
+
+// endForkAssignment removes index and, when ours, first the owner record, which is still this
+// assignment's, with the completion receipt of that time, cleared first so a replay after a crash
+// between the two still clears it.
+func endForkAssignment(repo string, index ForkAssignmentIndex, authority *os.File, ours bool) error {
+	if ours {
+		if err := clearLeaseCompletionReceipt(authority); err != nil {
+			return err
+		}
+		if err := removeTaskOwnerRecordFile(index.CanonicalRoot, index.Task.Ref.ID); err != nil {
+			return err
+		}
 	}
 	return RemoveForkAssignmentIndex(repo, index)
 }
@@ -514,15 +539,39 @@ func discardReplacedForkAssignment(repo string, index ForkAssignmentIndex, autho
 // folder of the task (staleClaimError) and it is still exactly this assignment.
 func earlierFolderAssignment(index ForkAssignmentIndex, err error) (TaskOwnerRecord, bool) {
 	var stale *staleClaimError
-	if !errors.As(err, &stale) {
+	if !errors.As(err, &stale) || !isForkAssignment(stale.record, index) {
 		return TaskOwnerRecord{}, false
 	}
-	record := stale.record
-	if record.Kind != TaskOwnerFork || record.Fork == nil || record.Fork.Fork != index.Fork ||
-		record.Fork.AssignmentID != index.AssignmentID || record.Task == nil || !sameTaskInstance(*record.Task, index.Task) {
+	return stale.record, true
+}
+
+// deletedFolderAssignment is earlierFolderAssignment, and also returns the owner record of index when
+// its task is in no folder of its queue now (an owner read refuses that as a missing task) and the
+// record is still exactly this assignment.
+func deletedFolderAssignment(index ForkAssignmentIndex, err error) (TaskOwnerRecord, bool) {
+	if record, ok := earlierFolderAssignment(index, err); ok || err == nil {
+		return record, ok
+	}
+	if !taskFolderDeleted(index) {
+		return TaskOwnerRecord{}, false
+	}
+	record, ok, readErr := readTaskOwnerRecordUnvalidated(index.CanonicalRoot, index.Task.Ref.ID)
+	if readErr != nil || !ok || !isForkAssignment(record, index) {
 		return TaskOwnerRecord{}, false
 	}
 	return record, true
+}
+
+// taskFolderDeleted says whether index's task is in no folder of its queue now.
+func taskFolderDeleted(index ForkAssignmentIndex) bool {
+	_, exists, err := CurrentTask(index.CanonicalRoot, index.Task.Ref.ID)
+	return err == nil && !exists
+}
+
+// isForkAssignment says whether record is exactly the owner record of index's assignment.
+func isForkAssignment(record TaskOwnerRecord, index ForkAssignmentIndex) bool {
+	return record.Kind == TaskOwnerFork && record.Fork != nil && record.Fork.Fork == index.Fork &&
+		record.Fork.AssignmentID == index.AssignmentID && record.Task != nil && sameTaskInstance(*record.Task, index.Task)
 }
 
 // assignedFolderReplaced says whether item, the folder of index's task there now, is another folder

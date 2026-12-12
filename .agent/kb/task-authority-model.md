@@ -185,16 +185,24 @@ notes the replacement in `log.md`. The record is never written back on the new f
 (`writeTaskOwnerRecord` refuses a record that names another instance), so session adoption skips it
 and an unblock rollback leaves it cleared. A fork's record stays refused, because its projection
 names that folder, and the host task commands name the one way out (`earlierForkRefusal`,
-`cmd.go`): `coop fork rm <fork> --force`. The fork's state still counts the assignment and its
-proposals (`ReadForkTaskStateSummary`), naming it in `ReplacedTasks` so `coop fork rm` offers no
-`--loop` for it and does not promise to return it. Its journaled discard ends it
-(`discardReplacedForkAssignment`, `discard.go`): the record goes only while it is still that exact
-assignment, the folder there now stays as it is, and the index goes. Whether the folder was
-replaced is judged by `assignedFolderReplaced`: the assigned folder whose identity file alone was
-deleted (same inode) is still the assigned folder, and goes back to todo unticked like any other. A
+`cmd.go`): `coop fork rm <fork> --force`. Another fork's assignment scan
+(`forkAssignmentCandidates`) skips that task as held, as the plain loop's `skipOwnedCandidate` does;
+it once failed the whole scan, so no fork took any task. The fork's state still counts the
+assignment and its proposals (`ReadForkTaskStateSummary`, through `deletedFolderAssignment`),
+naming it in `DeletedTasks` so `coop fork rm` offers no `--loop` for it and does not promise to
+return it. A task whose folder is gone and not added again counts the same way, from the
+unvalidated record. The journaled discard ends either (`discardReplacedForkAssignment`, or the
+missing-task branch of `discardForkAssignment`, both through `endForkAssignment`): the record goes
+only while it is still that exact assignment (`isForkAssignment`), any folder there now stays as it
+is, and the index goes. Whether the folder was replaced is judged by `assignedFolderReplaced`: the
+assigned folder whose identity file alone was deleted (same inode) is still the assigned folder,
+and goes back to todo unticked like any other. A whole queue deleted and not added again still
+stops `coop fork rm`: the record's key (`LeaseAuthorityKey`) resolves the queue's real path, which
+is gone. The fork's own loop stops on such an assignment too, in `recoverForkAssignmentIndexes`. A
 box's task tools refuse it in words that name no host command.
 
 ## Changelog
+- 2026-12-11 — other forks skip a task with a fork's assignment on an earlier folder instead of failing their whole scan; `coop fork rm --force` also ends an assignment whose task folder is gone and not added again; `ReplacedTasks` is now `DeletedTasks` (task 2026-12-11-keep-one-fork-s-leftover-record-from-stopping-ta). Checked assignment.go, discard.go, owner.go, lease.go and forkctl/rm.go.
 - 2026-12-11 — a fork's assignment on an earlier folder of its task now ends when the fork is deleted (`discardReplacedForkAssignment`); the host task commands name `coop fork rm <fork> --force` and a box still only reads the refusal (task 2026-12-11-let-a-command-clear-a-fork-assignment-whose-task). Checked cmd.go, discard.go, owner.go, session_claim.go and forkctl/rm.go.
 - 2026-12-11 — a claim on an earlier folder of its task (folder or queue deleted by hand and added again) is refused in words by the strict read and judged as the task's claim through `ReadTaskClaim` and `taskOwnerLock.readClaim`; a fork's stays refused (task 2026-12-11-a-claim-left-by-a-deleted-task-folder-blocks-cla). Checked owner.go, identity.go, cmd.go, audit.go, assignment.go, queue.go and session_claim.go.
 - 2026-11-29 — recorded the owner's accepted no-hold policy; checked `ReleaseGoneOwners` and `adoptSessionClaim` against the existing behavior.

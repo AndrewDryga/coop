@@ -810,13 +810,13 @@ func TestForkDestroyDescriptionNamesTaskBlastRadius(t *testing.T) {
 		t.Errorf("service data is always part of the loss: %+v", quiet.Deleted)
 	}
 
-	// A task whose folder was made again since the fork took it does not go back to the queue.
+	// A task whose folder was deleted since the fork took it does not go back to the queue.
 	replaced := ForkDestroyDescription(false, false, false, tasks.ForkTaskStateSummary{
-		Assignments: 3, AssignedTasks: []string{"a", "b", "c"}, ReplacedTasks: []string{"b", "c"},
+		Assignments: 3, AssignedTasks: []string{"a", "b", "c"}, DeletedTasks: []string{"b", "c"},
 	})
 	if !slices.Equal(replaced.Will, []string{"Return 1 assigned task to the project queue.",
-		"End its assignments of 2 tasks whose folders were made again, and leave those folders as they are."}) {
-		t.Errorf("preview with tasks whose folders were made again = %q", replaced.Will)
+		"End its assignments of 2 tasks whose folders were deleted, and leave any new folders of those tasks as they are."}) {
+		t.Errorf("preview with tasks whose folders were deleted = %q", replaced.Will)
 	}
 }
 

@@ -254,6 +254,61 @@ func TestAForkAssignmentOnAnEarlierFolderStaysRefused(t *testing.T) {
 	}
 }
 
+// A fork's assignment on an earlier folder of a task keeps every other fork off that task, and only
+// that task: another fork takes the next one, as the plain loop does, and a fork that finds nothing
+// else has no work. Before, every fork's assignment failed on that record. The assignment stays.
+func TestOtherForksSkipOnlyATaskAssignedToAForkOnAnEarlierFolder(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tasks")
+	repo, _ := assignToForkC(t, root, "a-owned")
+	addAgain(t, root, "a-owned", StateTodo)
+	writeTaskFile(t, filepath.Join(root, StateTodo, "b-next", "task.md"), "# b-next\n")
+	before := ownerRecordBytes(t, root, "a-owned")
+	assign := func(name string) ForkAssignment {
+		t.Helper()
+		workspace, identity := testAssignmentFork(t, repo, name)
+		assignment, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
+			AuthorityRepo: repo, Fork: identity, WorkspaceRoot: workspace, BaselineHead: strings.Repeat("d", 40), LeaseOwner: testLeaseOwner(),
+		})
+		if err != nil {
+			t.Fatalf("fork %s assignment = %v", name, err)
+		}
+		if assignment.Lease != nil {
+			t.Cleanup(func() { _ = assignment.Lease.Release() })
+		}
+		return assignment
+	}
+	if got := assign("d"); got.Outcome != ForkAssignmentSelected || got.Task.Item.ID != "b-next" {
+		t.Fatalf("fork d took %q (%v); want b-next", got.Task.Item.ID, got.Outcome)
+	}
+	if got := assign("e"); got.Outcome != ForkAssignmentExecutorDrained {
+		t.Fatalf("fork e with every task held = %q (%v); want no work", got.Task.Item.ID, got.Outcome)
+	}
+	if after := ownerRecordBytes(t, root, "a-owned"); !slices.Equal(before, after) {
+		t.Fatalf("the other forks changed fork c's assignment:\n%s\nwant\n%s", after, before)
+	}
+	if current, _ := mustCurrentTask(t, root, "a-owned"); current.State != StateTodo {
+		t.Fatalf("the other forks moved the task to %s", current.State)
+	}
+}
+
+// The fork named by an assignment a read refuses as one on an earlier folder stops, where the other
+// forks skip that task: draining past it would send its loop to review without that task's work.
+// Here the identity file of its assigned folder was deleted.
+func TestAForkStopsOnItsOwnAssignmentOnAnEarlierFolder(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tasks")
+	repo, identity := assignToForkC(t, root, "owned")
+	writeTaskFile(t, filepath.Join(root, StateTodo, "next", "task.md"), "# next\n")
+	removeAllForTest(t, filepath.Join(root, StateInProgress, "owned", TaskIdentityFile))
+	if _, _, _, err := forkAssignmentCandidates([]string{root}, identity); err == nil || !strings.Contains(err.Error(), "earlier folder") {
+		t.Fatalf("fork c's candidates = %v; want its own assignment refused", err)
+	}
+	_, other := testAssignmentFork(t, repo, "d")
+	_, unowned, foreign, err := forkAssignmentCandidates([]string{root}, other)
+	if err != nil || !foreign || len(unowned) != 1 || unowned[0].Item.ID != "next" {
+		t.Fatalf("fork d's candidates = %v, %v, %v; want next, with owned skipped", unowned, foreign, err)
+	}
+}
+
 // Every host command on a task a fork was assigned on an earlier folder refuses it and names the one
 // command that ends that assignment: deleting the fork. The assignment stays.
 func TestTaskCommandsOnAForkAssignmentOnAnEarlierFolderNameForkRm(t *testing.T) {
@@ -346,7 +401,7 @@ func TestDeletingTheForkEndsItsAssignmentOnAnEarlierFolder(t *testing.T) {
 				}
 				writeForkProposal(t, *record.Fork, testForkProposal(strings.Repeat("d", 32), "Found on the way"))
 				if summary, err := ReadForkTaskStateSummary(repo, identity); err != nil || !slices.Equal(summary.AssignedTasks, []string{"owned"}) ||
-					!slices.Equal(summary.ReplacedTasks, []string{"owned"}) || summary.PendingProposals != 1 {
+					!slices.Equal(summary.DeletedTasks, []string{"owned"}) || summary.PendingProposals != 1 {
 					t.Fatalf("fork task state before the discard = %+v, %v; want owned, replaced, with its proposal", summary, err)
 				}
 			}
@@ -384,6 +439,88 @@ func TestDeletingTheForkEndsItsAssignmentOnAnEarlierFolder(t *testing.T) {
 	}
 }
 
+// A task whose folder was deleted after the fork took it and not added again is still the fork's
+// assignment, with its proposals, and deleting the fork ends it like one on an earlier folder: the
+// record and the index go, and no folder is made. Before, the fork's summary failed with "owned task
+// is missing from its canonical queue" and its discard with "canonical task is missing". Only that
+// exact assignment's record goes: when the record is gone, or another assignment's, the summary
+// still counts the task as deleted, so `coop fork rm --force` reaches the discard, which then ends
+// the index alone.
+func TestDeletingTheForkEndsItsAssignmentOfADeletedTask(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		forge func(*TaskOwnerRecord) // the record names another assignment, or another task instance
+		queue bool                   // every state folder was deleted, not only the task folder
+		gone  bool                   // the owner record was deleted too
+	}{
+		{name: "task folder deleted"},
+		{name: "state folders deleted", queue: true},
+		{name: "record of another assignment", forge: func(r *TaskOwnerRecord) { r.Fork.AssignmentID = newAssignmentID() }},
+		{name: "record of another task instance", forge: func(r *TaskOwnerRecord) { r.Task.Ref.TaskID = newDurableIdentity() }},
+		{name: "record gone", gone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "tasks")
+			repo, identity := assignToForkC(t, root, "owned")
+			record, _, err := readTaskOwnerRecordUnvalidated(root, "owned")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeForkProposal(t, *record.Fork, testForkProposal(strings.Repeat("e", 32), "Found on the way"))
+			removeAllForTest(t, filepath.Join(root, StateInProgress, "owned"))
+			if tc.queue {
+				for _, state := range TaskStates {
+					removeAllForTest(t, filepath.Join(root, state))
+				}
+			}
+			forged := tc.forge != nil
+			if forged {
+				tc.forge(&record)
+				writeOwnerRecordForTest(t, root, record)
+			}
+			if tc.gone {
+				if err := removeTaskOwnerRecordFile(root, "owned"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if summary, err := ReadForkTaskStateSummary(repo, identity); err != nil || !slices.Equal(summary.AssignedTasks, []string{"owned"}) ||
+				!slices.Equal(summary.DeletedTasks, []string{"owned"}) || summary.PendingProposals != 1 {
+				t.Fatalf("fork task state before the discard = %+v, %v; want owned, deleted, with its proposal", summary, err)
+			}
+			var before []byte
+			if !tc.gone {
+				before = ownerRecordBytes(t, root, "owned")
+			}
+
+			if err := DiscardForkTaskStateLocked(repo, identity); err != nil {
+				t.Fatalf("discard = %v", err)
+			}
+			if indexes, problems := IndexedForkAssignments(repo, identity); len(indexes) != 0 || len(problems) != 0 {
+				t.Fatalf("fork index after the discard = %+v, %v; want none", indexes, problems)
+			}
+			if _, ok, err := CurrentTask(root, "owned"); err != nil || ok {
+				t.Fatalf("the task after the discard = %v, %v; want no folder made", ok, err)
+			}
+			if forged {
+				if after := ownerRecordBytes(t, root, "owned"); !slices.Equal(before, after) {
+					t.Fatalf("the discard removed a record of another assignment:\n%s", after)
+				}
+				return
+			}
+			if active, err := ForkTaskState(repo, identity); err != nil || active {
+				t.Fatalf("fork task state after the discard = %v, %v; want none", active, err)
+			}
+			if _, ok, err := readTaskOwnerRecordUnvalidated(root, "owned"); err != nil || ok {
+				t.Fatalf("the fork's assignment after the discard = %v, %v; want it gone", ok, err)
+			}
+			writeTaskFile(t, filepath.Join(root, StateTodo, "owned", "task.md"), "# owned\n")
+			if code, err := CmdTasksFolder("", root, []string{"claim", "owned"}); code != 0 || err != nil {
+				t.Fatalf("claim of the task added again after the discard = %d, %v", code, err)
+			}
+		})
+	}
+}
+
 // The assigned folder whose identity file was deleted reads as an earlier folder, but it is still the
 // folder the fork's work ticked: deleting the fork returns it to the queue like any other, unticked.
 func TestDeletingTheForkReturnsItsFolderWhoseIdentityFileWasDeleted(t *testing.T) {
@@ -395,7 +532,7 @@ func TestDeletingTheForkReturnsItsFolderWhoseIdentityFileWasDeleted(t *testing.T
 	if _, _, err := ReadTaskOwnerRecord(root, "owned"); err == nil || !strings.Contains(err.Error(), "earlier folder") {
 		t.Fatalf("the record without its identity file = %v; want it read as on an earlier folder", err)
 	}
-	if summary, err := ReadForkTaskStateSummary(repo, identity); err != nil || !slices.Equal(summary.AssignedTasks, []string{"owned"}) || len(summary.ReplacedTasks) != 0 {
+	if summary, err := ReadForkTaskStateSummary(repo, identity); err != nil || !slices.Equal(summary.AssignedTasks, []string{"owned"}) || len(summary.DeletedTasks) != 0 {
 		t.Fatalf("fork task state = %+v, %v; want owned, not replaced", summary, err)
 	}
 	if err := DiscardForkTaskStateLocked(repo, identity); err != nil {
