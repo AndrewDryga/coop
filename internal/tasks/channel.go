@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -400,14 +401,19 @@ type Decision struct {
 
 // RenderDecision is the decision.md body for a filled-in request, with the Resolution line left for
 // the human. The question is the heading, so `coop tasks decisions` lists the question itself, not
-// the task's title. Separate from the write so a caller can ask "is the file already exactly this
-// request?" without writing anything (see saveRequestedDecision).
+// the task's title.
 func RenderDecision(id string, d Decision) string {
+	return fmt.Sprintf("<!-- Explain each choice and your recommendation. A human supplies the answers.\n"+
+		"     To answer the first open question:   coop tasks unblock %s \"<answer>\"\n"+
+		"     To answer question n:                coop tasks unblock %s --question <n> \"<answer>\" -->\n\n", id, id) +
+		renderDecisionSection(id, d)
+}
+
+// renderDecisionSection is one question's section of decision.md, from its "# Decision:" heading to
+// its Resolution line. AddDecision appends one to a file whose questions are still open.
+func renderDecisionSection(id string, d Decision) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<!-- Explain the choice and your recommendation. A human supplies the answer.\n"+
-		"     To save the answer and return this task to todo:\n"+
-		"     coop tasks unblock %s \"<answer>\" -->\n\n", id)
-	fmt.Fprintf(&b, "# Decision: %s\n\n**Blocks:** this task (%s).\n\n**Why it is blocked:** %s\n\n**Options:**\n\n", d.Question, id, d.Why)
+	fmt.Fprintf(&b, "%s %s\n\n**Blocks:** this task (%s).\n\n**Why it is blocked:** %s\n\n**Options:**\n\n", decisionHeading, d.Question, id, d.Why)
 	for _, option := range d.Options {
 		fmt.Fprintf(&b, "- %s\n", option)
 	}
@@ -415,24 +421,56 @@ func RenderDecision(id string, d Decision) string {
 	return b.String()
 }
 
-// CheckDecision refuses text that would forge the human's answer. The Resolution line is the
-// human's alone: a question, option or recommendation carrying one would make its own decision read
-// as answered — in `coop tasks`, to `coop tasks unblock`, and to the refusal that protects a real
-// answer. Callers check BEFORE they move a task, so a refused request changes nothing.
+// CheckDecision refuses text that would forge the human's answer or the file's structure. The
+// Resolution line is the human's alone: a question, option or recommendation carrying one would make
+// its own decision read as answered — in `coop tasks`, to `coop tasks unblock`, and to the refusal
+// that protects a real answer. A "# Decision:" line would start a question of its own, taking the
+// Resolution line of the question it sits in, and any other heading would show a person a question
+// or section that is not there. An HTML comment marker could hide a line, a Resolution line
+// included, from the person reading the rendered file. Callers check BEFORE they move a task, so a
+// refused request changes nothing.
 func CheckDecision(d Decision) error {
 	for _, text := range append([]string{d.Question, d.Why, d.Recommendation}, d.Options...) {
-		for _, line := range strings.Split(text, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), decisionResolutionPrefix) {
+		if strings.Contains(text, "<!--") || strings.Contains(text, "-->") {
+			return errors.New("a decision's text cannot carry an HTML comment marker (<!-- or -->) — a comment hides text from the person who reads it")
+		}
+		for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
+			switch {
+			case strings.HasPrefix(strings.TrimSpace(line), decisionResolutionPrefix):
 				return fmt.Errorf("a decision's text cannot carry a %s line — that line is the human's answer", decisionResolutionPrefix)
+			case strings.HasPrefix(strings.TrimSpace(line), decisionHeading):
+				return fmt.Errorf("a decision's text cannot carry a %s line — that line starts a question of its own", decisionHeading)
+			case markdownHeadingLine.MatchString(line):
+				return errors.New("a decision's text cannot carry a Markdown heading line — it would show a section that is not there")
 			}
 		}
 	}
 	return nil
 }
 
+// markdownHeadingLine is a line Markdown shows as a heading: up to three spaces, one to six #, then
+// a space or the end of the line.
+var markdownHeadingLine = regexp.MustCompile(`^\s{0,3}#{1,6}(\s|$)`)
+
+// EscapeDecisionMarkup is text Coop quotes into a decision it writes itself, such as a reviewer's
+// finding, an error or a task title, so that it passes CheckDecision and reads the same: a backslash
+// goes into each HTML comment marker and before a line's leading #, and a Markdown view hides it.
+func EscapeDecisionMarkup(s string) string {
+	// "<!" and not "<!--": in "<!-->" the replaced "<!--" would leave "-->" behind.
+	s = strings.NewReplacer("<!", `<\!`, "-->", `--\>`).Replace(s)
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		if markdownHeadingLine.MatchString(line) {
+			n := strings.IndexByte(line, '#')
+			lines[i] = line[:n] + `\` + line[n:]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // WriteDecision writes a task's decision.md in the shape `coop tasks block` seeds, filled in, with
-// the Resolution line left for the human. An existing decision.md is replaced: a blocked task
-// carries exactly one open question, and `coop tasks unblock` reads the first Resolution it finds.
+// the Resolution line left for the human. An existing decision.md is replaced; AddDecision is the
+// writer that keeps the questions a task already waits on.
 func WriteDecision(taskDir, id string, d Decision) error {
 	if err := CheckDecision(d); err != nil {
 		return err
@@ -445,35 +483,34 @@ func WriteDecision(taskDir, id string, d Decision) error {
 	return AtomicWriteTaskFile(root, "decision.md", []byte(RenderDecision(id, d)))
 }
 
-// ReplaceDecision writes a new decision for a task whose decision.md may already carry a question —
-// answered or not — and never loses it: the old decision goes into log.md, whole, before the new one
-// replaces it. The same request again changes nothing. The earlier ANSWER comes back ("" when there
-// was none) so the caller can say a human had already decided.
-func ReplaceDecision(taskDir, id, title string, d Decision) (earlierAnswer string, err error) {
+// ReplaceDecision writes d as the one question of a task's decision.md, whatever the file asked
+// before, and never loses what it asked: the old file goes into log.md, whole, with any answers,
+// before d replaces it. The same request again changes nothing. Coop's own stops use it, since
+// they start a new round of questions; coop tasks block and a box's tasks_block keep the questions
+// still open (AddDecision).
+func ReplaceDecision(taskDir, id, title string, d Decision) error {
 	if err := CheckDecision(d); err != nil {
-		return "", err
+		return err
 	}
 	root, err := OpenTaskMetadataRoot(taskDir)
 	if err != nil {
-		return "", err
+		return err
 	}
 	body, exists, err := readOptionalTaskMetadataFile(root, "decision.md")
 	log, _, logErr := readOptionalTaskMetadataFile(root, "log.md")
 	root.Close()
 	if err != nil {
-		return "", err
+		return err
 	}
 	if logErr != nil {
-		return "", logErr
+		return logErr
 	}
-	rendered := RenderDecision(id, d)
-	if exists && string(body) == rendered {
-		return "", nil // the same question again: nothing replaced, nothing to archive
+	if exists && string(body) == RenderDecision(id, d) {
+		return nil // the same question again: nothing replaced, nothing to archive
 	}
 	if exists && strings.TrimSpace(string(body)) != "" && string(body) != renderDecisionScaffold(id, title) {
-		earlierAnswer = decisionResolution(string(body))
 		heading := "## Unanswered question, replaced by a new one"
-		if earlierAnswer != "" {
+		if allAnswered(parseDecisions(string(body))) {
 			heading = "## Answered decision, replaced by a new question"
 		}
 		entry := heading + "\n\n> " + strings.ReplaceAll(strings.TrimRight(string(body), "\n"), "\n", "\n> ")
@@ -481,11 +518,11 @@ func ReplaceDecision(taskDir, id, title string, d Decision) (earlierAnswer strin
 		// already ends with is left alone.
 		if !strings.HasSuffix(strings.TrimRight(string(log), "\n"), strings.TrimRight(entry, "\n")) {
 			if err := AppendTaskLogEntry(taskDir, entry); err != nil {
-				return "", err
+				return err
 			}
 		}
 	}
-	return earlierAnswer, WriteDecision(taskDir, id, d)
+	return WriteDecision(taskDir, id, d)
 }
 
 // TaskFileNames are the task-folder files the channel reads back for an agent, in order.

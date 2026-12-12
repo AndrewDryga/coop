@@ -227,7 +227,7 @@ func TestForkLoopKeepsAResumedTaskBlockedWhenItParksAgain(t *testing.T) {
 	var ran, answers []string
 	park := parkingForkPass(t, &ran)
 	a.forkLoopRun = func(spec loop.RunSpec) (int, error) {
-		answer, err := tasks.TaskResolution(filepath.Join(spec.Repo, spec.Queues[0], tasks.StateInProgress, id))
+		answer, err := firstAnswer(filepath.Join(spec.Repo, spec.Queues[0], tasks.StateInProgress, id))
 		if err != nil {
 			t.Errorf("read the fork's copy of the decision: %v", err)
 		}
@@ -368,13 +368,13 @@ func TestTasksUnblockAnswersAForksTaskFromTheForksCheckout(t *testing.T) {
 			if code != 0 || err != nil || !strings.Contains(out, restart) {
 				t.Fatalf("coop tasks unblock in the %s = (%d, %v), want it to answer the task and say %q:\n%s", where, code, err, restart, out)
 			}
-			if got, err := tasks.TaskResolution(filepath.Join(queue, tasks.StateTodo, id)); err != nil || got != answer {
+			if got, err := firstAnswer(filepath.Join(queue, tasks.StateTodo, id)); err != nil || got != answer {
 				t.Errorf("the project's task answer = %q, %v; want it back in todo with %q", got, err, answer)
 			}
-			if got, err := tasks.TaskResolution(filepath.Join(record.Fork.Projection, tasks.StateBlocked, id)); err != nil || got != answer {
+			if got, err := firstAnswer(filepath.Join(record.Fork.Projection, tasks.StateBlocked, id)); err != nil || got != answer {
 				t.Errorf("the fork's copy of the answer = %q, %v; want %q", got, err, answer)
 			}
-			if got, err := tasks.TaskResolution(planted); err != nil || got != "" {
+			if got, err := firstAnswer(planted); err != nil || got != "" {
 				t.Errorf("the queue in the fork's checkout got answer %q, %v; want it left alone", got, err)
 			}
 		})
@@ -417,7 +417,7 @@ func TestTasksUnblockFindsATaskInAForksChosenQueue(t *testing.T) {
 			t.Errorf("coop tasks unblock without --tasks = (%d, %v), want the fork's queue found", code, err)
 		}
 	})
-	if answer, err := tasks.TaskResolution(filepath.Join(queue, tasks.StateTodo, id)); err != nil || answer != "Go with this." {
+	if answer, err := firstAnswer(filepath.Join(queue, tasks.StateTodo, id)); err != nil || answer != "Go with this." {
 		t.Errorf("unblocked task's answer = %q, %v; want it saved in the fork's chosen queue", answer, err)
 	}
 }
@@ -447,4 +447,13 @@ func TestForkLoopDecisionStopOmitsTasksCommandForAQueueOutsideTheProject(t *test
 	if !strings.Contains(output, "coop tasks unblock "+id) {
 		t.Errorf("fork loop output lacks the task's unblock step:\n%s", output)
 	}
+}
+
+// firstAnswer is the answer to the first question of a task's decision.md, "" when it has none.
+func firstAnswer(taskDir string) (string, error) {
+	decisions, err := tasks.TaskDecisions(taskDir)
+	if err != nil || len(decisions) == 0 {
+		return "", err
+	}
+	return decisions[0].Answer, nil
 }

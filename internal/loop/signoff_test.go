@@ -7,6 +7,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
 // TestNewlyFinished: the before/after done-set diff names exactly what an iteration completed,
@@ -50,6 +52,20 @@ func TestCompletedReviewSubjectsUseHostState(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"accepted"}) {
 		t.Fatalf("completed review subjects = %v, want host-accepted archived task only", got)
+	}
+}
+
+// A task's title is anybody's text. Quoted into the review cap's decision, its HTML comment markers
+// are escaped, so the decision is still written and asks one open question.
+func TestReviewBlockDecisionQuotesATitleWithMarkup(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), stateBlocked, "fix")
+	writeTaskFile(t, filepath.Join(dir, "task.md"), "# Fix\n")
+	if err := writeReviewBlockDecision(dir, "fix", "Fix <!-- the parser -->", 3, 0); err != nil {
+		t.Fatal(err)
+	}
+	decisions, err := tasks.TaskDecisions(dir)
+	if err != nil || len(decisions) != 1 || decisions[0].Answered || !strings.Contains(decisions[0].Question, `Fix <\!-- the parser --\>`) {
+		t.Fatalf("decisions = %+v, %v", decisions, err)
 	}
 }
 

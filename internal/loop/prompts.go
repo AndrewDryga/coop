@@ -82,13 +82,26 @@ func LoopWorkPrompt(repo, assignedRoot, assignedID, agent string, peers []agents
 		absQueuePath(repo, assignedRoot), assignedID)
 }
 
-// decisionResumePrompt repeats the saved answer so a resumed worker sees it before acting.
+// decisionResumePrompt repeats the saved answers so a resumed worker sees them before acting: the
+// one answer of a one-question decision, or each question of several with its answer, in order.
 func decisionResumePrompt(taskDir string) (string, error) {
-	answer, err := tasks.TaskResolution(taskDir)
-	if err != nil || answer == "" {
+	decisions, err := tasks.TaskDecisions(taskDir)
+	if err != nil {
 		return "", err
 	}
-	return "The human resolved this task's decision. Follow this answer when resuming; read decision.md for its context:\n\n" + answer, nil
+	var answers []string
+	for i, d := range decisions {
+		if d.Answered {
+			answers = append(answers, fmt.Sprintf("%d. %s → %s", i+1, d.Question, d.Answer))
+		}
+	}
+	switch {
+	case len(answers) == 0:
+		return "", nil
+	case len(decisions) == 1:
+		return "The human resolved this task's decision. Follow this answer when resuming; read decision.md for its context:\n\n" + decisions[0].Answer, nil
+	}
+	return "The human answered this task's decisions. Follow these answers when resuming; read decision.md for their context:\n\n" + strings.Join(answers, "\n"), nil
 }
 
 func loopPeerCapabilities(agent string, peers []agents.Target, p *preset.Preset) string {

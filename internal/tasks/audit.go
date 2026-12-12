@@ -5081,7 +5081,7 @@ func UnblockResolved(hosts []string) ([]string, error) {
 			if !resolved {
 				continue
 			}
-			if err := unblockOrdinaryTask(host, t, ClaimActor{}, ""); err != nil {
+			if _, err := unblockOrdinaryTask(host, t, ClaimActor{}, 0, ""); err != nil {
 				ui.Warn("pre-flight: could not unblock %s: %v", t.ID, err)
 				continue
 			}

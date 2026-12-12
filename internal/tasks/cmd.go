@@ -1591,26 +1591,70 @@ func tasksFolderPath(root string, args []string) (int, error) {
 	return 0, nil
 }
 
-func parseTaskUnblockArgs(args []string) (id, answer string, err error) {
-	if len(args) < 1 {
-		return "", "", ui.MissingArgument("task ID", "coop tasks unblock", `coop tasks unblock <task-id> ["<answer>"]`)
-	}
-	for _, arg := range args[1:] {
-		if arg != "-" && strings.HasPrefix(arg, "-") {
-			return "", "", unknownOptionErr(arg, "coop tasks unblock", nil)
+// unblockRequest is what `coop tasks unblock` was given: the task, the answer ("" for none) and the
+// number of the question it answers (from 1; 0 for the first open one).
+type unblockRequest struct {
+	id, answer string
+	question   int
+}
+
+// parseTaskUnblockArgs reads `coop tasks unblock <id> ["<answer>"] [--question <n>]`: the first word
+// is the task, the rest is the answer, and --question may stand anywhere after the command.
+func parseTaskUnblockArgs(args []string) (unblockRequest, error) {
+	const command, usage = "coop tasks unblock", `coop tasks unblock <task-id> ["<answer>"] [--question <n>]`
+	var req unblockRequest
+	var words []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		key, value, hasValue := strings.Cut(arg, "=")
+		if key == "--question" {
+			if req.question != 0 {
+				return req, ui.RepeatedOption(key, command)
+			}
+			if !hasValue {
+				if i+1 >= len(args) {
+					return req, ui.MissingOptionValue(key, command, `coop tasks unblock login-retries --question 2 "<answer>"`)
+				}
+				i++
+				value = args[i]
+			}
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 1 {
+				return req, ui.InvalidOptionValue(value, key, command, "Use the number of a question in decision.md, from 1.", `coop tasks unblock login-retries --question 2 "<answer>"`)
+			}
+			req.question = n
+			continue
 		}
+		if arg != "-" && strings.HasPrefix(arg, "-") {
+			return req, unknownOptionErr(arg, command, []string{"--question"})
+		}
+		if req.id == "" {
+			req.id = arg
+			continue
+		}
+		words = append(words, arg)
 	}
-	answer = strings.TrimSpace(strings.Join(args[1:], " "))
+	if req.id == "" {
+		return req, ui.MissingArgument("task ID", command, usage)
+	}
+	req.answer = strings.TrimSpace(strings.Join(words, " "))
 	// Recording a note that the answer is still to come would put the task in todo with its question
 	// open, the state lint rejects, under a line saying the answer was saved.
-	if answer != "" && !resolutionIsAnswer(answer) {
-		return "", "", &ui.UsageError{
-			Headline: fmt.Sprintf("%q reads as no answer yet", answer),
+	if req.answer != "" && !resolutionIsAnswer(req.answer) {
+		return req, &ui.UsageError{
+			Headline: fmt.Sprintf("%q reads as no answer yet", req.answer),
 			Cause:    waitingAnswerNote,
-			Rows:     [][2]string{{"Example:", fmt.Sprintf("coop tasks unblock %s \"<answer>\"", args[0])}, {"Help:", "coop help tasks unblock"}},
+			Rows:     [][2]string{{"Example:", fmt.Sprintf("coop tasks unblock %s \"<answer>\"", req.id)}, {"Help:", "coop help tasks unblock"}},
 		}
 	}
-	return args[0], answer, nil
+	if req.question != 0 && req.answer == "" {
+		return req, &ui.UsageError{
+			Headline: fmt.Sprintf("Option \"--question\" needs an answer in %q", command),
+			Cause:    "Give the answer to that question after the task ID.",
+			Rows:     [][2]string{{"Example:", fmt.Sprintf("coop tasks unblock %s --question %d \"<answer>\"", req.id, req.question)}, {"Help:", "coop help tasks unblock"}},
+		}
+	}
+	return req, nil
 }
 
 func parseTaskParkArgs(args []string) (id, reason string, err error) {
@@ -1718,15 +1762,17 @@ func parkTask(root string, t Item, reason string, actor ClaimActor) error {
 // tasksFolderUnblock moves a task out of 50_blocked/ back to 00_todo/ — but only if it's
 // actually blocked, so a fat-fingered id can't silently reopen a done (or todo) task.
 func tasksFolderUnblock(project, root string, args []string) (int, error) {
-	id, answer, parseErr := parseTaskUnblockArgs(args)
+	req, parseErr := parseTaskUnblockArgs(args)
 	if parseErr != nil {
 		return 2, parseErr
 	}
-	t, err := FindTask(root, id)
+	answer := req.answer
+	t, err := FindTask(root, req.id)
 	if err != nil {
 		return lookupExit(err), err
 	}
 	fork := taskForkName(root, t)
+	decision := filepath.Join(t.Dir, "decision.md")
 	if t.State == StateTodo {
 		record, ok, readErr := ReadAuditReopenRecord(root, t.ID)
 		if readErr != nil {
@@ -1737,8 +1783,17 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 		}
 		if ok && record.UnblockPending {
 			if answer != "" {
-				decision := filepath.Join(t.Dir, "decision.md")
-				if err := recordResolution(decision, answer); err != nil {
+				sections, err := readDecisionSections(decision)
+				if err != nil {
+					return -1, err
+				}
+				// A retry repeats the answer it gave, so on a task whose questions are all answered the
+				// answer may replace one already there.
+				question, refusal := answerQuestion(t, sections, req.question, answer, true)
+				if refusal != nil {
+					return 2, refusal
+				}
+				if err := recordAnswer(decision, question, sections[question].Question, answer); err != nil {
 					return -1, fmt.Errorf(
 						"update interrupted audit unblock decision %q failed: %w — task remains todo with non-authorizing pending authority; repair the decision file, then retry: coop tasks unblock %s \"<answer>\"",
 						decision, err, t.ID,
@@ -1776,23 +1831,47 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 	}
 	// The optional inline answer makes deciding one command — no open-file/edit/save round-trip.
 	// Don't unblock into a state lint rejects: a todo task with an UNRESOLVED decision.md is the
-	// inconsistency lint flags. Require a resolution — inline, or pre-written in decision.md — or
-	// the task stays blocked.
-	resolved, err := decisionResolved(filepath.Join(t.Dir, "decision.md"))
+	// inconsistency lint flags. Require every question answered — inline, or pre-written in
+	// decision.md — or the task stays blocked.
+	sections, err := readDecisionSections(decision)
 	if err != nil {
 		return -1, err
 	}
-	if answer == "" && t.HasDecision && !resolved {
-		return 2, &ui.UsageError{
+	question := 0
+	if answer != "" {
+		var refusal error
+		if question, refusal = answerQuestion(t, sections, req.question, answer, false); refusal != nil {
+			return 2, refusal
+		}
+	} else if t.HasDecision && !allAnswered(sections) {
+		refusal := &ui.UsageError{
 			Headline: fmt.Sprintf("Task %q has no resolution yet", t.ID),
 			Cause:    "Write the answer on the Resolution line of its decision.md, or give it here.\n" + waitingAnswerNote,
-			Rows:     [][2]string{{"Example:", fmt.Sprintf("coop tasks unblock %s \"<answer>\"", args[0])}, {"Help:", "coop help tasks unblock"}},
+			Rows:     [][2]string{{"Example:", fmt.Sprintf("coop tasks unblock %s \"<answer>\"", req.id)}, {"Help:", "coop help tasks unblock"}},
 		}
+		if len(sections) > 1 {
+			refusal.Headline = fmt.Sprintf("Task %q has %d of %d questions answered", t.ID, answeredCount(sections), len(sections))
+			refusal.Cause = "Write each answer on its question's Resolution line in decision.md, or give it here.\n" + waitingAnswerNote
+			refusal.Choices = questionList(t, sections, true)
+			refusal.Rows[0][1] = fmt.Sprintf("coop tasks unblock %s --question <n> \"<answer>\"", req.id)
+		}
+		return 2, refusal
 	}
-	commit, err := resolveAndUnblock(project, root, t, answer)
+	outcome, err := resolveAndUnblock(project, root, t, question, sections[question].Question, answer)
 	if err != nil {
 		return -1, unblockRetryError(t.ID, answer != "", err)
 	}
+	if outcome.open != nil {
+		ui.OK("Saved your answer to question %d of %d: %s", question+1, len(outcome.open), questionText(t, outcome.open[question]))
+		ui.Note("\n  %d of %d answered. Still open:", answeredCount(outcome.open), len(outcome.open))
+		for i, s := range outcome.open {
+			if !s.Answered {
+				ui.Note("\n  %d. %s\n     coop tasks unblock %s --question %d \"<answer>\"", i+1, questionText(t, s), ui.SafeInline(t.ID), i+1)
+			}
+		}
+		return 0, nil
+	}
+	commit := outcome.commit
 	ui.OK("Unblocked task: %s", t.Title)
 	if answer != "" {
 		ui.Note("\nYour answer is saved in decision.md. The task is back in todo.")
@@ -1805,6 +1884,99 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 	noteClaimedTask(project, root, t.ID)
 	noteForkResume(project, fork)
 	return 0, nil
+}
+
+// answerQuestion is the question (0-based) an answer given to coop tasks unblock goes to: question n
+// when n is given, else the first open one, else the only one there is, whose answer is replaced as
+// before several questions existed. It refuses a number past the last question, a question that holds
+// a different answer unless replace allows it, an answer a question already holds while another is
+// open (repeatedAnswer), and, on a task whose several questions are all answered, an answer that
+// does not say which it is for.
+func answerQuestion(t Item, sections []decisionSection, n int, answer string, replace bool) (int, error) {
+	id := ui.SafeInline(t.ID)
+	help := [2]string{"Help:", "coop help tasks unblock"}
+	nextStep := func() [2]string {
+		for i, s := range sections {
+			if !s.Answered {
+				return [2]string{"Answer an open one:", fmt.Sprintf("coop tasks unblock %s --question %d \"<answer>\"", id, i+1)}
+			}
+		}
+		return [2]string{"Finish it:", "coop tasks unblock " + id}
+	}
+	switch {
+	case n > len(sections):
+		return 0, &ui.UsageError{
+			Headline: fmt.Sprintf("Task %q has no question %d", t.ID, n),
+			Cause:    fmt.Sprintf("Its decision.md asks %s.", ui.Count(len(sections), "question")),
+			Choices:  questionList(t, sections, false),
+			Rows:     [][2]string{{"Example:", fmt.Sprintf("coop tasks unblock %s --question 1 \"<answer>\"", id)}, help},
+		}
+	case n > 0:
+		if s := sections[n-1]; s.Answered && s.Answer != answer && !replace {
+			return 0, &ui.UsageError{
+				Headline: fmt.Sprintf("Question %d of task %q is already answered", n, t.ID),
+				Cause:    fmt.Sprintf("Its answer is %q.\nTo change it, edit its Resolution line in decision.md.", sanitizeCell(s.Answer)),
+				Rows:     [][2]string{nextStep(), help},
+			}
+		}
+		return n - 1, nil
+	}
+	if k, retry, ok := repeatedAnswer(sections, answer); ok {
+		if retry {
+			return k, nil
+		}
+		return 0, &ui.UsageError{
+			Headline: fmt.Sprintf("Question %d of task %q already has this answer", k+1, t.ID),
+			Cause:    "Name the question this answer is for: its number saves it again, or give an open question's number.",
+			Choices:  questionList(t, sections, false),
+			Rows:     [][2]string{{"Example:", fmt.Sprintf("coop tasks unblock %s --question <n> \"<answer>\"", id)}, help},
+		}
+	}
+	for i, s := range sections {
+		if !s.Answered {
+			return i, nil
+		}
+	}
+	if len(sections) == 1 {
+		return 0, nil
+	}
+	refusal := &ui.UsageError{
+		Headline: fmt.Sprintf("Every question of task %q is answered", t.ID),
+		Cause:    "To change an answer, edit its Resolution line in decision.md.",
+		Choices:  questionList(t, sections, false),
+		Rows:     [][2]string{nextStep(), help},
+	}
+	if replace {
+		refusal.Cause = "Name the question this answer replaces."
+		refusal.Rows[0] = [2]string{"Example:", fmt.Sprintf("coop tasks unblock %s --question <n> \"<answer>\"", id)}
+	}
+	return 0, refusal
+}
+
+// questionText is a question as a person reads it: sanitized, and named by the task's title when its
+// section has no heading to ask it.
+func questionText(t Item, s decisionSection) string {
+	if s.Question == "" {
+		return sanitizeCell(t.Title)
+	}
+	return sanitizeCell(s.Question)
+}
+
+// questionList is a task's questions as numbered lines for a refusal, each answered one with its
+// answer; onlyOpen keeps the open ones.
+func questionList(t Item, sections []decisionSection, onlyOpen bool) []string {
+	var list []string
+	for i, s := range sections {
+		if onlyOpen && s.Answered {
+			continue
+		}
+		line := fmt.Sprintf("%d. %s", i+1, questionText(t, s))
+		if s.Answered {
+			line += " — answered: " + sanitizeCell(s.Answer)
+		}
+		list = append(list, line)
+	}
+	return list
 }
 
 // closesWithoutACommitNote introduces the commit an answered unblock lets the next worker close the
@@ -1863,66 +2035,6 @@ func noteClaimedTask(project, root, id string) {
 		return
 	}
 	ui.Note("\n  %s", reopened)
-}
-
-// recordResolution writes a human's answer into decision.md's "**Resolution:**" line so that
-// `coop tasks unblock <id> <answer>` resolves the decision in one step.
-func recordResolution(decPath, answer string) error {
-	taskRoot, err := OpenTaskMetadataRoot(filepath.Dir(decPath))
-	if err != nil {
-		return err
-	}
-	defer taskRoot.Close()
-	body, _, err := readOptionalTaskMetadataFile(taskRoot, filepath.Base(decPath))
-	if err != nil {
-		return err
-	}
-	return AtomicWriteTaskFile(taskRoot, filepath.Base(decPath), []byte(withResolution(string(body), answer)))
-}
-
-// withResolution is a decision.md body with answer on its Resolution line. It replaces the first
-// Resolution line in place (dropping the placeholder), or appends one if the body has none.
-func withResolution(body, answer string) string {
-	line := decisionResolutionPrefix + " " + answer
-	lines := strings.Split(body, "\n")
-	for i, l := range lines {
-		if strings.HasPrefix(l, decisionResolutionPrefix) {
-			lines[i] = line
-			out := strings.Join(lines, "\n")
-			if !strings.HasSuffix(out, "\n") {
-				out += "\n"
-			}
-			return out
-		}
-	}
-	if strings.TrimSpace(body) == "" {
-		return line + "\n"
-	}
-	return strings.TrimRight(body, "\n") + "\n\n" + line + "\n"
-}
-
-// decisionResolved reports whether a decision.md holds a human's answer (decisionResolution). lint
-// uses it: a resolved decision rides along on an unblocked (todo) task as its audit trail, but an
-// unresolved one on a non-blocked task is the inconsistency to flag.
-func decisionResolved(decPath string) (bool, error) {
-	answer, err := recordedAnswer(decPath)
-	return answer != "", err
-}
-
-// decisionResolution returns the human's answer from a decision.md body, or "" when its Resolution
-// line holds none. Every reader comes through here, so "is it answered" and "what was the answer"
-// can never disagree.
-func decisionResolution(body string) string {
-	for _, line := range strings.Split(body, "\n") {
-		if r, ok := strings.CutPrefix(line, decisionResolutionPrefix); ok {
-			// The stub's comment is invisible when rendered, so an answer may sit on either side of it.
-			if r = strings.TrimSpace(withoutHTMLComments(r)); resolutionIsAnswer(r) {
-				return r
-			}
-			return ""
-		}
-	}
-	return ""
 }
 
 // resolutionIsAnswer reports whether text on the Resolution line is an answer: not empty, not a
@@ -2011,27 +2123,45 @@ func unblockRetryError(id string, hasAnswer bool, err error) error {
 	)
 }
 
-// resolveAndUnblock records answer (if non-empty) into the task's decision.md, then returns the
-// task to 00_todo/ — NOT 10_in_progress/: in_progress is the "an agent is on this" lock taken by
-// `claim`, so a just-unblocked task with nobody on it belongs in the queue as available work; the
-// resolved decision.md rides along as the audit trail. Shared by `unblock` and the -i browser.
+// unblockOutcome is what resolveAndUnblock did: open holds the task's questions when the answer left
+// some of them open and the task stays blocked; otherwise the task is in todo, and commit is the one
+// the next worker may close it over ("" when the unblock allows no such close).
+type unblockOutcome struct {
+	commit string
+	open   []decisionSection
+}
+
+// resolveAndUnblock records answer (if non-empty) as the answer to question i (0-based) of the task's
+// decision.md while that question still asks asked (recordAnswer), then, once every question is
+// answered, returns the task to 00_todo/ — NOT
+// 10_in_progress/: in_progress is the "an agent is on this" lock taken by `claim`, so a
+// just-unblocked task with nobody on it belongs in the queue as available work; the resolved
+// decision.md rides along as the audit trail. Shared by `unblock` and the -i browser. An answer that
+// leaves another question open leaves the task blocked, since an unanswered question is still a
+// one-way door nobody decided.
 //
 // The answer is saved before anything can refuse the unblock, so a refusal never loses what the
 // person typed. A saved answer alone moves no task with audit authority: the loop's pre-flight
 // leaves those to this command (UnblockResolved). Only an answer given here lets the next worker
-// close, without a new commit, a task its own attempt committed and then blocked. It returns that
-// commit named for the person, or "" when the unblock allows no such close.
-func resolveAndUnblock(project, root string, t Item, answer string) (string, error) {
+// close, without a new commit, a task its own attempt committed and then blocked.
+func resolveAndUnblock(project, root string, t Item, i int, asked, answer string) (unblockOutcome, error) {
+	decision := filepath.Join(t.Dir, "decision.md")
 	if answer != "" {
-		decision := filepath.Join(t.Dir, "decision.md")
 		// An interactive unblock holds the owner lock while it saves its answer and moves
 		// the folder. Keep this write on the blocked side of that same move.
 		owner, err := lockTaskOwner(root, t.ID)
 		if err == nil {
-			err = errors.Join(recordResolution(decision, answer), owner.Close())
+			err = errors.Join(recordAnswer(decision, i, asked, answer), owner.Close())
 		}
 		if err != nil {
-			return "", &unblockStageError{stage: "decision write", artifact: decision, state: StateBlocked, err: err}
+			return unblockOutcome{}, &unblockStageError{stage: "decision write", artifact: decision, state: StateBlocked, err: err}
+		}
+		sections, err := readDecisionSections(decision)
+		if err != nil {
+			return unblockOutcome{}, &unblockStageError{stage: "decision read", artifact: decision, state: StateBlocked, answerSaved: true, err: err}
+		}
+		if !allAnswered(sections) {
+			return unblockOutcome{open: sections}, nil
 		}
 	}
 	commit, err := returnBlockedToTodo(project, root, t, answer != "")
@@ -2039,7 +2169,7 @@ func resolveAndUnblock(project, root string, t Item, answer string) (string, err
 	if answer != "" && errors.As(err, &failure) {
 		failure.answerSaved = true
 	}
-	return commit, err
+	return unblockOutcome{commit: commit}, err
 }
 
 // returnBlockedToTodo is the unblock itself, once any answer is in decision.md.
@@ -2067,7 +2197,7 @@ func returnBlockedToTodo(project, root string, t Item, answered bool) (string, e
 	}
 	// Journal the answer the task came back with. Best-effort: the unblock already holds.
 	dir := filepath.Join(root, StateTodo, t.ID)
-	recorded, _ := recordedAnswer(filepath.Join(dir, "decision.md"))
+	recorded, _ := recordedAnswers(filepath.Join(dir, "decision.md"))
 	appendTaskLog(dir, unblockedNote(recorded))
 	if note := transition.movedNote(); note != "" {
 		appendTaskLog(dir, note)
@@ -2079,7 +2209,8 @@ func returnBlockedToTodo(project, root string, t Item, answered bool) (string, e
 	return commit, nil
 }
 
-// unblockedNote is the log line an unblock leaves: the answer the task came back with, if it has one.
+// unblockedNote is the log line an unblock leaves: the answers the task came back with
+// (joinedAnswers), if it has any.
 func unblockedNote(answer string) string {
 	if answer == "" {
 		return "Unblocked"
@@ -2896,14 +3027,15 @@ func tasksFolderBlock(root string, args []string) (int, error) {
 	// its first success hidden by `| tail`, asked again about something already decided. Refuse
 	// before anything moves; a new question (--question) is still asked, keeping the answer.
 	if !req.filled && t.HasDecision {
-		answer, err := recordedAnswer(filepath.Join(t.Dir, "decision.md"))
+		sections, err := readDecisionSections(filepath.Join(t.Dir, "decision.md"))
 		if err != nil {
 			return -1, err
 		}
-		if answer != "" && t.State == StateBlocked {
+		answer := joinedAnswers(sections)
+		if allAnswered(sections) && t.State == StateBlocked {
 			return 1, fmt.Errorf("%s is already answered (%q) — finish it instead of blocking it again: coop tasks unblock %s", t.ID, answer, t.ID)
 		}
-		if answer != "" {
+		if allAnswered(sections) {
 			return 1, fmt.Errorf("%s was already answered (%q) — work it instead of blocking it again; to ask something new, block it with --question", t.ID, answer)
 		}
 	}
@@ -2931,9 +3063,9 @@ func tasksFolderBlock(root string, args []string) (int, error) {
 	}
 	taskDir := filepath.Join(root, StateBlocked, t.ID)
 	dec := filepath.Join(taskDir, "decision.md")
-	earlierAnswer := ""
+	var added DecisionAdded
 	if req.filled {
-		if earlierAnswer, err = saveRequestedDecision(taskDir, t.ID, t.Title, req.decision); err != nil {
+		if added, err = AddDecision(taskDir, t.ID, t.Title, req.decision); err != nil {
 			// The move already happened and is durable; say so, and say the request is not saved.
 			// A conflict is the human's to resolve (1); anything else is a real failure (-1).
 			code := -1
@@ -2962,8 +3094,11 @@ func tasksFolderBlock(root string, args []string) (int, error) {
 	}
 	ui.OK("Blocked task: %s", t.Title)
 	ui.Note("\n  %s", ui.SafeInline(displayPath(dec)))
-	if earlierAnswer != "" {
-		ui.Note("\nIt had been answered (%q); that decision is kept in its log.md.", earlierAnswer)
+	if added.Total > 1 {
+		ui.Note("\n  It is question %d of %d in decision.md.", added.Number, added.Total)
+	}
+	if added.EarlierAnswers != "" {
+		ui.Note("\nIt had been answered (%q); that decision is kept in its log.md.", added.EarlierAnswers)
 	}
 	if !written {
 		ui.Note("\nWrite the question, why the task is blocked, the options, and your recommendation in this file.")
@@ -3029,49 +3164,13 @@ func renderDecisionScaffold(id, title string) string {
 		decisionResolutionLine
 }
 
-// errDecisionAlreadyWritten is the refusal that protects a decision somebody already wrote — a
-// human's answer, or an earlier agent's question. It is the caller's to resolve, not a failure.
+// errDecisionAlreadyWritten is the refusal that protects a decision somebody already wrote but did
+// not finish as questions Coop can add to (AddDecision). It is the caller's to resolve, not a failure.
 var errDecisionAlreadyWritten = errors.New("the task already carries a decision somebody wrote")
 
-// saveRequestedDecision writes a complete decision request into a blocked task's decision.md. It
-// never destroys content somebody already wrote: the identical request again is a no-op (so a retry
-// after a partial failure completes), an ANSWERED decision is kept in log.md before the new question
-// replaces it (its answer comes back), and a different question nobody has answered yet is refused
-// with the file to edit.
-func saveRequestedDecision(taskDir, id, title string, d Decision) (earlierAnswer string, err error) {
-	existing, exists, err := readOptionalTaskMetadataPath(filepath.Join(taskDir, "decision.md"))
-	rendered := RenderDecision(id, d)
-	switch {
-	case err == nil && !exists:
-	case err != nil:
-		return "", err
-	case string(existing) == rendered:
-		return "", nil // the same request again — already saved, nothing to do
-	case decisionResolution(string(existing)) != "":
-		return ReplaceDecision(taskDir, id, title, d)
-	case string(existing) != renderDecisionScaffold(id, title):
-		return "", fmt.Errorf("%w — edit %s instead", errDecisionAlreadyWritten, ui.SafeInline(displayPath(filepath.Join(taskDir, "decision.md"))))
-	}
-	return "", WriteDecision(taskDir, id, d)
-}
-
-// TaskResolution returns the saved human answer, if any, using the bounded metadata reader.
-func TaskResolution(taskDir string) (string, error) {
-	return recordedAnswer(filepath.Join(taskDir, "decision.md"))
-}
-
-// recordedAnswer is the human's answer in a decision.md (decisionResolution), or "" when it holds none.
-func recordedAnswer(decPath string) (string, error) {
-	body, _, err := readOptionalTaskMetadataPath(decPath)
-	if err != nil {
-		return "", err
-	}
-	return decisionResolution(string(body)), nil
-}
-
-// answeredDecision reports whether a blocked task already carries the human's answer — it waits
-// only for `coop tasks unblock`, so it is no question to ask again. An unreadable decision counts
-// as unanswered: the listing then asks, which is the safe way to be wrong.
+// answeredDecision reports whether a blocked task already carries the human's answer to every
+// question — it waits only for `coop tasks unblock`, so it is no question to ask again. An
+// unreadable decision counts as unanswered: the listing then asks, which is the safe way to be wrong.
 func answeredDecision(t Item) bool {
 	if t.State != StateBlocked || !t.HasDecision {
 		return false
@@ -3742,58 +3841,67 @@ func queueDecisions(project, root string, interactive bool, merges []readyMerge)
 		printReadyMerges(p, merges, len(answered) > 0)
 		return 0, nil
 	}
-	fmt.Printf("%s%s\n", p.Bold("Questions waiting for your answer"), p.Dim(fmt.Sprintf(" · %d", len(decisions))))
+	type blockedDecision struct {
+		task      Item
+		sections  []decisionSection
+		unwritten bool // missing, or still the scaffold: one file to write, not questions to answer
+	}
+	var blocked []blockedDecision
+	questions := 0
 	for _, t := range decisions {
+		body, exists, err := readOptionalTaskMetadataPath(filepath.Join(t.Dir, "decision.md"))
+		if err != nil {
+			return -1, err
+		}
+		d := blockedDecision{task: t, sections: parseDecisions(string(body)), unwritten: !exists || decisionUnwritten(string(body))}
+		if d.unwritten {
+			questions++
+		} else {
+			questions += len(d.sections) - answeredCount(d.sections)
+		}
+		blocked = append(blocked, d)
+	}
+	fmt.Printf("%s%s\n", p.Bold("Questions waiting for your answer"), p.Dim(fmt.Sprintf(" · %d", questions)))
+	several := false
+	for _, d := range blocked {
+		t := d.task
 		decisionID := ui.SafeInline(t.ID) // the handle unblock takes, then the fork that asked
 		if fork := taskForkName(root, t); fork != "" {
 			decisionID += " · in fork " + fork
 		}
-		question := t.Title
-		rec := ""
-		decPath := filepath.Join(t.Dir, "decision.md")
-		body, exists, err := readOptionalTaskMetadataPath(decPath)
-		if err != nil {
-			return -1, err
-		}
-		if !exists || decisionUnwritten(string(body)) {
+		if d.unwritten {
 			// The scaffold's "<title>?" and its placeholders are no question: name the file to write.
 			fmt.Printf("\n  %s\n", sanitizeCell(t.Title))
-			fmt.Printf("    %s %s\n", p.Dim("Decision not written yet:"), ui.SafeInline(displayPath(decPath)))
+			fmt.Printf("    %s %s\n", p.Dim("Decision not written yet:"), ui.SafeInline(displayPath(filepath.Join(t.Dir, "decision.md"))))
 			fmt.Printf("    %s\n", p.Faint(decisionID))
 			continue
 		}
-		if q := decisionQuestion(string(body)); q != "" {
-			question = q
-		}
-		for _, line := range strings.Split(string(body), "\n") {
-			if r, ok := strings.CutPrefix(line, "**Recommendation:**"); ok {
-				rec = strings.TrimSpace(r)
+		// One entry per open question. Question first (what you weigh), the recommendation under it,
+		// then the id (the handle you `unblock` with) — the same title/markers/id shape as the task
+		// list. A task with several questions names which one each is.
+		for i, s := range d.sections {
+			if s.Answered {
+				continue
 			}
+			fmt.Printf("\n  %s\n", questionText(t, s))
+			if rec := s.Recommendation; rec != "" && !isPlaceholder(rec) {
+				fmt.Printf("    %s %s\n", p.Dim("Recommendation:"), sanitizeCell(rec))
+			}
+			if len(d.sections) > 1 {
+				several = true
+				fmt.Printf("    %s\n", p.Dim(fmt.Sprintf("%s — question %d of %d", sanitizeCell(t.Title), i+1, len(d.sections))))
+			}
+			fmt.Printf("    %s\n", p.Faint(decisionID))
 		}
-		// Question first (what you weigh), the recommendation under it, then the id (the handle you
-		// `unblock` with) — the same title/markers/id shape as the task list.
-		fmt.Printf("\n  %s\n", sanitizeCell(question))
-		if rec != "" && !isPlaceholder(rec) {
-			fmt.Printf("    %s %s\n", p.Dim("Recommendation:"), sanitizeCell(rec))
-		}
-		fmt.Printf("    %s\n", p.Faint(decisionID))
 	}
 	fmt.Print("\nAnswer one: coop tasks unblock <id> \"<answer>\"\n")
+	if several {
+		fmt.Print("Answer question n: coop tasks unblock <id> --question <n> \"<answer>\"\n")
+	}
 	fmt.Print("Read and answer each: coop tasks decisions -i\n")
 	printAnsweredDecisions(p, answered, true)
 	printReadyMerges(p, merges, true)
 	return 0, nil
-}
-
-// decisionQuestion is the question a decision.md asks — its "# Decision:" heading — or "" without one.
-func decisionQuestion(body string) string {
-	question := ""
-	for _, line := range strings.Split(body, "\n") {
-		if q, ok := strings.CutPrefix(line, "# Decision:"); ok {
-			question = strings.TrimSpace(q)
-		}
-	}
-	return question
 }
 
 // printAnsweredDecisions lists blocked tasks the human already answered — never a question to ask
@@ -3807,27 +3915,46 @@ func printAnsweredDecisions(p ui.Palette, answered []Item, gap bool) {
 	}
 	fmt.Printf("%s%s\n", p.Bold("Answered, still blocked"), p.Dim(fmt.Sprintf(" · %d", len(answered))))
 	for _, t := range answered {
-		answer, _ := recordedAnswer(filepath.Join(t.Dir, "decision.md"))
+		sections, _ := readDecisionSections(filepath.Join(t.Dir, "decision.md"))
 		fmt.Printf("\n  %s\n", sanitizeCell(t.Title))
-		fmt.Printf("    %s %s\n", p.Dim("Answer:"), sanitizeCell(answer))
+		for i, s := range sections {
+			label := "Answer:"
+			if len(sections) > 1 {
+				label = fmt.Sprintf("Answer %d:", i+1)
+			}
+			fmt.Printf("    %s %s\n", p.Dim(label), sanitizeCell(s.Answer))
+		}
 		fmt.Printf("    Finish it: coop tasks unblock %s\n", ui.SafeInline(t.ID))
 	}
 }
 
-// decisionRef locates one open decision for the browser: the queue root that owns it, the task
-// id (re-resolved on each visit, so a concurrent move is caught), and a display label naming the
-// queue in a multi-queue session ("" when there is only one queue — no label needed). A ref with a
-// merge is a fork ready to merge instead.
+// decisionRef locates one open question for the browser: the queue root that owns it, the task id
+// (re-resolved on each visit, so a concurrent move is caught), the index of the question in its
+// decision.md, and a display label naming the queue in a multi-queue session ("" when there is only
+// one queue — no label needed). A ref with a merge is a fork ready to merge instead.
 type decisionRef struct {
 	root, label, id string
+	question        int // its index in decision.md, from 0
 	merge           *readyMerge
 }
 
-// decisionRefs turns one queue's blocked tasks into browser refs, labeled for the roll-up.
+// decisionRefs turns one queue's blocked tasks into browser refs, one for each open question, or for
+// each question when every one is answered, labeled for the roll-up. A decision not written yet, or
+// one it cannot read, is one ref: its page says what to write, or reports the read error.
 func decisionRefs(root, label string, decisions []Item) []decisionRef {
-	refs := make([]decisionRef, len(decisions))
-	for i, t := range decisions {
-		refs[i] = decisionRef{root: root, label: label, id: t.ID}
+	var refs []decisionRef
+	for _, t := range decisions {
+		body, exists, err := readOptionalTaskMetadataPath(filepath.Join(t.Dir, "decision.md"))
+		if err != nil || !exists || decisionUnwritten(string(body)) {
+			refs = append(refs, decisionRef{root: root, label: label, id: t.ID})
+			continue
+		}
+		sections := parseDecisions(string(body))
+		for i, s := range sections {
+			if !s.Answered || allAnswered(sections) {
+				refs = append(refs, decisionRef{root: root, label: label, id: t.ID, question: i})
+			}
+		}
 	}
 	return refs
 }
@@ -3881,7 +4008,7 @@ func unknownBrowserCommand(line string) bool {
 func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io.Writer) (int, error) {
 	p := ui.For(os.Stdout)
 	sc := bufio.NewScanner(in)
-	answered, changed, parked, deleted, merged := 0, 0, 0, 0, 0
+	answered, returned, changed, parked, deleted, merged := 0, 0, 0, 0, 0, 0
 	questions := 0
 	for _, ref := range refs {
 		if ref.merge == nil {
@@ -3929,6 +4056,21 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 		}
 		fork := taskForkName(ref.root, t)
 		decPath := filepath.Join(t.Dir, "decision.md")
+		body, exists, err := readOptionalTaskMetadataPath(decPath)
+		if err != nil {
+			return -1, err
+		}
+		sections := parseDecisions(string(body))
+		question := ref.question
+		if question < 0 || question >= len(sections) {
+			// Somebody removed the question since the list was made: there is nothing left to answer.
+			fmt.Fprintf(out, "  %s no longer has question %d; skipped.\n", sanitizeCell(t.ID), question+1)
+			if refs = slices.Delete(refs, i, i+1); i >= len(refs) {
+				i = -1
+			}
+			continue
+		}
+		section := sections[question]
 		where := t.ID
 		if ref.label != "" {
 			where = ref.label + " · " + t.ID // say which queue this decision lives in
@@ -3936,18 +4078,17 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 		if fork != "" {
 			where += " · in fork " + fork
 		}
-		fmt.Fprintf(out, "\n%s\n", decisionDivider(p, i+1, len(refs), sanitizeCell(where)))
-		body, exists, err := readOptionalTaskMetadataPath(decPath)
-		if err != nil {
-			return -1, err
+		if len(sections) > 1 {
+			where += fmt.Sprintf(" · question %d of %d", question+1, len(sections))
 		}
+		fmt.Fprintf(out, "\n%s\n", decisionDivider(p, i+1, len(refs), sanitizeCell(where)))
 		if !exists || decisionUnwritten(string(body)) {
 			fmt.Fprintf(out, "\n%s\n  %s %s\n", p.Bold(sanitizeCell(t.Title)), p.Dim("Decision not written yet:"), sanitizeCell(displayPath(decPath)))
 		} else {
-			fprintDecisionBody(out, p, string(body))
+			fprintDecisionBody(out, p, string(body)[section.start:section.end])
 		}
 		prompt := "Your answer (Enter to skip):"
-		if answer := decisionResolution(string(body)); answer != "" {
+		if answer := section.Answer; answer != "" {
 			// The existing answer is shown, and Enter keeps it — the safe key must never be the
 			// one that silently discards a decision somebody already made.
 			fmt.Fprintf(out, "  %s %s\n", p.Dim("Answered:"), sanitizeCell(answer))
@@ -3994,10 +4135,7 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 				return -1, fmt.Errorf("delete task %s: %w — task not removed", t.ID, err)
 			}
 			deleted++
-			refs = append(refs[:i], refs[i+1:]...) // drop the gone ref; index i now points at the next
-			if i >= len(refs) {
-				i = -1 // deleted the last decision → done
-			}
+			refs, i = withoutTask(refs, i) // drop the gone task's refs, so :p/:n never revisit it
 			continue
 		}
 		// :b parks the task in the backlog with its decision still open (coop tasks park), so a
@@ -4013,10 +4151,7 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 				continue
 			}
 			parked++
-			refs = append(refs[:i], refs[i+1:]...)
-			if i >= len(refs) {
-				i = -1
-			}
+			refs, i = withoutTask(refs, i)
 			continue
 		}
 		switch line {
@@ -4039,23 +4174,43 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 				fmt.Fprintf(out, "  %s\n", waitingAnswerNote)
 				continue // nothing saved: ask this question again
 			}
+			// The answer is for the question this page showed: when another writer changed it
+			// meanwhile, nothing is saved, and the page shows the question as it is now.
+			changedQuestion := func(err error) bool {
+				if !errors.Is(err, errDecisionChanged) {
+					return false
+				}
+				fmt.Fprintf(out, "  The question changed while you answered; nothing was saved. Here it is again.\n")
+				return true
+			}
 			// One line says the answer was saved and where that left the task, before the next
 			// question's header: without it the page just changed, and only :q told you anything.
 			if t.State == StateBlocked {
-				commit, err := resolveAndUnblock(project, ref.root, t, line)
+				outcome, err := resolveAndUnblock(project, ref.root, t, question, section.Question, line)
+				if changedQuestion(err) {
+					continue
+				}
 				if err != nil {
 					return -1, unblockRetryError(t.ID, true, err)
 				}
 				answered++
-				fmt.Fprintf(out, "%s Saved. %s is back in todo.\n", p.Green("✓"), sanitizeCell(t.Title))
-				if commit != "" {
-					fmt.Fprintf(out, "  %s\n    %s\n", closesWithoutACommitNote, commit)
-				}
-				if fork != "" {
-					fmt.Fprintf(out, "\n  %s\n", forkResumeNote(project, fork))
+				if outcome.open != nil {
+					fmt.Fprintf(out, "%s Saved. %s stays blocked: %d of %d questions answered.\n", p.Green("✓"), sanitizeCell(t.Title),
+						answeredCount(outcome.open), len(outcome.open))
+				} else {
+					returned++
+					fmt.Fprintf(out, "%s Saved. %s is back in todo.\n", p.Green("✓"), sanitizeCell(t.Title))
+					if outcome.commit != "" {
+						fmt.Fprintf(out, "  %s\n    %s\n", closesWithoutACommitNote, outcome.commit)
+					}
+					if fork != "" {
+						fmt.Fprintf(out, "\n  %s\n", forkResumeNote(project, fork))
+					}
 				}
 			} else {
-				if err := recordResolution(decPath, line); err != nil {
+				if err := recordAnswer(decPath, question, section.Question, line); changedQuestion(err) {
+					continue
+				} else if err != nil {
 					return -1, err
 				}
 				appendTaskLog(t.Dir, changedAnswer+line) // best-effort, like the unblock's: the answer is saved
@@ -4074,8 +4229,12 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 	// Answers, parks, deletions and merges are counted separately: they are different outcomes, and
 	// a session that did several must not report any one of them as the whole story.
 	var outcomes []string
-	if answered > 0 {
+	switch {
+	case answered > 0 && returned == answered:
 		outcomes = append(outcomes, fmt.Sprintf("answered %s — %s returned to todo", ui.Count(answered, "question"), pluralTasks(answered)))
+	case answered > 0:
+		// A task with several questions returns to todo with its last answer, so the counts differ.
+		outcomes = append(outcomes, fmt.Sprintf("answered %s — %s returned to todo", ui.Count(answered, "question"), ui.Count(returned, "task")))
 	}
 	// A new answer for a task already back in todo is saved too, though nothing was unblocked: with
 	// only that, the closing line used to say no answer was saved.
@@ -4102,6 +4261,25 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 	summary := strings.Join(outcomes, " · ")
 	ui.OK("%s", strings.ToUpper(summary[:1])+summary[1:])
 	return 0, nil
+}
+
+// withoutTask drops every ref of the task the ref at i asks about, since a park or a delete takes all
+// of its questions with it, and returns where the browser goes on: the first ref after i that is
+// left, or -1 when none is.
+func withoutTask(refs []decisionRef, i int) ([]decisionRef, int) {
+	gone := refs[i]
+	var kept []decisionRef
+	next := -1
+	for j, ref := range refs {
+		if ref.merge == nil && ref.root == gone.root && ref.id == gone.id {
+			continue
+		}
+		if next < 0 && j > i {
+			next = len(kept)
+		}
+		kept = append(kept, ref)
+	}
+	return kept, next
 }
 
 // pluralTasks says "task"/"tasks" for the answered count without repeating the number.
@@ -4351,7 +4529,7 @@ func lintTaskQueue(root string, known map[string]bool) (int, error) {
 			switch body := string(decision); {
 			case strings.TrimSpace(body) == "":
 				add(t.ID, "blocked but its decision.md is empty"+fill)
-			case decisionUnwritten(body) && decisionResolution(body) == "":
+			case decisionUnwritten(body) && !allAnswered(parseDecisions(body)):
 				add(t.ID, "blocked but its decision.md is still the template"+fill)
 			}
 		}

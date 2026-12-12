@@ -347,7 +347,7 @@ func TestForkCandidateReworkBlocksNoChangeTaskWithoutAuditCommit(t *testing.T) {
 	f := newCandidateRoundFixture(t, "alpha")
 	prepareCandidateReworkProjectionState(t, f)
 	review := beginCandidateReworkReview(t, f)
-	finding := ForkCandidateFinding{TaskID: "alpha", Gate: "required checks", Finding: "no auditable implementation commit exists"}
+	finding := ForkCandidateFinding{TaskID: "alpha", Gate: "required checks", Finding: "no auditable implementation commit exists <!-- hidden -->"}
 	if err := ReworkForkCandidate(f.repo, f.identity, review.Candidate.ID, []ForkCandidateFinding{finding}); err != nil {
 		t.Fatalf("block no-change review finding: %v", err)
 	}
@@ -360,7 +360,9 @@ func TestForkCandidateReworkBlocksNoChangeTaskWithoutAuditCommit(t *testing.T) {
 		t.Fatalf("canonical no-change task = %+v, exists=%v; want blocked", canonical, ok)
 	}
 	decision, err := os.ReadFile(filepath.Join(canonical.Dir, "decision.md"))
-	if err != nil || !strings.Contains(string(decision), "could not authorize automatic rework") || !strings.Contains(string(decision), finding.Finding) {
+	// The finding is quoted with its comment markers escaped, so it hides nothing and asks no question.
+	if err != nil || !strings.Contains(string(decision), "could not authorize automatic rework") ||
+		!strings.Contains(string(decision), EscapeDecisionMarkup(finding.Finding)) || len(parseDecisions(string(decision))) != 1 {
 		t.Fatalf("no-change decision = %q, err=%v", decision, err)
 	}
 	if _, exists, err := ReadAuditReopenRecord(f.assignments[0].Owner.Projection, "alpha"); err != nil || exists {

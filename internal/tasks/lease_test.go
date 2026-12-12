@@ -256,7 +256,7 @@ func TestAuditReopenRecordVersionsFailClosed(t *testing.T) {
 		}
 		// The answer outlives the refusal, and the loop's pre-flight still leaves the task to an
 		// explicit unblock.
-		if answer, err := recordedAnswer(decision); err != nil || answer != "keep the answer" {
+		if answer, err := recordedAnswers(decision); err != nil || answer != "keep the answer" {
 			t.Fatalf("unsupported unblock answer = %q, %v; want it saved", answer, err)
 		}
 		if ids, err := UnblockResolved([]string{root}); err != nil || len(ids) != 0 {

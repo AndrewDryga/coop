@@ -671,6 +671,13 @@ func tasksAcrossQueues(repo string, rels []string, sub string, rest []string) (i
 			return 2, err
 		}
 		id = parsed.id
+	case "unblock":
+		// --question takes a value and may come before the id.
+		parsed, err := parseTaskUnblockArgs(args)
+		if err != nil {
+			return 2, err
+		}
+		id = parsed.id
 	case "edit":
 		// edit's options take values, and an idea in a backlog can be edited too.
 		parsed, err := parseEditArgs(args)
@@ -896,14 +903,16 @@ func tasksDecisionsAll(repo string, rels []string, args []string) (int, error) {
 			if err != nil {
 				return -1, err
 			}
+			var open []Item
 			for _, t := range items {
 				switch {
 				case answeredDecision(t):
 					answered = append(answered, t)
 				case t.State == StateBlocked:
-					refs = append(refs, decisionRef{root: root, label: rel, id: t.ID})
+					open = append(open, t)
 				}
 			}
+			refs = append(refs, decisionRefs(root, rel, open)...)
 		}
 		refs = append(refs, mergeRefs(merges)...)
 		// A task the human already answered is not a question to browse, but it is still theirs to

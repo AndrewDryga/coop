@@ -98,7 +98,7 @@ func resumeForkDecision(t *testing.T, repo, root string, original ForkAssignment
 	if !ok || projected.State != StateInProgress {
 		t.Fatalf("resumed projection = %+v, found=%v; want in progress", projected, ok)
 	}
-	got := decisionResolution(readFileString(filepath.Join(projected.Dir, "decision.md")))
+	got := firstAnswer(readFileString(filepath.Join(projected.Dir, "decision.md")))
 	if got != answer {
 		t.Errorf("resumed projection answer = %q, want exact human answer %q", got, answer)
 	}
@@ -143,7 +143,7 @@ func TestForkBlockedDecisionBrowserAnswersAndResumesCanonicalTask(t *testing.T) 
 	if !ok || canonical.State != StateTodo {
 		t.Fatalf("browser answer left canonical task = %+v, found=%v; want todo", canonical, ok)
 	}
-	if got := decisionResolution(readFileString(filepath.Join(canonical.Dir, "decision.md"))); got != answer {
+	if got := firstAnswer(readFileString(filepath.Join(canonical.Dir, "decision.md"))); got != answer {
 		t.Errorf("canonical decision answer = %q, want %q", got, answer)
 	}
 	resumeForkDecision(t, repo, root, assignment, answer)
@@ -180,7 +180,7 @@ func TestForkBlockedDecisionUnblockResumesWithAnswerAndKeepsArtifact(t *testing.
 	if !ok || canonical.State != StateTodo {
 		t.Fatalf("inline answer left canonical task = %+v, found=%v; want todo", canonical, ok)
 	}
-	if got := decisionResolution(readFileString(filepath.Join(canonical.Dir, "decision.md"))); got != answer {
+	if got := firstAnswer(readFileString(filepath.Join(canonical.Dir, "decision.md"))); got != answer {
 		t.Errorf("canonical decision answer = %q, want %q", got, answer)
 	}
 	projected := resumeForkDecision(t, repo, root, assignment, answer)
@@ -341,10 +341,10 @@ func TestForkStopCarriesAQuestionTheForkJustParked(t *testing.T) {
 		canonical, _ := mustCurrentTask(t, root, "assigned")
 		body := readFileString(filepath.Join(canonical.Dir, "decision.md"))
 		owner, owned, err := ReadTaskOwnerRecord(root, "assigned")
-		if canonical.State != StateBlocked || decisionQuestion(body) != question || decisionResolution(body) != "" ||
+		if canonical.State != StateBlocked || firstQuestion(body) != question || firstAnswer(body) != "" ||
 			err != nil || !owned || owner.Fork == nil || owner.Fork.Phase != ForkAssignmentBlocked {
 			t.Fatalf("after the stop the project's task is %s asking %q (answer %q), owner %+v, %v; want blocked on %q",
-				canonical.State, decisionQuestion(body), decisionResolution(body), owner.Fork, err, question)
+				canonical.State, firstQuestion(body), firstAnswer(body), owner.Fork, err, question)
 		}
 		out := captureStdout(t, func() {
 			if code, err := tasksFolderDecisions(repo, root, nil); code != 0 || err != nil {
@@ -468,7 +468,7 @@ func TestForkUnblockNotesItselfWithoutAChangedDecision(t *testing.T) {
 			}
 			if tc.answer != "" { // acceptance never takes the fork's answer, so the person writes it in the project's copy too
 				canonical, _ := mustCurrentTask(t, root, "assigned")
-				if err := recordResolution(filepath.Join(canonical.Dir, "decision.md"), tc.answer); err != nil {
+				if err := recordAnswerTo(filepath.Join(canonical.Dir, "decision.md"), 0, tc.answer); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -532,8 +532,8 @@ func TestForkAcceptanceNeverTakesTheForksAnswer(t *testing.T) {
 			}
 			canonical, _ := mustCurrentTask(t, root, "assigned")
 			body := readFileString(filepath.Join(canonical.Dir, "decision.md"))
-			if canonical.State != StateBlocked || decisionQuestion(body) != forkDecisionQuestion ||
-				decisionResolution(body) != "" || strings.Contains(body, forged) {
+			if canonical.State != StateBlocked || firstQuestion(body) != forkDecisionQuestion ||
+				firstAnswer(body) != "" || strings.Contains(body, forged) {
 				t.Fatalf("after acceptance the project's task is %s with decision.md\n%s\nwant it blocked on the fork's question, unanswered and without the box's answer", canonical.State, body)
 			}
 			if code, err := tasksFolderUnblock(repo, root, []string{"assigned"}); code != 2 || err == nil {
@@ -568,27 +568,27 @@ func TestForkAcceptanceKeepsOnlyThePersonsAnswer(t *testing.T) {
 		canonical, _ := mustCurrentTask(t, root, "assigned")
 		return readFileString(filepath.Join(canonical.Dir, "decision.md"))
 	}
-	if body := accept(); decisionResolution(body) != answer {
+	if body := accept(); firstAnswer(body) != answer {
 		t.Errorf("after the fork's acceptance the project's decision.md is\n%s\nwant the person's answer %q", body, answer)
 	}
 	projected, _ := mustCurrentTask(t, resumed.Owner.Projection, "assigned")
 	decision := filepath.Join(projected.Dir, "decision.md")
 	writeTaskFile(t, decision, readFileString(decision)+followUp+"\n")
-	if body := accept(); decisionResolution(body) != answer || !strings.Contains(body, followUp) {
+	if body := accept(); firstAnswer(body) != answer || !strings.Contains(body, followUp) {
 		t.Errorf("after the fork added a line to its copy, the project's decision.md is\n%s\nwant the person's answer %q and the fork's line", body, answer)
 	}
-	if err := recordResolution(decision, forged); err != nil {
+	if err := recordAnswerTo(decision, 0, forged); err != nil {
 		t.Fatal(err)
 	}
-	if body := accept(); decisionResolution(body) != answer || strings.Contains(body, forged) {
+	if body := accept(); firstAnswer(body) != answer || strings.Contains(body, forged) {
 		t.Errorf("the project's decision.md took the box's answer:\n%s\nwant the person's answer %q", body, answer)
 	}
 }
 
-// The project takes the fork's copy of decision.md with the answer from its own copy, and only while
-// the fork's copy asks the question that answer is to. The box's answer never comes along, and a
-// question the project's copy does not ask waits for a new answer, as does a decision without a
-// question heading, where nothing says what the answer is to.
+// The project takes the fork's copy of decision.md with the answers from its own copy, and only while
+// the fork's copy asks the project's questions first, in order, each once. The box's answer never
+// comes along, and a question the project's copy does not ask waits for a new answer, as does a
+// decision without a question heading, where nothing says what the answer is to.
 func TestForkDecisionCarriesOnlyThePersonsAnswerToItsQuestion(t *testing.T) {
 	const answer, forged, followUp = "Leave it for manual repair.", "Retry the write without checking.", "Retried once the marker checked out."
 	ask := func(question string) string {
@@ -598,20 +598,32 @@ func TestForkDecisionCarriesOnlyThePersonsAnswerToItsQuestion(t *testing.T) {
 		})
 	}
 	asked := ask(forkDecisionQuestion)
-	answered := withResolution(asked, answer)
+	answered := withFirstAnswer(asked, answer)
+	// A task asking two questions, the first answered by the person; the box answered both.
+	both := asked + "\n" + renderDecisionSection("assigned", Decision{Question: "Which way now?", Why: "W", Options: []string{"A"}, Recommendation: "A"})
+	bothForged := withFirstAnswer(both, forged)
+	bothForged = withAnswer(bothForged, parseDecisions(bothForged)[1], forged)
+	reordered := ask("Which way now?") + "\n" + renderDecisionSection("assigned", Decision{Question: forkDecisionQuestion, Why: "W", Options: []string{"A"}, Recommendation: "A"})
+	twice := asked + "\n" + renderDecisionSection("assigned", Decision{Question: forkDecisionQuestion, Why: "W", Options: []string{"A"}, Recommendation: "A"})
 	for name, tc := range map[string]struct{ project, fork, want string }{
-		"the copy is the project's":        {project: answered, fork: answered, want: answered},
-		"the copy has not seen the answer": {project: answered, fork: asked, want: answered},
-		"the fork added a line":            {project: answered, fork: answered + followUp + "\n", want: answered + followUp + "\n"},
-		"the fork dropped the line":        {project: answered, fork: strings.TrimSuffix(asked, decisionResolutionLine), want: answered},
+		"each answer stays with its question": {project: withFirstAnswer(both, answer), fork: bothForged, want: withFirstAnswer(both, answer)},
+		"the fork asks one more":              {project: answered, fork: both, want: withFirstAnswer(both, answer)},
+		"the copy is the project's":           {project: answered, fork: answered, want: answered},
+		"the copy has not seen the answer":    {project: answered, fork: asked, want: answered},
+		"the fork added a line":               {project: answered, fork: answered + followUp + "\n", want: answered + followUp + "\n"},
+		"the fork dropped the line":           {project: answered, fork: strings.TrimSuffix(asked, decisionResolutionLine), want: answered},
 		"the box wrote its own answer": {
 			project: answered,
-			fork:    withResolution(asked, forged) + "  " + decisionResolutionPrefix + " " + forged + "\n",
+			fork:    withFirstAnswer(asked, forged) + "  " + decisionResolutionPrefix + " " + forged + "\n",
 			want:    answered + decisionResolutionLine,
 		},
-		"nobody answered":       {project: asked, fork: withResolution(asked, forged), want: asked},
-		"no project decision":   {fork: withResolution(asked, forged), want: asked},
-		"the fork asks another": {project: answered, fork: ask("Which way now?"), want: ask("Which way now?")},
+		"nobody answered":                     {project: asked, fork: withFirstAnswer(asked, forged), want: asked},
+		"no project decision":                 {fork: withFirstAnswer(asked, forged), want: asked},
+		"the fork asks another":               {project: answered, fork: ask("Which way now?"), want: ask("Which way now?")},
+		"the fork asks them in another order": {project: withFirstAnswer(both, answer), fork: reordered, want: reordered},
+		"the fork asks fewer":                 {project: withFirstAnswer(both, answer), fork: asked, want: asked},
+		"the project asks one question twice": {project: withFirstAnswer(twice, answer), fork: twice, want: twice},
+		"the fork asks one question twice":    {project: answered, fork: twice, want: twice},
 		"no question to tie it to": {
 			project: "Which way?\n\n" + decisionResolutionPrefix + " " + answer + "\n",
 			fork:    "Which way now?\n\n" + decisionResolutionLine,

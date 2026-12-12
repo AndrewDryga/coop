@@ -581,6 +581,24 @@ func TestDecisionResumePromptIncludesLatestAnswer(t *testing.T) {
 	}
 }
 
+// A task that asked several questions resumes with each question and its answer, in order.
+func TestDecisionResumePromptListsEveryQuestionWithItsAnswer(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks", "10_in_progress", "decision")
+	section := func(question, answer string) string {
+		return "# Decision: " + question + "\n\n**Recommendation:** A\n\n---\n\n**Resolution:** " + answer + "\n\n"
+	}
+	writeTaskFile(t, filepath.Join(dir, "decision.md"), section("Which store?", "SQLite.")+section("Which region?", "eu-west.")+section("Which size?", "<!-- open -->"))
+	prompt, err := decisionResumePrompt(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "The human answered this task's decisions. Follow these answers when resuming; read decision.md for their context:\n\n" +
+		"1. Which store? → SQLite.\n2. Which region? → eu-west."
+	if prompt != want {
+		t.Fatalf("prompt = %q, want %q", prompt, want)
+	}
+}
+
 // The box the loop starts for an answered task gets the answer in its prompt, and a decision.md the
 // loop cannot read stops the run before any box starts.
 func TestLoopPromptCarriesTheSavedAnswer(t *testing.T) {

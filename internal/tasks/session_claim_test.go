@@ -407,7 +407,7 @@ func TestSessionUnblockLeavesHostDecisionsIntact(t *testing.T) {
 		t.Helper()
 		decision := filepath.Join(task.Dir, "decision.md")
 		before := readFileString(decision)
-		err := UnblockSessionTask(root, task, selfActor(t, "codex"), answer)
+		_, err := UnblockSessionTask(root, task, selfActor(t, "codex"), 0, answer)
 		if err == nil || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("unblock = %v, want %q", err, reason)
 		}
@@ -434,7 +434,7 @@ func TestSessionUnblockLeavesHostDecisionsIntact(t *testing.T) {
 			root := t.TempDir()
 			task := taskForLease(t, root, state, "review")
 			// A matching answer in Todo must not confirm success midway through a host unblock.
-			writeTaskFile(t, filepath.Join(task.Dir, "decision.md"), withResolution("", answer))
+			writeTaskFile(t, filepath.Join(task.Dir, "decision.md"), withFirstAnswer("", answer))
 			record := testAuditReopenRecord(task.ID, "review-generation")
 			if state == StateTodo {
 				record.Version, record.UnblockPending = auditReopenPendingVersion, true
@@ -455,12 +455,12 @@ func TestSessionUnblockPreservesASavedAnswerAndFinishesClaimCleanup(t *testing.T
 	task := taskForLease(t, root, StateBlocked, "answered")
 	me := selfActor(t, "codex")
 	const answer = "Keep the current format."
-	writeTaskFile(t, filepath.Join(task.Dir, "decision.md"), withResolution("", answer))
-	if err := UnblockSessionTask(root, task, me, "Replace it."); err == nil {
+	writeTaskFile(t, filepath.Join(task.Dir, "decision.md"), withFirstAnswer("", answer))
+	if _, err := UnblockSessionTask(root, task, me, 0, "Replace it."); err == nil {
 		t.Fatal("overwrote a different answer before the host could move the task")
 	}
-	if got, err := TaskResolution(task.Dir); err != nil || got != answer {
-		t.Fatalf("saved answer = %q, %v", got, err)
+	if got, err := TaskDecisions(task.Dir); err != nil || len(got) != 1 || got[0].Answer != answer {
+		t.Fatalf("saved answer = %+v, %v", got, err)
 	}
 	claim, err := humanClaimRecord(root, task, me)
 	if err != nil {
@@ -473,7 +473,7 @@ func TestSessionUnblockPreservesASavedAnswerAndFinishesClaimCleanup(t *testing.T
 	if err := MoveTaskDir(root, task, StateTodo); err != nil {
 		t.Fatal(err)
 	}
-	if err := UnblockSessionTask(root, mustTask(t, root, task.ID), me, answer); err != nil {
+	if _, err := UnblockSessionTask(root, mustTask(t, root, task.ID), me, 0, answer); err != nil {
 		t.Fatal(err)
 	}
 	if _, owned := taskOwned(t, root, task.ID); owned {

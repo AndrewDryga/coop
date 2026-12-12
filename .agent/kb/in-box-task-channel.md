@@ -2,7 +2,7 @@
 name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
-sources: [internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
+sources: [internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
 updated: 2026-12-11
 ---
 
@@ -46,7 +46,12 @@ how task state changes; the box briefing gains a `# Tasks` note whenever a box s
   person's unblock (an `UnblockPending` audit record, on which no lease could start).
   `tasks_list`/`tasks_get` show a session who holds each live task (`claim`: `yours` or the
   owner's label).
-- `tasks_unblock` records the user's one-line answer in decision.md and returns the task to Todo.
+- `tasks_unblock` records the user's one-line answer to one question of decision.md (the optional
+  `question` number, else the first open one) and returns the task to Todo once every question is
+  answered; until then the result lists the open ones. A retry naming the question that already holds
+  the answer changes nothing. Without a number, an answer some question already holds is refused
+  while a question is open (`repeatedAnswer`, shared with `coop tasks unblock`), so it never lands
+  on the next open question; with none open it is a retry.
   It shares the ordinary unblock operation with preflight, holding the lease authority and owner
   lock while it checks the task and moves it. Fork decisions, audit reopenings and committed
   blocks require the host CLI, which can resume the fork or authorize closing over a prior commit.
@@ -138,9 +143,12 @@ legible "held by another live process" message — the assigned task runs under 
 iteration's own lease and never leases twice. `tasks_complete`/`tasks_block` on another task use the
 host's trusted completion/block (its own lease + receipt). `tasks_complete` refuses a blocked task,
 the box's own included, as `coop tasks claim` does. The user's answer returns it to work through
-the host CLI or the interactive session's `tasks_unblock`. `tasks_block` replaces decision.md through
-`tasks.ReplaceDecision`: a decision the human already answered goes into log.md first, and the
-result tells the agent it had been answered. In a fork, `tasks_propose` writes the
+the host CLI or the interactive session's `tasks_unblock`. `tasks_block` writes through
+`tasks.AddDecision`, as `coop tasks block` does: on a task with an open question it appends its
+question as another `# Decision:` section without changing the bytes before it (the same question
+again is a no-op); a decision the human answered in full goes into log.md first and the new
+question replaces it, and the result tells the agent it had been answered. Every reader parses
+decision.md through `parseDecisions` (internal/tasks/decisions.go). In a fork, `tasks_propose` writes the
 validated proposal into `Authority.ProposalOutbox` (the same file `tasks.ImportForkProposals` reads at
 merge); in a plain loop it creates the `00_todo/`/`xx_backlog/` folder directly. Forks reach this same
 `box.Run` plumbing — `internal/loop/iteration.go` builds one RunSpec for plain and fork iterations.
@@ -255,6 +263,12 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+- 2026-12-11 — a blocked task can carry several questions: `tasks_block` appends through
+  `AddDecision`, and `tasks_unblock` takes an optional `question` number and returns the task to
+  Todo only with its last answer. A `# Decision:` line in a decision's text is refused, like a
+  Resolution line. After review: decision text with a Markdown heading line or an HTML comment
+  marker is refused too (`CheckDecision`; Coop's own writers quote untrusted text through
+  `EscapeDecisionMarkup`), and a repeated answer without a number is refused while a question is open.
 - 2026-12-11 — the task channel now starts after the box's execution record (and so after the SSH
   channel), and its helper carries `coop.serves=<execution id>`.
 - 2026-11-30 — launches with approved box.ssh (or --ssh) start the SSH channel after the task

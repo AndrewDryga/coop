@@ -3,7 +3,7 @@ name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
 sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go]
-updated: 2026-11-29
+updated: 2026-12-11
 ---
 
 The canonical queue is the task database. Fork work never creates a second authority: the host
@@ -40,10 +40,11 @@ unblock the projection again and lose the new decision. The worker reads its ans
 projection, never the canonical folder, and acceptance copies the projection's decision.md back over
 the canonical one, but never an answer in it: the box can write that copy, and the canonical
 Resolution line is the person's, so unless the copy is the canonical decision.md byte for byte, its
-every Resolution line, indented or not, arrives as the unanswered placeholder, and the canonical
-answer is written back in while the copy asks the same `# Decision:` question; a copy asking another
-question, or a decision without that heading, waits for a new answer (`syncProjectionDecision`,
-internal/tasks/projection.go, which landing goes through too). So
+every Resolution line, indented or not, arrives as the unanswered placeholder, and each canonical
+answer is written back in to the copy's question at the same place, only while the copy asks the
+canonical questions first, in order, each once (`withAnswerOf`); a copy that asks other questions,
+fewer, reordered or one twice, or a decision without a `# Decision:` heading, waits for new answers
+(`syncProjectionDecision`, internal/tasks/projection.go, which landing goes through too). So
 `resolveAndUnblock` (internal/tasks/cmd.go) copies the canonical decision.md
 into the validated projection (`syncForkDecision`) under the canonical lease, before the task returns
 to todo, and refuses, leaving the task blocked, when it cannot. The unblock also notes itself in the
@@ -192,6 +193,10 @@ Coop only ever adds to it (a hand-back appends what the fork added, a rollback t
 notes), which needs a spec. Do not make the append re-read until its note is there.
 
 ## Changelog
+- 2026-12-11 — a decision.md can ask several questions; the fork copy takes back each canonical
+  answer by its question (`withAnswerOf`), and a resumed fork compares every question. After
+  review: answers carry by place, only when the copy's questions equal or extend the canonical ones
+  and neither file asks one question twice.
 - 2026-11-29 — reproduced concurrent assignments failing on a stale todo folder path; owner
   validation now re-resolves a moved path against the original identity. Deterministic move and
   denial regressions accompany the unchanged concurrent assignment test.

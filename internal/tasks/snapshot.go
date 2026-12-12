@@ -63,11 +63,11 @@ type ProjectTaskSnapshot struct {
 	// "<what>/v1.png" for a view's folder, so a tool need not read the folder itself.
 	Screenshots []string `json:"screenshots,omitempty"`
 	// Priority is "high" or "low" as task.md writes it, and "" for a normal task.
-	Priority  string        `json:"priority"`
-	Labels    []string      `json:"labels"`
-	Subtasks  []TaskSubtask `json:"subtasks"`
-	UpdatedAt time.Time     `json:"updated_at"`         // Item.Updated
-	Decision  *TaskDecision `json:"decision,omitempty"` // a blocked task's question
+	Priority  string         `json:"priority"`
+	Labels    []string       `json:"labels"`
+	Subtasks  []TaskSubtask  `json:"subtasks"`
+	UpdatedAt time.Time      `json:"updated_at"`          // Item.Updated
+	Decisions []TaskDecision `json:"decisions,omitempty"` // a blocked task's questions, in decision.md's order
 	// Standing is where coop tasks puts a task that is not done, and why.
 	Standing *TaskStanding `json:"standing,omitempty"`
 	// ClosingCommits are a done task's commits with its Coop-Task trailer, newest first. coop
@@ -92,11 +92,15 @@ type ClosingCommit struct {
 	Removed int    `json:"removed"`
 }
 
-// TaskDecision is what a blocked task's decision.md asks, and whether a person answered it.
+// TaskDecision is one question a task's decision.md asks, and the person's answer to it. Options are
+// the bullets under its Options label, each as one line of plain text.
 type TaskDecision struct {
-	Question string `json:"question"`
-	Why      string `json:"why"`
-	Answered bool   `json:"answered"`
+	Question       string   `json:"question"`
+	Why            string   `json:"why"`
+	Options        []string `json:"options"`
+	Recommendation string   `json:"recommendation"`
+	Answered       bool     `json:"answered"`
+	Answer         string   `json:"answer"`
 }
 
 // ProjectBacklogItem is one idea in a queue's backlog drawer.
@@ -146,26 +150,27 @@ func taskSubtasks(item Item) []TaskSubtask {
 	return subtasks
 }
 
-// taskDecision reads a blocked task's decision.md: its "# Decision:" question, the text after its
-// "**Why it is blocked:**" label, and whether its Resolution line holds an answer. Both texts are
-// agent-authored, so they are sanitized like a title. nil when the task is not blocked or has no
-// readable decision.
-func taskDecision(item Item) *TaskDecision {
+// taskDecisions reads a blocked task's decision.md (parseDecisions): each question with why the task
+// is blocked, its options, the recommendation and the answer. The texts are agent-authored, so they
+// are sanitized like a title. nil when the task is not blocked or has no readable decision.
+func taskDecisions(item Item) []TaskDecision {
 	if item.State != StateBlocked || !item.HasDecision {
 		return nil
 	}
-	body, ok, err := readOptionalTaskMetadataPath(filepath.Join(item.Dir, "decision.md"))
-	if err != nil || !ok {
+	decisions, err := TaskDecisions(item.Dir)
+	if err != nil {
 		return nil
 	}
-	decision := &TaskDecision{Question: sanitizeCell(decisionQuestion(string(body))), Answered: decisionResolution(string(body)) != ""}
-	for _, line := range strings.Split(string(body), "\n") {
-		if _, label, rest, ok := markdownLabel(line); ok && label == "Why it is blocked:" {
-			decision.Why = sanitizeCell(strings.TrimSpace(rest))
-			break
+	for i, d := range decisions {
+		d.Question, d.Why, d.Recommendation, d.Answer = sanitizeCell(d.Question), sanitizeCell(d.Why), sanitizeCell(d.Recommendation), sanitizeCell(d.Answer)
+		options := make([]string, len(d.Options))
+		for j, option := range d.Options {
+			options[j] = sanitizeCell(option)
 		}
+		d.Options = options
+		decisions[i] = d
 	}
-	return decision
+	return decisions
 }
 
 // taskScreenshots lists the pictures in a task's screenshots/ folder: the files directly in it by
@@ -384,7 +389,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore, NeedsHost: item.NeedsHost,
 				Screenshots: taskScreenshots(item.Dir),
 				Priority:    taskPriority(item), Labels: nonNil(item.Labels), Subtasks: taskSubtasks(item),
-				UpdatedAt: item.Updated.UTC(), Decision: taskDecision(item),
+				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(item),
 			}
 			key := snapshotTaskKey("", "", root, item.ID)
 			// The item was just read from this tree, so its owner record is checked against it

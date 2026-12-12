@@ -5125,7 +5125,7 @@ func TestAuditReadsHistoryWhenTheHomeFolderIsTheProject(t *testing.T) {
 				_ = transition.finish(nil)
 				t.Fatal(err)
 			}
-			if err := recordResolution(filepath.Join(f.task.Dir, "decision.md"), "external acceptance passed"); err != nil {
+			if err := recordAnswerTo(filepath.Join(f.task.Dir, "decision.md"), 0, "external acceptance passed"); err != nil {
 				_ = transition.finish(nil)
 				t.Fatal(err)
 			}
@@ -5225,7 +5225,7 @@ func TestBlockedAuditUnblockRebasesStaleAuthority(t *testing.T) {
 	}
 	f.git("add", "later.txt")
 	f.git("commit", "-q", "-m", "Later implementation\n\nCoop-Task: later-task")
-	if _, err := resolveAndUnblock(f.repo, f.root, f.task, "external acceptance passed"); err != nil {
+	if _, err := resolveAndUnblockTo(f.repo, f.root, f.task, 0, "external acceptance passed"); err != nil {
 		t.Fatal(err)
 	}
 	current, ok := mustCurrentTask(t, f.root, f.id)
@@ -5393,7 +5393,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 			t.Fatalf("rejected subject changed authority: got=%#v ok=%v err=%v", got, ok, err)
 		}
 		// The refusal keeps the person's answer, and the retry needs no answer to finish.
-		if answer, err := recordedAnswer(filepath.Join(f.task.Dir, "decision.md")); err != nil || answer != "external acceptance passed" {
+		if answer, err := recordedAnswers(filepath.Join(f.task.Dir, "decision.md")); err != nil || answer != "external acceptance passed" {
 			t.Fatalf("refused unblock answer = %q, %v; want it saved", answer, err)
 		}
 		if err := WriteAuditReopenRecord(f.root, f.record); err != nil {
@@ -5424,7 +5424,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 		if err := os.WriteFile(path, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := resolveAndUnblock(f.repo, f.root, f.task, "must not be recorded"); err == nil {
+		if _, err := resolveAndUnblockTo(f.repo, f.root, f.task, 0, "must not be recorded"); err == nil {
 			t.Fatal("missing generation was accepted")
 		}
 		assertBlocked(t, f)
@@ -5461,7 +5461,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 		}
 		f.git("add", "tamper.txt")
 		f.git("commit", "--amend", "-q", "--no-edit")
-		if _, err := resolveAndUnblock(f.repo, f.root, f.task, "must not be recorded"); err == nil {
+		if _, err := resolveAndUnblockTo(f.repo, f.root, f.task, 0, "must not be recorded"); err == nil {
 			t.Fatal("changed descendant was accepted")
 		}
 		assertBlocked(t, f)
@@ -5480,7 +5480,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 		f.git("add", "a.txt")
 		f.git("commit", "-q", "-m", "A repaired\n\nCoop-Task: "+f.id)
 		f.git("cherry-pick", f.descendant)
-		if _, err := resolveAndUnblock(f.repo, f.root, f.task, "must not be recorded"); err == nil {
+		if _, err := resolveAndUnblockTo(f.repo, f.root, f.task, 0, "must not be recorded"); err == nil {
 			t.Fatal("dropped subject parent was accepted")
 		}
 		assertBlocked(t, f)
@@ -5514,7 +5514,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 		); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := resolveAndUnblock(f.repo, f.root, f.task, "must not be recorded"); err == nil {
+		if _, err := resolveAndUnblockTo(f.repo, f.root, f.task, 0, "must not be recorded"); err == nil {
 			t.Fatal("graft-selected blocked rewrite subject was accepted")
 		}
 		assertBlocked(t, f)
@@ -5567,7 +5567,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 		if err := os.Mkdir(decision, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := resolveAndUnblock(f.repo, f.root, f.task, "must not be recorded"); err == nil {
+		if _, err := resolveAndUnblockTo(f.repo, f.root, f.task, 0, "must not be recorded"); err == nil {
 			t.Fatal("decision write obstruction was accepted")
 		}
 		if !pathExists(f.task.Dir) {
@@ -5680,7 +5680,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 			_ = transition.finish(nil)
 			t.Fatal(err)
 		}
-		if err := recordResolution(filepath.Join(f.task.Dir, "decision.md"), "external acceptance passed"); err != nil {
+		if err := recordAnswerTo(filepath.Join(f.task.Dir, "decision.md"), 0, "external acceptance passed"); err != nil {
 			_ = transition.finish(nil)
 			t.Fatal(err)
 		}
@@ -5810,7 +5810,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 			t.Fatalf("pre-move boundary = record %#v ok=%v blocked=%v err=%v", pending, ok, pathExists(f.task.Dir), err)
 		}
 
-		if _, err := resolveAndUnblock(f.repo, f.root, f.task, "external acceptance passed"); err != nil {
+		if _, err := resolveAndUnblockTo(f.repo, f.root, f.task, 0, "external acceptance passed"); err != nil {
 			t.Fatalf("explicit retry of pending unblock: %v", err)
 		}
 		recovered, ok, err := ReadAuditReopenRecord(f.root, f.id)
@@ -5830,7 +5830,7 @@ func TestBlockedAuditUnblockFailsClosed(t *testing.T) {
 		if err := WriteAuditReopenRecord(f.root, tampered); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := resolveAndUnblock(f.repo, f.root, f.task, "must not be recorded"); err == nil ||
+		if _, err := resolveAndUnblockTo(f.repo, f.root, f.task, 0, "must not be recorded"); err == nil ||
 			!strings.Contains(err.Error(), "recorded baseline") {
 			t.Fatalf("wrong exact-baseline error = %v", err)
 		}

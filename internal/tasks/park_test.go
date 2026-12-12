@@ -112,7 +112,7 @@ func TestParkMovesABlockedTaskToTheBacklogAndPromoteBringsTheQuestionBack(t *tes
 func TestPreflightLeavesAParkedTaskWithAnAnswerAlone(t *testing.T) {
 	root := t.TempDir()
 	id := addBlocked(t, root, "Build the eval suites")
-	if err := recordResolution(filepath.Join(root, StateBlocked, id, "decision.md"), "keep it parked"); err != nil {
+	if err := recordAnswerTo(filepath.Join(root, StateBlocked, id, "decision.md"), 0, "keep it parked"); err != nil {
 		t.Fatal(err)
 	}
 	if code, err := tasksFolderPark(root, []string{id}); code != 0 || err != nil {

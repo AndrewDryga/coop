@@ -622,9 +622,8 @@ func TestClosingALaterTaskLeavesAnEarlierReviewAsItWas(t *testing.T) {
 				Root: root, Task: Item{ID: id}, NewState: StateBlocked, SourceStates: []string{StateInProgress},
 				MetadataNames: []string{"decision.md", "log.md"},
 				AfterMove: func(dir string) error {
-					_, err := ReplaceDecision(dir, id, id, Decision{Question: "the review keeps reopening it", Why: "It does not converge.",
+					return ReplaceDecision(dir, id, id, Decision{Question: "the review keeps reopening it", Why: "It does not converge.",
 						Options: []string{"Fix it, then unblock."}, Recommendation: "Fix it, then unblock."})
-					return err
 				},
 			}}); err != nil {
 				t.Fatal(err)

@@ -2268,10 +2268,10 @@ func queuesInsideProject(repo string, queues []string) bool {
 // project instead.
 func forkDecisionStep(repo, fork string, assignment tasks.LocatedForkAssignment) (step string, answered bool) {
 	unblock := "coop tasks unblock " + ui.SafeInline(assignment.Item.ID)
-	if answer, err := tasks.TaskResolution(assignment.Item.Dir); err == nil && answer != "" {
+	if answered, err := tasks.DecisionAnswered(assignment.Item.Dir); err == nil && answered {
 		return "Answered · finish it: " + unblock, true
 	}
-	if answer, err := tasks.ForkCopyAnswer(repo, assignment); err == nil && answer != "" {
+	if answered, err := tasks.ForkCopyAnswered(repo, assignment); err == nil && answered {
 		return "Answered only in fork " + fork + "'s copy · send it from the project: " + unblock + ` "<answer>"`, false
 	}
 	return "Needs your answer: " + unblock + ` "<answer>"`, false

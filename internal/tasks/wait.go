@@ -418,7 +418,7 @@ func parkBrokenWait(task QueuedTask, why string) error {
 		return err
 	}
 	dir := filepath.Join(task.Root, StateBlocked, id)
-	_, err = ReplaceDecision(dir, id, task.Item.Title, Decision{
+	err = ReplaceDecision(dir, id, task.Item.Title, Decision{
 		Question: "This task waits for " + on + ", which will not finish on its own. What should it do?",
 		Why: "The task must not start before " + on + " is done, but " + why +
 			". The loop skips a waiting task, so without a change nobody would ever work it.",

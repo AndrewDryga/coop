@@ -108,9 +108,8 @@ func TestANewQuestionKeepsTheOneNobodyAnsweredYet(t *testing.T) {
 	}
 	unanswered := readFile(t, filepath.Join(dir, "decision.md"))
 	second := Decision{Question: "Which region?", Why: "W", Options: []string{"A — eu-west"}, Recommendation: "A"}
-	answer, err := ReplaceDecision(dir, "picked", "Picked", second)
-	if err != nil || answer != "" {
-		t.Fatalf("replacing an unanswered question = %q, %v", answer, err)
+	if err := ReplaceDecision(dir, "picked", "Picked", second); err != nil {
+		t.Fatalf("replacing an unanswered question: %v", err)
 	}
 	log := readFile(t, filepath.Join(dir, "log.md"))
 	for _, want := range []string{"## Unanswered question, replaced by a new one", "> # Decision: Which database?"} {
@@ -123,11 +122,11 @@ func TestANewQuestionKeepsTheOneNobodyAnsweredYet(t *testing.T) {
 	}
 	// The same question again changes nothing, and a retry after a write that failed mid-way (the
 	// old decision still in place) files the archived question once, not twice.
-	if _, err := ReplaceDecision(dir, "picked", "Picked", second); err != nil {
+	if err := ReplaceDecision(dir, "picked", "Picked", second); err != nil {
 		t.Fatal(err)
 	}
 	writeTaskFile(t, filepath.Join(dir, "decision.md"), unanswered)
-	if _, err := ReplaceDecision(dir, "picked", "Picked", second); err != nil {
+	if err := ReplaceDecision(dir, "picked", "Picked", second); err != nil {
 		t.Fatal(err)
 	}
 	if n := strings.Count(readFile(t, filepath.Join(dir, "log.md")), "## Unanswered question, replaced by a new one"); n != 1 {

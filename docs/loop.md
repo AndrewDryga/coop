@@ -162,6 +162,16 @@ coop tasks unblock login-retries "B — refresh first, then ask."
 
 co:op saves your answer in `decision.md` and returns the task to todo for the next worker.
 
+A task can wait on several independent questions. Each is its own `# Decision:` section with its
+own `**Resolution:**` line in the one `decision.md`, and the task returns to todo only once every
+question has an answer. `coop tasks unblock <id> "<answer>"` answers the first open question, and
+`--question <n>` answers question `n`. While a question is open, an answer another question already
+holds needs `--question`, since it may be a retry or the answer to the open one:
+
+```bash
+coop tasks unblock login-retries --question 2 "Keep the old tokens for a week."
+```
+
 You can also answer in an interactive editor or terminal session: the agent calls `tasks_unblock`
 with the task ID and your answer. These tasks take their answer only from
 `coop tasks unblock` on the host:

@@ -128,8 +128,8 @@ func TestAPendingNoteIsNoAnswerAndARealAnswerIs(t *testing.T) {
 	check := func(resolution, want string) {
 		t.Helper()
 		body := "# Decision: Which one?\n\n**Resolution:** " + resolution + "\n"
-		if got := decisionResolution(body); got != want {
-			t.Errorf("decisionResolution(%q) = %q, want %q", resolution, got, want)
+		if got := firstAnswer(body); got != want {
+			t.Errorf("firstAnswer(%q) = %q, want %q", resolution, got, want)
 		}
 		dec := filepath.Join(t.TempDir(), "decision.md")
 		writeTaskFile(t, dec, body)
@@ -438,24 +438,28 @@ func TestThePendingNoteIsNoAnswerToTheOtherCommands(t *testing.T) {
 		}
 	})
 
-	t.Run("a new question at the terminal protects it as an open question", func(t *testing.T) {
+	t.Run("a new question at the terminal joins it as a second open question", func(t *testing.T) {
 		root := t.TempDir()
 		dec := blockedWithResolution(t, root, note)
 		before := readFile(t, dec)
 		code, err := tasksFolderBlock(root, []string{"brand", "--question", "Which region?", "--why", "W", "--option", "A — eu-west", "--recommendation", "A"})
-		if code != 1 || !errors.Is(err, errDecisionAlreadyWritten) {
-			t.Fatalf("block = (%d, %v), want the refusal that protects an unanswered question", code, err)
+		if code != 0 || err != nil {
+			t.Fatalf("block = (%d, %v), want the question added", code, err)
 		}
-		assertStillBlocked(t, root, dec, before)
+		after := readFile(t, dec)
+		sections := parseDecisions(after)
+		if !strings.HasPrefix(after, before) || len(sections) != 2 || sections[0].Answered || sections[1].Question != "Which region?" || sections[1].Answered {
+			t.Fatalf("decision.md does not keep the note's question open and add the new one:\n%s", after)
+		}
+		assertStillBlocked(t, root, dec, after)
 	})
 
 	t.Run("a new question from the box files it as unanswered", func(t *testing.T) {
 		root := t.TempDir()
 		blockedWithResolution(t, root, note)
 		dir := filepath.Join(root, StateBlocked, "brand")
-		earlier, err := ReplaceDecision(dir, "brand", "Choose the brand", Decision{Question: "Which region?", Why: "W", Options: []string{"A — eu-west"}, Recommendation: "A"})
-		if err != nil || earlier != "" {
-			t.Fatalf("ReplaceDecision = (%q, %v), want no earlier answer", earlier, err)
+		if err := ReplaceDecision(dir, "brand", "Choose the brand", Decision{Question: "Which region?", Why: "W", Options: []string{"A — eu-west"}, Recommendation: "A"}); err != nil {
+			t.Fatalf("ReplaceDecision = %v", err)
 		}
 		log := readFile(t, filepath.Join(dir, "log.md"))
 		if !strings.Contains(log, "## Unanswered question, replaced by a new one") || !strings.Contains(log, "> **Resolution:** "+note) {

@@ -317,6 +317,13 @@ with a <code>decision.md</code>:</p>
 coop tasks unblock login-retries &#34;B — refresh first, then ask.&#34;
 </code></pre></div>
 <p>co:op saves your answer in <code>decision.md</code> and returns the task to todo for the next worker.</p>
+<p>A task can wait on several independent questions. Each is its own <code># Decision:</code> section with its
+own <code>**Resolution:**</code> line in the one <code>decision.md</code>, and the task returns to todo only once every
+question has an answer. <code>coop tasks unblock &lt;id&gt; &#34;&lt;answer&gt;&#34;</code> answers the first open question, and
+<code>--question &lt;n&gt;</code> answers question <code>n</code>. While a question is open, an answer another question already
+holds needs <code>--question</code>, since it may be a retry or the answer to the open one:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a task needs your decision code example" tabindex="0"><code class="language-bash">coop tasks unblock login-retries --question 2 &#34;Keep the old tokens for a week.&#34;
+</code></pre></div>
 <p>You can also answer in an interactive editor or terminal session: the agent calls <code>tasks_unblock</code>
 with the task ID and your answer. These tasks take their answer only from
 <code>coop tasks unblock</code> on the host:</p>

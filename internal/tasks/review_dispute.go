@@ -140,7 +140,7 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 			Root: subject.task.Root, Task: subject.task.Item, NewState: StateBlocked, Reopen: reopen, PendingReview: pending,
 			MetadataNames: []string{"log.md", "state.md", "decision.md"},
 			AfterMove: func(dir string) error {
-				if _, err := ReplaceDecision(dir, id, title, decision); err != nil {
+				if err := ReplaceDecision(dir, id, title, decision); err != nil {
 					return err
 				}
 				return errors.Join(

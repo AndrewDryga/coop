@@ -380,16 +380,16 @@ func applyReviewVerdictInRepo(repo string, hosts, subjects []string, output stri
 			}
 			decision := tasks.Decision{
 				Question: "What should resolve this repeated review finding?",
-				Why: "The reviewer repeated the finding after the worker re-closed without a new commit.\n\n" +
+				Why: tasks.EscapeDecisionMarkup("The reviewer repeated the finding after the worker re-closed without a new commit.\n\n" +
 					"BEGIN UNTRUSTED REVIEW EVIDENCE\n\nFinding: " + encodeUntrustedReviewField(record.Finding) +
-					"\n\nWorker's stated reason: " + encodeUntrustedReviewField(state.DoneSoFar) + "\n\nEND UNTRUSTED REVIEW EVIDENCE",
+					"\n\nWorker's stated reason: " + encodeUntrustedReviewField(state.DoneSoFar) + "\n\nEND UNTRUSTED REVIEW EVIDENCE"),
 				Options:        []string{"Require the missing evidence or repair before completion.", "Explain why the finding does not apply and identify the evidence that resolves it."},
 				Recommendation: "Require evidence that resolves the finding, then unblock the task with clear instructions.",
 			}
 			move.NewState = tasks.StateBlocked
 			move.MetadataNames = []string{"log.md", "state.md", "decision.md"}
 			move.AfterMove = func(dir string) error {
-				if _, err := tasks.ReplaceDecision(dir, task.Item.ID, task.Item.Title, decision); err != nil {
+				if err := tasks.ReplaceDecision(dir, task.Item.ID, task.Item.Title, decision); err != nil {
 					return err
 				}
 				return errors.Join(tasks.AppendTaskLogStrict(dir, note), tasks.NormalizeTaskState(task.Item.ID, dir,

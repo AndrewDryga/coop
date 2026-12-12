@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -373,18 +374,29 @@ func TestProjectSnapshotReportsTaskFieldsDecisionAndBacklog(t *testing.T) {
 	if want := time.Date(2026, 12, 11, 5, 55, 8, 0, time.UTC); !parked.UpdatedAt.Equal(want) {
 		t.Errorf("updated_at = %v, want %v", parked.UpdatedAt, want)
 	}
-	if d := parked.Decision; d == nil || d.Question != "Which store?" || d.Why != "Two fit." || d.Answered {
-		t.Errorf("decision = %+v", d)
+	// The JSON a desktop app reads: one object per question, the options a list of strings.
+	data, err := json.Marshal(parked)
+	if err != nil {
+		t.Fatal(err)
 	}
-	answered := strings.Replace(RenderDecision("parked", Decision{Question: "Q", Why: "W", Options: []string{"A"}, Recommendation: "A"}),
-		decisionResolutionLine, decisionResolutionPrefix+" use A\n", 1)
-	write("50_blocked/parked/decision.md", answered)
-	if d := taskDecision(parked.Item); d == nil || !d.Answered {
-		t.Errorf("an answered decision reads as %+v", d)
+	want := `"decisions":[{"question":"Which store?","why":"Two fit.","options":["A","B"],"recommendation":"A","answered":false,"answer":""}]`
+	if !strings.Contains(string(data), want) || strings.Contains(string(data), `"decision":`) {
+		t.Errorf("task JSON = %s, want %s and no \"decision\" key", data, want)
+	}
+	// A second question, answered while the first stays open; and a person's text is sanitized.
+	if _, err := AddDecision(parked.Item.Dir, "parked", "Parked", Decision{Question: "Which region?", Why: "W", Options: []string{"**A — eu:** near"}, Recommendation: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordAnswerTo(filepath.Join(parked.Item.Dir, "decision.md"), 1, "eu\x1b[2J"); err != nil {
+		t.Fatal(err)
+	}
+	got := taskDecisions(parked.Item)
+	if len(got) != 2 || got[0].Answered || !got[1].Answered || got[1].Answer != "eu[2J" || !slices.Equal(got[1].Options, []string{"A — eu: near"}) {
+		t.Errorf("two questions read as %+v", got)
 	}
 	plain := byID["plain"]
-	if plain.Priority != "" || plain.Labels == nil || len(plain.Labels) != 0 || plain.Subtasks == nil || plain.Decision != nil {
-		t.Errorf("plain task = priority %q labels %#v subtasks %#v decision %v", plain.Priority, plain.Labels, plain.Subtasks, plain.Decision)
+	if plain.Priority != "" || plain.Labels == nil || len(plain.Labels) != 0 || plain.Subtasks == nil || plain.Decisions != nil {
+		t.Errorf("plain task = priority %q labels %#v subtasks %#v decisions %v", plain.Priority, plain.Labels, plain.Subtasks, plain.Decisions)
 	}
 	if plain.UpdatedAt.IsZero() { // no header: task.md's own time
 		t.Error("a task with no updated: header has no updated_at")

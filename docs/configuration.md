@@ -513,8 +513,10 @@ has `"version": 2`.
 
 Each task also has `priority` (`high`, `low`, or empty for a normal task), `labels`, `subtasks`
 (each with `done` and `text`), `updated_at` (the `updated:` time in its `task.md`, or the time
-`task.md` or `decision.md` last changed when it has none) and, when it is blocked, `decision`:
-its `question`, `why` and whether it is `answered`. A task that is not done has `standing`, which
+`task.md` or `decision.md` last changed when it has none) and, when it is blocked, `decisions`:
+one entry per question in its `decision.md`, in order, with the `question`, `why`, `options` (a
+list of strings, one per option), `recommendation`, whether it is `answered`, and the `answer`. A
+task that is not done has `standing`, which
 is where `coop tasks` lists it: its `section` (`now`, `stopped`, `needs_you`, `up_next`, or `merge`
 for a task its fork's merge stands for), a `reason` such as `working`, `claim_ended`,
 `worker_gone`, `usage_limit` or `decision_pending`, the `agent` on it, `since` (when that began;

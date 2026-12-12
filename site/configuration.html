@@ -1100,8 +1100,10 @@ named in <code>problems</code>. Account usage is not in it, because reading it t
 has <code>&#34;version&#34;: 2</code>.</p>
 <p>Each task also has <code>priority</code> (<code>high</code>, <code>low</code>, or empty for a normal task), <code>labels</code>, <code>subtasks</code>
 (each with <code>done</code> and <code>text</code>), <code>updated_at</code> (the <code>updated:</code> time in its <code>task.md</code>, or the time
-<code>task.md</code> or <code>decision.md</code> last changed when it has none) and, when it is blocked, <code>decision</code>:
-its <code>question</code>, <code>why</code> and whether it is <code>answered</code>. A task that is not done has <code>standing</code>, which
+<code>task.md</code> or <code>decision.md</code> last changed when it has none) and, when it is blocked, <code>decisions</code>:
+one entry per question in its <code>decision.md</code>, in order, with the <code>question</code>, <code>why</code>, <code>options</code> (a
+list of strings, one per option), <code>recommendation</code>, whether it is <code>answered</code>, and the <code>answer</code>. A
+task that is not done has <code>standing</code>, which
 is where <code>coop tasks</code> lists it: its <code>section</code> (<code>now</code>, <code>stopped</code>, <code>needs_you</code>, <code>up_next</code>, or <code>merge</code>
 for a task its fork&#39;s merge stands for), a <code>reason</code> such as <code>working</code>, <code>claim_ended</code>,
 <code>worker_gone</code>, <code>usage_limit</code> or <code>decision_pending</code>, the <code>agent</code> on it, <code>since</code> (when that began;

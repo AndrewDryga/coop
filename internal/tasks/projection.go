@@ -854,7 +854,7 @@ func syncForkDecision(authorityRepo, root, id string, owner ForkTaskOwner, resum
 			return err
 		}
 		carried := exists && bytes.Equal(current, body)
-		if resume && (carried || exists && decisionQuestion(string(current)) != decisionQuestion(string(body))) {
+		if resume && (carried || exists && !slices.Equal(decisionQuestions(current), decisionQuestions(body))) {
 			return nil
 		}
 		if !carried {
@@ -864,7 +864,7 @@ func syncForkDecision(authorityRepo, root, id string, owner ForkTaskOwner, resum
 		}
 	}
 	// Best-effort, as the project's own line is: the answer is what the worker needs.
-	note := unblockedNote(decisionResolution(string(body)))
+	note := unblockedNote(joinedAnswers(parseDecisions(string(body))))
 	if log, _, err := readOptionalTaskMetadataFile(dest, "log.md"); err == nil && !strings.HasSuffix(string(log), taskLogNote(note)) {
 		_ = appendTaskLogNoteIn(dest, note)
 	}
@@ -905,36 +905,47 @@ func forkCopyParked(authorityRepo, root string, item Item, owner ForkTaskOwner) 
 	if err != nil {
 		return false, err
 	}
-	return decisionQuestion(string(asked)) != decisionQuestion(string(answered)), nil
+	return !slices.Equal(decisionQuestions(asked), decisionQuestions(answered)), nil
 }
 
-// ForkCopyAnswer is the answer written in the fork's own copy of an assigned task's decision.md, or
-// "". Coop never acts on it, since the fork's box can write that copy: unblock reads the project's.
-// It only lets a stopped fork tell a person that an answer was written in the wrong copy.
-func ForkCopyAnswer(authorityRepo string, assignment LocatedForkAssignment) (string, error) {
+// decisionQuestions is the questions a decision.md body asks, in order: what tells one round of
+// questions from another.
+func decisionQuestions(body []byte) []string {
+	var questions []string
+	for _, s := range parseDecisions(string(body)) {
+		questions = append(questions, s.Question)
+	}
+	return questions
+}
+
+// ForkCopyAnswered reports whether the fork's own copy of an assigned task's decision.md holds an
+// answer to any of its questions. Coop never acts on it, since the fork's box can write that copy:
+// unblock reads the project's. It only lets a stopped fork tell a person that an answer was written
+// in the wrong copy.
+func ForkCopyAnswered(authorityRepo string, assignment LocatedForkAssignment) (bool, error) {
 	if assignment.Record.Fork == nil {
-		return "", fmt.Errorf("task %s is not assigned to a fork", assignment.Item.ID)
+		return false, fmt.Errorf("task %s is not assigned to a fork", assignment.Item.ID)
 	}
 	owner := *assignment.Record.Fork
 	projection, err := openAssignedProjection(authorityRepo, owner)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer projection.Close()
 	result, err := validateForkProjectionOpened(assignment.Root, assignment.Item.ID, owner, projection)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	task, err := openProjectedTask(projection, result.State, assignment.Item.ID)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer task.Close()
 	body, _, err := readOptionalTaskMetadataFile(task, "decision.md")
 	if err != nil {
-		return "", err
+		return false, err
 	}
-	return decisionResolution(string(body)), nil
+	return answeredCount(parseDecisions(string(body))) > 0, nil
 }
 
 // PrepareForkProjectionForRun closes the crash window between an execution-local completion and
@@ -1238,17 +1249,46 @@ func projectOnlyLogNotes(project, fork []byte) string {
 	return kept.String()
 }
 
-// withAnswerOf writes the person's answer from project, the project's decision.md, into body, the
-// fork's copy without its answers, as coop tasks unblock writes it, but only while the copy asks the
-// question that answer is to. A copy asking another question waits for a new answer, as a decision
-// coop tasks block replaces does. Without a question in the project's file, nothing says what its
-// answer is to, so it stays behind.
+// withAnswerOf writes the person's answers from project, the project's decision.md, into body, the
+// fork's copy without its answers, as coop tasks unblock writes them. It does so only while the copy
+// asks the project's questions first, in the same order: the same round, perhaps with questions the
+// fork added after them, as AddDecision appends them. Each answer then goes to the question at its own
+// place. A copy that asks other questions, fewer, or the same in another order is another round,
+// whose questions wait for new answers, as a decision coop tasks block replaces does. Nor is anything
+// carried when either file asks one question twice, which leaves open which of the two an answer is
+// to. A section without a question heading says nothing about what its answer is to, so its answer
+// stays behind.
 func withAnswerOf(body, project []byte) []byte {
-	question, answer := decisionQuestion(string(project)), decisionResolution(string(project))
-	if answer == "" || question == "" || question != decisionQuestion(string(body)) {
+	asked := parseDecisions(string(project))
+	out := string(body)
+	sections := parseDecisions(out)
+	if len(sections) < len(asked) || askedTwice(asked) || askedTwice(sections) {
 		return body
 	}
-	return []byte(withResolution(string(body), answer))
+	for i, s := range asked {
+		if sections[i].Question != s.Question {
+			return body
+		}
+	}
+	// From the last question back, so each write leaves the byte ranges of the ones before it valid.
+	for i := len(asked) - 1; i >= 0; i-- {
+		if s := asked[i]; s.Answered && s.Question != "" {
+			out = withAnswer(out, sections[i], s.Answer)
+		}
+	}
+	return []byte(out)
+}
+
+// askedTwice reports whether two of the questions ask the same thing.
+func askedTwice(sections []decisionSection) bool {
+	seen := make(map[string]bool, len(sections))
+	for _, s := range sections {
+		if seen[s.Question] {
+			return true
+		}
+		seen[s.Question] = true
+	}
+	return false
 }
 
 // withoutAnswers is a decision.md body with every Resolution line, indented or not, back to the

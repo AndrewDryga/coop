@@ -167,8 +167,8 @@ func writeReviewBlockDecision(dir, id, title string, rounds, others int) error {
 	if others > 0 {
 		queue = fmt.Sprintf("The loop parked it here with %s still in the queue.", ui.Count(others, "other task"))
 	}
-	_, err := tasks.ReplaceDecision(dir, id, title, tasks.Decision{
-		Question: fmt.Sprintf("the review keeps reopening %q after %s", title, ui.Count(rounds, "round")),
+	err := tasks.ReplaceDecision(dir, id, title, tasks.Decision{
+		Question: tasks.EscapeDecisionMarkup(fmt.Sprintf("the review keeps reopening %q after %s", title, ui.Count(rounds, "round"))),
 		Why: fmt.Sprintf("The final review reopened this task %s without it converging — "+
 			"the work loop can't get it to a state the review accepts. %s A human needs to look at why "+
 			"(a gate it can't make green, a spec gap, a flaky test) before it goes back in the queue.",

@@ -192,7 +192,7 @@ func TestTaggedRepairCannotBeGrantedByAutomaticUnblock(t *testing.T) {
 	if ids, err := UnblockResolved([]string{f.root}); err != nil || len(ids) != 0 {
 		t.Fatalf("automatic unblock = %v, %v", ids, err)
 	}
-	if err := unblockOrdinaryTask(f.root, f.task, ClaimActor{}, "accept repair"); err == nil || !strings.Contains(err.Error(), "host audit-reopen authority") {
+	if _, err := unblockOrdinaryTask(f.root, f.task, ClaimActor{}, 0, "accept repair"); err == nil || !strings.Contains(err.Error(), "host audit-reopen authority") {
 		t.Fatalf("session unblock = %v", err)
 	}
 	if got, _, _ := ReadAuditReopenRecord(f.root, f.id); !AuditReopenRecordsEqual(got, f.record) {

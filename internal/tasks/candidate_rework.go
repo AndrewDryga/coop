@@ -298,12 +298,12 @@ func candidateReworkMove(root string, item Item, task forkCandidateTaskRework) T
 			}
 			decision := Decision{
 				Question: "What should resolve this candidate review finding?",
-				Why: task.BlockReason + "\n\nBEGIN UNTRUSTED REVIEW EVIDENCE\n\nFinding: " + quote(task.Finding.Finding) +
-					"\n\nWorker's stated reason: " + quote(state.DoneSoFar) + "\n\nEND UNTRUSTED REVIEW EVIDENCE",
+				Why: EscapeDecisionMarkup(task.BlockReason + "\n\nBEGIN UNTRUSTED REVIEW EVIDENCE\n\nFinding: " + quote(task.Finding.Finding) +
+					"\n\nWorker's stated reason: " + quote(state.DoneSoFar) + "\n\nEND UNTRUSTED REVIEW EVIDENCE"),
 				Options:        []string{"Require the missing evidence or repair before completion.", "Explain why the finding does not apply and identify the evidence that resolves it."},
 				Recommendation: "Require evidence that resolves the finding, then unblock the task and resume this fork.",
 			}
-			if _, err := ReplaceDecision(dir, item.ID, item.Title, decision); err != nil {
+			if err := ReplaceDecision(dir, item.ID, item.Title, decision); err != nil {
 				return err
 			}
 			status, next = "blocked — candidate review finding", "human decision required; see decision.md"

@@ -106,7 +106,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_block",
-		description: "Park the task in 50_blocked/ on a one-way-door decision a human must make, writing its decision.md (question, why it is blocked, options, your recommendation). Refused when another live process holds the task.",
+		description: "Park the task in 50_blocked/ on a one-way-door decision a human must make, writing its decision.md (question, why it is blocked, options, your recommendation). For several independent decisions, call it once per question: each call on the blocked task adds its question to decision.md, the same question again changes nothing, and the task returns to 00_todo/ only once a human answers every one. Write plain text: Markdown heading lines and HTML comments are refused. Refused when another live process holds the task.",
 		schema: object(map[string]any{
 			"id":             idProp(),
 			"question":       textProp("The question for the human, in plain words, on one line.", false, lineLimit),
@@ -129,10 +129,15 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_unblock",
-		description: "Apply the user's answer to an ordinary blocked task and return it to Todo. Give the answer the user supplied for this task, never an agent's proposed answer. The host keeps decisions involving fork assignments, review reopenings or work committed before blocking.",
-		schema:      object(map[string]any{"id": idProp(), "answer": textProp("The user's resolution on one line.", false, lineLimit)}, "id", "answer"),
-		run:         (*Server).unblock,
-		session:     true,
+		description: "Apply the user's answer to a question of an ordinary blocked task, and return the task to Todo once every question in its decision.md is answered. Give the answer the user supplied for this task, never an agent's proposed answer. The host keeps decisions involving fork assignments, review reopenings or work committed before blocking.",
+		schema: object(map[string]any{
+			"id":     idProp(),
+			"answer": textProp("The user's resolution on one line.", false, lineLimit),
+			"question": map[string]any{"type": "integer", "minimum": 1,
+				"description": "The number of the question in decision.md that the answer is for, from 1. Without it the answer goes to the first open question, and an answer another question already holds is refused until you name the question."},
+		}, "id", "answer"),
+		run:     (*Server).unblock,
+		session: true,
 	},
 	{
 		name:        "tasks_release",
@@ -379,6 +384,9 @@ func argumentShape(typ reflect.Type) string {
 	if typ == reflect.TypeFor[optionalString]() {
 		return "a string"
 	}
+	if typ == reflect.TypeFor[questionNumber]() {
+		return "a whole number from 1"
+	}
 	if typ == reflect.TypeFor[requiredStrings]() {
 		typ = reflect.TypeFor[[]string]()
 	}
@@ -444,6 +452,20 @@ func (b *nonNullBool) UnmarshalJSON(raw []byte) error {
 		return &json.UnmarshalTypeError{Value: "null", Type: reflect.TypeFor[bool]()}
 	}
 	return json.Unmarshal(raw, (*bool)(b))
+}
+
+// questionNumber is an optional question number in decision.md, from 1. An omitted one stays 0, the
+// first open question; an explicit 0, a negative number, a fraction or null is refused rather than
+// read as that default.
+type questionNumber int
+
+func (n *questionNumber) UnmarshalJSON(raw []byte) error {
+	var v int
+	if err := json.Unmarshal(raw, &v); err != nil || v < 1 {
+		return &json.UnmarshalTypeError{Value: string(raw), Type: reflect.TypeFor[int]()}
+	}
+	*n = questionNumber(v)
+	return nil
 }
 
 // located is a task and the queue root it was found under.
@@ -1008,15 +1030,19 @@ func (s *Server) block(_ context.Context, args json.RawMessage) *toolResult {
 		s.blockHead = head
 	}
 	dir := filepath.Join(loc.root, tasks.StateBlocked, loc.item.ID)
-	earlier, err := tasks.ReplaceDecision(dir, loc.item.ID, loc.item.Title, decision)
+	added, err := tasks.AddDecision(dir, loc.item.ID, loc.item.Title, decision)
 	if err != nil {
-		return refusal(fmt.Sprintf("%s moved to %s/ but its decision.md could not be written: %v", loc.item.ID, tasks.StateBlocked, err))
+		return refusal(fmt.Sprintf("%s is in %s/ but this question could not be written to its decision.md: %v", loc.item.ID, tasks.StateBlocked, err))
 	}
 	result := fmt.Sprintf("%s moved to %s/ with its decision.md — a human resolves it; stop working it", loc.item.ID, tasks.StateBlocked)
-	if earlier != "" {
-		// The human had answered its last question; that answer is not lost, but it is the reason to
-		// be sure this is a NEW question before the human is asked again.
-		result += fmt.Sprintf(". It had been answered (%q); that decision is kept in its log.md", earlier)
+	if added.Total > 1 {
+		result = fmt.Sprintf("%s is in %s/; this is question %d of %d in its decision.md, and it returns to %s/ once a human answers them all — stop working it",
+			loc.item.ID, tasks.StateBlocked, added.Number, added.Total, tasks.StateTodo)
+	}
+	if added.EarlierAnswers != "" {
+		// The human had answered its last questions; those answers are not lost, but they are the
+		// reason to be sure this is a NEW question before the human is asked again.
+		result += fmt.Sprintf(". It had been answered (%q); that decision is kept in its log.md", added.EarlierAnswers)
 	}
 	return textResult(result)
 }
@@ -1106,8 +1132,9 @@ func (s *Server) claim(_ context.Context, args json.RawMessage) *toolResult {
 
 func (s *Server) unblock(_ context.Context, args json.RawMessage) *toolResult {
 	var in struct {
-		ID     string `json:"id"`
-		Answer string `json:"answer"`
+		ID       string         `json:"id"`
+		Answer   string         `json:"answer"`
+		Question questionNumber `json:"question"`
 	}
 	if r := decodeArgs(args, &in); r != nil {
 		return r
@@ -1116,11 +1143,25 @@ func (s *Server) unblock(_ context.Context, args json.RawMessage) *toolResult {
 	if r != nil {
 		return r
 	}
-	if err := tasks.UnblockSessionTask(loc.root, loc.item, *s.authority.Session, in.Answer); err != nil {
+	questions, err := tasks.UnblockSessionTask(loc.root, loc.item, *s.authority.Session, int(in.Question), in.Answer)
+	if err != nil {
 		if errors.Is(err, tasks.ErrTaskLeased) {
 			return heldRefusal(loc.item.ID, "unblock", "leased")
 		}
 		return refusal(fmt.Sprintf("unblock %s: %v", loc.item.ID, err))
+	}
+	if questions != nil {
+		answered := 0
+		var open []string
+		for i, q := range questions {
+			if q.Answered {
+				answered++
+			} else {
+				open = append(open, fmt.Sprintf("%d. %s", i+1, q.Question))
+			}
+		}
+		return textResult(fmt.Sprintf("%s stays in %s/ with the user's answer in decision.md: %d of %d questions are answered. Still open: %s. Ask the user for those answers and pass each with its question number",
+			loc.item.ID, tasks.StateBlocked, answered, len(questions), strings.Join(open, "; ")))
 	}
 	return textResult(fmt.Sprintf("%s is in %s/ with the user's answer in decision.md", loc.item.ID, tasks.StateTodo))
 }

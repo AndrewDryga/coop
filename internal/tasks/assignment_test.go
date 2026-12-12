@@ -966,7 +966,7 @@ func TestUnblockedForkAssignmentRestoresBlockedProjectionForSameGeneration(t *te
 		t.Fatal(err)
 	}
 	projected, _ = mustCurrentTask(t, assignment.Owner.Projection, "decision")
-	answer, err := recordedAnswer(filepath.Join(projected.Dir, "decision.md"))
+	answer, err := recordedAnswers(filepath.Join(projected.Dir, "decision.md"))
 	if err != nil || answer != "Do not re-run the box gate; the host gate is green." {
 		t.Fatalf("projected unblock answer = %q, err=%v", answer, err)
 	}
@@ -981,7 +981,7 @@ func TestUnblockedForkAssignmentRestoresBlockedProjectionForSameGeneration(t *te
 		t.Fatal(err)
 	}
 	projected, _ = mustCurrentTask(t, resumed.Owner.Projection, "decision")
-	answer, err = recordedAnswer(filepath.Join(projected.Dir, "decision.md"))
+	answer, err = recordedAnswers(filepath.Join(projected.Dir, "decision.md"))
 	if err != nil || answer != "Do not re-run the box gate; the host gate is green." {
 		t.Fatalf("resumed answer = %q, err=%v", answer, err)
 	}
@@ -1049,8 +1049,8 @@ func TestResumedForkKeepsAQuestionTheProjectNeverSaw(t *testing.T) {
 	resumed = resume()
 	projected, _ := mustCurrentTask(t, resumed.Owner.Projection, "decision")
 	body := readFileString(filepath.Join(projected.Dir, "decision.md"))
-	if decisionQuestion(body) != "Which way now?" || decisionResolution(body) != "" {
-		t.Fatalf("resumed copy asks %q with answer %q, want the fork's new unanswered question", decisionQuestion(body), decisionResolution(body))
+	if firstQuestion(body) != "Which way now?" || firstAnswer(body) != "" {
+		t.Fatalf("resumed copy asks %q with answer %q, want the fork's new unanswered question", firstQuestion(body), firstAnswer(body))
 	}
 }
 
@@ -1075,7 +1075,7 @@ func TestForkUnblockReplaysPausedOwnerWhileCanonicalStillBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	canonical, _ := mustCurrentTask(t, root, "assigned")
-	if _, err := resolveAndUnblock(repo, root, canonical, ""); err != nil {
+	if _, err := resolveAndUnblockTo(repo, root, canonical, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	canonical, _ = mustCurrentTask(t, root, "assigned")

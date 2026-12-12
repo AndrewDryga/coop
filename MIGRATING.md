@@ -3,17 +3,20 @@
 Older upgrade notes are in
 [the v16.2.2 copy of this file](https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md).
 
-## Unreleased: the checks in `coop fork review --json` and `coop status --json` are a list
+## Unreleased: checks and a blocked task's questions are lists in `coop fork review --json` and `coop status --json`
 
 `coop fork review --json` and `coop status --json` now have `"version": 2`, because `gate:` can
-name several checks. `checks.list` holds one entry per check, in run order, and replaces
-`checks.command` and `checks.output`. A script that reads either document must change:
+name several checks and a blocked task can ask several questions. `checks.list` holds one entry
+per check, in run order, and replaces `checks.command` and `checks.output`. In `coop status --json`,
+each blocked task's `decisions` holds one entry per question of its `decision.md`, in order, and
+replaces `decision`. A script that reads either document must change:
 
 | Document | Old field | New field |
 |---|---|---|
 | `coop fork review --json` | `checks.command` | `checks.list[].command` |
 | `coop fork review --json` | `checks.output`, `checks.output_truncated` | `checks.list[].output`, `checks.list[].output_truncated`, one per check |
 | `coop status --json` | `checks.command` | `checks.list[].command` |
+| `coop status --json` | `tasks[].decision` | `tasks[].decisions[]`, one per question |
 
 - **Check for version 2.** A script that checks for `"version": 1` must now expect 2. The
   `coop status --json --all-projects` envelope keeps `"version": 1`; each project's document in it
@@ -22,6 +25,9 @@ name several checks. `checks.list` holds one entry per check, in run order, and 
   `command` and `output` are what `checks.command` and `checks.output` were.
 - **The verdict stays in `checks.state`.** Each entry also has its own `state` (`passed`,
   `failed` or `not_run`), and `exit_code` and `duration_ms` when it ran.
+- **A task with one question** has one entry in `decisions`. Its `question`, `why` and `answered`
+  are what `decision` held. Each entry also has `options` (a list of strings), `recommendation` and
+  the `answer`.
 
 ## Unreleased: Antigravity CLI replaces Gemini CLI
 

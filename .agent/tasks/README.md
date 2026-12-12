@@ -198,6 +198,14 @@ when a fork assignment, audit reopening, or existing task commit needs it.
 To answer "not now", run `coop tasks park <id> ["<reason>"]`: the task moves to the backlog with
 its decision still open, so no preflight re-queues it, and `coop backlog promote <id>` brings it back.
 
+A task can wait on several independent questions. Each is its own `# Decision:` section, with its
+own **Resolution** line, in this one file. `coop tasks block <id>` with a question adds it below the
+open ones (in a box, call `tasks_block` once per question). The task returns to Todo only once
+every question has an answer. `coop tasks unblock <id> "<answer>"` answers the first open question;
+`--question <n>` answers question n. While a question is open, an answer another question already
+holds needs `--question`, since it may be a retry or the answer to the open one. Keep any text above
+the first question in an HTML comment: anything else there counts as an open question.
+
 **Template:**
 
     # Decision: <the question, in plain words>?

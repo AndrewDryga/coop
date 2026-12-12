@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -334,25 +335,35 @@ func releaseUnderAuthority(root string, t Item, refuse func(record TaskOwnerReco
 	})
 }
 
-// UnblockSessionTask records the answer a person gave an interactive session.
-// The host CLI also resolves fork and review authority, which a box cannot exercise.
-func UnblockSessionTask(root string, t Item, actor ClaimActor, answer string) error {
+// UnblockSessionTask records the answer a person gave an interactive session to question n of the
+// task's decision.md (from 1), or to its first open question when n is 0, and returns the task to
+// Todo once every question is answered. While a question is still open the task stays blocked, and
+// its questions come back so the session can say which. The host CLI also resolves fork and review
+// authority, which a box cannot exercise.
+func UnblockSessionTask(root string, t Item, actor ClaimActor, n int, answer string) ([]TaskDecision, error) {
 	if !actor.Bound() {
-		return errors.New("unblocking needs an interactive session")
+		return nil, errors.New("unblocking needs an interactive session")
+	}
+	if n < 0 {
+		return nil, errors.New("question must be the number of a question in decision.md, from 1")
 	}
 	if !ValidTaskText(answer, false, TaskLineLimit) {
-		return fmt.Errorf("answer must be %s", TaskTextRequirement(false, TaskLineLimit))
+		return nil, fmt.Errorf("answer must be %s", TaskTextRequirement(false, TaskLineLimit))
 	}
 	answer = strings.TrimSpace(answer)
-	if decisionResolution(withResolution("", answer)) != answer {
-		return errors.New("give the user's answer as plain text on one line; a placeholder or pending decision cannot unblock a task")
+	if decisionAnswer(" "+answer) != answer {
+		return nil, errors.New("give the user's answer as plain text on one line; a placeholder or pending decision cannot unblock a task")
 	}
-	return unblockOrdinaryTask(root, t, actor, answer)
+	return unblockOrdinaryTask(root, t, actor, n, answer)
 }
 
-// Preflight supplies no new answer and rechecks the saved resolution under the same locks.
-func unblockOrdinaryTask(root string, t Item, actor ClaimActor, answer string) error {
-	return withReturnToTodoLocks(root, t, func(current Item, owner TaskOwnerRecord, owned, _ bool) error {
+// unblockOrdinaryTask returns a blocked task to Todo once its decision.md answers every question,
+// saving answer, when given, to question n first (sessionAnswerTarget). It returns the task's
+// questions when the answer left one open and the task stays blocked. Preflight supplies no new
+// answer and rechecks the saved answers under the same locks.
+func unblockOrdinaryTask(root string, t Item, actor ClaimActor, n int, answer string) ([]TaskDecision, error) {
+	var open []TaskDecision
+	err := withReturnToTodoLocks(root, t, func(current Item, owner TaskOwnerRecord, owned, _ bool) error {
 		if owned && owner.Kind == TaskOwnerFork {
 			return fmt.Errorf("%s belongs to a fork — unblock it explicitly: coop tasks unblock %s", t.ID, t.ID)
 		}
@@ -375,29 +386,38 @@ func unblockOrdinaryTask(root string, t Item, actor ClaimActor, answer string) e
 		if current.State != StateBlocked && !(current.State == StateTodo && answer != "") {
 			return fmt.Errorf("%s is %s; only a blocked task takes an answer", t.ID, StateLabel(current.State))
 		}
-		saved, err := recordedAnswer(decision)
+		sections, err := readDecisionSections(decision)
 		if err != nil {
 			return err
 		}
 		if current.State == StateTodo {
-			if saved != answer {
+			// A move may have succeeded before clearing the session's claim failed: the same call
+			// again finishes it.
+			if i, err := sessionAnswerTarget(t.ID, sections, n, answer); err != nil || !allAnswered(sections) || sections[i].Answer != answer {
 				return fmt.Errorf("%s is already in Todo with a different or missing resolution", t.ID)
 			}
-			// A move may have succeeded before clearing the session's claim failed.
 			return moveToTodoAndClearClaim(root, current, owned)
 		}
 		note := "preflight: resolution filled in — unblocked"
 		if answer != "" {
-			if saved != "" && saved != answer {
-				return fmt.Errorf("%s already has a different resolution in decision.md; review it before changing the answer", t.ID)
+			i, err := sessionAnswerTarget(t.ID, sections, n, answer)
+			if err != nil {
+				return err
 			}
-			if saved == "" {
-				if err := recordResolution(decision, answer); err != nil {
-					return err
+			if err := recordAnswer(decision, i, sections[i].Question, answer); err != nil {
+				return err
+			}
+			if sections, err = readDecisionSections(decision); err != nil {
+				return err
+			}
+			if !allAnswered(sections) {
+				for _, s := range sections {
+					open = append(open, s.TaskDecision)
 				}
+				return nil
 			}
-			note = unblockedNote(answer)
-		} else if saved == "" {
+			note = unblockedNote(joinedAnswers(sections))
+		} else if !allAnswered(sections) {
 			return fmt.Errorf("%s still needs a resolution", t.ID)
 		}
 		if err := moveToTodoAndClearClaim(root, current, owned); err != nil {
@@ -406,6 +426,35 @@ func unblockOrdinaryTask(root string, t Item, actor ClaimActor, answer string) e
 		appendTaskLog(filepath.Join(root, StateTodo, t.ID), note)
 		return nil
 	})
+	return open, err
+}
+
+// sessionAnswerTarget is the question (0-based) a session's answer goes to: question n, or with n 0
+// the first open one. A question that already holds this very answer takes it again, as a retry after
+// a failure finds it; with n 0 that holds only while no question is open (repeatedAnswer), so a retry
+// never copies an answer to the next open one. A number past the last question is refused, and so is
+// a question that holds a different answer: a person reviews it before it changes.
+func sessionAnswerTarget(id string, sections []decisionSection, n int, answer string) (int, error) {
+	if n > len(sections) {
+		return 0, fmt.Errorf("%s has no question %d; its decision.md asks %d", id, n, len(sections))
+	}
+	i := n - 1
+	if n == 0 {
+		k, retry, repeated := repeatedAnswer(sections, answer)
+		switch {
+		case retry:
+			return k, nil
+		case repeated:
+			return 0, fmt.Errorf("question %d of %s already has this answer; pass its number as question to save it again, or the number of the open question it answers", k+1, id)
+		}
+		if i = slices.IndexFunc(sections, func(s decisionSection) bool { return !s.Answered }); i < 0 {
+			return 0, fmt.Errorf("%s already has a different resolution in decision.md; review it before changing the answer", id)
+		}
+	}
+	if s := sections[i]; s.Answered && s.Answer != answer {
+		return 0, fmt.Errorf("%s already has a different resolution to question %d in decision.md; review it before changing the answer", id, i+1)
+	}
+	return i, nil
 }
 
 // withReturnToTodoLocks runs apply under the lease and owner locks with the task as it is now and its

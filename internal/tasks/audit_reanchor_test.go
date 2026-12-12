@@ -145,7 +145,7 @@ func (f reanchorFixture) assertRefused(t *testing.T, answer string, err error, w
 	if got, ok, readErr := ReadAuditReopenRecord(f.root, f.id); readErr != nil || !ok || !AuditReopenRecordsEqual(got, f.record) {
 		t.Fatalf("refused unblock changed the record: got=%#v ok=%v err=%v", got, ok, readErr)
 	}
-	if saved, readErr := recordedAnswer(filepath.Join(f.task.Dir, "decision.md")); readErr != nil || saved != answer {
+	if saved, readErr := recordedAnswers(filepath.Join(f.task.Dir, "decision.md")); readErr != nil || saved != answer {
 		t.Fatalf("refused unblock answer = %q, %v; want %q saved", saved, readErr, answer)
 	}
 }
@@ -163,7 +163,7 @@ func TestUnblockMovesAuditAuthorityPastUnrelatedCommits(t *testing.T) {
 	if !ok || current.State != StateTodo {
 		t.Fatalf("unblocked task = %#v, ok=%v", current, ok)
 	}
-	if answer, err := recordedAnswer(filepath.Join(current.Dir, "decision.md")); err != nil || answer != "use quieter runner first" {
+	if answer, err := recordedAnswers(filepath.Join(current.Dir, "decision.md")); err != nil || answer != "use quieter runner first" {
 		t.Fatalf("saved answer = %q, %v", answer, err)
 	}
 
@@ -788,7 +788,7 @@ func TestPendingUnblockFinishesPastUnrelatedCommits(t *testing.T) {
 					_ = transition.finish(nil)
 					t.Fatal(err)
 				}
-				if err := recordResolution(filepath.Join(f.task.Dir, "decision.md"), "go on"); err != nil {
+				if err := recordAnswerTo(filepath.Join(f.task.Dir, "decision.md"), 0, "go on"); err != nil {
 					_ = transition.finish(nil)
 					t.Fatal(err)
 				}

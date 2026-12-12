@@ -791,6 +791,11 @@ OPTIONS
   Without these options, creates decision.md for you to fill in.
   If you use any of them, include a question, why, at least one option, and a
   recommendation. Existing answers and decision notes are never overwritten.
+  The text cannot hold a Markdown heading line or an HTML comment marker.
+  On a blocked task, the question is added to the open ones in decision.md,
+  and the task returns to todo only once each has an answer. When every
+  question already has an answer, the new one replaces them and log.md keeps
+  them.
 
 FOR AI AGENTS
   coop tasks block choose-storage \
@@ -807,15 +812,23 @@ ANSWER A QUESTION
 
 coop tasks unblock: record a decision and return a task to todo
 
-Usage: coop tasks unblock <id> ["<answer>"] [--tasks <path>]...
+Usage: coop tasks unblock <id> ["<answer>"] [--tasks <path>]... [<options>]
+
+OPTIONS
+  --question <n>  answer question n of decision.md, counting from 1
 
   Provide your answer here, or fill in Resolution in decision.md first.
+  An answer goes to the first open question unless --question names one.
+  While a question is open, an answer another question already holds needs
+  --question, since it may be a retry or the answer to the open question.
+  The task returns to todo once every question in decision.md has an answer.
   Coop keeps the decision with the task so the next agent can continue.
   Without --tasks, it also looks in the queues your forks work from.
   In a fork's own checkout, it answers the task in the fork's project.
 
 EXAMPLES
   coop tasks unblock login-retries "Return to sign-in after the first failure."
+  coop tasks unblock choose-storage --question 2 "Keep uploads for 30 days."
 
 Questions waiting for you: coop tasks decisions -i
 
@@ -942,6 +955,7 @@ Usage: coop tasks decisions [--tasks <path>]... [-i]
 OPTIONS
   -i, --interactive  read and answer each question interactively
 
+  A task that asks several questions lists each open one with its number.
   Forks ready to merge follow the questions, with the commands that review
   and merge them. With -i, :r reviews a fork and :m merges it.
 

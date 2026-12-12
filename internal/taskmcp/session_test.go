@@ -117,6 +117,65 @@ func TestInteractiveSessionAppliesAnAnswerToABlockedTask(t *testing.T) {
 	sess.mustCall("tasks_claim", id)
 }
 
+// A task blocked on several questions takes the user's answers one at a time, to the first open
+// question or to the one named, and returns to Todo with the last.
+func TestInteractiveSessionAnswersEachQuestionOfABlockedTask(t *testing.T) {
+	root := queue(t, map[string]string{"picked": tasks.StateTodo})
+	sess := newSession(t, newSessionServer(t, root, sessionActor(t, "codex", os.Getpid())))
+	sess.mustCall("tasks_claim", map[string]any{"id": "picked"})
+	for _, question := range []string{"Which store?", "Which region?", "Which size?"} {
+		sess.mustCall("tasks_block", map[string]any{"id": "picked", "question": question, "why": "W", "options": []string{"A", "B"}, "recommendation": "A"})
+	}
+	decision := filepath.Join(root, tasks.StateBlocked, "picked", "decision.md")
+	asked, err := os.ReadFile(decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, question := range []any{0, -1, 1.5, nil, "2", 4} {
+		sess.mustRefuse("tasks_unblock", map[string]any{"id": "picked", "answer": "eu", "question": question})
+	}
+	if after, err := os.ReadFile(decision); err != nil || string(after) != string(asked) {
+		t.Fatalf("a refused answer changed decision.md: %v\n%s", err, after)
+	}
+	text := sess.mustCall("tasks_unblock", map[string]any{"id": "picked", "answer": "eu", "question": 2})
+	if !strings.Contains(text, "1 of 3 questions are answered. Still open: 1. Which store?; 3. Which size?") {
+		t.Fatalf("a partial answer = %s", text)
+	}
+	// A retry changes nothing, and a different answer to an answered question is refused. The same
+	// answer with no number may be a retry or the answer to an open question, so it is refused
+	// until the user says which, as coop tasks unblock refuses it.
+	sess.mustCall("tasks_unblock", map[string]any{"id": "picked", "answer": "eu", "question": 2})
+	if text := sess.mustRefuse("tasks_unblock", map[string]any{"id": "picked", "answer": "eu"}); !strings.Contains(text, "question 2 of picked already has this answer") {
+		t.Fatalf("a repeated answer with no number = %s", text)
+	}
+	sess.mustRefuse("tasks_unblock", map[string]any{"id": "picked", "answer": "us", "question": 2})
+	if after, err := os.ReadFile(decision); err != nil || strings.Count(string(after), "**Resolution:** eu") != 1 {
+		t.Fatalf("a retry or a refusal changed the answers: %v\n%s", err, after)
+	}
+	if text := sess.mustCall("tasks_unblock", map[string]any{"id": "picked", "answer": "SQLite"}); !strings.Contains(text, "2 of 3 questions are answered. Still open: 3. Which size?") {
+		t.Fatalf("an answer to the first open question = %s", text)
+	}
+	if _, err := os.Stat(decision); err != nil {
+		t.Fatalf("the task left Blocked with a question open: %v", err)
+	}
+	if text := sess.mustCall("tasks_unblock", map[string]any{"id": "picked", "answer": "small"}); !strings.Contains(text, "is in 00_todo/") {
+		t.Fatalf("the last answer = %s", text)
+	}
+	dir := filepath.Join(root, tasks.StateTodo, "picked")
+	decisions, err := tasks.TaskDecisions(dir)
+	if err != nil || len(decisions) != 3 {
+		t.Fatalf("decisions in Todo = %+v, %v", decisions, err)
+	}
+	for i, want := range []string{"SQLite", "eu", "small"} {
+		if decisions[i].Answer != want {
+			t.Errorf("question %d answer = %q, want %q", i+1, decisions[i].Answer, want)
+		}
+	}
+	if log, err := os.ReadFile(filepath.Join(dir, "log.md")); err != nil || !strings.Contains(string(log), "SQLite; eu; small") {
+		t.Fatalf("log.md = %q, %v", log, err)
+	}
+}
+
 // The whole interactive cycle runs through the tools: claim a todo task, work it, complete it.
 func TestSessionClaimsWorksAndCompletesATask(t *testing.T) {
 	root := queue(t, map[string]string{"work": tasks.StateTodo})
