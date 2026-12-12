@@ -100,7 +100,6 @@ pub fn facts(ix: usize, r: &Run) -> Div {
 /// One running agent: whose mark it carries, what it works on, what it did
 /// last, and how long and how much so far.
 pub fn run_row(ix: usize, r: &Run) -> Div {
-    let secs = elapsed(r.started);
     div()
         .flex_none()
         .min_h(px(76.))
@@ -161,7 +160,7 @@ pub fn run_row(ix: usize, r: &Run) -> Div {
                 .flex_col()
                 .items_end()
                 .gap(px(2.))
-                .child(num(fmt_dur(secs)).text_color(theme::text()).font_weight(FontWeight::MEDIUM))
+                .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_color(theme::text()).font_weight(FontWeight::MEDIUM)))
                 .when(r.loading && r.egress.is_empty() && r.tokens.is_none() && r.progress.is_none(), |d| {
                     d.child(scramble(6, ix + 40).text_size(px(12.)))
                 })

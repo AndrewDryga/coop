@@ -417,16 +417,22 @@ fn publish(parts: &Parts, w: &mut World) {
         }
         // A stopped fork with commits waits for a person: review it, then
         // merge it or delete it.
-        for f in p.project.forks.iter().filter(|f| !f.running && (f.candidate || f.has_changes())) {
+        for f in p.project.forks.iter().filter(|f| f.needs_review()) {
             needs.push(Need {
                 kind: NeedKind::Review,
                 title: match f.standing() {
                     "Ready to merge" => format!("Fork {} is ready to merge", f.name),
-                    "Failed" => format!("Fork {} stopped with work in it", f.name),
+                    "Failed" if f.state == "idle" => format!("Fork {} could not start", f.name),
+                    "Failed" => format!("Fork {} stopped", f.name),
+                    "Merge conflict" => format!("Fork {} conflicts with the project branch", f.name),
                     _ => format!("Fork {} has work to review", f.name),
                 },
                 project: p.project.name.clone(),
-                detail: format!("+{} −{} · updated {}", f.added, f.removed, f.updated),
+                detail: if f.updated.is_empty() {
+                    format!("+{} −{}", f.added, f.removed)
+                } else {
+                    format!("+{} −{} · updated {}", f.added, f.removed, f.updated)
+                },
                 since: None,
                 action: "Review",
                 argv: vec!["coop".into(), "fork".into(), "review".into(), f.name.clone()],
@@ -553,7 +559,7 @@ fn publish(parts: &Parts, w: &mut World) {
             if kind == RunKind::Loop
                 && let Some(at) = runs.iter().position(|r: &Run| r.project == p.project.name && r.kind == RunKind::Loop)
             {
-                if runs[at].started >= b.started {
+                if runs[at].started >= Some(b.started) {
                     continue;
                 }
                 runs.remove(at);
@@ -565,7 +571,7 @@ fn publish(parts: &Parts, w: &mut World) {
                 && let Some(at) = runs.iter().position(|r: &Run| r.project == p.project.name && r.kind == RunKind::Fork && r.name == name)
             {
                 let (has, had) = (!b.target.is_empty() || !b.task.is_empty(), !runs[at].target.is_empty() || !runs[at].task.is_empty());
-                if had && !has || (had == has && runs[at].started >= b.started) {
+                if had && !has || (had == has && runs[at].started >= Some(b.started)) {
                     continue;
                 }
                 runs.remove(at);
@@ -591,7 +597,7 @@ fn publish(parts: &Parts, w: &mut World) {
                 },
                 step: b.stage.clone(),
                 target: b.target.clone(),
-                started: b.started,
+                started: Some(b.started),
                 tokens: b.tokens,
                 cost: b.cost,
                 last: {
@@ -653,7 +659,7 @@ fn publish(parts: &Parts, w: &mut World) {
             },
             step: r.mode.clone(),
             target: String::new(),
-            started: r.started.or_else(|| parts.runs.iter().find(|x| x.id == r.id).map(|x| x.started)).unwrap_or_else(SystemTime::now),
+            started: r.started.or_else(|| parts.runs.iter().find(|x| x.id == r.id).map(|x| x.started)),
             tokens: None,
             cost: None,
             last: traffic,
@@ -668,20 +674,31 @@ fn publish(parts: &Parts, w: &mut World) {
     for p in &parts.projects {
         // A running fork coop status already listed is not listed again.
         for f in p.project.forks.iter().filter(|f| f.running && !p.running.iter().any(|b| b.fork == f.name)) {
+            let (done, total) = f.progress();
             runs.push(Run {
                 id: format!("fork:{}:{}", p.project.name, f.name),
                 project: p.project.name.clone(),
                 kind: RunKind::Fork,
                 name: format!("fork {}", f.name),
-                agent: String::new(),
+                agent: agent_of(&f.agent),
                 title: format!("Fork {}", f.name),
-                step: f.state.clone(),
-                target: String::new(),
-                started: SystemTime::now(),
+                step: f.standing().into(),
+                target: f.agent.clone(),
+                started: None,
                 tokens: None,
                 cost: None,
-                last: format!("{} todo · {} in progress · {} done", f.todo, f.in_progress, f.done),
-                progress: Some((f.done, f.done + f.todo + f.in_progress)),
+                last: if !f.launch_wait.is_empty() {
+                    f.launch_wait.clone()
+                } else if total > 0 {
+                    format!(
+                        "{} todo · {} in progress · {} in review · {} blocked · {done} done",
+                        f.todo, f.in_progress, f.reviewing, f.blocked
+                    )
+                } else {
+                    String::new()
+                },
+                // The summary above describes tasks. Run progress is for subtasks.
+                progress: None,
                 egress: String::new(),
                 peers: Vec::new(),
                 task: String::new(),
@@ -1026,19 +1043,29 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
     let mut forks = Vec::new();
     for ws in workspaces {
         let Some(status) = ws.get("status") else { continue };
-        let tasks = status.get("tasks").cloned().unwrap_or(Value::Null);
+        let tasks = &status["tasks"];
+        // CLI task counts fold reviewing and ready into done. Its phase
+        // breakdown distinguishes a pending review from a passed one.
+        let phases = status.get("phases").filter(|v| v.is_object());
+        let counts = phases.unwrap_or(tasks);
+        let state = text(status, "state");
+        let detached = flag(status, "detached_running");
         let changed = time_of(status, "updated_at");
         forks.push(Fork {
             name: text(ws, "name"),
             path: text(ws, "path"),
-            state: text(status, "state"),
-            running: flag(status, "detached_running") || number(status, "active_sandboxes") > 0,
-            todo: number(&tasks, "todo") as u32,
-            in_progress: number(&tasks, "in_progress") as u32,
-            done: number(&tasks, "done") as u32,
-            blocked: number(&tasks, "blocked") as u32,
+            running: detached || number(status, "active_sandboxes") > 0,
+            detached,
+            launch_wait: list(status, "launch_wait").iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
+            requested_changes: text(&status["requested_changes"], "state"),
+            todo: number(tasks, "todo") as u32,
+            in_progress: number(counts, "in_progress") as u32,
+            reviewing: number(counts, "reviewing") as u32,
+            done: number(counts, if phases.is_some() { "ready" } else { "done" }) as u32,
+            blocked: number(counts, "blocked") as u32,
             candidate: flag(status, "candidate"),
-            error: text(status, "loop_error"),
+            error: if state == "idle" { text(status, "start_error") } else { text(status, "loop_error") },
+            state,
             isolated: flag(status, "isolated"),
             agent: text(status, "agent"),
             branch: text(status, "branch"),
@@ -3257,6 +3284,29 @@ mod tests {
         assert_eq!((active.question.as_str(), active.number, active.answered), ("new", Some(2), 1));
         assert!(!active.body.contains("old"));
         assert_eq!(active.label(), "Question 2 · 1 of 2 answered");
+    }
+
+    #[test]
+    fn fork_status_separates_review_progress_activity_and_merge_readiness() {
+        let forks = forks_from(&[
+            json!({"name":"waiting","status":{"state":"launch-wait","detached_running":true,"launch_wait":["Database busy"],
+                "tasks":{"done":3},"phases":{"ready":1,"reviewing":2,"blocked":1,"in_progress":1},"requested_changes":{"state":"working"}}}),
+            json!({"name":"session","status":{"state":"active","active_sandboxes":1}}),
+            json!({"name":"conflict","status":{"state":"conflict","candidate":true}}),
+            json!({"name":"ready","status":{"state":"ready","candidate":true,"tasks":{"done":3}}}),
+            json!({"name":"broken","status":{"state":"idle","start_error":"not configured"}}),
+        ]);
+        let f = &forks[0];
+        assert_eq!(f.progress(), (1, 5));
+        assert!(f.detached && f.running && f.request_label().is_some());
+        assert_eq!((f.standing(), f.launch_wait.as_str()), ("Waiting for services", "Database busy"));
+        assert!(forks[1].running && !forks[1].detached);
+        assert!(!forks[2].ready() && forks[2].standing() == "Merge conflict");
+        assert!(forks[2].merge_hold().is_some() && forks[3].merge_hold().is_none());
+        assert!(!forks[0].needs_review() && forks[2].needs_review());
+        assert!(forks[3].ready() && forks[3].progress() == (3, 3));
+        assert_eq!(forks[4].standing(), "Failed");
+        assert!(forks[4].needs_review());
     }
 
     #[test]

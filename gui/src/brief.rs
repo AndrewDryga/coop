@@ -94,10 +94,13 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
         out.push_str("\nForks:\n");
         for f in &p.forks {
             let mut facts = vec![f.state.clone(), format!("+{} -{}", f.added, f.removed)];
-            if f.running {
+            if f.detached {
                 facts.push("its loop is running".into());
             }
-            if f.candidate {
+            if let Some(label) = f.request_label() {
+                facts.push(label.into());
+            }
+            if f.ready() {
                 facts.push("reviewed, ready to merge".into());
             }
             if f.uncommitted {
@@ -170,7 +173,7 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
                 );
             }
             for f in &o.forks {
-                let _ = writeln!(out, "- fork `{}`: {}{}", f.name, f.state, if f.candidate { ", ready to merge" } else { "" });
+                let _ = writeln!(out, "- fork `{}`: {}{}", f.name, f.state, if f.ready() { ", ready to merge" } else { "" });
             }
             for n in w.needs.iter().filter(|n| n.project == o.name) {
                 let _ = writeln!(out, "- waiting for the person, {}: {}", need_word(n.kind), n.title);

@@ -71,7 +71,7 @@ fn standing_color(standing: &str) -> Hsla {
         "Ready to merge" => theme::success(),
         "To review" | "Changes requested" => theme::amber(),
         "Failed" | "Checks failed" => theme::danger(),
-        "Changed after review" => theme::warning(),
+        "Changed after review" | "Merge conflict" | "Cleanup needed" | "Waiting for services" => theme::warning(),
         "Running" => theme::cyan(),
         _ => theme::muted(),
     }
@@ -1207,7 +1207,7 @@ fn block(title: &str, count: Option<String>, body: Div) -> Div {
 /// A fork's standing as this window knows it: `coop fork ls`, and whether a
 /// person asked its agent for changes it has not answered.
 fn standing_of(shell: &Shell, project: &str, f: &Fork) -> &'static str {
-    if f.running {
+    if f.running || !matches!(f.state.as_str(), "idle" | "ready") || !f.error.is_empty() {
         return f.standing();
     }
     if shell.asked.get(&(project.to_string(), f.name.clone())).is_some_and(|a| !a.answered) {
@@ -1226,7 +1226,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
     if f.tasks.is_empty() {
         return None;
     }
-    let done = f.tasks.iter().filter(|t| t.standing().1).count();
+    let (done, total) = f.progress();
     let rows = f.tasks.iter().enumerate().map(|(i, t)| {
         let (word, finished) = t.standing();
         let ticked = t.subtasks.iter().filter(|s| s.0).count();
@@ -1292,7 +1292,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
             },
         )
     });
-    Some(block("Tasks", Some(format!("{done} of {} done", f.tasks.len())), div().flex().flex_col().children(rows)))
+    Some(block("Tasks", Some(format!("{done} of {total} done")), div().flex().flex_col().children(rows)))
 }
 
 /// The files a fork changes, as `coop fork review` lists them: how each one
@@ -2057,9 +2057,9 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                             .child("The fork's loop output"),
                     )
                     .child(div().flex_1())
-                    .when(f.running, |d| {
+                    .when(f.detached, |d| {
                         d.child(div().flex().items_center().gap(px(7.)).child(charts::pulse(theme::success(), 0.0).size(px(12.))).child(
-                            div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Running"),
+                            div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child(f.standing()),
                         ))
                     }),
             )
@@ -2129,10 +2129,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let held = |what: &str| -> Option<String> {
         if busy {
             Some("Another command is running. Wait for it to finish.".into())
-        } else if f.running {
-            Some("This fork is running. Stop it first.".into())
-        } else if matches!(f.state.as_str(), "unknown" | "cleanup" | "landing" | "elsewhere") {
-            Some(format!("{} · {}", f.name, f.standing()))
+        } else if let Some(why) = f.merge_hold() {
+            Some(why.into())
         } else if review.is_none() {
             Some("Still reading the fork.".into())
         } else if let Some(why) = review.as_ref().map(|r| &r.failed).filter(|w| !w.is_empty()) {
@@ -2162,7 +2160,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 cx.notify();
             }))
         })
-        .when(f.running, |d| {
+        .when(f.detached, |d| {
             // coop fork stop keeps the fork's work and its task.
             let (project, name) = (project.name.clone(), f.name.clone());
             d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
@@ -2241,8 +2239,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
 
     // The size of the change, from the diff once it is read.
     let (added, removed) = review.as_ref().map(|r| (r.diff.added, r.diff.removed)).unwrap_or((f.added, f.removed));
-    let tasks_total = if f.tasks.is_empty() { f.done + f.todo + f.in_progress + f.blocked } else { f.tasks.len() as u32 };
-    let tasks_done = if f.tasks.is_empty() { f.done } else { f.tasks.iter().filter(|t| t.standing().1).count() as u32 };
+    let (tasks_done, tasks_total) = f.progress();
     let header = div()
         .flex_none()
         .px(px(20.))
@@ -2274,11 +2271,13 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 .when(tasks_total > 0, |d| {
                     d.child(dot_sep())
                         .child(div().flex().flex_none().items_center().gap(px(7.)).child(meter(tasks_done as f32 / tasks_total as f32, theme::success()).w(px(40.))).child(num(format!("{tasks_done} of {tasks_total} {} done", if tasks_total == 1 { "task" } else { "tasks" }))))
+                        .when(f.reviewing > 0, |d| d.child(status(format!("{} in review", f.reviewing), theme::cyan())))
                         .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::amber())))
                 })
+                .when_some(f.request_label(), |d, label| d.child(dot_sep()).child(label))
                 .when(!f.updated.is_empty(), |d| d.child(dot_sep()).child(div().flex_none().child(format!("updated {}", f.updated)))),
         )
-        .when(shell.confirm_merge, |d| {
+        .when(shell.confirm_merge && held("merge").is_none(), |d| {
             // The second press. It says everything the merge will do.
             d.child(
                 div()
@@ -2310,7 +2309,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         })
         .when(shell.confirm_discard && review.is_some() && !busy, |d| {
             // The second press. It says everything the fork holds that goes with it.
-            let open = tasks_total.saturating_sub(tasks_done);
+            let returning = tasks_total.saturating_sub(f.blocked);
             let mut lost = Vec::new();
             if commits > 0 {
                 lost.push(format!("{commits} unmerged {}", if commits == 1 { "commit" } else { "commits" }));
@@ -2325,11 +2324,14 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 0 => "coop deletes the fork's folder and its session.".to_string(),
                 _ => format!("coop deletes the fork's folder and its session, with {}.", lost.join(" and ")),
             };
-            if f.running {
+            if f.detached {
                 said.push_str(" Its loop is stopped first.");
             }
-            if open > 0 {
-                said.push_str(&format!(" {open} unfinished {} to the project queue.", if open == 1 { "task returns" } else { "tasks return" }));
+            if returning > 0 {
+                said.push_str(&format!(" {returning} {} to Todo.", if returning == 1 { "task returns" } else { "tasks return" }));
+            }
+            if f.blocked > 0 {
+                said.push_str(&format!(" {} {} blocked.", f.blocked, if f.blocked == 1 { "task stays" } else { "tasks stay" }));
             }
             let (project_d, name_d) = (project.name.clone(), f.name.clone());
             d.child(
@@ -2418,7 +2420,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .when(!f.error.is_empty(), |d| d.child(callout(theme::danger(), "The fork's loop stopped".into(), f.error.clone())))
+                .when(!f.launch_wait.is_empty(), |d| d.child(callout(theme::amber(), "Waiting for services".into(), f.launch_wait.clone())))
+                .when(!f.error.is_empty(), |d| {
+                    let reason = if f.state == "idle" { "The fork could not start" } else { "The fork's loop stopped" };
+                    d.child(callout(theme::danger(), reason.into(), f.error.clone()))
+                })
                 .when_some(asked, |d, a| {
                     let noun = if a.count == 1 { "comment" } else { "comments" };
                     let secs = (now() - a.at).max(0.0) as u64;
@@ -2430,8 +2436,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                             format!("The agent is working on your {} {noun}", a.count),
                             format!("You asked {since}. This page reads the fork again when it changes."),
                         )
-                    } else if a.answered {
-                        let new = r.commits.len().saturating_sub(a.commits).max(1);
+                    } else if a.answered && r.commits.len() > a.commits {
+                        let new = r.commits.len() - a.commits;
                         note(
                             "check",
                             theme::success(),
@@ -3037,7 +3043,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(if f.running {
+                                .child(if standing == "Running" {
                                     div()
                                         .flex()
                                         .items_center()
@@ -3048,7 +3054,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                                                 .text_size(px(12.))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme::body())
-                                                .child("Running"),
+                                                .child(standing),
                                         )
                                 } else {
                                     status(standing, standing_color(standing))

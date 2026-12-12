@@ -130,12 +130,8 @@ pub struct Asked {
     pub at: f64,
     pub commits: usize,
     pub count: usize,
-    /// The fork was seen running after the request.
-    pub ran: bool,
-    /// The fork has a commit it did not have then, or ran and stopped, and
-    /// when this window saw that.
+    /// A new commit has appeared since this request.
     pub answered: bool,
-    pub answered_at: f64,
 }
 
 /// What `coop fork ls` says about a fork that changes when its work does.
@@ -1157,7 +1153,7 @@ impl Shell {
                         p.forks.iter().find(|f| want(f)).map(|f| Landing::Fork { project: p.name.clone(), name: f.name.clone() })
                     })
                 };
-                fork(|f| f.candidate && !f.running)
+                fork(|f| f.ready())
                     .or_else(|| fork(|f| f.has_changes() && !f.running))
                     .or_else(|| {
                         projects()
@@ -1218,7 +1214,8 @@ impl Shell {
             return Some(BoxStop::Talk(task));
         }
         if session.is_empty() {
-            return role.strip_prefix("fork ").map(|name| BoxStop::Fork(name.to_string()));
+            let name = role.strip_prefix("fork ")?;
+            return w.project(project)?.forks.iter().any(|f| f.name == name && f.detached).then(|| BoxStop::Fork(name.to_string()));
         }
         None
     }
@@ -3687,10 +3684,7 @@ impl Shell {
         self.clear_asks(&asked, cx);
         if !pending.is_empty() {
             let commits = self.review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
-            self.asked.insert(
-                (project.clone(), name.clone()),
-                Asked { at: now(), commits, count: pending.len(), ran: false, answered: false, answered_at: 0.0 },
-            );
+            self.asked.insert((project.clone(), name.clone()), Asked { at: now(), commits, count: pending.len(), answered: false });
             self.mark_sent(&Landing::Fork { project, name }, "the fork's agent", &pending, None, cx);
         }
         self.fork_input.update(cx, |i, cx| i.set_text("", cx));
@@ -4166,6 +4160,10 @@ impl Shell {
         }
         for (ix, run) in at_work.iter().enumerate() {
             let fork = (run.kind == RunKind::Fork).then(|| run.name.trim_start_matches("fork ").to_string());
+            let can_stop = match &fork {
+                Some(name) => p.is_some_and(|p| p.forks.iter().any(|f| f.name == *name && f.detached)),
+                None => self.mode == Mode::Demo || p.is_some_and(|p| p.background_loop == Some(true)),
+            };
             let (name_o, name_s, name_t, fork_o) = (project.to_string(), project.to_string(), project.to_string(), fork.clone());
             let open = (!run.task.is_empty()).then(|| run.task.clone());
             let bar = run.progress.filter(|(_, n)| *n > 0).map(|(d, n)| {
@@ -4212,7 +4210,9 @@ impl Shell {
                                     .truncate()
                                     .child(run.title.clone()),
                             )
-                            .child(num(fmt_dur(elapsed(run.started))).flex_none().text_size(px(12.)).text_color(theme::muted())),
+                            .when_some(run.started, |d, at| {
+                                d.child(num(fmt_dur(elapsed(at))).flex_none().text_size(px(12.)).text_color(theme::muted()))
+                            }),
                     )
                     .child(div().flex().items_center().gap(px(8.)).text_size(px(12.5)).child(views::overview::facts(50_000 + ix, run)))
                     .children(bar)
@@ -4236,13 +4236,15 @@ impl Shell {
                                     .on_click(cx.listener(move |this, _, _, cx| this.show_run_output(&name_o, fork_o.as_deref(), cx))),
                             )
                             .child(div().flex_1())
-                            .child(match fork {
-                                Some(fork) => button(("agent-side-stop", ix), "Stop", false)
-                                    .tooltip(tip("Stops this fork's loop. Its work is kept."))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&name_s, &fork, cx))),
-                                None => button(("agent-side-stop", ix), "Stop", false)
-                                    .tooltip(tip("Stops the loop after the task it is on."))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name_s, cx))),
+                            .when(can_stop, |d| {
+                                d.child(match fork {
+                                    Some(fork) => button(("agent-side-stop", ix), "Stop", false)
+                                        .tooltip(tip("Stops this fork's loop. Its work is kept."))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&name_s, &fork, cx))),
+                                    None => button(("agent-side-stop", ix), "Stop", false)
+                                        .tooltip(tip("Stops the loop after the task it is on."))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name_s, cx))),
+                                })
                             }),
                     ),
             );
@@ -4773,7 +4775,7 @@ impl Shell {
         let (project, name) = self.offer_about(own, about);
         let fork = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            world.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == name).map(|f| f.candidate && !f.running))
+            world.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == name).map(|f| f.ready()))
         };
         match kind {
             "queue" => self.run_queue(&project, cx),
@@ -5418,7 +5420,6 @@ impl Shell {
             && review.commits.len() > a.commits
         {
             a.answered = true;
-            a.answered_at = now();
         }
     }
 
@@ -6199,10 +6200,7 @@ impl Shell {
                 }
                 self.round = None;
                 self.round_on = false;
-                self.asked.insert(
-                    (project.clone(), fork.clone()),
-                    Asked { at: now(), commits, count, ran: false, answered: false, answered_at: 0.0 },
-                );
+                self.asked.insert((project.clone(), fork.clone()), Asked { at: now(), commits, count, answered: false });
                 self.mark_sent(&landing, "the fork's agent", &pending, Some(&note), cx);
                 // The diff stays: the answers come back under its lines.
                 if self.mode == Mode::Demo {
@@ -6218,20 +6216,8 @@ impl Shell {
     /// Reads the open fork again when `coop fork ls` shows it changed, so new
     /// commits appear without leaving the page.
     fn refresh_review(&mut self, cx: &mut Context<Self>) {
-        // A fork that was asked for changes has answered once it ran and
-        // stopped, or once its review lists a commit it did not have.
-        if !self.asked.is_empty() {
-            let shared = self.shared().clone();
-            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-            for ((project, fork), a) in self.asked.iter_mut().filter(|(_, a)| !a.answered) {
-                let Some(f) = world.project(project).and_then(|p| p.forks.iter().find(|f| f.name == *fork)) else { continue };
-                a.ran |= f.running;
-                if a.ran && !f.running {
-                    a.answered = true;
-                    a.answered_at = now();
-                }
-            }
-        }
+        // A stopped loop may have failed. Only the new review can establish
+        // whether the fork gained a commit after the local request.
         let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
         let now_sig = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
@@ -6399,6 +6385,19 @@ impl Shell {
             },
             _ => return,
         };
+        if kind == OpKind::Merge {
+            let hold = {
+                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                match world.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == target)) {
+                    Some(f) => f.merge_hold(),
+                    None => Some("That fork is no longer available."),
+                }
+            };
+            if let Some(why) = hold {
+                self.confirm_merge = false;
+                return self.warn(why, cx);
+            }
+        }
         let on_fork = matches!(kind, OpKind::Checks | OpKind::Merge);
         // What the fork was when this started: its newest commit, and the
         // size of its change as `coop fork ls` gives it.
@@ -8325,7 +8324,7 @@ impl Shell {
                         .iter()
                         .filter(|p| self.scope.has_project(&p.name))
                         .flat_map(|p| p.forks.iter())
-                        .filter(|f| !f.running && (f.standing() == "Failed" || f.candidate || f.has_changes()))
+                        .filter(|f| f.needs_review())
                         .count();
                     (Vec::new(), waits as u32, true)
                 }

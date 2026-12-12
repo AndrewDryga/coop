@@ -331,6 +331,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             name: name.into(),
             state: state.into(),
             running,
+            detached: running,
             in_progress: (running || failed) as u32,
             done,
             candidate,
@@ -358,7 +359,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         Some(LastChecks { at: Some(ago(mins * 60)), kind: kind.into(), commit: "4f1c2a9e0b7d".into(), passed: !failed, list })
     };
     projects[0].forks = vec![
-        fork("atlas-api", "quota", "claude@work", "idle", false, true, "41 minutes ago", 3),
+        fork("atlas-api", "quota", "claude@work", "ready", false, true, "41 minutes ago", 3),
         fork("atlas-api", "search", "codex@personal", "running", true, false, "just now", 3),
     ];
     projects[1].forks = vec![fork("ledger", "csv-export", "codex@work", "idle", false, false, "2 hours ago", 2)];
@@ -425,7 +426,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         title: title.into(),
         step: step.into(),
         target: target.into(),
-        started: ago(mins * 60 + 17),
+        started: Some(ago(mins * 60 + 17)),
         tokens: Some(tokens),
         cost: Some(cost),
         last: String::new(),
@@ -708,7 +709,9 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         .collect();
     w.net.lag = 0.45;
     for r in &w.runs {
-        w.net.runs.push(NetRun { id: r.id.clone(), project: r.project.clone(), started: r.started, live: true });
+        if let Some(started) = r.started {
+            w.net.runs.push(NetRun { id: r.id.clone(), project: r.project.clone(), started, live: true });
+        }
     }
     w.net.runs_total = 412;
 
@@ -1533,6 +1536,7 @@ const ROUND_SECS: f64 = 14.0;
 pub fn request_changes(w: &mut World, project: &str, fork: &str, lines: Vec<(String, String)>) {
     if let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == fork)) {
         f.running = true;
+        f.detached = true;
         f.candidate = false;
         f.state = "background loop running".into();
         f.updated = "just now".into();
@@ -1578,8 +1582,9 @@ fn land_rounds(w: &mut World, t: f64, wall: SystemTime) {
             continue;
         };
         f.running = false;
+        f.detached = false;
         f.candidate = true;
-        f.state = "idle".into();
+        f.state = "ready".into();
         f.updated = "just now".into();
         f.added = diff.added;
         f.removed = diff.removed;
@@ -1878,18 +1883,36 @@ pub fn stop_fork(w: &mut World, project: &str, name: &str) {
     stop_run(w, project, &format!("fork {name}"));
     if let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == name)) {
         f.running = false;
+        f.detached = false;
         f.state = "idle".into();
         f.updated = "just now".into();
     }
 }
 
 /// `coop fork rm --force` in the simulated world: the fork and its work go,
-/// and the tasks it had not finished return to the project's queue.
+/// and every assignment goes back to the project, including reviewed ones.
 pub fn discard_fork(w: &mut World, project: &str, name: &str) {
     stop_fork(w, project, name);
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
     let Some(i) = p.forks.iter().position(|f| f.name == name) else { return };
-    p.forks.remove(i);
+    let fork = p.forks.remove(i);
+    for assignment in fork.tasks {
+        let state = if assignment.state == TaskState::Blocked { TaskState::Blocked } else { TaskState::Todo };
+        if let Some(existing) = p.tasks.iter_mut().find(|t| t.id == assignment.id) {
+            existing.fork = None;
+            existing.phase.clear();
+            existing.worker = None;
+            existing.state = state;
+            continue;
+        }
+        let mut restored = task(&day_ago(0), &assignment.title, state, 0, assignment.subtasks.len() as u32);
+        restored.id = assignment.id;
+        restored.path = format!("{}/.agent/tasks/{}", p.path, restored.id);
+        restored.subtasks = assignment.subtasks.into_iter().map(|(_, text)| (false, text)).collect();
+        restored.docs = Some(docs_for(&restored, project));
+        p.tasks.push(restored);
+    }
+    p.recount();
     w.needs.retain(|n| !(n.project == project && n.fork.as_deref() == Some(name)));
     w.rounds.retain(|r| !(r.project == project && r.fork == name));
 }

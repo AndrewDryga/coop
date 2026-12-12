@@ -1227,8 +1227,8 @@ fn card(
                 .or_else(|| t.worker.as_ref().and_then(|who| who.split(" · ").nth(1).map(String::from)))
                 .unwrap_or_default();
             let stage = run.map(|r| r.step.clone()).unwrap_or_default();
-            let since = run.map(|r| {
-                let full = fmt_dur(elapsed(r.started));
+            let since = run.and_then(|r| r.started).map(|at| {
+                let full = fmt_dur(elapsed(at));
                 if full.contains('h') || full.contains('d') { full } else { full.split(' ').next().unwrap_or("").to_string() }
             });
             let since = since.or_else(|| t.more.standing.as_ref().and_then(|s| s.since).map(|at| fmt_dur(elapsed(at))));
@@ -2398,7 +2398,7 @@ fn detail_extras(w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> D
                     }))
                     .when(!r.step.is_empty(), |d| d.child(tag(r.step.clone())))
                     .child(div().flex_1())
-                    .child(num(fmt_dur(elapsed(r.started))).text_color(theme::muted())),
+                    .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_color(theme::muted()))),
             )
         })
         .when_some(t.more.waits_on.clone(), |d, on| {

@@ -39,7 +39,13 @@ button against the rendered world and recheck at activation. A fork's ACP thread
 starts from the parent. Both Tasks and Review must resolve the checkout from the
 thread's fork name, including when the command in its message has no directory.
 
+Fork status has independent signals. Read `state` for readiness, `detached_running`
+for background loop controls and `phases.ready` for the progress meter. A candidate
+can be stale or conflicting. The older `tasks.done` count includes work still in
+review. Activity alone cannot establish that a fork answered a change request.
+
 ## Changelog
+- 2026-12-12 — verified the fork facts against the CLI projection and native replay.
 - 2026-12-12 — traced fork fixes from command hints to the host terminal and checked shared conversation routing.
 - 2026-12-12 — checked wrap boundaries, drag capture and timeline waits against the GPUI and Coop readers.
 - 2026-12-12 — verified against the shared controls, GPUI event tests and a disposable CLI project.

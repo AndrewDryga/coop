@@ -531,7 +531,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         )
                         .child(num(count.to_string()).text_size(px(11.5)).text_color(theme::muted()))
                         .child(div().flex_1())
-                        .child(num(fmt_dur(elapsed(r.started))).text_size(px(11.5)).text_color(theme::success())),
+                        .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_size(px(11.5)).text_color(theme::success()))),
                 )
                 .child(
                     div().relative().flex_1().h_full().overflow_hidden().child(
@@ -619,7 +619,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 .or_else(|| t.worker.as_ref().map(|who| who.split(" · ").next().unwrap_or("").to_string()))
                                 .unwrap_or_default();
                             let stage = run.map(|r| r.step.clone()).filter(|s| !s.is_empty());
-                            let since = run.map(|r| fmt_dur(elapsed(r.started)));
+                            let since = run.and_then(|r| r.started).map(|at| fmt_dur(elapsed(at)));
                             line.text_color(theme::success())
                                 .child(agent_icon(&agent, RunKind::Loop, 12., theme::text()))
                                 .child(div().text_color(theme::text()).child(agent))
@@ -631,7 +631,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 }
             };
             // The part of the bar an agent is on right now.
-            let live = run.filter(|_| it.kind == Kind::Open).map(|r| (x(day_frac(r.started)).clamp(left, right), right));
+            let live = run.filter(|_| it.kind == Kind::Open).and_then(|r| r.started).map(|at| (x(day_frac(at)).clamp(left, right), right));
             let bar = div().absolute().top(px(11.)).h(px(14.)).left(px(left)).w(px((right - left).max(5.))).rounded(px(5.));
             action(("timeline-row", i))
                 .h(px(ROW))

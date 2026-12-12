@@ -129,13 +129,18 @@ The Review page follows work from a fork to the remote:
    the checks, signs the commits if you sign commits, moves your branch forward and deletes the
    fork. `--yes` answers both of coop's questions, which is why the window asks its own.
 4. **Not pushed.** After a merge the window opens the project's branch: the commits its upstream
-   does not have, each marked signed or unsigned. **Sign and push** asks first, then runs
+   does not have, each marked signed or unsigned. **Sign and push** immediately runs
    `coop sign` if a commit is unsigned and `git push`. **Sign** only signs. The button beside the
    "Not pushed" heading does the same for every branch listed, one project after another, and
    stops at the first one that fails.
 5. **Shipped.** Commits that closed a task, each with its diff. Overview counts distinct
    commits carrying a `Coop-Task` trailer for today and the preceding 13 local dates.
    If two selected checkouts share a commit, it contributes once.
+
+A fork's meter counts reviewed tasks as done. Tasks currently under review and
+blocked tasks are included in the total. Discard returns assignments to Todo,
+including those that passed review. Blocked tasks stay blocked. Stop controls
+the fork's background loop. A conversation can keep a box active on its own.
 
 A task that needs a host session appears in Needs you with its handoff reason. It and
 tasks that depend on it wait in the timeline until that handoff clears.
@@ -194,14 +199,14 @@ the GUI state file. Comments on a landed commit stay in the current window.
 
 ## What it changes
 
-- **Send answer**, on a blocked task, runs `coop tasks unblock <id> <answer>` in that project. The
-  answer is passed as one argument; no shell reads it.
+- **Send answer** uses `coop tasks unblock` in that project. The app sends the active
+  question number when available and passes the answer as a single argument.
 - **Merge**, **Sign** and **Sign and push**, on the Review page, as described above. A push runs
   with `GIT_TERMINAL_PROMPT=0`, so Git fails and says why where it would have asked for a
   password. The branch then offers **Push in a terminal**.
 - **Send as a task**, above a commit's diff, runs `coop tasks add` in that project. Each comment
-  is its own argument; no shell reads them. **Request changes**, above a fork's diff, opens a
-  terminal that runs `coop fork <name>` and writes to the clipboard.
+  is passed as an argument. **Request changes** sends the comments to the fork's agent
+  in the conversation shared between Tasks and Review.
 - **Sign in** and **See how to allow** open a terminal in the project and run their command there,
   because those commands ask questions. The command is written to a `.command` file in
   `~/.cache/coop-gui/run`, which macOS opens in the terminal app set for such files. An item in

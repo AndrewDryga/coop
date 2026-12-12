@@ -203,11 +203,16 @@ pub struct Fork {
     pub name: String,
     pub state: String,
     pub running: bool,
+    /// Only the detached loop belongs to "coop fork stop". An ACP session can also be active.
+    pub detached: bool,
+    pub launch_wait: String,
+    pub requested_changes: String,
+    pub reviewing: u32,
     pub todo: u32,
     pub in_progress: u32,
     pub done: u32,
     pub blocked: u32,
-    /// Reviewed and ready to merge.
+    /// A reviewed candidate can still have drifted or be reserved elsewhere.
     pub candidate: bool,
     /// As `coop fork ls` prints them.
     pub agent: String,
@@ -233,28 +238,66 @@ impl Fork {
         self.added + self.removed > 0
     }
 
-    /// What a person can do with it now, in a word.
+    pub fn ready(&self) -> bool {
+        !self.running && self.state == "ready"
+    }
+
+    pub fn in_use(&self) -> bool {
+        self.running
+            || matches!(self.state.as_str(), "unknown" | "cleanup" | "landing" | "elsewhere" | "session" | "parked" | "partly-removed")
+    }
+
+    pub fn needs_review(&self) -> bool {
+        !self.in_use() && (self.candidate || self.has_changes() || !self.error.is_empty() || self.state == "failed")
+    }
+
+    pub fn merge_hold(&self) -> Option<&'static str> {
+        match self.state.as_str() {
+            "conflict" => Some("Resolve the conflict with the project branch before merging."),
+            "changed" => Some("The fork changed after review. Review the changes again before merging."),
+            _ if self.detached => Some("This fork is running. Stop it first."),
+            _ if self.in_use() => Some(self.standing()),
+            _ if !self.ready() && !self.candidate && self.progress().1 > 0 => Some("This fork's tasks still need a completed review."),
+            _ => None,
+        }
+    }
+
+    pub fn progress(&self) -> (u32, u32) {
+        let total = self.todo + self.in_progress + self.reviewing + self.blocked + self.done;
+        // Status has the full counts even when only some task details are loaded.
+        if total > 0 { (self.done, total) } else { (self.tasks.iter().filter(|t| t.standing().1).count() as u32, self.tasks.len() as u32) }
+    }
+
+    pub fn request_label(&self) -> Option<&'static str> {
+        Some(match self.requested_changes.as_str() {
+            "working" => "Working on requested changes",
+            "waiting" => "Requested changes need a decision",
+            "not_answered" => "Changes requested",
+            "answered" => "Requested changes reviewed",
+            _ => return None,
+        })
+    }
+
+    /// Preserve the CLI's reason even when it also reports an active sandbox.
     pub fn standing(&self) -> &'static str {
-        if self.running {
-            "Running"
-        } else if !self.error.is_empty() || self.state == "failed" {
-            "Failed"
-        } else if self.state == "changed" || self.state == "conflict" || self.state.contains("changed after review") {
-            "Changed after review"
-        } else if self.state == "unknown" {
-            "Status unknown"
-        } else if self.state == "cleanup" {
-            "Cleaning up"
-        } else if self.state == "landing" {
-            "Merging"
-        } else if self.state == "elsewhere" {
-            "In use elsewhere"
-        } else if self.candidate {
-            "Ready to merge"
-        } else if self.has_changes() {
-            "To review"
-        } else {
-            "No changes"
+        match self.state.as_str() {
+            "launch-wait" => "Waiting for services",
+            "elsewhere" => "In use elsewhere",
+            "unknown" => "Status unknown",
+            "cleanup" => "Cleanup needed",
+            "partly-removed" => "Partly removed",
+            "landing" => "Merging",
+            "session" => "Reserved for a session",
+            "parked" => "Waiting",
+            "conflict" => "Merge conflict",
+            "changed" | "changed after review" => "Changed after review",
+            "legacy" => "Older fork format",
+            _ if self.running => "Running",
+            "failed" => "Failed",
+            _ if !self.error.is_empty() => "Failed",
+            _ if self.ready() => "Ready to merge",
+            _ if self.has_changes() => "To review",
+            _ => "No changes",
         }
     }
 }
@@ -586,7 +629,7 @@ pub struct Run {
     pub step: String,
     /// agent:model/effort@account, as `coop` writes a target.
     pub target: String,
-    pub started: SystemTime,
+    pub started: Option<SystemTime>,
     pub tokens: Option<u64>,
     pub cost: Option<f32>,
     /// The newest thing the agent did.
