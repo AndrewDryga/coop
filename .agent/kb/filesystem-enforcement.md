@@ -222,8 +222,11 @@ window before the workload starts. Before 2026-12-11 such a link (made by an
 earlier box under mount-only protection, or by an older Coop) was never checked, and
 `.env -> notes.txt` sent the host's later `.env` into a readable notes.txt (reproduced live).
 
-Open gaps (task 2026-12-11-stop-a-box-from-swapping-a-project-folder-for-a, owner decision
-pending). (1) Folder swap: CUSTODY marks only ancestors of protected entries, so the box can
+Open gaps (task 2026-12-11-stop-a-box-from-swapping-a-project-folder-for-a). The owner accepted
+the folder swap on 2026-12-12 as a documented gap: no filter change and no partial fix, since only
+a deliberate attacker uses it, a partial rule leaves the two-step form open, and a hostile box can
+already change code that runs outside the box. docs/secrets.md says where to save a new secret.
+(1) Folder swap: CUSTODY marks only ancestors of protected entries, so the box can
 rename any other folder and put a symlink at its name that leads outside the roots. The box learns
 host paths from `/proc/self/mountinfo` (every bind, the admission's control folder included), and
 on OrbStack `~/OrbStack/docker/volumes/<name>/` is a writable Mac view of a volume the box mounts
@@ -398,6 +401,9 @@ is its proof; a missing stop line on an offline or open run points here first.
 
 ## Changelog
 
+- 2026-12-12 — The folder swap is an accepted, documented gap, and the launch rule that refuses a
+  secret-named link leading outside the project stays (owner decision; task
+  2026-12-11-stop-a-box-from-swapping-a-project-folder-for-a).
 - 2026-12-12 — A secret-named file the box creates first, or deletes and creates again, keeps the
   box's permissions after a host write: an accepted gap (owner chose A; task
   2026-12-11-decide-whether-a-box-may-make-a-secret-named-fil).
