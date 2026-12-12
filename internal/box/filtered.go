@@ -106,7 +106,6 @@ type filteredExecution struct {
 	identity            networkgateway.Identity
 	protected           []netip.Prefix
 	hostAddresses       func() ([]netip.Prefix, error) // nil uses live host inventory; fixtures own their topology
-	wallClock           func() time.Time               // nil reads the host's; a test moves it alone to stand for a host that slept
 	mu                  sync.Mutex                     // host callbacks serialize registry CAS, never runtime I/O
 	record              networkstate.Execution
 	ids                 map[string]string // role → the container ID this supervisor created
@@ -136,6 +135,9 @@ type filteredExecution struct {
 	// sshDestinations are the hosts this run's SSH access names; the gateway's SSH route reaches
 	// only these (networkgateway.LaunchConfig.SSHDestinations).
 	sshDestinations []networkgateway.SSHDestination
+	// wallClock is Unix nanoseconds, never a time.Time: Sub on two time.Now readings uses the monotonic
+	// clock, which stops while the host sleeps. nil reads the host's; a test moves it alone for a sleep.
+	wallClock func() int64
 	// builtTags are the per-definition tags of the images Coop built for this filtered host. The
 	// box runs them by ID, so these are the only names a later build can weigh (reclaim.go).
 	builtTags       []string

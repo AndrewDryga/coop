@@ -504,12 +504,12 @@ func (f *filteredExecution) launch(ctx context.Context, spec RunSpec, options []
 // answered with a failure ends the run after gatewayProbeFailureLimit in a row. A probe Docker did not
 // answer (its call timed out, or its daemon did not respond) says nothing about the gateway, and a
 // loaded host can leave Docker that slow for a minute or more, so those misses end the run only once
-// probes have failed for gatewayDockerPatience of the host's run time. Docker also does not answer
-// while the host goes to sleep, during its dark wakes or in the first seconds after it wakes, and
-// Go's monotonic clock, which times the patience, stops while the host sleeps (mach_absolute_time on
-// darwin, CLOCK_MONOTONIC on linux): those moments would add up over a night and end every filtered
-// box just after the wake. So a sleep, seen as more wall time between two turns than a turn takes
-// awake, starts Docker's patience again. Vars so a test need not wait this long.
+// probes have failed for gatewayDockerPatience of the host's run time. Docker can also leave probes
+// unanswered in moments around a sleep, and Go's monotonic clock, which times the patience, stops
+// while the host sleeps (mach_absolute_time on darwin, CLOCK_MONOTONIC on linux): those moments
+// would add up over a night and end every filtered box just after the wake. So a sleep, seen as more
+// wall time between two turns than a turn takes awake, starts Docker's patience again. Vars so a
+// test need not wait this long.
 var (
 	gatewayWatchTick      = time.Second
 	gatewayProbeTimeout   = 6 * time.Second
@@ -534,14 +534,14 @@ func (f *filteredExecution) watch(ctx context.Context, cancel context.CancelFunc
 	defer ticker.Stop()
 	wall := f.wallClock
 	if wall == nil {
-		wall = time.Now
+		wall = func() int64 { return time.Now().UnixNano() }
 	}
 	// Awake, a turn takes at most its tick, a topology update with its record, and the probe. More than
 	// twice that in wall time between two turns, a margin for a loaded host, means the host slept.
 	sleepGap := 2 * (gatewayWatchTick + 2*filteredTopologyTimeout + gatewayProbeTimeout)
 	var unanswered, reported int // probes failed in a row: Docker did not answer; they said the gateway is down
 	var failingSince time.Time   // the start of Docker's patience: the first failure, or the first after a sleep
-	turned := wall().UnixNano()  // wall time runs on while the host sleeps; Go's monotonic clock does not
+	turned := wall()
 	for {
 		select {
 		case <-ctx.Done():
@@ -560,7 +560,7 @@ func (f *filteredExecution) watch(ctx context.Context, cancel context.CancelFunc
 		probe, stop := context.WithTimeout(ctx, gatewayProbeTimeout)
 		data, err := f.docker.ExecRead(probe, f.ref("guard"), networkgateway.MaxSnapshotBytes, "/usr/local/bin/coop-net", "watch")
 		prior := turned
-		turned = wall().UnixNano()
+		turned = wall()
 		if err != nil {
 			stop()
 			if ctx.Err() != nil {

@@ -144,17 +144,25 @@ func TestFilteredSlowDockerDoesNotEndHealthyWork(t *testing.T) {
 // moved past it.
 type hostClock struct{ slept time.Duration }
 
-func (h *hostClock) wall() time.Time { return time.Now().Add(h.slept) }
+func (h *hostClock) wall() int64 { return time.Now().Add(h.slept).UnixNano() }
 
-// watchProbes is Docker as the watch sees it: no networks of its own, and each `coop-net watch`
-// answered by probe, given the exec's number from 1.
+// watchProbes is Docker as the watch sees it: no networks of its own, listed at once or, when
+// slowNetworks, only at the list's deadline, and each `coop-net watch` answered by probe, given the
+// exec's number from 1.
 type watchProbes struct {
 	filteredDocker
-	execs int
-	probe func(ctx context.Context, n int) error
+	slowNetworks bool
+	execs        int
+	probe        func(ctx context.Context, n int) error
 }
 
-func (*watchProbes) Networks(context.Context) ([]runtime.DockerNetwork, error) { return nil, nil }
+func (w *watchProbes) Networks(ctx context.Context) ([]runtime.DockerNetwork, error) {
+	if w.slowNetworks {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return nil, nil
+}
 
 func (w *watchProbes) ExecRead(ctx context.Context, _ runtime.DockerRef, _ int, _ ...string) ([]byte, error) {
 	w.execs++
@@ -262,35 +270,66 @@ func TestFilteredWatchEndsTheRunOnThreeReportedFailures(t *testing.T) {
 	}
 }
 
-// A Docker that does not answer ends the run once it has had 3 minutes of the host's run time to
-// answer, counted from the host's last wake.
+// A Docker that does not answer ends the run once it has had 3 minutes of the host's run time,
+// counted from the first miss since the host last woke. A turn slowed by a network list that takes its
+// whole deadline is no sleep, nor is a wall clock set back, and a failure a probe reported before a
+// sleep still counts.
 func TestFilteredWatchGivesDockerThreeMinutesAwake(t *testing.T) {
-	for _, slept := range []bool{false, true} {
-		t.Run(fmt.Sprintf("slept=%v", slept), func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		step     time.Duration // how far the wall clock moves during the tenth probe
+		slow     bool          // each network list takes its whole deadline, so a turn takes 9 s
+		reported bool          // the first probe finds the guard not running
+	}{
+		{name: "awake"},
+		{name: "awake with slow network lists", slow: true},
+		{name: "after a sleep", step: time.Hour},
+		{name: "after a sleep that followed a reported failure", step: time.Hour, reported: true},
+		{name: "wall clock set back", step: -time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				clock, woke := &hostClock{}, time.Now()
-				docker := &watchProbes{probe: func(ctx context.Context, n int) error {
+				clock := &hostClock{}
+				var since time.Time // the end of the first failed probe since the host last woke
+				var missed int      // the probes Docker left unanswered since then
+				docker := &watchProbes{slowNetworks: tc.slow, probe: func(ctx context.Context, n int) error {
 					if n > 1000 {
 						cancel() // the run should have ended long before
 						return nil
 					}
-					if slept && n == 10 {
-						clock.slept += time.Hour
-						woke = time.Now()
+					if n == 10 {
+						clock.slept += tc.step
+						if tc.step > 0 {
+							since, missed = time.Time{}, 0 // the host woke while this probe was out
+						}
 					}
-					return unanswered(ctx)
+					var err error
+					if n == 1 && tc.reported {
+						err = errors.New("Docker evidence source unavailable") // runtime.Docker.ExecRead's words
+					} else {
+						err, missed = unanswered(ctx), missed+1
+					}
+					if since.IsZero() {
+						since = time.Now()
+					}
+					return err
 				}}
 				err := watchedRun(t, docker, clock).watch(ctx, cancel)
-				awake := time.Since(woke)
-				first, rest, _ := strings.Cut(fmt.Sprint(err), "\n")
-				if err == nil || !strings.HasPrefix(first, "the network gateway failed ") ||
-					!strings.HasSuffix(first, " liveness checks in a row, so Coop ended the attempt.") || !strings.Contains(rest, "deadline exceeded") {
-					t.Fatalf("an unanswering Docker did not end the run with the gateway check: %v", err)
+				waited, counted := time.Since(since), missed
+				if tc.reported {
+					counted++
 				}
-				if awake < gatewayDockerPatience || awake > gatewayDockerPatience+time.Minute {
-					t.Fatalf("the run ended %v after the host last woke, want just past %v", awake, gatewayDockerPatience)
+				first, rest, _ := strings.Cut(fmt.Sprint(err), "\n")
+				want := fmt.Sprintf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt.", counted)
+				if first != want || !strings.Contains(rest, "deadline exceeded") {
+					t.Fatalf("an unanswering Docker ended the run with %q, want %q", err, want)
+				}
+				// The first miss that finds the patience spent ends the run, within one more turn.
+				turn := gatewayWatchTick + filteredTopologyTimeout + gatewayProbeTimeout
+				if waited < gatewayDockerPatience || waited >= gatewayDockerPatience+turn {
+					t.Fatalf("the run ended %v after the first miss since the host last woke, want %v to %v", waited, gatewayDockerPatience, gatewayDockerPatience+turn)
 				}
 			})
 		})

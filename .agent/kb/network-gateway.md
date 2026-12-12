@@ -110,16 +110,20 @@ The patience is the host's run time, not the night's. Go's monotonic clock, whic
 watch's tick and probe deadline, stops while the host sleeps: it is `mach_absolute_time` on darwin
 (`nanotime_trampoline` in the runtime's `sys_darwin_*.s`; `clock_gettime(3)` says it does not
 increment while asleep) and `CLOCK_MONOTONIC` on linux (`clock_gettime(2)`: it does not count a
-suspension). Only the wall clock (`CLOCK_REALTIME`) runs on. Docker (OrbStack) does not answer as the
-Mac goes to sleep, during its dark wakes or in the first seconds after it wakes, while Coop still
-runs, and on 2026-12-11 those moments of a six-hour sleep added up to the 3 minutes: every filtered
-box of an editor session ended 7 s after the wake ("failed 21 liveness checks in a row"). The watch
-now reads the wall clock (`filteredExecution.wallClock`, nil for the host's) after each probe; more
-than twice the longest awake turn (tick + two `filteredTopologyTimeout` + probe deadline, 26 s)
-between two readings is a sleep, which restarts `failingSince` and the unanswered count and leaves
-the reported count alone. Each wake gets the full 3 minutes, whether or not a clock stood still
-(`TestFilteredWatchOutlivesAHostThatSlept`, a synctest bubble with a wall clock moved alone). The
-real sleep has not been reproduced by an agent: that needs the owner's Mac put to sleep.
+suspension). Only the wall clock (`CLOCK_REALTIME`) runs on. On 2026-12-11 every filtered box of an
+editor session ended 7 s after a six-hour sleep ("failed 21 liveness checks in a row", about 3
+minutes of turns): Docker (OrbStack) left probes unanswered in moments around the sleep while Coop
+ran, and the watch added them up. Which moments was not measured; going to sleep, dark wakes and the
+first seconds after the wake are the likely ones. The watch now reads the wall clock after each probe
+as Unix nanoseconds (`filteredExecution.wallClock`, nil for the host's). It is an int64 so the watch
+cannot compare two `time.Now` readings with `Sub`, which would use the monotonic reading and bring
+the bug back. A gap of more than 26 s between two readings is a sleep; that threshold is twice the
+longest awake turn (tick + two `filteredTopologyTimeout` + probe deadline, about 13 s). A sleep
+restarts `failingSince` and the unanswered count and leaves the reported count alone; a wall clock
+set back is no sleep. Each wake gets the full 3 minutes, whether or not a clock stood still
+(`TestFilteredWatchOutlivesAHostThatSlept`, `TestFilteredWatchGivesDockerThreeMinutesAwake`:
+synctest bubbles with a wall clock moved alone). The real sleep has not been reproduced by an agent:
+that needs the owner's Mac put to sleep.
 
 Filtered project services use the same guard through a second, bounded listener on `:15444`.
 Compose puts only the approved service closure on an internal network and points standard HTTPS
@@ -482,6 +486,9 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-12-11 — the wall-clock seam returns Unix nanoseconds; the watch tests cover a 9 s awake turn,
+  a wall clock set back and a reported failure before a sleep. The cause of the night's misses is
+  marked as not measured.
 - 2026-12-11 — a host sleep restarts the watch's Docker patience. Go's monotonic clock stops in a
   sleep on darwin and linux (checked in the Go 1.27.5 runtime source and both clock_gettime pages),
   so the moments Docker missed around a night added up and ended every filtered box after the wake
