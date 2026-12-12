@@ -150,12 +150,6 @@ func saveUsesState(state usesState) error {
 	return config.WriteFileAtomicMode(file, append(body, '\n'), 0o600)
 }
 
-// UsesOverrides is what coop uses set recorded for this consumer.
-func UsesOverrides(consumer string) (map[string]UsesOverride, error) {
-	state, err := loadUsesState(consumer)
-	return state.Overrides, err
-}
-
 // SetUsesOverride records coop uses set <name> <target>, or <name>.<key> <value> when key is set.
 // An empty target and value removes the dependency's override (coop uses unset).
 func SetUsesOverride(consumer, name, key, value string) error {

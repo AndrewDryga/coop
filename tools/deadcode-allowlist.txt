@@ -42,3 +42,7 @@ internal/workerconnector.LiveCapabilities
 
 # The sessionsvc tests decode exported session evidence as strictly as a reader does.
 internal/workerproto.DecodeSessionEvidence
+
+# A close opens a one-task window and a loop opens its own; the whole-archive window stays for the
+# completion and window tests in internal/tasks and internal/cli, which open one around a close.
+internal/tasks.BeginCompletionWindows
