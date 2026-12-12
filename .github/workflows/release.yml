@@ -48,7 +48,7 @@ jobs:
           RELEASE_REMOTE_URL: ${{ github.server_url }}/${{ github.repository }}.git
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: 'v2.20.3' # pin the goreleaser binary, not a floating "~> v2"
+          version: 'v2.20.6' # pin the goreleaser binary, not a floating "~> v2"
           args: release --clean --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
