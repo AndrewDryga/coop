@@ -74,6 +74,9 @@ type Controller struct {
 	// sshDestinations are the run's approved SSH hosts: only the SSH route's leases name them, and
 	// their ports are where established replies may come from. Set before Initialize.
 	sshDestinations []SSHDestination
+	// usesProducers and usesConsumers are the run's uses: routes (uses_routes.go). Set before
+	// Initialize, which checks them.
+	usesProducers, usesConsumers []UsesRoute
 }
 
 func NewController(identity Identity, agentUID uint32, policy egress.Snapshot, protected []netip.Prefix, services []ServiceBinding, serviceProxyClients []ServiceProxyClient,
@@ -229,6 +232,9 @@ func (c *Controller) Initialize(ctx context.Context, maintenance ...netip.Addr) 
 		return !address.Is4() || !egress.PublicAnswer(address, c.protected)
 	}) {
 		return errors.New("invalid pinned maintenance endpoint")
+	}
+	if !validUsesRoutes(c.protected, c.serve, c.usesProducers, c.usesConsumers) {
+		return errors.New("invalid uses: routes")
 	}
 	if err := c.apply(ctx, c.initialRules(maintenance...)); err != nil {
 		return Failure("enforcement_unavailable")
@@ -458,6 +464,7 @@ func (c *Controller) initialRules(maintenance ...netip.Addr) string {
 		fmt.Fprintf(&serviceIngress, "  ip saddr %s tcp dport %d ct state new,established accept\n", client.Address, ServiceProxyPort)
 		fmt.Fprintf(&serviceEgress, "  ip daddr %s tcp sport %d ct state established accept\n", client.Address, ServiceProxyPort)
 	}
+	usesRules(c.agentUID, c.usesProducers, c.usesConsumers, &serviceEgress, &serviceIngress)
 	// A run with services joins a user-defined network, so Docker answers names at 127.0.0.11 in
 	// this namespace and forwards those it cannot answer to the engine's resolver, from the engine's
 	// own namespace when that resolver is local to it, where no rule here applies. The agent's port

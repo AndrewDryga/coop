@@ -2,7 +2,7 @@
 name: network-gateway
 description: the two helper containers that enforce a filtered run — controller (nftables) and guard (SNI/DNS) — how the helper image is built, what observation actually measures, and how cleanup seals a receipt
 subsystem: networking
-sources: [internal/runtime/docker.go, internal/runtime/docker_objects.go, internal/networkstate/execution_transitions.go, internal/runtime/docker_volume.go, internal/runtime/volume_exposure.go, internal/networkgateway/native_broker.go, internal/networkgateway/open_broker.go, internal/networkgateway/controller.go, internal/networkgateway/guard.go, internal/networkgateway/hello.go, internal/networkgateway/destination_linux.go, internal/networkgateway/resolver.go, internal/networkgateway/envoy.go, internal/networkgateway/proxy.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/networkgateway/ssh_route.go, internal/networkgateway/collector.go, internal/networkgateway/kernel_events.go, internal/networkgateway/clock.go, internal/networkgateway/clock_linux.go, internal/networkgateway/control.go, internal/networkgateway/identity.go, internal/networkgateway/observe.go, internal/networkgateway/alerts.go, internal/gatewayimage/image.go, internal/gatewayimage/image_test.go, internal/gatewayimage/Dockerfile, tools/gennetimage/main.go, cmd/coop-net/main.go, internal/box/filtered_launch.go, internal/box/filtered_cleanup.go, internal/box/launch_sections.go, internal/runtime/docker_lifecycle.go, internal/box/network_setup.go, internal/box/network_recover.go, internal/cli/boxsweep.go, internal/cli/net_cmd.go, internal/forkctl/host.go, internal/box/native_account.go, internal/cli/project_build.go, internal/networkgateway/sockets.go]
+sources: [internal/runtime/docker.go, internal/runtime/docker_objects.go, internal/networkstate/execution_transitions.go, internal/runtime/docker_volume.go, internal/runtime/volume_exposure.go, internal/networkgateway/native_broker.go, internal/networkgateway/open_broker.go, internal/networkgateway/controller.go, internal/networkgateway/guard.go, internal/networkgateway/hello.go, internal/networkgateway/destination_linux.go, internal/networkgateway/resolver.go, internal/networkgateway/envoy.go, internal/networkgateway/proxy.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/networkgateway/ssh_route.go, internal/networkgateway/collector.go, internal/networkgateway/kernel_events.go, internal/networkgateway/clock.go, internal/networkgateway/clock_linux.go, internal/networkgateway/control.go, internal/networkgateway/identity.go, internal/networkgateway/observe.go, internal/networkgateway/alerts.go, internal/gatewayimage/image.go, internal/gatewayimage/image_test.go, internal/gatewayimage/Dockerfile, tools/gennetimage/main.go, cmd/coop-net/main.go, internal/box/filtered_launch.go, internal/box/filtered_cleanup.go, internal/box/launch_sections.go, internal/runtime/docker_lifecycle.go, internal/box/network_setup.go, internal/box/network_recover.go, internal/cli/boxsweep.go, internal/cli/net_cmd.go, internal/forkctl/host.go, internal/box/native_account.go, internal/cli/project_build.go, internal/networkgateway/sockets.go, internal/networkgateway/uses_routes.go]
 updated: 2026-12-12
 ---
 
@@ -53,7 +53,12 @@ launch (`filteredProtectedAddresses` in box/filtered.go) — without that half, 
 `cidr: 172.17.0.0/16` would reach sibling containers and other sessions' boxes. Being the namespace
 owner it also publishes `serve.ports` (`validServePorts`, rendered in `initialRules`), and their
 ingress rule matches ONLY the bridge gateway address host-published traffic is NAT'd from, so a
-sibling container cannot reach a served port. Leases are relative kernel timeouts: the controller
+sibling container cannot reach a served port. The `uses:` routes (`uses_routes.go`,
+`LaunchConfig.UsesProducers`/`UsesConsumers`) render beside the service grants, before both
+protected drops: out to a producer's one /32 on the mapped ports (agent skuid), in from a consumer's
+pair subnet to the mapped serve ports, replies by conntrack only. `validUsesRoutes` requires each
+inside a protected IPv4 subnet, no producer port 53 (the capture would take it), and consumer ports
+within `Serve`; the guard's `boundary.captured` accounts for those sockets. Leases are relative kernel timeouts: the controller
 reserves the whole 250 ms commit budget plus a 20 ms tick allowance out of every TTL and returns the
 conservative lower bound to the guard (`leaseRules`), so a slow kernel commit can never extend DNS
 authority. The controller commits ONE lease at a time and answers every concurrent request
@@ -495,6 +500,8 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-12-12 — `uses:` routes: the controller admits a consumer's box to a producer's fixed address
+  on a private pair network, and nothing else across it (box/uses_network.go plans the networks).
 - 2026-12-12 — the image pins fifteen packages: libc6 and libc-bin 2.35-0ubuntu3.19 for
   CVE-2026-136270, which Envoy 1.40.2's digest still ships at 3.15, and openssl/libssl3 move to
   1.31, because jammy-updates drops 1.30 from any snapshot that has glibc 3.19. Snapshot

@@ -175,6 +175,8 @@ type boundary struct {
 	// to them arrives from: the pair the controller's ingress rule admits.
 	serve   []int
 	ingress netip.Addr
+	// usesProducers and usesConsumers are the uses: routes the controller admits (uses_routes.go).
+	usesProducers, usesConsumers []UsesRoute
 }
 
 // captured reports a socket the boundary accounts for. An agent socket the
@@ -184,9 +186,13 @@ type boundary struct {
 // connection as an evidence gap and, mid-handshake, as a denial that never happened.
 // So is a host browser's connection to a published serve port: the server's accepted socket has
 // the served port as its local port and the ingress address as its peer, exactly what the
-// controller admits. That is ingress the operator asked for, not an agent connection.
+// controller admits. That is ingress the operator asked for, not an agent connection. So is a uses:
+// route: the agent's connection to a producer's mapped port, or a consumer's to a mapped serve port.
 func (b boundary) captured(uid uint32, local, peer netip.AddrPort) bool {
 	if uid == b.agentUID && b.ingress.IsValid() && peer.Addr() == b.ingress && slices.Contains(b.serve, int(local.Port())) {
+		return true
+	}
+	if uid == b.agentUID && usesCaptured(b.usesProducers, b.usesConsumers, local, peer) {
 		return true
 	}
 	if uid == b.agentUID && peer.Addr().Is4() {

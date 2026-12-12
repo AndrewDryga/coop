@@ -56,6 +56,8 @@ type Guard struct {
 	// from, so the socket inventory accounts for a browser's connection (boundary.captured).
 	servePorts []int
 	ingress    netip.Addr
+	// usesProducers and usesConsumers are the run's uses: routes, which the controller admits.
+	usesProducers, usesConsumers []UsesRoute
 }
 
 func (g *Guard) setDestinationReader(read destinationReader) { g.original.Store(&read) }
@@ -81,7 +83,7 @@ func NewGuard(agentUID uint32, policy egress.Snapshot, clock *BootClock, resolve
 // lets the agent dial without a proxied leg to correlate.
 func (g *Guard) boundary() boundary {
 	return boundary{agentUID: g.agentUID, protected: g.resolver.protected, policy: g.policy, tlsPorts: g.policy.TLSPorts(), serviceProxyClients: g.serviceProxyClients,
-		serve: g.servePorts, ingress: g.ingress}
+		serve: g.servePorts, ingress: g.ingress, usesProducers: g.usesProducers, usesConsumers: g.usesConsumers}
 }
 
 func (g *Guard) Serve(ctx context.Context, ready func()) error {

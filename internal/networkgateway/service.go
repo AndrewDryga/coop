@@ -136,6 +136,12 @@ type LaunchConfig struct {
 	// SSHDestinations are the hosts the run's approved SSH access may reach. Only the guard's SSH
 	// route may lease them; the agent's own policy and DNS are unchanged.
 	SSHDestinations []SSHDestination `json:"ssh_destinations,omitempty"`
+	// UsesProducers are the other projects' dev servers this box reaches through approved uses:,
+	// each at its one fixed address on a private network Coop made for the pair.
+	UsesProducers []UsesRoute `json:"uses_producers,omitempty"`
+	// UsesConsumers are the private networks of projects whose approved uses: name this one, each
+	// with the serve ports it may open connections to. Nothing else from them is accepted.
+	UsesConsumers []UsesRoute `json:"uses_consumers,omitempty"`
 }
 
 // CredentialBrokerRoute is one exact endpoint a brokered credential reaches — a provider's API, or
@@ -378,6 +384,9 @@ func (c LaunchConfig) Validate() error {
 	if !validBrokerRoutes(c.Brokers, c.Serve, c.Policy.TLSPorts()) {
 		return Failure("gateway_configuration_invalid")
 	}
+	if !validUsesRoutes(c.Protected, c.Serve, c.UsesProducers, c.UsesConsumers) {
+		return Failure("gateway_configuration_invalid")
+	}
 	// One construction, one meaning: the same grant/binding/port checks the
 	// controller applies decide whether this configuration is launchable.
 	if _, err := addressGrants(c.Policy, c.Services); err != nil {
@@ -409,6 +418,7 @@ func RunController(ctx context.Context, config LaunchConfig) error {
 		return err
 	}
 	c.sshDestinations = slices.Clone(config.SSHDestinations) // its reply ports are in the initial rules
+	c.usesProducers, c.usesConsumers = slices.Clone(config.UsesProducers), slices.Clone(config.UsesConsumers)
 	if err := c.Initialize(ctx, maintenanceResolvers()...); err != nil {
 		return err
 	}
@@ -533,6 +543,7 @@ func NewGuardRuntime(config LaunchConfig) (*GuardRuntime, error) {
 	}
 	guard.serviceProxyClients = slices.Clone(config.ServiceProxyClients)
 	guard.servePorts, guard.ingress = slices.Clone(config.Serve), config.Ingress
+	guard.usesProducers, guard.usesConsumers = slices.Clone(config.UsesProducers), slices.Clone(config.UsesConsumers)
 	guard.sshDestinations, guard.sshSocket = slices.Clone(config.SSHDestinations), EnvoySSHSocket
 	if guard.sshResolvers, err = sshResolvers(config.SSHDestinations, config.Protected, clock, doh.Exchange); err != nil {
 		doh.Close()
