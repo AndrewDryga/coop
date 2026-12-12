@@ -395,17 +395,22 @@ func finalReviewRunning(root string) (bool, error) {
 }
 
 func completeTrustedTask(project, root string, task Item, opts completionOptions) (_ *closeNotes, retErr error) {
-	windows, err := BeginCompletionWindows([]string{root})
+	windows, err := beginTaskCompletionWindow(root, task.ID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCompletionWindowSetup, err)
 	}
-	accepted := false
+	accepted, wrote := false, false
 	var acceptedTask QueuedTask
 	defer func() {
-		if accepted {
+		switch {
+		case accepted:
 			retErr = errors.Join(retErr, windows.rejectAndClose(acceptedTask))
-		} else {
-			retErr = errors.Join(retErr, windows.Abandon())
+		case wrote:
+			retErr = errors.Join(retErr, windows.Abandon()) // recovery finishes or undoes the close
+		default:
+			// Refused before any write: nothing to recover, and a window left behind would keep the
+			// index at the one-task version, which an older Coop, a running loop too, refuses.
+			retErr = errors.Join(retErr, windows.Close())
 		}
 	}()
 	authority, err := lockLeaseAuthority(root, task.ID, true, syscall.LOCK_EX|syscall.LOCK_NB)
@@ -536,6 +541,7 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 			)}
 		}
 	}
+	wrote = true
 	if err := clearLeaseCompletionReceipt(authority); err != nil {
 		return nil, err
 	}

@@ -64,10 +64,10 @@ Anything else falls back to the whole read: a slug, a part of an ID, another cas
 states or two queues, and any read error. So a broken folder of another task no longer stops a
 command on this one, while `coop tasks ls`, `lint` and the loop's scans still refuse it. `coop
 context --task` over several queues keeps the whole read (`FindTaskAcrossQueues`; its test refuses a
-linked task.md of another task), and `coop tasks done` still reads every archived task for its
-completion window (three whole reads and two fingerprint walks). Task commands work only
-queues inside a project: outside a Git repository (and without `COOP_REPO`) they refuse even an
-existing queue, and an absolute `--tasks` outside the repository is refused; only a fork loop takes
+linked task.md of another task), and `coop tasks done` reads no archived task: its completion window
+watches only the task it closes (`OnlyTask`, see [[task-authority-registry-is-durable-state]]).
+Task commands work only queues inside a project: outside a Git repository (and without
+`COOP_REPO`) they refuse even an existing queue, and an absolute `--tasks` outside the repository is refused; only a fork loop takes
 one outside it. Release then uses the
 ordinary single-queue handler: it returns an in-progress task to todo and clears the caller's
 claim, preserving progress and handoff notes. It cannot clear a sandbox assignment or another live
@@ -92,6 +92,8 @@ argument boundaries before extracting queue flags, then resolves task metadata b
 Git status; task paths still append last so route reasons and scope ordering stay stable.
 
 ## Changelog
+- 2026-12-11 — `coop tasks done` reads no archived task: a close's completion window watches only its
+  task (task 2026-12-11-make-coop-tasks-done-fast-when-the-archive-holds).
 - 2026-12-11 — a box's task tools refuse a task ID in another letter case (`FindTaskByID` calls
   `exactTask`; task 2026-12-11-check-that-a-box-s-task-lookup-on-macos-cannot-r).
 - 2026-12-11 — a whole ID is looked up in its task's own folders before any whole read, with the

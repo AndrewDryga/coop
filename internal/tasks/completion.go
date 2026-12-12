@@ -20,6 +20,12 @@ const (
 	completionWindowLockPrefix = "\x00completion-window:"
 	completionWindowVersion    = 1
 	completionWindowIndexLimit = 16 << 20
+	// completionWindowOneTaskVersion is the version of an index that holds a window of one task
+	// (CompletionWindowRecord.OnlyTask). A Coop before that field drops it, reads the window as one
+	// over the whole archive with an empty baseline, and its recovery would take every archived task
+	// without a receipt out of done; it refuses this version instead. Once no such window is left,
+	// the index is written as version 1 again.
+	completionWindowOneTaskVersion = 2
 )
 
 var (
@@ -94,6 +100,12 @@ type CompletionWindowRecord struct {
 	WorkSubject           string                           `json:"work_subject,omitempty"`
 	BaselineMutations     []string                         `json:"baseline_mutations,omitempty"`
 	RecoveredDepartures   []string                         `json:"recovered_departures,omitempty"`
+	// OnlyTask is the one task the window of a close watches (beginTaskCompletionWindow), in whatever
+	// state it is. A close moves no other folder, so that window reads no other task, and the windows
+	// of loops and reviews keep auditing the whole archive. Empty for those: they watch every task.
+	// A window that lost it would audit the whole archive against its one-task baseline, so the
+	// index carrying it has its own version (completionWindowOneTaskVersion).
+	OnlyTask string `json:"only_task,omitempty"`
 }
 
 type completionWindowIndex struct {
@@ -110,7 +122,7 @@ type completionWindow struct {
 
 type CompletionWindowSet struct {
 	windows []completionWindow
-	scan    func(string, map[string]CompletionFingerprint) ([]QueuedTask, error)
+	scan    func(string, map[string]CompletionFingerprint, string) ([]QueuedTask, error)
 	// movedOutside are the tasks FinishReview returned to in progress after a process outside the
 	// loop moved them to done; they outlive Close so the loop can name them.
 	movedOutside []string
@@ -138,16 +150,31 @@ func (s *CompletionWindowSet) MovedOutside() []string {
 	return slices.Clone(s.movedOutside)
 }
 
-func snapshotDoneCompletions(root string) (map[string]CompletionFingerprint, error) {
-	snapshot := map[string]CompletionFingerprint{}
+// doneTasks returns the archived tasks a window audits: every task in done, or, for a window that
+// watches only one task (CompletionWindowRecord.OnlyTask), that task when it is in done. That one is
+// read alone, under its exact folder name, and an ID in two states is refused, as a whole read does.
+func doneTasks(root, only string) ([]Item, error) {
+	if only != "" {
+		task, ok, err := exactTask(root, only)
+		if err != nil || !ok || task.State != StateDone {
+			return nil, err
+		}
+		return []Item{task}, nil
+	}
 	items, err := ReadTaskTree(root)
 	if err != nil {
 		return nil, err
 	}
+	return slices.DeleteFunc(items, func(task Item) bool { return task.State != StateDone }), nil
+}
+
+func snapshotDoneCompletions(root, only string) (map[string]CompletionFingerprint, error) {
+	snapshot := map[string]CompletionFingerprint{}
+	items, err := doneTasks(root, only)
+	if err != nil {
+		return nil, err
+	}
 	for _, task := range items {
-		if task.State != StateDone {
-			continue
-		}
 		fingerprint, err := CompletionFingerprintFor(root, task)
 		if err != nil {
 			return nil, err
@@ -236,16 +263,13 @@ func completionTreeDigest(walk []completionTreeEntry) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-func changedDoneCompletions(root string, baseline map[string]CompletionFingerprint) ([]QueuedTask, error) {
+func changedDoneCompletions(root string, baseline map[string]CompletionFingerprint, only string) ([]QueuedTask, error) {
 	var changed []QueuedTask
-	items, err := ReadTaskTree(root)
+	items, err := doneTasks(root, only)
 	if err != nil {
 		return nil, err
 	}
 	for _, task := range items {
-		if task.State != StateDone {
-			continue
-		}
 		current, err := CompletionFingerprintFor(root, task)
 		if err != nil {
 			return nil, err
@@ -282,6 +306,11 @@ func classifyCompletionCandidate(
 	id string,
 	current CompletionFingerprint,
 ) completionCandidateKind {
+	if record.OnlyTask != "" && id != record.OnlyTask {
+		// Recovery classifies every window's candidates against each window, and a task this
+		// window never read is in no baseline of its own: the windows that read it judge it.
+		return completionCandidateUnchanged
+	}
 	before, existed := record.Baseline[id]
 	if !existed {
 		return completionCandidateReplay
@@ -407,7 +436,7 @@ func ReadCompletionWindowIndex(root string) (completionWindowIndex, error) {
 	if !ok {
 		return completionWindowIndex{Version: completionWindowVersion, Windows: map[string]CompletionWindowRecord{}}, nil
 	}
-	if index.Version != completionWindowVersion {
+	if index.Version != completionWindowVersion && index.Version != completionWindowOneTaskVersion {
 		return completionWindowIndex{}, fmt.Errorf("completion window index %q has unsupported version %d", name, index.Version)
 	}
 	if index.Windows == nil {
@@ -435,6 +464,13 @@ func ReadCompletionWindowIndex(root string) (completionWindowIndex, error) {
 }
 
 func writeCompletionWindowIndex(root string, index completionWindowIndex) error {
+	index.Version = completionWindowVersion
+	for _, record := range index.Windows {
+		if record.OnlyTask != "" {
+			index.Version = completionWindowOneTaskVersion
+			break
+		}
+	}
 	data, err := json.Marshal(index)
 	if err != nil {
 		return err
@@ -468,7 +504,13 @@ func lockCompletionWindowIndex(root string) (*os.File, completionWindowIndex, er
 }
 
 func BeginCompletionWindows(hosts []string) (*CompletionWindowSet, error) {
-	return beginCompletionWindowsWithPolicy(hosts, nil, nil, false, nil)
+	return beginCompletionWindowsWithPolicy(hosts, nil, nil, false, nil, "")
+}
+
+// beginTaskCompletionWindow opens the window of a close of task id, which watches that task alone
+// (CompletionWindowRecord.OnlyTask), so a close reads no other archived task.
+func beginTaskCompletionWindow(root, id string) (*CompletionWindowSet, error) {
+	return beginCompletionWindowsWithPolicy([]string{root}, nil, nil, false, nil, id)
 }
 
 func duplicateReviewTaskIDs(hosts, ids []string) ([]string, error) {
@@ -513,7 +555,7 @@ func beginReviewCompletionWindows(hosts, subjects []string, plan *PendingReviewP
 	if len(duplicates) > 0 {
 		return nil, fmt.Errorf("review subject id(s) %s exist in multiple task queues", strings.Join(duplicates, ", "))
 	}
-	return beginCompletionWindowsWithPolicy(hosts, nil, subjects, true, plan)
+	return beginCompletionWindowsWithPolicy(hosts, nil, subjects, true, plan, "")
 }
 
 // BeginWorkCompletionWindows journals the exact leased task. A work box cannot change its own
@@ -530,14 +572,14 @@ func BeginWorkCompletionWindows(hosts []string, subject string) (*CompletionWind
 	if len(duplicates) > 0 {
 		return nil, fmt.Errorf("work subject id(s) %s exist in multiple task queues", strings.Join(duplicates, ", "))
 	}
-	return beginCompletionWindowsWithPolicy(hosts, nil, nil, false, nil, subject)
+	return beginCompletionWindowsWithPolicy(hosts, nil, nil, false, nil, "", subject)
 }
 
 func beginCompletionWindowsAllowingTasks(hosts, taskIDs []string) (*CompletionWindowSet, error) {
-	return beginCompletionWindowsWithPolicy(hosts, taskIDs, nil, false, nil)
+	return beginCompletionWindowsWithPolicy(hosts, taskIDs, nil, false, nil, "")
 }
 
-func beginCompletionWindowsWithPolicy(hosts, allowedDoneDepartures, reviewSubjects []string, reviewWindow bool, pendingReview *PendingReviewPlan, workSubjects ...string) (*CompletionWindowSet, error) {
+func beginCompletionWindowsWithPolicy(hosts, allowedDoneDepartures, reviewSubjects []string, reviewWindow bool, pendingReview *PendingReviewPlan, onlyTask string, workSubjects ...string) (*CompletionWindowSet, error) {
 	if len(hosts) == 0 {
 		return &CompletionWindowSet{}, nil
 	}
@@ -551,7 +593,7 @@ func beginCompletionWindowsWithPolicy(hosts, allowedDoneDepartures, reviewSubjec
 		if err != nil {
 			return nil, errors.Join(err, set.Close())
 		}
-		baseline, err := snapshotDoneCompletions(root)
+		baseline, err := snapshotDoneCompletions(root, onlyTask)
 		if err != nil {
 			return nil, errors.Join(err, unlockLeaseFile(indexFile), set.Close())
 		}
@@ -568,6 +610,7 @@ func beginCompletionWindowsWithPolicy(hosts, allowedDoneDepartures, reviewSubjec
 			ReviewWindow:          reviewWindow,
 			ReviewSubjects:        slices.Compact(slices.Sorted(slices.Values(reviewSubjects))),
 			ReviewSubjectScoped:   len(reviewSubjects) > 0,
+			OnlyTask:              onlyTask,
 		}
 		if pendingReview != nil {
 			plan := clonePendingReviewPlan(*pendingReview)
@@ -663,18 +706,29 @@ func (s *CompletionWindowSet) ConcurrentHostCompletions(repo, head string, candi
 }
 
 func completionWindowBaselineChanges(root string, record CompletionWindowRecord) ([]Item, []string, error) {
-	currentByID := map[string]Item{}
-	items, err := ReadTaskTree(root)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, task := range items {
-		currentByID[task.ID] = task
+	// A window of one task holds at most that task in its baseline: look it up alone.
+	lookup := func(id string) (Item, bool, error) { return exactTask(root, id) }
+	if record.OnlyTask == "" {
+		items, err := ReadTaskTree(root)
+		if err != nil {
+			return nil, nil, err
+		}
+		currentByID := map[string]Item{}
+		for _, task := range items {
+			currentByID[task.ID] = task
+		}
+		lookup = func(id string) (Item, bool, error) {
+			task, ok := currentByID[id]
+			return task, ok, nil
+		}
 	}
 	var departed []Item
 	var missing []string
 	for id := range record.Baseline {
-		current, ok := currentByID[id]
+		current, ok, err := lookup(id)
+		if err != nil {
+			return nil, nil, err
+		}
 		if !ok {
 			missing = append(missing, id)
 			continue
@@ -792,7 +846,7 @@ func (s *CompletionWindowSet) candidates() ([]QueuedTask, error) {
 		scan = changedDoneCompletions
 	}
 	for _, window := range s.windows {
-		changed, err := scan(window.root, window.record.Baseline)
+		changed, err := scan(window.root, window.record.Baseline, window.record.OnlyTask)
 		if err != nil {
 			return nil, err
 		}
@@ -1229,7 +1283,7 @@ func ReconcileCompletionWindowsWithActivity(hosts []string) ([]string, error) {
 				}
 				continue
 			}
-			candidates, candidateErr := changedDoneCompletions(root, record.Baseline)
+			candidates, candidateErr := changedDoneCompletions(root, record.Baseline, record.OnlyTask)
 			if candidateErr == nil {
 				candidates, candidateErr = markedCompletionCandidates(root, candidates, record.BaselineMutations)
 			}
@@ -1260,7 +1314,7 @@ func ReconcileCompletionWindowsWithActivity(hosts []string) ([]string, error) {
 		var stabilizationErrs []error
 		stabilizationErrs = append(stabilizationErrs, verifyLockedCompletionCandidates(locked))
 		for _, recovery := range recoveries {
-			latest, latestErr := changedDoneCompletions(root, recovery.record.Baseline)
+			latest, latestErr := changedDoneCompletions(root, recovery.record.Baseline, recovery.record.OnlyTask)
 			if latestErr == nil {
 				latest, latestErr = markedCompletionCandidates(root, latest, recovery.record.BaselineMutations)
 			}

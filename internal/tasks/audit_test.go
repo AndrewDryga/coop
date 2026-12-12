@@ -931,14 +931,14 @@ func TestReviewCompletionWindowReportsCompletionAfterInitialAudit(t *testing.T) 
 		t.Fatal(err)
 	}
 	scans := 0
-	windows.scan = func(root string, baseline map[string]CompletionFingerprint) ([]QueuedTask, error) {
+	windows.scan = func(root string, baseline map[string]CompletionFingerprint, only string) ([]QueuedTask, error) {
 		scans++
 		if scans == 2 {
 			if err := CompleteTrustedTask("", root, foreign); err != nil {
 				return nil, err
 			}
 		}
-		return changedDoneCompletions(root, baseline)
+		return changedDoneCompletions(root, baseline, only)
 	}
 	concurrent, err := windows.FinishReview()
 	if err != nil {
@@ -1553,7 +1553,7 @@ func TestCompletionWindowScanFailureKeepsJournalForReplay(t *testing.T) {
 	if err := MoveTaskDir(root, rogue, StateDone); err != nil {
 		t.Fatal(err)
 	}
-	windows.scan = func(string, map[string]CompletionFingerprint) ([]QueuedTask, error) {
+	windows.scan = func(string, map[string]CompletionFingerprint, string) ([]QueuedTask, error) {
 		return nil, errors.New("injected completion scan failure")
 	}
 	if err := windows.rejectAndClose(QueuedTask{}); err == nil || !strings.Contains(err.Error(), "injected completion scan failure") {
@@ -2226,14 +2226,14 @@ func TestBaselineMutationLockRejectsOwnerAcquiredAfterClassification(t *testing.
 		t.Fatal(err)
 	}
 	archived, _ = mustCurrentTask(t, root, archived.ID)
-	baseline, err := snapshotDoneCompletions(root)
+	baseline, err := snapshotDoneCompletions(root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(archived.Dir, "late-audit.log"), []byte("changed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	candidates, err := changedDoneCompletions(root, baseline)
+	candidates, err := changedDoneCompletions(root, baseline, "")
 	if err != nil {
 		t.Fatal(err)
 	}

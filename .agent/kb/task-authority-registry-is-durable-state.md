@@ -3,7 +3,7 @@ name: task-authority-registry-is-durable-state
 description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly, and only completion-window locks are ever unlinked
 subsystem: tasks
 sources: [internal/tasks/lease.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
-updated: 2026-11-29
+updated: 2026-12-12
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
 host-global registry: the `<sha>.lock` files whose kernel flock makes one controller the single
@@ -14,6 +14,27 @@ it; a person's answer to `coop tasks unblock` turns it into re-close authority),
 completion-window journal crash recovery replays.
 Filenames are `sha256(resolved-repo-queue-root + "\x00" + task-id)`, so the registry is
 location-independent: moving the registry itself never renames a record.
+
+**A close's completion window watches one task.** Loop, review and reopen windows fingerprint
+every archived task at the start and again at the end, and journal that whole baseline. A close
+(`completeTrustedTask`: `coop tasks done`, a box's `tasks_complete`, `--from-fork`) moves only its
+own task, so its window carries `OnlyTask`: the baseline holds that task when it was already done,
+the audit reads it alone (`doneTasks`, by its exact folder name), and the departure check looks it
+up alone. Recovery still returns the task a crashed close moved to done without a receipt.
+`classifyCompletionCandidate` calls every other task unchanged for such a window, because recovery
+classifies each window's candidates against every leftover window, and a task outside the window's
+baseline would otherwise count as a new arrival and leave done. Another task that reaches done or
+changes there during a close is left to the windows that read the whole archive. With 2,334
+archived tasks this took `coop tasks done` from 1.11 s to 0.14 s (median, load 7). A close refused
+before it writes (before `clearLeaseCompletionReceipt`) closes its window; one that fails or stops
+after that leaves it for recovery (`Abandon`), so such windows can outlive a command. `coop tasks
+rm` deletes a removed task's dead one-task windows and must never clear `OnlyTask`: an empty one
+turns the window into a whole-archive window with a one-task baseline. A Coop from before
+`OnlyTask` would drop the field, read the window as one over the whole archive with an empty
+baseline and take every archived task without a receipt out of done; so while the index holds a
+window of one task it is written as version 2 (`completionWindowOneTaskVersion`), which those
+builds refuse, and as version 1 again once none is left. `FinalizeForkCandidateTask` (fork landing)
+still opens a whole window.
 
 Typed v2 owner records and their generation reverse indexes now live in this same authority root.
 A human claim and a fork assignment are two kinds of the same durable ownership boundary; an old
@@ -96,6 +117,9 @@ collision followed by an unlink also fails the reopen, so it must retry first. T
 2026-10-05-task-lease-authority-keeps-every-lock-file-it-ev.
 
 ## Changelog
+- 2026-12-11 — a close's completion window watches only its task (`OnlyTask`); recovery leaves
+  other tasks to the windows that read them, and an index holding such a window is version 2 (task
+  2026-12-11-make-coop-tasks-done-fast-when-the-archive-holds).
 - 2026-11-29 — measured all pending-review scans on btrfs and documented their directory lock
   and lock ordering; by-name owner discovery had no misses during record replacement.
 - 2026-11-28 — recorded how a board reads pending final reviews (`PendingReviews`, `loopRunning`),

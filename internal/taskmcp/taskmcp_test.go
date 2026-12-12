@@ -194,9 +194,10 @@ func newServer(t *testing.T, root, assigned string) *Server {
 }
 
 // A tool that names a task opens only that task's folders, so a call costs the same with any
-// number of archived tasks. An id in two states or two queues is still refused.
+// number of archived tasks; tasks_complete too, whose close watches that task alone. An id in two
+// states or two queues is still refused.
 func TestToolsThatNameATaskReadOnlyThatTask(t *testing.T) {
-	ids := map[string]string{"mine": tasks.StateInProgress}
+	ids := map[string]string{"mine": tasks.StateInProgress, "other": tasks.StateInProgress}
 	for i := range 20 {
 		ids[fmt.Sprintf("archived-%02d", i)] = tasks.StateDone
 	}
@@ -208,6 +209,15 @@ func TestToolsThatNameATaskReadOnlyThatTask(t *testing.T) {
 	sess.mustCall("tasks_update_state", map[string]any{"id": "mine", "status": "in progress"})
 	if reads := tasks.TaskTreeReads() - before; reads != 0 {
 		t.Fatalf("three tool calls on one task read the whole queue %d times", reads)
+	}
+	// A task the box is not assigned closes on the host, as `coop tasks done` closes it.
+	sess.mustCall("tasks_set_subtasks", map[string]any{"id": "other", "subtasks": []map[string]any{{"text": "first", "done": true}}})
+	sess.mustCall("tasks_complete", map[string]any{"id": "other", "unrun_checks": []string{}})
+	if _, err := os.Stat(filepath.Join(root, tasks.StateDone, "other")); err != nil {
+		t.Fatalf("tasks_complete did not close the task: %v", err)
+	}
+	if reads := tasks.TaskTreeReads() - before; reads != 0 {
+		t.Fatalf("tool calls that close one task read the whole queue %d times", reads)
 	}
 
 	writeTask(t, filepath.Join(root, tasks.StateTodo, "archived-00"), "archived-00")

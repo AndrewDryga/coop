@@ -347,34 +347,45 @@ func FindTask(root, id string) (Item, error) {
 // receipt) are keyed by its ID, so a box tool given another case would pass a lease or a claim on
 // the task, and a move would rename its folder to that case.
 func exactTask(root, id string) (Item, bool, error) {
-	item, ok, err := CurrentTask(root, id)
-	if err != nil || !ok {
-		return Item{}, false, err
+	var state string
+	// A folder that moved to another state after CurrentTask found it is not listed either, so the
+	// lookup is tried again, as CurrentTask and ReadTaskTree retry a task that kept moving.
+	for attempt := 0; attempt < 3; attempt++ {
+		item, ok, err := CurrentTask(root, id)
+		if err != nil || !ok {
+			return Item{}, false, err
+		}
+		listed, err := stateFolderLists(root, item.State, id)
+		if err != nil {
+			return Item{}, false, err
+		}
+		if listed {
+			return item, true, nil
+		}
+		state = item.State
 	}
+	return Item{}, false, fmt.Errorf("%s does not list task %s under that exact name", state, id)
+}
+
+// stateFolderLists reports whether the state folder of root lists name exactly.
+func stateFolderLists(root, state, name string) (bool, error) {
 	queue, err := openQueueRoot(root)
 	if err != nil {
-		return Item{}, false, err
+		return false, err
 	}
 	defer queue.Close()
-	folder, err := openRealSubroot(queue, item.State)
+	folder, err := openRealSubroot(queue, state)
 	if err != nil {
-		return Item{}, false, err
+		return false, err
 	}
 	defer folder.Close()
 	dir, err := folder.Open(".")
 	if err != nil {
-		return Item{}, false, err
+		return false, err
 	}
 	defer dir.Close()
 	names, err := dir.Readdirnames(-1)
-	if err != nil {
-		return Item{}, false, err
-	}
-	if !slices.Contains(names, id) {
-		// Also a folder that moved to another state since CurrentTask found it.
-		return Item{}, false, fmt.Errorf("%s does not list task %s under that exact name", item.State, id)
-	}
-	return item, true, nil
+	return slices.Contains(names, name), err
 }
 
 // parkedIdeaRefusal is the refusal of a task ID that names no task but names an idea in the backlog
@@ -3448,7 +3459,24 @@ func removeTaskFolderAndRecords(root string, task Item) (removed bool, err error
 	}
 
 	changed := false
+	var deadWindows []string
 	for windowID, record := range index.Windows {
+		if record.OnlyTask == task.ID {
+			// A one-task window watches this task alone, so a dead one has nothing left to recover once
+			// the task is gone: delete it. A live one is a close still running; it closes its own window.
+			// Never clear OnlyTask itself: an empty one turns the window into a whole-archive window
+			// with a one-task baseline, and its recovery would judge every archived task as changed.
+			live, err := completionWindowOwnerLive(root, windowID)
+			if err != nil {
+				return false, err
+			}
+			if !live {
+				delete(index.Windows, windowID)
+				deadWindows = append(deadWindows, windowID)
+				changed = true
+				continue
+			}
+		}
 		if _, ok := record.Baseline[task.ID]; ok {
 			delete(record.Baseline, task.ID)
 			changed = true
@@ -3493,6 +3521,11 @@ func removeTaskFolderAndRecords(root string, task Item) (removed bool, err error
 	}
 	if err != nil {
 		return false, err
+	}
+	for _, windowID := range deadWindows {
+		if err := removeLeaseAuthorityLock(root, completionWindowLockPrefix+windowID); err != nil {
+			return false, err
+		}
 	}
 	if err := errors.Join(
 		clearLeaseCompletionReceipt(authority),
