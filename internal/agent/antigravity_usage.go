@@ -10,6 +10,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (antigravityAgent) Usage() UsageSpec {
@@ -77,7 +78,9 @@ func antigravityModelFamily(model string) string {
 
 // Standard text-token rates, https://aistudio.google.com/docs/pricing — 2026-10-01; Gemini 4
 // 2026-12-12 (Argon is deprecated and bills as Carbon from 2026-12-15, at the same rates).
-// Flash 3.6–3.8 use the published promotion through 2026-12-31, not their future tariffs.
+// Flash 3.6–3.8 bill at the published promotion through 2026-12-31, then at antigravityRatesFrom's.
+// Gemini 4 cache writes cost 1.25x input from 2027-01-12, but agy's transcript counts them as fresh
+// input, so the estimate bills them as input; the billing export has the exact cost.
 var antigravityUsageRates = map[string]usageTariff{
 	"gemini-4-carbon":       {Input: 4, Read: .2, Output: 20},
 	"gemini-4-argon":        {Input: 4, Read: .2, Output: 20},
@@ -91,8 +94,28 @@ var antigravityUsageRates = map[string]usageTariff{
 	"gemini-3.1-pro":        {Input: 2, Read: .2, Output: 12, LongAt: 200001, LongInput: 2, LongOutput: 1.5},
 }
 
+// antigravityRatesFrom replaces a model's rate from a date on, so an event bills at the rate in
+// force at its own time even when the 30-day estimate spans the change.
+var antigravityRatesFrom = map[string]datedUsageTariff{
+	"gemini-3.8-flash": antigravityFlashTariff,
+	"gemini-3.7-flash": antigravityFlashTariff,
+	"gemini-3.6-flash": antigravityFlashTariff,
+}
+
+var antigravityFlashTariff = datedUsageTariff{From: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+	Rate: usageTariff{Input: 1.5, Read: .15, Output: 7.5}}
+
+type datedUsageTariff struct {
+	From time.Time
+	Rate usageTariff
+}
+
 func antigravityUsagePrice(event UsageEvent) (float64, bool) {
-	rate, ok := antigravityUsageRates[antigravityModelFamily(event.Model)]
+	family := antigravityModelFamily(event.Model)
+	rate, ok := antigravityUsageRates[family]
+	if later, dated := antigravityRatesFrom[family]; dated && !event.Time.Before(later.From) {
+		rate = later.Rate
+	}
 	if !ok {
 		return 0, false
 	}

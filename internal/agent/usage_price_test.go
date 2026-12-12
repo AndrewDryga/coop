@@ -105,3 +105,26 @@ func TestUsageTokenValue(t *testing.T) {
 		t.Fatal("unverified native build model was mapped to public API pricing")
 	}
 }
+
+func TestAntigravityFlashLeavesThePromotionOnNewYear(t *testing.T) {
+	change := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, model := range []string{"gemini-3.8-flash-medium", "gemini-3.7-flash", "gemini-3.6-flash-low"} {
+		for _, tc := range []struct {
+			at       time.Time
+			expected float64
+		}{
+			{change.Add(-time.Second), .00012825}, // the promotion: .75/.075/3.75
+			{change, .0002565},                    // the tariff: 1.50/.15/7.50
+		} {
+			event := UsageEvent{ID: "r", Model: model, Time: tc.at, Input: 40, Read: 60, Output: 25, WriteKnown: true, ContextKnown: true}
+			got, ok := antigravityUsagePrice(event)
+			if !ok || math.Abs(got-tc.expected) > 1e-12 {
+				t.Fatalf("%s at %s = %v, %v; want %v", model, tc.at, got, ok, tc.expected)
+			}
+		}
+	}
+	event := UsageEvent{ID: "r", Model: "gemini-3.5-flash", Time: change, Input: 40, Read: 60, Output: 25, WriteKnown: true, ContextKnown: true}
+	if got, ok := antigravityUsagePrice(event); !ok || math.Abs(got-.000294) > 1e-12 {
+		t.Fatalf("gemini-3.5-flash after the change = %v, %v; want its own rate", got, ok)
+	}
+}
