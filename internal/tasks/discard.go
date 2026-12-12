@@ -431,7 +431,7 @@ func discardForkAssignment(repo string, identity forkspace.Identity, index ForkA
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, ownerLock.Close()) }()
-	item, ok, err := CurrentTask(root, id)
+	item, ok, err := currentTaskOrGoneQueue(root, id)
 	if err != nil {
 		return err
 	}
@@ -562,10 +562,23 @@ func deletedFolderAssignment(index ForkAssignmentIndex, err error) (TaskOwnerRec
 	return record, true
 }
 
-// taskFolderDeleted says whether index's task is in no folder of its queue now.
+// taskFolderDeleted says whether index's task is in no folder of its queue now, or its whole queue
+// is gone.
 func taskFolderDeleted(index ForkAssignmentIndex) bool {
-	_, exists, err := CurrentTask(index.CanonicalRoot, index.Task.Ref.ID)
+	_, exists, err := currentTaskOrGoneQueue(index.CanonicalRoot, index.Task.Ref.ID)
 	return err == nil && !exists
+}
+
+// currentTaskOrGoneQueue is CurrentTask, except that a queue folder that does not exist holds no
+// task, where CurrentTask refuses it.
+func currentTaskOrGoneQueue(root, id string) (Item, bool, error) {
+	item, ok, err := CurrentTask(root, id)
+	if err != nil {
+		if _, statErr := os.Lstat(root); errors.Is(statErr, os.ErrNotExist) {
+			return Item{}, false, nil
+		}
+	}
+	return item, ok, err
 }
 
 // isForkAssignment says whether record is exactly the owner record of index's assignment.

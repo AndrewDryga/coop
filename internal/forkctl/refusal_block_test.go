@@ -72,17 +72,26 @@ func TestForkRmTaskRefusalNamesTheAssignedTask(t *testing.T) {
 // A task whose folder was deleted after a fork took it, whether or not it was added again, is still
 // that fork's assignment, which its loop can no longer work: coop fork rm names it and offers only
 // --force, the one command that ends that assignment. That deletes the fork and its record and leaves
-// a folder added again as it is, free to claim. Before, a folder not added again failed both.
+// a folder added again as it is, free to claim. Before, a folder not added again failed both, and a
+// whole task queue deleted and not added again failed them after that.
 func TestForkRmForceEndsAnAssignmentOfADeletedFolder(t *testing.T) {
-	for _, again := range []bool{true, false} {
-		name := "added again"
-		if !again {
-			name = "not added again"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		again, queue bool // the folder was added again; the whole queue was deleted
+	}{
+		{name: "added again", again: true},
+		{name: "not added again"},
+		{name: "whole queue deleted", queue: true},
+	} {
+		again := tc.again
+		t.Run(tc.name, func(t *testing.T) {
 			repo, root, _ := forkAssignedFixLogin(t)
 			dir := filepath.Join(root, tasks.StateInProgress, "fix-login")
-			if err := os.RemoveAll(dir); err != nil {
+			gone := dir
+			if tc.queue {
+				gone = root
+			}
+			if err := os.RemoveAll(gone); err != nil {
 				t.Fatal(err)
 			}
 			if again {
@@ -106,7 +115,11 @@ func TestForkRmForceEndsAnAssignmentOfADeletedFolder(t *testing.T) {
 				t.Fatalf("coop fork rm exited 0 and left: %q", left)
 			}
 			if !again {
-				if _, ok, err := tasks.CurrentTask(root, "fix-login"); ok || err != nil {
+				if tc.queue {
+					if _, err := os.Lstat(root); !os.IsNotExist(err) {
+						t.Fatalf("coop fork rm made the deleted queue again: %v", err)
+					}
+				} else if _, ok, err := tasks.CurrentTask(root, "fix-login"); ok || err != nil {
 					t.Fatalf("coop fork rm made a folder of the deleted task: %v, %v", ok, err)
 				}
 				writeTaskFile(t, filepath.Join(root, tasks.StateTodo, "fix-login", "task.md"), "# Fix login again\n")

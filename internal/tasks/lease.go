@@ -245,7 +245,7 @@ func LeaseAuthorityKey(root, id string) (string, error) {
 	resolved, pinned := pinnedCanonical(root)
 	if !pinned {
 		var err error
-		if resolved, err = filepath.EvalSymlinks(root); err != nil {
+		if resolved, err = evalSymlinksOfGone(root); err != nil {
 			return "", err
 		}
 	}
@@ -255,6 +255,25 @@ func LeaseAuthorityKey(root, id string) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(filepath.Clean(abs) + "\x00" + id))
 	return fmt.Sprintf("%x", sum), nil
+}
+
+// evalSymlinksOfGone is filepath.EvalSymlinks, except that names at the end of path that do not
+// exist are kept as they are under the real path of the rest. A queue deleted by hand keeps the key
+// of its records, so deleting the fork that holds one of its tasks can still end that assignment. A
+// name that exists but cannot be resolved, such as a dangling link, is still an error.
+func evalSymlinksOfGone(path string) (string, error) {
+	path, tail := filepath.Clean(path), ""
+	for {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return filepath.Join(resolved, tail), nil
+		}
+		parent := filepath.Dir(path)
+		if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) || parent == path {
+			return "", err
+		}
+		path, tail = parent, filepath.Join(filepath.Base(path), tail)
+	}
 }
 
 // leaseAuthorityRoot resolves where the host-global completion-trust registry lives. Everything

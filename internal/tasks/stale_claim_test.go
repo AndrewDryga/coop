@@ -489,9 +489,11 @@ func TestDeletingTheForkEndsItsAssignmentOfADeletedTask(t *testing.T) {
 		forge func(*TaskOwnerRecord) // the record names another assignment, or another task instance
 		queue bool                   // every state folder was deleted, not only the task folder
 		gone  bool                   // the owner record was deleted too
+		whole bool                   // the whole queue folder was deleted
 	}{
 		{name: "task folder deleted"},
 		{name: "state folders deleted", queue: true},
+		{name: "whole queue deleted", whole: true},
 		{name: "record of another assignment", forge: func(r *TaskOwnerRecord) { r.Fork.AssignmentID = newAssignmentID() }},
 		{name: "record of another task instance", forge: func(r *TaskOwnerRecord) { r.Task.Ref.TaskID = newDurableIdentity() }},
 		{name: "record gone", gone: true},
@@ -509,6 +511,9 @@ func TestDeletingTheForkEndsItsAssignmentOfADeletedTask(t *testing.T) {
 				for _, state := range TaskStates {
 					removeAllForTest(t, filepath.Join(root, state))
 				}
+			}
+			if tc.whole {
+				removeAllForTest(t, root)
 			}
 			forged := tc.forge != nil
 			if forged {

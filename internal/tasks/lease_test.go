@@ -1144,3 +1144,29 @@ func TestLeaseObserversDoNotSeeEachOtherAsALease(t *testing.T) {
 		t.Fatalf("observation during another probe = %+v, want unleased", got)
 	}
 }
+
+// A queue deleted by hand keeps the key of its records, so the fork that holds one of its tasks can
+// still end that assignment; a name that exists but does not resolve, a dangling link, is refused.
+func TestLeaseAuthorityKeyOfAGoneQueue(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "project", ".agent", "tasks")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before, err := LeaseAuthorityKey(root, "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(base, "project")); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := LeaseAuthorityKey(root, "task"); err != nil || after != before {
+		t.Fatalf("key of the gone queue = %q, %v; want %q", after, err, before)
+	}
+	if err := os.Symlink(filepath.Join(base, "nowhere"), filepath.Join(base, "project")); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := LeaseAuthorityKey(root, "task"); err == nil {
+		t.Fatalf("key through a dangling link = %q; want an error", key)
+	}
+}

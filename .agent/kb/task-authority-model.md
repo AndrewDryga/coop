@@ -196,14 +196,16 @@ missing-task branch of `discardForkAssignment`, both through `endForkAssignment`
 only while it is still that exact assignment (`isForkAssignment`), any folder there now stays as it
 is, and the index goes. Whether the folder was replaced is judged by `assignedFolderReplaced`: the
 assigned folder whose identity file alone was deleted (same inode) is still the assigned folder,
-and goes back to todo unticked like any other. A whole queue deleted and not added again still
-stops `coop fork rm`: the record's key (`LeaseAuthorityKey`) resolves the queue's real path, which
-is gone. The fork's own loop stops on such an assignment instead of skipping it, in
+and goes back to todo unticked like any other. A whole queue deleted and not added again ends
+the same way: the record's key (`LeaseAuthorityKey`, through `evalSymlinksOfGone`) keeps the names
+of a path that no longer exist under the real path of the rest, so it is the key the record was
+written under, and the discard reads a gone queue as holding no task (`currentTaskOrGoneQueue`). The fork's own loop stops on such an assignment instead of skipping it, in
 `recoverForkAssignmentIndexes` or `forkAssignmentCandidates`, with `ownEarlierFolderRefusal`: it
 names the task and `coop fork rm <fork> --force`. A box's task tools refuse it in words that name no
 host command.
 
 ## Changelog
+- 2026-12-12 — `coop fork rm --force` ends an assignment into a whole queue deleted and not added again (`evalSymlinksOfGone`, `currentTaskOrGoneQueue`) (task 2026-12-12-let-coop-fork-rm-finish-when-the-fork-s-whole-ta). Checked lease.go and discard.go.
 - 2026-12-12 — the owning fork's loop stop on an assignment of a deleted or replaced folder names the task and `coop fork rm <fork> --force` (`ownEarlierFolderRefusal`) (task 2026-12-12-name-the-next-command-when-a-fork-s-own-leftover). Checked assignment.go.
 - 2026-12-11 — other forks skip a task with a fork's assignment on an earlier folder instead of failing their whole scan; `coop fork rm --force` also ends an assignment whose task folder is gone and not added again; `ReplacedTasks` is now `DeletedTasks` (task 2026-12-11-keep-one-fork-s-leftover-record-from-stopping-ta). Checked assignment.go, discard.go, owner.go, lease.go and forkctl/rm.go.
 - 2026-12-11 — a fork's assignment on an earlier folder of its task now ends when the fork is deleted (`discardReplacedForkAssignment`); the host task commands name `coop fork rm <fork> --force` and a box still only reads the refusal (task 2026-12-11-let-a-command-clear-a-fork-assignment-whose-task). Checked cmd.go, discard.go, owner.go, session_claim.go and forkctl/rm.go.
