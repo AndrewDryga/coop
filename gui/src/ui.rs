@@ -1440,7 +1440,9 @@ impl Shell {
     /// Says that a command run in `dir` failed, with the command coop names to fix it when
     /// `output` names one.
     pub fn say_failed(&mut self, text: impl Into<SharedString>, dir: &str, output: &str, cx: &mut Context<Self>) {
-        let fix = fix_for(output, dir).map(|(label, argv)| Fix { label, dir: dir.to_string(), argv, force: None });
+        // A failed first launch can report its fork before status lists it.
+        // Keep the hint and resolve it against fresh status at render time.
+        let fix = fix_for(output, dir);
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
         self.toast = Some(Toast { text: text.into(), at: now(), failed: true, fix });
         cx.notify();
@@ -1953,23 +1955,24 @@ impl Shell {
         .detach();
     }
 
-    /// Runs what coop asked for in a conversation: a build in a tab below, or its approval page.
-    pub fn run_coop_fix(&mut self, dir: &str, argv: &[String], cx: &mut Context<Self>) {
-        let project = {
-            self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().find(|p| p.path == dir).map(|p| p.name.clone())
+    fn action_project(&self, origin: &str, dir: &str) -> Option<String> {
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        action_project(&world, origin, dir).map(|p| p.name.clone())
+    }
+
+    /// Resolve the checkout again on click. A fork can disappear while a hint is visible.
+    pub fn run_coop_fix(&mut self, origin: &str, dir: &str, argv: &[String], cx: &mut Context<Self>) {
+        let Some(project) = self.action_project(origin, dir) else {
+            return self.warn("That checkout is no longer available.", cx);
         };
-        let Some(project) = project else { return self.warn("That project's folder is not here any more.", cx) };
-        if argv.get(1).is_some_and(|a| a == "approve") {
+        let approve = argv.get(1).is_some_and(|a| a == "approve");
+        if approve && dir == origin {
             return self.open_approval(&project, cx);
         }
-        let what = argv
-            .get(1)
-            .map(|a| {
-                let mut c = a.chars();
-                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-            })
-            .unwrap_or_default();
-        self.console(&format!("{what} · {project}"), dir, argv, false, cx);
+        // The approval panel only knows parent projects. A fork must be
+        // reviewed by Coop in that checkout, just like a fork build.
+        let label = if approve { "Review access" } else { "Build" };
+        self.console(&format!("{label} · {project}"), dir, argv, false, cx);
     }
 
     /// Runs a command in the window's console. It has a terminal of its own, so coop asks what
@@ -2150,7 +2153,7 @@ impl Shell {
                         "{name_of} · {}",
                         match t.items().last() {
                             Some(crate::acp::Item::Tool(title)) => title.clone(),
-                            Some(crate::acp::Item::Coop(said)) if views::tasks::coop_command(said, &t.spec.dir).is_some() =>
+                            Some(crate::acp::Item::Coop(said)) if views::tasks::thread_command(w, &t.spec, said).is_some() =>
                                 "waiting for you".to_string(),
                             _ => "answering".to_string(),
                         }
@@ -2840,7 +2843,7 @@ impl Shell {
                     if let Some(id) = closing.filter(|id| close_retry(&all, id))
                         && let Some(toast) = &mut this.toast
                     {
-                        toast.fix = Some(Fix { label: "Close anyway", dir: at, argv: Vec::new(), force: Some(id) });
+                        toast.fix = Some(Fix { label: "Close anyway", origin: at.clone(), dir: at, argv: Vec::new(), force: Some(id) });
                     }
                 }
                 None => this.say_failed("Could not run the command.", &at, "", cx),
@@ -4067,7 +4070,7 @@ impl Shell {
                                         }))
                                         .px(px(28.))
                                         .pb(px(8.))
-                                        .child(views::tasks::said(self, &thread, false, cx))
+                                        .child(views::tasks::said(self, w, &thread, false, cx))
                                         .scrolled(&self.scroll("agent-thread")),
                                 )
                                 // Who answers, as under a task's conversation, and the icon that stops the agent.
@@ -8880,26 +8883,33 @@ impl Render for Shell {
                                     .text_color(theme::text())
                                     .child(toast.text.clone()),
                             )
-                            .when_some(toast.fix.clone(), |d, fix| {
-                                let label =
-                                    if fix.force.is_some() && self.toast_confirm { "Confirm: close as it stands" } else { fix.label };
-                                d.child(button("toast-fix", label, true).h(px(26.)).flex_none().on_click(cx.listener(
-                                    move |this, _, _, cx| match &fix.force {
-                                        Some(_) if !this.toast_confirm => {
-                                            this.toast_confirm = true;
-                                            cx.notify();
-                                        }
-                                        Some(id) => {
-                                            this.toast = None;
-                                            this.force_close(&fix.dir, id, cx);
-                                        }
-                                        None => {
-                                            this.toast = None;
-                                            this.console(fix.label, &fix.dir, &fix.argv, false, cx);
-                                        }
-                                    },
-                                )))
-                            })
+                            .when_some(
+                                toast.fix.clone().filter(|fix| fix.force.is_some() || action_project(w, &fix.origin, &fix.dir).is_some()),
+                                |d, fix| {
+                                    let label =
+                                        if fix.force.is_some() && self.toast_confirm { "Confirm: close as it stands" } else { fix.label };
+                                    d.child(
+                                        button("toast-fix", label, true)
+                                            .h(px(26.))
+                                            .flex_none()
+                                            .when(fix.dir != fix.origin, |d| d.tooltip(tip(format!("Runs in {}", fix.dir))))
+                                            .on_click(cx.listener(move |this, _, _, cx| match &fix.force {
+                                                Some(_) if !this.toast_confirm => {
+                                                    this.toast_confirm = true;
+                                                    cx.notify();
+                                                }
+                                                Some(id) => {
+                                                    this.toast = None;
+                                                    this.force_close(&fix.dir, id, cx);
+                                                }
+                                                None => {
+                                                    this.toast = None;
+                                                    this.run_coop_fix(&fix.origin, &fix.dir, &fix.argv, cx);
+                                                }
+                                            })),
+                                    )
+                                },
+                            )
                             .when(toast.failed, |d| {
                                 let text = toast.text.to_string();
                                 let copied = self.toast_copied;
@@ -8953,6 +8963,7 @@ pub struct Toast {
 #[derive(Clone)]
 pub struct Fix {
     pub label: &'static str,
+    origin: String,
     pub dir: String,
     pub argv: Vec<String>,
     /// Set for "Close anyway": the task to close as it stands. It runs on a second press.
@@ -9009,32 +9020,50 @@ pub fn force_close_argv(id: &str) -> Vec<String> {
     ["/usr/bin/script", "-q", "/dev/null", "coop", "tasks", "done", id, "--force"].iter().map(|s| s.to_string()).collect()
 }
 
-// Diagnostics can quote arbitrary project text. A suggested action is always one of
-// Coop's two host actions, in the project which produced the diagnostic.
-pub fn host_action(line: &str, dir: &str) -> Option<Vec<String>> {
-    let mut words = live::shell_split(line);
-    if let Some(folder) = words.first()?.strip_prefix("COOP_REPO=") {
-        if dir.is_empty() || folder != dir {
+// A diagnostic may quote project text. Only accept Coop's two host actions
+// and the exact checkout prefix printed by box.CommandIn. Never invoke a shell.
+pub fn host_action(line: &str, origin: &str) -> Option<(String, Vec<String>)> {
+    let line = line.trim();
+    let (dir, command) = if line.starts_with("cd ") {
+        let words = live::shell_split(line);
+        let dir = words.get(1)?;
+        if !std::path::Path::new(dir).is_absolute() || dir.chars().any(char::is_control) {
             return None;
         }
-        words.remove(0);
-    }
-    (words == ["coop", "approve"] || words == ["coop", "build", "--egress", "filtered"]).then_some(words)
+        let command = line.strip_prefix(&format!("cd {} && ", shell_quote(dir)))?;
+        (dir.clone(), command)
+    } else {
+        (origin.to_owned(), line)
+    };
+    matches!(command, "coop approve" | "coop build --egress filtered").then(|| (dir, words(command)))
 }
 
-fn fix_for(output: &str, dir: &str) -> Option<(&'static str, Vec<String>)> {
-    if dir.is_empty() {
+fn action_project<'a>(world: &'a World, origin: &str, dir: &str) -> Option<&'a Project> {
+    if origin.is_empty() || dir.is_empty() {
         return None;
     }
-    if let Some((_, line)) = output.lines().find_map(|l| l.split_once("build it: ")) {
-        return host_action(line, dir).filter(|a| a[1] == "build").map(|a| ("Build the box", a));
+    world.projects.iter().find(|p| p.path == origin && (dir == origin || p.forks.iter().any(|f| f.path == dir)))
+}
+
+fn fix_for(output: &str, origin: &str) -> Option<Fix> {
+    if origin.is_empty() {
+        return None;
     }
-    if output.contains("has not been approved") {
-        let line = output.lines().find(|l| l.contains("coop approve")).unwrap_or("coop approve");
-        let command = line.find("COOP_REPO=").or_else(|| line.find("coop approve"))?;
-        return host_action(&line[command..], dir).filter(|a| a[1] == "approve").map(|a| ("Review access", a));
-    }
-    None
+    // Keep the entire hint, including cd. Searching for "coop approve"
+    // inside a bad hint could approve the parent instead of the fork.
+    let (label, verb, line) = if let Some((_, cmd)) = output.lines().find_map(|l| l.split_once("build it: ")) {
+        ("Build the box", "build", cmd)
+    } else {
+        let cmd = output.lines().find_map(|l| {
+            let l = l.trim();
+            l.strip_prefix("Review it: ")
+                .or_else(|| l.strip_prefix("Then review it: "))
+                .or_else(|| l.split_once(", then review it: ").map(|(_, cmd)| cmd))
+        })?;
+        ("Review access", "approve", cmd)
+    };
+    let (dir, argv) = host_action(line, origin)?;
+    (argv[1] == verb).then(|| Fix { label, origin: origin.to_string(), dir, argv, force: None })
 }
 
 fn close_retry(output: &str, id: &str) -> bool {
@@ -9049,7 +9078,38 @@ fn close_retry(output: &str, id: &str) -> bool {
 
 #[test]
 fn diagnostic_buttons_are_bound_to_the_original_action_and_project() {
-    assert!(fix_for("build it: COOP_REPO='/a b' coop build --egress filtered", "/a b").is_some());
+    let dir = "/work/O'Brien app-forks/review";
+    let fork = Fork { name: "review".into(), path: dir.into(), ..Default::default() };
+    let mut world =
+        World { projects: vec![Project { path: "/work/app".into(), forks: vec![fork], ..Default::default() }], ..Default::default() };
+    let fix = fix_for(r"then build it: cd '/work/O'\''Brien app-forks/review' && coop build --egress filtered", "/work/app").unwrap();
+    assert_eq!(fix.dir, dir);
+    assert_eq!(fix.argv, ["coop", "build", "--egress", "filtered"]);
+    assert!(action_project(&world, &fix.origin, &fix.dir).is_some());
+    assert!(action_project(&world, &fix.origin, "/work/other").is_none());
+    let thread = crate::acp::Spec { dir: fix.origin.clone(), argv: words("coop fork review acp"), ..Default::default() };
+    let prompt = "Run this on the host\n```\ncoop approve\n```";
+    let (checkout, _) = views::tasks::thread_command(&world, &thread, prompt).unwrap();
+    assert_eq!(checkout, dir);
+    assert!(views::tasks::thread_command(&world, &thread, "Run this\ncd /work/app && coop approve").is_none());
+    world.projects[0].forks.clear();
+    assert!(views::tasks::thread_command(&world, &thread, prompt).is_none());
+    assert!(action_project(&world, &fix.origin, &fix.dir).is_none());
+    let pending = "network access has not been approved\n  Review it: ";
+    let review = fix_for(&format!("{pending}cd /fork && coop approve"), "/work/app").unwrap();
+    assert_eq!(review.dir, "/fork");
+    assert_eq!(review.argv, ["coop", "approve"]);
+    assert_eq!(fix_for("Then review it: cd /fork && coop approve", "/here").unwrap().dir, "/fork");
+    assert_eq!(fix_for(&format!("{pending}coop approve"), "/here").unwrap().dir, "/here");
+    for bad in [
+        "cd ../x && coop approve",
+        "cd /fork ; coop approve",
+        "cd '/fork && coop approve",
+        "COOP_REPO=/here coop approve",
+        "cd /fork && coop approve && echo ok",
+    ] {
+        assert!(fix_for(&format!("{pending}{bad}"), "/here").is_none());
+    }
     for line in [
         "env arbitrary coop build --egress filtered",
         "coop tasks done test --force",

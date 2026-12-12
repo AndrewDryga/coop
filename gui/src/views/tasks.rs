@@ -758,7 +758,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 activity(w, project, t, &docs.log, thread.as_ref().is_some_and(|th| th.busy()), cx).into_any_element(),
             ));
             if let Some(th) = thread.as_ref().filter(|th| !th.is_empty() || th.state() != crate::acp::State::Off) {
-                parts.push(("Conversation", "comment", said(shell, th, blocked, cx).into_any_element()));
+                parts.push(("Conversation", "comment", said(shell, w, th, blocked, cx).into_any_element()));
             }
             sections(
                 shell,
@@ -4160,10 +4160,24 @@ pub fn coop_command(text: &str, dir: &str) -> Option<Vec<String>> {
     let mut lines = text.lines().skip_while(|l| !l.trim_start().trim_start_matches('*').starts_with("Run this"));
     lines.next()?;
     let line = lines.map(|l| l.trim().trim_matches('`').trim()).find(|l| !l.is_empty())?;
-    crate::ui::host_action(line, dir)
+    let (target, argv) = crate::ui::host_action(line, dir)?;
+    (target == dir).then_some(argv)
 }
 
-pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
+/// The same fork conversation appears in both Tasks and Review. It starts
+/// in the parent, but even a bare command in its messages belongs to the fork.
+pub fn thread_command<'a>(w: &'a World, spec: &'a crate::acp::Spec, text: &str) -> Option<(&'a str, Vec<String>)> {
+    let dir = match spec.argv.as_slice() {
+        [coop, fork, name, acp, ..] if coop == "coop" && fork == "fork" && acp == "acp" => {
+            let project = w.projects.iter().find(|p| p.path == spec.dir)?;
+            project.forks.iter().find(|f| f.name == *name && !f.path.is_empty())?.path.as_str()
+        }
+        _ => &spec.dir,
+    };
+    Some((dir, coop_command(text, dir)?))
+}
+
+pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
     use crate::acp::{Item, State};
     let items = thread.items();
     let state = thread.state();
@@ -4402,11 +4416,12 @@ pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked:
             Item::Coop(text) => {
                 // What coop asks to be run on this Mac gets a button that runs it, while it is the
                 // newest thing said: an older one may be settled already.
-                let fix = coop_command(text, &thread.spec.dir).filter(|_| ix + 2 >= items.len());
+                let fix = thread_command(w, &thread.spec, text).filter(|_| ix + 2 >= items.len());
                 let mut card =
                     div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(prose(text));
-                if let Some(argv) = fix {
-                    let dir = thread.spec.dir.clone();
+                if let Some((checkout, argv)) = fix {
+                    let origin = thread.spec.dir.clone();
+                    let dir = checkout.to_string();
                     let why = if text.contains("could not rebuild") { thread.log_tail(8) } else { Vec::new() };
                     if !why.is_empty() {
                         card = card.child(
@@ -4426,12 +4441,14 @@ pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked:
                     card = card.child(
                         div().flex().child(
                             button(("coop-fix", ix), if approve { "Review the request" } else { "Run it" }, true)
-                                .tooltip(tip(if approve {
+                                .tooltip(tip(if dir != origin {
+                                    format!("Runs {} in {dir}", argv.join(" "))
+                                } else if approve {
                                     "Opens what waits for your approval.".to_string()
                                 } else {
                                     format!("Runs  {}  in this project, in a tab below.", argv.join(" "))
                                 }))
-                                .on_click(cx.listener(move |this, _, _, cx| this.run_coop_fix(&dir, &argv, cx))),
+                                .on_click(cx.listener(move |this, _, _, cx| this.run_coop_fix(&origin, &dir, &argv, cx))),
                         ),
                     );
                 }
@@ -4520,7 +4537,7 @@ pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked:
             Some(Item::Tool(title)) => out.child(doing(theme::success(), title.clone(), true)),
             Some(Item::Agent(_)) => out.child(doing(theme::success(), "Writing".into(), false)),
             // coop holds the message until something is done on this Mac: the agent is not thinking.
-            Some(Item::Coop(text)) if coop_command(text, &thread.spec.dir).is_some() => {
+            Some(Item::Coop(text)) if thread_command(w, &thread.spec, text).is_some() => {
                 out.child(doing(theme::amber(), "Waiting for you: see above".into(), false))
             }
             _ => out.child(doing(theme::success(), "Thinking".into(), false)),
