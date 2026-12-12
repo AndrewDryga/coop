@@ -1,6 +1,7 @@
-// Package dockersock answers the one request coop sends a Docker daemon's socket itself: GET /info,
-// the daemon's identity. A test that fakes the docker CLI pairs it with this, since the identity
-// check asks the socket, not a docker process.
+// Package dockersock answers the requests coop sends a Docker daemon's socket itself: GET /info,
+// the daemon's identity, and, through ServeHandler, any other, such as a container's stats. A test
+// that fakes the docker CLI pairs it with this, since those requests ask the socket, not a docker
+// process.
 package dockersock
 
 import (

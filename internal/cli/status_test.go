@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -207,9 +209,12 @@ func fakeStatusRuntime(t *testing.T, repo, run string) runtime.Runtime {
 		`["boxid","2.50%","10MiB / 1GiB"]`+"\n")}
 }
 
-// fakeRuntimeScript is a runtime that prints ps for docker ps and stats for docker stats.
+// fakeRuntimeScript is a runtime that prints ps for docker ps and stats for docker stats. It names
+// no context, so resource use is read with docker stats, not from a socket.
 func fakeRuntimeScript(t *testing.T, ps, stats string) string {
 	t.Helper()
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_CONTEXT", "")
 	dir := t.TempDir()
 	for name, body := range map[string]string{"ps": ps, "stats": stats} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
@@ -254,8 +259,9 @@ func TestStatusContainersAreReadOncePerPass(t *testing.T) {
 			t.Fatalf("a read with a run = (%v, %v)", use, err)
 		}
 	}
-	if got := calls(); got != "ps stats" {
-		t.Errorf("the pass made the calls %q, want one ps and one stats", got)
+	// context is the look for Docker's socket, which this runtime does not name.
+	if got := calls(); got != "ps context stats" {
+		t.Errorf("the pass made the calls %q, want one ps and one reading of use", got)
 	}
 }
 
@@ -278,15 +284,25 @@ func TestStatusClosingCommitsAndWorktree(t *testing.T) {
 		return []tasks.ProjectTaskSnapshot{{ID: "the-task", State: state}, {ID: "other", State: "done"}}
 	}
 	list := snapshot("in_progress")
-	statusClosingCommits(repo, list)
+	statusClosingCommits(repo, statusClosingLog(repo), list)
 	if list[0].ClosingCommits != nil {
 		t.Errorf("a task in progress lists closing commits %v", list[0].ClosingCommits)
 	}
 	list = snapshot("done") // the same HEAD, the task now done
-	statusClosingCommits(repo, list)
+	statusClosingCommits(repo, statusClosingLog(repo), list)
 	want := []tasks.ClosingCommit{{SHA: head, Subject: "Add c", Added: 3}}
 	if !slices.Equal(list[0].ClosingCommits, want) || list[1].ClosingCommits != nil {
 		t.Errorf("closing commits = %+v / %+v, want %+v", list[0].ClosingCommits, list[1].ClosingCommits, want)
+	}
+	// A done task whose commits the log's read did not count, behind closingTasks newer ids, is
+	// counted when it is picked.
+	statusGitCache.Lock()
+	delete(statusGitCache.stats, head)
+	statusGitCache.Unlock()
+	list = snapshot("done")
+	statusClosingCommits(repo, closingAt{head: head, byTask: map[string][]tasks.ClosingCommit{"the-task": {{SHA: head, Subject: "Add c"}}}, order: []string{"the-task"}}, list)
+	if !slices.Equal(list[0].ClosingCommits, want) {
+		t.Errorf("closing commits counted at pick time = %+v, want %+v", list[0].ClosingCommits, want)
 	}
 
 	if statusWorktreeOf(repo) != nil {
@@ -315,6 +331,69 @@ func TestStatusClosingCommitsAndWorktree(t *testing.T) {
 	}
 	if !statusWorktreeOf(linked).Dirty {
 		t.Error("an untracked file does not make the worktree dirty")
+	}
+}
+
+// Counting closing commits over several git calls gives every commit the counts one call gives.
+func TestReadNumstatsMatchesOneCall(t *testing.T) {
+	repo := initRepo(t)
+	var shas []string
+	for i := range 2*numstatCalls + 3 {
+		lines := strings.Repeat(fmt.Sprintf("line %d\n", i), i+1)
+		if err := os.WriteFile(filepath.Join(repo, fmt.Sprintf("f%d.txt", i%3)), []byte(lines), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(t, repo, "add", ".")
+		git(t, repo, "commit", "-qm", fmt.Sprintf("Change %d", i))
+		shas = append(shas, forkspace.GitOut(repo, "rev-parse", "HEAD"))
+	}
+	one := parseNumstatLog(forkspace.GitOut(repo, append([]string{"log", "--no-walk=unsorted", "--numstat", "--format=%x1e%H"}, shas...)...))
+	if got := readNumstats(repo, shas); len(one) != len(shas) || !maps.Equal(got, one) {
+		t.Errorf("counts over several calls = %v, one call = %v", got, one)
+	}
+}
+
+// The network part names the services a filtered box of the project would be refused for, as
+// coop approve finds them, from the one reading of the project's network access.
+func TestStatusNetworkNamesServicesThatNeedRules(t *testing.T) {
+	want := servicesRefusal(t, servicesCompose, "").Headline()
+	a, repo := servicesProject(t, "", servicesCompose)
+	a.rt, a.rtSet = runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, true
+	if network := a.statusDocument(repo).Network; network == nil || network.ServicesNeedRules != want {
+		t.Errorf("network = %+v, want services_need_rules %q", network, want)
+	}
+}
+
+// The parts read beside the task read report their problems in the order the document lists them,
+// as when they were read one after another: tasks, forks, network, checks, then containers.
+func TestStatusProblemsKeepTheDocumentOrder(t *testing.T) {
+	repo := initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("box: [\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	failing := filepath.Join(t.TempDir(), "docker")
+	if err := os.WriteFile(failing, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: failing}, rtSet: true}
+	forget := func() {
+		statusContainerCache.Lock()
+		statusContainerCache.at = time.Time{}
+		statusContainerCache.Unlock()
+	}
+	forget()          // another test's listing must not serve this one
+	t.Cleanup(forget) // nor this failed listing the next test
+	var parts []string
+	for _, problem := range a.statusDocument(repo).Problems {
+		part, _, _ := strings.Cut(problem, ":")
+		parts = append(parts, part)
+	}
+	if want := []string{"tasks", "forks", "network", "checks", "containers"}; !slices.Equal(parts, want) {
+		t.Errorf("problems come from %q, want %q", parts, want)
 	}
 }
 

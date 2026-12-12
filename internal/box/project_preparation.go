@@ -520,6 +520,12 @@ func ProjectServicesRefusal(ctx context.Context, cfg *config.Config, repo string
 	if err != nil {
 		return nil, err
 	}
+	return ServicesRefusalUnder(cfg, repo, access)
+}
+
+// ServicesRefusalUnder is ProjectServicesRefusal under access, the project's network access the
+// caller just read. Reading that again checks every run record on the host a second time.
+func ServicesRefusalUnder(cfg *config.Config, repo string, access NetworkAccess) (*ServicesNeedRules, error) {
 	if access.Mode != egress.Filtered {
 		return nil, nil
 	}

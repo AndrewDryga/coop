@@ -558,8 +558,10 @@ Each run also has `containers`: the containers Coop started for that box, each w
 `host:port->container/protocol`), and `cpu_percent` and `memory_bytes` when the runtime reported
 them. `stray_containers` lists the containers Coop started for this project whose box is gone,
 each with `id`, `name`, `role`, `published_ports` and its `labels`. A container's role and box come
-from Coop's labels, never from its name. One `docker ps` and one `docker stats --no-stream` serve
-every read for a second. When the runtime cannot be read, both are null and `problems` says why.
+from Coop's labels, never from its name. One container listing and one reading of resource use
+serve every read for a second. Resource use comes from Docker's local socket, two samples 0.2
+seconds apart, or from `docker stats` when Docker has no local socket or the socket does not
+answer. When the runtime cannot be read, both are null and `problems` says why.
 
 `branch` is the checked-out branch, its `upstream`, and `ahead`: the commits the upstream does not
 have, newest first, each with `id`, `subject`, `signed` and `committed_at`. A commit counts as

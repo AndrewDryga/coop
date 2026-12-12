@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -93,6 +94,37 @@ func TestForkStatusDoesNotHideCorruptGeneration(t *testing.T) {
 	status := (&Control{}).gatherForkStatus(repo, "broken", tasks.ReadProjectSnapshot(repo, nil))
 	if status.stateCell() != "unknown" || len(status.Problems) == 0 {
 		t.Fatalf("corrupt generation status = %+v, cell=%q", status, status.stateCell())
+	}
+}
+
+// Forks read side by side keep the order of their names, each with the status a read of that fork
+// alone gives.
+func TestForkStatusesKeepTheOrderOfTheirNames(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "project")
+	names := []string{"a-broken", "b-plain", "c-broken", "d-missing"}
+	for _, name := range names[:3] {
+		if err := os.MkdirAll(forkspace.Workspace(repo, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a-broken", "c-broken"} {
+		if err := os.WriteFile(forkspace.GenerationPath(repo, name), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := tasks.ReadProjectSnapshot(repo, nil)
+	c := &Control{}
+	got := c.gatherForkStatuses(repo, names, snapshot)
+	if len(got) != len(names) {
+		t.Fatalf("%d statuses for %d forks", len(got), len(names))
+	}
+	for i, name := range names {
+		if want := c.gatherForkStatus(repo, name, snapshot); !reflect.DeepEqual(got[i], want) {
+			t.Errorf("status %d = %+v, want %+v", i, got[i], want)
+		}
 	}
 }
 

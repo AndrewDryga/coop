@@ -1139,8 +1139,10 @@ refused, <code>error</code>, the reason its log ends with.</p>
 <code>host:port-&gt;container/protocol</code>), and <code>cpu_percent</code> and <code>memory_bytes</code> when the runtime reported
 them. <code>stray_containers</code> lists the containers Coop started for this project whose box is gone,
 each with <code>id</code>, <code>name</code>, <code>role</code>, <code>published_ports</code> and its <code>labels</code>. A container&#39;s role and box come
-from Coop&#39;s labels, never from its name. One <code>docker ps</code> and one <code>docker stats --no-stream</code> serve
-every read for a second. When the runtime cannot be read, both are null and <code>problems</code> says why.</p>
+from Coop&#39;s labels, never from its name. One container listing and one reading of resource use
+serve every read for a second. Resource use comes from Docker&#39;s local socket, two samples 0.2
+seconds apart, or from <code>docker stats</code> when Docker has no local socket or the socket does not
+answer. When the runtime cannot be read, both are null and <code>problems</code> says why.</p>
 <p><code>branch</code> is the checked-out branch, its <code>upstream</code>, and <code>ahead</code>: the commits the upstream does not
 have, newest first, each with <code>id</code>, <code>subject</code>, <code>signed</code> and <code>committed_at</code>. A commit counts as
 signed when it carries a signature, as <code>coop sign</code> decides.</p>

@@ -370,7 +370,12 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 		for _, err := range unreadable {
 			appendSnapshotProblem(&snapshot, "pending final review", err)
 		}
-		for _, item := range items {
+		var instances []TaskInstance
+		var instanceErrs []error
+		if identityErr == nil {
+			instances, instanceErrs = taskInstancesOf(root, queueIdentity, items)
+		}
+		for i, item := range items {
 			// State is the name the counts use (in_progress), not the folder (10_in_progress); code
 			// that needs the folder reads Item.State.
 			view := ProjectTaskSnapshot{
@@ -389,7 +394,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 			owner, owned, _, ownerErr := claimOf(readTaskOwnerRecordOf(root, item))
 			instance, err := TaskInstance{}, identityErr
 			if err == nil {
-				instance, err = taskInstanceIn(queueIdentity, item)
+				instance, err = instances[i], instanceErrs[i]
 			}
 			if err == nil {
 				view.Task = &instance

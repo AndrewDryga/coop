@@ -34,7 +34,8 @@ type statusStray struct {
 // --all-projects reads several projects at once, and a watch rereads often.
 const statusContainerTTL = time.Second
 
-// statusContainerTimeout bounds the runtime calls; resource use alone takes about two seconds.
+// statusContainerTimeout bounds the runtime calls; docker stats alone takes about two seconds when
+// Docker has no local socket to read resource use from.
 const statusContainerTimeout = 10 * time.Second
 
 var statusContainerCache struct {
@@ -59,8 +60,8 @@ func (a *app) statusRuntime() (runtime.Runtime, error) {
 	return a.rt, nil
 }
 
-// statusContainersRead is one docker ps and one docker stats --no-stream, shared by every reader
-// for statusContainerTTL. The stats are read only for coop's containers, and only when wanted.
+// statusContainersRead is one docker ps and one reading of resource use, shared by every reader for
+// statusContainerTTL. The use is read only for coop's containers, and only when wanted.
 func statusContainersRead(rt runtime.Runtime, wantUse bool) ([]runtime.ListedContainer, map[string]runtime.ContainerUse, error) {
 	c := &statusContainerCache
 	c.Lock()
@@ -87,14 +88,9 @@ func statusContainersRead(rt runtime.Runtime, wantUse bool) ([]runtime.ListedCon
 	return c.listed, c.use, c.err
 }
 
-// statusContainers fills each run's containers and the project's strays. It runs beside the rest
-// of the read: resource use takes the runtime about two seconds. rt is a.statusRuntime()'s, found
-// before, so this touches nothing of the app.
-func statusContainers(rt runtime.Runtime, repo string, runs []statusRun) (map[string][]statusContainer, []statusStray, error) {
-	listed, use, err := statusContainersRead(rt, len(runs) > 0)
-	if err != nil {
-		return nil, nil, err
-	}
+// statusContainers sorts a statusContainersRead listing into each run's containers and the
+// project's strays.
+func statusContainers(repo string, runs []statusRun, listed []runtime.ListedContainer, use map[string]runtime.ContainerUse) (map[string][]statusContainer, []statusStray) {
 	workspaces := []string{repo}
 	names, _ := forkspace.Names(repo)
 	for _, name := range names {
@@ -120,7 +116,7 @@ func statusContainers(rt runtime.Runtime, repo string, runs []statusRun) (map[st
 	for _, c := range strays {
 		stray = append(stray, statusStray{ID: c.ID, Name: c.Name, Role: c.Role, PublishedPorts: nonNil(c.Ports), Labels: c.Labels})
 	}
-	return out, stray, nil
+	return out, stray
 }
 
 func nonNil[T any](list []T) []T {

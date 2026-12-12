@@ -506,10 +506,15 @@ func (d *Docker) daemonGet(ctx context.Context, path string) (*http.Response, er
 }
 
 func (d *Docker) daemonRequest(ctx context.Context, method, path string) (*http.Response, error) {
+	return socketRequest(ctx, d.endpoint, method, path)
+}
+
+// socketRequest sends one request to the daemon at endpoint, which must be a local unix:// socket.
+func socketRequest(ctx context.Context, endpoint, method, path string) (*http.Response, error) {
 	// The socket is the endpoint's literal bytes after unix://, as the docker CLI reads it for every
 	// other operation: a URL-decoded path could name a different socket, and so another daemon.
-	socket, ok := strings.CutPrefix(d.endpoint, "unix://")
-	if !ok || !validDockerEndpoint(d.endpoint) {
+	socket, ok := strings.CutPrefix(endpoint, "unix://")
+	if !ok || !validDockerEndpoint(endpoint) {
 		return nil, errors.Join(errDockerCommandNotStarted, errors.New("Docker endpoint is not a local socket"))
 	}
 	client := http.Client{

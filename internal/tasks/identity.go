@@ -192,6 +192,11 @@ func readTaskIdentity(taskDir string) (taskIdentityRecord, error) {
 		return taskIdentityRecord{}, err
 	}
 	defer opened.Close()
+	return readTaskIdentityIn(opened)
+}
+
+// readTaskIdentityIn is readTaskIdentity for a task folder the caller opened.
+func readTaskIdentityIn(opened *os.Root) (taskIdentityRecord, error) {
 	data, err := identityFile(opened, TaskIdentityFile)
 	if err != nil {
 		return taskIdentityRecord{}, err
@@ -240,6 +245,12 @@ func taskFolderGeneration(taskDir string) (TaskGeneration, error) {
 	if err != nil {
 		return TaskGeneration{}, err
 	}
+	return folderGeneration(taskDir, info)
+}
+
+// folderGeneration is the generation of the task folder taskDir, given its status without
+// following a link.
+func folderGeneration(taskDir string, info os.FileInfo) (TaskGeneration, error) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return TaskGeneration{}, fmt.Errorf("task folder %q is not a real directory", taskDir)
@@ -321,6 +332,73 @@ func identityFile(folder *os.Root, name string) ([]byte, error) {
 func identityFileMissing(err error) bool {
 	var missing *missingIdentityError
 	return errors.As(err, &missing)
+}
+
+// taskInstancesOf is taskInstanceIn for each of items, the tasks ReadTaskTree just read from the
+// queue at root. Each task folder is opened from its state folder, opened once for all of them, not
+// through the queue and the state folder again for every task, which in a queue of thousands of
+// tasks was half of a project snapshot's time.
+func taskInstancesOf(root string, queue queueIdentityRecord, items []Item) ([]TaskInstance, []error) {
+	instances, errs := make([]TaskInstance, len(items)), make([]error, len(items))
+	opened, err := openQueueRoot(root)
+	if err != nil {
+		for i := range errs {
+			errs[i] = err
+		}
+		return instances, errs
+	}
+	defer opened.Close()
+	type stateFolder struct {
+		root *os.Root
+		err  error
+	}
+	states := map[string]stateFolder{}
+	defer func() {
+		for _, folder := range states {
+			if folder.root != nil {
+				folder.root.Close()
+			}
+		}
+	}()
+	for i, item := range items {
+		folder, ok := states[item.State]
+		if !ok {
+			folder.root, folder.err = openRealSubroot(opened, item.State)
+			states[item.State] = folder
+		}
+		if folder.err != nil {
+			errs[i] = folder.err
+			continue
+		}
+		instances[i], errs[i] = taskInstanceAt(folder.root, queue, item)
+	}
+	return instances, errs
+}
+
+// taskInstanceAt is taskInstanceIn for item, a task folder in state, its open state folder.
+func taskInstanceAt(state *os.Root, queue queueIdentityRecord, item Item) (TaskInstance, error) {
+	opened, err := openRealSubroot(state, item.ID)
+	if err != nil {
+		return TaskInstance{}, err
+	}
+	defer opened.Close()
+	task, err := readTaskIdentityIn(opened)
+	if err != nil {
+		return TaskInstance{}, err
+	}
+	// openRealSubroot checked that this is the real folder it named, not a link.
+	info, err := opened.Stat(".")
+	if err != nil {
+		return TaskInstance{}, err
+	}
+	generation, err := folderGeneration(item.Dir, info)
+	if err != nil {
+		return TaskInstance{}, err
+	}
+	return TaskInstance{
+		Ref:        TaskRef{QueueID: queue.ID, TaskID: task.ID, ID: item.ID},
+		Generation: generation,
+	}, nil
 }
 
 func sameTaskInstance(a, b TaskInstance) bool {

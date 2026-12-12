@@ -19,6 +19,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -446,11 +447,52 @@ func (a *app) statusQueues(repo string) []string {
 
 // statusDocument reads the project once. A part that cannot be read is named in Problems and left
 // empty, so one failure never hides the rest.
+//
+// In a large project the task read, the forks' Git, the network records and the runtime each take
+// a few hundred milliseconds, so the parts that need nothing from the task read are read beside it,
+// each in a goroutine of its own, and joined in the order the document lists them.
 func (a *app) statusDocument(repo string) statusJSON {
 	doc := statusJSON{Version: 2, Project: repo, GeneratedAt: time.Now().UTC(), Runs: []statusRun{}}
 	problem := func(part string, err error) {
 		doc.Problems = append(doc.Problems, part+": "+err.Error())
 	}
+	// Found before any part starts: the forks' control plane reads a.rt.
+	rt, rtErr := a.statusRuntime()
+	// Resource use is read only while a box of the project runs, which its execution records say
+	// before the task read does.
+	executions, _ := forkspace.Executions(repo)
+	busy := slices.ContainsFunc(executions, func(o forkspace.ExecutionObservation) bool { return o.Running })
+	containers := statusInBackground(func() statusContainersPart {
+		if rtErr != nil {
+			return statusContainersPart{err: rtErr}
+		}
+		listed, use, err := statusContainersRead(rt, busy)
+		return statusContainersPart{listed, use, err}
+	})
+	forks := statusInBackground(func() statusForksPart {
+		forks, err := a.forkctl().ForkStatuses(repo, false)
+		if err != nil {
+			return statusForksPart{err: err}
+		}
+		problems, _ := forks["problems"].([]string)
+		return statusForksPart{forks["workspaces"], problems, nil}
+	})
+	branchPart := statusInBackground(func() statusBranchPart { return statusBranchPart{statusBranchOf(repo), statusWorktreeOf(repo)} })
+	// Reads the log and counts its newest commits' lines ahead, for the statusClosingLog below.
+	closing := statusInBackground(func() closingAt { return statusClosingLog(repo) })
+	network := statusInBackground(func() statusNetworkPart {
+		access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo)
+		if err != nil {
+			return statusNetworkPart{err: err}
+		}
+		var services *box.ServicesNeedRules
+		if access.Pending == nil {
+			services, _ = box.ServicesRefusalUnder(a.cfg, repo, access)
+		}
+		network := netAccessDocument(repo, access, services)
+		return statusNetworkPart{&network, nil}
+	})
+
 	if _, err := tasks.TaskQueues(a.cfg, repo, nil); err != nil {
 		problem("tasks", err)
 	}
@@ -490,52 +532,23 @@ func (a *app) statusDocument(repo string) statusJSON {
 	} else {
 		doc.Loop = background
 	}
-	// The runtime reads its containers while the rest is read: their resource use takes seconds.
-	type containersRead struct {
-		byRun  map[string][]statusContainer
-		strays []statusStray
-		err    error
-	}
-	containers := make(chan containersRead, 1)
-	if rt, err := a.statusRuntime(); err != nil {
-		containers <- containersRead{err: err}
+	if read := forks(); read.err != nil {
+		problem("forks", read.err)
 	} else {
-		go func(runs []statusRun) {
-			byRun, strays, err := statusContainers(rt, repo, runs)
-			containers <- containersRead{byRun, strays, err}
-		}(slices.Clone(doc.Runs))
+		doc.Forks = read.workspaces
+		doc.Problems = append(doc.Problems, read.problems...)
 	}
-	joinContainers := func() {
-		read := <-containers
-		if read.err != nil {
-			problem("containers", read.err)
-			return
-		}
-		for i := range doc.Runs {
-			doc.Runs[i].Containers = nonNil(read.byRun[doc.Runs[i].ID])
-		}
-		doc.StrayContainers = read.strays
-	}
-	if forks, err := a.forkctl().ForkStatuses(repo, false); err != nil {
-		problem("forks", err)
+	branch := branchPart()
+	doc.Branch, doc.Worktree = branch.branch, branch.worktree
+	// HEAD again, after the task states: a task committed and marked done during this read has its
+	// commit in the log at the later HEAD. statusClosingLog keeps the log by HEAD, so an unchanged
+	// HEAD costs one rev-parse.
+	closing()
+	statusClosingCommits(repo, statusClosingLog(repo), doc.Tasks)
+	if read := network(); read.err != nil {
+		problem("network", read.err)
 	} else {
-		doc.Forks = forks["workspaces"]
-		if more, ok := forks["problems"].([]string); ok {
-			doc.Problems = append(doc.Problems, more...)
-		}
-	}
-	doc.Branch = statusBranchOf(repo)
-	doc.Worktree = statusWorktreeOf(repo)
-	statusClosingCommits(repo, doc.Tasks)
-	if access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo); err != nil {
-		problem("network", err)
-	} else {
-		var services *box.ServicesNeedRules
-		if access.Pending == nil {
-			services, _ = box.ProjectServicesRefusal(context.Background(), a.cfg, repo)
-		}
-		network := netAccessDocument(repo, access, services)
-		doc.Network = &network
+		doc.Network = read.network
 	}
 	doc.Checks.List = []statusCheckItem{}
 	if checks, err := a.forkctl().MergeChecks(repo); err != nil {
@@ -551,8 +564,45 @@ func (a *app) statusDocument(repo string) statusJSON {
 		blocks = append(blocks, a.accountBlock(agent))
 	}
 	doc.Accounts = credentialsDocument(blocks)
-	joinContainers()
+	if read := containers(); read.err != nil {
+		problem("containers", read.err)
+	} else {
+		byRun, strays := statusContainers(repo, doc.Runs, read.listed, read.use)
+		for i := range doc.Runs {
+			doc.Runs[i].Containers = nonNil(byRun[doc.Runs[i].ID])
+		}
+		doc.StrayContainers = strays
+	}
 	return doc
+}
+
+// What the parts of statusDocument read beside the task read.
+type (
+	statusContainersPart struct {
+		listed []runtime.ListedContainer
+		use    map[string]runtime.ContainerUse
+		err    error
+	}
+	statusForksPart struct {
+		workspaces any
+		problems   []string
+		err        error
+	}
+	statusBranchPart struct {
+		branch   *statusBranch
+		worktree *statusWorktree
+	}
+	statusNetworkPart struct {
+		network *netAccessJSON
+		err     error
+	}
+)
+
+// statusInBackground starts read in a goroutine of its own and returns what waits for its value.
+func statusInBackground[T any](read func() T) func() T {
+	done := make(chan T, 1)
+	go func() { done <- read() }()
+	return sync.OnceValue(func() T { return <-done })
 }
 
 // statusBranchOf is the checked-out branch and what its upstream lacks, newest first, at most 200

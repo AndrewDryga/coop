@@ -256,6 +256,34 @@ func TestProjectSnapshotReadsEachQueueOnceHoweverManyTasksAreOwned(t *testing.T)
 	}
 }
 
+// The snapshot reads every task's instance from its state folder, opened once per state, and gets
+// the instance ReadTaskInstance gets for that task in every state. A task with no identity has none.
+func TestProjectSnapshotReadsEachTasksOwnInstance(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "project")
+	root := filepath.Join(repo, TasksRoot)
+	for i, state := range []string{StateTodo, StateInProgress, StateDone} {
+		for _, id := range []string{fmt.Sprintf("task-%d-a", i), fmt.Sprintf("task-%d-b", i)} {
+			if _, err := EnsureTaskInstance(root, taskForLease(t, root, state, id)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	taskForLease(t, root, StateTodo, "unnamed")
+	snapshot := ReadProjectSnapshot(repo, []string{root})
+	if len(snapshot.Tasks) != 7 {
+		t.Fatalf("snapshot has %d tasks, want 7", len(snapshot.Tasks))
+	}
+	for _, task := range snapshot.Tasks {
+		want, err := ReadTaskInstance(root, task.Item)
+		switch {
+		case task.ID == "unnamed" && (task.Task != nil || err == nil):
+			t.Errorf("a task with no identity has the instance %+v (read alone: %v)", task.Task, err)
+		case task.ID != "unnamed" && (err != nil || task.Task == nil || !sameTaskInstance(*task.Task, want)):
+			t.Errorf("task %s instance = %+v, want %+v (%v)", task.ID, task.Task, want, err)
+		}
+	}
+}
+
 // A task's pictures are listed by name, so a tool can pair before-<what> with after-<what>. Only
 // picture files directly in screenshots/ count: not a note, a folder, or a link to elsewhere.
 func TestProjectSnapshotListsATasksScreenshots(t *testing.T) {

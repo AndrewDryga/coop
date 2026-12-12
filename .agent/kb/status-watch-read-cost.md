@@ -2,16 +2,45 @@
 name: status-watch-read-cost
 description: what one coop status read costs, what the watch stamps, and where the project record lives
 subsystem: cli
-sources: [internal/cli/status.go, internal/cli/known_projects.go, internal/tasks/dtos.go]
-updated: 2026-12-10
+sources: [internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/forkctl/status.go, internal/cli/known_projects.go, internal/tasks/dtos.go]
+updated: 2026-12-11
 ---
 
-One `coop status --json` read of a large project takes about 2 seconds of CPU, and more than half
-of that is the `network` part (`box.ProjectNetworkAccess`). A watch therefore reads a project only
-when a stamp moved (`statusStamp`), and otherwise every 30 seconds while a box runs there and every
-five minutes when none does. Anything the document shows that moves no stamped file is late by that
-much, so a new field needs a stamp or a reason to wait: an approval and a sign-in are the known
-ones without a stamp.
+`statusDocument` reads its parts side by side: the task snapshot on the calling goroutine, and
+forks, branch and worktree, the closing-commit log, network access and containers each in a
+goroutine of its own (`statusInBackground`). The parts join in the order the document lists them,
+so `problems` keeps that order (`TestStatusProblemsKeepTheDocumentOrder`). The runtime is found
+before any part starts, because the fork control plane reads `a.rt`. A part that needs the task
+snapshot (closing commits, a run's containers) does that step after the join.
+
+On the coop checkout (2,300 archived tasks, four forks, twenty containers, about 5,500 network
+run records on the host) one read is about 0.8 seconds on a loaded machine. The parts are each
+0.3 to 0.7 seconds and none is ahead by much: the task snapshot (a few file calls per task), the
+network part (the old-record barrier in `networkstate` reads the head of every run record on the
+host for each project), the forks (a few Git calls per fork, read side by side), and the
+containers.
+
+Container CPU and memory come from Docker's local socket, two one-shot stats samples 0.2 seconds
+apart, eight requests open at most, with docker stats' formulas (`cpuPercent`, `memoryUsed`).
+`docker stats --no-stream` waits for two of the daemon's one-second samples and took about 1.8
+seconds; it is still the path when the CLI's endpoint is not a local `unix://` socket, when the
+socket reading does not finish within its own two-second deadline (`socketUseTimeout`, so the
+fallback keeps the rest of the caller's time), and when the socket's daemon knows none of the
+listed containers. Finding the endpoint runs `docker context show` and `docker context inspect` at
+every reading, so a test that fakes the docker CLI sets `DOCKER_HOST` and `DOCKER_CONTEXT` empty
+(`fakeRuntimeScript`), or serves the socket with `dockersock.ServeHandler`.
+
+The closing-commit log is read ahead, beside the task read, and read again at HEAD after the task
+states, so a task committed and marked done during one read still lists its commit; an unchanged
+HEAD makes the second read one `git rev-parse`.
+
+The closing-commit line counts read `git log --numstat` in up to eight calls side by side
+(`readNumstats`): git diffs each commit for them, a few milliseconds apiece.
+
+A watch reads a project only when a stamp moved (`statusStamp`), and otherwise every 30 seconds
+while a box runs there and every five minutes when none does. Anything the document shows that
+moves no stamped file is late by that much, so a new field needs a stamp or a reason to wait: an
+approval and a sign-in are the known ones without a stamp.
 
 The stamps are file times only. A tick starts no process: the Git folder is resolved once per read
 and passed back in. With `--all-projects` each project is read in its own goroutine, four at a
@@ -28,4 +57,5 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+- 2026-12-11 - parts read side by side, container use from the Docker socket (bounded, own deadline, docker stats fallbacks), numstat in parallel, closing log reread after the task states, measured costs
 - 2026-12-10 - created with the project record and `coop status --json --all-projects`

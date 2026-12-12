@@ -3,6 +3,7 @@ package forkctl
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -46,6 +47,27 @@ type forkStatus struct {
 	// waits for, in the words the wait itself prints (box.ServiceLaunchBusy).
 	LaunchWaiting bool
 	LaunchWait    []string
+}
+
+// forkReaders bounds how many forks gatherForkStatuses reads at once.
+const forkReaders = 8
+
+// gatherForkStatuses is gatherForkStatus for each of names, in their order. One fork's read is a
+// handful of Git calls and record files of its own, about a tenth of a second, so forks are read
+// side by side.
+func (c *Control) gatherForkStatuses(repo string, names []string, projectSnapshot tasks.ProjectSnapshot) []forkStatus {
+	statuses := make([]forkStatus, len(names))
+	slots := make(chan struct{}, forkReaders)
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			statuses[i] = c.gatherForkStatus(repo, name, projectSnapshot)
+		})
+	}
+	wg.Wait()
+	return statuses
 }
 
 // gatherForkStatus reads one fork's state. Git runs through the hardened fork helpers

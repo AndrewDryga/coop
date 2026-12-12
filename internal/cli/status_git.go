@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,14 +59,15 @@ type unpushedAt struct {
 	commits    []statusShaLine
 }
 
-// statusClosingCommits gives each done task the commits that carry its Coop-Task trailer, newest
-// first, among the newest closingCommitScan such commits, for the closingTasks done tasks whose
-// commits are newest. A task is marked done after its commit, so the log is kept by HEAD and the
-// done tasks are picked from it at every read.
-func statusClosingCommits(repo string, list []tasks.ProjectTaskSnapshot) {
+// statusClosingLog is the trailer commits at HEAD, read once per HEAD, with the lines counted of the
+// commits of the closingTasks task ids whose commits are newest. Those are the done tasks, but for
+// one whose work is committed and not yet marked done, so statusClosingCommits, which waits for the
+// task read to know which tasks are done, rarely has a commit left to count. A repository without a
+// HEAD has an empty log.
+func statusClosingLog(repo string) closingAt {
 	head := forkspace.GitOut(repo, "rev-parse", "--verify", "-q", "HEAD")
 	if head == "" {
-		return
+		return closingAt{}
 	}
 	statusGitCache.Lock()
 	cached, ok := statusGitCache.closing[repo]
@@ -76,6 +78,15 @@ func statusClosingCommits(repo string, list []tasks.ProjectTaskSnapshot) {
 		statusGitCache.closing[repo] = cached
 		statusGitCache.Unlock()
 	}
+	countClosingLines(repo, cached, cached.order[:min(closingTasks, len(cached.order))])
+	return cached
+}
+
+// statusClosingCommits gives each done task the commits that carry its Coop-Task trailer, newest
+// first, among the newest closingCommitScan such commits (log, statusClosingLog's), for the
+// closingTasks done tasks whose commits are newest. A task is marked done after its commit, so the
+// log is kept by HEAD and the done tasks are picked from it at every read.
+func statusClosingCommits(repo string, log closingAt, list []tasks.ProjectTaskSnapshot) {
 	done := map[string]int{}
 	for i := range list {
 		if list[i].State == "done" {
@@ -83,39 +94,44 @@ func statusClosingCommits(repo string, list []tasks.ProjectTaskSnapshot) {
 		}
 	}
 	var picked []string
-	for _, id := range cached.order {
+	for _, id := range log.order {
 		if _, ok := done[id]; ok && len(picked) < closingTasks {
 			picked = append(picked, id)
 		}
 	}
-	// The line counts of the commits not counted before, in one git call.
+	countClosingLines(repo, log, picked)
+	statusGitCache.Lock()
+	defer statusGitCache.Unlock()
+	for _, id := range picked {
+		commits := slices.Clone(log.byTask[id])
+		for i := range commits {
+			counts := statusGitCache.stats[commits[i].SHA]
+			commits[i].Added, commits[i].Removed = counts[0], counts[1]
+		}
+		list[done[id]].ClosingCommits = commits
+	}
+}
+
+// countClosingLines counts the lines of the commits of ids, in log, that were not counted before.
+func countClosingLines(repo string, log closingAt, ids []string) {
 	statusGitCache.Lock()
 	var missing []string
-	for _, id := range picked {
-		for _, c := range cached.byTask[id] {
+	for _, id := range ids {
+		for _, c := range log.byTask[id] {
 			if _, ok := statusGitCache.stats[c.SHA]; !ok {
 				missing = append(missing, c.SHA)
 			}
 		}
 	}
 	statusGitCache.Unlock()
-	if len(missing) > 0 {
-		stats := parseNumstatLog(forkspace.GitOut(repo, append([]string{"log", "--no-walk=unsorted", "--numstat", "--format=%x1e%H"}, missing...)...))
-		statusGitCache.Lock()
-		for _, sha := range missing {
-			statusGitCache.stats[sha] = stats[sha] // a commit git did not list counts as no lines
-		}
-		statusGitCache.Unlock()
+	if len(missing) == 0 {
+		return
 	}
+	stats := readNumstats(repo, missing)
 	statusGitCache.Lock()
 	defer statusGitCache.Unlock()
-	for _, id := range picked {
-		commits := slices.Clone(cached.byTask[id])
-		for i := range commits {
-			counts := statusGitCache.stats[commits[i].SHA]
-			commits[i].Added, commits[i].Removed = counts[0], counts[1]
-		}
-		list[done[id]].ClosingCommits = commits
+	for _, sha := range missing {
+		statusGitCache.stats[sha] = stats[sha] // a commit git did not list counts as no lines
 	}
 }
 
@@ -141,6 +157,29 @@ func readClosingLog(repo, head string) closingAt {
 		}
 	}
 	return log
+}
+
+// numstatCalls is how many git calls count the lines of closing commits at once. Git diffs each
+// commit for its counts, a few milliseconds apiece, so fifty tasks' commits in one call took a third
+// of a second.
+const numstatCalls = 8
+
+// readNumstats counts the lines each commit in shas added and removed, split over numstatCalls git
+// calls run side by side.
+func readNumstats(repo string, shas []string) map[string][2]int {
+	stats := map[string][2]int{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for chunk := range slices.Chunk(shas, max(1, (len(shas)+numstatCalls-1)/numstatCalls)) {
+		wg.Go(func() {
+			counted := parseNumstatLog(forkspace.GitOut(repo, append([]string{"log", "--no-walk=unsorted", "--numstat", "--format=%x1e%H"}, chunk...)...))
+			mu.Lock()
+			maps.Copy(stats, counted)
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	return stats
 }
 
 // parseNumstatLog reads git log --numstat --format=%x1e%H: each commit's lines added and removed,
