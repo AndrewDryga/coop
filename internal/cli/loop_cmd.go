@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -26,8 +27,24 @@ const (
 )
 
 var loopOptions = []string{
-	"--tasks", "--task", "--peer", "--review-task", "--review-only", "--max-tasks", "--preflight", "--no-preflight", "--no-mcp", "--debug-on-fail", "--detach",
+	"--tasks", "--task", "--peer", "--review-task", "--review-only", rereadPromptsOption, "--max-tasks", "--preflight", "--no-preflight", "--no-mcp", "--debug-on-fail", "--detach",
 	"--egress", "--allow-domain", "--egress-rules",
+}
+
+// rereadPromptsOption gives a pending final review whose stored prompts cannot fit a box the ones in
+// .agent/loop.yaml, for one run (loop.RunSpec.RereadReviewPrompts).
+const rereadPromptsOption = "--reread-prompts"
+
+// loopInputIsTerminal is the terminal check --reread-prompts makes; tests replace it.
+var loopInputIsTerminal = func() bool { return ui.IsTerminal(os.Stdin) }
+
+// errRereadPromptsNeedsTerminal keeps --reread-prompts a person's tool. The stored prompts are the
+// review a run promised its tasks, and .agent/loop.yaml is a file those tasks can edit. An agent's
+// shell has no terminal.
+var errRereadPromptsNeedsTerminal = &ui.UsageError{
+	Headline: "coop loop " + rereadPromptsOption + " needs a person at a terminal",
+	Cause:    "It replaces a pending final review's stored prompts that are too long for a box with the ones in .agent/loop.yaml.",
+	Rows:     [][2]string{{"", "A person runs the same command in a terminal."}},
 }
 
 // parseLoopArgs resolves `coop loop`'s leading who-runs positional — a TARGET
@@ -130,6 +147,8 @@ func (a *app) startLoop(args []string, detach bool, markLog func(string)) (int, 
 	if err != nil {
 		return 2, err
 	}
+	rereadPrompts := slices.Contains(rest, rereadPromptsOption)
+	rest = slices.DeleteFunc(rest, func(arg string) bool { return arg == rereadPromptsOption })
 	_, err = resolvePeerTargets(loopCommand, peerVals, agents.Names())
 	if err != nil {
 		return 2, err
@@ -150,6 +169,12 @@ func (a *app) startLoop(args []string, detach bool, markLog func(string)) (int, 
 	}
 	if detach && debugOnFail { // the shell it opens needs a terminal, which a background loop has not
 		return 2, ui.ConflictingOptions("--detach", "--debug-on-fail", loopCommand)
+	}
+	if rereadPrompts && detach { // the background worker has no terminal to check
+		return 2, ui.ConflictingOptions("--detach", rereadPromptsOption, loopCommand)
+	}
+	if rereadPrompts && !loopInputIsTerminal() {
+		return 2, errRereadPromptsNeedsTerminal
 	}
 	// --no-mcp: this one run mounts no MCP anywhere (the committed form is loop.yaml `mcp: false`,
 	// honored inside loop.Control.Run so fork loops get it too). Blanking MCPFile is the single switch
@@ -281,6 +306,8 @@ func (a *app) startLoop(args []string, detach bool, markLog func(string)) (int, 
 		Continue:    continueCmd,
 		Network:     a.network.admission(),
 		MarkLog:     markLog,
+		// The stored prompts stay in the pending review: a later run without the option uses them.
+		RereadReviewPrompts: rereadPrompts,
 	})
 }
 

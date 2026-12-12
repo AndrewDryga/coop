@@ -214,35 +214,81 @@ func TestReviewPromptTooLongNamesWhatDoesNotFit(t *testing.T) {
 	}
 }
 
-// The failure names no command: the pending review keeps the prompt of the run that started it, so
-// running the loop again fails the same way.
+// The pending review keeps the prompt of the run that started it, so running the loop again fails
+// the same way: the failure names the one command that gives it the prompt in .agent/loop.yaml. A
+// fork loop has no such command, and a shorter project prompt cannot help a stage that has none or
+// whose rest does not fit without it.
 func TestReviewPromptTooLongFailure(t *testing.T) {
+	const reread = "coop loop claude --reread-prompts"
 	tooLong := reviewPromptTooLong{setting: "signoff.prompt", vars: true, size: 130 << 10, own: 100<<10 + 1}
-	got := captureStderr(t, func() { printReviewPromptTooLong(fmt.Errorf("build final-review round 1 prompt: %w", tooLong)) })
+	got := captureStderr(t, func() { printReviewPromptTooLong(fmt.Errorf("build final-review round 1 prompt: %w", tooLong), reread) })
 	for _, want := range []string{
 		"✗ The final review prompt is too long",
 		"      The review instructions alone are 130 KB, and a box takes at most 120 KB as one program argument.\n",
 		"      signoff.prompt is 101 KB of them with its {loop.*} variables filled in.\n",
 		"      The final review stopped; the tasks it has not reviewed still need it.\n",
+		"\n  Set a shorter signoff.prompt in .agent/loop.yaml, then run: " + reread + "\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("failure is missing %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "Continue") || strings.Contains(got, "coop loop") {
+	if strings.Contains(got, "Continue") {
 		t.Errorf("failure names a command that fails the same way:\n%s", got)
 	}
+	for _, test := range []struct {
+		name   string
+		err    error
+		reread string
+	}{
+		{"a fork loop", tooLong, ""},
+		{"no project prompt", reviewPromptTooLong{setting: "signoff.prompt", size: 130 << 10}, reread},
+		{"too long without the project prompt", reviewPromptTooLong{task: "task-b", setting: "signoff.prompt", size: 125 << 10, own: 2 << 10}, reread},
+		{"another error", errors.New("the changes could not be read"), reread},
+	} {
+		if got := captureStderr(t, func() { printReviewPromptTooLong(test.err, test.reread) }); strings.Contains(got, "coop loop") {
+			t.Errorf("%s: failure names a command:\n%s", test.name, got)
+		}
+	}
 
-	tooLong = reviewPromptTooLong{task: "task-b", setting: "verify.prompt", size: 125 << 10, own: 2 << 10}
-	got = captureStderr(t, func() { printVerifyPromptTooLong(tooLong) })
+	tooLong = reviewPromptTooLong{task: "task-b", setting: "verify.prompt", size: 125 << 10, own: 10 << 10}
+	got = captureStderr(t, func() { printVerifyPromptTooLong(tooLong, reread) })
 	for _, want := range []string{
 		"⚠ The final checks could not run",
 		"      The review prompt for task task-b alone is 125 KB without its optional context, and a box takes at most 120 KB as one program argument.\n",
-		"      verify.prompt is 2 KB of it.\n",
+		"      verify.prompt is 10 KB of it.\n",
 		"      The affected work remains unverified.\n",
+		"\n  Set a shorter verify.prompt in .agent/loop.yaml, then run: " + reread + "\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("verification failure is missing %q:\n%s", want, got)
+		}
+	}
+}
+
+// A stage gives up its stored prompt for the one in .agent/loop.yaml only when the person running
+// the loop asked, the two differ, and a shorter prompt can make the stage fit. A stored prompt that
+// fits is the review the run promised its tasks, whatever loop.yaml says now.
+func TestRereadsPromptOnlyWhereAShorterPromptCanFit(t *testing.T) {
+	instructions := reviewPromptTooLong{setting: "signoff.prompt", size: 130 << 10, own: 100 << 10}
+	for _, test := range []struct {
+		name            string
+		asked           bool
+		stored, current string
+		err             error
+		want            bool
+	}{
+		{"instructions too long", true, "long", "short", instructions, true},
+		{"one task too long", true, "long", "short", fmt.Errorf("build: %w", reviewPromptTooLong{task: "task-b", size: 125 << 10, own: 10 << 10}), true},
+		{"not asked", false, "long", "short", instructions, false},
+		{"the same prompt", true, "long", "long", instructions, false},
+		{"a prompt that fits", true, "long", "short", nil, false},
+		{"another error", true, "long", "short", errors.New("the changes could not be read"), false},
+		{"no project prompt", true, "", "short", reviewPromptTooLong{size: 130 << 10}, false},
+		{"too long without the project prompt", true, "long", "short", reviewPromptTooLong{task: "task-b", size: 125 << 10, own: 2 << 10}, false},
+	} {
+		if got := rereadsPrompt(test.asked, test.stored, test.current, test.err); got != test.want {
+			t.Errorf("%s: rereadsPrompt = %v, want %v", test.name, got, test.want)
 		}
 	}
 }

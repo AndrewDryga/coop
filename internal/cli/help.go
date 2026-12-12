@@ -1827,6 +1827,9 @@ OPTIONS
                          to the final review; repeat to add more
   --review-only          finish the final review an earlier run left pending,
                          then stop without starting other tasks
+  --reread-prompts       use .agent/loop.yaml's review prompts for a pending
+                         final review whose stored ones are too long for a
+                         box; needs a terminal
   --max-tasks <n>        pause after N tasks finish or become blocked
   --task <id>            work only this task, then pause; repeat for more
   --preflight            before starting, resolve answered decisions and

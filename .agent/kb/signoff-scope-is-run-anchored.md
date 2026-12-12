@@ -3,7 +3,7 @@ name: signoff-scope-is-run-anchored
 description: the signoff reviews a run-anchored folder-diff subject list — re-anchor the baseline ONLY on a receipt-consistent round, or reworked reopens silently escape the next review
 subsystem: loop
 sources: [internal/loop/loop.go, internal/cli/loop_cmd.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/pending_review_end.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 The signoff pass does NOT review all of `99_done/` (that dir holds every prior run's history until a
@@ -59,7 +59,10 @@ entries to guess what needs review.
 
 When several active cohorts remain, loading selects the oldest stored `CreatedAt` (cohort ID breaks
 ties), leaving other contracts in `Deferred` without running their recovery or changing their
-pending records. Records claiming the same cohort ID must still agree on the whole plan.
+pending records. Records claiming the same cohort ID must still agree on the whole plan, which is
+why `coop loop --reread-prompts` (a person at a terminal) swaps a stored prompt that does not fit a
+box for the one in `.agent/loop.yaml` in memory, for one run, and never rewrites the records
+(review-prompt-fits-one-argument.md).
 `LoadPendingReviewCohort` pins every in-run reload to the selected contract, including after its
 last subject clears. Both loop modes stop after that cohort and name the deferred tasks and the
 next stored review-only command. Other-plan blocked records remain in `Parked`; they also stop
@@ -318,6 +321,9 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-12-12 — a pending review's stored prompt that does not fit is swapped for loop.yaml's in
+  memory for one run, at a person's `--reread-prompts`; records are never rewritten (task
+  2026-12-11-give-a-pending-final-review-whose-instructions-a).
 - 2026-12-11 — a round that does not fit one prompt runs in parts: every unreviewed subject marked
   started before each part, a receipt per part, one outcome per round, and a resumed run finishes a
   started round before working its reopens; verification decides the round even after a failed

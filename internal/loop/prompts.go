@@ -520,6 +520,12 @@ func (e reviewPromptTooLong) detail() string {
 	return text + "."
 }
 
+// shorterPromptFits reports whether a shorter project prompt can make the prompt fit: the project's
+// prompt is part of it, and the rest fits without it.
+func (e reviewPromptTooLong) shorterPromptFits() bool {
+	return e.own > 0 && e.size-e.own <= reviewPromptLimit
+}
+
 // kb is n bytes in KB, rounded up, so a size over a limit never reads as the limit.
 func kb(n int) int { return (n + 1<<10 - 1) >> 10 }
 

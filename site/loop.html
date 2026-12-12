@@ -243,6 +243,10 @@ coop loop claude --preflight    # first unblock answered tasks
 <td>Finishes a final review an earlier run left pending, then stops. See <a href="#exit-codes">exit codes</a>.</td>
 </tr>
 <tr>
+<td><code>--reread-prompts</code></td>
+<td>Uses the <code>signoff.prompt</code> or <code>verify.prompt</code> in <code>loop.yaml</code> for this run when the one a pending final review stored is too long for a box. Needs a terminal. See <a href="#final-review">final review</a>.</td>
+</tr>
+<tr>
 <td><code>--review-task &lt;id&gt;</code></td>
 <td>Adds a completed task to the final review. Repeat it for more.</td>
 </tr>
@@ -601,6 +605,14 @@ own tasks. The tasks any part reopened are worked after the last part, and the r
 toward the limit. If a run stops between parts, the next <code>coop loop</code> reviews
 the remaining parts in the same round before it works what the earlier parts reopened. Final
 verification runs in parts the same way.</p>
+<p>If the review instructions don&#39;t fit a box with even one task, no reviewer starts: the final review
+stops the run, and the final verification leaves the work unverified. The message gives the size
+and how much of it is <code>signoff.prompt</code> or <code>verify.prompt</code>. A pending review keeps the prompts of
+the run that started it, so a shorter prompt in <code>loop.yaml</code> doesn&#39;t change it. Set a shorter
+prompt in <code>loop.yaml</code>, then run <code>coop loop --reread-prompts</code> in a terminal. For that run, the
+review uses the prompt in <code>loop.yaml</code> in place of a stored one that doesn&#39;t fit. The pending review
+keeps its stored prompts, so a run without the option that resumes it fails the same way. A fork&#39;s
+loop has no such option.</p>
 <p>Each worker runs the checks your project requires for its own task and records them in the task&#39;s
 <code>state.md</code>, which co:op finalizes before the review. The reviewer inspects the code and test
 coverage, and relies on that record instead of running the checks again. If a check is missing,

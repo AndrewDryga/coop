@@ -269,6 +269,10 @@ type RunSpec struct {
 	// stops: the run takes no other task and runs no pre-flight. With no review pending it needs no
 	// image and starts no box.
 	ReviewOnly bool
+	// RereadReviewPrompts gives a pending final review whose stored signoff.prompt or verify.prompt
+	// cannot fit a box the one in .agent/loop.yaml, for this run only: the stored plan keeps its
+	// own. A person sets it (coop loop --reread-prompts at a terminal).
+	RereadReviewPrompts bool
 	// CandidateReview runs one read-only, exact fork-generation signoff over the supplied queue
 	// projections and returns only after a strict all-subject receipt. It never imports generic
 	// pending-review authority or reopens a task; the caller durably authorizes the candidate ID.

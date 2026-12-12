@@ -2277,6 +2277,9 @@ func TestLoopReportsUsageBeforeRuntimeDiscovery(t *testing.T) {
 	a := func() *app {
 		return &app{cfg: &config.Config{RuntimeName: "coop-no-such-runtime-xyz", ConfigDir: t.TempDir(), RepoOverride: repo}}
 	}
+	oldTerminal := loopInputIsTerminal
+	loopInputIsTerminal = func() bool { return false } // an agent's shell
+	t.Cleanup(func() { loopInputIsTerminal = oldTerminal })
 	for _, c := range []struct {
 		args []string
 		want string
@@ -2285,6 +2288,8 @@ func TestLoopReportsUsageBeforeRuntimeDiscovery(t *testing.T) {
 		{[]string{"loop", "--max-tasks", "0"}, "Use a whole number greater than 0."},
 		{[]string{"loop", "nope:target"}, `Unknown agent "nope:target"`},
 		{[]string{"loop", "codex", "-d", "--debug-on-fail"}, `Cannot combine "--detach" and "--debug-on-fail"`},
+		{[]string{"loop", "codex", "-d", "--reread-prompts"}, `Cannot combine "--detach" and "--reread-prompts"`},
+		{[]string{"loop", "codex", "--reread-prompts"}, "coop loop --reread-prompts needs a person at a terminal"},
 		{[]string{"loop", "stop", "now"}, `Unexpected argument "now"`},
 		{[]string{"loop", "logs", "--tail"}, `--tail`},
 		{[]string{"loop", "logs", "--task"}, `Missing value for "--task"`},
@@ -2318,6 +2323,11 @@ func TestLoopReportsUsageBeforeRuntimeDiscovery(t *testing.T) {
 	signInCred(t, signed.cfg, "codex", signed.cfg.DefaultProfileOf("codex"))
 	if code, err := signed.dispatch([]string{"loop", "codex"}); code == 2 || err == nil || !strings.Contains(err.Error(), "runtime") {
 		t.Errorf("coop loop codex with no runtime = (%d, %v); want the runtime error once usage is valid", code, err)
+	}
+	// A person at a terminal may give a pending review the prompts in .agent/loop.yaml.
+	loopInputIsTerminal = func() bool { return true }
+	if code, err := signed.dispatch([]string{"loop", "codex", "--reread-prompts"}); code == 2 || err == nil || !strings.Contains(err.Error(), "runtime") {
+		t.Errorf("coop loop codex --reread-prompts at a terminal = (%d, %v); want the runtime error once usage is valid", code, err)
 	}
 }
 

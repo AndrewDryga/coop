@@ -2,8 +2,8 @@
 name: review-prompt-fits-one-argument
 description: a review prompt reaches its box as one program argument, which Linux caps at 131071 bytes; what the prompt bounds, what it never leaves out, what it drops whole, and how a review that still does not fit runs in parts
 subsystem: loop
-sources: [internal/loop/prompts.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/loop.go, internal/loop/util.go, internal/agent/codex.go, internal/agent/claude.go]
-updated: 2026-12-11
+sources: [internal/loop/prompts.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/loop.go, internal/loop/report.go, internal/loop/util.go, internal/cli/loop_cmd.go, internal/agent/codex.go, internal/agent/claude.go]
+updated: 2026-12-12
 ---
 
 Every agent takes its headless prompt as one program argument (`Headless`, `HeadlessSession`), and
@@ -48,9 +48,18 @@ When the instructions alone, or one subject alone, do not fit, no box starts and
 stays recorded (`reviewPromptTooLong`). The final review stops the run, the final checks report the
 work unverified, and a between audit (one subject) counts as a review that could not run. The
 message gives the size, rounded up to whole KB so it never reads as the limit, and how much of it
-is `signoff.prompt` or `verify.prompt` with its `{loop.*}` variables filled in. It names no command:
-a resumed review uses its stored prompts, so editing `.agent/loop.yaml` does not shorten it, and
-the next run fails the same way.
+is `signoff.prompt` or `verify.prompt` with its `{loop.*}` variables filled in. A resumed review
+uses its stored prompts, so editing `.agent/loop.yaml` does not shorten it. When a shorter project
+prompt can fit (`shorterPromptFits`: the prompt is part of it, and the rest fits without it), the
+message names `<continue> --reread-prompts` (a local loop only; `rereadRows`). With
+`RunSpec.RereadReviewPrompts`, a `split` that fails that way swaps in the prompt loaded from
+`.agent/loop.yaml` (`currentSignoff`/`currentVerify`; `rereadsPrompt`) and splits again, for this
+run only; a blank `verify.prompt`, which is required, never replaces the stored one. The stored plan
+is not rewritten: every record of a cohort must agree on the whole plan, so rewriting them is not
+crash-safe, and a later run without the option fails the same way. The CLI refuses the option
+without a terminal (`.agent/loop.yaml` is a file the reviewed tasks can edit) and beside `--detach`
+(`TestLoopReportsUsageBeforeRuntimeDiscovery`). A fork's loop has no such option
+(`TestRereadsPromptOnlyWhereAShorterPromptCanFit`, `TestProviderScriptedLoopRereadPrompts...`).
 
 Sizes, measured 2026-12-11 with one commit per task, 55-character task IDs, four files each and no
 `signoff.prompt`: about 24 KB plus about 630 bytes per subject (160 of subject line, 205 of
@@ -85,6 +94,9 @@ each run, not stored, so its too-long failure shows `Continue:`
 `...RefusesInstructionsTooLargeForAnyPart`).
 
 ## Changelog
+- 2026-12-12 — `coop loop --reread-prompts` gives a pending review whose stored prompt does not fit
+  the one in `.agent/loop.yaml` for one run, and the too-long failure names it (task
+  2026-12-11-give-a-pending-final-review-whose-instructions-a).
 - 2026-12-11 — the fork candidate review runs in parts too (task
   2026-12-11-bound-the-fork-candidate-review-prompt-like-the); one outcome after the last part,
   nothing stored between parts, and a part names only its own tasks' projection queues (the review

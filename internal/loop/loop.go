@@ -221,6 +221,12 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	if continueCmd == "" {
 		continueCmd = "coop loop"
 	}
+	// The command that gives a pending final review the prompts in .agent/loop.yaml when the ones it
+	// stored cannot fit a box (RereadReviewPrompts). A fork resumes its loop and has no such option.
+	rereadCmd := ""
+	if forkName == "" {
+		rereadCmd = continueCmd + " --reread-prompts"
+	}
 	// Stable per-run task numbering: a retry keeps the ordinal a reader already saw, and the
 	// signoff's iteration counter never renumbers the work.
 	ordinals := newTaskOrdinals()
@@ -289,6 +295,17 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	currentSignoff, currentVerify := lc.Signoff, lc.Verify
 	currentSignoff.Agent = slices.Clone(currentSignoff.Agent)
 	currentVerify.Agent = slices.Clone(currentVerify.Agent)
+	// rereadPrompt gives a review stage whose prompt does not fit a box (err) the prompt in
+	// .agent/loop.yaml, current, in place of its stored one (see rereadsPrompt), in memory only: the
+	// pending review keeps the stored one. It reports whether the prompt changed.
+	rereadPrompt := func(err error, stored *string, current, stage, setting string) bool {
+		if !rereadsPrompt(spec.RereadReviewPrompts, *stored, current, err) {
+			return false
+		}
+		*stored = current
+		ui.Note("The %s uses %s from .agent/loop.yaml in place of the stored one.", stage, setting)
+		return true
+	}
 	currentMCPFile := c.cfg.MCPFile
 	currentMCPDisabled := lc.MCPDisabled() || currentMCPFile == ""
 	ui.Note("%s", loopConfigLine(cfgSnap.Configured()))
@@ -2164,7 +2181,7 @@ reviewAgain:
 		promptTooLong := func(err error) (int, error) {
 			// No remaining part can start. The pending review stays recorded, as when the changes
 			// cannot be read.
-			printReviewPromptTooLong(err)
+			printReviewPromptTooLong(err, rereadCmd)
 			return 1, ui.Reported(fmt.Errorf("build final-review round %d prompt: %w", signoffRound, err))
 		}
 		unreviewed := subjects
@@ -2205,6 +2222,10 @@ reviewAgain:
 			}
 			c.markLog("")
 			parts, promptErr := stage.split(unreviewed, place)
+			if rereadPrompt(promptErr, &lc.Signoff.Prompt, currentSignoff.Prompt, "final review", "signoff.prompt") {
+				stage.prompt = lc.Signoff.Prompt
+				parts, promptErr = stage.split(unreviewed, place)
+			}
 			if promptErr != nil {
 				return promptTooLong(promptErr)
 			}
@@ -2404,6 +2425,12 @@ reviewAgain:
 					return reviewPart{index: part - 1 + index, count: part - 1 + count, total: len(verifyIDs)}
 				}
 				parts, promptErr := stage.split(unverified, place)
+				// verify.prompt is required, so a blank one in loop.yaml cannot stand in for the stored one.
+				if strings.TrimSpace(currentVerify.Prompt) != "" &&
+					rereadPrompt(promptErr, &lc.Verify.Prompt, currentVerify.Prompt, "final verification", "verify.prompt") {
+					stage.prompt = lc.Verify.Prompt
+					parts, promptErr = stage.split(unverified, place)
+				}
 				var partIDs []string
 				var at reviewPart
 				var vPrompt string
@@ -2415,7 +2442,7 @@ reviewAgain:
 				if promptErr != nil {
 					// No part can start: the work stays unverified.
 					verificationFailed, verr = true, promptErr
-					printVerifyPromptTooLong(promptErr)
+					printVerifyPromptTooLong(promptErr, rereadCmd)
 					break
 				}
 				c.markLog("")

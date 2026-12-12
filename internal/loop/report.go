@@ -325,17 +325,35 @@ func (p reviewPart) bannerTasks(n int) string {
 	return fmt.Sprintf("%d of %d", n, p.total)
 }
 
-// printReviewPromptTooLong reports a final review whose prompt cannot fit a box. It names no
-// command: the pending review keeps the prompt of the run that started it, so the next run fails
-// the same way.
-func printReviewPromptTooLong(err error) {
-	ui.Failure("The final review prompt is too long", reviewPromptFailure(err)+"\nThe final review stopped; the tasks it has not reviewed still need it.")
+// printReviewPromptTooLong reports a final review whose prompt cannot fit a box. The pending review
+// keeps the prompt of the run that started it, so a shorter one in .agent/loop.yaml reaches it only
+// through reread, the command that gives it loop.yaml's prompts ("" in a fork loop).
+func printReviewPromptTooLong(err error, reread string) {
+	ui.Failure("The final review prompt is too long", reviewPromptFailure(err)+"\nThe final review stopped; the tasks it has not reviewed still need it.",
+		rereadRows(err, reread)...)
 }
 
 // printVerifyPromptTooLong is printReviewPromptTooLong for the final verification, which leaves the
 // work unverified and lets the run finish.
-func printVerifyPromptTooLong(err error) {
-	ui.Alert("The final checks could not run", reviewPromptFailure(err)+"\nThe affected work remains unverified.")
+func printVerifyPromptTooLong(err error, reread string) {
+	ui.Alert("The final checks could not run", reviewPromptFailure(err)+"\nThe affected work remains unverified.", rereadRows(err, reread)...)
+}
+
+// rereadRows names reread when a shorter project prompt can make the prompt fit.
+func rereadRows(err error, reread string) [][2]string {
+	var tooLong reviewPromptTooLong
+	if reread == "" || !errors.As(err, &tooLong) || !tooLong.shorterPromptFits() {
+		return nil
+	}
+	return [][2]string{{"Set a shorter " + tooLong.setting + " in .agent/loop.yaml, then run:", reread}}
+}
+
+// rereadsPrompt reports whether a review stage whose prompt does not fit a box (err) gives up its
+// stored project prompt for current, the one in .agent/loop.yaml: the person running the loop
+// asked, the two differ, and a shorter prompt can make it fit.
+func rereadsPrompt(asked bool, stored, current string, err error) bool {
+	var tooLong reviewPromptTooLong
+	return asked && stored != current && errors.As(err, &tooLong) && tooLong.shorterPromptFits()
 }
 
 func reviewPromptFailure(err error) string {

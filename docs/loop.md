@@ -90,6 +90,7 @@ coop loop claude --preflight    # first unblock answered tasks
 | `--preflight` | Before work starts, returns blocked tasks whose `decision.md` has an answer to todo, and releases claims held by processes that have exited. It does no task work, makes no commits, and leaves tasks you parked with `coop tasks park` in the backlog. |
 | `--no-preflight` | Skips that check when `loop.yaml` turns it on. |
 | `--review-only` | Finishes a final review an earlier run left pending, then stops. See [exit codes](#exit-codes). |
+| `--reread-prompts` | Uses the `signoff.prompt` or `verify.prompt` in `loop.yaml` for this run when the one a pending final review stored is too long for a box. Needs a terminal. See [final review](#final-review). |
 | `--review-task <id>` | Adds a completed task to the final review. Repeat it for more. |
 | `--tasks <path>` | Works this queue in place of the default ones. Repeat it for more. |
 | `--peer <target>` | Starts a read-only peer the lead can ask. See [second opinions](agents.md#second-opinions). |
@@ -410,6 +411,15 @@ own tasks. The tasks any part reopened are worked after the last part, and the r
 toward the limit. If a run stops between parts, the next `coop loop` reviews
 the remaining parts in the same round before it works what the earlier parts reopened. Final
 verification runs in parts the same way.
+
+If the review instructions don't fit a box with even one task, no reviewer starts: the final review
+stops the run, and the final verification leaves the work unverified. The message gives the size
+and how much of it is `signoff.prompt` or `verify.prompt`. A pending review keeps the prompts of
+the run that started it, so a shorter prompt in `loop.yaml` doesn't change it. Set a shorter
+prompt in `loop.yaml`, then run `coop loop --reread-prompts` in a terminal. For that run, the
+review uses the prompt in `loop.yaml` in place of a stored one that doesn't fit. The pending review
+keeps its stored prompts, so a run without the option that resumes it fails the same way. A fork's
+loop has no such option.
 
 Each worker runs the checks your project requires for its own task and records them in the task's
 `state.md`, which co:op finalizes before the review. The reviewer inspects the code and test
