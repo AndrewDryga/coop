@@ -226,38 +226,6 @@ func ensureForkHome(repo string) error {
 	return nil
 }
 
-// openForkHome opens repo's forks folder as a root without following a link at it, so a box that
-// replaced the folder with a link cannot point a fork command at another folder. The folders above
-// it, the project's own parent, may be reached through a link.
-func openForkHome(repo string) (*os.Root, error) {
-	home := Home(repo)
-	dir, err := safefile.OpenRoot(home)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		return nil, fmt.Errorf("%w; remove it if you did not make it", err)
-	}
-	defer dir.Close()
-	// os.OpenRoot follows a link at home: it must be the folder just opened without one.
-	root, err := os.OpenRoot(home)
-	if err != nil {
-		return nil, err
-	}
-	want, err := dir.Stat()
-	if err == nil {
-		var got os.FileInfo
-		if got, err = root.Stat("."); err == nil && !os.SameFile(want, got) {
-			err = fmt.Errorf("the forks folder %s changed while Coop opened it", home)
-		}
-	}
-	if err != nil {
-		_ = root.Close()
-		return nil, err
-	}
-	return root, nil
-}
-
 // LockState serializes a detached start through its child's record, the child's confirmation and
 // cleanup, and stop for one fork. The lock file persists, but flock ownership does not: the kernel
 // releases it if a coop process crashes.

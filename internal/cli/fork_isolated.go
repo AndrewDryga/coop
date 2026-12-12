@@ -66,7 +66,7 @@ func forkBoundaryMode(repo, name string, requested, fresh bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	exists := pathExists(forkspace.Workspace(repo, name))
+	exists := !forkspace.WorkspaceGone(repo, name)
 	if !present && exists {
 		identity, present, err = recoverForkBoundary(repo, name)
 		if err != nil {

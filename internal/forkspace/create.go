@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
 // Setup creates the clone and its branch (the git half of `coop fork <name>`, with no
@@ -266,15 +271,25 @@ func appendFile(path string, data []byte) error {
 	return errors.Join(writeErr, f.Close())
 }
 
-// Destroy removes a fork's workspace and its review/<name> ref, then prunes an empty forks home and
-// removes the records only the fork could use (RemoveLeftoverRecordsLocked). Best-effort on the ref
-// so it works for partially-built forks.
+// Destroy removes a fork's workspace and its review/<name> ref, then what the fork leaves at its name
+// and in the records folder (RemoveRemainsLocked). Best-effort on the ref so it works for
+// partially-built forks. The caller holds the lifecycle lock and removes the generation record and
+// the lock file after it.
+//
+// pinned is the workspace's FileInfo from Pin, taken when the caller proved the fork removable, and
+// a workspace replaced since is refused. The workspace leaves the fork's name first, by one rename
+// into the staging folder, and is deleted from there. A delete in place that something writing into
+// the folder stopped partway left a folder at the name that no command could read, with every record
+// of the fork kept; a delete of the moved folder that stops partway leaves its rest in the staging
+// folder, which the next removal of the name finishes (PurgeStagedDiscards). nil pinned says the
+// workspace is already gone from the name, missing or staged by the caller (sessionsvc).
 //
 // The fork's sibling SERVICES are the caller's job, before this (forkctl.DestroyFork):
 // teardown is driven by the fork's own compose file, so once the workspace is deleted there is
 // nothing left to drive it.
-func Destroy(repo, name string) error {
-	if err := RefuseImmutablePrimaryMutation(Workspace(repo, name)); err != nil {
+func Destroy(repo, name string, pinned os.FileInfo) error {
+	ws := Workspace(repo, name)
+	if err := RefuseImmutablePrimaryMutation(ws); err != nil {
 		return err
 	}
 	identity, exists, err := ReadGeneration(repo, name)
@@ -288,35 +303,160 @@ func Destroy(repo, name string) error {
 			return err
 		}
 	}
+	if pinned != nil {
+		if _, err := StageWorkspaceDiscardLocked(repo, name, pinned); err != nil {
+			return err
+		}
+	}
 	if !isolated {
 		_ = GitRefCommand(context.Background(), repo, "branch", "-q", "-D", "review/"+name).Run() // ordinary forks own this parent ref; isolated forks do not
 	}
-	// A new fork of this name gets the same git dir path, and so the same git view.
-	viewGitDir := ""
-	if real, err := filepath.EvalSymlinks(Workspace(repo, name)); err == nil {
-		viewGitDir = filepath.Join(real, ".git")
+	if err := clearWorkspaceName(repo, name); err != nil {
+		return err
 	}
-	// Through the forks folder's own handle: a box that replaced the folder with a link must not
-	// make this remove a folder of the same name somewhere else.
-	forks, err := openForkHome(repo)
-	if errors.Is(err, os.ErrNotExist) {
+	return RemoveRemainsLocked(repo, name, identity)
+}
+
+// clearWorkspaceName removes what was made at fork name's path once its workspace left it: a link,
+// which a box can put in the folder's place, unlinked through the forks folder's handle so what it
+// points at stays, or a shell of empty folders (WorkspaceShell). Anything else holds files someone
+// made there after the workspace moved, and Coop keeps them and says so.
+func clearWorkspaceName(repo, name string) error {
+	ws := Workspace(repo, name)
+	info, err := os.Lstat(ws)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
 		return nil
+	case err != nil:
+		return err
+	case info.Mode()&os.ModeSymlink != 0:
+		home, err := safefile.OpenRoot(Home(repo))
+		if err != nil {
+			return err
+		}
+		defer home.Close()
+		if err := unix.Unlinkat(int(home.Fd()), name, 0); err != nil {
+			return fmt.Errorf("remove the link at %s: %w", ws, err)
+		}
+		return nil
+	case info.IsDir() && WorkspaceShell(repo, name):
+		return removeShell(repo, name)
 	}
+	return fmt.Errorf("%s holds files made after the fork's folder moved away, and Coop kept them — check them, then delete them with: coop fork rm %s --force", ws, name)
+}
+
+// RemoveRemainsLocked removes what is left of fork name once its workspace has left the name: a
+// shell of empty folders at the name (WorkspaceShell), the trees a removal left in the staging folder
+// (PurgeStagedDiscards), an empty forks folder, the fork's git view, and the records only the fork
+// could use (RemoveLeftoverRecordsLocked). identity is the fork's, or the zero Identity for a fork
+// with no generation record. The caller holds the lifecycle lock and removes the generation record
+// and then the lock file after it.
+func RemoveRemainsLocked(repo, name string, identity Identity) error {
+	var problems []error
+	if WorkspaceShell(repo, name) {
+		problems = append(problems, removeShell(repo, name))
+	}
+	if _, err := PurgeStagedDiscards(repo, name); err != nil {
+		problems = append(problems, err)
+	}
+	if entries, err := readFolder(Home(repo)); err == nil && len(entries) == 0 {
+		_ = os.Remove(Home(repo))
+	}
+	// A new fork of this name gets the same git dir path, and so the same git view. The path is read
+	// from the folder above the forks folder, which is there whether or not the workspace is.
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(repo)); err == nil {
+		problems = append(problems, removeGitView(filepath.Join(parent, filepath.Base(Home(repo)), name, ".git")))
+	}
+	problems = append(problems, RemoveLeftoverRecordsLocked(repo, name, identity))
+	return errors.Join(problems...)
+}
+
+// HasRemains reports whether anything of fork name is left besides a generation record: a shell at
+// its name, a tree in the staging folder, or a record of its own in the records folder.
+func HasRemains(repo, name string) bool {
+	if WorkspaceShell(repo, name) {
+		return true
+	}
+	if staged, err := StagedDiscards(repo, name); err != nil || len(staged) > 0 {
+		return true // an unreadable staging folder is for the removal to report
+	}
+	for _, suffix := range []string{".pid", ".lock", ".log", ".continue"} {
+		if pathExists(filepath.Join(StateDir(repo), name+suffix)) {
+			return true
+		}
+	}
+	return false
+}
+
+// shellFolderLimit bounds the folders WorkspaceShell reads. The shell a bind mount makes again at a
+// removed fork's path is a folder or two; a tree with more counts as a fork.
+const shellFolderLimit = 64
+
+// errNotShell stops a shell walk at the first entry that is not a folder, or past shellFolderLimit.
+var errNotShell = errors.New("the folder holds files")
+
+// WorkspaceShell reports whether fork name's folder holds nothing but empty folders, such as the lone
+// .git a box's bind mount makes again at a removed fork's path. It holds nothing a removal could
+// lose, so the fork commands take a fork whose folder is a shell for one whose folder is gone.
+func WorkspaceShell(repo, name string) bool {
+	home, err := safefile.OpenRoot(Home(repo))
+	if err != nil {
+		return false
+	}
+	defer home.Close()
+	budget := shellFolderLimit
+	return walkShell(home, name, false, &budget) == nil
+}
+
+// WorkspaceGone reports whether fork name's folder is missing or is a shell (WorkspaceShell).
+func WorkspaceGone(repo, name string) bool {
+	_, err := os.Lstat(Workspace(repo, name))
+	return errors.Is(err, os.ErrNotExist) || err == nil && WorkspaceShell(repo, name)
+}
+
+// removeShell removes the shell at fork name's folder. It removes folders only, each once the folders
+// in it are gone, so a file that appears in the shell meanwhile stays, and fails the removal.
+func removeShell(repo, name string) error {
+	home, err := safefile.OpenRoot(Home(repo))
 	if err != nil {
 		return err
 	}
-	err = forks.RemoveAll(name)
-	_ = forks.Close()
+	defer home.Close()
+	budget := shellFolderLimit
+	if err := walkShell(home, name, true, &budget); err != nil {
+		return fmt.Errorf("remove the empty folders at %s: %w", Workspace(repo, name), err)
+	}
+	return nil
+}
+
+// walkShell checks that the folder name in parent holds only folders, never following a link, and
+// with remove removes each of them after the folders in it.
+func walkShell(parent *os.File, name string, remove bool, budget *int) error {
+	if *budget--; *budget < 0 {
+		return errNotShell
+	}
+	dir, err := safefile.OpenDir(parent, name)
 	if err != nil {
 		return err
 	}
-	home := Home(repo)
-	if entries, _ := readFolder(home); len(entries) == 0 {
-		_ = os.Remove(home)
+	defer dir.Close()
+	entries, err := dir.ReadDir(*budget + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
 	}
-	var viewErr error
-	if viewGitDir != "" {
-		viewErr = removeGitView(viewGitDir)
+	if len(entries) > *budget {
+		return errNotShell
 	}
-	return errors.Join(viewErr, RemoveLeftoverRecordsLocked(repo, name, identity))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			return errNotShell
+		}
+		if err := walkShell(dir, entry.Name(), remove, budget); err != nil {
+			return err
+		}
+	}
+	if remove {
+		return unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
+	}
+	return nil
 }

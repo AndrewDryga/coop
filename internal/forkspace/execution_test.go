@@ -758,3 +758,16 @@ func TestExecutionRecordWithAnOldLinuxTokenIsRefusedByName(t *testing.T) {
 		t.Fatalf("validateExecutionRecord = %v; want a refusal naming the old Linux format and the record", err)
 	}
 }
+
+// A short box ID grows past the characters another box shares, so coop stop takes it as one box.
+func TestShortExecutionIDGrowsPastASharedPrefix(t *testing.T) {
+	var all []ExecutionObservation
+	for _, id := range []string{"abcdef0123456789", "abcdef01ffff0000", "12345678aaaa0000", "1234"} {
+		all = append(all, ExecutionObservation{Record: ExecutionRecord{ID: id}})
+	}
+	for id, want := range map[string]string{"abcdef0123456789": "abcdef012", "abcdef01ffff0000": "abcdef01f", "12345678aaaa0000": "12345678", "1234": "1234"} {
+		if got := ShortExecutionID(id, all); got != want {
+			t.Errorf("ShortExecutionID(%q) = %q, want %q", id, got, want)
+		}
+	}
+}

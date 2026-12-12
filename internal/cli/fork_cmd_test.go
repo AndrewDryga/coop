@@ -579,6 +579,40 @@ func TestForkWithoutATargetNamesAMissingFork(t *testing.T) {
 	}
 }
 
+// A fork folder that holds only empty folders, as a removal that stopped partway can leave it, is no
+// fork: a bare coop fork <name> says there is none, and coop fork <name> <target> makes a new fork in
+// its place instead of starting one in the empty folder.
+func TestForkOverAnEmptyShellMakesANewFork(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo := initRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A filtered project with no sign-in stops the first start at admission, after the fork is made.
+	if err := os.WriteFile(filepath.Join(repo, project.File), []byte("box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: project.example}\n      protocol: tls\n      ports: [443]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", project.File)
+	git(t, repo, "commit", "-qm", "request filtered network")
+	ws := forkspace.Workspace(repo, "networked")
+	if err := os.MkdirAll(filepath.Join(ws, ".git", "objects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recorder := filepath.Join(t.TempDir(), "runtime.log")
+	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), BaseImage: "test-image", Egress: "open"}, rt: recordingRuntime(t, recorder), rtSet: true}
+	signInCred(t, a.cfg, "claude", "default")
+	if code, err := a.cmdFork([]string{"networked"}); code != 2 || asUsage(err) == nil || asUsage(err).Headline != `No fork named "networked"` {
+		t.Fatalf("coop fork networked over a shell = (%d, %v), want the missing-fork refusal", code, err)
+	}
+	code, err := a.forkCreate([]string{"networked", "claude"})
+	if code != 1 || err == nil || !strings.Contains(err.Error(), forkReview(t, repo, "networked")) {
+		t.Fatalf("first start = (%d, %v), want the admission refusal", code, err)
+	}
+	if forkspace.WorkspaceGone(repo, "networked") || !pathExists(filepath.Join(ws, ".git", "HEAD")) {
+		t.Fatal("coop fork over an empty shell did not make a new fork in its place")
+	}
+}
+
 // A brand-new fork whose first start stops before the agent runs (here at network admission) is
 // kept, as before, but coop fork ls says it never started and why, instead of calling it idle.
 func TestForkFirstStartThatStopsShortIsShownAsNeverStarted(t *testing.T) {

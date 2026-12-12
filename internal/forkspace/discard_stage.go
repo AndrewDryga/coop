@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
@@ -92,10 +94,24 @@ func StageWorkspaceDiscardLocked(repo, name string, pinned os.FileInfo) (string,
 	defer staging.Close()
 	staged := stagedDiscardName(name)
 	target := filepath.Join(StagedDiscardDir(repo), staged)
-	if err := renameAtNoReplace(int(home.Fd()), name, int(staging.Fd()), staged); err != nil {
+	if err := renameIntoStaging(int(home.Fd()), name, int(staging.Fd()), staged); err != nil {
 		return "", fmt.Errorf("stage fork workspace %q for discard: %w", workspace, &os.LinkError{Op: "rename", Old: workspace, New: target, Err: err})
 	}
 	return target, nil
+}
+
+// renameNoReplace is renameAtNoReplace; a test replaces it to stand for a filesystem without one.
+var renameNoReplace = renameAtNoReplace
+
+// renameIntoStaging moves from in fromDir to the new name to in toDir. A filesystem without a
+// rename that refuses to replace (NFS, SMB, exFAT) answers EINVAL, ENOTSUP or ENOSYS, and there a
+// plain rename moves it: to is a random name in the owner-only staging folder, so nothing is there.
+func renameIntoStaging(fromDir int, from string, toDir int, to string) error {
+	err := renameNoReplace(fromDir, from, toDir, to)
+	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENOSYS) {
+		return unix.Renameat(fromDir, from, toDir, to)
+	}
+	return err
 }
 
 // StagedDiscards lists the staged trees still holding storage. name scopes the answer to one fork;

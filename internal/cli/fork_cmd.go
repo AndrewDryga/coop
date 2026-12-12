@@ -505,14 +505,14 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 	ws := forkspace.Workspace(repo, fa.name)
 	// A bare name continues a fork. With no fork by that name there is nothing to continue, so say
 	// that and how to create one, rather than asking for a target as if the fork were there.
-	if !fa.agentSet && fa.preset == "" && !pathExists(ws) {
+	if !fa.agentSet && fa.preset == "" && forkspace.WorkspaceGone(repo, fa.name) {
 		return 2, unknownForkErr(fa.name)
 	}
 	fa.isolated, err = forkBoundaryMode(repo, fa.name, fa.isolated, fa.fresh)
 	if err != nil {
 		return 1, err
 	}
-	existed := pathExists(ws)
+	existed := !forkspace.WorkspaceGone(repo, fa.name)
 	// Read the fork's saved target before --fresh destroys it, and reject a brand-new provider-less
 	// fork before clone/image work. An explicit target or preset already set agentSet and always wins.
 	// A saved target that cannot run is refused here, before anything is stopped or recreated.
@@ -622,7 +622,7 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 	}
 	// A filtered box cannot start without a sign-in, so an interactive fork must not be created just to
 	// fail. An open one can still sign in from inside, so that stays the warning it was.
-	if !fa.loop && !fa.fresh && fa.agent != "" && !pathExists(ws) && a.forkRunsFiltered(repo, fa.network.admission().InvocationMode) {
+	if !fa.loop && !fa.fresh && fa.agent != "" && !existed && a.forkRunsFiltered(repo, fa.network.admission().InvocationMode) {
 		ladder, err := oneOffLadder(fa.model, fa.credential, fa.effort)
 		if err != nil {
 			return 2, err
@@ -730,13 +730,13 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 		if err != nil {
 			return -1, fmt.Errorf("lock fork %s state: %w", fa.name, err)
 		}
-		if !pathExists(ws) {
+		if forkspace.WorkspaceGone(repo, fa.name) {
 			if _, recoverErr := forkctl.RecoverOrphanedGenerationLocked(repo, fa.name, fa.force); recoverErr != nil {
 				unlock()
 				return 1, fmt.Errorf("--fresh: recover missing fork %q before recreation: %w", fa.name, recoverErr)
 			}
 		}
-		existsNow := pathExists(ws)
+		existsNow := !forkspace.WorkspaceGone(repo, fa.name)
 		if existsNow != existed {
 			unlock()
 			return 1, fmt.Errorf("--fresh: fork %q changed while awaiting recreation", fa.name)
@@ -806,7 +806,7 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 					}
 				}
 			}
-			if err := forkctl.DestroyFork(a.rt, repo, fa.name, fa.force, box.ConfigExposureRoots(a.cfg)...); err != nil {
+			if err := forkctl.DestroyFork(a.rt, repo, fa.name, originalWS, fa.force, box.ConfigExposureRoots(a.cfg)...); err != nil {
 				unlock()
 				return 1, err
 			}
@@ -848,7 +848,7 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 		if err != nil {
 			return -1, fmt.Errorf("lock fork %s generation: %w", fa.name, err)
 		}
-		if !pathExists(ws) {
+		if forkspace.WorkspaceGone(repo, fa.name) {
 			if _, recoverErr := forkctl.RecoverOrphanedGenerationLocked(repo, fa.name, fa.force); recoverErr != nil {
 				unlock()
 				return 1, fmt.Errorf("recover missing fork %q before creation: %w", fa.name, recoverErr)

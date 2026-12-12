@@ -19,7 +19,7 @@ func TestDestroyRefusesALinkedForksFolder(t *testing.T) {
 	if err := os.Symlink(elsewhere, Home(repo)); err != nil {
 		t.Fatal(err)
 	}
-	if err := Destroy(repo, "perf"); err == nil {
+	if err := Destroy(repo, "perf", pinnedWorkspace(t, repo, "perf")); err == nil {
 		t.Fatal("Destroy removed a fork through a linked forks folder")
 	}
 	if _, err := os.Stat(filepath.Join(elsewhere, "perf")); err != nil {

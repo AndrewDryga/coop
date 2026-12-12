@@ -19,9 +19,9 @@ import (
 
 const (
 	stopSyntax = "coop stop <id> [--kill] [--json]"
-	// stopShortID is how much of a box's ID a row shows; stopMinPrefix is the shortest prefix
-	// accepted, so a slip of one or two characters never picks a box.
-	stopShortID   = 8
+	// stopShortID is how much of a box's ID a message about that one box shows; stopMinPrefix is the
+	// shortest prefix accepted, so a slip of one or two characters never picks a box.
+	stopShortID   = forkspace.ShortExecutionIDLength
 	stopMinPrefix = 4
 )
 
@@ -142,21 +142,12 @@ func stopResolve(observations []forkspace.ExecutionObservation, problems []error
 	}
 }
 
-// stopRows is one row per box: the shortest prefix of its ID, eight characters or more, that no
-// other box of the project shares, then its kind and role.
+// stopRows is one row per box: the shortest prefix of its ID that no other box of the project
+// shares (forkspace.ShortExecutionID), then its kind and role.
 func stopRows(boxes, all []forkspace.ExecutionObservation) []string {
 	rows := make([]string, 0, len(boxes))
 	for _, observation := range boxes {
-		id := observation.Record.ID
-		short := id
-		for n := stopShortID; n < len(id); n++ {
-			if !slices.ContainsFunc(all, func(other forkspace.ExecutionObservation) bool {
-				return other.Record.ID != id && strings.HasPrefix(other.Record.ID, id[:n])
-			}) {
-				short = id[:n]
-				break
-			}
-		}
+		short := forkspace.ShortExecutionID(observation.Record.ID, all)
 		rows = append(rows, fmt.Sprintf("%s  %s  %s", short, observation.Record.Kind, observation.Record.Role))
 	}
 	return rows

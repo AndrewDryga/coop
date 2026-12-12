@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -414,7 +415,7 @@ func TestDestroyDropsTheForkGitView(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(view.dir, "rebase-merge"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := Destroy(repo, "again"); err != nil {
+	if err := Destroy(repo, "again", pinnedWorkspace(t, repo, "again")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(view.dir); !os.IsNotExist(err) {
@@ -429,5 +430,201 @@ func TestDestroyDropsTheForkGitView(t *testing.T) {
 	}
 	if again.operationInFlight() {
 		t.Fatal("the new fork inherited the old fork's rebase")
+	}
+}
+
+// Only a folder that holds nothing but folders is a shell: a file, a link or a named pipe anywhere in
+// it, or more folders than a bind mount makes, is a fork's content. Removing a shell removes folders
+// only, and leaves the forks folder empty of it.
+func TestWorkspaceShellIsOnlyEmptyFolders(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		make  func(t *testing.T, ws string)
+		shell bool
+	}{
+		{"empty", func(*testing.T, string) {}, true},
+		{"a lone .git", func(t *testing.T, ws string) { mkdirs(t, filepath.Join(ws, ".git", "objects", "pack")) }, true},
+		{"a file", func(t *testing.T, ws string) {
+			mkdirs(t, filepath.Join(ws, ".git"))
+			if err := os.WriteFile(filepath.Join(ws, ".git", "HEAD"), []byte("ref: refs/heads/x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"a link to a folder", func(t *testing.T, ws string) {
+			if err := os.Symlink(t.TempDir(), filepath.Join(ws, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"a named pipe", func(t *testing.T, ws string) {
+			if err := syscall.Mkfifo(filepath.Join(ws, "pipe"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"too many folders", func(t *testing.T, ws string) {
+			for i := range shellFolderLimit {
+				mkdirs(t, filepath.Join(ws, "d"+strconv.Itoa(i)))
+			}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := filepath.Join(t.TempDir(), "repo")
+			ws := Workspace(repo, "shell")
+			mkdirs(t, repo)
+			mkdirs(t, ws)
+			tc.make(t, ws)
+			if got := WorkspaceShell(repo, "shell"); got != tc.shell {
+				t.Fatalf("WorkspaceShell = %t, want %t", got, tc.shell)
+			}
+			if got := WorkspaceGone(repo, "shell"); got != tc.shell {
+				t.Fatalf("WorkspaceGone = %t, want %t", got, tc.shell)
+			}
+			if err := RemoveRemainsLocked(repo, "shell", Identity{}); err != nil {
+				t.Fatal(err)
+			}
+			if pathExists(ws) == tc.shell {
+				t.Fatalf("folder kept = %t after RemoveRemainsLocked, want %t", pathExists(ws), !tc.shell)
+			}
+			if tc.shell && pathExists(Home(repo)) {
+				t.Fatal("the empty forks folder stayed")
+			}
+		})
+	}
+	if !WorkspaceGone(filepath.Join(t.TempDir(), "repo"), "missing") {
+		t.Fatal("a missing folder does not count as gone")
+	}
+}
+
+func mkdirs(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pinnedWorkspace is fork name's workspace as Pin sees it, for a Destroy that deletes it.
+func pinnedWorkspace(t *testing.T, repo, name string) os.FileInfo {
+	t.Helper()
+	info, err := os.Lstat(Workspace(repo, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info
+}
+
+// Destroy moves only the workspace it was given. One replaced after its pin, by another folder or by
+// a link, is refused before anything is deleted, the parent's review branch included, and a link's
+// target keeps its files.
+func TestDestroyRefusesAWorkspaceReplacedAfterItsPin(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	for _, link := range []bool{false, true} {
+		t.Run(map[bool]string{false: "folder", true: "link"}[link], func(t *testing.T) {
+			repo := committedSetupRepo(t)
+			ws, err := Setup(repo, "swapped")
+			if err != nil {
+				t.Fatal(err)
+			}
+			pinned := pinnedWorkspace(t, repo, "swapped")
+			gitIn(t, repo, "branch", "review/swapped")
+			elsewhere := t.TempDir()
+			kept := filepath.Join(elsewhere, "kept.txt")
+			if err := os.WriteFile(kept, []byte("kept\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(ws, filepath.Join(t.TempDir(), "moved")); err != nil {
+				t.Fatal(err)
+			}
+			if link {
+				err = os.Symlink(elsewhere, ws)
+			} else {
+				err = os.Mkdir(ws, 0o755)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := Destroy(repo, "swapped", pinned); err == nil {
+				t.Fatal("Destroy removed a workspace that was replaced after its pin")
+			}
+			if _, err := ObserveGit(t.Context(), repo, "rev-parse", "--verify", "refs/heads/review/swapped"); err != nil {
+				t.Fatalf("a refused Destroy deleted the review branch: %v", err)
+			}
+			if _, err := os.Lstat(ws); err != nil {
+				t.Fatalf("a refused Destroy removed what is at the fork's name: %v", err)
+			}
+			if !pathExists(kept) {
+				t.Fatal("a refused Destroy deleted a file through a link")
+			}
+		})
+	}
+}
+
+// What is made at a fork's name once its workspace moved away goes only if it holds nothing: a link
+// goes and what it points at stays, a shell of empty folders goes, and a folder with a file stays,
+// with the fork's records, and Destroy names the command that deletes it.
+func TestDestroyClearsTheNameOnlyOfWhatHoldsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		make func(ws, elsewhere string) error
+		kept string
+	}{
+		{"link", func(ws, elsewhere string) error { return os.Symlink(elsewhere, ws) }, ""},
+		{"shell", func(ws, _ string) error { return os.MkdirAll(filepath.Join(ws, ".git", "objects"), 0o755) }, ""},
+		{"file", func(ws, _ string) error {
+			if err := os.MkdirAll(filepath.Join(ws, ".git"), 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(ws, ".git", "index.lock"), nil, 0o644)
+		}, filepath.Join(".git", "index.lock")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := filepath.Join(t.TempDir(), "project")
+			if err := os.MkdirAll(repo, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			unlock, err := LockState(repo, "gone")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+			if err := WriteWorkerContinue(repo, "gone", "coop fork gone --loop -d"); err != nil {
+				t.Fatal(err)
+			}
+			note := filepath.Join(StateDir(repo), "gone.continue")
+			elsewhere := t.TempDir()
+			outside := filepath.Join(elsewhere, "kept.txt")
+			if err := os.WriteFile(outside, []byte("kept\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ws := Workspace(repo, "gone")
+			if err := os.MkdirAll(Home(repo), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.make(ws, elsewhere); err != nil {
+				t.Fatal(err)
+			}
+			err = Destroy(repo, "gone", nil)
+			if !pathExists(outside) {
+				t.Fatal("Destroy deleted a file through a link at the fork's name")
+			}
+			if tc.kept != "" {
+				if err == nil || !strings.Contains(err.Error(), "coop fork rm gone --force") {
+					t.Fatalf("Destroy = %v, want a refusal naming coop fork rm gone --force", err)
+				}
+				if !pathExists(filepath.Join(ws, tc.kept)) || !pathExists(note) {
+					t.Fatal("Destroy deleted files made at the fork's name, or the fork's records")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(ws); !os.IsNotExist(err) {
+				t.Fatalf("Destroy left something at the fork's name: %v", err)
+			}
+			if pathExists(note) {
+				t.Fatal("Destroy kept the fork's continue note")
+			}
+		})
 	}
 }

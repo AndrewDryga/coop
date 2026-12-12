@@ -82,7 +82,7 @@ func TestIsolatedDestroyPreservesUnownedParentReviewRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Destroy(repo, identity.Name); err != nil {
+	if err := Destroy(repo, identity.Name, pinnedWorkspace(t, repo, identity.Name)); err != nil {
 		t.Fatal(err)
 	}
 	after, err := ObserveGit(t.Context(), repo, "rev-parse", "refs/heads/review/"+identity.Name)

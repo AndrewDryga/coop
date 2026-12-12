@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,17 +20,29 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// RecoverOrphanedGenerationLocked removes only the exact host generation left by a crash after
-// workspace destruction. The caller holds LockState(repo,name). Any surviving worker, sandbox,
-// session reservation, task authority, land journal, or review branch makes the state ambiguous
-// and therefore non-recoverable without its owning workflow.
+// RecoverOrphanedGenerationLocked removes the exact host generation of a fork whose workspace is
+// gone or a shell of empty folders (forkspace.WorkspaceGone), as a crash or an interrupted removal
+// leaves it, with the shell and every other record of the fork. The caller holds
+// LockState(repo,name) and removes the lock file after it. Any surviving worker, sandbox, session
+// reservation, task authority, land journal, or review branch makes the state ambiguous and
+// therefore non-recoverable without its owning workflow. A shell no generation claims is removed
+// with the name's other records unless a box is on record for it, and reports false.
 func RecoverOrphanedGenerationLocked(repo, name string, force bool) (bool, error) {
-	if pathExists(forkspace.Workspace(repo, name)) {
+	if !forkspace.WorkspaceGone(repo, name) {
 		return false, nil
 	}
 	identity, ok, err := forkspace.ReadGeneration(repo, name)
-	if err != nil || !ok {
+	if err != nil {
 		return false, err
+	}
+	if !ok {
+		if !forkspace.WorkspaceShell(repo, name) {
+			return false, nil
+		}
+		if err := refuseForkBoxes(repo, name, false); err != nil {
+			return false, err
+		}
+		return false, forkspace.RemoveRemainsLocked(repo, name, forkspace.Identity{})
 	}
 	if err := CheckWorkerStateFormat(repo, name); err != nil {
 		return false, err
@@ -52,6 +66,11 @@ func RecoverOrphanedGenerationLocked(repo, name string, force bool) (bool, error
 	if err := forkspace.RequireNoForkExecutionsLocked(repo, identity); err != nil {
 		return false, err
 	}
+	// A tree an interrupted removal of this fork left in the staging folder is its own, and the name
+	// check below refuses one.
+	if _, err := forkspace.PurgeStagedDiscards(repo, name); err != nil {
+		return false, err
+	}
 	if err := forkspace.RequireForkNameAvailable(repo, name); err != nil {
 		return false, err
 	}
@@ -68,7 +87,7 @@ func RecoverOrphanedGenerationLocked(repo, name string, force bool) (bool, error
 			return false, fmt.Errorf("return the missing fork's canonical assignments: %w", err)
 		}
 	}
-	if err := forkspace.RemoveLeftoverRecordsLocked(repo, name, identity); err != nil {
+	if err := forkspace.RemoveRemainsLocked(repo, name, identity); err != nil {
 		return false, err
 	}
 	if err := forkspace.RemoveGenerationIfMatchesLocked(repo, identity); err != nil {
@@ -86,8 +105,9 @@ func RecoverOrphanedGenerationLocked(repo, name string, force bool) (bool, error
 // Unless force, a service with a writable bind can still write to the fork until it is gone, and
 // the fork's own work was checked before its services stopped: so a teardown that failed keeps the
 // fork, and so does work found in it once they stopped. The caller holds the fork's lifecycle lock.
-// With force the removal goes ahead after the warnings, as the operator asked.
-func DestroyFork(rt runtime.Runtime, repo, name string, force bool, exposedRoots ...string) error {
+// With force the removal goes ahead after the warnings, as the operator asked. pinned is the
+// workspace's FileInfo from forkspace.Pin, which forkspace.Destroy requires to be the folder it moves.
+func DestroyFork(rt runtime.Runtime, repo, name string, pinned os.FileInfo, force bool, exposedRoots ...string) error {
 	if err := forkspace.RefuseImmutablePrimaryMutation(forkspace.Workspace(repo, name)); err != nil {
 		return err
 	}
@@ -107,7 +127,7 @@ func DestroyFork(rt runtime.Runtime, repo, name string, force bool, exposedRoots
 		}
 		ui.Warn("fork %s: some of its approvals could not be retired (%v); deleting it anyway", name, err)
 	}
-	return forkspace.Destroy(repo, name)
+	return forkspace.Destroy(repo, name, pinned)
 }
 
 // teardownRuntime detects the container runtime before a fork's teardown. Fork commands start with
@@ -493,42 +513,8 @@ func (c *Control) ForkRm(args []string) (int, error) {
 	if err := forkspace.RefuseImmutablePrimaryMutation(ws); err != nil {
 		return 1, err
 	}
-	if !pathExists(ws) {
-		orphanedIdentity, orphaned, generationErr := forkspace.ReadGeneration(repo, name)
-		if generationErr != nil {
-			return 1, fmt.Errorf("read missing fork %q generation state: %w", name, generationErr)
-		}
-		if !orphaned {
-			return 2, NoSuchFork(name)
-		}
-		if err := c.destroyGate("Remove orphaned fork state "+name, hasYes(args)); err != nil {
-			return ui.DeclineExit(err), ForkCancelled(err, "coop fork rm", "Its state was kept.")
-		}
-		if !hasYes(args) {
-			ui.Note("") // an answered question is a section of its own; --yes asked nothing
-		}
-		unlock, err := forkspace.LockState(repo, name)
-		if err != nil {
-			return -1, err
-		}
-		currentIdentity, stillOrphaned, currentErr := forkspace.ReadGeneration(repo, name)
-		if currentErr != nil || !stillOrphaned || currentIdentity != orphanedIdentity {
-			unlock()
-			return 1, errors.Join(currentErr, fmt.Errorf("orphaned fork %q changed while awaiting confirmation", name))
-		}
-		recovered, recoverErr := RecoverOrphanedGenerationLocked(repo, name, force)
-		if recovered && recoverErr == nil {
-			forkspace.RemoveLockLocked(repo, name)
-		}
-		unlock()
-		if recoverErr != nil {
-			return 1, fmt.Errorf("recover missing fork %q: %w", name, recoverErr)
-		}
-		if !recovered {
-			return 2, NoSuchFork(name)
-		}
-		ui.OK("Removed leftover state for fork %s", name)
-		return 0, nil
+	if forkspace.WorkspaceGone(repo, name) {
+		return c.removeForkRemains(repo, name, force, hasYes(args))
 	}
 	handle, originalWS, err := forkspace.Pin(ws)
 	if err != nil {
@@ -536,8 +522,9 @@ func (c *Control) ForkRm(args []string) (int, error) {
 	}
 	defer handle.Close()
 	// This early check avoids offering a destructive prompt for a known session-owned fork.
-	// It is advisory only: the final check under LockState is the deletion authority.
-	if err := forkspace.RequireForkNameAvailable(repo, name); err != nil {
+	// It is advisory only: the final check under LockState is the deletion authority. A tree left
+	// in the staging folder under this name is not checked: it is the fork's own, which rm removes.
+	if err := forkspace.RequireNoNameReservation(repo, name); err != nil {
 		return 1, err
 	}
 	// A running loop has the worktree bind-mounted RW; deleting it would orphan the worker +
@@ -546,6 +533,9 @@ func (c *Control) ForkRm(args []string) (int, error) {
 	needsStop := forkspace.NeedsStop(repo, name)
 	if needsStop && !force {
 		return 1, fmt.Errorf("fork %q is running or awaiting cleanup — stop it first: coop fork stop %s (or use --force)", name, name)
+	}
+	if err := refuseForkBoxes(repo, name, needsStop); err != nil {
+		return 1, err
 	}
 	initialUnmerged, initialDirty := ForkUnmerged(repo, ws), ForkWorktreeClean(ws) != nil
 	if err := ForkRmSafe(initialUnmerged, initialDirty, force); err != nil {
@@ -613,7 +603,13 @@ func (c *Control) ForkRm(args []string) (int, error) {
 	if err := ForkRmSafe(currentUnmerged, currentDirty, force); err != nil {
 		return 1, fmt.Errorf("fork %q changed while awaiting confirmation: %w", name, err)
 	}
+	if _, err := forkspace.PurgeStagedDiscards(repo, name); err != nil {
+		return 1, err
+	}
 	if err := forkspace.RequireForkNameAvailable(repo, name); err != nil {
+		return 1, err
+	}
+	if err := refuseForkBoxes(repo, name, false); err != nil {
 		return 1, err
 	}
 	identity, hasGenerationNow, err := forkspace.ReadGeneration(repo, name)
@@ -628,9 +624,6 @@ func (c *Control) ForkRm(args []string) (int, error) {
 			return 1, err
 		} else if pendingLand {
 			return 1, fmt.Errorf("fork %q has an interrupted land journal — rerun 'coop fork merge %s' before removal", name, name)
-		}
-		if err := forkspace.RequireNoForkExecutionsLocked(repo, identity); err != nil {
-			return 1, fmt.Errorf("fork %q has sandbox activity: %w", name, err)
 		}
 		currentTaskState, err := tasks.ReadForkTaskStateSummary(repo, identity)
 		if err != nil {
@@ -648,7 +641,11 @@ func (c *Control) ForkRm(args []string) (int, error) {
 			}
 		}
 	}
-	if err := DestroyFork(c.rt, repo, name, force, box.ConfigExposureRoots(c.cfg)...); err != nil {
+	if err := DestroyFork(c.rt, repo, name, originalWS, force, box.ConfigExposureRoots(c.cfg)...); err != nil {
+		if forkspace.WorkspaceGone(repo, name) {
+			return 1, ui.CommandFailed("Fork "+name+" was only partly removed", err.Error(),
+				[2]string{"Finish removing it:", "coop fork rm " + name})
+		}
 		return 1, err
 	}
 	if hasGenerationNow {
@@ -659,6 +656,110 @@ func (c *Control) ForkRm(args []string) (int, error) {
 	forkspace.RemoveLockLocked(repo, name)
 	ui.OK("Deleted fork %s", name)
 	return 0, nil
+}
+
+// removeForkRemains is coop fork rm for a fork whose folder is gone or is a shell of empty folders
+// (forkspace.WorkspaceGone), as a removal that stopped partway leaves it: it removes the shell and
+// every record of the fork, its generation included, or refuses and names what keeps them.
+func (c *Control) removeForkRemains(repo, name string, force, yes bool) (int, error) {
+	identity, hasGeneration, err := forkspace.ReadGeneration(repo, name)
+	if err != nil {
+		return 1, fmt.Errorf("read missing fork %q generation state: %w", name, err)
+	}
+	if !hasGeneration && !forkspace.HasRemains(repo, name) {
+		return 2, NoSuchFork(name)
+	}
+	needsStop := forkspace.NeedsStop(repo, name)
+	if needsStop && !force {
+		return 1, fmt.Errorf("fork %q is running or awaiting cleanup — stop it first: coop fork stop %s (or use --force)", name, name)
+	}
+	if err := refuseForkBoxes(repo, name, needsStop); err != nil {
+		return 1, err
+	}
+	if err := c.destroyGate("Remove orphaned fork state "+name, yes); err != nil {
+		return ui.DeclineExit(err), ForkCancelled(err, "coop fork rm", "Its state was kept.")
+	}
+	if !yes {
+		ui.Note("") // an answered question is a section of its own; --yes asked nothing
+	}
+	if needsStop {
+		if code, err := c.StopBeforeDestroy(name); err != nil {
+			return code, err
+		}
+		ui.Note("")
+	}
+	unlock, err := forkspace.LockState(repo, name)
+	if err != nil {
+		return -1, err
+	}
+	defer unlock()
+	current, stillBound, err := forkspace.ReadGeneration(repo, name)
+	if err != nil || stillBound != hasGeneration || current != identity || !forkspace.WorkspaceGone(repo, name) {
+		return 1, errors.Join(err, fmt.Errorf("orphaned fork %q changed while awaiting confirmation", name))
+	}
+	if forkspace.NeedsStop(repo, name) {
+		return 1, fmt.Errorf("fork %q started while awaiting confirmation — stop it first: coop fork stop %s", name, name)
+	}
+	if err := refuseForkBoxes(repo, name, false); err != nil {
+		return 1, err
+	}
+	if hasGeneration {
+		recovered, err := RecoverOrphanedGenerationLocked(repo, name, force)
+		if err != nil {
+			return 1, fmt.Errorf("recover missing fork %q: %w", name, err)
+		}
+		if !recovered {
+			return 2, NoSuchFork(name)
+		}
+	} else if err := forkspace.RemoveRemainsLocked(repo, name, forkspace.Identity{}); err != nil {
+		return 1, fmt.Errorf("remove what is left of fork %q: %w", name, err)
+	}
+	forkspace.RemoveLockLocked(repo, name)
+	ui.OK("Removed leftover state for fork %s", name)
+	return 0, nil
+}
+
+// refuseForkBoxes refuses to remove fork name while Coop has a box of it on record: one bound to the
+// fork, of any generation, or one whose folder is the fork's. Such a box can write into the folder
+// while it goes. The refusal names each box with the command that stops it. stopping says the
+// removal stops the fork's loop first (rm --force), which ends the loop's own boxes.
+func refuseForkBoxes(repo, name string, stopping bool) error {
+	observations, problems := forkspace.Executions(repo)
+	if len(problems) > 0 {
+		return fmt.Errorf("fork %q: Coop could not read its record of running boxes: %w", name, errors.Join(problems...))
+	}
+	ws := forkspace.Workspace(repo, name)
+	var boxes []forkspace.ExecutionObservation
+	for _, observation := range observations {
+		record := observation.Record
+		if (record.Fork == nil || record.Fork.Name != name) && filepath.Clean(record.Workspace) != ws ||
+			stopping && record.Kind == forkspace.ExecutionForkLoop {
+			continue
+		}
+		boxes = append(boxes, observation)
+	}
+	if len(boxes) == 0 {
+		return nil
+	}
+	headline, cause := "Fork "+name+" has a stopped box left to clean up", "Coop deletes a fork only once its boxes are gone."
+	switch {
+	case slices.ContainsFunc(boxes, func(o forkspace.ExecutionObservation) bool { return o.Running }):
+		headline, cause = "Fork "+name+" is still running", "Its agent has a box open, and deleting the fork would remove the files under it."
+	case slices.ContainsFunc(boxes, func(o forkspace.ExecutionObservation) bool { return !o.Stale }):
+		headline, cause = "Coop cannot tell whether fork "+name+" is still running", "It has a box Coop cannot check."
+	}
+	rows := make([][2]string, len(boxes))
+	for i, observation := range boxes {
+		label := ui.Continuation
+		switch {
+		case i == 0 && len(boxes) == 1:
+			label = "Stop it:"
+		case i == 0:
+			label = "Stop them:"
+		}
+		rows[i] = [2]string{label, "coop stop " + forkspace.ShortExecutionID(observation.Record.ID, observations)}
+	}
+	return ui.CommandFailed(headline, cause, rows...)
 }
 
 // ForkPath prints a fork's filesystem path (for `cd "$(coop fork path <name>)"` and the

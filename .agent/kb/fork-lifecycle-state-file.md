@@ -2,7 +2,7 @@
 name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
-sources: [internal/forkspace/state_root.go, internal/forkspace/loop_background.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
+sources: [internal/forkspace/state_root.go, internal/forkspace/loop_background.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
 updated: 2026-12-11
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
@@ -299,6 +299,36 @@ when `stopForkServices` returned a failure, and runs `ForkWorktreeClean` (recurs
 populated submodules) once more before `forkspace.Destroy`. Merge's `destroyLandedFork` keeps its
 own after-teardown `validateRemoval` and treats teardown as best effort.
 
+**Removal moves the workspace off its name first, and an empty shell counts as gone.**
+`forkspace.Destroy(repo, name, pinned)` renames the pinned workspace into `.discarding`
+(`StageWorkspaceDiscardLocked`, which refuses a workspace replaced since the pin) before it deletes
+anything, the parent's `review/<name>` branch included; rm, `--fresh` and merge pass the
+`forkspace.Pin` info they checked, and sessionsvc, which stages first itself, passes nil. On NFS,
+SMB and exFAT the no-replace rename answers EINVAL, ENOTSUP or ENOSYS, and staging falls back to a
+plain rename to the random staged name (`renameIntoStaging`; `renameNoReplace` is the test seam).
+`clearWorkspaceName` then handles what was made at the name after the move: a link is unlinked
+through the forks folder's handle, a shell is removed, and anything else is kept and reported with
+`coop fork rm <name> --force`. `RemoveRemainsLocked` purges the staged tree, removes an empty forks
+folder, the fork's git view (keyed by the resolved forks folder path, so it is found with the
+workspace gone) and the fork's records; the caller removes the generation record and the lock last.
+Things write into a fork's `.git` without its lifecycle lock: a `coop status` or `coop fork ls`
+read runs `git status` through the git view with `GIT_INDEX_FILE` on the real index, which can
+create `index.lock`, and a box's bind mount can make a removed path again. A delete in place that
+such a writer stopped partway left a folder at the name (an owner's case: one empty `.git`) with
+every record kept, which no command could finish. `WorkspaceShell` is a bounded no-follow walk that
+accepts folders only; `WorkspaceGone` (missing or a shell) sends `coop fork rm` to
+`removeForkRemains`, and `coop fork <name>` treats it as no fork (`existed`, the recovery under the
+lock, `forkBoundaryMode`). `RecoverOrphanedGenerationLocked` accepts a shell and purges the name's
+staged trees before `RequireForkNameAvailable`, which refuses them and names `coop fork rm`; a
+shell no generation claims it removes unless a box is on record for it. rm's early check is
+`RequireNoNameReservation` only, and under the lock it purges the name's staged trees before
+`RequireForkNameAvailable`, so it finishes an earlier discard. A shell is removed by `rmdir` only,
+so a file that appears in it fails the removal instead of going. `refuseForkBoxes` refuses rm
+before its question while any execution names the fork (any generation) or its folder, and names
+`coop stop <id>` for each, with the unique prefix `forkspace.ShortExecutionID` that coop stop's own
+rows use; with `--force` on a fork that needs a stop it leaves the loop's own `fork-loop` records to
+`StopBeforeDestroy`.
+
 **Every fork record is written through the records folder's own handle.**
 `forkspace.OpenStateRoot(repo, sub, create)` opens the records folder, or a folder below it (several
 components), by descriptor without
@@ -385,6 +415,14 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-11 — `coop fork rm` left an empty `.git` folder and every record after a deletion that
+  stopped partway. `Destroy` now renames the workspace off its name first, a folder of empty folders
+  counts as gone, and rm refuses while a box of the fork is on record (task
+  2026-12-11-make-coop-fork-rm-remove-a-fork-completely-no-le). Review fixes: `Destroy` takes the
+  caller's pin and drops the review branch only after the stage, staging falls back to a plain
+  rename where no-replace is unsupported, a link at the name goes without its target and files made
+  there are kept, `coop fork <name>` treats a shell as no fork, and rm finishes the name's staged
+  trees.
 - 2026-12-11 — added the background-loop section (`coop loop -d`): execution record, not a pid file.
 - 2026-11-29 — measured task registry and projection readers on direct btrfs; locked the three
   pending-review scans and their writers, recorded by-name owners, immutable assignment indexes,

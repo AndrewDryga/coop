@@ -1623,6 +1623,11 @@ OPTIONS
   queue, and proposed tasks not yet imported are discarded. Tasks already
   imported into the project are kept.
 
+  While a box of the fork other than its background loop is open or waits
+  for cleanup, rm deletes nothing, even with --force, and names the coop stop
+  command for each box. A fork folder that holds only empty folders counts as
+  deleted, and rm removes it with the fork's records.
+
   Coop keeps each project's fork records until you delete its forks. With
   --gone, run from anywhere at a terminal (--yes does not replace a person), it
   lists the repositories that no longer exist and asks before removing their

@@ -483,6 +483,12 @@ they recorded is deleted with the fork. The task&#39;s <code>log.md</code> lists
 returned task&#39;s <code>state.md</code> no longer describes the discarded work as done. Check <code>coop fork ls</code> and
 <code>coop fork review</code> before you discard a fork. On <code>coop fork merge</code>, <code>--force</code> has a different
 effect, which <a href="#land-it">Land it</a> explains.</p>
+<p><code>--force</code> stops the fork&#39;s background loop, but any other box of the fork that is open or waits for
+cleanup, such as an editor session&#39;s, makes <code>rm</code> refuse even with <code>--force</code>. The refusal names the
+<code>coop stop</code> command for each box. A fork folder that holds nothing but empty folders counts as
+deleted: <code>rm</code> removes it with the fork&#39;s records, without <code>--force</code>, and <code>coop fork &lt;name&gt; &lt;target&gt;</code>
+makes a new fork in its place. A deletion first moves the fork&#39;s folder away from its name. If the
+deletion stops partway, run <code>coop fork rm &lt;name&gt;</code> again to finish it.</p>
 <p>co:op keeps each project&#39;s fork records in its private state until you delete the forks, so a
 repository you delete without <code>coop fork rm</code> leaves its records. To remove them, run this at a
 terminal, from any folder:</p>

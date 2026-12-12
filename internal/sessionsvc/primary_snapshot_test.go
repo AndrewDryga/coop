@@ -598,7 +598,7 @@ func TestNativeRemovalPreservesUnreservedPrimary(t *testing.T) {
 	if err = forkspace.RequireForkNameAvailable(repo, name); err != nil {
 		return
 	}
-	if err = forkspace.Destroy(repo, name); err == nil {
+	if err = forkspace.Destroy(repo, name, pinnedWorkspace(t, repo, name)); err == nil {
 		t.Fatal("native rm deleted an unreserved primary with unknown receipt")
 	}
 	if _, err = os.Stat(workspace); err != nil {

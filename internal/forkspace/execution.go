@@ -120,6 +120,27 @@ func (o ExecutionObservation) Path() string {
 	return filepath.Join(o.Record.registry, o.Record.ID+".json")
 }
 
+// ShortExecutionIDLength is how much of a box's ID Coop shows when no other box shares that prefix.
+const ShortExecutionIDLength = 8
+
+// ShortExecutionID is the shortest prefix of id, ShortExecutionIDLength characters or more, that no
+// other box in all shares: the ID that coop stop takes and Coop's rows and refusals show.
+func ShortExecutionID(id string, all []ExecutionObservation) string {
+	for n := ShortExecutionIDLength; n < len(id); n++ {
+		shared := false
+		for _, other := range all {
+			if other.Record.ID != id && strings.HasPrefix(other.Record.ID, id[:n]) {
+				shared = true
+				break
+			}
+		}
+		if !shared {
+			return id[:n]
+		}
+	}
+	return id
+}
+
 // executionFolder holds the project's execution records, in its fork records folder.
 const executionFolder = "executions"
 

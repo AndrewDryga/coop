@@ -1,11 +1,50 @@
 package forkspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
+
+// A filesystem without a rename that refuses to replace (NFS, SMB, exFAT) answers EINVAL, ENOTSUP or
+// ENOSYS, and staging moves the workspace with a plain rename there. Any other failure keeps it.
+func TestStageWorkspaceDiscardRenamesPlainlyWhereNoReplaceIsMissing(t *testing.T) {
+	t.Cleanup(func() { renameNoReplace = renameAtNoReplace })
+	for _, tc := range []struct {
+		err    error
+		staged bool
+	}{{unix.EINVAL, true}, {unix.ENOTSUP, true}, {unix.ENOSYS, true}, {unix.EXDEV, false}} {
+		t.Run(tc.err.Error(), func(t *testing.T) {
+			renameNoReplace = func(int, string, int, string) error { return tc.err }
+			repo, workspace := stagedFixture(t, "session-1")
+			handle, info, err := Pin(workspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer handle.Close()
+			staged, err := StageWorkspaceDiscardLocked(repo, "session-1", info)
+			if !tc.staged {
+				if !errors.Is(err, tc.err) || !pathExists(filepath.Join(workspace, "payload.bin")) {
+					t.Fatalf("stage = %q, %v; want %v and the workspace kept", staged, err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(workspace); !os.IsNotExist(err) {
+				t.Fatalf("the fork path still exists after staging: %v", err)
+			}
+			if !pathExists(filepath.Join(staged, "payload.bin")) {
+				t.Fatal("staging lost the workspace's files")
+			}
+		})
+	}
+}
 
 func stagedFixture(t *testing.T, name string) (string, string) {
 	t.Helper()

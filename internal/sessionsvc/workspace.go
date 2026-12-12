@@ -1267,7 +1267,7 @@ func applySessionWorkspaceDiscardLocked(plan WorkspaceDiscardPlan, validated *va
 	// Any services are already down: a job with a project runtime stops them before the discard,
 	// and other jobs never start them. So this only drops the fork's review ref and prunes an empty
 	// fork root.
-	if err := forkspace.Destroy(plan.Repo, plan.Name); err != nil {
+	if err := forkspace.Destroy(plan.Repo, plan.Name, nil); err != nil {
 		return fmt.Errorf("discard session workspace: %w", err)
 	}
 	if plan.Fork != nil {

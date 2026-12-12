@@ -266,7 +266,7 @@ func TestSessionWorkspaceCreateRemovesItsOwnersStaleReservationAfterRollbackCras
 	old := created.Fork
 	// Crash prefix from rollback: the workspace is already gone and generation retirement is
 	// durable, but reservation retirement never ran.
-	if err := forkspace.Destroy(repo, created.Name); err != nil {
+	if err := forkspace.Destroy(repo, created.Name, pinnedWorkspace(t, repo, created.Name)); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := forkspace.LockState(repo, created.Name)
@@ -603,7 +603,7 @@ func TestSessionWorkspaceDiscardReplaysEachAuthorityCleanupPrefix(t *testing.T) 
 			}
 			// Both real cleanup orders reach this point only after the workspace was staged and
 			// destroyed. Simulate a crash after the first authority record is retired.
-			if err := forkspace.Destroy(repo, created.Name); err != nil {
+			if err := forkspace.Destroy(repo, created.Name, pinnedWorkspace(t, repo, created.Name)); err != nil {
 				t.Fatal(err)
 			}
 			unlock, err := forkspace.LockState(repo, created.Name)
@@ -1020,3 +1020,13 @@ func planSessionWorkspaceDiscard(repo, workspace string, acceptDirty, acceptUnme
 
 // testWorkerGeneration stands for the generation a current worker record names.
 const testWorkerGeneration forkspace.Generation = "0123456789abcdef0123456789abcdef"
+
+// pinnedWorkspace is fork name's workspace as forkspace.Pin sees it, for a Destroy that deletes it.
+func pinnedWorkspace(t *testing.T, repo, name string) os.FileInfo {
+	t.Helper()
+	info, err := os.Lstat(forkspace.Workspace(repo, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info
+}

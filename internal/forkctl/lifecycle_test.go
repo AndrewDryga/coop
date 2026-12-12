@@ -50,11 +50,11 @@ func TestDestroyForkKeepsAForkWhoseApprovalsCannotBeRetired(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = DestroyFork(runtime.Runtime{}, repo, "held", false)
+	err = DestroyFork(runtime.Runtime{}, repo, "held", pinnedWorkspace(t, repo, "held"), false)
 	if err == nil || !strings.Contains(err.Error(), "fork held was kept: Coop could not retire its approvals") || !pathExists(ws) {
 		t.Fatalf("DestroyFork = %v, workspace kept %v; want the fork kept for a retry", err, pathExists(ws))
 	}
-	if err := DestroyFork(runtime.Runtime{}, repo, "held", true); err != nil || pathExists(ws) {
+	if err := DestroyFork(runtime.Runtime{}, repo, "held", pinnedWorkspace(t, repo, "held"), true); err != nil || pathExists(ws) {
 		t.Fatalf("forced DestroyFork = %v, workspace left %v; want it removed anyway", err, pathExists(ws))
 	}
 }
@@ -272,7 +272,7 @@ func TestForkRmDoesNotRetireMissingWorkspaceWithAnotherGenerationReserved(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := forkspace.Destroy(repo, "missing-owned"); err != nil {
+	if err := forkspace.Destroy(repo, "missing-owned", pinnedWorkspace(t, repo, "missing-owned")); err != nil {
 		t.Fatal(err)
 	}
 	older := forkspace.Identity{Name: "missing-owned", Generation: forkspace.Generation(strings.Repeat("a", 32))}
@@ -1018,7 +1018,7 @@ func TestForkLifecycle(t *testing.T) {
 	}
 
 	// DestroyFork removes the workspace and the review ref.
-	if err := DestroyFork(runtime.Runtime{}, repo, "perf", false); err != nil {
+	if err := DestroyFork(runtime.Runtime{}, repo, "perf", pinnedWorkspace(t, repo, "perf"), false); err != nil {
 		t.Fatalf("DestroyFork: %v", err)
 	}
 	if pathExists(ws) {
@@ -1230,7 +1230,7 @@ func TestDestroyForkStopsServicesBeforeRemovingTheWorktree(t *testing.T) {
 	}
 
 	// The compose file is uncommitted work, which only a forced removal deletes.
-	if err := DestroyFork(runtime.Runtime{Name: "stubruntime"}, repo, "svc", true); err != nil {
+	if err := DestroyFork(runtime.Runtime{Name: "stubruntime"}, repo, "svc", pinnedWorkspace(t, repo, "svc"), true); err != nil {
 		t.Fatalf("DestroyFork: %v", err)
 	}
 
@@ -1271,7 +1271,7 @@ func TestRecoverOrphanedGenerationAfterWorkspaceDestroy(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Simulate process death after Destroy completed but before generation cleanup.
-	if err := forkspace.Destroy(repo, "orphaned"); err != nil {
+	if err := forkspace.Destroy(repo, "orphaned", pinnedWorkspace(t, repo, "orphaned")); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err = forkspace.LockState(repo, "orphaned")
@@ -1341,7 +1341,7 @@ func TestRecoverOrphanedGenerationReturnsHeldTasksOnlyWithForce(t *testing.T) {
 	if err := assignment.Lease.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if err := forkspace.Destroy(repo, "vanished"); err != nil {
+	if err := forkspace.Destroy(repo, "vanished", pinnedWorkspace(t, repo, "vanished")); err != nil {
 		t.Fatal(err)
 	}
 

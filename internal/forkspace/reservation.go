@@ -239,8 +239,13 @@ func RequireForkNameAvailable(repo, name string) error {
 		return err
 	}
 	if len(staged) != 0 {
-		return fmt.Errorf("fork %s is still being discarded at %s — finish that discard before reusing the name", name, staged[0])
+		return fmt.Errorf("fork %s is still being discarded at %s — finish it: coop fork rm %s", name, staged[0], name)
 	}
+	return RequireNoNameReservation(repo, name)
+}
+
+// RequireNoNameReservation reports a session reservation of any generation that claims fork name.
+func RequireNoNameReservation(repo, name string) error {
 	records, problems := WorkspaceReservations(repo)
 	if len(problems) != 0 {
 		return errors.Join(problems...)
