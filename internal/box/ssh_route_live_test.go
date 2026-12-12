@@ -181,10 +181,16 @@ exit 0
 	if got := attempts["approved"]; !strings.Contains(got, "Permission denied (publickey)") || strings.Contains(got, "coop: the gateway") {
 		t.Errorf("ssh to the approved github.com did not reach GitHub:\n%s", got)
 	}
-	for _, label := range []string{"unapproved", "private", "literal"} {
+	for _, label := range []string{"unapproved", "private"} {
 		if got := attempts[label]; !strings.Contains(got, "exit=255") || !strings.Contains(got, "coop: the gateway refused or could not reach") {
 			t.Errorf("the %s attempt was not refused by the gateway:\n%s", label, got)
 		}
+	}
+	// coop net blocked takes only a name, so the box's proxy answers an address with the by-name line;
+	// socat's CONNECT error carries the gateway's own refusal.
+	if got := attempts["literal"]; !strings.Contains(got, "exit=255") || !strings.Contains(got, "CONNECT 140.82.112.3:22: coop: SSH hosts are reached by name") ||
+		!strings.Contains(got, "coop: SSH hosts are reached by name, as listed under box.ssh.") {
+		t.Errorf("the literal attempt was not refused by the gateway:\n%s", got)
 	}
 
 	record, err := store.Execution(registered.ID)

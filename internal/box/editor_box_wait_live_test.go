@@ -359,11 +359,28 @@ func requireLiveBoxWait(t *testing.T) {
 	if os.Getenv("COOP_NETWORK_TRIAL_STATE") == "" {
 		t.Skip("requires make network-runtime-e2e: a local Docker daemon, this host's network setup and a signed-in Claude")
 	}
-	cmd := exec.Command(liveCoop(t), "credentials")
+	// The plain listing prints a Claude heading with no accounts too, so read the JSON.
+	cmd := exec.Command(liveCoop(t), "credentials", "--json")
 	cmd.Env = liveCoopEnv()
-	if out, err := cmd.Output(); err != nil || !strings.Contains(string(out), "Claude\n") {
-		t.Skip("this suite's editor box wait needs a signed-in Claude on this host")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("coop credentials --json: %v", err)
 	}
+	var listed struct {
+		Agents []struct {
+			Agent    string            `json:"agent"`
+			Accounts []json.RawMessage `json:"accounts"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal(out, &listed); err != nil {
+		t.Fatalf("coop credentials --json: %v\n%s", err, out)
+	}
+	for _, agent := range listed.Agents {
+		if agent.Agent == "claude" && len(agent.Accounts) > 0 {
+			return
+		}
+	}
+	t.Skip("this suite's editor box wait needs a signed-in Claude on this host")
 }
 
 // New build files: the thread says what to run, a prompt waits with no answer, coop build lets it move.
