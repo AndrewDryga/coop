@@ -3,7 +3,7 @@ name: signoff-scope-is-run-anchored
 description: the signoff reviews a run-anchored folder-diff subject list — re-anchor the baseline ONLY on a receipt-consistent round, or reworked reopens silently escape the next review
 subsystem: loop
 sources: [internal/loop/loop.go, internal/cli/loop_cmd.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/pending_review_end.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
-updated: 2026-11-29
+updated: 2026-12-11
 ---
 
 The signoff pass does NOT review all of `99_done/` (that dir holds every prior run's history until a
@@ -186,6 +186,37 @@ other tasks were still actionable (a resumed review parks with unrelated work wa
 says the queue drained). A resolved decision from an earlier block is replaced rather than shown as
 the action for a different block; prior reasoning belongs in the task log.
 
+A round whose prompt does not fit one box argument runs in parts, one reviewer after another
+(`reviewParts`, review-prompt-fits-one-argument.md). The round's subject list is fixed when the
+round starts; a completion during the round is reviewed after it. Before each part,
+`BeginPendingReviewRound` marks EVERY subject the round has not reviewed yet as started in this
+round, not only the part's, and returns the HEAD that part reviews; the parts are split again from
+those subjects at that HEAD, which a writable reviewer may have moved. Each part is a round on fewer
+subjects: its receipt is validated against the part's IDs alone, so a reviewer reopens only its own
+tasks, and it runs the reopen, clear or verify, cohort reload, audit drop and
+`reviewBaselineAfterVerdict` steps for its own subjects. The round's outcome and its count toward
+the cap are decided once, after the last part, over every task any part reopened: the reopen
+summary prints once, the cap parks them all, and the work loop never runs between parts. A soft
+stop is honored after a part's verdict is applied; a failed part stops the run with the earlier
+parts' verdicts applied and the rest still pending.
+
+On the next start, `pendingSignoffStartRound` also reports whether a `signoff_pending` subject was
+started at the start round. Then the work loop is skipped until that round's remaining parts ran
+(`finishStartedRound`), and the round's reopened set starts with the cohort's `reopened` subjects of
+that round (`pendingReopenedInRound`). Reworked first, those tasks would be reviewed again within
+the same round (rework keeps their `Round` with `RoundStarted` false) and get a round the cap never
+counts; without the stored reopens, a resumed last part that reopens nothing reads as accepted and
+the earlier reopens are never worked. The resumed run cannot tell how many parts the stopped run
+had, so its banners say `Remaining part 1 of 2` and its prompts say the round started in an earlier
+run. Final verification splits the same way, reading its change set again before each part. A
+failed part leaves it and the later parts `verify_pending`, and the round's outcome is still
+decided over what the parts that ran reopened: decided only on success, a completion another
+session landed meanwhile sent the loop back to round 1 with those reopens, a round the cap never
+counted. Only a stage whose every part was accepted clears `verificationFailed`. A task whose
+accepted commit changed while a part ran goes back to its signoff before the later parts run. End
+to end in `internal/cli/scripted_loop_review_parts_process_e2e_test.go`; the resume decision in
+`TestPendingSignoffResumeFinishesARoundStoppedBetweenItsParts`.
+
 A subject whose task sits in `50_blocked/` (parked by the cap, or blocked by its worker during
 rework) keeps its pending record, but `LoadPendingReviews` returns it in `Parked`, outside the
 cohort: no review can run on it until a person unblocks it. Counting it as an unsettled subject once
@@ -287,6 +318,10 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-12-11 — a round that does not fit one prompt runs in parts: every unreviewed subject marked
+  started before each part, a receipt per part, one outcome per round, and a resumed run finishes a
+  started round before working its reopens; verification decides the round even after a failed
+  part (task 2026-11-27-review-a-cohort-too-large-for-one-prompt-in-seve).
 - 2026-11-29 — reserved-only queues no longer bypass a completed batch's signoff; scoped rework
   and the review verdict preserve foreign reservations and review failure status.
 - 2026-11-29 — audit rework preserves endpoint provenance in merge decisions; mixed legacy and

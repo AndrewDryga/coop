@@ -2,6 +2,7 @@ package loop
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,9 +74,10 @@ func TestPendingSignoffStartRoundPreservesPersistedProgress(t *testing.T) {
 		name    string
 		records []tasks.PendingReviewRecord
 		want    int
+		started bool
 	}{
 		{name: "new cohort", want: 1},
-		{name: "interrupted started round", records: []tasks.PendingReviewRecord{{Phase: tasks.PendingReviewSignoff, Round: 2, RoundStarted: true}}, want: 2},
+		{name: "interrupted started round", records: []tasks.PendingReviewRecord{{Phase: tasks.PendingReviewSignoff, Round: 2, RoundStarted: true}}, want: 2, started: true},
 		{name: "reopened completed round", records: []tasks.PendingReviewRecord{{Phase: tasks.PendingReviewReopened, Round: 2}}, want: 3},
 		{name: "highest round controls", records: []tasks.PendingReviewRecord{
 			{Phase: tasks.PendingReviewSignoff, Round: 1, RoundStarted: true},
@@ -84,10 +86,49 @@ func TestPendingSignoffStartRoundPreservesPersistedProgress(t *testing.T) {
 		{name: "verification only", records: []tasks.PendingReviewRecord{{Phase: tasks.PendingReviewVerify, Round: 2}}, want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := pendingSignoffStartRound(tasks.PendingReviewCohort{Subjects: tc.records}); got != tc.want {
-				t.Fatalf("start round = %d, want %d", got, tc.want)
+			if got, started := pendingSignoffStartRound(tasks.PendingReviewCohort{Subjects: tc.records}); got != tc.want || started != tc.started {
+				t.Fatalf("start round = %d, started %t; want %d, started %t", got, started, tc.want, tc.started)
 			}
 		})
+	}
+}
+
+// A run that stopped between the parts of round 2 left the earlier parts' tasks reopened or
+// accepted and the later parts' tasks started in round 2. The next run finishes round 2 before it
+// works the reopened tasks, and the round's outcome counts them. Without the started subjects the
+// round was finished, and its reopened tasks are worked before round 3 as always.
+func TestPendingSignoffResumeFinishesARoundStoppedBetweenItsParts(t *testing.T) {
+	record := func(id string, phase tasks.PendingReviewPhase, round int, started bool) tasks.PendingReviewRecord {
+		return tasks.PendingReviewRecord{Task: tasks.TaskInstance{Ref: tasks.TaskRef{ID: id}}, Phase: phase, Round: round, RoundStarted: started}
+	}
+	earlier := []tasks.PendingReviewRecord{
+		record("a-reopened-in-round-1", tasks.PendingReviewReopened, 1, false),
+		record("b-reopened-by-part-1", tasks.PendingReviewReopened, 2, false),
+		record("c-accepted-by-part-1", tasks.PendingReviewVerify, 2, false),
+		record("d-reopened-by-part-1", tasks.PendingReviewReopened, 2, false),
+	}
+	stopped := tasks.PendingReviewCohort{Subjects: append(slices.Clone(earlier),
+		record("e-in-part-2", tasks.PendingReviewSignoff, 2, true),
+		record("f-in-part-3", tasks.PendingReviewSignoff, 2, true))}
+	if round, started := pendingSignoffStartRound(stopped); round != 2 || !started {
+		t.Fatalf("a round stopped between parts resumes at round %d, started %t; want round 2, started", round, started)
+	}
+	if got := pendingReopenedInRound(stopped, 2); !slices.Equal(got, []string{"b-reopened-by-part-1", "d-reopened-by-part-1"}) {
+		t.Fatalf("the resumed round counts %v as reopened; want the two tasks its earlier parts reopened", got)
+	}
+
+	finished := tasks.PendingReviewCohort{Subjects: earlier}
+	if round, started := pendingSignoffStartRound(finished); round != 3 || started {
+		t.Fatalf("a finished round 2 resumes at round %d, started %t; want round 3, not started", round, started)
+	}
+
+	// A round in one part that stopped during its review: the same round, with nothing reopened.
+	onePart := tasks.PendingReviewCohort{Subjects: []tasks.PendingReviewRecord{
+		record("a-in-the-round", tasks.PendingReviewSignoff, 1, true),
+		record("b-in-the-round", tasks.PendingReviewSignoff, 1, true),
+	}}
+	if round, started := pendingSignoffStartRound(onePart); round != 1 || !started || pendingReopenedInRound(onePart, 1) != nil {
+		t.Fatalf("a one-part round resumes at round %d, started %t, reopened %v", round, started, pendingReopenedInRound(onePart, 1))
 	}
 }
 

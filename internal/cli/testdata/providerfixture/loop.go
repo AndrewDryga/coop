@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -111,7 +112,8 @@ func validateLoopResult(index int, stage, result string) error {
 			result == "reopen-authentication" || result == "reopen-wait" ||
 			result == "reopen-corrected" || result == "malformed-review" || result == "malformed-review-corrected" ||
 			result == "complete-extra" || result == "background-drained-review" || result == "background-drained-review-host-completion" ||
-			result == "background-timeout-review" || isCodexReviewWrapperResult(result) {
+			result == "background-timeout-review" || isCodexReviewWrapperResult(result) ||
+			loopReviewPartsResult(result) || result == "reopen-outside-part" {
 			return nil
 		}
 	default:
@@ -167,6 +169,11 @@ func consumeLoopAttempt(root, provider string, providerArgv []string, plan loopS
 	if err := verifyLoopPrompt(attempt.Stage, taskID, provider, providerArgv); err != nil {
 		return loopAttempt{}, err
 	}
+	// One parts attempt answers every part of a review stage up to the part that names its task, so
+	// a scenario does not depend on how many parts the prompt sizes give.
+	if loopReviewPartsResult(attempt.Result) && !slices.Contains(loopReviewSubjects(loopPromptFrom(provider, providerArgv)), taskID) {
+		return attempt, nil
+	}
 	cursor.Index++
 	if err := f.Truncate(0); err != nil {
 		return loopAttempt{}, err
@@ -200,6 +207,8 @@ func serveLoopAttempt(root, trace, provider string, providerArgv []string, plan 
 			return 1, "", err
 		}
 		return waitLoopSignal(root, trace)
+	case "pass-parts", "pass-parts-gated", "reopen-parts", "reopen-parts-gated", "reopen-outside-part":
+		return serveLoopReviewPart(root, trace, provider, providerArgv, plan.TaskID, attempt)
 	case "complete", "complete-template-log", "complete-tool-failure", "complete-gated", "complete-reopen-archive", "complete-host-reopen-archive", "complete-forged-archive-binding", "complete-extra-finalized", "complete-wait", "complete-unlisted-range", "unbound", "unbound-extra-finalized", "unbound-wait", "unbound-log-symlink", "unbound-state-symlink", "repair-binding", "repair-review-binding", "repair-older-binding", "repair-older-binding-blocked", "repair-older-binding-changed-descendant", "verify-only", "verify-only-after-block", "second-binding", "background-drained-complete", "uncommitted-complete", "uncommitted-dirty-complete", "decision-complete":
 		outcome := attempt.Result
 		if outcome == "complete" || outcome == "complete-tool-failure" || outcome == "complete-gated" || outcome == "complete-reopen-archive" || outcome == "complete-host-reopen-archive" || outcome == "complete-forged-archive-binding" || outcome == "complete-extra-finalized" || outcome == "complete-wait" || outcome == "complete-unlisted-range" || outcome == "background-drained-complete" {
@@ -968,6 +977,108 @@ func loopReviewReply(taskID, stage string, reopened bool) string {
 func loopReviewReplyWithFinding(taskID, finding string) string {
 	return "AUDIT EVIDENCE — " + taskID + " — gate: fixture gate — findings: " + finding + "\n" +
 		"REVIEW COMPLETE — FAIL — reopened: " + taskID
+}
+
+// loopBoxArgumentLimit is the size of one program argument a Linux box refuses. The fixture runs
+// on the host, which takes more, so it refuses such a prompt itself.
+const loopBoxArgumentLimit = 131072
+
+// loopReviewPartsResult names the results that answer every part of a review stage up to the part
+// that names the attempt's task: they pass each subject, and the reopen ones reopen that task. The
+// gated ones record that part ready and wait for the task's release before they answer it.
+func loopReviewPartsResult(result string) bool {
+	return result == "pass-parts" || result == "pass-parts-gated" || result == "reopen-parts" || result == "reopen-parts-gated"
+}
+
+// loopReviewSubjects is the task IDs a review prompt's response format names, in order: the review's
+// own subjects, not other tasks the prompt mentions.
+func loopReviewSubjects(prompt string) []string {
+	const prefix, suffix = "AUDIT EVIDENCE — ", " — gate: <worker-reported"
+	var ids []string
+	for _, line := range strings.Split(prompt, "\n") {
+		rest, ok := strings.CutPrefix(line, prefix)
+		if id, _, found := strings.Cut(rest, suffix); ok && found {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// serveLoopReviewPart answers one part of a review stage that runs in parts. It refuses a prompt a
+// Linux box would refuse, and logs the part (stage, kind, prompt bytes, subjects) for the test to
+// check how the stage was split. reopen-outside-part reopens taskID, which must be a task of another
+// part, with evidence for every archived task: a reply the host must refuse.
+func serveLoopReviewPart(root, trace, provider string, argv []string, taskID string, attempt loopAttempt) (int, string, error) {
+	prompt := loopPromptFrom(provider, argv)
+	if len(prompt) >= loopBoxArgumentLimit {
+		return 1, "", fmt.Errorf("loop %s prompt is %d bytes; a box refuses one argument of %d bytes or more", attempt.Stage, len(prompt), loopBoxArgumentLimit)
+	}
+	subjects := loopReviewSubjects(prompt)
+	if len(subjects) == 0 {
+		return 1, "", fmt.Errorf("loop %s prompt names no subject in its response format", attempt.Stage)
+	}
+	kind := "review"
+	if strings.HasPrefix(prompt, loopReviewVerdictCorrection) {
+		kind = "correction"
+	}
+	if err := appendLoopStateLine(root, "loop-review-parts", fmt.Sprintf("%s %s %d %s", attempt.Stage, kind, len(prompt), strings.Join(subjects, ","))); err != nil {
+		return 1, "", err
+	}
+	evidence := subjects
+	if attempt.Result == "reopen-outside-part" {
+		if slices.Contains(subjects, taskID) {
+			return 1, "", fmt.Errorf("task %s is a subject of this part, not of another one", taskID)
+		}
+		repo, err := loopRepo(root)
+		if err != nil {
+			return 1, "", err
+		}
+		queue, err := loopTaskQueue(root, repo, taskID)
+		if err != nil {
+			return 1, "", err
+		}
+		entries, err := os.ReadDir(filepath.Join(queue, "99_done"))
+		if err != nil {
+			return 1, "", err
+		}
+		evidence = nil
+		for _, entry := range entries {
+			evidence = append(evidence, entry.Name())
+		}
+	}
+	var reply []string
+	reopened := "none"
+	for _, id := range evidence {
+		finding := "none"
+		if id == taskID && !strings.HasPrefix(attempt.Result, "pass-parts") {
+			finding, reopened = "fixture "+attempt.Stage+" part finding", id
+		}
+		reply = append(reply, "AUDIT EVIDENCE — "+id+" — gate: fixture gate — findings: "+finding)
+	}
+	if reopened == "none" {
+		reply = append(reply, "REVIEW COMPLETE — PASS — reopened: none")
+	} else {
+		reply = append(reply, "REVIEW COMPLETE — FAIL — reopened: "+reopened)
+	}
+	if strings.HasSuffix(attempt.Result, "-gated") && slices.Contains(subjects, taskID) {
+		if err := record(root, trace, traceRecord{Source: "provider", Event: "ready", PID: os.Getpid()}); err != nil {
+			return 1, "", err
+		}
+		if err := waitLoopRelease(root, taskID); err != nil {
+			return 1, "", err
+		}
+	}
+	emitLoopReply(provider, argv, strings.Join(reply, "\n"))
+	return 0, "", nil
+}
+
+func appendLoopStateLine(root, name, line string) error {
+	f, err := os.OpenFile(filepath.Join(root, "state", name), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, line)
+	return errors.Join(err, f.Close())
 }
 
 const loopReviewVerdictCorrection = "FORMAT CORRECTION ONLY."

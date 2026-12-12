@@ -1,9 +1,9 @@
 ---
 name: review-prompt-fits-one-argument
-description: a review prompt reaches its box as one program argument, which Linux caps at 131071 bytes; what the prompt bounds, what it never leaves out, and what it drops whole when it would not fit
+description: a review prompt reaches its box as one program argument, which Linux caps at 131071 bytes; what the prompt bounds, what it never leaves out, what it drops whole, and how a review that still does not fit runs in parts
 subsystem: loop
 sources: [internal/loop/prompts.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/loop.go, internal/loop/util.go, internal/agent/codex.go, internal/agent/claude.go]
-updated: 2026-11-27
+updated: 2026-12-11
 ---
 
 Every agent takes its headless prompt as one program argument (`Headless`, `HeadlessSession`), and
@@ -30,16 +30,48 @@ So the prompt is bounded in bytes (`reviewPromptLimit`, 120 KB) in two steps:
   stand-in (the review packet, then the between-audit evidence) is left out whole and replaced by
   a line saying where the reviewer finds the same facts. A block is never cut, because its own
   markers must stay paired: a cut once left the response format inside an open untrusted block.
-  The instructions, the subjects, the change block and the response format are never left out. If
-  they do not fit by themselves, no box starts and the pending review stays recorded: the final
-  review stops the run, the final checks report the work unverified, and a between audit counts
-  as a review that could not run. Only hundreds of tasks in one review get there, and a resumed
-  review uses its stored prompts, so editing `.agent/loop.yaml` does not shorten it.
+  The instructions, the subjects, the change block and the response format are never left out.
+- When those do not fit, the final review round and the final checks run in parts.
+  `reviewStage.split` first measures the instructions every part repeats: the prompt for a part
+  whose one task changed nothing (an empty ID names no task), without the host-built context. Every
+  real part is longer, so when that alone is over the limit no part is measured. Otherwise
+  `reviewParts` splits the subjects, in task-ID order, into the fewest runs of consecutive
+  subjects, sizes differing by at most one, whose smallest prompt fits, and stops at once at a
+  part of one subject that does not. `reviewStage.floor` builds the smallest prompt with every
+  optional block at its stand-in and the packet already left out, so sizing several part counts
+  reads no files and no history, and a part that fits there builds a prompt that fits. Each part is
+  one reviewer with its own receipt; the round rules are in signoff-scope-is-run-anchored.md. A
+  one-part prompt is byte-identical to the prompt before parts
+  (`TestReviewPartsOfAStageThatFitsKeepItsPrompt`).
+
+When the instructions alone, or one subject alone, do not fit, no box starts and the pending review
+stays recorded (`reviewPromptTooLong`). The final review stops the run, the final checks report the
+work unverified, and a between audit (one subject) counts as a review that could not run. The
+message gives the size, rounded up to whole KB so it never reads as the limit, and how much of it
+is `signoff.prompt` or `verify.prompt` with its `{loop.*}` variables filled in. It names no command:
+a resumed review uses its stored prompts, so editing `.agent/loop.yaml` does not shorten it, and
+the next run fails the same way.
+
+Sizes, measured 2026-12-11 with one commit per task, 55-character task IDs, four files each and no
+`signoff.prompt`: about 24 KB plus about 630 bytes per subject (160 of subject line, 205 of
+response-format line, 260 of change-block entry), so one prompt holds about 155 such subjects. A
+task of the range outside the part costs only its change-block entry, and those stop at
+`reviewOtherTasksBudget`. 300 subjects with longer paths split into three parts of 100 at about
+98 KB each (`TestReviewPartsSplitARoundTooLargeForOnePrompt`).
 
 Traps: `truncate` counts terminal columns, and a column can be four bytes, so anything bound for
 a byte limit uses `truncateBytes`. The work prompt of an ordinary iteration goes the same way and
-has no bound of its own.
+has no bound of its own. `{loop.tasks}` in `signoff.prompt` or `verify.prompt` names every task of
+the range in every part, so it does not shrink with the part: a range of a few thousand tasks with
+`{loop.tasks}` cannot be split below the limit. A floor measures a left-out block by its stand-in
+text, not as empty, because `seedReviewPrompt` leaves out only a block that has text. The fork
+candidate review (`forkCandidateReviewPrompt`) does not go through `seedReviewPrompt` and has no
+bound.
 
 ## Changelog
+- 2026-12-11 — a review that does not fit runs in parts (task
+  2026-11-27-review-a-cohort-too-large-for-one-prompt-in-seve); sizes from the task's spec and its
+  unit test. The instructions are measured first, and the failure names what does not fit and no
+  command.
 - 2026-11-27 — created with the bound (task 2026-11-27-bound-the-final-review-prompt-when-resuming-a-lo);
   the limit measured with `docker run` on a local box image, the sizes on the saved Emisar range.

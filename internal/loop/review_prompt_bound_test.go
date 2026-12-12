@@ -59,12 +59,12 @@ func TestFinalReviewPromptOfALongRangeFitsOneProgramArgument(t *testing.T) {
 	if len(cs.stat) < boxArgumentLimit {
 		t.Fatalf("the range's diffstat is %d bytes; the fixture must be larger than one program argument (%d) to mean anything", len(cs.stat), boxArgumentLimit)
 	}
-	subjectIDs := []string{"portal-checks", "portal-handler"}
 	subjects := []string{"portal-checks — " + filepath.Join(repo, ".agent/tasks/99_done/portal-checks"), "portal-handler — " + filepath.Join(repo, ".agent/tasks/99_done/portal-handler")}
 	health := newLoopHealth()
 	health.noteReopen([]string{"portal-handler"})
 
-	prompt, err := finalReviewPrompt(repo, []string{".agent/tasks"}, "Also run {loop.changes} past the portal checklist.", subjects, subjectIDs, cs, health, newAuditEvidenceStore(), nil)
+	stage := reviewStage{repo: repo, queues: []string{".agent/tasks"}, prompt: "Also run {loop.changes} past the portal checklist.", cs: cs, health: health, audits: newAuditEvidenceStore()}
+	prompt, err := stage.build(subjects, reviewPart{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

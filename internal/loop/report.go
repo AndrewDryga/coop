@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -291,18 +292,59 @@ func printProtectedReview(target string, files []string) {
 	ui.Note("Checking that these changes did not weaken the checks.")
 }
 
-func printFinalReview(round, rounds int, target string, tasks int) {
+func printFinalReview(round, rounds int, target string, tasks int, part reviewPart) {
 	title := fmt.Sprintf("Final review · Round %d of %d", round, rounds)
 	if round > rounds {
 		title = "Final review · After decision"
 	}
-	printReviewBanner(title, target,
-		reviewField{label: "Tasks", values: []string{fmt.Sprintf("%d completed", tasks)}})
+	printReviewBanner(title+part.title(), target,
+		reviewField{label: "Tasks", values: []string{part.bannerTasks(tasks)}})
 }
 
-func printVerification(target string, tasks int) {
-	printReviewBanner("Verification", target,
-		reviewField{label: "Tasks", values: []string{fmt.Sprintf("%d completed", tasks)}})
+func printVerification(target string, tasks int, part reviewPart) {
+	printReviewBanner("Verification"+part.title(), target,
+		reviewField{label: "Tasks", values: []string{part.bannerTasks(tasks)}})
+}
+
+// title is the part's suffix to its banner title.
+func (p reviewPart) title() string {
+	if p.count < 2 {
+		return ""
+	}
+	if p.resumed {
+		return fmt.Sprintf(" · Remaining part %d of %d", p.index, p.count)
+	}
+	return fmt.Sprintf(" · Part %d of %d", p.index, p.count)
+}
+
+// bannerTasks is the banner's task count for a part of n tasks.
+func (p reviewPart) bannerTasks(n int) string {
+	if p.count < 2 {
+		return fmt.Sprintf("%d completed", n)
+	}
+	return fmt.Sprintf("%d of %d", n, p.total)
+}
+
+// printReviewPromptTooLong reports a final review whose prompt cannot fit a box. It names no
+// command: the pending review keeps the prompt of the run that started it, so the next run fails
+// the same way.
+func printReviewPromptTooLong(err error) {
+	ui.Failure("The final review prompt is too long", reviewPromptFailure(err)+"\nThe final review stopped; the tasks it has not reviewed still need it.")
+}
+
+// printVerifyPromptTooLong is printReviewPromptTooLong for the final verification, which leaves the
+// work unverified and lets the run finish.
+func printVerifyPromptTooLong(err error) {
+	ui.Alert("The final checks could not run", reviewPromptFailure(err)+"\nThe affected work remains unverified.")
+}
+
+func reviewPromptFailure(err error) string {
+	var tooLong reviewPromptTooLong
+	if errors.As(err, &tooLong) {
+		return tooLong.detail()
+	}
+	text := err.Error()
+	return strings.ToUpper(text[:1]) + text[1:] + "."
 }
 
 // humanTokenCount renders a token total the way the closing report quotes it: grouped in

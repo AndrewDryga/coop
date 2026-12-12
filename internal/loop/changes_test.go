@@ -441,7 +441,8 @@ func TestSignoffChangesIncludeAcceptedRepairAcrossRunBase(t *testing.T) {
 			if !strings.Contains(patch, "Original gate check") || !strings.Contains(patch, "Repair the gate check") || !strings.Contains(patch, "Later untagged repair") {
 				t.Fatalf("review diff omitted an accepted commit or the later repair:\n%s", patch)
 			}
-			prompt, err := finalReviewPrompt(repo, []string{".agent/tasks"}, "", []string{id + " — " + filepath.Join(repo, ".agent/tasks/99_done", id)}, []string{id}, cs, newLoopHealth(), newAuditEvidenceStore(), nil)
+			stage := reviewStage{repo: repo, queues: []string{".agent/tasks"}, cs: cs, health: newLoopHealth(), audits: newAuditEvidenceStore()}
+			prompt, err := stage.build([]string{id + " — " + filepath.Join(repo, ".agent/tasks/99_done", id)}, reviewPart{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

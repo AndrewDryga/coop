@@ -404,6 +404,13 @@ The limit is half the number of tasks the run worked, rounded down, but at least
 
 `signoff.rounds` must be 1 or more. A value below 3 sets the limit to that value.
 
+When a round's tasks don't fit one review prompt, the round runs in parts, one reviewer after
+another, each with an equal share of the tasks. Each part's reviewer reviews and reopens only its
+own tasks. The tasks any part reopened are worked after the last part, and the round counts once
+toward the limit. If a run stops between parts, the next `coop loop` reviews
+the remaining parts in the same round before it works what the earlier parts reopened. Final
+verification runs in parts the same way.
+
 Each worker runs the checks your project requires for its own task and records them in the task's
 `state.md`, which co:op finalizes before the review. The reviewer inspects the code and test
 coverage, and relies on that record instead of running the checks again. If a check is missing,

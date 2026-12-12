@@ -327,17 +327,185 @@ func auditEvidencePrompt(subjects []string) string {
 	return b.String()
 }
 
-// finalReviewPrompt is one final-review round's whole prompt: the subjects (each "id — folder"),
-// the review instructions with the project's own appended, then the host-built context, then the
-// response format.
-func finalReviewPrompt(repo string, queues []string, appendPrompt string, subjects, subjectIDs []string, cs loopChangeSet, health *loopHealth, audits *auditEvidenceStore, policy *project.Project) (string, error) {
-	return seedReviewPrompt(
-		loopSignoffPrompt(repo, queues, substituteLoopVars(appendPrompt, cs, health, subjectIDs), subjects),
-		reviewContext{text: audits.signoffBlock(subjectIDs), standIn: auditEvidenceStandIn},
-		reviewContext{text: cs.acceptedRepairBlock(subjectIDs)},
-		reviewContext{text: cs.reviewBlock(health, subjectIDs)},
-		reviewContext{text: reviewPacket(repo, policy, subjects, cs), standIn: reviewPacketStandIn},
-	)
+// reviewStage is one final review stage, the final review or (verify) the final verification, and
+// what every prompt of it shares. prompt is the project's signoff.prompt or verify.prompt.
+type reviewStage struct {
+	repo   string
+	queues []string
+	prompt string
+	verify bool
+	cs     loopChangeSet
+	health *loopHealth
+	audits *auditEvidenceStore
+}
+
+// build is one part's prompt: the instructions with the project's own, the host-built context,
+// then the response format. subjects are "id — folder" in the final review and task IDs in
+// verification, where none means the changes bound to no task. part places it in a stage that
+// runs in parts.
+func (s reviewStage) build(subjects []string, part reviewPart, policy *project.Project) (string, error) {
+	prompt, blocks := s.sections(subjects, part)
+	packet := subjects
+	if s.verify {
+		packet = nil
+	}
+	return seedReviewPrompt(prompt, append(blocks, reviewContext{text: reviewPacket(s.repo, policy, packet, s.cs), standIn: reviewPacketStandIn})...)
+}
+
+// floor is the size of build's prompt with every block it can leave out left out, the smallest
+// seedReviewPrompt makes it. It reads neither files nor history, so a stage can measure many parts
+// before it builds one.
+func (s reviewStage) floor(subjects []string, part reviewPart) int {
+	prompt, blocks := s.sections(subjects, part)
+	return len(reviewPromptFloor(prompt, append(blocks, reviewPacketLeftOut)...))
+}
+
+// sections is build's prompt before the host-built context, and that context but the review packet.
+func (s reviewStage) sections(subjects []string, part reviewPart) (string, []reviewContext) {
+	ids := taskIDsOf(subjects)
+	own := substituteLoopVars(s.prompt, s.cs, s.health, ids)
+	blocks := []reviewContext{{text: s.cs.acceptedRepairBlock(ids)}, {text: s.cs.reviewBlock(s.health, ids)}}
+	if s.verify {
+		prompt := own + "\n\n" + auditEvidencePrompt(ids) + "\n\n" + reviewContextFooter(s.repo, s.queues)
+		if line := part.line("verification", "verify"); line != "" {
+			prompt = line + "\n" + prompt
+		}
+		return prompt, blocks
+	}
+	audits := reviewContext{text: s.audits.signoffBlock(ids), standIn: auditEvidenceStandIn}
+	return part.line("final review round", "review") + loopSignoffPrompt(s.repo, s.queues, own, subjects), append([]reviewContext{audits}, blocks...)
+}
+
+// split splits subjects, the stage's tasks not reviewed yet, into parts (see reviewParts). place
+// puts part index of count in the stage. Every part repeats the stage's instructions, so when they
+// do not fit a box by themselves no part is measured. They are measured for a part whose one task
+// changed nothing, an empty ID that names no task, without the host-built context: every real
+// part's prompt is longer.
+func (s reviewStage) split(subjects []string, place func(index, count int) reviewPart) ([][]string, error) {
+	tooLong := reviewPromptTooLong{setting: "signoff.prompt", vars: strings.Contains(s.prompt, "{loop.")}
+	if s.verify {
+		tooLong.setting = "verify.prompt"
+	}
+	if len(subjects) > 0 {
+		none := []string{""}
+		if prompt, _ := s.sections(none, reviewPart{}); len(prompt) > reviewPromptLimit {
+			tooLong.size, tooLong.own = len(prompt), len(substituteLoopVars(s.prompt, s.cs, s.health, none))
+			return nil, tooLong
+		}
+	}
+	parts, part, size := reviewParts(subjects, reviewPromptLimit, func(p []string, index, count int) int {
+		return s.floor(p, place(index, count))
+	})
+	if parts != nil {
+		return parts, nil
+	}
+	ids := taskIDsOf(part)
+	if len(ids) > 0 {
+		tooLong.task = ids[0]
+	}
+	tooLong.size, tooLong.own = size, len(substituteLoopVars(s.prompt, s.cs, s.health, ids))
+	return nil, tooLong
+}
+
+// reviewPromptTooLong is a review stage none of whose parts fits a box: the instructions every part
+// repeats (no task), or the part that names task alone. size is that prompt without its optional
+// context, and own is the share of setting, the project's prompt, with its {loop.*} variables (vars)
+// filled in.
+type reviewPromptTooLong struct {
+	task, setting string
+	vars          bool
+	size, own     int
+}
+
+func (e reviewPromptTooLong) Error() string {
+	if e.task == "" {
+		return fmt.Sprintf("the review instructions alone are %d KB, and a box takes at most %d KB as one program argument", kb(e.size), kb(reviewPromptLimit))
+	}
+	return fmt.Sprintf("the review prompt for task %s alone is %d KB without its optional context, and a box takes at most %d KB as one program argument", e.task, kb(e.size), kb(reviewPromptLimit))
+}
+
+// detail is the failure's text: what does not fit, and how much of it the project's prompt is.
+func (e reviewPromptTooLong) detail() string {
+	text := strings.ToUpper(e.Error()[:1]) + e.Error()[1:] + "."
+	if e.own == 0 {
+		return text
+	}
+	of := "of it"
+	if e.task == "" {
+		of = "of them"
+	}
+	text += fmt.Sprintf("\n%s is %d KB %s", e.setting, kb(e.own), of)
+	if e.vars {
+		text += " with its {loop.*} variables filled in"
+	}
+	return text + "."
+}
+
+// kb is n bytes in KB, rounded up, so a size over a limit never reads as the limit.
+func kb(n int) int { return (n + 1<<10 - 1) >> 10 }
+
+// reviewPart places one prompt in a review stage whose tasks do not fit one prompt: part index of
+// count, in a stage of total tasks. resumed is a final review round an earlier run started, whose
+// parts cover the total tasks it left. The zero value is a stage in one part, whose prompt, banner
+// and activity say nothing about parts.
+type reviewPart struct {
+	index, count, total int
+	resumed             bool
+}
+
+// line tells the reviewer its prompt names only some of the stage's tasks, and why.
+func (p reviewPart) line(stage, verb string) string {
+	if p.count < 2 {
+		return ""
+	}
+	covers := fmt.Sprintf("This %s covers %d tasks", stage, p.total)
+	if p.resumed {
+		covers = fmt.Sprintf("This %s started in an earlier run. Its remaining %d tasks are", stage, p.total)
+	}
+	return fmt.Sprintf("%s in %d parts, one reviewer each, because one prompt cannot name them all. This is part %d; the reviewers of the other parts %s the other tasks.\n",
+		covers, p.count, p.index, verb)
+}
+
+// activity is the live bar's stage for the part.
+func (p reviewPart) activity(stage string) string {
+	if p.count < 2 {
+		return stage
+	}
+	return fmt.Sprintf("%s part %d/%d", stage, p.index, p.count)
+}
+
+// reviewParts splits a review stage's subjects, in their order, into the fewest runs of consecutive
+// subjects, sizes differing by at most one, whose prompts each fit limit. floor is the size of one
+// part's prompt, index of count, with every block the review can do without left out: the smallest
+// seedReviewPrompt makes it, so a part that fits here builds a prompt that fits. No subjects are one
+// part with none: the verification of changes bound to no task. When a part of one subject, or of
+// none, does not fit, no split can help: parts is nil, and part and size are that part and its floor.
+func reviewParts(subjects []string, limit int, floor func(part []string, index, count int) int) ([][]string, []string, int) {
+	for count := 1; ; count++ {
+		parts := make([][]string, count)
+		start := 0
+		for i := range parts {
+			n := len(subjects) / count
+			if i < len(subjects)%count {
+				n++
+			}
+			parts[i] = subjects[start : start+n : start+n]
+			start += n
+		}
+		fits := true
+		for i, p := range parts {
+			if size := floor(p, i+1, count); size > limit {
+				if len(p) <= 1 {
+					return nil, p, size
+				}
+				fits = false
+				break
+			}
+		}
+		if fits {
+			return parts, nil, 0
+		}
+	}
 }
 
 // reviewPromptLimit is the most bytes a review prompt may have. A box takes the prompt as one
@@ -356,36 +524,55 @@ const (
 	reviewPacketStandIn  = "(The compact review packet was left out so this prompt fits in one program argument. Read each subject's task.md and state.md yourself, and find its commits by their Coop-Task trailer.)"
 )
 
+// leftOut is the text that takes the place of a block left out of a prompt.
+func leftOut(standIn string) string { return "\n\n" + standIn + "\n" }
+
+// reviewPacketLeftOut is the review packet already left out. A packet always has text, so the
+// smallest prompt counts it so, without reading the files and history the packet holds.
+var reviewPacketLeftOut = reviewContext{text: leftOut(reviewPacketStandIn)}
+
 // seedReviewPrompt places the host-built blocks before the response format, so the format stays
 // the last thing the reviewer reads. The result fits reviewPromptLimit: when it would not, blocks
 // with a stand-in are left out, the last first. A block is never cut, since its own markers must
 // stay paired. The instructions, the subjects, the change block and the response format always
 // stay, so a prompt too long without the other blocks is an error and no reviewer starts.
 func seedReviewPrompt(prompt string, blocks ...reviewContext) (string, error) {
-	build := func() string {
-		var context strings.Builder
-		for _, block := range blocks {
-			context.WriteString(block.text)
-		}
-		// The last one is the host's: an earlier one can only be text a project prompt quoted.
-		const marker = "FINAL RESPONSE FORMAT:"
-		at := strings.LastIndex(prompt, marker)
-		if at < 0 {
-			return prompt + context.String()
-		}
-		return prompt[:at] + context.String() + "\n\n" + prompt[at:]
-	}
-	out := build()
+	out := placeReviewBlocks(prompt, blocks)
 	for i := len(blocks) - 1; i >= 0 && len(out) > reviewPromptLimit; i-- {
 		if blocks[i].standIn != "" && blocks[i].text != "" {
-			blocks[i].text = "\n\n" + blocks[i].standIn + "\n"
-			out = build()
+			blocks[i].text = leftOut(blocks[i].standIn)
+			out = placeReviewBlocks(prompt, blocks)
 		}
 	}
 	if len(out) > reviewPromptLimit {
-		return "", fmt.Errorf("the review prompt is %d KB without its optional context, and a box takes at most %d KB as one program argument", len(out)>>10, reviewPromptLimit>>10)
+		return "", fmt.Errorf("the review prompt is %d KB without its optional context, and a box takes at most %d KB as one program argument", kb(len(out)), kb(reviewPromptLimit))
 	}
 	return out, nil
+}
+
+// reviewPromptFloor is the prompt seedReviewPrompt builds when it leaves out every block it can. A
+// block with no text stays as it is: seedReviewPrompt leaves out only a block with text.
+func reviewPromptFloor(prompt string, blocks ...reviewContext) string {
+	for i := range blocks {
+		if blocks[i].standIn != "" && blocks[i].text != "" {
+			blocks[i].text = leftOut(blocks[i].standIn)
+		}
+	}
+	return placeReviewBlocks(prompt, blocks)
+}
+
+func placeReviewBlocks(prompt string, blocks []reviewContext) string {
+	var context strings.Builder
+	for _, block := range blocks {
+		context.WriteString(block.text)
+	}
+	// The last one is the host's: an earlier one can only be text a project prompt quoted.
+	const marker = "FINAL RESPONSE FORMAT:"
+	at := strings.LastIndex(prompt, marker)
+	if at < 0 {
+		return prompt + context.String()
+	}
+	return prompt[:at] + context.String() + "\n\n" + prompt[at:]
 }
 
 // loopBetweenPrompt is the opt-in per-task audit run after each completed task. A header names

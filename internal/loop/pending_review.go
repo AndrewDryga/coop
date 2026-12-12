@@ -146,7 +146,11 @@ func noteConcurrentCompletions(pending, requeued, announced []string) {
 	}
 }
 
-func pendingSignoffStartRound(cohort tasks.PendingReviewCohort) int {
+// pendingSignoffStartRound is the signoff round a resumed review starts in, and whether an earlier
+// run started that round: a subject still waits for its signoff in it. A round in parts marks every
+// subject it has not reviewed yet as started before each part, so a run that stopped between parts
+// resumes the same round.
+func pendingSignoffStartRound(cohort tasks.PendingReviewCohort) (int, bool) {
 	round, startedAtRound := 0, false
 	for _, subject := range cohort.Subjects {
 		if subject.Phase != tasks.PendingReviewSignoff && subject.Phase != tasks.PendingReviewReopened {
@@ -162,10 +166,21 @@ func pendingSignoffStartRound(cohort tasks.PendingReviewCohort) int {
 	if !startedAtRound {
 		round++
 	}
-	if round < 1 {
-		return 1
+	return max(round, 1), startedAtRound
+}
+
+// pendingReopenedInRound names the subjects that round reopened. For the round a resumed review
+// finishes, they are what its earlier parts reopened, and they count in the round's outcome with
+// what its remaining parts reopen.
+func pendingReopenedInRound(cohort tasks.PendingReviewCohort, round int) []string {
+	var ids []string
+	for _, subject := range cohort.Subjects {
+		if subject.Phase == tasks.PendingReviewReopened && subject.Round == round {
+			ids = append(ids, subject.Task.Ref.ID)
+		}
 	}
-	return round
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 func applyStoredReviewPlan(lc *loopcfg.Config, plan tasks.PendingReviewPlan) {

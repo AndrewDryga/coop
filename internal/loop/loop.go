@@ -886,18 +886,52 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	// stuck task forever while a tiny batch still gets a few tries (computed per round from the run's
 	// completed count; the hard ceiling bounds it). A custom work.command has no signoff pass.
 	// Final verify may jump back here when a parallel host completion needs its own signoff.
-	signoffRound, maxReviewRounds := pendingSignoffStartRound(pendingReview), 0
+	signoffRound, finishStartedRound := pendingSignoffStartRound(pendingReview)
+	maxReviewRounds := 0
+	// An earlier run that stopped between the parts of a round finishes that round before it works
+	// what the round's earlier parts reopened. Reworked first, they would be reviewed again in the
+	// same round, a round the cap never counts.
+	var startedRoundReopened []string
+	if finishStartedRound {
+		startedRoundReopened = pendingReopenedInRound(pendingReview, signoffRound)
+	}
 	reviewCapped := false
 	verificationFailed := false
 	reviewRan := false              // a final review or verification returned a verdict this run
 	reviewingReservedQueue := false // finish this batch without adopting another controller's work
 	reuseWorkServices := make(map[string]bool)
+	// A review part's receipt reopens tasks on the host, so before anything can return: enroll the
+	// completions the part observed, mark the tasks it reopened in their pending reviews, and add them
+	// to the stage's reopens, which decide the round once the last part ran.
+	keepPartReopens := func(stage string, records []tasks.PendingReviewRecord, run reviewRunResult, reopened *[]string) error {
+		if len(run.concurrent) > 0 {
+			if err := tasks.EnrollExistingPendingReviews(repo, hosts, run.concurrent, reviewPlan); err != nil {
+				return fmt.Errorf("preserve concurrent %s subjects: %w", stage, err)
+			}
+		}
+		if len(run.reopened) == 0 {
+			return nil
+		}
+		reopenedRecords, err := pendingReviewRecordsForIDs(tasks.PendingReviewCohort{Subjects: records}, run.reopened)
+		if err != nil {
+			return err
+		}
+		if err := tasks.MarkExpectedPendingReviewsReopened(hosts, reopenedRecords); err != nil {
+			return fmt.Errorf("record %s reopens: %w", stage, err)
+		}
+		if resumingPendingReview || reviewingReservedQueue {
+			pendingReopened = slices.Compact(slices.Sorted(slices.Values(append(pendingReopened, run.reopened...))))
+		}
+		*reopened = append(*reopened, run.reopened...)
+		return nil
+	}
 reviewAgain:
 	for ; ; signoffRound++ {
 		for {
 			// Cross-run debt is settled before unrelated queue work. Reopened subjects are the only
-			// work eligible here; an already-completed cohort goes straight to its stored reviewer.
-			if (resumingPendingReview || reviewingReservedQueue) && len(pendingReopened) == 0 {
+			// work eligible here; an already-completed cohort goes straight to its stored reviewer, and
+			// so does a round an earlier run started.
+			if finishStartedRound || ((resumingPendingReview || reviewingReservedQueue) && len(pendingReopened) == 0) {
 				break
 			}
 			// A first Ctrl-C (soft stop) that arrived between iterations — or that woke a wait
@@ -2060,7 +2094,10 @@ reviewAgain:
 			return 1, err
 		}
 		subjects := newlyFinishedForReview(reviewBaseline, doneNow, pendingReview)
-		if len(subjects) == 0 {
+		// A round an earlier run stopped between its parts counts what those parts reopened.
+		roundReopened, resumedRound := startedRoundReopened, finishStartedRound
+		startedRoundReopened, finishStartedRound = nil, false
+		if len(subjects) == 0 && len(roundReopened) == 0 {
 			break // nothing newly completed: a review with no subject is not a verdict
 		}
 		subjectIDs := taskIDsOf(subjects)
@@ -2084,134 +2121,154 @@ reviewAgain:
 		if len(handed) > 0 {
 			subjects = slices.DeleteFunc(subjects, func(s string) bool { return slices.Contains(handed, taskIDsOf([]string{s})[0]) })
 			subjectIDs = taskIDsOf(subjects)
-			if len(subjects) == 0 {
+			if len(subjects) == 0 && len(roundReopened) == 0 {
 				break
 			}
 		}
-		roundHead, err := tasks.BeginPendingReviewRound(hosts, subjectIDs, signoffRound)
-		if err != nil {
-			return 1, fmt.Errorf("record final-review round %d: %w", signoffRound, err)
+		// The round's subjects are fixed above: a completion during the round is reviewed after it.
+		// When they do not fit one prompt, the round runs in parts, one reviewer box each, one after
+		// another. Each part is a round on fewer subjects, with its own receipt and bookkeeping; the
+		// round's outcome waits for the last part. Before each part, every subject not reviewed yet
+		// is marked started in this round, so a run that stops between parts resumes this round, and
+		// the parts are split again from HEAD, which a writable reviewer may have moved.
+		var roundConcurrent, settled []string // settled: accepted and cleared, or blocked
+		promptTooLong := func(err error) (int, error) {
+			// No remaining part can start. The pending review stays recorded, as when the changes
+			// cannot be read.
+			printReviewPromptTooLong(err)
+			return 1, ui.Reported(fmt.Errorf("build final-review round %d prompt: %w", signoffRound, err))
 		}
-		roundCohort, err := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
-		if err != nil {
-			return 1, fmt.Errorf("capture final-review round %d subjects: %w", signoffRound, err)
-		}
-		roundRecords, err := pendingReviewRecordsForIDs(roundCohort, subjectIDs)
-		if err != nil {
-			return 1, err
-		}
-		// Hand the signoff the run's change context (per task, bound by the Coop-Task trailer) + health,
-		// so a prompt like "e2e the affected features" resolves against a concrete list. Rebuilt each
-		// round because the range (loopStartHead..HEAD) grows as reopened work lands. Changes Coop
-		// cannot read stop the round; the pending review stays recorded for the next run.
-		cs, err := signoffChanges(repo, loopStartHead, roundHead, gateSources, roundRecords)
-		if err != nil {
-			ui.Failure("Could not read this run's changes",
-				fmt.Sprintf("%v\nThe final review did not run; the completed tasks still need it.", err),
-				[2]string{"Continue:", continueCmd})
-			return 1, ui.Reported(fmt.Errorf("read final-review round %d changes: %w", signoffRound, err))
-		}
-		c.markLog("")
-		printFinalReview(signoffRound, maxReviewRounds, activeRotations.signoff.Active().String(), len(subjects))
-		// The signoff runs on signoff.agent's OWN target — a stronger, usually different-vendor model
-		// reviews the work loop's output — and fails CLOSED: if it can't run after retries, stop loudly
-		// rather than let "nothing reopened" read as an accepting signoff.
-		projectPolicy, _ := project.Load(repo)
-		signoff, promptErr := finalReviewPrompt(repo, queues, lc.Signoff.Prompt, subjects, subjectIDs, cs, health, audits, projectPolicy)
-		if promptErr != nil {
-			// No reviewer could start on this prompt, so none is tried: the pending review stays
-			// recorded for the next run, as when the changes cannot be read.
-			ui.Failure("The final review prompt is too long",
-				fmt.Sprintf("%v.\nIt names %d tasks.\nThe final review did not run; the completed tasks still need it.", promptErr, len(subjects)),
-				[2]string{"Continue:", continueCmd})
-			return 1, ui.Reported(fmt.Errorf("build final-review round %d prompt: %w", signoffRound, promptErr))
-		}
-		observe := func(run reviewRunResult, start time.Time, headBefore string) {
-			c.recordStage(repo, runid, "signoff", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, nil, run.usage)
-		}
-		soRun, serr := c.runReviewVerdict(iterCtx, repo, img, activeRotations.signoff, forkName, signoff, reviewActivity("signoff", subjectIDs), reviewCmd, hosts, subjectIDs, roundHead, &reviewPlan, lc.Signoff.Writes, sink, peers, wake, observe)
-		checkpointReviewRecords(roundRecords, soRun)
-		// Preserve the exact tasks the host reopened before any early return.
-		reopenedIDs := soRun.reopened
-		if len(soRun.concurrent) > 0 {
-			if err := tasks.EnrollExistingPendingReviews(repo, hosts, soRun.concurrent, reviewPlan); err != nil {
-				return 1, fmt.Errorf("preserve concurrent final-review subjects: %w", err)
+		unreviewed := subjects
+		for part := 1; len(unreviewed) > 0; part++ {
+			unreviewedIDs := taskIDsOf(unreviewed)
+			roundHead, err := tasks.BeginPendingReviewRound(hosts, unreviewedIDs, signoffRound)
+			if err != nil {
+				return 1, fmt.Errorf("record final-review round %d: %w", signoffRound, err)
 			}
-		}
-		if len(reopenedIDs) > 0 {
-			reopenedRecords, selectErr := pendingReviewRecordsForIDs(tasks.PendingReviewCohort{Subjects: roundRecords}, reopenedIDs)
+			roundCohort, err := tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
+			if err != nil {
+				return 1, fmt.Errorf("capture final-review round %d subjects: %w", signoffRound, err)
+			}
+			roundRecords, err := pendingReviewRecordsForIDs(roundCohort, unreviewedIDs)
+			if err != nil {
+				return 1, err
+			}
+			// Hand the signoff the run's change context (per task, bound by the Coop-Task trailer) + health,
+			// so a prompt like "e2e the affected features" resolves against a concrete list. Rebuilt for
+			// each part because the range (loopStartHead..HEAD) grows as reopened work lands, and as a
+			// writable reviewer commits between parts. Changes Coop cannot read stop the round; the
+			// pending review stays recorded for the next run.
+			cs, err := signoffChanges(repo, loopStartHead, roundHead, gateSources, roundRecords)
+			if err != nil {
+				ui.Failure("Could not read this run's changes",
+					fmt.Sprintf("%v\nThe final review did not run; the completed tasks still need it.", err),
+					[2]string{"Continue:", continueCmd})
+				return 1, ui.Reported(fmt.Errorf("read final-review round %d changes: %w", signoffRound, err))
+			}
+			stage := reviewStage{repo: repo, queues: queues, prompt: lc.Signoff.Prompt, cs: cs, health: health, audits: audits}
+			// Parts are numbered within this run, so they count on from those already reviewed. A round
+			// an earlier run started numbers the parts of what that run left.
+			place := func(index, count int) reviewPart {
+				if part == 1 && count == 1 {
+					return reviewPart{}
+				}
+				return reviewPart{index: part - 1 + index, count: part - 1 + count, total: len(subjects), resumed: resumedRound}
+			}
+			c.markLog("")
+			parts, promptErr := stage.split(unreviewed, place)
+			if promptErr != nil {
+				return promptTooLong(promptErr)
+			}
+			partSubjects, at := parts[0], place(1, len(parts))
+			partIDs := taskIDsOf(partSubjects)
+			printFinalReview(signoffRound, maxReviewRounds, activeRotations.signoff.Active().String(), len(partSubjects), at)
+			// The signoff runs on signoff.agent's OWN target — a stronger, usually different-vendor model
+			// reviews the work loop's output — and fails CLOSED: if it can't run after retries, stop loudly
+			// rather than let "nothing reopened" read as an accepting signoff.
+			projectPolicy, _ := project.Load(repo)
+			signoff, promptErr := stage.build(partSubjects, at, projectPolicy)
+			if promptErr != nil {
+				return promptTooLong(promptErr)
+			}
+			partRecords, err := pendingReviewRecordsForIDs(tasks.PendingReviewCohort{Subjects: roundRecords}, partIDs)
+			if err != nil {
+				return 1, err
+			}
+			observe := func(run reviewRunResult, start time.Time, headBefore string) {
+				c.recordStage(repo, runid, "signoff", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, nil, run.usage)
+			}
+			// The receipt is checked against this part's subjects alone: a reviewer reopens only its own.
+			soRun, serr := c.runReviewVerdict(iterCtx, repo, img, activeRotations.signoff, forkName, signoff, reviewActivity(at.activity("signoff"), partIDs), reviewCmd, hosts, partIDs, roundHead, &reviewPlan, lc.Signoff.Writes, sink, peers, wake, observe)
+			checkpointReviewRecords(partRecords, soRun)
+			if err := keepPartReopens("final-review", partRecords, soRun, &roundReopened); err != nil {
+				return 1, err
+			}
+			reopenedIDs := soRun.reopened
+			if errors.Is(serr, errReviewInterrupted) {
+				cf, _, err := tasks.QueueProgress(hosts)
+				if err != nil {
+					return 1, err
+				}
+				c.notePendingFinalReview(withoutReviewIDs(subjectIDs, settled))
+				c.closeWith(func() { printInterrupted(cf, continueCmd, true) })
+				return LoopInterruptedExitCode, nil
+			}
+			if errors.As(serr, new(box.UnreadableCoopignore)) {
+				return 1, serr // drawn by the CLI, the folder names a box chose escaped
+			}
+			if serr != nil {
+				ui.Failure("Could not complete the final review", serr.Error(), [2]string{"Continue:", continueCmd})
+				return 1, ui.Reported(serr)
+			}
+			health.noteReopen(reopenedIDs)
+			reviewRan = true
+			// The host moved exactly the tasks the receipt names (a missing or malformed receipt failed
+			// runReviewVerdict above), so a verdict cannot be lost between the review and the queue.
+			acceptedIDs := withoutReviewIDs(withoutReviewIDs(partIDs, reopenedIDs), soRun.blocked)
+			acceptedRecords, selectErr := pendingReviewRecordsForIDs(tasks.PendingReviewCohort{Subjects: partRecords}, acceptedIDs)
 			if selectErr != nil {
 				return 1, selectErr
 			}
-			if err := tasks.MarkExpectedPendingReviewsReopened(hosts, reopenedRecords); err != nil {
-				return 1, fmt.Errorf("record final-review reopens: %w", err)
-			}
-			if resumingPendingReview || reviewingReservedQueue {
-				pendingReopened = slices.Compact(slices.Sorted(slices.Values(append(pendingReopened, reopenedIDs...))))
-			}
-		}
-		if errors.Is(serr, errReviewInterrupted) {
-			cf, _, err := tasks.QueueProgress(hosts)
-			if err != nil {
-				return 1, err
-			}
-			c.notePendingFinalReview(subjectIDs)
-			c.closeWith(func() { printInterrupted(cf, continueCmd, true) })
-			return LoopInterruptedExitCode, nil
-		}
-		if errors.As(serr, new(box.UnreadableCoopignore)) {
-			return 1, serr // drawn by the CLI, the folder names a box chose escaped
-		}
-		if serr != nil {
-			ui.Failure("Could not complete the final review", serr.Error(), [2]string{"Continue:", continueCmd})
-			return 1, ui.Reported(serr)
-		}
-		health.noteReopen(reopenedIDs)
-		reviewRan = true
-		// The host moved exactly the tasks the receipt names (a missing or malformed receipt failed
-		// runReviewVerdict above), so a verdict cannot be lost between the review and the queue.
-		acceptedIDs := withoutReviewIDs(withoutReviewIDs(subjectIDs, reopenedIDs), soRun.blocked)
-		acceptedRecords, selectErr := pendingReviewRecordsForIDs(tasks.PendingReviewCohort{Subjects: roundRecords}, acceptedIDs)
-		if selectErr != nil {
-			return 1, selectErr
-		}
-		if verifyEnabled {
-			if err := tasks.MarkExpectedPendingReviewsVerify(hosts, acceptedRecords); err != nil {
-				return 1, fmt.Errorf("record final verification subjects: %w", err)
-			}
-		} else {
-			if err := tasks.ClearPendingReviews(hosts, acceptedRecords); err != nil {
-				return 1, fmt.Errorf("clear accepted final-review subjects: %w", err)
-			}
-		}
-		pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
-		if err != nil {
-			return 1, fmt.Errorf("reload final-review subjects: %w", err)
-		}
-		// A stop that landed during a successful signoff is honored only after its host-applied
-		// receipt and durable phase transition are complete.
-		if softStop.Load() || iterCtx.Err() != nil {
-			cf, _, err := tasks.QueueProgress(hosts)
-			if err != nil {
-				return 1, err
-			}
-			pendingStopIDs := slices.Clone(reopenedIDs)
 			if verifyEnabled {
-				pendingStopIDs = append(pendingStopIDs, acceptedIDs...)
+				if err := tasks.MarkExpectedPendingReviewsVerify(hosts, acceptedRecords); err != nil {
+					return 1, fmt.Errorf("record final verification subjects: %w", err)
+				}
+			} else {
+				if err := tasks.ClearPendingReviews(hosts, acceptedRecords); err != nil {
+					return 1, fmt.Errorf("clear accepted final-review subjects: %w", err)
+				}
+				settled = append(settled, acceptedIDs...)
 			}
-			c.notePendingFinalReview(pendingStopIDs)
-			c.closeWith(func() { printInterrupted(cf, continueCmd, false) })
-			return LoopInterruptedExitCode, nil
+			settled = append(settled, soRun.blocked...)
+			pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
+			if err != nil {
+				return 1, fmt.Errorf("reload final-review subjects: %w", err)
+			}
+			// A stop that landed during a successful signoff is honored only after its host-applied
+			// receipt and durable phase transition are complete, before the next part starts.
+			if softStop.Load() || iterCtx.Err() != nil {
+				cf, _, err := tasks.QueueProgress(hosts)
+				if err != nil {
+					return 1, err
+				}
+				c.notePendingFinalReview(withoutReviewIDs(subjectIDs, settled))
+				c.closeWith(func() { printInterrupted(cf, continueCmd, false) })
+				return LoopInterruptedExitCode, nil
+			}
+			audits.drop(append(slices.Clone(reopenedIDs), soRun.blocked...))
+			// Advance the baseline past this part's accepted subjects WITHOUT rescanning done/. A
+			// completion landing during or just after the review window stays outside the baseline and
+			// enters the next round's subject diff.
+			reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, partSubjects, append(slices.Clone(reopenedIDs), soRun.blocked...), soRun.concurrent)
+			roundConcurrent = append(roundConcurrent, soRun.concurrent...)
+			unreviewed = unreviewed[len(partSubjects):]
 		}
-		audits.drop(append(slices.Clone(reopenedIDs), soRun.blocked...))
-		// Advance the baseline past this round's accepted subjects WITHOUT rescanning done/. A
-		// completion landing during or just after the review window stays outside the baseline and
-		// enters the next round's subject diff.
-		reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, subjects, append(slices.Clone(reopenedIDs), soRun.blocked...), soRun.concurrent)
+		slices.Sort(roundReopened)
 		requeued := requeueChangedReviews(reviewBaseline, pendingReview)
-		switch signoffRoundOutcome(signoffRound, maxReviewRounds, len(reopenedIDs) > 0) {
+		// The round's outcome and its count: once, for every task any part of the round reopened.
+		switch signoffRoundOutcome(signoffRound, maxReviewRounds, len(roundReopened) > 0) {
 		case signoffContinue:
-			printReopened("Final review", reopenedIDs, titlesOf(hosts, reopenedIDs))
+			printReopened("Final review", roundReopened, titlesOf(hosts, roundReopened))
 			continue
 		case signoffAccepted:
 			doneNow, err := doneTaskDirs(hosts)
@@ -2219,14 +2276,14 @@ reviewAgain:
 				return 1, err
 			}
 			if pending := taskIDsOf(newlyFinishedForReview(reviewBaseline, doneNow, pendingReview)); len(pending) > 0 {
-				noteConcurrentCompletions(pending, requeued, soRun.concurrent)
+				noteConcurrentCompletions(pending, requeued, roundConcurrent)
 				signoffRound = nextRoundAfterPending(signoffRound, pending, requeued)
 				goto reviewAgain
 			}
 		case signoffCapReached:
 			// The work loop couldn't get these tasks to a state the signoff accepts within the cap —
 			// park them for a human rather than spin or claim a false "done" (exit 3 via loopExitCode).
-			if err := parkCappedReview(hosts, reopenedIDs, maxReviewRounds); err != nil {
+			if err := parkCappedReview(hosts, roundReopened, maxReviewRounds); err != nil {
 				return 1, err
 			}
 			doneNow, err := doneTaskDirs(hosts)
@@ -2234,7 +2291,7 @@ reviewAgain:
 				return 1, err
 			}
 			if pending := taskIDsOf(newlyFinishedForReview(reviewBaseline, doneNow, pendingReview)); len(pending) > 0 {
-				noteConcurrentCompletions(pending, requeued, soRun.concurrent)
+				noteConcurrentCompletions(pending, requeued, roundConcurrent)
 				signoffRound = nextRoundAfterPending(signoffRound, pending, requeued)
 				goto reviewAgain
 			}
@@ -2264,21 +2321,16 @@ reviewAgain:
 		if selectErr != nil {
 			return 1, selectErr
 		}
-		cs, changeErr := finalVerificationChanges(repo, loopStartHead, gateSources, verifyRecords...)
-		if changeErr == nil {
-			cs, changeErr = withReviewCommits(repo, "HEAD", cs, verifyRecords)
+		// Read again before each part: a writable verifier may have committed, which moved the end
+		// checkpointReviewRecords keeps in the records.
+		verifyChanges := func() (loopChangeSet, error) {
+			cs, err := finalVerificationChanges(repo, loopStartHead, gateSources, verifyRecords...)
+			if err != nil {
+				return cs, err
+			}
+			return withReviewCommits(repo, "HEAD", cs, verifyRecords)
 		}
-		// A prompt that does not fit a box starts no checks either: the work stays unverified.
-		var vPrompt string
-		if changeErr == nil && !cs.empty() {
-			projectPolicy, _ := project.Load(repo)
-			vPrompt, changeErr = seedReviewPrompt(
-				substituteLoopVars(lc.Verify.Prompt, cs, health, verifyIDs)+"\n\n"+auditEvidencePrompt(verifyIDs)+"\n\n"+reviewContextFooter(repo, queues),
-				reviewContext{text: cs.acceptedRepairBlock(verifyIDs)},
-				reviewContext{text: cs.reviewBlock(health, verifyIDs)},
-				reviewContext{text: reviewPacket(repo, projectPolicy, nil, cs), standIn: reviewPacketStandIn},
-			)
-		}
+		cs, changeErr := verifyChanges()
 		if changeErr != nil {
 			verificationFailed = true
 			ui.Alert("The final checks could not run",
@@ -2297,108 +2349,145 @@ reviewAgain:
 				goto reviewAgain
 			}
 		} else {
-			c.markLog("")
-			printVerification(activeRotations.verify.Active().String(), len(verifyIDs))
-			if len(cs.subsystems) > 0 {
-				ui.Note("Affected areas: %s", strings.Join(cs.subsystems, ", "))
-			}
-			verifyActivity := reviewActivity("verify", verifyIDs)
-			if len(verifyIDs) == 0 {
-				verifyActivity = "verify: unbound changes"
-			}
-			observe := func(run reviewRunResult, start time.Time, headBefore string) {
-				c.recordStage(repo, runid, "verify", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, nil, run.usage)
-			}
-			vRun, verr := c.runReviewVerdict(iterCtx, repo, img, activeRotations.verify, forkName, vPrompt, verifyActivity, reviewCmd, hosts, verifyIDs, "", &reviewPlan, lc.Verify.Writes, sink, peers, wake, observe)
-			checkpointReviewRecords(verifyRecords, vRun)
-			reopenedIDs := vRun.reopened
-			if len(vRun.concurrent) > 0 {
-				if err := tasks.EnrollExistingPendingReviews(repo, hosts, vRun.concurrent, reviewPlan); err != nil {
-					return 1, fmt.Errorf("preserve concurrent verification subjects: %w", err)
+			// Verification runs in parts when its tasks do not fit one prompt, as a final-review round
+			// does: before each part the change set is read again and what is still unverified is split
+			// again. Each part is a verification on fewer tasks, with its own receipt and bookkeeping. A
+			// failed part stops the stage and leaves it and the later parts pending, as a failed
+			// verification leaves all of its tasks. What the parts that ran reopened counts as one round,
+			// whether or not a part failed.
+			var verr error
+			var verifyReopened, verifyConcurrent, settled, requeued []string
+			unverified := verifyIDs
+			for part := 1; part == 1 || len(unverified) > 0; part++ {
+				if part > 1 {
+					if cs, verr = verifyChanges(); verr != nil {
+						verificationFailed = true
+						ui.Alert("The final checks could not run",
+							fmt.Sprintf("The run's changes could not be verified: %v\nThe affected work remains unverified.", verr))
+						break
+					}
 				}
-			}
-			if len(reopenedIDs) > 0 {
-				reopenedRecords, selectErr := pendingReviewRecordsForIDs(tasks.PendingReviewCohort{Subjects: verifyRecords}, reopenedIDs)
-				if selectErr != nil {
-					return 1, selectErr
+				stage := reviewStage{repo: repo, queues: queues, prompt: lc.Verify.Prompt, verify: true, cs: cs, health: health}
+				place := func(index, count int) reviewPart {
+					if part == 1 && count == 1 {
+						return reviewPart{}
+					}
+					return reviewPart{index: part - 1 + index, count: part - 1 + count, total: len(verifyIDs)}
 				}
-				if err := tasks.MarkExpectedPendingReviewsReopened(hosts, reopenedRecords); err != nil {
-					return 1, fmt.Errorf("record verification reopens: %w", err)
+				parts, promptErr := stage.split(unverified, place)
+				var partIDs []string
+				var at reviewPart
+				var vPrompt string
+				if promptErr == nil {
+					partIDs, at = parts[0], place(1, len(parts))
+					projectPolicy, _ := project.Load(repo)
+					vPrompt, promptErr = stage.build(partIDs, at, projectPolicy)
 				}
-				if resumingPendingReview || reviewingReservedQueue {
-					pendingReopened = slices.Compact(slices.Sorted(slices.Values(append(pendingReopened, reopenedIDs...))))
+				if promptErr != nil {
+					// No part can start: the work stays unverified.
+					verificationFailed, verr = true, promptErr
+					printVerifyPromptTooLong(promptErr)
+					break
 				}
-			}
-			health.noteReopen(reopenedIDs)
-			if errors.Is(verr, errReviewInterrupted) {
-				cf, _, err := tasks.QueueProgress(hosts)
-				if err != nil {
+				c.markLog("")
+				printVerification(activeRotations.verify.Active().String(), len(partIDs), at)
+				if part == 1 && len(cs.subsystems) > 0 {
+					ui.Note("Affected areas: %s", strings.Join(cs.subsystems, ", "))
+				}
+				verifyActivity := reviewActivity(at.activity("verify"), partIDs)
+				if len(partIDs) == 0 {
+					verifyActivity = "verify: unbound changes"
+				}
+				observe := func(run reviewRunResult, start time.Time, headBefore string) {
+					c.recordStage(repo, runid, "verify", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, nil, run.usage)
+				}
+				var vRun reviewRunResult
+				vRun, verr = c.runReviewVerdict(iterCtx, repo, img, activeRotations.verify, forkName, vPrompt, verifyActivity, reviewCmd, hosts, partIDs, "", &reviewPlan, lc.Verify.Writes, sink, peers, wake, observe)
+				checkpointReviewRecords(verifyRecords, vRun)
+				if err := keepPartReopens("verification", verifyRecords, vRun, &verifyReopened); err != nil {
 					return 1, err
 				}
-				c.notePendingFinalReview(verifyIDs)
-				c.closeWith(func() { printInterrupted(cf, continueCmd, true) })
-				return LoopInterruptedExitCode, nil
-			}
-			if stopsTheRun(verr) || errors.Is(verr, tasks.ErrCompletionWindowAudit) {
-				return 1, verr
-			}
-			if verr != nil {
-				verificationFailed = true
-			}
-			if errors.Is(verr, errReviewVerdictMalformed) {
-				ui.Alert("The final checks could not be read",
-					fmt.Sprintf("The review result stayed malformed after one corrected attempt.\n%v\nThe affected work remains unverified.", verr))
-			} else if verr != nil {
-				ui.Alert("The final checks could not run",
-					fmt.Sprintf("%v\nThe affected work remains unverified.", verr))
-			}
-			var requeued []string
-			if verr == nil {
+				reopenedIDs := vRun.reopened
+				verifyConcurrent = append(verifyConcurrent, vRun.concurrent...)
+				health.noteReopen(reopenedIDs)
+				if errors.Is(verr, errReviewInterrupted) {
+					cf, _, err := tasks.QueueProgress(hosts)
+					if err != nil {
+						return 1, err
+					}
+					c.notePendingFinalReview(withoutReviewIDs(verifyIDs, settled))
+					c.closeWith(func() { printInterrupted(cf, continueCmd, true) })
+					return LoopInterruptedExitCode, nil
+				}
+				if stopsTheRun(verr) || errors.Is(verr, tasks.ErrCompletionWindowAudit) {
+					return 1, verr
+				}
+				if verr != nil {
+					verificationFailed = true
+					if errors.Is(verr, errReviewVerdictMalformed) {
+						ui.Alert("The final checks could not be read",
+							fmt.Sprintf("The review result stayed malformed after one corrected attempt.\n%v\nThe affected work remains unverified.", verr))
+					} else {
+						ui.Alert("The final checks could not run",
+							fmt.Sprintf("%v\nThe affected work remains unverified.", verr))
+					}
+					// A task the host reopened before the failure is reviewed again once reworked.
+					audits.drop(reopenedIDs)
+					reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, nil, reopenedIDs, vRun.concurrent)
+					break
+				}
 				reviewRan = true
-				expected, selectErr := pendingReviewRecordsForIDs(tasks.PendingReviewCohort{Subjects: verifyRecords}, withoutReviewIDs(withoutReviewIDs(verifyIDs, reopenedIDs), vRun.blocked))
+				accepted := withoutReviewIDs(withoutReviewIDs(partIDs, reopenedIDs), vRun.blocked)
+				expected, selectErr := pendingReviewRecordsForIDs(tasks.PendingReviewCohort{Subjects: verifyRecords}, accepted)
 				if selectErr != nil {
 					return 1, selectErr
 				}
 				if err := tasks.ClearPendingReviews(hosts, expected); err != nil {
 					return 1, fmt.Errorf("clear accepted final-verification subjects: %w", err)
 				}
+				settled = append(append(settled, accepted...), vRun.blocked...)
 				pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
 				if err != nil {
 					return 1, fmt.Errorf("reload final-verification subjects: %w", err)
 				}
 				audits.drop(append(slices.Clone(reopenedIDs), vRun.blocked...))
 				reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, nil, append(slices.Clone(reopenedIDs), vRun.blocked...), vRun.concurrent)
-				requeued = requeueChangedReviews(reviewBaseline, pendingReview)
-				if len(reopenedIDs) > 0 {
-					switch signoffRoundOutcome(signoffRound, maxReviewRounds, true) {
-					case signoffContinue:
-						printReopened("Verification", reopenedIDs, titlesOf(hosts, reopenedIDs))
-						signoffRound++
-						goto reviewAgain
-					case signoffCapReached:
-						if err := parkCappedReview(hosts, reopenedIDs, maxReviewRounds); err != nil {
-							return 1, err
-						}
-						reviewCapped = true
-					case signoffAccepted:
-						return 1, errors.New("internal review decision accepted a non-empty verification reopen")
-					}
+				unverified = unverified[len(partIDs):]
+				if requeued = requeueChangedReviews(reviewBaseline, pendingReview); len(requeued) > 0 {
+					break // the checks below return them to signoff before the later parts run
 				}
-			} else {
-				reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, nil, nil, vRun.concurrent)
+			}
+			// The round's outcome comes first, even after a failed part: what the earlier parts reopened
+			// is worked in the next round, and a completion still waiting for its signoff joins that
+			// round instead of starting the count again.
+			if len(verifyReopened) > 0 {
+				slices.Sort(verifyReopened)
+				switch signoffRoundOutcome(signoffRound, maxReviewRounds, true) {
+				case signoffContinue:
+					printReopened("Verification", verifyReopened, titlesOf(hosts, verifyReopened))
+					signoffRound++
+					goto reviewAgain
+				case signoffCapReached:
+					if err := parkCappedReview(hosts, verifyReopened, maxReviewRounds); err != nil {
+						return 1, err
+					}
+					reviewCapped = true
+				case signoffAccepted:
+					return 1, errors.New("internal review decision accepted a non-empty verification reopen")
+				}
 			}
 			doneNow, err := doneTaskDirs(hosts)
 			if err != nil {
 				return 1, err
 			}
 			if pending := taskIDsOf(newlyFinishedForReview(reviewBaseline, doneNow, pendingReview)); len(pending) > 0 {
-				noteConcurrentCompletions(pending, requeued, vRun.concurrent)
+				noteConcurrentCompletions(pending, requeued, verifyConcurrent)
 				signoffRound = nextRoundAfterPending(signoffRound, pending, requeued)
 				goto reviewAgain
 			}
 			if verr == nil {
-				// Reaching here means this verification returned an accepted verdict, reopened
-				// nothing and observed no completion that still needs its own signoff. Only that
+				// Reaching here means every part of this verification returned an accepted verdict,
+				// reopened nothing and observed no completion that still needs its own signoff. Only that
 				// complete pass can clear an earlier failed attempt from a prior review round.
 				verificationFailed = false
 			}

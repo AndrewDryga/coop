@@ -483,7 +483,7 @@ func TestReviewBannersAreCompactBoundedAndGrammatical(t *testing.T) {
 			t.Errorf("review banner missing %q:\n%s", want, got)
 		}
 	}
-	afterDecision := captureStderr(t, func() { printFinalReview(4, 3, "codex:test", 1) })
+	afterDecision := captureStderr(t, func() { printFinalReview(4, 3, "codex:test", 1, reviewPart{}) })
 	if !strings.Contains(afterDecision, "Final review · After decision") || strings.Contains(afterDecision, "Round 4 of 3") {
 		t.Fatalf("post-decision review banner = %q", afterDecision)
 	}
