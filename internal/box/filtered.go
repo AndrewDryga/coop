@@ -420,6 +420,11 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 		QualificationID: qualificationID, ClientImage: candidate.ClientImage, ProjectImage: projectImage,
 		Runtime: "docker", DaemonID: docker.Info().ID, Endpoint: docker.Endpoint(), GatewayImage: candidate.GatewayImage,
 		SessionID: capture.SessionID, AttemptID: capture.AttemptID, JobDigest: capture.JobDigest, Protected: protected}
+	// A `service:` rule names no address, so the record keeps the one each was
+	// bound to: a later `coop net check` answers what the gateway granted.
+	for _, binding := range f.services {
+		executionSpec.Services = append(executionSpec.Services, networkstate.ServiceAddress{Name: binding.Name, RuleID: binding.RuleID, Address: binding.Address})
+	}
 	if smoke == nil {
 		f.record, err = f.store.CreateExecution(ctx, executionSpec)
 	} else {

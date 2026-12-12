@@ -95,13 +95,24 @@ type Execution struct {
 	StartedAt             time.Time         `json:"started_at"`
 	Resources             []Resource        `json:"resources"`
 	// Protected is the host address inventory this run's kernel refused on top
-	// of policy. Keeping it lets a later `why` say what the run really enforced
-	// instead of re-deriving today's interfaces.
+	// of policy. Services are the addresses its launch bound to approved
+	// `service:` rules, which name none; the kernel grants each bound one
+	// before that refusal. Keeping both lets a later `why` say what the run
+	// really enforced instead of re-deriving today's interfaces and containers.
 	Protected             []netip.Prefix       `json:"protected,omitempty"`
+	Services              []ServiceAddress     `json:"services,omitempty"`
 	Artifact              Artifact             `json:"artifact"`
 	Snapshot              networkview.Snapshot `json:"snapshot"`
 	ObserverAfterWorkload bool                 `json:"observer_after_workload"`
 	Receipt               *networkview.Receipt `json:"receipt,omitempty"`
+}
+
+// ServiceAddress is the container address a launch bound to one approved
+// `service:` rule: the binding the gateway renders as that rule's grant.
+type ServiceAddress struct {
+	Name    string     `json:"name"`
+	RuleID  string     `json:"rule_id"`
+	Address netip.Addr `json:"address"`
 }
 
 type ExecutionSpec struct {
@@ -111,6 +122,7 @@ type ExecutionSpec struct {
 	JobDigest                                                             string
 	QualificationID, ClientImage, ProjectImage                            string
 	Protected                                                             []netip.Prefix
+	Services                                                              []ServiceAddress
 }
 
 // Evidence cannot create resources, grant authority, or replace live snapshots.
@@ -207,7 +219,7 @@ func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *
 	now := time.Now().UTC()
 	record := Execution{Version: ExecutionVersion, Revision: 1, ID: id, Epoch: epoch, Project: project, Scope: policy.Scope,
 		Supervisor: owner, Runtime: spec.Runtime, DaemonID: spec.DaemonID, Endpoint: spec.Endpoint, GatewayImage: spec.GatewayImage, SessionID: spec.SessionID,
-		AttemptID: spec.AttemptID, StartedAt: now, Protected: slices.Clone(spec.Protected),
+		AttemptID: spec.AttemptID, StartedAt: now, Protected: slices.Clone(spec.Protected), Services: slices.Clone(spec.Services),
 		Purpose:               "workload",
 		ClientImage:           spec.ClientImage,
 		ProjectImage:          spec.ProjectImage,
@@ -296,6 +308,17 @@ func validExecution(record Execution) error {
 	for _, prefix := range record.Protected {
 		if !prefix.IsValid() || prefix != prefix.Masked() || prefix.Addr().Is4In6() {
 			return errors.New("invalid network execution protection envelope")
+		}
+	}
+	// The shape the gateway's launch check accepts: one IPv4 address outside the
+	// fixed permanent denials for each approved rule.
+	if len(record.Services) > egress.MaxGrants {
+		return errors.New("invalid network execution service binding")
+	}
+	for i, binding := range record.Services {
+		if !safeRecordToken(binding.Name, 63) || !lowerHex(binding.RuleID, 32) || !binding.Address.Is4() || egress.Protected(binding.Address, nil) ||
+			slices.ContainsFunc(record.Services[:i], func(prior ServiceAddress) bool { return prior.RuleID == binding.RuleID }) {
+			return errors.New("invalid network execution service binding")
 		}
 	}
 	if record.ReadySequence > record.Snapshot.Sequence {

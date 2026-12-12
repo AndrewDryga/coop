@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -305,6 +306,100 @@ func TestNetworkWhyRawAddressUsesRetainedPolicyAndRedacts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before, inventory(t, s)) {
 		t.Fatal("diagnostics wrote state")
+	}
+}
+
+// A `service:` rule names no address: the gateway grants the one the launch bound to it, before the
+// protected drop. The run record keeps that binding, so `coop net check` answers what the kernel
+// allowed, and every other query keeps the reason a run without the binding gives.
+func TestNetworkWhyAllowsAnApprovedServiceAddress(t *testing.T) {
+	s, old := executionFixture(t)
+	mode := egress.Filtered
+	policy, err := s.Admit(old.Project, Admission{InvocationMode: &mode, Operator: []egress.Input{{Rules: []egress.Rule{
+		{To: egress.Destination{Service: "db"}, Protocol: "tcp", Ports: []int{5432}},
+		{To: egress.Destination{Service: "stats"}, Protocol: "udp", Ports: []int{8125}},
+	}, Origin: egress.Origin{Kind: "operator", Name: "private-service-origin"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, grant := range policy.Grants {
+		ids[grant.Rule.To.Service] = grant.ID
+	}
+	bindings := []ServiceAddress{{Name: "db", RuleID: ids["db"], Address: netip.MustParseAddr("172.30.0.5")},
+		{Name: "stats", RuleID: ids["stats"], Address: netip.MustParseAddr("172.30.0.6")}}
+	// The services live in the runtime's own subnet, which the run protects.
+	spec := ExecutionSpec{Project: old.Project, PolicyFingerprint: policy.Fingerprint, Runtime: "docker", DaemonID: "fixture-daemon", Endpoint: "unix:///fixture.sock",
+		GatewayImage: old.GatewayImage, ClientImage: old.ClientImage, Protected: []netip.Prefix{netip.MustParsePrefix("172.30.0.0/16")}}
+	unbound, err := executionSmoke(t, s).CreateExecution(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Services = bindings
+	bound, err := executionSmoke(t, s).CreateExecution(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence := fixtureEvidence(t, s)
+	for _, row := range []struct {
+		address, protocol string
+		port              int
+		service           string // the rule that allows it, "" for a refusal
+	}{
+		{"172.30.0.5", "tcp", 5432, "db"}, {"172.30.0.6", "udp", 8125, "stats"},
+		{"172.30.0.5", "tcp", 5433, ""}, {"172.30.0.5", "udp", 5432, ""}, {"172.30.0.5", "icmp", 0, ""}, {"172.30.0.5", "tcp", 8125, ""},
+		{"172.30.0.7", "tcp", 5432, ""}, {"172.30.0.6", "tcp", 8125, ""}, {"172.30.0.6", "tcp", 5432, ""},
+	} {
+		q := PolicyQuery{Address: netip.MustParseAddr(row.address), Protocol: row.protocol, Port: row.port}
+		before, err := evidence.Why(unbound.ID, q, true)
+		if err != nil || before.Allowed || before.Reason != "protected_destination" {
+			t.Fatalf("%+v without a binding: %+v %v", row, before, err)
+		}
+		got, err := evidence.Why(bound.ID, q, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.service == "" {
+			if got.Allowed || got.Reason != before.Reason || got.RuleID != "" || got.Rule != nil {
+				t.Fatalf("%+v: a binding changed the refusal: %+v", row, got)
+			}
+			continue
+		}
+		if !got.Allowed || got.Reason != "rule_allowed" || got.RuleID != ids[row.service] || got.Rule == nil || got.Rule.To.Service != row.service ||
+			got.Rule.Protocol != row.protocol || len(got.Origins) != 1 || got.Origins[0].Name != "private-service-origin" || got.Peer != row.address {
+			t.Fatalf("%+v: the bound service address was not allowed by its rule: %+v", row, got)
+		}
+		redacted, err := evidence.Why(bound.ID, q, false)
+		if err != nil || !redacted.Allowed || redacted.Reason != "rule_allowed" || redacted.Peer != "" || redacted.RuleID != "" || redacted.Rule != nil || len(redacted.Origins) != 0 {
+			t.Fatalf("%+v: service disclosure: %+v %v", row, redacted, err)
+		}
+	}
+
+	// A record written before runs kept their bindings reads, and answers as before.
+	data, err := os.ReadFile(filepath.Join(s.Path(), "execution-"+unbound.ID+".json"))
+	if err != nil || strings.Contains(string(data), `"services"`) {
+		t.Fatalf("a run without services wrote a services field: %s %v", data, err)
+	}
+	if read, err := evidence.Execution(unbound.ID); err != nil || read.Services != nil {
+		t.Fatalf("an older record did not read: %+v %v", read.Services, err)
+	}
+	if read, err := evidence.Execution(bound.ID); err != nil || !reflect.DeepEqual(read.Services, bindings) {
+		t.Fatalf("the bindings did not survive the record: %+v %v", read.Services, err)
+	}
+
+	// The record accepts only bindings the gateway's launch check would.
+	for name, change := range map[string]func(*ServiceAddress){
+		"no name":          func(b *ServiceAddress) { b.Name = "" },
+		"a bad rule id":    func(b *ServiceAddress) { b.RuleID = "db" },
+		"an IPv6 address":  func(b *ServiceAddress) { b.Address = netip.MustParseAddr("fd00::5") },
+		"a fixed denial":   func(b *ServiceAddress) { b.Address = netip.MustParseAddr("127.0.0.5") },
+		"a duplicate rule": func(b *ServiceAddress) { b.RuleID = ids["stats"] },
+	} {
+		spec.Services = slices.Clone(bindings)
+		change(&spec.Services[0])
+		if _, err := executionSmoke(t, s).CreateExecution(context.Background(), spec); err == nil {
+			t.Errorf("a record took a service binding with %s", name)
+		}
 	}
 }
 

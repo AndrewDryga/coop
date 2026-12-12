@@ -155,6 +155,11 @@ func (e *Evidence) Why(runID string, query PolicyQuery, exportDestinations bool)
 			kind = 8
 		}
 		decision = policy.Address(query.Address, query.Protocol, query.Port, kind, 0, record.Protected)
+		if !decision.Allowed {
+			if id := serviceGrant(policy, record.Services, query); id != "" {
+				decision = egress.Decision{Allowed: true, Reason: "rule_allowed", RuleID: id}
+			}
+		}
 	}
 	out := PolicyExplanation{Version: networkview.Version, Kind: "hypothetical", RunID: record.ID,
 		PolicyFingerprint: policy.Fingerprint, Integrity: retainedIntegrity, Mode: policy.Mode,
@@ -190,6 +195,28 @@ func (e *Evidence) Why(runID string, query PolicyQuery, exportDestinations bool)
 		break
 	}
 	return out, nil
+}
+
+// serviceGrant is the approved `service:` rule that admits an address query: the
+// query names the address the run's launch bound to that rule, on one of its
+// ports and in its protocol. policy.Address cannot see it, because the rule
+// names no address; the gateway grants the bound one before the protected drop
+// (networkgateway addressGrants), and its socket inventory matches it the same
+// way (serviceGranted).
+func serviceGrant(policy egress.Snapshot, services []ServiceAddress, query PolicyQuery) string {
+	for _, binding := range services {
+		if binding.Address != query.Address {
+			continue
+		}
+		for _, grant := range policy.Grants {
+			rule := grant.Rule
+			if grant.ID == binding.RuleID && rule.To.Service == binding.Name && rule.Protocol == query.Protocol &&
+				(rule.Protocol == "tcp" || rule.Protocol == "udp") && slices.Contains(rule.Ports, query.Port) {
+				return grant.ID
+			}
+		}
+	}
+	return ""
 }
 
 // This private reader is deliberately not Store.LoadSnapshot: it cannot recover
