@@ -95,6 +95,15 @@ func (a *app) cmdApprove(args []string) (int, error) {
 }
 
 func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {
+	usesCode, usesErr := approveUses(ctx, os.Stderr, repo, confirm)
+	code, err := a.approveProjectAccess(ctx, repo, caseExposure, confirm)
+	if err != nil || code != 0 {
+		return code, errors.Join(err, usesErr)
+	}
+	return usesCode, usesErr
+}
+
+func (a *app) approveProjectAccess(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {
 	review, err := box.ReviewProjectNetworkContext(ctx, a.cfg, repo)
 	if err != nil {
 		return 1, err
@@ -178,6 +187,15 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 	}
 	if needed || len(pending) != 0 {
 		return 1, refused
+	}
+	if p, err := project.Load(repo); err == nil && len(p.Uses) != 0 {
+		uses, err := box.ReviewUses(context.Background(), repo, p)
+		if err != nil {
+			return 1, err
+		}
+		if uses.Pending() {
+			return 1, refused
+		}
 	}
 	services, err := box.ProjectServicesRefusal(context.Background(), a.cfg, repo)
 	if err != nil {

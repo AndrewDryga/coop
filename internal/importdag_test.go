@@ -45,7 +45,7 @@ var allowedEdges = map[string][]string{
 	"agent":                 {"config", "egress", "mcp", "safefile"},
 	"box":                   {"agent", "config", "consult", "egress", "forkspace", "fsfilter", "fsidentity", "fsimage", "gatewayimage", "mcp", "networkgateway", "networkreport", "networkstate", "networkview", "preset", "processidentity", "project", "randid", "runtime", "safefile", "scaffold", "secretname", "secretscan", "shadowpath", "sshagent", "systemdbus", "taskchannel", "ui", "workerproto"},
 	"box/supervisor":        nil,
-	"cli":                   {"acpctl", "acpproxy", "agent", "box", "config", "contextc", "egress", "eval", "fleet", "forkctl", "forkspace", "gitdiff", "hostsurface", "ladder", "loop", "loopcfg", "mcp", "networkreport", "networkstate", "networkview", "preset", "processidentity", "project", "randid", "runtime", "scaffold", "secretscan", "session", "sessionsvc", "shadowpath", "sshagent", "taskmcp", "tasks", "ui", "workerconnector", "workerproto"},
+	"cli":                   {"acpctl", "acpproxy", "agent", "box", "config", "contextc", "egress", "eval", "fleet", "forkctl", "forkspace", "gitdiff", "hostsurface", "ladder", "loop", "loopcfg", "mcp", "networkreport", "networkstate", "networkview", "preset", "processidentity", "project", "randid", "runtime", "scaffold", "secretscan", "session", "sessionsvc", "sshagent", "taskmcp", "tasks", "ui", "workerconnector", "workerproto"},
 	"fleet":                 {"agent", "workerproto"},
 	"config":                nil,
 	"contextc":              {"project"},

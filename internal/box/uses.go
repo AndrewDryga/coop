@@ -1,0 +1,565 @@
+package box
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+// One project using another's dev server (uses: in .agent/project.yaml). The consumer's file is a
+// request an agent can edit, so this file decides on the host which checkout each dependency is,
+// what values the consumer gets from it, and whether that answer is the one a person approved.
+
+// Where a dependency resolved.
+const (
+	UseFromOverride = "coop uses set"
+	UseFromPath     = "path"
+	UseFromKnown    = "known checkout"
+)
+
+// ResolvedUse is one uses: entry resolved on this machine.
+type ResolvedUse struct {
+	Name string
+	project.Use
+	From string // UseFrom*, or "" when nothing was found (an optional dependency)
+	Path string // the producer's checkout, when it is one on this machine
+	URL  string // the remote dev server coop uses set named, when it is one
+	// Producer is the producer's project.yaml; nil for a missing dependency, and for a remote one
+	// with no checkout on this computer.
+	Producer *project.Project
+	Ports    []UsePort         // the producer's ports the variables name, in the order they appear
+	Env      map[string]string // variable → value; a variable that does not resolve is left out
+	Warnings []string          // a variable left unset, and why
+}
+
+// UsePort is one producer port a consumer's variables name.
+type UsePort struct {
+	project.ServePort
+	HostPort int
+}
+
+// URL is the port's address on this computer.
+func (p UsePort) URL() string {
+	return p.URLScheme() + "://localhost:" + strconv.Itoa(p.HostPort)
+}
+
+// Missing is whether nothing was found for an optional dependency.
+func (r ResolvedUse) Missing() bool { return r.From == "" }
+
+// Location is where the dependency resolved: its checkout or its URL.
+func (r ResolvedUse) Location() string {
+	if r.URL != "" {
+		return r.URL
+	}
+	return r.Path
+}
+
+// UsesOverride is this machine's answer for one dependency, from coop uses set: a checkout or a
+// URL, and values that answer names the producer offers.
+type UsesOverride struct {
+	Target string            `json:"target,omitempty"`
+	Values map[string]string `json:"values,omitempty"`
+}
+
+// UseGrant is what coop approve shows and records for one dependency: a change to any of it is
+// reviewed again.
+type UseGrant struct {
+	Name     string `json:"name"`
+	Repo     string `json:"repo"`
+	Location string `json:"location,omitempty"`
+	Start    string `json:"start"`
+	InLoops  string `json:"in_loops"`
+	Ports    []int  `json:"ports,omitempty"` // host ports, sorted
+}
+
+// usesState is this machine's record for one consumer checkout, kept with Coop's private state.
+type usesState struct {
+	Path      string                  `json:"path"`
+	Overrides map[string]UsesOverride `json:"overrides,omitempty"`
+	Approved  *[]UseGrant             `json:"approved,omitempty"` // nil: never reviewed
+	Started   []StartedProducer       `json:"started,omitempty"`
+}
+
+// StartedProducer is a producer `coop up` started for this consumer, which `coop down --with-deps`
+// stops.
+type StartedProducer struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	PID  int    `json:"pid"`
+	// Start is the process's start token, so a PID the system reused is never signalled.
+	Start string `json:"start"`
+}
+
+func usesStateFile(consumer string) (string, error) {
+	state, err := config.StateHome()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(consumer))
+	return filepath.Join(state, "coop", "uses", hex.EncodeToString(sum[:])+".json"), nil
+}
+
+func loadUsesState(consumer string) (usesState, error) {
+	file, err := usesStateFile(consumer)
+	if err != nil {
+		return usesState{}, err
+	}
+	body, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return usesState{Path: consumer}, nil
+	}
+	if err != nil {
+		return usesState{}, err
+	}
+	var state usesState
+	if err := json.Unmarshal(body, &state); err != nil || state.Path != consumer {
+		return usesState{}, fmt.Errorf("coop's record of %s's dependencies (%s) can't be read; remove it and run coop approve", consumer, file)
+	}
+	return state, nil
+}
+
+func saveUsesState(state usesState) error {
+	file, err := usesStateFile(state.Path)
+	if err != nil {
+		return err
+	}
+	body, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return config.WriteFileAtomicMode(file, append(body, '\n'), 0o600)
+}
+
+// UsesOverrides is what coop uses set recorded for this consumer.
+func UsesOverrides(consumer string) (map[string]UsesOverride, error) {
+	state, err := loadUsesState(consumer)
+	return state.Overrides, err
+}
+
+// SetUsesOverride records coop uses set <name> <target>, or <name>.<key> <value> when key is set.
+// An empty target and value removes the dependency's override (coop uses unset).
+func SetUsesOverride(consumer, name, key, value string) error {
+	state, err := loadUsesState(consumer)
+	if err != nil {
+		return err
+	}
+	if state.Overrides == nil {
+		state.Overrides = map[string]UsesOverride{}
+	}
+	override := state.Overrides[name]
+	switch {
+	case key == "" && value == "":
+		delete(state.Overrides, name)
+		return saveUsesState(state)
+	case key == "":
+		override.Target = value
+	default:
+		if override.Values == nil {
+			override.Values = map[string]string{}
+		}
+		override.Values[key] = value
+	}
+	state.Overrides[name] = override
+	return saveUsesState(state)
+}
+
+// UsesTarget checks a coop uses set target: an http(s) or ws(s) URL, or a folder that is a Git
+// checkout, returned as its canonical path.
+func UsesTarget(target string) (string, error) {
+	if strings.Contains(target, "://") {
+		u, err := url.Parse(target)
+		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+			!slices.Contains([]string{"http", "https", "ws", "wss"}, u.Scheme) {
+			return "", fmt.Errorf("%q is not a URL such as https://api.example.com", target)
+		}
+		return strings.TrimSuffix(u.String(), "/"), nil
+	}
+	path, err := ResolveRepo(target)
+	if err != nil {
+		return "", err
+	}
+	if root, ok, err := forkspace.RepositoryRoot(path); err != nil || !ok || root != path {
+		return "", fmt.Errorf("%s is not the top folder of a Git checkout", path)
+	}
+	return path, nil
+}
+
+// ResolveUses resolves every uses: entry of the consumer at repo, in name order. A dependency that
+// is not on this machine and not optional, or a variable naming something the producer does not
+// offer, is an error that says how to fix it.
+func ResolveUses(ctx context.Context, repo string, p *project.Project) ([]ResolvedUse, error) {
+	if len(p.Uses) == 0 {
+		return nil, nil
+	}
+	state, err := loadUsesState(repo)
+	if err != nil {
+		return nil, err
+	}
+	var known []string
+	var resolved []ResolvedUse
+	for _, name := range slices.Sorted(maps.Keys(p.Uses)) {
+		use := ResolvedUse{Name: name, Use: p.Uses[name]}
+		override := state.Overrides[name]
+		switch {
+		case strings.Contains(override.Target, "://"):
+			use.From, use.URL = UseFromOverride, override.Target
+			// A checkout of the producer, when there is one, only says which names are ports.
+			if known == nil {
+				known = KnownProjectPaths()
+			}
+			local := ResolvedUse{Name: name, Use: use.Use}
+			if local.find(ctx, repo, known) == nil && local.Path != "" {
+				use.Producer, _ = project.Load(local.Path)
+			}
+		case override.Target != "":
+			use.From, use.Path = UseFromOverride, override.Target
+		default:
+			if known == nil {
+				known = KnownProjectPaths()
+			}
+			if err := use.find(ctx, repo, known); err != nil {
+				return nil, err
+			}
+		}
+		if use.Path != "" {
+			producer, err := project.Load(use.Path)
+			if err != nil {
+				return nil, fmt.Errorf("uses.%s: %w", name, err)
+			}
+			use.Producer = producer
+		}
+		if !use.Missing() {
+			if err := use.values(override.Values); err != nil {
+				return nil, err
+			}
+		}
+		resolved = append(resolved, use)
+	}
+	return resolved, nil
+}
+
+// find looks for the producer: at path when its remotes match repo, then among the checkouts Coop
+// knows on this machine.
+func (r *ResolvedUse) find(ctx context.Context, consumer string, known []string) error {
+	setRows := [][2]string{{"Or point at one:", "coop uses set " + r.Name + " <folder|URL>"}}
+	var mismatch *ui.UsageError
+	if r.Use.Path != "" {
+		at := r.Use.Path
+		if !filepath.IsAbs(at) {
+			at = filepath.Join(consumer, at)
+		}
+		if path, err := UsesTarget(at); err == nil {
+			remotes := checkoutRemotes(ctx, path)
+			if slices.ContainsFunc(remotes, sameRepo(r.Repo)) {
+				r.From, r.Path = UseFromPath, path
+				return nil
+			}
+			cause := "It has no remote."
+			if len(remotes) > 0 {
+				cause = "Its remotes are " + strings.Join(remotes, ", ") + "."
+			}
+			mismatch = &ui.UsageError{ExitCode: 1,
+				Headline: fmt.Sprintf("uses.%s: %s is not a checkout of %s", r.Name, path, r.Repo),
+				Cause:    cause,
+				Rows:     append([][2]string{{"Fix uses." + r.Name + ".path in", project.File}}, setRows...)}
+		}
+	}
+	var matches []string
+	for _, k := range known {
+		if k != consumer && slices.ContainsFunc(checkoutRemotes(ctx, k), sameRepo(r.Repo)) {
+			matches = append(matches, k)
+		}
+	}
+	switch {
+	case len(matches) == 1:
+		r.From, r.Path = UseFromKnown, matches[0]
+		return nil
+	case len(matches) > 1:
+		return &ui.UsageError{ExitCode: 1,
+			Headline: fmt.Sprintf("uses.%s: Coop knows %d checkouts of %s", r.Name, len(matches), r.Repo),
+			Choices:  matches,
+			Rows:     [][2]string{{"Choose one:", "coop uses set " + r.Name + " <folder>"}}}
+	case r.Optional:
+		return nil
+	case mismatch != nil:
+		return mismatch
+	}
+	where := "../" + r.Repo[strings.LastIndexByte(r.Repo, '/')+1:]
+	if r.Use.Path != "" {
+		where = r.Use.Path
+	}
+	return &ui.UsageError{ExitCode: 1,
+		Headline: fmt.Sprintf("uses.%s: no checkout of %s on this computer", r.Name, r.Repo),
+		Rows:     append([][2]string{{"Clone it:", "git clone https://" + r.Repo + " " + where}}, setRows...)}
+}
+
+// values fills the variables in from the producer's ports and provides:, or from the remote URL
+// and the values coop uses set recorded.
+func (r *ResolvedUse) values(overrides map[string]string) error {
+	r.Env = map[string]string{}
+	for _, variable := range slices.Sorted(maps.Keys(r.Use.Env)) {
+		parts, err := project.ParseValue(r.Use.Env[variable])
+		if err != nil {
+			return fmt.Errorf("%s: uses.%s.env.%s %w", project.File, r.Name, variable, err)
+		}
+		value, err := project.ExpandValue(parts, func(name, field string) (string, bool) {
+			return r.lookup(name, field, overrides)
+		})
+		switch {
+		case err == nil:
+			r.Env[variable] = value
+		case r.URL != "":
+			r.Warnings = append(r.Warnings, fmt.Sprintf("%s is not set: %v at %s; set it with coop uses set %s.<name> <value>", variable, err, r.URL, r.Name))
+		default:
+			return &ui.UsageError{ExitCode: 1,
+				Headline: fmt.Sprintf("uses.%s.env.%s: %v in %s", r.Name, variable, err, r.Path),
+				Cause:    "Names it offers: " + strings.Join(r.offered(), ", ") + ".",
+				Rows:     [][2]string{{"Fix it in:", project.File}}}
+		}
+	}
+	return nil
+}
+
+// lookup answers one reference: a value coop uses set recorded first, then the producer's port or
+// provides: value, or for a remote dependency the parts of its URL.
+func (r *ResolvedUse) lookup(name, field string, overrides map[string]string) (string, bool) {
+	ref := name
+	if field != "" {
+		ref += "." + field
+	}
+	if value, ok := overrides[ref]; ok {
+		return value, true
+	}
+	if r.URL != "" {
+		// The URL stands for the producer's first port. With a checkout of the producer to read its
+		// names from, every other name needs coop uses set; without one, every name is the URL.
+		if r.Producer != nil {
+			if entries := r.Producer.Serve.Entries(); len(entries) == 0 || strconv.Itoa(entries[0].Port) != name && entries[0].Name != name {
+				return "", false
+			}
+		}
+		u, err := url.Parse(r.URL)
+		if err != nil {
+			return "", false
+		}
+		port := u.Port()
+		if port == "" {
+			port = map[string]string{"http": "80", "ws": "80", "https": "443", "wss": "443"}[u.Scheme]
+		}
+		return map[string]string{"": r.URL, "url": r.URL, "host": u.Hostname(), "port": port, "scheme": u.Scheme}[field], true
+	}
+	if port, ok := r.Producer.Serve.Port(name); ok {
+		mapped := r.addPort(port)
+		return map[string]string{"": mapped.URL(), "url": mapped.URL(), "host": "localhost", "port": strconv.Itoa(mapped.HostPort), "scheme": mapped.URLScheme()}[field], true
+	}
+	value, ok := r.Producer.Provides[name]
+	if !ok || field != "" {
+		return "", false
+	}
+	expanded, err := project.ExpandValue(project.ProvidesParts(value), func(name, field string) (string, bool) {
+		port, ok := r.Producer.Serve.Port(name)
+		if !ok {
+			return "", false
+		}
+		mapped := r.addPort(port)
+		return map[string]string{"": mapped.URL(), "url": mapped.URL(), "host": "localhost", "port": strconv.Itoa(mapped.HostPort), "scheme": mapped.URLScheme()}[field], true
+	})
+	return expanded, err == nil
+}
+
+func (r *ResolvedUse) addPort(port project.ServePort) UsePort {
+	mapped := UsePort{ServePort: port, HostPort: project.HostPort(r.Path, port.Port)}
+	if !slices.ContainsFunc(r.Ports, func(p UsePort) bool { return p.Port == port.Port }) {
+		r.Ports = append(r.Ports, mapped)
+	}
+	return mapped
+}
+
+// offered is every name the producer offers, for an error about one it does not.
+func (r *ResolvedUse) offered() []string {
+	var names []string
+	for _, port := range r.Producer.Serve.Entries() {
+		if port.Name != "" {
+			names = append(names, port.Name)
+		} else {
+			names = append(names, strconv.Itoa(port.Port))
+		}
+	}
+	names = append(names, slices.Sorted(maps.Keys(r.Producer.Provides))...)
+	if len(names) == 0 {
+		return []string{"none: it has no serve.ports or provides:"}
+	}
+	return names
+}
+
+// Running is whether every port the variables name accepts a connection on this computer. A remote
+// dependency, or one that names no port, is not checked and counts as running.
+func (r ResolvedUse) Running() bool {
+	for _, port := range r.Ports {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port.HostPort)), 300*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+	}
+	return true
+}
+
+// Grant is what coop approve records for the dependency.
+func (r ResolvedUse) Grant() UseGrant {
+	grant := UseGrant{Name: r.Name, Repo: r.Repo, Location: r.Location(), Start: r.Start, InLoops: r.InLoops}
+	for _, port := range r.Ports {
+		grant.Ports = append(grant.Ports, port.HostPort)
+	}
+	slices.Sort(grant.Ports)
+	return grant
+}
+
+// UsesReview compares the resolved dependencies with what a person approved.
+type UsesReview struct {
+	Repo     string
+	Uses     []ResolvedUse
+	Approved []UseGrant // nil when never reviewed
+}
+
+// Pending is whether the dependencies differ from the approved ones. A project with no uses: asks
+// for nothing.
+func (r UsesReview) Pending() bool {
+	if len(r.Uses) == 0 {
+		return false
+	}
+	grants := make([]UseGrant, len(r.Uses))
+	for i, use := range r.Uses {
+		grants[i] = use.Grant()
+	}
+	return r.Approved == nil || !sameGrants(grants, r.Approved)
+}
+
+func sameGrants(a, b []UseGrant) bool {
+	left, _ := json.Marshal(a)
+	right, _ := json.Marshal(b)
+	return string(left) == string(right)
+}
+
+// ReviewUses resolves repo's dependencies and reads what was approved for it.
+func ReviewUses(ctx context.Context, repo string, p *project.Project) (UsesReview, error) {
+	uses, err := ResolveUses(ctx, repo, p)
+	if err != nil {
+		return UsesReview{}, err
+	}
+	state, err := loadUsesState(repo)
+	if err != nil {
+		return UsesReview{}, err
+	}
+	review := UsesReview{Repo: repo, Uses: uses}
+	if state.Approved != nil {
+		review.Approved = *state.Approved
+	}
+	return review, nil
+}
+
+// Approve records the reviewed dependencies.
+func (r UsesReview) Approve() error {
+	state, err := loadUsesState(r.Repo)
+	if err != nil {
+		return err
+	}
+	grants := make([]UseGrant, len(r.Uses))
+	for i, use := range r.Uses {
+		grants[i] = use.Grant()
+	}
+	state.Approved = &grants
+	return saveUsesState(state)
+}
+
+// UsesNotApproved is the refusal for dependencies that changed since coop approve.
+func UsesNotApproved() error {
+	return &ui.UsageError{ExitCode: 1,
+		Headline: "This project's uses: dependencies have not been approved",
+		Cause:    "Coop starts them and passes their values only after you review them.",
+		Rows:     [][2]string{{"Review them:", "coop approve"}, {"See them:", "coop uses"}}}
+}
+
+// checkoutRemotes is the normalized identity of each remote of the checkout at dir.
+func checkoutRemotes(ctx context.Context, dir string) []string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd, err := forkspace.GitCommand(ctx, dir, "config", "--get-regexp", `^remote\..*\.url$`)
+	if err != nil {
+		return nil
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	var remotes []string
+	for line := range strings.Lines(string(out)) {
+		_, remote, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if identity := RepoIdentity(remote); ok && identity != "" && !slices.Contains(remotes, identity) {
+			remotes = append(remotes, identity)
+		}
+	}
+	return remotes
+}
+
+// RepoIdentity is a Git remote URL as host/owner/name: https://github.com/acme/api.git,
+// git@github.com:acme/api and ssh://git@github.com/acme/api all give github.com/acme/api. A local
+// path gives "".
+func RepoIdentity(remote string) string {
+	remote = strings.TrimSpace(remote)
+	if scheme, rest, ok := strings.Cut(remote, "://"); ok {
+		if !slices.Contains([]string{"https", "http", "ssh", "git"}, scheme) {
+			return ""
+		}
+		remote = rest
+		if _, after, ok := strings.Cut(remote, "@"); ok && strings.Index(remote, "@") < strings.Index(remote+"/", "/") {
+			remote = after
+		}
+		host, path, _ := strings.Cut(remote, "/")
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		remote = host + "/" + path
+	} else {
+		at := strings.Index(remote, "@")
+		colon := strings.Index(remote, ":")
+		if colon < 0 || strings.Contains(remote[:colon], "/") {
+			return "" // a local path
+		}
+		if at >= 0 && at < colon {
+			remote = remote[at+1:]
+			colon -= at + 1
+		}
+		remote = remote[:colon] + "/" + strings.TrimPrefix(remote[colon+1:], "/")
+	}
+	remote = strings.TrimSuffix(strings.TrimSuffix(remote, "/"), ".git")
+	host, path, ok := strings.Cut(remote, "/")
+	if !ok || host == "" || path == "" {
+		return ""
+	}
+	return strings.ToLower(host) + "/" + path
+}
+
+func sameRepo(repo string) func(string) bool {
+	return func(identity string) bool { return strings.EqualFold(identity, repo) }
+}

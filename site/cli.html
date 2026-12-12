@@ -166,6 +166,7 @@
 <li><a href="#coop-fork-open-open-a-fork-in-your-editor">coop fork open</a></li>
 <li><a href="#coop-up-start-this-projects-services-and-dev-server">coop up</a></li>
 <li><a href="#coop-down-stop-this-projects-services">coop down</a></li>
+<li><a href="#coop-uses-list-the-other-projects-dev-servers-this-project-uses">coop uses</a></li>
 <li><a href="#coop-doctor-check-that-the-boxs-isolation-works">coop doctor</a></li>
 <li><a href="#coop-approve-review-and-approve-this-projects-requested-access">coop approve</a></li>
 <li><a href="#coop-net-control-network-access-and-see-what-happened">coop net</a></li>
@@ -1628,7 +1629,40 @@ OPTIONS
   Without a terminal, deletion requires --yes.
   External volumes and files mounted from the project are kept.
 
-Start again: coop up</code></pre></div></section><section class="doc-section reference-section" id="coop-doctor-check-that-the-boxs-isolation-works"><h2>coop doctor: check that the box&#39;s isolation works</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop doctor: check that the box&#39;s isolation works code example" tabindex="0"><code>Usage:
+Start again: coop up</code></pre></div></section><section class="doc-section reference-section" id="coop-uses-list-the-other-projects-dev-servers-this-project-uses"><h2>coop uses: list the other projects&#39; dev servers this project uses</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop uses: list the other projects&#39; dev servers this project uses code example" tabindex="0"><code>Usage:
+  coop uses
+  coop uses set &lt;name&gt; &lt;folder|URL&gt;
+  coop uses set &lt;name&gt;.&lt;key&gt; &lt;value&gt;
+  coop uses unset &lt;name&gt;
+
+  Lists each uses: entry in .agent/project.yaml: the checkout or URL it
+  resolved to, whether its ports answer, and the value of each variable.
+
+  Coop looks for a dependency in the folder its path: names, when that
+  checkout has a remote that matches repo:, then among the projects Coop
+  has run in on this computer.
+
+COMMANDS
+  set &lt;name&gt; &lt;folder|URL&gt;    use this checkout, or a dev server at this URL,
+                             on this computer
+  set &lt;name&gt;.&lt;key&gt; &lt;value&gt;   set a value a URL can&#39;t give, such as
+                             server.mqtt_path /mqtt
+  unset &lt;name&gt;               remove what set recorded for the dependency
+
+DEPENDENCIES: .agent/project.yaml
+  uses:                          # other projects&#39; dev servers
+    api:                         # the name coop uses shows
+      repo: github.com/acme/api  # matched against the checkout&#39;s remotes
+      path: ../api               # where to look first
+      env: {API_URL: api}        # API_URL is the URL of the port api
+
+  A value is a port name, a provides: name, or text with names in braces,
+  such as &#34;{api.url}/v2&#34;. A port offers {api.url}, {api.host}, {api.port}
+  and {api.scheme}. coop approve reviews the dependencies, and again after
+  any change to where one resolves, its start or in_loops policy or ports.
+
+Approve: coop approve
+Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code></pre></div></section><section class="doc-section reference-section" id="coop-doctor-check-that-the-boxs-isolation-works"><h2>coop doctor: check that the box&#39;s isolation works</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop doctor: check that the box&#39;s isolation works code example" tabindex="0"><code>Usage:
   coop doctor
 
   Runs checks in a temporary project and reports what passed, failed, or
@@ -1655,6 +1689,10 @@ Start again: coop up</code></pre></div></section><section class="doc-section ref
 
   For box.ssh, it reads each new server&#39;s host keys after your yes and asks
   you to trust them. Runs then sign in to an approved host without asking.
+
+  For uses:, it lists each project this one uses: its repository, the
+  checkout or URL it resolved to, its start and in_loops policy and the host
+  ports a box may reach, and asks once for all of them.
 
 OPTIONS
   --case-exposure    additionally review file exposure with mount protection

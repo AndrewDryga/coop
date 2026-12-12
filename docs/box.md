@@ -886,6 +886,41 @@ value. Any other value is text with names in braces. A port offers `{api.url}`, 
 `{api.port}` and `{api.scheme}`, and `{api}` is the same as `{api.url}`. A variable can't start
 with `COOP_`, and its value can't contain `$`.
 
+A port's URL is `http://localhost:<host port>`, where the host port is the producer's
+[stable port](#dev-servers-in-your-browser) for it. co:op computes it from the producer's checkout,
+so the consumer gets its values whether or not the producer is running.
+
+#### Finding the producer
+
+co:op looks for the producer's checkout in this order:
+
+1. the folder or URL you set on this computer with `coop uses set`;
+2. the folder `path:` names, when one of its Git remotes is `repo:`;
+3. a checkout of `repo:` among the projects you ran co:op in on this computer. Forks don't count.
+   When there are two, co:op asks you to choose one with `coop uses set`.
+
+When nothing is found, co:op stops and prints the `git clone` command and the `coop uses set`
+alternative, unless the dependency is `optional: true`.
+
+```bash
+coop uses                                      # where each dependency resolved, and its values
+coop uses set api ../api-2                     # use this checkout on this computer
+coop uses set api https://api.dev.example.com  # use a remote dev server
+coop uses set api.realm staging                # a value a remote URL can't give
+coop uses unset api                            # back to project.yaml
+```
+
+With a URL, the producer's first port is that URL. Its other ports and `provides` values come only
+from `coop uses set api.<name> <value>`. Until you set them, their variables are unset, and
+`coop uses` shows a warning for each.
+
+#### Approving dependencies
+
+`uses:` is in the repository, so an agent can change it. `coop approve` lists each dependency: its
+repository, the checkout or URL it resolved to, its `start` and `in_loops` policy, and the host
+ports a box may reach. After any change to these, including a `coop uses set`, `coop approve` asks
+again. `coop uses` says when the dependencies are not approved.
+
 ## Keeping the box current
 
 ```bash

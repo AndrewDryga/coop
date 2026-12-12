@@ -268,7 +268,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"eval", "eval run", "eval runs", "eval inspect", "eval compare", "eval ls", "eval init",
 	"fork", "fork acp", "fork ls", "fork review", "fork merge", "fork rm",
 	"fork stop", "fork logs", "fork path", "fork open",
-	"up", "down",
+	"up", "down", "uses",
 	"doctor", "approve", "net", "net runs", "net inspect", "net check", "net blocked",
 	"net watch", "net export", "net forget", "net setup", "net recover",
 	"secrets", "secrets find", "secrets ls", "secrets add", "secrets rm", "sign",
@@ -1986,6 +1986,43 @@ OPTIONS
 Background loop: coop loop stop
 Fork loop:       coop fork stop <name>`,
 
+	"uses": `coop uses: list the other projects' dev servers this project uses
+
+Usage:
+  coop uses
+  coop uses set <name> <folder|URL>
+  coop uses set <name>.<key> <value>
+  coop uses unset <name>
+
+  Lists each uses: entry in .agent/project.yaml: the checkout or URL it
+  resolved to, whether its ports answer, and the value of each variable.
+
+  Coop looks for a dependency in the folder its path: names, when that
+  checkout has a remote that matches repo:, then among the projects Coop
+  has run in on this computer.
+
+COMMANDS
+  set <name> <folder|URL>    use this checkout, or a dev server at this URL,
+                             on this computer
+  set <name>.<key> <value>   set a value a URL can't give, such as
+                             server.mqtt_path /mqtt
+  unset <name>               remove what set recorded for the dependency
+
+DEPENDENCIES: .agent/project.yaml
+  uses:                          # other projects' dev servers
+    api:                         # the name coop uses shows
+      repo: github.com/acme/api  # matched against the checkout's remotes
+      path: ../api               # where to look first
+      env: {API_URL: api}        # API_URL is the URL of the port api
+
+  A value is a port name, a provides: name, or text with names in braces,
+  such as "{api.url}/v2". A port offers {api.url}, {api.host}, {api.port}
+  and {api.scheme}. coop approve reviews the dependencies, and again after
+  any change to where one resolves, its start or in_loops policy or ports.
+
+Approve: coop approve
+Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server`,
+
 	"down": `coop down: stop this project's services
 
 Usage: coop down [--delete-volumes] [--yes]
@@ -2331,6 +2368,10 @@ Usage: coop approve [--case-exposure] [--json | --digest <digest> --yes]
 
   For box.ssh, it reads each new server's host keys after your yes and asks
   you to trust them. Runs then sign in to an approved host without asking.
+
+  For uses:, it lists each project this one uses: its repository, the
+  checkout or URL it resolved to, its start and in_loops policy and the host
+  ports a box may reach, and asks once for all of them.
 
 OPTIONS
   --case-exposure    additionally review file exposure with mount protection

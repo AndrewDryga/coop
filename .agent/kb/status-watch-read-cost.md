@@ -2,8 +2,8 @@
 name: status-watch-read-cost
 description: what one coop status read costs, what the watch stamps, and where the project record lives
 subsystem: cli
-sources: [internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/cli/known_projects.go, internal/tasks/dtos.go]
-updated: 2026-12-11
+sources: [internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/box/known_projects.go, internal/tasks/dtos.go]
+updated: 2026-12-12
 ---
 
 `statusDocument` reads its parts side by side: the task snapshot on the calling goroutine, and
@@ -61,3 +61,4 @@ removed folder moves its stamps and gets one broken line before it leaves.
 - 2026-12-11 - the socket endpoint follows the docker CLI's order: a set `DOCKER_HOST` wins over `DOCKER_CONTEXT`
 - 2026-12-11 - parts read side by side, container use from the Docker socket (bounded, own deadline, docker stats fallbacks), numstat in parallel, closing log reread after the task states, measured costs
 - 2026-12-10 - created with the project record and `coop status --json --all-projects`
+- 2026-12-12 — the known-projects list moved to internal/box/known_projects.go (box.KnownProjects, box.RememberProject) so uses: resolution can read it.

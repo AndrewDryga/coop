@@ -172,7 +172,7 @@ func (a *app) cmdStatus(args []string) (int, error) {
 	}
 	// One project, the one this command runs in, or every project Coop was run in. COOP_TASKS
 	// names queues of the project it is set in, so it is not used for the others.
-	projects := knownProjectPaths
+	projects := box.KnownProjectPaths
 	if all {
 		cfg := *a.cfg
 		cfg.TasksFiles = nil
@@ -211,15 +211,6 @@ type statusAllJSON struct {
 	Version     int          `json:"version"`
 	GeneratedAt time.Time    `json:"generated_at"`
 	Projects    []statusJSON `json:"projects"`
-}
-
-func knownProjectPaths() []string {
-	known := knownProjects()
-	paths := make([]string, len(known))
-	for i, p := range known {
-		paths[i] = p.Path
-	}
-	return paths
 }
 
 // statusReaders is how many projects are read at once: a read is mostly file and git work, and a

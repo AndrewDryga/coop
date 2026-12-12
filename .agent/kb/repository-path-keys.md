@@ -2,8 +2,8 @@
 name: repository-path-keys
 description: what Coop keys by the repository's path, which keys resolve links first and which take the spelling as given, what a spelling change moves (forks, images, serve ports, agent history), and why paths recorded in fork state match by folder
 subsystem: box
-sources: [internal/box/repo.go, internal/cli/build_cmd.go, internal/cli/cli.go, internal/cli/loop_cmd.go, internal/forkspace/forkspace.go, internal/box/image.go, internal/box/derived_image.go, internal/box/run.go, internal/box/history.go, internal/project/project.go, internal/tasks/lease.go, internal/tasks/identity.go, internal/tasks/queue.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/dir.go, internal/tasks/snapshot.go, internal/loop/lock.go, internal/networkstate/authority.go, internal/cli/commands.go, internal/cli/context.go, internal/cli/doctor.go, internal/cli/fork_cmd.go, internal/cli/services_cmd.go, internal/forkspace/state.go, internal/config/config.go, internal/cli/known_projects.go, internal/cli/modelscache.go]
-updated: 2026-12-11
+sources: [internal/box/repo.go, internal/cli/build_cmd.go, internal/cli/cli.go, internal/cli/loop_cmd.go, internal/forkspace/forkspace.go, internal/box/image.go, internal/box/derived_image.go, internal/box/run.go, internal/box/history.go, internal/project/project.go, internal/tasks/lease.go, internal/tasks/identity.go, internal/tasks/queue.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/dir.go, internal/tasks/snapshot.go, internal/loop/lock.go, internal/networkstate/authority.go, internal/cli/commands.go, internal/cli/context.go, internal/cli/doctor.go, internal/cli/fork_cmd.go, internal/cli/services_cmd.go, internal/forkspace/state.go, internal/config/config.go, internal/box/known_projects.go, internal/cli/modelscache.go]
+updated: 2026-12-12
 ---
 
 `box.ResolveRepo` names the project for nearly every command: the folder `FindRepo` walks to from
@@ -94,3 +94,4 @@ repository through `COOP_REPO` must resolve it first on macOS, where `/var` link
   workspace matched, and `ReadProjectSnapshot` keys queues by folder (re-review of the same task).
 - 2026-10-17 — an override a link takes to the home folder or above is refused (task
   2026-10-17-refuse-a-coop-repo-reached-through-a-link-that-r).
+- 2026-12-12 — the known-projects list moved to internal/box/known_projects.go (box.KnownProjects, box.RememberProject) so uses: resolution can read it.

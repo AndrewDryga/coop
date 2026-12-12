@@ -1027,6 +1027,33 @@ uses:
 value. Any other value is text with names in braces. A port offers <code>{api.url}</code>, <code>{api.host}</code>,
 <code>{api.port}</code> and <code>{api.scheme}</code>, and <code>{api}</code> is the same as <code>{api.url}</code>. A variable can&#39;t start
 with <code>COOP_</code>, and its value can&#39;t contain <code>$</code>.</p>
+<p>A port&#39;s URL is <code>http://localhost:&lt;host port&gt;</code>, where the host port is the producer&#39;s
+<a href="#dev-servers-in-your-browser">stable port</a> for it. co:op computes it from the producer&#39;s checkout,
+so the consumer gets its values whether or not the producer is running.</p>
+<h4 id="finding-the-producer">Finding the producer</h4>
+<p>co:op looks for the producer&#39;s checkout in this order:</p>
+<ol>
+<li>the folder or URL you set on this computer with <code>coop uses set</code>;</li>
+<li>the folder <code>path:</code> names, when one of its Git remotes is <code>repo:</code>;</li>
+<li>a checkout of <code>repo:</code> among the projects you ran co:op in on this computer. Forks don&#39;t count.
+When there are two, co:op asks you to choose one with <code>coop uses set</code>.</li>
+</ol>
+<p>When nothing is found, co:op stops and prints the <code>git clone</code> command and the <code>coop uses set</code>
+alternative, unless the dependency is <code>optional: true</code>.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Finding the producer code example" tabindex="0"><code class="language-bash">coop uses                                      # where each dependency resolved, and its values
+coop uses set api ../api-2                     # use this checkout on this computer
+coop uses set api https://api.dev.example.com  # use a remote dev server
+coop uses set api.realm staging                # a value a remote URL can&#39;t give
+coop uses unset api                            # back to project.yaml
+</code></pre></div>
+<p>With a URL, the producer&#39;s first port is that URL. Its other ports and <code>provides</code> values come only
+from <code>coop uses set api.&lt;name&gt; &lt;value&gt;</code>. Until you set them, their variables are unset, and
+<code>coop uses</code> shows a warning for each.</p>
+<h4 id="approving-dependencies">Approving dependencies</h4>
+<p><code>uses:</code> is in the repository, so an agent can change it. <code>coop approve</code> lists each dependency: its
+repository, the checkout or URL it resolved to, its <code>start</code> and <code>in_loops</code> policy, and the host
+ports a box may reach. After any change to these, including a <code>coop uses set</code>, <code>coop approve</code> asks
+again. <code>coop uses</code> says when the dependencies are not approved.</p>
 </section><section class="doc-section reference-section" id="keeping-the-box-current"><h2>Keeping the box current</h2>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Keeping the box current code example" tabindex="0"><code class="language-bash">coop update              # the binary, then the project&#39;s box image
 coop update --self-only  # only the coop binary

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
@@ -20,13 +21,13 @@ func TestRememberProjectKeepsAProjectThatHoldsCoopsFolders(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", dotfiles)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("HOME", home)
-	rememberProject(dotfiles)
-	rememberProject(home)
+	box.RememberProject(dotfiles)
+	box.RememberProject(home)
 	want, err := filepath.EvalSymlinks(dotfiles)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if known := knownProjects(); len(known) != 1 || known[0].Path != want {
+	if known := box.KnownProjects(); len(known) != 1 || known[0].Path != want {
 		t.Errorf("known projects = %+v; want only %s, which holds Coop's settings folder", known, want)
 	}
 }
@@ -36,17 +37,17 @@ func TestRememberProjectKeepsAProjectThatHoldsCoopsFolders(t *testing.T) {
 func TestRememberProjectListsWhatIsStillThere(t *testing.T) {
 	first, second := initRepo(t), initRepo(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	rememberProject(first)
-	rememberProject(second)
-	known := knownProjects()
+	box.RememberProject(first)
+	box.RememberProject(second)
+	known := box.KnownProjects()
 	if len(known) != 2 {
 		t.Fatalf("known projects = %+v, want the two recorded", known)
 	}
-	dir, err := knownProjectsDir()
+	dir, err := box.KnownProjectsDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := knownProjectFile(dir, known[0].Path)
+	file := box.KnownProjectFile(dir, known[0].Path)
 	before, err := os.Stat(file)
 	if err != nil {
 		t.Fatalf("the record is not under the name its path gives: %v", err)
@@ -55,7 +56,7 @@ func TestRememberProjectListsWhatIsStillThere(t *testing.T) {
 		t.Errorf("record mode = %o, want 600", mode)
 	}
 	time.Sleep(20 * time.Millisecond)
-	rememberProject(known[0].Path) // still fresh
+	box.RememberProject(known[0].Path) // still fresh
 	if after, err := os.Stat(file); err != nil || !after.ModTime().Equal(before.ModTime()) {
 		t.Errorf("a fresh record was written again (%v)", err)
 	}
@@ -66,8 +67,8 @@ func TestRememberProjectListsWhatIsStillThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	git(t, fork, "init", "-q")
-	rememberProject(fork)
-	if got := knownProjects(); len(got) != 2 {
+	box.RememberProject(fork)
+	if got := box.KnownProjects(); len(got) != 2 {
 		t.Errorf("a fork's folder was recorded: %+v", got)
 	}
 
@@ -76,7 +77,7 @@ func TestRememberProjectListsWhatIsStillThere(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, strings.Repeat("0", 64)+".json"), body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := knownProjects(); len(got) != 2 {
+	if got := box.KnownProjects(); len(got) != 2 {
 		t.Errorf("a record under the wrong name was listed: %+v", got)
 	}
 
@@ -85,18 +86,18 @@ func TestRememberProjectListsWhatIsStillThere(t *testing.T) {
 	if err := os.RemoveAll(gone); err != nil {
 		t.Fatal(err)
 	}
-	if got := knownProjects(); len(got) != 1 || got[0].Path != known[0].Path {
+	if got := box.KnownProjects(); len(got) != 1 || got[0].Path != known[0].Path {
 		t.Fatalf("after removing a project, known = %+v", got)
 	}
-	goneFile := knownProjectFile(dir, gone)
+	goneFile := box.KnownProjectFile(dir, gone)
 	if _, err := os.Stat(goneFile); err != nil {
 		t.Fatalf("a fresh record of a missing folder was removed: %v", err)
 	}
-	old, _ := json.Marshal(knownProject{Path: gone, UsedAt: time.Now().Add(-2 * knownProjectKept)})
+	old, _ := json.Marshal(box.KnownProject{Path: gone, UsedAt: time.Now().Add(-2 * box.KnownProjectKept)})
 	if err := os.WriteFile(goneFile, old, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	knownProjects()
+	box.KnownProjects()
 	if _, err := os.Stat(goneFile); !os.IsNotExist(err) {
 		t.Errorf("an old record of a missing folder was kept (%v)", err)
 	}
@@ -106,8 +107,8 @@ func TestRememberProjectListsWhatIsStillThere(t *testing.T) {
 func TestStatusAllProjects(t *testing.T) {
 	first, second := initRepo(t), initRepo(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	rememberProject(first)
-	rememberProject(second)
+	box.RememberProject(first)
+	box.RememberProject(second)
 	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	var code int
 	var err error
@@ -138,8 +139,8 @@ func TestStatusAllProjects(t *testing.T) {
 func TestStatusWatchFollowsEveryProject(t *testing.T) {
 	first, second, third := initRepo(t), initRepo(t), initRepo(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	rememberProject(first)
-	rememberProject(second)
+	box.RememberProject(first)
+	box.RememberProject(second)
 	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	ctx, cancel := context.WithCancel(context.Background())
 	out := captureStdout(t, func() {
@@ -150,11 +151,11 @@ func TestStatusWatchFollowsEveryProject(t *testing.T) {
 			time.Sleep(1500 * time.Millisecond)
 			// Moved away in one step, so the watch never reads half a project.
 			_ = os.Rename(first, first+"-gone")
-			rememberProject(third)
+			box.RememberProject(third)
 			time.Sleep(1500 * time.Millisecond)
 			cancel()
 		}()
-		if code, err := a.watchStatus(ctx, knownProjectPaths, 50*time.Millisecond); code != 0 || err != nil {
+		if code, err := a.watchStatus(ctx, box.KnownProjectPaths, 50*time.Millisecond); code != 0 || err != nil {
 			t.Errorf("watch = (%d, %v)", code, err)
 		}
 	})

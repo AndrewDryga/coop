@@ -503,6 +503,10 @@ func helpPath(argv []string) []string {
 	return path
 }
 
+// projectCommands are the commands that work on the project they are run in. The others (login,
+// usage, doctor, update, prompt…) are about this computer and say nothing of where they ran.
+var projectCommands = []string{"run", "shell", "acp", "fork", "tasks", "backlog", "loop", "stop", "up", "down", "init", "approve", "net", "sign", "build", "status", "context", "uses"}
+
 // detachedWorkerReexec identifies the private child form before ordinary process housekeeping.
 // Its parent already ran that housekeeping, while the child must not change anything before it
 // confirms that the fork's lifecycle record names it (forkspace.ConfirmWorker).
@@ -515,7 +519,7 @@ func (a *app) dispatch(argv []string) (int, error) {
 	// A detached fork worker changes nothing before it confirms itself, and its parent has
 	// already recorded the project.
 	if a.cfg != nil && !detachedWorkerReexec(argv) && (slices.Contains(projectCommands, sub) || isTargetHead(sub)) {
-		rememberProject(a.cfg.RepoOverride)
+		box.RememberProject(a.cfg.RepoOverride)
 	}
 	// These commands always run a container, so detect the runtime up front (fail fast with the
 	// actionable "runtime not found"). The mixed command fork (ls/path are local) and update
@@ -592,6 +596,8 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return a.cmdUp(rest)
 	case "down":
 		return a.cmdDown(rest)
+	case "uses":
+		return a.cmdUses(rest)
 	case "init":
 		return a.cmdInit(rest)
 	case "doctor":
@@ -636,7 +642,7 @@ func (a *app) dispatch(argv []string) (int, error) {
 			if perr != nil {
 				return refusalExit(perr), perr // the preset exists but is broken — surface the load error
 			}
-			rememberProject(a.cfg.RepoOverride)
+			box.RememberProject(a.cfg.RepoOverride)
 			return a.launchPreset(p, rest)
 		}
 		// Don't ship an unrecognized command to the box to exec and fail with a cryptic
@@ -667,7 +673,7 @@ func (a *app) cmdBacklog(args []string) (int, error) {
 // completion menu, and the manual's coverage list. Keep in sync with the dispatch switch above.
 var topLevelCommands = []string{
 	"run", "shell", "login", "credentials", "presets", "models", "usage", "acp", "fork", "tasks", "context", "backlog",
-	"loop", "stop", "up", "down", "init", "doctor", "approve", "net", "secrets", "eval", "sign", "build", "update", "setup", "completion", "prompt", "status", "sessions", "help", "version",
+	"loop", "stop", "up", "down", "uses", "init", "doctor", "approve", "net", "secrets", "eval", "sign", "build", "update", "setup", "completion", "prompt", "status", "sessions", "help", "version",
 }
 
 // helpForPath prints the page for one command PATH, so `coop help tasks add` and
@@ -816,6 +822,8 @@ func familyVerbs(cmd string) ([]string, bool) {
 		return evalCommands, true
 	case "sessions":
 		return sessionCommands, true
+	case "uses":
+		return usesCommands, true
 	}
 	return nil, false
 }
