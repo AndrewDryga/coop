@@ -48,7 +48,7 @@ func TestModelCatalogListsFamiliesByAlias(t *testing.T) {
 }
 
 // testdata/acp-session-new holds each pinned adapter's own session/new result, captured offline in
-// the locked image with synthetic API keys on 2026-12-12 (claude-agent-acp 0.117.1, codex-acp 2.14.0,
+// the locked image with synthetic API keys on 2026-12-12 (claude-agent-acp 0.117.1, codex-acp 2.14.1,
 // grok 1.0.106, agy 1.5.30; recipe in .agent/kb/provider-client-qualification.md). `coop models`
 // reads each catalog as listed here, and a listed model reaches both launches. A model the client
 // does not list is passed on unchanged, so the client refuses it instead of Coop picking another.
@@ -59,8 +59,8 @@ func TestPinnedClientCatalogsReachTheLaunch(t *testing.T) {
 		listed                   []string
 	}{
 		{"claude", "fable", "claude-fable-5-1", []string{"default", "opus", "fable", "sonnet", "haiku"}},
-		// gpt-6.3-astra needs Codex 0.177.0; codex-acp 2.14.0 runs the 0.176 series.
-		{"codex", "gpt-6.2-astra", "gpt-6.3-astra", []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
+		// gpt-6.3-astra needs Codex 0.177.0, which codex-acp 2.14.1 runs.
+		{"codex", "gpt-6.3-astra", "gpt-5.4", []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
 			"gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"}},
 		// Offline, grok lists its built-in models; a signed-in account's catalog comes from xAI.
 		{"grok", "grok-4.6", "grok-4.7", []string{"grok-4.6", "grok-4.5"}},

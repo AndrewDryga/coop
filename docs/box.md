@@ -303,9 +303,9 @@ contract:
 FROM <your-language-base>
 RUN <install your toolchain> \
  && npm install -g @anthropic-ai/claude-code@2.1.346 \
-      @openai/codex@0.176.1 \
+      @openai/codex@0.177.3 \
       @agentclientprotocol/claude-agent-acp@0.117.1 \
-      @agentclientprotocol/codex-acp@2.14.0 \
+      @agentclientprotocol/codex-acp@2.14.1 \
  && url=https://storage.googleapis.com/grok-build-public-artifacts \
  && curl -fsSL "$url/cli/grok-1.0.106-linux-$(uname -m).gz" \
       | gunzip > /usr/local/bin/grok \
@@ -397,9 +397,9 @@ top:
 # The team's source of truth for the environment.
 FROM your-devcontainer-image
 RUN npm install -g @anthropic-ai/claude-code@2.1.346 \
-      @openai/codex@0.176.1 \
+      @openai/codex@0.177.3 \
       @agentclientprotocol/claude-agent-acp@0.117.1 \
-      @agentclientprotocol/codex-acp@2.14.0 \
+      @agentclientprotocol/codex-acp@2.14.1 \
  && url=https://storage.googleapis.com/grok-build-public-artifacts \
  && curl -fsSL "$url/cli/grok-1.0.106-linux-$(uname -m).gz" \
       | gunzip > /usr/local/bin/grok \

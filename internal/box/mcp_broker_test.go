@@ -516,7 +516,7 @@ func TestMCPRoutesAdmitWhatThePinnedClientsSend(t *testing.T) {
 	captured := map[string]map[egress.Client]capture{
 		"claude": {egress.ClientCLI: {"2.1.346", lines, headers}, egress.ClientACP: {"0.117.1", lines, headers}}, // the adapter's SDK claude, 2.1.341
 		// codex-acp drives the same codex, and Coop refuses text before a reference for Codex.
-		"codex": {egress.ClientCLI: {"0.176.1", []string{"POST /mcp", "GET /mcp", "DELETE /mcp"}, headers[:1]}, egress.ClientACP: {"2.14.0", lines, headers[:1]}},
+		"codex": {egress.ClientCLI: {"0.177.3", []string{"POST /mcp", "GET /mcp", "DELETE /mcp"}, headers[:1]}, egress.ClientACP: {"2.14.1", lines, headers[:1]}},
 		"grok":  {egress.ClientCLI: {"1.0.106", lines, headers}, egress.ClientACP: {"1.0.106", lines, headers}},
 		// agy 1.5.30 headless and ACP against a logging server (2026-12-12 qualification). It sends a
 		// header exactly as its file holds it, and Coop writes the stand-in into that file.

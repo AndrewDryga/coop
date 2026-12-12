@@ -402,9 +402,9 @@ contract:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">Dockerfile</p><pre class="code" role="region" aria-label="The box contract code example" tabindex="0" data-copy-source=""><code class="language-dockerfile">FROM &lt;your-language-base&gt;
 RUN &lt;install your toolchain&gt; \
  &amp;&amp; npm install -g @anthropic-ai/claude-code@2.1.346 \
-      @openai/codex@0.176.1 \
+      @openai/codex@0.177.3 \
       @agentclientprotocol/claude-agent-acp@0.117.1 \
-      @agentclientprotocol/codex-acp@2.14.0 \
+      @agentclientprotocol/codex-acp@2.14.1 \
  &amp;&amp; url=https://storage.googleapis.com/grok-build-public-artifacts \
  &amp;&amp; curl -fsSL &#34;$url/cli/grok-1.0.106-linux-$(uname -m).gz&#34; \
       | gunzip &gt; /usr/local/bin/grok \
@@ -483,9 +483,9 @@ top:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">Dockerfile</p><pre class="code" role="region" aria-label="Reusing a devcontainer code example" tabindex="0" data-copy-source=""><code class="language-dockerfile"># The team&#39;s source of truth for the environment.
 FROM your-devcontainer-image
 RUN npm install -g @anthropic-ai/claude-code@2.1.346 \
-      @openai/codex@0.176.1 \
+      @openai/codex@0.177.3 \
       @agentclientprotocol/claude-agent-acp@0.117.1 \
-      @agentclientprotocol/codex-acp@2.14.0 \
+      @agentclientprotocol/codex-acp@2.14.1 \
  &amp;&amp; url=https://storage.googleapis.com/grok-build-public-artifacts \
  &amp;&amp; curl -fsSL &#34;$url/cli/grok-1.0.106-linux-$(uname -m).gz&#34; \
       | gunzip &gt; /usr/local/bin/grok \

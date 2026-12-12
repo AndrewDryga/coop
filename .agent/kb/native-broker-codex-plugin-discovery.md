@@ -6,14 +6,14 @@ sources: [internal/agent/codex.go, internal/agent/codex_plugin_test.go, internal
 updated: 2026-12-12
 ---
 
-Codex 0.176.1's plugin discovery sends
+Codex 0.177.3's plugin discovery sends
 `GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false` with
 `Authorization: Bearer …` and `Chatgpt-Account-Id`. `codexBrokerRoutes` admits this literal read
 for the ChatGPT family, alongside the earlier `scope=GLOBAL` suggestion read.
 The fixed query matches byte for byte; changing its value, order or parameter set is refused.
 Neither route grants plugin writes or download hosts; [[native-broker-dropped-queries]] still
 governs installed-plugin download links. Codex 0.172.0 also read
-`GET /backend-api/ps/plugins/tooling-state/turtle`; 0.176.1 no longer contains that path, so the
+`GET /backend-api/ps/plugins/tooling-state/turtle`; 0.176.1 dropped that path, so the
 route was removed and the gateway test now expects it refused.
 
 An offline capture can use the pinned app-server's `account/login/start` method with
@@ -28,6 +28,9 @@ production responses or a successful filtered run. `plugin/list` with the `works
 so any later read those kinds make stays uncaptured.
 
 ## Changelog
+- 2026-12-12 — Codex 0.177.3: the exec and `plugin/list` captures read the same plugin routes as
+  0.176.1, except that `plugin/list` no longer read `plugins/featured`. The path is still in the
+  binary, so its credential-free route and the plugin store's download line stay.
 - 2026-12-12 — Codex 0.176.1: the tooling-state read is gone from the binary and from the
   `plugin/list` and exec captures; removed its route. `plugin/list` now also reads the
   credential-free `GET /backend-api/plugins/featured?platform=codex`.

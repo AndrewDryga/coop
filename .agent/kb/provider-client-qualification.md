@@ -247,6 +247,17 @@ executable or world-writable modes, retaining their paths/types and exact semant
 reflog and index checks.
 
 ## Changelog
+- 2026-12-12 — Codex 0.177.3 and codex-acp 2.14.1 (which requires ^0.177.3), for GPT-6.3 Astra,
+  whose minimal client is 0.177.0. Only Codex changed, so only its rows were rerun: the same offline
+  kit on the old and new client images, Linux arm64. Unchanged: the request classes through capx
+  for exec and the app-server's `plugin/list`, API-key and MCP lines with header secrets,
+  rejected-key output, the managed layer over `-c` with `daemon_auto_start`, and the box git
+  identity in the shell tool. Changed: the models query carries 0.177.3, and `plugin/list` no
+  longer reads `plugins/featured`. codex-acp now lists gpt-6.3-astra first and makes it the default.
+  It accepts that model over `session/set_config_option` (2.14.0 refused it), and the next prompt
+  sends it. Its effort option adds `persistent`, which Coop passes through like the other levels.
+  R `native-roles-e2e`, `skills-e2e` and `mcp-e2e` pass. The codex `session/new` fixture was
+  recaptured.
 - 2026-12-12 — the Node base moved to node:26-trixie-slim (Node 26.15.0, Debian 13.8, OpenSSH
   10.0) with the clients unchanged. Same offline kit on the old and new client images, Linux arm64:
   request classes, API-key and MCP lines with header secrets, ACP option sets, rejected-key output,

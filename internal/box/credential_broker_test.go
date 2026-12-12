@@ -269,8 +269,8 @@ func TestCredentialBrokerRoutesAdmitWhatThePinnedClientsSend(t *testing.T) {
 		"claude": {egress.ClientCLI: {"2.1.346", []string{"POST /v1/messages?beta=true"}},
 			egress.ClientACP: {"0.117.1", []string{"POST /v1/messages?beta=true"}}},
 		// codex-acp drives the same native codex.
-		"codex": {egress.ClientCLI: {"0.176.1", []string{"POST /v1/responses"}},
-			egress.ClientACP: {"2.14.0", []string{"POST /v1/responses"}}},
+		"codex": {egress.ClientCLI: {"0.177.3", []string{"POST /v1/responses"}},
+			egress.ClientACP: {"2.14.1", []string{"POST /v1/responses"}}},
 		"antigravity": {egress.ClientCLI: antigravity, egress.ClientACP: antigravity},
 	}
 	for _, name := range agents.Names() {

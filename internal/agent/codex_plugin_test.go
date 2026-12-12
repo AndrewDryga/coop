@@ -3,9 +3,9 @@ package agent
 import "testing"
 
 func TestCodexPluginDiscoveryRoutesKeepExactQueriesAndAccount(t *testing.T) {
-	// Captured offline from pinned Codex 0.176.1 through a local TLS proxy with a synthetic
+	// Captured offline from pinned Codex 0.177.3 through a local TLS proxy with a synthetic
 	// credential while the app-server ran plugin/list. 0.172.0 also read tooling-state/turtle;
-	// 0.176.1 no longer has that path, so its route is gone.
+	// 0.176.1 dropped that path, so its route is gone.
 	const tooling = "/backend-api/ps/plugins/tooling-state/turtle"
 	const suggested = "/backend-api/ps/plugins/suggested/codex"
 	wantQueries := map[string]map[string]bool{
