@@ -253,10 +253,11 @@ func noteDroppedFinalReviews(ids []string) {
 
 // noteHandedOverReviews names the subjects whose final review met a merge commit it cannot review,
 // which tasks.HandOverUnreadableReviews blocked for a person, dropping that review.
-func noteHandedOverReviews(ids []string) {
+func (c *Control) noteHandedOverReviews(ids []string) {
 	if len(ids) == 0 {
 		return
 	}
+	c.markLog("")
 	cause := "A merge commit is in the history its final review covers, and Coop reviews only a straight line of commits. Coop dropped that review and blocked the task for your decision."
 	if len(ids) > 1 {
 		cause = "A merge commit is in the history their final review covers, and Coop reviews only a straight line of commits. Coop dropped that review and blocked the tasks for your decision."
@@ -269,8 +270,9 @@ func noteHandedOverReviews(ids []string) {
 	ui.Alert(fmt.Sprintf("Final review could not run for %s", ui.Count(len(ids), "task")), cause, rows...)
 }
 
-func notePendingFinalReview(ids []string) {
+func (c *Control) notePendingFinalReview(ids []string) {
 	if len(ids) > 0 {
+		c.markLog("")
 		ui.Note("Final review remains pending for %s; the next loop will resume it.", ui.Count(len(ids), "accepted task"))
 	}
 }

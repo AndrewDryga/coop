@@ -1130,7 +1130,7 @@ CONFIGURE ROUTES: .agent/project.yaml
 coop loop: let agents work through your task queue
 
 Usage: coop loop [<target|preset>] [<options>]
-       coop loop logs [--follow]
+       coop loop logs [--follow] [--task <id>]
        coop loop stop
 
 HOW IT WORKS
@@ -1178,9 +1178,10 @@ STOP AND CONTINUE
   For a background fork loop: coop fork stop <name>
 
 RUN IN THE BACKGROUND
-  coop loop claude -d       start the loop and return at once
-  coop loop logs --follow   follow its output
-  coop loop stop            stop it immediately
+  coop loop claude -d                  start the loop and return at once
+  coop loop logs --follow              follow its output
+  coop loop logs --task <id> --follow  follow only the attempts of one task
+  coop loop stop                       stop it immediately
 
   A background loop never asks for input. Anything that needs you, such as
   network access to approve, stops it. coop status --json shows it running,
@@ -1668,16 +1669,21 @@ EXAMPLES
 coop fork logs: show a fork's loop output
 
 Usage: coop fork logs [<name>] [--follow]
+       coop fork logs <name> --task <id> [--follow]
 
 OPTIONS
   -f, --follow  keep showing new output
+  --task <id>   show only the attempts of this task
 
   Without a name, includes all forks and labels each line with its fork name.
+  --task takes a whole task ID and skips other tasks' attempts and the
+  reviews. With --follow, it shows each new attempt of that task.
   Press Ctrl-C to leave the log view. The loop keeps running.
 
 EXAMPLES
   coop fork logs myfork
   coop fork logs myfork --follow
+  coop fork logs myfork --task my-task --follow
   coop fork logs --follow
 
 ==============================================================================

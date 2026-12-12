@@ -506,3 +506,66 @@ func callTaskTool(t *testing.T, tools box.TaskToolServer, name string, arguments
 	}
 	return result.Result.IsError, text
 }
+
+// The run marks where each part of its output begins, for coop loop logs --task: a task's mark comes
+// right before its attempt banner, and the run's start and its closing report are marked as no task's.
+func TestRunMarksEachTaskAttemptInItsLog(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, git := gitrepo.New(t)
+	writeTaskFile(t, filepath.Join(repo, ".gitignore"), ".agent/\n")
+	git("add", ".gitignore")
+	git("commit", "-m", "base")
+	for _, id := range []string{"alpha", "beta"} {
+		dir := filepath.Join(repo, tasksRoot, stateTodo, id)
+		writeTaskFile(t, filepath.Join(dir, "task.md"), "# Task "+id+"\n- [x] Required checks passed\n")
+		writeTaskFile(t, filepath.Join(dir, "state.md"), "# State\n\n**Status:** in progress\n**Done so far:** verified\n**Next action:** complete\n**Traps:** none\n")
+		writeTaskFile(t, filepath.Join(dir, "log.md"), "# Log\n\n- Verified the required checks.\n")
+	}
+	c := New(openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), Homes: true}), runtime.Runtime{Name: "true"}, "test", Host{})
+	c.boxRun = func(spec box.RunSpec) (int, error) {
+		id := "beta"
+		if strings.Contains(strings.Join(spec.Cmd, "\n"), "Work task alpha") {
+			id = "alpha"
+		}
+		if refused, reply := callTaskTool(t, spec.TaskTools, "tasks_complete", map[string]any{
+			"id": id, "unrun_checks": []string{}, "outcome": "already_satisfied",
+			"reason": "It already works.", "evidence": "Inspected the source.",
+		}); refused {
+			t.Fatalf("tasks_complete %s refused: %s", id, reply)
+		}
+		_, err := io.WriteString(spec.Stdout, "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"done\"}\n")
+		return 0, err
+	}
+	var code int
+	var err error
+	output := captureStderr(t, func() {
+		code, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, MaxTasks: 2,
+			Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")}),
+			MarkLog:  func(task string) { _, _ = io.WriteString(os.Stderr, "@@mark:"+task+"@@\n") }})
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("loop = %d, %v\n%s", code, err, output)
+	}
+	parts := strings.Split(output, "@@mark:")
+	var marks []string
+	for _, part := range parts[1:] {
+		task, text, _ := strings.Cut(part, "@@\n")
+		marks = append(marks, task)
+		switch task {
+		case "alpha", "beta":
+			banner, rest, _ := strings.Cut(strings.TrimSpace(text), "Task completed: Task "+task)
+			if !strings.HasPrefix(banner, "━") || !strings.Contains(banner, " Task "+task+"\n") || strings.Contains(rest, "Final review") {
+				t.Errorf("task %s's part is not its banner, attempt and result alone:\n%s", task, text)
+			}
+		}
+	}
+	// The pending-review note and the closing report each mark a part that is no task's.
+	if !slices.Equal(slices.Compact(marks), []string{"", "alpha", "beta", ""}) {
+		t.Fatalf("marks = %q, want the run's start, alpha, beta and the closing report\n%s", marks, output)
+	}
+	if strings.TrimSpace(parts[0]) != "" || strings.TrimSpace(strings.SplitN(parts[len(parts)-1], "@@\n", 2)[1]) == "" {
+		t.Errorf("output before the first mark or no closing report after the last:\n%s", output)
+	}
+}

@@ -98,12 +98,12 @@ func (a *app) cmdLoop(args []string) (int, error) {
 	if worker {
 		return a.runLoopWorker(args)
 	}
-	return a.startLoop(args, detach)
+	return a.startLoop(args, detach, nil)
 }
 
 // startLoop runs `coop loop`, or with detach checks everything a run checks first and then starts
-// it in the background (detachLoop).
-func (a *app) startLoop(args []string, detach bool) (int, error) {
+// it in the background (detachLoop). markLog is the background worker's RunSpec.MarkLog.
+func (a *app) startLoop(args []string, detach bool, markLog func(string)) (int, error) {
 	workerArgs := slices.Clone(args) // what a background worker re-parses: everything but -d
 	// The launch's own egress flags, stripped before the loop's grammar sees them
 	// and resolved ONCE by loop.Control.Run — every iteration of the drain then
@@ -280,6 +280,7 @@ func (a *app) startLoop(args []string, detach bool) (int, error) {
 		ReviewOnly:  reviewOnly,
 		Continue:    continueCmd,
 		Network:     a.network.admission(),
+		MarkLog:     markLog,
 	})
 }
 

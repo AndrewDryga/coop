@@ -2287,6 +2287,8 @@ func TestLoopReportsUsageBeforeRuntimeDiscovery(t *testing.T) {
 		{[]string{"loop", "codex", "-d", "--debug-on-fail"}, `Cannot combine "--detach" and "--debug-on-fail"`},
 		{[]string{"loop", "stop", "now"}, `Unexpected argument "now"`},
 		{[]string{"loop", "logs", "--tail"}, `--tail`},
+		{[]string{"loop", "logs", "--task"}, `Missing value for "--task"`},
+		{[]string{"loop", "logs", "--task", "nope"}, `No task "nope" in this project`},
 	} {
 		code, err := a().dispatch(c.args)
 		if code != 2 || err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "runtime") {

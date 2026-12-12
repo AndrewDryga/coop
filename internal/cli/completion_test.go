@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
 func TestEvalCompletionFollowsTheWorkflow(t *testing.T) {
@@ -601,6 +602,39 @@ func TestCompletionTaskIDs(t *testing.T) {
 	for _, verb := range []string{"claim", "lease", "park"} {
 		if ids := a.completionCandidates([]string{"tasks", verb}); !hasCand(ids, "2026-01-01-wire-auth") {
 			t.Errorf("tasks %s completion should offer task ids, got %v", verb, ids)
+		}
+	}
+	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The logs commands offer the options not given yet, and a fork's name until one is given.
+	for _, c := range []struct {
+		prev       []string
+		want, skip []string
+	}{
+		{[]string{"loop", "logs"}, []string{"--follow", "--task"}, []string{"perf"}},
+		{[]string{"loop", "logs", "-f"}, []string{"--task"}, []string{"--follow"}},
+		{[]string{"loop", "logs", "--task", "x"}, []string{"--follow"}, []string{"--task"}},
+		{[]string{"fork", "logs", "perf"}, []string{"--follow", "--task"}, []string{"perf"}},
+		{[]string{"fork", "logs", "--follow"}, []string{"perf", "--task"}, []string{"--follow"}},
+		{[]string{"fork", "logs", "--task=x"}, []string{"perf", "--follow"}, []string{"--task"}},
+		{[]string{"fork", "logs", "--task", "x", "perf"}, []string{"--follow"}, []string{"perf", "--task"}},
+	} {
+		got := a.completionCandidates(c.prev)
+		for _, want := range c.want {
+			if !hasCand(got, want) {
+				t.Errorf("%q completion should offer %s, got %v", c.prev, want, got)
+			}
+		}
+		for _, skip := range c.skip {
+			if hasCand(got, skip) {
+				t.Errorf("%q completion should not offer %s, got %v", c.prev, skip, got)
+			}
+		}
+	}
+	for _, prev := range [][]string{{"loop", "logs", "--task"}, {"fork", "logs", "perf", "--task"}, {"fork", "logs", "--task"}} {
+		if ids := a.completionCandidates(prev); !hasCand(ids, "2026-01-01-wire-auth") || hasCand(ids, "perf") {
+			t.Errorf("%q completion should offer task ids only, got %v", prev, ids)
 		}
 	}
 	// a non-id verb does not offer ids.

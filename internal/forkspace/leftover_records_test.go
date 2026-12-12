@@ -34,7 +34,7 @@ func TestRemoveLeftoverRecordsTakesOnlyTheForksOwn(t *testing.T) {
 	preview := IsolatedRecordPrefix("preview", mine) + "-5e6f7a8b"
 	link := IsolatedRecordPrefix("candidate", mine) + "-link"
 	own := []string{
-		"perf.log", "perf.continue", "perf.checks.json",
+		"perf.log", "perf.attempts", "perf.continue", "perf.checks.json",
 		IsolatedRecordPrefix("source", mine) + ".json",
 		filepath.Join(candidate, "objects", "pack"),
 		filepath.Join(preview, "README.md"),
@@ -47,7 +47,7 @@ func TestRemoveLeftoverRecordsTakesOnlyTheForksOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept := []string{
-		"other.log", "other.continue", "other.checks.json", "perf.lock", "perf.generation.json",
+		"other.log", "other.attempts", "other.continue", "other.checks.json", "perf.lock", "perf.generation.json",
 		IsolatedRecordPrefix("source", theirs) + ".json",
 		filepath.Join(IsolatedRecordPrefix("candidate", theirs)+"-1a2b3c4d", "HEAD"),
 		filepath.Join(IsolatedRecordPrefix("preview", theirs)+"-5e6f7a8b", "README.md"),
@@ -81,13 +81,36 @@ func TestRemoveLeftoverRecordsTakesOnlyTheForksOwn(t *testing.T) {
 	if err := RemoveLeftoverRecordsLocked(repo, theirs.Name, Identity{Name: theirs.Name}); err != nil {
 		t.Fatal(err)
 	}
-	if exists(filepath.Join(state, "other.log")) || exists(filepath.Join(state, "other.checks.json")) {
-		t.Error("the log or the last check run of a fork with no generation survived it")
+	for _, name := range []string{"other.log", "other.attempts", "other.checks.json"} {
+		if exists(filepath.Join(state, name)) {
+			t.Errorf("%s of a fork with no generation survived it", name)
+		}
 	}
-	for _, name := range kept[3:] {
+	for _, name := range kept[4:] {
 		if !exists(filepath.Join(state, name)) {
 			t.Errorf("%s was removed by a fork with no generation", name)
 		}
+	}
+}
+
+// A log's attempt marks left alone, as a removal that stopped partway can leave them, are a remain of
+// the fork, so coop fork rm finishes removing them instead of calling the fork unknown.
+func TestHasRemainsCountsAttemptMarks(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "project")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureStateDir(repo); err != nil {
+		t.Fatal(err)
+	}
+	if HasRemains(repo, "perf") {
+		t.Fatal("a fork with no records has remains")
+	}
+	if err := os.WriteFile(AttemptMarksPath(LogPath(repo, "perf")), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasRemains(repo, "perf") {
+		t.Fatal("a fork's attempt marks are not a remain of it")
 	}
 }
 

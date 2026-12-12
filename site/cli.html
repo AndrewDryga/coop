@@ -1100,7 +1100,7 @@ CONFIGURE ROUTES: .agent/project.yaml
         include: [.agent/kb/web.md]
 
   This includes .agent/kb/web.md when the selected work is under web/.</code></pre></div></section><section class="doc-section reference-section" id="coop-loop-let-agents-work-through-your-task-queue"><h2>coop loop: let agents work through your task queue</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop loop: let agents work through your task queue code example" tabindex="0"><code>Usage: coop loop [&lt;target|preset&gt;] [&lt;options&gt;]
-       coop loop logs [--follow]
+       coop loop logs [--follow] [--task &lt;id&gt;]
        coop loop stop
 
 HOW IT WORKS
@@ -1148,9 +1148,10 @@ STOP AND CONTINUE
   For a background fork loop: coop fork stop &lt;name&gt;
 
 RUN IN THE BACKGROUND
-  coop loop claude -d       start the loop and return at once
-  coop loop logs --follow   follow its output
-  coop loop stop            stop it immediately
+  coop loop claude -d                  start the loop and return at once
+  coop loop logs --follow              follow its output
+  coop loop logs --task &lt;id&gt; --follow  follow only the attempts of one task
+  coop loop stop                       stop it immediately
 
   A background loop never asks for input. Anything that needs you, such as
   network access to approve, stops it. coop status --json shows it running,
@@ -1542,16 +1543,21 @@ EXAMPLES
 EXAMPLES
   coop fork stop myfork
   coop fork myfork claude --loop</code></pre></div></section><section class="doc-section reference-section" id="coop-fork-logs-show-a-forks-loop-output"><h2>coop fork logs: show a fork&#39;s loop output</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop fork logs: show a fork&#39;s loop output code example" tabindex="0"><code>Usage: coop fork logs [&lt;name&gt;] [--follow]
+       coop fork logs &lt;name&gt; --task &lt;id&gt; [--follow]
 
 OPTIONS
   -f, --follow  keep showing new output
+  --task &lt;id&gt;   show only the attempts of this task
 
   Without a name, includes all forks and labels each line with its fork name.
+  --task takes a whole task ID and skips other tasks&#39; attempts and the
+  reviews. With --follow, it shows each new attempt of that task.
   Press Ctrl-C to leave the log view. The loop keeps running.
 
 EXAMPLES
   coop fork logs myfork
   coop fork logs myfork --follow
+  coop fork logs myfork --task my-task --follow
   coop fork logs --follow</code></pre></div></section><section class="doc-section reference-section" id="coop-fork-path-print-a-forks-folder-path"><h2>coop fork path: print a fork&#39;s folder path</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop fork path: print a fork&#39;s folder path code example" tabindex="0"><code>Usage: coop fork path &lt;name&gt;
 
 EXAMPLES

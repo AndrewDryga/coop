@@ -120,6 +120,10 @@ coop loop logs --follow   # its output; without --follow, what it printed so far
 coop loop stop            # stops it at once, removing its box first
 ```
 
+`coop loop logs --task <id>` prints only the attempts of that task: each one's banner, the agent's
+output and its result. It takes a whole task ID and skips other tasks' attempts and the reviews.
+With `--follow`, it keeps printing each new attempt of that task while the loop runs.
+
 A background loop never asks for input. When something needs you, such as network access or build
 files to approve, the loop stops and says why in its log. `coop status --json` shows the loop in
 its `loop` field: `running` while it works, and `exit_code` and `error` once it ended. Its boxes are
@@ -664,7 +668,7 @@ coop fork stop perf                  # stop one fork's loop
 ```
 
 `-d` (`--detach`) runs the loop in the background and saves its output in a private log. Read the
-log with `coop fork logs <name>`. A restarted loop appends to the same log, after a line that says
+log with `coop fork logs <name>`, and one task's attempts in it with `--task <id>`. A restarted loop appends to the same log, after a line that says
 it started again. Recreating the fork starts a new log. When a fork finishes its available work,
 review and [land it](forks.md#land-it) as you would a pull request, then `git push`. Add more
 agents only while you can keep up with reviewing their work.

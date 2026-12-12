@@ -2,7 +2,7 @@
 name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
-sources: [internal/forkspace/state_root.go, internal/forkspace/loop_background.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
+sources: [internal/forkspace/state_root.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
 updated: 2026-12-11
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
@@ -104,6 +104,17 @@ A fork's log `<name>.log` keeps every run's output: `forkspace.OpenLog` appends,
 starts in a log with output begins with a `── Fork <name> started again at <time> ──` line
 (`LogRunStart`; `lastLoggedError` stops reading at it). A new fork removes the log first
 (`RemoveLog` at creation), so a fork of the same name never shows an earlier fork's output.
+Next to a fork's log and `@loop.log`, `<name>.attempts` records where each part of a run's output
+begins, one JSON line `{"log":"<dev>:<inode>","offset":N,"task":"id"}` per part
+(`forkspace.AttemptMarker`, through `loop.RunSpec.MarkLog`): the loop marks a task's id before its
+attempt banner and `""` before the reviews, the pending-review and handed-over-review notes and the
+run's closing notes. N is the log's size, read from the open file the output goes to while
+`ui.HoldStderr` keeps ui lines out, so a mark is written before its part's first byte. `coop loop
+logs --task` and `coop fork logs <name> --task` (`forkctl.StreamTaskLog`) read the log's size, then
+the marks of that log file (a mark of another device and inode, such as a log since made new at the
+path, is skipped), then the bytes up to that size, and print each part marked with the id; the log
+itself is never changed, so an agent's output cannot forge a mark. `RemoveLog` and the leftover scan
+remove the marks with the log.
 
 A terminal fork-loop result has a separate `<workspace>/.coop/loop-error` hint. `NoteForkLoopExit`
 tags the bounded reason with the current generation and records it under a nonblocking lifecycle
@@ -415,6 +426,7 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-11 — added the `.attempts` marks next to each loop log, read by `logs --task`.
 - 2026-12-11 — `coop fork rm` left an empty `.git` folder and every record after a deletion that
   stopped partway. `Destroy` now renames the workspace off its name first, a folder of empty folders
   counts as gone, and rm refuses while a box of the fork is on record (task

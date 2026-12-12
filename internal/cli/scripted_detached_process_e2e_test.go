@@ -88,6 +88,11 @@ func TestProviderScriptedDetachedForkLifecycle(t *testing.T) {
 		if entries, err := os.ReadDir(filepath.Join(suite.layout.State, "runtime-containers")); err == nil && len(entries) != 0 {
 			t.Fatalf("runtime records survived stop: %v", entries)
 		}
+		taskLogs := runDetachedCLI(t, suite, suite.layout.Repo, suite.env, "fork", "logs", name, "--task", taskID)
+		if taskLogs.ExitCode != 0 || !strings.HasPrefix(strings.TrimLeft(taskLogs.Stdout, "\n"), "━") ||
+			!strings.Contains(taskLogs.Stdout, "Task 1 - Attempt 1") || strings.Contains(taskLogs.Stdout, "Preparing loop") {
+			t.Fatalf("fork logs --task = exit %d\nstdout:\n%s\nstderr:\n%s", taskLogs.ExitCode, taskLogs.Stdout, taskLogs.Stderr)
+		}
 		again := runDetachedCLI(t, suite, suite.layout.Repo, suite.env, "fork", "stop", name)
 		if again.Err != nil || again.ExitCode != 0 {
 			t.Fatalf("second stop = exit %d err %v\nstderr:\n%s", again.ExitCode, again.Err, again.Stderr)
@@ -182,8 +187,14 @@ func TestProviderScriptedDetachedLoopLifecycle(t *testing.T) {
 		t.Fatalf("status after stop = %+v", doc)
 	}
 	logs := runDetachedCLI(t, suite, repo, suite.env, "loop", "logs")
-	if logs.ExitCode != 0 || !strings.Contains(logs.Stdout, "Task 1 - Attempt 1") {
+	if logs.ExitCode != 0 || !strings.Contains(logs.Stdout, "Task 1 - Attempt 1") || !strings.Contains(logs.Stdout, "Preparing loop") {
 		t.Fatalf("logs = exit %d\nstdout:\n%s\nstderr:\n%s", logs.ExitCode, logs.Stdout, logs.Stderr)
+	}
+	// The worker marks its task's attempt in the log it writes, so --task shows the attempt alone.
+	taskLogs := runDetachedCLI(t, suite, repo, suite.env, "loop", "logs", "--task", taskID)
+	if taskLogs.ExitCode != 0 || !strings.HasPrefix(strings.TrimLeft(taskLogs.Stdout, "\n"), "━") ||
+		!strings.Contains(taskLogs.Stdout, "Task 1 - Attempt 1") || strings.Contains(taskLogs.Stdout, "Preparing loop") {
+		t.Fatalf("logs --task = exit %d\nstdout:\n%s\nstderr:\n%s", taskLogs.ExitCode, taskLogs.Stdout, taskLogs.Stderr)
 	}
 	again := runDetachedCLI(t, suite, repo, suite.env, "loop", "stop")
 	if again.ExitCode != 0 || !strings.Contains(again.Stderr, "No background loop is running") {

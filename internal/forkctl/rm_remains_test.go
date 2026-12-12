@@ -45,7 +45,7 @@ func forkRemains(t *testing.T, repo, name string) []string {
 }
 
 // boundForkWithNotes makes fork name as a loop that stopped for a decision leaves it: a generation
-// record, the note that continues its loop, and its log.
+// record, the note that continues its loop, and its log with its attempt marks.
 func boundForkWithNotes(t *testing.T, repo, name string) (string, forkspace.Identity) {
 	t.Helper()
 	ws, err := forkspace.Setup(repo, name)
@@ -68,13 +68,16 @@ func boundForkWithNotes(t *testing.T, repo, name string) (string, forkspace.Iden
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := forkspace.OpenAttemptMarker(repo, forkspace.LogPath(repo, name), log); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := log.WriteString("the loop stopped for a decision\n"); err != nil {
 		t.Fatal(err)
 	}
 	if err := log.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, record := range []string{name + ".generation.json", name + ".continue", name + ".log", name + ".lock"} {
+	for _, record := range []string{name + ".generation.json", name + ".continue", name + ".log", name + ".attempts", name + ".lock"} {
 		if !pathExists(filepath.Join(forkspace.StateDir(repo), record)) {
 			t.Fatalf("the fixture has no %s, so this proves nothing", record)
 		}
@@ -83,7 +86,7 @@ func boundForkWithNotes(t *testing.T, repo, name string) (string, forkspace.Iden
 }
 
 // coop fork rm removes the fork's folder and every record it had, the generation record, the
-// continue note, the log and the lock included, and nothing lists the fork after.
+// continue note, the log, its attempt marks and the lock included, and nothing lists the fork after.
 func TestForkRmLeavesNothingOfTheFork(t *testing.T) {
 	repo := initRepo(t)
 	boundForkWithNotes(t, repo, "done")

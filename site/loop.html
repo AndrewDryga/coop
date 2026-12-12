@@ -284,6 +284,9 @@ loop start makes, so a refusal still prints where you typed it.</p>
 coop loop logs --follow   # its output; without --follow, what it printed so far
 coop loop stop            # stops it at once, removing its box first
 </code></pre></div>
+<p><code>coop loop logs --task &lt;id&gt;</code> prints only the attempts of that task: each one&#39;s banner, the agent&#39;s
+output and its result. It takes a whole task ID and skips other tasks&#39; attempts and the reviews.
+With <code>--follow</code>, it keeps printing each new attempt of that task while the loop runs.</p>
 <p>A background loop never asks for input. When something needs you, such as network access or build
 files to approve, the loop stops and says why in its log. <code>coop status --json</code> shows the loop in
 its <code>loop</code> field: <code>running</code> while it works, and <code>exit_code</code> and <code>error</code> once it ended. Its boxes are
@@ -990,7 +993,7 @@ coop fork logs -f                    # follow every fork&#39;s log at once
 coop fork stop perf                  # stop one fork&#39;s loop
 </code></pre></div>
 <p><code>-d</code> (<code>--detach</code>) runs the loop in the background and saves its output in a private log. Read the
-log with <code>coop fork logs &lt;name&gt;</code>. A restarted loop appends to the same log, after a line that says
+log with <code>coop fork logs &lt;name&gt;</code>, and one task&#39;s attempts in it with <code>--task &lt;id&gt;</code>. A restarted loop appends to the same log, after a line that says
 it started again. Recreating the fork starts a new log. When a fork finishes its available work,
 review and <a href="forks.html#land-it">land it</a> as you would a pull request, then <code>git push</code>. Add more
 agents only while you can keep up with reviewing their work.</p>

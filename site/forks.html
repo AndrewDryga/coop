@@ -195,8 +195,9 @@ fork. Run <code>coop approve</code> in the fork to grant access again. Removing 
 approvals and keeps your project&#39;s.</p>
 </section><section class="doc-section reference-section" id="run-the-task-queue-in-a-fork"><h2>Run the task queue in a fork</h2>
 <p>With <code>--loop</code>, a fork works through your task queue unattended:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run the task queue in a fork code example" tabindex="0"><code class="language-bash">coop fork api codex --loop -d  # work the queue in the background
-coop fork logs api -f          # follow its log
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run the task queue in a fork code example" tabindex="0"><code class="language-bash">coop fork api codex --loop -d   # work the queue in the background
+coop fork logs api -f           # follow its log
+coop fork logs api --task &lt;id&gt;  # only that task&#39;s attempts
 </code></pre></div>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Run the task queue in a fork table"><table class="ref">
 <thead>

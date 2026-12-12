@@ -165,6 +165,9 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) >= 4 && prev[2] == "acp" {
 			return appendCompletionCandidates(acpOptions)
 		}
+		if len(prev) >= 3 && prev[1] == "logs" { // coop fork logs [<name>] [--follow] [--task <id>]
+			return a.logsCandidates(prev[2:], true)
+		}
 		if len(prev) >= 3 {
 			fa, err := parseForkCreate(prev[1:])
 			if err != nil {
@@ -206,7 +209,7 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 			) // `coop loop [<target|preset>]`, `coop loop logs`, `coop loop stop`
 		}
 		if prev[1] == "logs" {
-			return []string{"--follow"}
+			return a.logsCandidates(prev[2:], false)
 		}
 		if prev[1] == "stop" {
 			return nil
@@ -521,6 +524,36 @@ func (a *app) netRunIDs() []string {
 		ids = append(ids, run.ID)
 	}
 	return ids
+}
+
+// logsCandidates completes coop loop logs, or coop fork logs when fork, after the words given: task
+// ids after --task, else the options not given yet and, for a fork, the fork names until one is.
+func (a *app) logsCandidates(given []string, fork bool) []string {
+	if len(given) > 0 && given[len(given)-1] == "--task" {
+		return a.taskIDs()
+	}
+	used, named := map[string]bool{}, !fork
+	for i, word := range given {
+		switch {
+		case word == "-f" || word == "--follow":
+			used["--follow"] = true
+		case word == "--task" || strings.HasPrefix(word, "--task="):
+			used["--task"] = true
+		case !strings.HasPrefix(word, "-") && (i == 0 || given[i-1] != "--task"):
+			named = true
+		}
+	}
+	var candidates []string
+	if !named {
+		repo, _ := box.ResolveRepo(a.cfg.RepoOverride)
+		candidates, _ = forkspace.Names(repo) // shell completion is deliberately best-effort
+	}
+	for _, option := range []string{"--follow", "--task"} {
+		if !used[option] {
+			candidates = append(candidates, option)
+		}
+	}
+	return candidates
 }
 
 // taskIDs lists the task ids across the configured queue(s) — local reads, for `__complete` —

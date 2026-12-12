@@ -25,7 +25,7 @@ import (
 const workerOption = "--_detached"
 
 const (
-	loopLogsUsage = "coop loop logs [--follow]"
+	loopLogsUsage = "coop loop logs [--follow] [--task <id>]"
 	loopStopUsage = "coop loop stop"
 )
 
@@ -188,7 +188,28 @@ func (a *app) runLoopWorker(args []string) (code int, err error) {
 		}
 	}
 	_ = forkspace.RemoveLoopExit(repo)
-	return a.startLoop(args, false)
+	return a.startLoop(args, false, attemptMarks(repo, forkspace.LoopLogPath(repo), os.Stderr))
+}
+
+// attemptMarks is a loop's RunSpec.MarkLog for the log at logPath, which log is open on, so coop
+// loop logs --task and coop fork logs --task can print one task's attempts. A run whose marks
+// cannot be written goes on, and a warning says its log cannot be read task by task.
+func attemptMarks(repo, logPath string, log *os.File) func(string) {
+	marker, err := forkspace.OpenAttemptMarker(repo, logPath, log)
+	if err != nil {
+		ui.Warn("Task attempts are not marked in %s: %v", logPath, err)
+		return nil
+	}
+	failed := false
+	return func(task string) {
+		var err error
+		// Held, no ui line can land between the log's size the mark reads and the mark itself.
+		ui.HoldStderr(func() { err = marker.Mark(task) })
+		if err != nil && !failed {
+			failed = true
+			ui.Warn("Task attempts are no longer marked in %s: %v", logPath, err)
+		}
+	}
 }
 
 // loopExitReason is what the exit note keeps of a failure: a refusal block's headline and cause,
@@ -211,25 +232,37 @@ func loopExitReason(err error) string {
 
 // cmdLoopLogs prints the background loop's log, and with --follow keeps printing it until Ctrl-C.
 func (a *app) cmdLoopLogs(args []string) (int, error) {
-	follow := false
-	for _, arg := range args {
-		switch arg {
-		case "-f", "--follow":
-			follow = true
-		default:
-			return 2, ui.ExtraArgument(arg, "coop loop logs", loopLogsUsage, []string{"--follow", "-f"})
-		}
+	follow, task, rest, err := forkctl.LogsOptions(args, "coop loop logs", "coop loop logs --task my-task")
+	if err != nil {
+		return 2, err
+	}
+	if len(rest) > 0 {
+		return 2, ui.ExtraArgument(rest[0], "coop loop logs", loopLogsUsage, []string{"--follow", "-f", "--task"})
 	}
 	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 	if err != nil {
 		return -1, err
 	}
-	opened, err := forkctl.StreamLog(forkspace.LoopLogPath(repo), follow, os.Stdout)
-	if err != nil {
-		return 1, fmt.Errorf("read the loop log %s: %w", forkspace.LoopLogPath(repo), err)
+	log := forkspace.LoopLogPath(repo)
+	var opened, attempts bool
+	if task == "" {
+		opened, err = forkctl.StreamLog(log, follow, os.Stdout)
+	} else {
+		attempts, err = forkctl.LogTaskAttempts(a.cfg, repo, log, task, "coop loop logs")
+		if usage := (*ui.UsageError)(nil); errors.As(err, &usage) {
+			return 2, err
+		} else if err != nil {
+			return 1, err
+		}
+		opened, err = forkctl.StreamTaskLog(log, task, follow, os.Stdout)
 	}
-	if !opened {
+	switch {
+	case err != nil:
+		return 1, fmt.Errorf("read the loop log %s: %w", log, err)
+	case !opened:
 		ui.Note("No background loop has run in this project yet.")
+	case task != "" && !attempts:
+		ui.Note("The loop log has no attempt of task %s yet.", task)
 	}
 	return 0, nil
 }

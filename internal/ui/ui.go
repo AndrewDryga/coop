@@ -177,7 +177,20 @@ func emit(s string) {
 		sink(strings.TrimRight(s, "\n"))
 		return
 	}
+	stderrMu.Lock()
+	defer stderrMu.Unlock()
 	fmt.Fprint(os.Stderr, s)
+}
+
+// stderrMu holds a ui line written to stderr whole, so HoldStderr sees stderr between lines.
+var stderrMu sync.Mutex
+
+// HoldStderr runs fn while no ui line is being written to stderr: a log that keeps stderr then ends
+// at a line's boundary, and no ui line can start before fn returns.
+func HoldStderr(fn func()) {
+	stderrMu.Lock()
+	defer stderrMu.Unlock()
+	fn()
 }
 
 // Note prints one plain status line to stderr: coop's own voice, with no "coop:" anchor in front

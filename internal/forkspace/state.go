@@ -631,8 +631,8 @@ func IsLogRunStart(line string) bool {
 	return strings.HasPrefix(line, logRunStartPrefix) && strings.Contains(line, " started again at ")
 }
 
-// RemoveLog removes a fork's log; one that is not there is no error. A fork made new starts with no
-// log, so the output of an earlier fork of the same name never reads as its own.
+// RemoveLog removes a fork's log and its attempt marks; one that is not there is no error. A fork made
+// new starts with no log, so the output of an earlier fork of the same name never reads as its own.
 func RemoveLog(repo, name string) error {
 	dir, err := openExistingStateDir(repo)
 	if errors.Is(err, os.ErrNotExist) {
@@ -642,8 +642,10 @@ func RemoveLog(repo, name string) error {
 		return err
 	}
 	defer dir.Close()
-	if err := unix.Unlinkat(int(dir.Fd()), name+".log", 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return &os.PathError{Op: "remove", Path: LogPath(repo, name), Err: err}
+	for _, path := range []string{LogPath(repo, name), AttemptMarksPath(LogPath(repo, name))} {
+		if err := unix.Unlinkat(int(dir.Fd()), filepath.Base(path), 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return &os.PathError{Op: "remove", Path: path, Err: err}
+		}
 	}
 	return nil
 }
@@ -840,10 +842,10 @@ func RemoveWorkerState(repo, name string) error {
 }
 
 // RemoveLeftoverRecordsLocked removes what a deleted fork leaves in the records folder that nothing
-// else can use: its log, its continue note, its last check run, the record of its last isolated
-// publication and the private copies its reviews kept. identity is the fork's, or the zero Identity
-// for a fork that never had a generation, which has no publication record or review copies to
-// remove. The caller holds the lifecycle lock.
+// else can use: its log and attempt marks, its continue note, its last check run, the record of its
+// last isolated publication and the private copies its reviews kept. identity is the fork's, or the
+// zero Identity for a fork that never had a generation, which has no publication record or review
+// copies to remove. The caller holds the lifecycle lock.
 //
 // The lock file stays here: the caller unlinks it last, with RemoveLockLocked, once nothing more of the
 // removal needs the lock.
@@ -875,7 +877,8 @@ func RemoveLeftoverRecordsLocked(repo, name string, identity Identity) error {
 	var failures []error
 	for _, entry := range entries {
 		// The continue note only repeats a stopped worker's start command, which a removed fork has no use for.
-		leftover := entry.Name() == name+".log" || entry.Name() == name+".continue" || entry.Name() == name+checkRunSuffix
+		leftover := entry.Name() == name+".log" || entry.Name() == name+".attempts" ||
+			entry.Name() == name+".continue" || entry.Name() == name+checkRunSuffix
 		for _, prefix := range prefixes {
 			leftover = leftover || strings.HasPrefix(entry.Name(), prefix)
 		}

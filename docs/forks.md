@@ -80,8 +80,9 @@ approvals and keeps your project's.
 With `--loop`, a fork works through your task queue unattended:
 
 ```bash
-coop fork api codex --loop -d  # work the queue in the background
-coop fork logs api -f          # follow its log
+coop fork api codex --loop -d   # work the queue in the background
+coop fork logs api -f           # follow its log
+coop fork logs api --task <id>  # only that task's attempts
 ```
 
 | Option | What it does |

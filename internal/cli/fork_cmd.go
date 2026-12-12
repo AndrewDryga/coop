@@ -1652,12 +1652,16 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 	}
 	img := box.ImageForRepo(repo, a.cfg.BaseImage, a.cfg.ImageOverride)
 	var sink io.Writer
+	var markLog func(string)
 	if !detached {
 		// Foreground: tee to a log so `coop fork logs` works after the fact too.
 		if f, err := forkspace.OpenLog(repo, name); err == nil {
 			defer f.Close()
 			sink = f
+			markLog = attemptMarks(repo, forkspace.LogPath(repo, name), f)
 		}
+	} else {
+		markLog = attemptMarks(repo, forkspace.LogPath(repo, name), os.Stderr) // the worker's output is its log
 	}
 	a.selectRunEffort(agent, effort) // the fork target's /effort (top tier, persists across rotations)
 	// The fork's rotation ladder: the fork target's one-off model/account wins; else its
@@ -1720,7 +1724,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				ForkName: name, ForkOwner: forkctl.ForkContainerOwner(repo, name, identity.Generation),
 				ForkGeneration: string(identity.Generation), ForkWorker: detached,
 				ActivityRepo: repo, ActivityKind: forkspace.ExecutionForkLoop,
-				Rotation: rot, Preset: a.preset, Peers: peers, Sink: sink,
+				Rotation: rot, Preset: a.preset, Peers: peers, Sink: sink, MarkLog: markLog,
 				Continue: continueCmd, Network: network.admission(), StopRequested: stopRequested,
 			}
 			if rebase, requested, err := tasks.ReadForkCandidateRebase(repo, identity); err != nil {
@@ -1887,7 +1891,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 					ForkName: name, ForkOwner: forkctl.ForkContainerOwner(repo, name, identity.Generation),
 					ForkGeneration: string(identity.Generation), ForkWorker: detached,
 					ActivityRepo: repo, ActivityKind: forkspace.ExecutionForkLoop,
-					Rotation: rot, Queues: queueRels, Preset: a.preset, Peers: peers, Sink: sink,
+					Rotation: rot, Queues: queueRels, Preset: a.preset, Peers: peers, Sink: sink, MarkLog: markLog,
 					Continue: continueCmd, Network: network.admission(), StopRequested: stopRequested,
 					CandidateReview: &loop.CandidateReviewSpec{
 						CandidateID: review.Candidate.ID, Head: review.Candidate.Head, Tree: review.Candidate.Tree,
@@ -1958,7 +1962,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			ForkGeneration: string(identity.Generation), ForkWorker: detached,
 			ActivityRepo: repo, ActivityKind: forkspace.ExecutionForkLoop, ActivityTask: activityTask,
 			ProposalOutbox: proposalRel,
-			Rotation:       rot, Queues: []string{queueRel}, Preset: a.preset, Peers: peers, Sink: sink,
+			Rotation:       rot, Queues: []string{queueRel}, Preset: a.preset, Peers: peers, Sink: sink, MarkLog: markLog,
 			Continue: continueCmd,
 			Network:  network.admission(), StopRequested: stopRequested,
 		})

@@ -193,7 +193,8 @@ func (l *loopTaskLimit) observe(snapshot map[string]string) (bool, error) {
 func (c *Control) Run(spec RunSpec) (int, error) {
 	c.preset, c.forkOwner, c.forkGeneration = spec.Preset, spec.ForkOwner, spec.ForkGeneration
 	c.activityRepo, c.activityKind, c.activityTask, c.forkWorker = spec.ActivityRepo, spec.ActivityKind, spec.ActivityTask, spec.ForkWorker
-	c.proposalOutbox = spec.ProposalOutbox
+	c.proposalOutbox, c.logMarks = spec.ProposalOutbox, spec.MarkLog
+	c.markLog("") // a fork loop runs passes one after another, and their output is no task's
 	repo, img, agent, forkName := spec.Repo, spec.Image, spec.Agent, spec.ForkName
 	if c.activityRepo == "" {
 		c.activityRepo = repo
@@ -1008,6 +1009,7 @@ reviewAgain:
 				runner = strings.Join(custom, " ")
 			}
 			attempt := ordinals.attempt(assigned.Item.ID)
+			c.markLog(assigned.Item.ID)
 			printTaskHeader(ordinals.of(assigned.Item.ID), attempt, current, runner, len(custom) > 0, assignment.Counts)
 			// Informed resume: a lease carrying host audit-reopen authority gets the audit-rework
 			// preamble (verify the finding; zero-commit re-close or a real tree change — never a
@@ -1807,6 +1809,7 @@ reviewAgain:
 							return 1, selectErr
 						}
 						pendingReview = betweenCohort
+						c.markLog("")
 						if protectedAudit {
 							printProtectedReview(activeRotations.between.Active().String(), auditGateFiles)
 						} else {
@@ -2002,7 +2005,7 @@ reviewAgain:
 				return 1, err
 			}
 			pending, _ := completedReviewSubjects(hosts, completedThisRun)
-			notePendingFinalReview(pending)
+			c.notePendingFinalReview(pending)
 			c.closeWith(func() { printInterrupted(cf, continueCmd, false) })
 			return LoopInterruptedExitCode, nil
 		}
@@ -2036,7 +2039,7 @@ reviewAgain:
 			}
 			if limit.settled > 0 {
 				pending, _ := completedReviewSubjects(hosts, completedThisRun)
-				notePendingFinalReview(pending)
+				c.notePendingFinalReview(pending)
 				c.closeWith(func() { printTaskLimitReached(limit, continueCmd) })
 				return 0, nil
 			}
@@ -2069,7 +2072,7 @@ reviewAgain:
 		// A review whose window holds a merge commit can never run; its subjects go to a person
 		// instead of stopping this and every later loop here.
 		handed, err := tasks.HandOverUnreadableReviews(repo, hosts, subjectIDs)
-		noteHandedOverReviews(handed)
+		c.noteHandedOverReviews(handed)
 		if err != nil {
 			if len(handed) > 0 {
 				// Blocked, but a record may be left: the next start retires it, and a close before
@@ -2108,6 +2111,7 @@ reviewAgain:
 				[2]string{"Continue:", continueCmd})
 			return 1, ui.Reported(fmt.Errorf("read final-review round %d changes: %w", signoffRound, err))
 		}
+		c.markLog("")
 		printFinalReview(signoffRound, maxReviewRounds, activeRotations.signoff.Active().String(), len(subjects))
 		// The signoff runs on signoff.agent's OWN target — a stronger, usually different-vendor model
 		// reviews the work loop's output — and fails CLOSED: if it can't run after retries, stop loudly
@@ -2151,7 +2155,7 @@ reviewAgain:
 			if err != nil {
 				return 1, err
 			}
-			notePendingFinalReview(subjectIDs)
+			c.notePendingFinalReview(subjectIDs)
 			c.closeWith(func() { printInterrupted(cf, continueCmd, true) })
 			return LoopInterruptedExitCode, nil
 		}
@@ -2195,7 +2199,7 @@ reviewAgain:
 			if verifyEnabled {
 				pendingStopIDs = append(pendingStopIDs, acceptedIDs...)
 			}
-			notePendingFinalReview(pendingStopIDs)
+			c.notePendingFinalReview(pendingStopIDs)
 			c.closeWith(func() { printInterrupted(cf, continueCmd, false) })
 			return LoopInterruptedExitCode, nil
 		}
@@ -2293,6 +2297,7 @@ reviewAgain:
 				goto reviewAgain
 			}
 		} else {
+			c.markLog("")
 			printVerification(activeRotations.verify.Active().String(), len(verifyIDs))
 			if len(cs.subsystems) > 0 {
 				ui.Note("Affected areas: %s", strings.Join(cs.subsystems, ", "))
@@ -2330,7 +2335,7 @@ reviewAgain:
 				if err != nil {
 					return 1, err
 				}
-				notePendingFinalReview(verifyIDs)
+				c.notePendingFinalReview(verifyIDs)
 				c.closeWith(func() { printInterrupted(cf, continueCmd, true) })
 				return LoopInterruptedExitCode, nil
 			}
@@ -2473,10 +2478,11 @@ reviewAgain:
 			return 1, err
 		}
 		pending, _ := completedReviewSubjects(hosts, completedThisRun)
-		notePendingFinalReview(pending)
+		c.notePendingFinalReview(pending)
 		c.closeWith(func() { printStoppedBeforeFinalVerdict(cf) })
 		return LoopInterruptedExitCode, nil
 	}
+	c.markLog("") // the run's closing notes and summary are no task's
 	// End-of-run signing sweep: normally a no-op, because per-cycle signing already covered each
 	// iteration and signing starts at the first unsigned commit, so the run's signed commits keep
 	// their IDs (pushed ones are never rewritten). It catches any straggler — a commit from a
@@ -2577,10 +2583,19 @@ func (c *Control) proposalOutboxPath(repo string) string {
 	return filepath.Join(repo, c.proposalOutbox)
 }
 
+// markLog marks where the next part of the run's output begins in its log (RunSpec.MarkLog): task's
+// attempt, or something else when task is "".
+func (c *Control) markLog(task string) {
+	if c.logMarks != nil {
+		c.logMarks(task)
+	}
+}
+
 // closeWith prints the run's final banner, flushing the networking summary first
 // so the banner stays the LAST line however the run ended — drained, capped,
 // or interrupted. Every exit that has a banner goes through here.
 func (c *Control) closeWith(report func()) {
+	c.markLog("")
 	c.net.summary()
 	report()
 }

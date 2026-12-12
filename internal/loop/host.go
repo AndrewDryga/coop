@@ -110,6 +110,7 @@ type Control struct {
 	activityTask   *forkspace.ExecutionTaskRef
 	forkWorker     bool
 	proposalOutbox string
+	logMarks       func(task string)
 	runID          string // names the run's telemetry files under .agent/runs
 	peerLedger     bool   // Run created .agent/runs/<runID>.peers.jsonl, so consult boxes get COOP_RUN_ID
 	finalMessage   string // the last attempt's final agent message, from the provider's message events
@@ -249,6 +250,10 @@ type RunSpec struct {
 	Preset   *preset.Preset   // the run's loaded preset, "" roles when nil
 	Peers    []agents.Target  // consult peers each iteration may call
 	Sink     io.Writer        // extra copy of the agent's output (a fork's log), nil for none
+	// MarkLog, when set, records where each part of the run's output begins in the log that keeps
+	// it (forkspace.AttemptMarker): the task's id at each task attempt's banner, "" where the run, a
+	// review or the closing report begins. Nil when no log keeps the output.
+	MarkLog func(task string)
 
 	// Continue is the exact command that resumes THIS run, quoted by every report that tells the
 	// reader how to carry on ("coop loop claude", "coop fork myfork claude --loop"). The launch owns

@@ -440,12 +440,16 @@ func TestRemoveLogLeavesANewForkWithoutOne(t *testing.T) {
 		t.Fatalf("RemoveLog with no log = %v, want none", err)
 	}
 	writeModeFile(t, LogPath(repo, "perf"), "an earlier fork's output\n")
+	writeModeFile(t, AttemptMarksPath(LogPath(repo, "perf")), `{"offset":0,"task":"old-task"}`+"\n")
 	writeModeFile(t, LogPath(repo, "other"), "another fork's output\n")
 	if err := RemoveLog(repo, "perf"); err != nil {
 		t.Fatal(err)
 	}
 	if pathExists(LogPath(repo, "perf")) {
 		t.Error("RemoveLog left the log")
+	}
+	if pathExists(AttemptMarksPath(LogPath(repo, "perf"))) {
+		t.Error("RemoveLog left the log's attempt marks")
 	}
 	if got, err := os.ReadFile(LogPath(repo, "other")); err != nil || string(got) != "another fork's output\n" {
 		t.Errorf("RemoveLog changed another fork's log: %q, %v", got, err)

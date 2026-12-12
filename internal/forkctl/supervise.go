@@ -246,18 +246,16 @@ func detachedWorkerArgs(name, who string, tasks, peers, flags []string) []string
 }
 
 func (c *Control) ForkLogs(args []string) (int, error) {
-	follow := false
+	follow, task, words, err := LogsOptions(args, "coop fork logs", "coop fork logs myfork --task my-task")
+	if err != nil {
+		return 2, err
+	}
 	var pos []string
-	for _, x := range args {
-		switch x {
-		case "-f", "--follow":
-			follow = true
-		default:
-			if strings.HasPrefix(x, "-") {
-				return 2, ui.UnknownOptionAmong(x, "coop fork logs", []string{"--follow", "-f"})
-			}
-			pos = append(pos, x)
+	for _, x := range words {
+		if strings.HasPrefix(x, "-") {
+			return 2, ui.UnknownOptionAmong(x, "coop fork logs", []string{"--follow", "-f", "--task"})
 		}
+		pos = append(pos, x)
 	}
 	name, err := oneForkName("logs", "coop fork logs [<name>] [--follow]", pos)
 	if err != nil {
@@ -265,6 +263,9 @@ func (c *Control) ForkLogs(args []string) (int, error) {
 	}
 	if name != "" && !forkspace.ValidExistingName(name) {
 		return 2, InvalidForkName(name, "coop fork logs")
+	}
+	if task != "" && name == "" {
+		return 2, ui.MissingArgument("fork name", "coop fork logs", "coop fork logs <name> --task <id> [--follow]")
 	}
 	repo, err := box.ResolveRepo(c.cfg.RepoOverride)
 	if err != nil {
@@ -277,6 +278,9 @@ func (c *Control) ForkLogs(args []string) (int, error) {
 	if name != "" {
 		if !pathExists(forkspace.Workspace(repo, name)) {
 			return 2, NoSuchFork(name) // not a silent exit 0
+		}
+		if task != "" {
+			return c.forkTaskLog(repo, name, task, follow)
 		}
 		opened, err := streamLog(forkspace.LogPath(repo, name), "", follow, os.Stdout, &mu)
 		if err != nil {
