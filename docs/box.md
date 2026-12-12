@@ -937,6 +937,26 @@ dependencies that lead back to a project already in the chain, and names the cha
 
 With `start: never`, `coop up` only reports a dependency that is not running.
 
+#### The variables in the box and the services
+
+Each `env:` variable goes to the consumer's box and to every service in its Compose file, with a
+copy named `COOP_USES_<NAME>_<VARIABLE>`, such as `COOP_USES_API_API_URL`, for tools that read
+every dependency. A service that sets the variable in its own `environment:` keeps its own value,
+and `coop up` says so.
+
+In a box with open networking, `localhost:<port>` reaches the producer at the URL your browser
+uses, the way [one URL inside and out](#one-url-inside-and-out) works for services: a forwarder in
+the box connects to the port on your computer through `host.docker.internal`. Docker Desktop and
+OrbStack route that name to your computer's loopback. Docker on Linux doesn't, so there the
+producer's URL doesn't answer from the box.
+
+A box with filtered networking gets the variables but can't reach the producer, because it can't
+reach your computer, and the box's instructions say so. A Compose service's `localhost` is the
+service's own container, so a service reaches a producer only at an address you give it yourself.
+
+When a dependency's dev server isn't running as a box starts, the variables are still set, and
+the box's instructions name the dependency.
+
 #### Approving dependencies
 
 `uses:` is in the repository, so an agent can change it. `coop approve` lists each dependency: its

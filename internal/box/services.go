@@ -133,6 +133,16 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	if limit, _ := ctx.Value(controllerServiceBudgetKey{}).(int); limit > 0 && len(services) > limit {
 		return started, fmt.Errorf("project defines %d Compose services but the job reserved %d", len(services), limit)
 	}
+	if controller == nil {
+		override, cleanup, err := writeUsesServiceOverride(ctx, data, services, workspace, exposedRoots...)
+		if err != nil {
+			return started, err
+		}
+		defer cleanup()
+		if override != "" {
+			args = append(args, "-f", override)
+		}
+	}
 	// A loop's or session's own project names the process whose exit ends it (runServiceLabels).
 	if len(labels) > 0 {
 		if mark, _ := ctx.Value(markServiceDefinitionKey{}).(bool); mark {

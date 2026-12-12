@@ -734,6 +734,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	policyRepo := projectPolicyRepo(spec)
 	var p *project.Project
 	var err error
+	var usesEnv UsesEnvironment
 	if spec.ControllerJob {
 		p = &project.Project{}
 		if spec.Review && !spec.FormatCorrection {
@@ -762,6 +763,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		noticeIgnoredProjectPids(cfg, p, spec)
 		cfg = applyProjectPolicy(cfg, p, &spec)
+		usesCtx := spec.Ctx
+		if usesCtx == nil {
+			usesCtx = context.Background()
+		}
+		usesEnv = ResolveUsesEnvironment(usesCtx, policyRepo, p)
 	}
 	// MCP assembly may replace cfg with a generated snapshot later. Mount authority still protects
 	// the operator's original config and MCP source, not merely that disposable copy.
@@ -1905,6 +1911,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		serviceCtx = context.WithValue(serviceCtx, controllerComposeDefinitionKey{}, grantedCompose)
 		serviceCtx = context.WithValue(serviceCtx, controllerServiceJobKey{}, spec.ControllerRuntime.JobDigest)
 	}
+	serviceCtx = WithUsesEnvironment(serviceCtx, usesEnv)
 	services := serviceLaunchOutcome{state: servicesNotConfigured}
 	if composeFile != "" {
 		services.state = servicesUnknown
@@ -2018,6 +2025,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		spec.ExtraArgs = append(spec.ExtraArgs, open.hostArgs()...)
 	}
 
+	var forwards []string
 	// Sidecar discovery + same-URL forwarders: whenever the box will join the services network,
 	// tell it each expose'd sidecar's stable per-workspace host URL (COOP_SERVICE_<NAME>_URL) and
 	// hand coop-entry the mappings (COOP_FORWARD) so localhost:<hostport> reaches the sidecar from
@@ -2038,10 +2046,21 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				}
 			}
 			if svc := servicePorts; len(svc) > 0 {
-				spec.ExtraArgs = append(spec.ExtraArgs, "-e", "COOP_FORWARD="+forwardEnv(svc))
+				forwards = append(forwards, forwardEnv(svc))
 				spec.ExtraArgs = append(spec.ExtraArgs, serviceURLEnv(svc)...)
 			}
 		}
+	}
+	// uses: variables, and in an open box a forwarder per producer port, so the box reaches another
+	// project's dev server at the localhost URL the host browser uses.
+	usesOpen := filtered == nil && cfg.Egress == "open" && rt.Name != "container"
+	usesArgs, usesForwards := usesRunArgs(usesEnv, usesOpen)
+	spec.ExtraArgs = append(spec.ExtraArgs, usesArgs...)
+	if forwards = append(forwards, usesForwards...); len(forwards) > 0 {
+		spec.ExtraArgs = append(spec.ExtraArgs, "-e", "COOP_FORWARD="+strings.Join(forwards, ","))
+	}
+	if err := appendInstructionNote(noteMounts, usesNote(usesEnv, usesOpen)); err != nil {
+		return finish(-1, err)
 	}
 
 	// Decide each serve port ONCE, so the note below and the publish arguments agree, then tell the

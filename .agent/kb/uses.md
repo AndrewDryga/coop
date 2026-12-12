@@ -2,7 +2,7 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, and what coop approve records for it
 subsystem: box/services
-sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go]
+sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go]
 updated: 2026-12-12
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -39,6 +39,19 @@ starts are depth-first for free. The PID and its `processidentity.StartToken` go
 `coop down` there. `ReadyPorts()` falls back to every producer port when no variable names one,
 so `Running()` never reports "up" for a producer that names no port.
 
+Environment (`internal/box/uses_env.go`): `box.Run` resolves `ResolveUsesEnvironment(policyRepo)`
+once, right after the project loads (never for a controller job or a handshake), so a fork uses the
+main checkout's overrides and approval. A pending approval or a resolve error is a warning and an
+empty environment: a run is never refused over uses. The variables reach the box as `-e`, and the
+services through a context value (`WithUsesEnvironment`) that `startServicesFileOnce` turns into
+one more Compose override; `coop up` sets the same value on `LockComposeStart`'s context. Values
+are written with `$` doubled, since Compose interpolates override files. In an open box each
+producer host port becomes a `COOP_FORWARD` entry `<port>:host.docker.internal:<port>` (merged
+with the sidecar entries into one variable) plus `--add-host host.docker.internal:host-gateway`.
+That reaches the host's loopback on Docker Desktop and OrbStack only; a filtered box can't reach
+the host at all (protected range), so it only gets the variables and an instruction note.
+
 ## Changelog
 - 2026-12-12 — created with the uses: config and resolution commits; verified against the sources.
 - 2026-12-12 — start: auto, readiness, the cycle check and coop down --with-deps.
+- 2026-12-12 — the environment in boxes and services, and the open-box forwarders.

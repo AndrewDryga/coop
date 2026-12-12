@@ -1067,6 +1067,21 @@ log file in co:op&#39;s state folder, which the failure message names.</p>
 dependencies that lead back to a project already in the chain, and names the chain, such as
 <code>web → api → web</code>. Dependencies with <code>start: never</code> can form such a loop.</p>
 <p>With <code>start: never</code>, <code>coop up</code> only reports a dependency that is not running.</p>
+<h4 id="the-variables-in-the-box-and-the-services">The variables in the box and the services</h4>
+<p>Each <code>env:</code> variable goes to the consumer&#39;s box and to every service in its Compose file, with a
+copy named <code>COOP_USES_&lt;NAME&gt;_&lt;VARIABLE&gt;</code>, such as <code>COOP_USES_API_API_URL</code>, for tools that read
+every dependency. A service that sets the variable in its own <code>environment:</code> keeps its own value,
+and <code>coop up</code> says so.</p>
+<p>In a box with open networking, <code>localhost:&lt;port&gt;</code> reaches the producer at the URL your browser
+uses, the way <a href="#one-url-inside-and-out">one URL inside and out</a> works for services: a forwarder in
+the box connects to the port on your computer through <code>host.docker.internal</code>. Docker Desktop and
+OrbStack route that name to your computer&#39;s loopback. Docker on Linux doesn&#39;t, so there the
+producer&#39;s URL doesn&#39;t answer from the box.</p>
+<p>A box with filtered networking gets the variables but can&#39;t reach the producer, because it can&#39;t
+reach your computer, and the box&#39;s instructions say so. A Compose service&#39;s <code>localhost</code> is the
+service&#39;s own container, so a service reaches a producer only at an address you give it yourself.</p>
+<p>When a dependency&#39;s dev server isn&#39;t running as a box starts, the variables are still set, and
+the box&#39;s instructions name the dependency.</p>
 <h4 id="approving-dependencies">Approving dependencies</h4>
 <p><code>uses:</code> is in the repository, so an agent can change it. <code>coop approve</code> lists each dependency: its
 repository, the checkout or URL it resolved to, its <code>start</code> and <code>in_loops</code> policy, and the host
