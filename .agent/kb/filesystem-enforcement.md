@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
+sources: [internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
 updated: 2026-12-12
 ---
 
@@ -202,7 +202,12 @@ name, a `.coopignore` match, or anything in a hidden folder) is judged at captur
 copy of `secret_target`, holds, or when its relative target walks real folders of the snapshot to
 a hidden object or to a missing name in a hidden folder (`hiddenLinkTarget`, so
 `secrets/alias -> ../.ssh/id_rsa` passes). Otherwise the launch fails with a `ui.CommandFailed`
-naming up to 20 links, which `launchSections.failed` leaves to the CLI to draw once when it is the
+naming up to 20 links (`refuseExposedLinks`, shared with mount protection: `walkMounts` with
+`remember` set, that is a launch, judges the hidden links and the links inside pruned hidden folders
+(`linksInside`) on the disk through `mountedLinkObject`, where a path is hidden when the decider or a
+remembered alias hides it or a folder above it; mount launches cannot reuse `filesystemObjects`,
+which refuses crossing a mount and has an object bound; services under mounts are not checked, and
+what a Decoy cover over a symlink does in Docker was not measured), which `launchSections.failed` leaves to the CLI to draw once when it is the
 whole error (`onlyUsage`); joined with a cleanup failure, the section prints both, since the CLI's
 block (`asUsage`) would drop the other cause. An absolute
 target, even one inside the project, and a worktree's `.env -> ../main/.env` are refused: the
@@ -396,6 +401,10 @@ is its proof; a missing stop line on an offline or open run points here first.
 - 2026-12-12 — A secret-named file the box creates first, or deletes and creates again, keeps the
   box's permissions after a host write: an accepted gap (owner chose A; task
   2026-12-11-decide-whether-a-box-may-make-a-secret-named-fil).
+- 2026-12-12 — mount-protected launches judge hidden links too (`refuseExposedLinks` from
+  `walkMounts`; task 2026-12-12-check-hidden-links-at-launch-under-mount-protect).
+  `TestFilesystemSnapshotRefusesAHiddenLinkToAReadableFile` runs every case under both backends;
+  not measured live.
 - 2026-12-11 — a launch refuses a secret-named symlink whose target the box could read
   (`hiddenLinksStayHidden`; task 2026-12-11-stop-a-box-from-swapping-a-project-folder-for-a).
   Reproduced first on OrbStack at 67110114 with `.env -> notes.txt` and `id_rsa -> docs/notes.txt`

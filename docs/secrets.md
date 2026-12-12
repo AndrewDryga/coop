@@ -518,6 +518,11 @@ only the empty folder. So create secrets before you start an agent, keep them in
 such as `secrets/`, or restart the agent after you add one. The box can't rename a hidden folder.
 It can rename a folder that holds a hidden file, and the file stays hidden at its new path.
 
+An agent with mount protection also checks the hidden symlinks when it starts, as eBPF protection
+does: a hidden symlink that leads to a path the box can read, such as from `.env` to `notes.txt`,
+stops the launch and is named, with the same rules as in the contract below. A service with mount
+protection doesn't check them.
+
 ### When mount protection can't cover a filename
 
 A filename with more than 11 letters or a non-ASCII letter, or a project with too many spellings

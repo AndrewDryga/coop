@@ -229,17 +229,40 @@ func foldedSecretName(name string, profile fsfilter.Profile) bool {
 // protection or by an older Coop, is refused here: a hidden link must lead to what this launch hides,
 // or to a name the filter would let the box link to.
 func hiddenLinksStayHidden(root string, paths []string, objects map[string]filesystemObject, flags map[string]uint32) error {
+	var links []string
+	for _, rel := range paths {
+		if flags[rel]&fsfilter.Secret != 0 && objects[rel].mode&fs.ModeSymlink != 0 {
+			links = append(links, rel)
+		}
+	}
+	return refuseExposedLinks(root, links, func(rel string) (linkObject, error) {
+		object, ok := objects[rel]
+		return linkObject{exists: ok, dir: object.mode.IsDir(), hidden: flags[rel]&fsfilter.Secret != 0}, nil
+	})
+}
+
+// linkObject is what the link judgement needs to know about a path inside the root: whether it
+// exists, whether it is a real folder rather than a link to one, and whether this launch hides it.
+type linkObject struct{ exists, dir, hidden bool }
+
+// refuseExposedLinks refuses the launch when a hidden link among links leads to a path that is not
+// hidden. Both protections share it: eBPF looks paths up in its capture, mounts on the disk.
+func refuseExposedLinks(root string, links []string, lookup func(rel string) (linkObject, error)) error {
 	var exposed []string
 	var example string
-	for _, rel := range paths {
-		if flags[rel]&fsfilter.Secret == 0 || objects[rel].mode&fs.ModeSymlink == 0 {
-			continue
-		}
+	for _, rel := range links {
 		target, err := os.Readlink(filepath.Join(root, rel))
 		if err != nil {
 			return err
 		}
-		if !secretLinkTarget(target) && !hiddenLinkTarget(objects, flags, rel, target) {
+		if secretLinkTarget(target) {
+			continue
+		}
+		hidden, err := hiddenLinkTarget(rel, target, lookup)
+		if err != nil {
+			return err
+		}
+		if !hidden {
 			name, to := ui.SafeInline(rel), ui.SafeInline(target)
 			exposed = append(exposed, name+" is a link to "+to+".")
 			if example == "" {
@@ -281,13 +304,13 @@ func secretLinkTarget(target string) bool {
 // file or folder this launch hides, or to a missing name in a hidden folder. A host save through it
 // lands on a hidden object or in a hidden folder, and the box can neither move nor remove the
 // folders above a hidden object.
-func hiddenLinkTarget(objects map[string]filesystemObject, flags map[string]uint32, rel, target string) bool {
+func hiddenLinkTarget(rel, target string, lookup func(rel string) (linkObject, error)) (bool, error) {
 	parts := strings.Split(target, "/")
 	dir := path.Dir(rel)
 	for len(parts) > 1 && (parts[0] == "." || parts[0] == "..") {
 		if parts[0] == ".." {
 			if dir == "." {
-				return false
+				return false, nil
 			}
 			dir = path.Dir(dir)
 		}
@@ -295,20 +318,22 @@ func hiddenLinkTarget(objects map[string]filesystemObject, flags map[string]uint
 	}
 	for i, name := range parts {
 		if name == "" || name == "." || name == ".." {
-			return false
+			return false, nil
 		}
 		if i == len(parts)-1 {
 			break
 		}
-		if dir = path.Join(dir, name); !objects[dir].mode.IsDir() {
-			return false
+		dir = path.Join(dir, name)
+		if object, err := lookup(dir); err != nil || !object.dir {
+			return false, err
 		}
 	}
-	at := path.Join(dir, parts[len(parts)-1])
-	if _, ok := objects[at]; ok {
-		return flags[at]&fsfilter.Secret != 0
+	object, err := lookup(path.Join(dir, parts[len(parts)-1]))
+	if err != nil || object.exists {
+		return object.hidden, err
 	}
-	return flags[dir]&fsfilter.Secret != 0
+	object, err = lookup(dir)
+	return object.hidden, err
 }
 
 // Revalidate before the first workload instruction. Public content edits are

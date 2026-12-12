@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -89,7 +90,9 @@ type visibleEntry struct {
 
 // walkMounts is computeMounts. With remember set it also persists what the walk hid before any
 // spelling refusal, and hides a visible path the resulting record names at another path: a hard
-// link to a file this very walk hid, which the next launch's decider would hide too.
+// link to a file this very walk hid, which the next launch's decider would hide too. It then
+// refuses a hidden link that leads to a path that is not hidden, as eBPF protection does
+// (refuseExposedLinks): the host saves through the link into a file the box reads.
 func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Mount) (rememberedHidden, error)) ([]Mount, error) {
 	onMountWalk()
 	shadowed := NewShadowDecider(repo)
@@ -97,6 +100,8 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 	mounts := []Mount{{Kind: Bind, Source: repo, Target: workdir}}
 	var budget spellingBudget
 	var uncovered []string
+	// A launch checks the hidden links, and the links inside each hidden folder (hiddenDirs).
+	var links, hiddenDirs []string
 	// spelled covers the other spellings of the file at p. A folder needs none: Linux keeps one
 	// entry per folder, so CONFIG/ lands on config/'s cover.
 	spelled := func(m Mount, p, relSlash string) Mount {
@@ -153,8 +158,12 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 			return nil
 		}
 		if d.IsDir() {
+			hiddenDirs = append(hiddenDirs, p)
 			mounts = append(mounts, Mount{Kind: DirDecoy, Target: target, RO: true})
 			return fs.SkipDir // prune: a shadowed dir hides everything within it
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			links = append(links, relSlash)
 		}
 		mounts = append(mounts, spelled(Mount{Kind: Decoy, Target: target, RO: true}, p, relSlash))
 		return nil
@@ -179,11 +188,60 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 			}
 			return spelled(Mount{Kind: Decoy, Target: workdir + "/" + v.rel, RO: true}, v.path, v.rel)
 		})
+		hiddenAt := func(rel string) (bool, error) {
+			if slices.ContainsFunc(aliases, func(v visibleEntry) bool { return v.rel == rel }) {
+				return true, nil
+			}
+			return shadowed(rel)
+		}
+		if err := refuseExposedLinks(repo, append(links, linksInside(repo, hiddenDirs)...), mountedLinkObject(repo, hiddenAt)); err != nil {
+			return nil, err
+		}
 	}
 	if len(uncovered) > 0 {
 		return mounts, &UncoveredSpellings{Paths: uncovered}
 	}
 	return mounts, nil
+}
+
+// linksInside lists the links in the hidden folders dirs, which the box sees empty but the host
+// still saves through. A folder it cannot read holds none the host could save through either.
+func linksInside(repo string, dirs []string) []string {
+	var links []string
+	for _, dir := range dirs {
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return nil
+			case d.IsDir() && d.Name() == ".git":
+				return fs.SkipDir
+			case d.Type()&fs.ModeSymlink != 0:
+				if rel, err := filepath.Rel(repo, p); err == nil {
+					links = append(links, filepath.ToSlash(rel))
+				}
+			}
+			return nil
+		})
+	}
+	return links
+}
+
+// mountedLinkObject looks a path up on the disk for refuseExposedLinks: under mount protection a
+// path is hidden when hiddenAt hides it or a folder above it.
+func mountedLinkObject(repo string, hiddenAt func(string) (bool, error)) func(string) (linkObject, error) {
+	return func(rel string) (linkObject, error) {
+		info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(rel)))
+		if err != nil {
+			return linkObject{}, nil
+		}
+		object := linkObject{exists: true, dir: info.IsDir()}
+		for at := rel; at != "." && !object.hidden; at = path.Dir(at) {
+			if object.hidden, err = hiddenAt(at); err != nil {
+				return linkObject{}, err
+			}
+		}
+		return object, nil
+	}
 }
 
 // withHiddenAliases puts a cover over each alias at the place the walk would have, in walk order.

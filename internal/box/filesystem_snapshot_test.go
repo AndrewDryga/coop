@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -117,8 +118,32 @@ func TestFilesystemSnapshotInventoriesPrunedDirectoriesWithoutReadingTheirPolici
 
 // The host follows a link when it saves a file under the link's name. A hidden link made before the
 // launch must lead to what the launch hides, or to a name the filter lets a box link to; any other
-// such link stops the launch, so the host's later save cannot land in a file the box reads.
+// such link stops the launch, so the host's later save cannot land in a file the box reads. eBPF and
+// mount protection judge the links alike.
 func TestFilesystemSnapshotRefusesAHiddenLinkToAReadableFile(t *testing.T) {
+	bpf := func(profile fsfilter.Profile) func(string) error {
+		return func(repo string) error {
+			_, err := captureFilesystemSnapshot(repo, profile, nil, nil)
+			return err
+		}
+	}
+	t.Run("bpf", func(t *testing.T) {
+		testHiddenLinksAtLaunch(t, bpf(fsfilter.Profile{}), bpf(fsfilter.Profile{Fold: true, Normalize: true}))
+	})
+	t.Run("mounts", func(t *testing.T) {
+		// Mount protection cannot cover a non-ASCII name at all, so it has no folded links to judge.
+		// On a Mac disk the fixture's longer names are refused next, after the links passed.
+		testHiddenLinksAtLaunch(t, func(repo string) error {
+			_, _, err := launchMounts(&config.Config{}, repo, "/workspace")
+			if uncovered := (*UncoveredSpellings)(nil); errors.As(err, &uncovered) {
+				return nil
+			}
+			return err
+		}, nil)
+	})
+}
+
+func testHiddenLinksAtLaunch(t *testing.T, launch, folded func(repo string) error) {
 	link := func(t *testing.T, repo, name, target string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755); err != nil {
@@ -172,7 +197,7 @@ func TestFilesystemSnapshotRefusesAHiddenLinkToAReadableFile(t *testing.T) {
 	for name, target := range allowed {
 		link(t, repo, name, target)
 	}
-	if _, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil); err != nil {
+	if err := launch(repo); err != nil {
 		t.Fatalf("links that lead to hidden names were refused: %v", err)
 	}
 	for name, target := range map[string]string{
@@ -195,7 +220,7 @@ func TestFilesystemSnapshotRefusesAHiddenLinkToAReadableFile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			repo := setup(t)
 			link(t, repo, name, target)
-			_, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+			err := launch(repo)
 			var refusal *ui.UsageError
 			if !errors.As(err, &refusal) || !strings.Contains(refusal.Cause, name+" is a link to ") {
 				t.Fatalf("a hidden link %s -> %s was accepted: %v", name, target, err)
@@ -204,12 +229,14 @@ func TestFilesystemSnapshotRefusesAHiddenLinkToAReadableFile(t *testing.T) {
 	}
 	// APFS opens x.tfvarſ for x.tfvars and .htpaßwd for .htpasswd, so the host's save of the listed
 	// name follows these links. A lowercase match misses them; the volume's folding does not.
-	folding := fsfilter.Profile{Fold: true, Normalize: true}
+	if folded == nil {
+		return
+	}
 	for name, target := range map[string]string{"x.tfvarſ": "notes.txt", ".htpaßwd": "notes.txt", "ſervice_account.json": "README.md"} {
 		t.Run(name, func(t *testing.T) {
 			repo := setup(t)
 			link(t, repo, name, target)
-			_, err := captureFilesystemSnapshot(repo, folding, nil, nil)
+			err := folded(repo)
 			var refusal *ui.UsageError
 			if !errors.As(err, &refusal) || !strings.Contains(refusal.Cause, name+" is a link to ") {
 				t.Fatalf("a link %s -> %s, hidden once folded, was accepted: %v", name, target, err)
@@ -218,7 +245,7 @@ func TestFilesystemSnapshotRefusesAHiddenLinkToAReadableFile(t *testing.T) {
 	}
 	repo = setup(t)
 	link(t, repo, "x.tfvarſ", ".env.production")
-	if _, err := captureFilesystemSnapshot(repo, folding, nil, nil); err != nil {
+	if err := folded(repo); err != nil {
 		t.Fatalf("a folded name linked to a listed name was refused: %v", err)
 	}
 }
