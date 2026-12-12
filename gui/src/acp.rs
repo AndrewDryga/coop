@@ -451,6 +451,8 @@ impl Thread {
         });
         let mut session = kept.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
         let told = kept.get("brief").and_then(Value::as_u64).unwrap_or(0);
+        // How full the context was when the window last saw it, shown until the agent says again.
+        let usage = (kept.pointer("/usage/0").and_then(Value::as_u64).unwrap_or(0), kept.pointer("/usage/1").and_then(Value::as_u64).unwrap_or(0), kept.pointer("/usage/2").and_then(Value::as_f64).unwrap_or(0.0), kept.pointer("/usage/3").and_then(Value::as_str).unwrap_or("USD").to_string());
         // coop reopens a session with the agent that held it, whatever agent the command names.
         // So a conversation saved with another agent starts a new session with the one named now.
         let was = kept.get("agent").and_then(Value::as_str).unwrap_or("coop acp");
@@ -458,7 +460,7 @@ impl Thread {
             session.clear();
             spec.argv.iter().skip(2).filter(|a| *a != "--label").nth(1).cloned().unwrap_or_else(|| "The default agent".into())
         });
-        Arc::new(Thread { details: Mutex::new(details), handed: Mutex::new(handed), spec, items: Mutex::new(items.unwrap_or_default()), state: Mutex::new(State::Off), session: Mutex::new(session), wire: Mutex::new(None), pending: Mutex::new(None), turn: Mutex::new(None), before: Mutex::new(None), briefed: AtomicBool::new(false), told: std::sync::atomic::AtomicU64::new(told), resumed: AtomicBool::new(false), away: AtomicBool::new(false), errs: Mutex::new(Vec::new()), usage: Mutex::new((0, 0, 0.0, String::new())), peak: AtomicU64::new(0), plan: Mutex::new(Vec::new()), works: AtomicBool::new(false), ids: std::sync::atomic::AtomicI64::new(10), rev: std::sync::atomic::AtomicU64::new(0), read: std::sync::atomic::AtomicU64::new(0), last: Mutex::new(std::time::Instant::now()), asked: Mutex::new(std::time::Instant::now()) })
+        Arc::new(Thread { details: Mutex::new(details), handed: Mutex::new(handed), spec, items: Mutex::new(items.unwrap_or_default()), state: Mutex::new(State::Off), session: Mutex::new(session), wire: Mutex::new(None), pending: Mutex::new(None), turn: Mutex::new(None), before: Mutex::new(None), briefed: AtomicBool::new(false), told: std::sync::atomic::AtomicU64::new(told), resumed: AtomicBool::new(false), away: AtomicBool::new(false), errs: Mutex::new(Vec::new()), usage: Mutex::new(usage), peak: AtomicU64::new(0), plan: Mutex::new(Vec::new()), works: AtomicBool::new(false), ids: std::sync::atomic::AtomicI64::new(10), rev: std::sync::atomic::AtomicU64::new(0), read: std::sync::atomic::AtomicU64::new(0), last: Mutex::new(std::time::Instant::now()), asked: Mutex::new(std::time::Instant::now()) })
     }
 
     /// A conversation with nothing behind it, for a picture or a simulated project.
@@ -607,7 +609,8 @@ impl Thread {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, json!({"session": *locked(&self.session), "agent": agent_of(&self.spec), "brief": self.told.load(Ordering::Relaxed), "items": items}).to_string());
+        let usage = { let u = locked(&self.usage); json!([u.0, u.1, u.2, u.3.clone()]) };
+        let _ = std::fs::write(path, json!({"session": *locked(&self.session), "agent": agent_of(&self.spec), "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items}).to_string());
     }
 
     fn write(&self, v: Value) -> bool {

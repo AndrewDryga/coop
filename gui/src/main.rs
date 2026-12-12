@@ -1187,7 +1187,10 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         cx.background_executor().timer(Duration::from_millis(400)).await;
         window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().and_then(|s| s.exit))).ok().flatten()
     };
-    click(cx, 1300.0, 90.0);
+    // Run checks is on the Checks tab, on the row of the first project check.
+    let _ = window.update(cx, |shell, _, cx| { shell.tab = ui::Tab::Checks; cx.notify(); });
+    send(cx, Vec::new());
+    click(cx, 1357.0, 310.0);
     check("Run checks starts the fork's checks and opens the Checks tab", window.update(cx, |shell, _, _| shell.tab == ui::Tab::Checks && shell.op.as_ref().is_some_and(|op| op.kind == model::OpKind::Checks)).unwrap_or(false));
     check("the checks finish and pass", wait_op(cx).await == Some(0));
     snap(cx, "checks-passed");
@@ -1379,6 +1382,32 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         shell.remove_reply(0, cx);
         shell.resolve_comment(0, cx);
     });
+    send(cx, Vec::new());
+    // Each place with agent pickers keeps its own picks, by kind and project.
+    let kept = window.update(cx, |shell, _, cx| {
+        shell.use_picks(0, "/tmp/a");
+        shell.pick_run("model", Some("model-for-tasks".to_string()), cx);
+        let other = shell.pick_of(1, "/tmp/a").1.1;
+        let elsewhere = shell.pick_of(0, "/tmp/b").1.1;
+        shell.use_picks(1, "/tmp/a");
+        let in_use = shell.run_model.clone();
+        shell.use_picks(0, "/tmp/a");
+        let back = shell.run_model.clone();
+        shell.pick_run("model", None, cx);
+        (other, elsewhere, in_use, back)
+    }).unwrap_or_default();
+    check("a pick made in one place does not change another's, and comes back", kept.0.as_deref() != Some("model-for-tasks") && kept.1.as_deref() != Some("model-for-tasks") && kept.2.as_deref() != Some("model-for-tasks") && kept.3.as_deref() == Some("model-for-tasks"));
+    // A reply written under an agent's note goes out with the next message to that agent.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.show_agent("atlas-api", cx);
+        let ptr = shell.project_threads.get("atlas-api").map(|t| std::sync::Arc::as_ptr(t) as usize).unwrap_or(0);
+        shell.note_drafts.push((ptr, "a.py:3".to_string(), "This can be empty".to_string(), "Then refuse it".to_string()));
+        shell.send_agent(cx);
+    });
+    send(cx, Vec::new());
+    let replied = window.update(cx, |shell, _, _| (shell.project_threads.get("atlas-api").is_some_and(|t| t.items().iter().any(|i| matches!(i, acp::Item::You(text) if text.contains("About your note on `a.py:3`") && text.contains("Then refuse it")))), shell.note_drafts.is_empty())).unwrap_or((false, false));
+    check("a reply to an agent's note goes out with the next message and is then forgotten", replied == (true, true));
+    let _ = window.update(cx, |shell, _, cx| { shell.agent_open = None; cx.notify(); });
     send(cx, Vec::new());
     // A first read leaves findings that are the person's to send on or dismiss.
     let _ = window.update(cx, |shell, _, cx| shell.first_read(cx));

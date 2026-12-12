@@ -41,7 +41,7 @@ pub(super) fn counts(added: u32, removed: u32) -> Div {
 }
 
 /// Shows a row of the open diff at the top of the Files tab.
-fn show_row(shell: &mut Shell, row: usize) {
+pub fn show_row(shell: &mut Shell, row: usize) {
     shell.tab = Tab::Files;
     let files = shell.open_files();
     if let Some(file) = files.iter().find(|f| row > f.row && row < f.end) {
@@ -294,7 +294,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Asks => ("Needs your answer".to_string(), theme::cyan()),
         ThreadState::Replying => ("Reply not sent yet".to_string(), theme::amber()),
         ThreadState::Answered => ("The agent answered".to_string(), theme::cyan()),
-        ThreadState::Suggested => ("Found by the first read".to_string(), theme::cyan()),
+        ThreadState::Suggested => ("Found by the agent's review".to_string(), theme::cyan()),
         ThreadState::Resolved => ("Resolved".to_string(), theme::muted()),
     };
     let link = |id: (&'static str, usize), label: &'static str, color: gpui::Hsla| div().id(id).cursor_pointer().text_color(color).hover(|s| s.text_color(theme::text())).child(label);
@@ -614,6 +614,95 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when(!files.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap(px(8.)).child(div().w(px(56.)).child(meter(viewed as f32 / files.len() as f32, theme::success()))).child(num(format!("{viewed} / {} viewed", files.len())).text_size(px(12.)).text_color(theme::muted()))))
         .children(went)
         .child(div().flex_1())
+        // On a fork: the super agent reviews it first and leaves its findings on the lines. The
+        // button opens a card: who reviews, what to look for if anything, and the start.
+        .children(match &shell.landing {
+            Some(Landing::Fork { project, name }) => Some(if shell.first_reads.contains_key(&(project.clone(), name.clone())) {
+                idle_button("fork-first-read", "Reviewing…", "The super agent is reviewing this fork. Its findings will appear as comments on the lines.").into_any_element()
+            } else {
+                let open = shell.auto_review_open;
+                let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        div()
+                            .id("fork-first-read")
+                            .h(px(30.))
+                            .pl(px(12.))
+                            .pr(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .bg(theme::white(if open { 0.10 } else { 0.06 }))
+                            .border_1()
+                            .border_color(theme::white(0.10))
+                            .hover(|s| s.bg(theme::white(0.10)))
+                            .when(!open, |d| d.tooltip(tip("Has the super agent review this fork before you do. Its findings appear as comments on the lines they are about. You choose which to send to the fork's agent and which to dismiss. Nothing in the fork changes.")))
+                            .child("Auto review")
+                            .child(icon("chevron-down", 13., theme::muted()))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.run_menu = None;
+                                // The press that just closed the card from outside is not a press to open it.
+                                this.auto_review_open = !this.auto_review_open && now() - this.auto_review_shut > 0.3;
+                                if this.auto_review_open {
+                                    let focus = this.review_ask.read(cx).focus_handle(cx);
+                                    window.focus(&focus, cx);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .when(open, |d| {
+                        d.child(
+                            gpui::deferred(
+                                div()
+                                    .id("menu-auto-review")
+                                    .occlude()
+                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_auto_review(cx)))
+                                    .absolute()
+                                    .top(relative(1.))
+                                    .right_0()
+                                    .mt(px(6.))
+                                    .w(px(440.))
+                                    .p(px(12.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(10.))
+                                    .rounded(px(10.))
+                                    .bg(theme::raised())
+                                    .border_1()
+                                    .border_color(theme::white(0.14))
+                                    .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.5), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.), inset: false }])
+                                    .font_family(theme::SANS)
+                                    .child(shell.review_ask.clone())
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            // Who reviews: the same pickers as under a conversation.
+                                            .child(super::tasks::run_pickers(shell, w, 4, dir, cx))
+                                            .child(div().flex_1())
+                                            .child(button("auto-review-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                                                this.auto_review_open = false;
+                                                this.run_menu = None;
+                                                cx.notify();
+                                            })))
+                                            .child(button("auto-review-start", "Start review", true).tooltip(tip("The picked agent reads the fork and leaves its findings on the lines. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
+                                    ),
+                            )
+                            .with_priority(1),
+                        )
+                    })
+                    .into_any_element()
+            }),
+            _ => None,
+        })
         .child(
             div()
                 .relative()
@@ -702,7 +791,7 @@ fn comment_summary(shell: &Shell, asked: Option<Asked>, cx: &mut Context<Shell>)
                 ThreadState::Asks => ("Needs your answer", theme::cyan()),
                 ThreadState::Replying => ("Reply not sent yet", theme::amber()),
                 ThreadState::Answered => ("The agent answered", theme::cyan()),
-                ThreadState::Suggested => ("Found by the first read", theme::cyan()),
+                ThreadState::Suggested => ("Found by the agent's review", theme::cyan()),
                 ThreadState::Resolved => ("Resolved", theme::muted()),
             };
             let row = c.row;
@@ -1076,6 +1165,8 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
 }
 
 fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkReview>, into: &str, cx: &mut Context<Shell>) -> Div {
+    // Asked before the run's state is held below: asking takes the same lock.
+    let op_running = shell.op_running();
     let run = shell.check_run(&project.name, &f.name);
     let guard = run.as_ref().map(|op| op.state.lock().unwrap_or_else(|e| e.into_inner()));
     let none: Vec<String> = Vec::new();
@@ -1178,12 +1269,33 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
             .when(!right.is_empty(), |d| d.child(num(right).flex_none().text_size(px(12.)).text_color(theme::muted())))
             .when(has_output, |d| d.child(icon("arrow", 13., if on { theme::text() } else { theme::white(0.25) })))
     };
+    // Why the checks cannot run now, when they cannot. The button says it under the pointer.
+    let held: Option<String> = if op_running {
+        Some("Another command is running. Wait for it to finish.".into())
+    } else if f.running {
+        Some("This fork is running. Stop it first.".into())
+    } else {
+        match review {
+            None => Some("Still reading the fork.".into()),
+            Some(r) if !r.failed.is_empty() => Some(format!("coop could not read this fork: {}", r.failed)),
+            Some(r) if r.commits.is_empty() => Some("This fork has no commits to check.".into()),
+            Some(_) => None,
+        }
+    };
+    // The button sits on the row of the project's checks, which is what it runs.
+    let mut run_checks = Some(match held {
+        Some(why) => idle_button("fork-checks", "Run checks", why),
+        None => button("fork-checks", "Run checks", true).tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.start_op(OpKind::Checks, cx)
+        })),
+    });
     let mut steps = panel().mx(px(20.)).flex_none().flex().flex_col().overflow_hidden().child(row("rebase".into(), rebase, format!("Rebase onto {into}"), None, rebase_says, String::new(), ran));
     if unset {
-        steps = steps.child(row("gate".into(), StepState::Attention, "Project checks".into(), None, "None are configured, so a merge runs nothing. Set gate: in .agent/project.yaml.".into(), String::new(), false));
+        steps = steps.child(row("gate".into(), StepState::Attention, "Project checks".into(), None, "None are configured, so a merge runs nothing. Set gate: in .agent/project.yaml.".into(), String::new(), false).children(run_checks.take().map(|b| div().flex_none().ml(px(12.)).child(b))));
     }
     for (i, c) in checks.iter().enumerate() {
-        steps = steps.child(row(format!("check:{i}"), c.state, c.title(), Some(c.command.clone()).filter(|c| !c.is_empty()), check_says(c), String::new(), printed(c)));
+        steps = steps.child(row(format!("check:{i}"), c.state, c.title(), Some(c.command.clone()).filter(|c| !c.is_empty()), check_says(c), String::new(), printed(c)).children(run_checks.take().filter(|_| i == 0).map(|b| div().flex_none().ml(px(12.)).child(b))));
     }
     let steps = steps
         .child(row("flags".into(), flag_state, "Changes that need your review".into(), None, flag_says, String::new(), false))
@@ -1198,7 +1310,7 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
             .child(icon(if l.passed { "check-circle" } else { "x-circle" }, 14., if l.passed { theme::success() } else { theme::danger() }))
             .child(div().flex_none().text_color(theme::body()).child(format!("The checks {} in a {} {}", if l.passed { "passed" } else { "failed" }, if l.kind == "merge" { "merge" } else { "review" }, l.at.map(fmt_ago).unwrap_or_default())))
             .when(!l.commit.is_empty(), |d| d.child(div().flex_none().text_color(theme::muted()).child("on")).child(mono(l.commit.chars().take(8).collect::<String>()).flex_none().text_color(theme::body()))),
-        (None, None) => div().flex().items_center().gap(px(8.)).child(icon("ring", 14., theme::muted())).child(div().text_color(theme::muted()).child("Nothing has run on this fork from this window. Run checks tests a temporary copy and changes nothing.")),
+        (None, None) => div(),
         (Some(op), _) => div()
             .flex()
             .items_center()
@@ -1254,9 +1366,8 @@ fn checks_tab(shell: &Shell, project: &Project, f: &Fork, review: Option<&ForkRe
 
 /// What happened to a fork: what this window did to it, newest first, and
 /// under that the fork's own loop output.
-fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: Option<Asked>, cx: &mut Context<Shell>) -> Div {
+fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: Option<Asked>, cx: &mut Context<Shell>) -> Div {
     let mut events: Vec<(SystemTime, &'static str, Hsla, String, String, Option<Tab>)> = Vec::new();
-    let on_clock = |t: f64| SystemTime::now() - Duration::from_secs_f64((now() - t).max(0.0));
     if let Some(op) = shell.check_run(&project.name, &f.name) {
         let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
         let read = read_check_run(&state.lines, state.exit, state.json.as_deref());
@@ -1272,42 +1383,10 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: O
     }
     events.sort_by(|a, b| b.0.cmp(&a.0));
 
-    let (lines, loaded): (Vec<String>, bool) = if w.demo {
-        (demo::fork_log(w, &project.name, &f.name), true)
-    } else {
-        match shell.fork_tail.as_ref().filter(|t| t.container == f.name && t.role == project.name) {
-            Some(tail) => (tail.lines.lock().map(|l| l.clone()).unwrap_or_default(), tail.loaded.load(Ordering::Relaxed)),
-            None => (Vec::new(), false),
-        }
-    };
-    let log = well()
-        .child(
-            div()
-                .flex_none()
-                .h(px(38.))
-                .px(px(14.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .border_b_1()
-                .border_color(theme::rule())
-                .child(icon("terminal", 14., theme::muted()))
-                .child(div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("The fork's loop output"))
-                .child(div().flex_1())
-                .when(f.running, |d| d.child(div().flex().items_center().gap(px(7.)).child(charts::pulse(theme::success(), 0.0).size(px(12.))).child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Running")))),
-        )
-        .child(if !loaded {
-            blank("Reading the fork's log…", "").into_any_element()
-        } else if lines.iter().all(|l| l.trim().is_empty()) {
-            blank("This fork has printed nothing", "").into_any_element()
-        } else {
-            console("fork-log", &shell.scroll_on("fork-log", &shell.fork_tail_scroll), lines.iter()).into_any_element()
-        });
-
-    // The conversation with the fork's agent takes the place of the loop's output once there is one.
+    // The conversation with the fork's agent. The loop's output has a tab of its own.
     let thread = shell.fork_thread(&project.name, &f.name);
     let log = match thread.as_ref().filter(|t| !t.is_empty() || t.state() != crate::acp::State::Off) {
-        None => log,
+        None => div().flex_1().min_h_0().flex().flex_col().child(blank("No conversation yet", "Write below to ask this fork's agent something or tell it what to change.")),
         Some(t) => {
             let rev = t.rev();
             if shell.fork_drawn.replace(rev) != rev && shell.fork_follow.get() {
@@ -1359,7 +1438,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: O
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(super::tasks::run_pickers(shell, w, project.path.clone(), cx))
+                .child(super::tasks::run_pickers(shell, w, 2, project.path.clone(), cx))
                 .children(thread.as_ref().and_then(|t| shell.context_meter("context-fork", t, cx)))
                 .when(alive, |d| {
                     d.child(div().id("fork-agent-rest").size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).cursor_pointer().opacity(0.6).hover(|s| s.opacity(1.0).bg(theme::white(0.08))).child(icon("power", 13., theme::muted())).tooltip(tip("Stops this agent. Your next message starts it again.")).on_click(cx.listener(move |this, _, _, cx| {
@@ -1370,7 +1449,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: O
                     })))
                 })
                 .child(div().flex_1())
-                .children(shell.talk_steps(true, cx))
+                .children(shell.talk_steps(true, thread.as_ref().is_some_and(|t| t.items().iter().any(|i| matches!(i, crate::acp::Item::You(_)))), cx))
         })
         .when(pending > 0, |d| d.child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(theme::muted()).child(icon("comment", 13., theme::muted())).child(if pending == 1 { "1 comment goes with this message".to_string() } else { format!("{pending} comments go with this message") })))
         .child(super::tasks::message_box(
@@ -1427,6 +1506,42 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, asked: O
         .child(composer)
 }
 
+/// What the fork's loop printed, newest at the end.
+fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork) -> Div {
+    let (lines, loaded): (Vec<String>, bool) = if w.demo {
+        (demo::fork_log(w, &project.name, &f.name), true)
+    } else {
+        match shell.fork_tail.as_ref().filter(|t| t.container == f.name && t.role == project.name) {
+            Some(tail) => (tail.lines.lock().map(|l| l.clone()).unwrap_or_default(), tail.loaded.load(Ordering::Relaxed)),
+            None => (Vec::new(), false),
+        }
+    };
+    let log = well()
+        .child(
+            div()
+                .flex_none()
+                .h(px(38.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(icon("terminal", 14., theme::muted()))
+                .child(div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("The fork's loop output"))
+                .child(div().flex_1())
+                .when(f.running, |d| d.child(div().flex().items_center().gap(px(7.)).child(charts::pulse(theme::success(), 0.0).size(px(12.))).child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Running")))),
+        )
+        .child(if !loaded {
+            blank("Reading the fork's log…", "").into_any_element()
+        } else if lines.iter().all(|l| l.trim().is_empty()) {
+            blank("This fork has printed nothing", "").into_any_element()
+        } else {
+            console("fork-log", &shell.scroll_on("fork-log", &shell.fork_tail_scroll), lines.iter()).into_any_element()
+        });
+    div().flex_1().min_h_0().flex().flex_col().child(log)
+}
+
 fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
     let asked = shell.asked.get(&(project.name.clone(), f.name.clone())).copied();
     let review = shell.review.clone();
@@ -1434,6 +1549,15 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let mine = |op: &Op| op.project == project.name && op.target == f.name;
     let into = review.as_ref().map(|r| r.into.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| project.branch.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "your branch".into()));
     let commits = review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
+    // The checks passed on the commit the fork is at now: in a run from this window, or in the
+    // last run coop recorded. A project with no checks has nothing to pass.
+    let head = review.as_ref().and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
+    let same = |a: &str, b: &str| a.is_empty() || b.is_empty() || a.starts_with(b) || b.starts_with(a);
+    let checked = review.as_ref().and_then(|r| r.checks.as_ref()).is_some_and(|c| !c.configured)
+        || match shell.check_run(&project.name, &f.name) {
+            Some(op) => op.state.lock().map(|state| state.exit == Some(0)).unwrap_or(false) && same(&op.basis, &head),
+            None => f.last_checks.as_ref().is_some_and(|l| l.passed && same(&l.commit, &head)),
+        };
     // Why a button is not live, when it is not. The button says it when the
     // pointer rests on it.
     let held = |what: &str| -> Option<String> {
@@ -1474,19 +1598,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
         })
         .child(button("fork-open", "Open in editor", false).on_click(cx.listener(move |this, _, _, cx| this.open_fork_in_editor(&project_a, &name_a, cx))))
-        .child({
-            // The project's super agent reads the fork first and leaves its findings on their lines.
-            let reading = shell.first_reads.contains_key(&(project.name.clone(), f.name.clone()));
-            if reading {
-                idle_button("fork-first-read", "Reading…", "The super agent is reading this fork. Its findings land on their lines.")
-            } else {
-                button("fork-first-read", "First read", false).tooltip(tip("The super agent reads this fork and leaves what it finds on the lines, for you to send on or dismiss. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))
-            }
-        })
-        .child(match held("check") {
-            Some(why) => idle_button("fork-checks", "Run checks", why),
-            None => button("fork-checks", "Run checks", false).tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Checks, cx))),
-        })
         // A fork that failed needs fixing before it can land: the agent goes back to work
         // on it, or you open its session and say what to do.
         .when(broken && !f.running, |d| {
@@ -1495,12 +1606,68 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         })
         .when(!broken, |d| {
             d.child(match held("merge") {
-                Some(why) => idle_button("fork-merge", "Merge", why),
-                None => button("fork-merge", "Merge", true).on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm_discard = false;
-                    this.confirm_merge = true;
-                    cx.notify();
-                })),
+                Some(why) => idle_button("fork-merge", "Merge", why).into_any_element(),
+                None if checked => button("fork-merge", "Merge", true)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_discard = false;
+                        this.confirm_merge = true;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                // The checks have not passed on what the fork holds now: Merge is not the lit
+                // button, and its menu has the two ways on.
+                None => {
+                    let open = shell.run_menu == Some("merge-more");
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(
+                            div()
+                                .id("fork-merge")
+                                .h(px(30.))
+                                .pl(px(12.))
+                                .pr(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .rounded(px(8.))
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(theme::white(0.14))
+                                .bg(theme::white(if open { 0.10 } else { 0.05 }))
+                                .hover(|s| s.bg(theme::white(0.10)))
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::muted())
+                                .tooltip(tip("The checks have not passed on this fork's newest commit. Run them first, or merge anyway."))
+                                .child("Merge")
+                                .child(icon("chevron-down", 13., theme::muted()))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("merge-more", "", cx))),
+                        )
+                        .when(open, |d| {
+                            d.child(
+                                gpui::deferred(
+                                    super::tasks::menu_card("menu-merge", 300., cx)
+                                        .top(relative(1.))
+                                        .right_0()
+                                        .mt(px(6.))
+                                        .child(super::tasks::menu_row("merge-checks", None, "Run checks first".into(), None, false).tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| {
+                                            this.run_menu = None;
+                                            this.start_op(OpKind::Checks, cx)
+                                        })))
+                                        .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                                        .child(super::tasks::menu_row("merge-anyway", None, "Merge anyway".into(), None, false).tooltip(tip("Asks once more, then merges. coop runs the project's checks as part of every merge and stops if they fail.")).on_click(cx.listener(|this, _, _, cx| {
+                                            this.run_menu = None;
+                                            this.confirm_discard = false;
+                                            this.confirm_merge = true;
+                                            cx.notify();
+                                        }))),
+                                )
+                                .with_priority(2),
+                            )
+                        })
+                        .into_any_element()
+                }
             })
         });
 
@@ -1656,7 +1823,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
             (Tab::Summary, "Summary".into(), Mark::None),
             (Tab::Checks, "Checks".into(), check_mark),
             (Tab::Files, if files > 0 { format!("Files changed  {files}") } else { "Files changed".into() }, Mark::None),
-            (Tab::Activity, "Conversation".into(), if f.running || shell.fork_thread(&project.name, &f.name).is_some_and(|t| t.busy()) { Mark::Busy } else { Mark::None }),
+            (Tab::Activity, "Conversation".into(), if shell.fork_thread(&project.name, &f.name).is_some_and(|t| t.busy()) { Mark::Busy } else { Mark::None }),
+            (Tab::Output, "Loop output".into(), if shell.fork_loop_runs(&project.name, f) { Mark::Busy } else { Mark::None }),
         ],
         cx,
     );
@@ -1667,6 +1835,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
     let editor = Some(live::editor_name()).filter(|_| !f.isolated);
     let body = match (shell.tab, &review) {
         (Tab::Activity, _) => fork_activity(shell, w, project, f, asked, cx),
+        (Tab::Output, _) => fork_output(shell, w, project, f),
         (Tab::Checks, r) => checks_tab(shell, project, f, r.as_deref(), &into, cx),
         (_, None) => blank("Reading the fork…", ""),
         (_, Some(r)) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),

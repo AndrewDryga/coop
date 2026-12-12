@@ -607,7 +607,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .border_color(theme::rule())
                 .bg(theme::rail())
                 // Who works on the task and who answers, with the button that starts the work.
-                .child(div().flex().items_center().gap(px(8.)).child(run_pickers(shell, w, project.path.clone(), cx)).children(thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx))).children(thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| div().id("agent-end").size(px(26.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().opacity(0.55).hover(|s| s.opacity(1.0).bg(theme::white(0.08))).tooltip(tip("Stop this task's agent. It stops by itself after ten quiet minutes.")).child(icon("power", 14., theme::body())).on_click(cx.listener(|this, _, _, cx| this.end_thread(cx))))).child(div().flex_1()).children(run_bar(shell, w, project, t, cx)))
+                .child(div().flex().items_center().gap(px(8.)).child(run_pickers(shell, w, 0, project.path.clone(), cx)).children(thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx))).children(thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| div().id("agent-end").size(px(26.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().opacity(0.55).hover(|s| s.opacity(1.0).bg(theme::white(0.08))).tooltip(tip("Stop this task's agent. It stops by itself after ten quiet minutes.")).child(icon("power", 14., theme::body())).on_click(cx.listener(|this, _, _, cx| this.end_thread(cx))))).child(div().flex_1()).children(run_bar(shell, w, project, t, cx)))
                 .child(composer(shell, thread.as_ref(), cx)),
         )
 }
@@ -1808,20 +1808,24 @@ fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
 
 /// What a run starts with, as three quiet controls: the agent or preset, its model, and a menu
 /// for the account and the effort. Each opens a menu above it.
-pub fn run_pickers(shell: &Shell, w: &World, dir: String, cx: &mut Context<Shell>) -> Div {
+/// `at` says which row this is, so a menu opens in the row that was pressed: 0 a task's,
+/// 1 the drawer's, 2 a fork's, 3 a selection's.
+pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Context<Shell>) -> Div {
+    let on = |menu: &'static str| shell.run_menu == Some(menu) && shell.picker_at.get() == at;
     // The agents a run can start with: the ones that have an account signed in here.
     let mut agents: Vec<String> = w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)).map(|pr| pr.name.to_lowercase()).collect();
     if agents.is_empty() {
         agents = vec!["claude".into(), "codex".into()];
     }
-    let target = shell.run_target.clone();
+    // This row's own picks: another row's are not shown here.
+    let (target, (run_account, run_model, run_effort)) = shell.pick_of(at, &dir);
     let preset = shell.run_presets.contains(&target);
     let accounts: Vec<&Account> = w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()).collect();
     let models = shell.models.get(&target).cloned().unwrap_or_default();
     let chevron = || icon("chevron-down", 12., theme::muted());
-    let changed = shell.run_account.is_some() || shell.run_effort.is_some();
+    let changed = run_account.is_some() || run_effort.is_some();
 
-    let agent = div().relative().flex_none().child(picker("pick-agent", shell.run_menu == Some("agent")).child(if preset { icon("layers", 14., theme::amber()) } else { agent_icon(&target, RunKind::Run, 14., theme::text()) }).child(target.clone()).child(chevron()).on_click({ let dir = dir.clone(); cx.listener(move |this, _, _, cx| this.toggle_run_menu("agent", &dir, cx)) })).when(shell.run_menu == Some("agent"), |d| {
+    let agent = div().relative().flex_none().child(picker("pick-agent", on("agent")).child(if preset { icon("layers", 14., theme::amber()) } else { agent_icon(&target, RunKind::Run, 14., theme::text()) }).child(target.clone()).child(chevron()).on_click({ let dir = dir.clone(); cx.listener(move |this, _, _, cx| this.toggle_picker(at, "agent", &dir, cx)) })).when(on("agent"), |d| {
         d.child(
             gpui::deferred(
                 menu("menu-agent", 220., cx)
@@ -1838,13 +1842,13 @@ pub fn run_pickers(shell: &Shell, w: &World, dir: String, cx: &mut Context<Shell
     if preset {
         return div().flex().items_center().gap(px(2.)).min_w_0().child(agent);
     }
-    let model = div().relative().min_w_0().child(picker("pick-model", shell.run_menu == Some("model")).flex_shrink(1.).min_w_0().child(div().min_w_0().truncate().child(shell.run_model.clone().unwrap_or_else(|| "Default".into()))).child(chevron()).on_click({ let dir = dir.clone(); cx.listener(move |this, _, _, cx| this.toggle_run_menu("model", &dir, cx)) })).when(shell.run_menu == Some("model"), |d| {
+    let model = div().relative().min_w_0().child(picker("pick-model", on("model")).flex_shrink(1.).min_w_0().child(div().min_w_0().truncate().child(run_model.clone().unwrap_or_else(|| "Default".into()))).child(chevron()).on_click({ let dir = dir.clone(); cx.listener(move |this, _, _, cx| this.toggle_picker(at, "model", &dir, cx)) })).when(on("model"), |d| {
         d.child(
             gpui::deferred(
                 menu("menu-model", 230., cx)
                     .child(menu_head("Model"))
-                    .child(menu_row("model-default", None, "Default".into(), None, shell.run_model.is_none()).on_click({ let value: Option<String> = None; cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)) }))
-                    .children(models.iter().enumerate().map(|(i, m)| menu_row(("model", i), None, m.clone(), None, shell.run_model.as_deref() == Some(m.as_str())).on_click({ let value: Option<String> = Some(m.clone()); cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)) }))),
+                    .child(menu_row("model-default", None, "Default".into(), None, run_model.is_none()).on_click({ let value: Option<String> = None; cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)) }))
+                    .children(models.iter().enumerate().map(|(i, m)| menu_row(("model", i), None, m.clone(), None, run_model.as_deref() == Some(m.as_str())).on_click({ let value: Option<String> = Some(m.clone()); cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)) }))),
             )
             .with_priority(2),
         )
@@ -1852,18 +1856,18 @@ pub fn run_pickers(shell: &Shell, w: &World, dir: String, cx: &mut Context<Shell
     let options = div()
         .relative()
         .flex_none()
-        .child(picker("pick-options", shell.run_menu == Some("options")).px(px(7.)).child(icon("sliders", 14., if changed { theme::amber() } else { theme::body() })).tooltip(tip("Account and effort")).on_click({ let dir = dir.clone(); cx.listener(move |this, _, _, cx| this.toggle_run_menu("options", &dir, cx)) }))
-        .when(shell.run_menu == Some("options"), |d| {
+        .child(picker("pick-options", on("options")).px(px(7.)).child(icon("sliders", 14., if changed { theme::amber() } else { theme::body() })).tooltip(tip("Account and effort")).on_click({ let dir = dir.clone(); cx.listener(move |this, _, _, cx| this.toggle_picker(at, "options", &dir, cx)) }))
+        .when(on("options"), |d| {
             d.child(
                 gpui::deferred(
                     menu("menu-options", 230., cx)
                         .child(menu_head("Account"))
-                        .child(menu_row("account-default", None, "Default".into(), accounts.iter().find(|a| a.default).map(|a| a.name.clone()), shell.run_account.is_none()).on_click({ let value: Option<String> = None; cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx)) }))
-                        .children(accounts.iter().enumerate().map(|(i, a)| menu_row(("account", i), None, a.name.clone(), (!a.ok).then(|| "signed out".to_string()), shell.run_account.as_deref() == Some(a.name.as_str())).on_click({ let value: Option<String> = Some(a.name.clone()); cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx)) })))
+                        .child(menu_row("account-default", None, "Default".into(), accounts.iter().find(|a| a.default).map(|a| a.name.clone()), run_account.is_none()).on_click({ let value: Option<String> = None; cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx)) }))
+                        .children(accounts.iter().enumerate().map(|(i, a)| menu_row(("account", i), None, a.name.clone(), (!a.ok).then(|| "signed out".to_string()), run_account.as_deref() == Some(a.name.as_str())).on_click({ let value: Option<String> = Some(a.name.clone()); cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx)) })))
                         .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
                         .child(menu_head("Effort"))
-                        .child(menu_row("effort-default", None, "Default".into(), None, shell.run_effort.is_none()).on_click({ let value: Option<String> = None; cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx)) }))
-                        .children(["low", "medium", "high", "xhigh", "max"].into_iter().enumerate().map(|(i, e)| menu_row(("effort", i), None, e[..1].to_uppercase() + &e[1..], None, shell.run_effort.as_deref() == Some(e)).on_click({ let value: Option<String> = Some(e.to_string()); cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx)) }))),
+                        .child(menu_row("effort-default", None, "Default".into(), None, run_effort.is_none()).on_click({ let value: Option<String> = None; cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx)) }))
+                        .children(["low", "medium", "high", "xhigh", "max"].into_iter().enumerate().map(|(i, e)| menu_row(("effort", i), None, e[..1].to_uppercase() + &e[1..], None, run_effort.as_deref() == Some(e)).on_click({ let value: Option<String> = Some(e.to_string()); cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx)) }))),
                 )
                 .with_priority(2),
             )
@@ -1982,7 +1986,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .border_t_1()
                 .border_color(theme::rule())
                 .bg(theme::rail())
-                .child(div().flex().items_center().gap(px(8.)).child(run_pickers(shell, w, tasks.first().map(|(p, _)| p.path.clone()).unwrap_or_default(), cx)).child(div().flex_1()).child(picked_actions(shell, &tasks, why_not, cx))),
+                .child(div().flex().items_center().gap(px(8.)).child(run_pickers(shell, w, 3, tasks.first().map(|(p, _)| p.path.clone()).unwrap_or_default(), cx)).child(div().flex_1()).child(picked_actions(shell, &tasks, why_not, cx))),
         )
 }
 
@@ -2364,8 +2368,9 @@ pub fn rich_view(shell: &Shell, key: (usize, usize), blocks: &[crate::markdown::
                 list
             }
             Block::Rule => div().my(px(4.)).h(px(1.)).bg(theme::white(0.09)),
-            // A fork's agent answering a review. Each answer is also under its line in the diff.
-            Block::Review(lines) => div().flex().flex_col().gap(px(6.)).children(lines.iter().map(|l| {
+            // An agent's review: its answers to numbered comments, one per line, and its notes on
+            // lines of code, each shown with the code it is about.
+            Block::Review(lines) => div().flex().flex_col().gap(px(8.)).children(lines.iter().enumerate().map(|(li, l)| {
                 use crate::model::ReplyKind;
                 let (word, color) = match l.kind {
                     ReplyKind::Fixed => ("Fixed", theme::success()),
@@ -2374,6 +2379,111 @@ pub fn rich_view(shell: &Shell, key: (usize, usize), blocks: &[crate::markdown::
                     ReplyKind::Asks => ("Asks you", theme::cyan()),
                     ReplyKind::Said => ("Answered", theme::muted()),
                 };
+                if l.id == 0 && !l.place.is_empty() {
+                    let found = shell.snippet(dir, &l.place);
+                    let (code, row) = found.unwrap_or_default();
+                    let (at, place) = (dir.to_string(), l.place.clone());
+                    let (file, _) = l.place.rsplit_once(':').unwrap_or((&l.place, ""));
+                    // The reply being written under this note, or one that waits to go out.
+                    let (ptr, uid) = (key.0, key.0.wrapping_add(key.1 * 131 + bi * 17 + li));
+                    shell.note_text.borrow_mut().insert((ptr, l.place.clone()), l.text.clone());
+                    let replying = shell.note_replying.as_ref().is_some_and(|(t, p)| *t == ptr && *p == l.place);
+                    let draft = shell.note_drafts.iter().find(|d| d.0 == ptr && d.1 == l.place).map(|d| d.3.clone());
+                    return div()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme::white(0.10))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .id(("note-place", key.0.wrapping_add(key.1 * 131 + bi * 17 + li)))
+                                .h(px(30.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .bg(theme::white(0.04))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme::white(0.08)))
+                                .tooltip(tip(if row.is_some() { "Goes to this line in the fork's changes." } else { "Opens the file at this line." }))
+                                .child(div().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(theme::body()).child(file.to_string()))
+                                .child(div().flex_1())
+                                .child(icon(if row.is_some() { "diff" } else { "arrow" }, 12., theme::muted()))
+                                .on_click(cx.listener(move |this, _, _, cx| this.open_place(&at, &place, row, cx))),
+                        )
+                        .when(!code.is_empty(), |d| {
+                            d.child(div().flex().flex_col().font_family(MONO).text_size(px(12.)).line_height(px(20.)).children(code.iter().map(|(n, text, added)| {
+                                div()
+                                    .flex()
+                                    .when(*added, |d| d.bg(alpha(theme::success(), 0.10)))
+                                    .child(div().w(px(44.)).flex_none().pr(px(10.)).text_right().text_color(alpha(theme::muted(), 0.8)).child(n.to_string()))
+                                    .child(div().w(px(14.)).flex_none().text_color(theme::success()).child(if *added { "+" } else { "" }))
+                                    .child(div().min_w_0().truncate().whitespace_nowrap().text_color(theme::text()).child(text.replace('\t', "    ")))
+                            })))
+                        })
+                        .child(
+                            div()
+                                .px(px(12.))
+                                .py(px(9.))
+                                .flex()
+                                .items_start()
+                                .gap(px(9.))
+                                .border_t_1()
+                                .border_color(theme::white(0.08))
+                                .child(div().mt(px(3.)).child(icon("bot", 13., theme::cyan())))
+                                .child(div().flex_1().min_w_0().text_color(theme::text()).child(l.text.clone()))
+                                .when(draft.is_none() && !replying, |d| {
+                                    let place = l.place.clone();
+                                    d.child(div().id(("note-reply", uid)).flex_none().cursor_pointer().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::cyan()).hover(|s| s.text_color(theme::text())).child("Reply").on_click(cx.listener(move |this, _, window, cx| this.reply_to_note(ptr, &place, window, cx))))
+                                }),
+                        )
+                        // A reply waits here and goes out with the next message to this agent.
+                        .when_some(draft.filter(|_| !replying), |d, reply| {
+                            let (place, again) = (l.place.clone(), l.place.clone());
+                            d.child(
+                                div()
+                                    .px(px(12.))
+                                    .pb(px(9.))
+                                    .child(
+                                        div()
+                                            .pl(px(10.))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.))
+                                            .border_l_2()
+                                            .border_color(alpha(theme::amber(), 0.6))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(8.))
+                                                    .text_size(px(11.5))
+                                                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::amber()).child("You"))
+                                                    .child(div().text_color(theme::muted()).child("goes out with your next message"))
+                                                    .child(div().id(("note-reply-edit", uid)).cursor_pointer().text_color(theme::cyan()).hover(|s| s.text_color(theme::text())).child("Edit").on_click(cx.listener(move |this, _, window, cx| this.reply_to_note(ptr, &again, window, cx))))
+                                                    .child(div().id(("note-reply-remove", uid)).cursor_pointer().text_color(theme::muted()).hover(|s| s.text_color(theme::text())).child("Remove").on_click(cx.listener(move |this, _, _, cx| this.remove_note_reply(ptr, &place, cx)))),
+                                            )
+                                            .child(div().text_color(theme::body()).child(reply)),
+                                    ),
+                            )
+                        })
+                        .when(replying, |d| {
+                            let empty = shell.comment_input.read(cx).text().trim().is_empty();
+                            d.child(
+                                div().px(px(12.)).pb(px(10.)).flex().flex_col().gap(px(8.)).child(shell.comment_input.clone()).child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(div().flex_1().text_size(px(12.)).text_color(theme::muted()).child("Goes out with your next message to this agent."))
+                                        .child(button(("note-reply-cancel", uid), "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))))
+                                        .child(if empty { idle_button(("note-reply-add", uid), "Add reply", "Type a reply first.") } else { button(("note-reply-add", uid), "Add reply", true).on_click(cx.listener(|this, _, _, cx| this.add_note_reply(cx))) }),
+                                ),
+                            )
+                        });
+                }
                 div()
                     .flex()
                     .items_start()
@@ -2701,14 +2811,15 @@ pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked:
                 let end = items[ix..live_from].iter().position(|i| !matches!(i, Item::Tool(_))).map(|n| ix + n).unwrap_or(live_from);
                 let key = (std::sync::Arc::as_ptr(thread) as usize, ix);
                 let all = shell.steps_open.borrow().contains(&key);
-                let folded = (end - ix).saturating_sub(2);
+                // A finished run of steps is one line; a press shows them all.
+                let folded = end - ix;
                 let hidden = if all { 0 } else { folded };
                 let mut run = div().flex().flex_col().gap(px(3.));
                 if folded > 0 {
                     let label = match (all, folded) {
-                        (true, _) => "Show fewer steps".to_string(),
-                        (false, 1) => "1 earlier step".to_string(),
-                        (false, n) => format!("{n} earlier steps"),
+                        (true, _) => "Hide the steps".to_string(),
+                        (false, 1) => "1 step".to_string(),
+                        (false, n) => format!("{n} steps"),
                     };
                     run = run.child(div().id(("steps-fold", ix)).flex().items_center().gap(px(4.)).text_size(px(12.)).text_color(alpha(theme::muted(), 0.7)).cursor_pointer().hover(|s| s.text_color(theme::body())).child(label).child(icon(if all { "chevron-up" } else { "chevron-down" }, 11., alpha(theme::muted(), 0.7))).on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(key, cx))));
                 }
