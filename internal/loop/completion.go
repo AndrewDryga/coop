@@ -34,6 +34,20 @@ func workerTerminalCorrectionPrompt(id string, correction int, refusal taskmcp.A
 		correction, maxWorkerTerminalCorrections, action, boundedCorrectionDetail(detail))
 }
 
+// maxStopRefusal bounds the refused close a terminal-correction stop quotes. The task tool's refusal
+// opens with what it refused and goes on with repair steps for the worker, which can run to 1 KB.
+const maxStopRefusal = 400
+
+// terminalCorrectionStop is why the terminal corrections stopped the loop, for its stop message and
+// the task's log.md: err, then the worker's last refused close, when it made one, on one line.
+func terminalCorrectionStop(err error, refusal taskmcp.AssignedTerminalRefusal) string {
+	stop := capitalize(strings.Join(diagnosticLines(err.Error()), " ")) + "."
+	if detail := strings.Join(diagnosticLines(refusal.Detail), " "); detail != "" {
+		stop += fmt.Sprintf(" The worker's last %s call was refused: %s", refusal.Action, truncate(detail, maxStopRefusal))
+	}
+	return stop
+}
+
 func boundedCorrectionDetail(detail string) string {
 	const maxRunes = 2048
 	detail = strings.TrimSpace(detail)

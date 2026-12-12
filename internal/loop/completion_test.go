@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -226,7 +227,7 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 				if current, ok, err := tasks.CurrentTask(filepath.Join(repo, tasksRoot), id); err != nil || !ok || current.State != tasks.StateInProgress {
 					t.Fatalf("capped task was not preserved: %v, %v, %v", current, ok, err)
 				}
-				for _, want := range []string{"Task terminal correction stopped", "preserved in progress", "Continue:", "coop loop"} {
+				for _, want := range []string{"Task terminal correction stopped", "preserved in progress", "Task:", "coop tasks path " + id, "Continue:", "coop loop"} {
 					if !strings.Contains(output, want) {
 						t.Fatalf("capped stop omitted %q: %s", want, output)
 					}
@@ -234,11 +235,25 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 				if strings.Contains(output, "Task completed:") || strings.Contains(output, "All tasks passed") {
 					t.Fatalf("capped task claimed success: %s", output)
 				}
-				return
 			}
 			if scenario == "unsupported session" {
 				if code != 1 || err == nil || attempts != 1 || !strings.Contains(err.Error(), "cannot resume the exact worker session") {
 					t.Fatalf("unsupported correction = %d, %v, %d attempts", code, err, attempts)
+				}
+			}
+			if scenario == "two correction cap" || scenario == "unsupported session" {
+				// The stop names why, and the worker's refused close, in the terminal and in log.md.
+				cause := map[string]string{
+					"two correction cap":  "Task decision remained in progress after 2 terminal corrections.",
+					"unsupported session": "Cannot resume the exact worker session for terminal task correction.",
+				}[scenario]
+				refused := "The worker's last tasks_complete call was refused: complete decision: implementation completion needs a task-bound commit"
+				if shown := strings.Join(strings.Fields(output), " "); !strings.Contains(shown, cause+" "+refused) {
+					t.Fatalf("stop does not name its cause and the refused close %q: %s", cause+" "+refused, output)
+				}
+				log, err := os.ReadFile(filepath.Join(repo, tasksRoot, stateInProgress, id, "log.md"))
+				if err != nil || !strings.Contains(string(log), "\n- loop stopped: "+cause+" "+refused) {
+					t.Fatalf("log.md does not record the stop: %s, %v", log, err)
 				}
 				return
 			}
@@ -496,6 +511,24 @@ func TestWorkerTerminalCorrectionPromptReturnsExactBoundedError(t *testing.T) {
 	}
 	if strings.Count(got, "missing required fields:") != 1 {
 		t.Fatalf("validation error was rewritten or duplicated:\n%s", got)
+	}
+}
+
+// A terminal-correction stop names its cause and the worker's last refused close on one line, which
+// the stop message wraps and log.md keeps as one entry. The refusal is the tool's text, whose repair
+// steps for the worker can run long, so it is cut; a box's control bytes never reach either.
+func TestTerminalCorrectionStopNamesTheRefusedClose(t *testing.T) {
+	capped := fmt.Errorf("task task-a remained in progress after %d terminal corrections", maxWorkerTerminalCorrections)
+	if got, want := terminalCorrectionStop(capped, taskmcp.AssignedTerminalRefusal{}), "Task task-a remained in progress after 2 terminal corrections."; got != want {
+		t.Errorf("stop without a refusal = %q, want %q", got, want)
+	}
+	got := terminalCorrectionStop(capped, taskmcp.AssignedTerminalRefusal{
+		Action: "tasks_complete",
+		Detail: "complete task-a: the task checklist is unfinished:\n\x1b[31m- [ ] required verification\x1b[0m\n" + strings.Repeat("repair step ", 100),
+	})
+	want := "Task task-a remained in progress after 2 terminal corrections. The worker's last tasks_complete call was refused: complete task-a: the task checklist is unfinished: - [ ] required verification repair step"
+	if !strings.HasPrefix(got, want) || strings.ContainsAny(got, "\n\x1b") || !strings.HasSuffix(got, "…") || len([]rune(got)) > len([]rune(want))+maxStopRefusal {
+		t.Errorf("stop with a refusal = %q, want one bounded line starting %q", got, want)
 	}
 }
 

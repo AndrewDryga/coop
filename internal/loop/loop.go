@@ -1441,8 +1441,14 @@ reviewAgain:
 				}
 				releaseErr := lease.Release()
 				refRelease()
+				// The worker usually exits after a refused close, so the refusal is the cause a person
+				// needs, here and in log.md beside the work.
+				refusal, _ := taskTools.LatestAssignedTerminalRefusal()
+				stop := terminalCorrectionStop(terminalCorrectionErr, refusal)
+				noteTaskStop(assigned, "loop stopped: "+stop)
 				ui.Failure("Task terminal correction stopped",
-					fmt.Sprintf("%s is still preserved in progress. Coop did not start a fresh worker.", active),
+					wrappedLoopText(stop, 6)+"\n"+fmt.Sprintf("%s is still preserved in progress. Coop did not start a fresh worker.", active),
+					[2]string{"Task:", "coop tasks path " + assigned.Item.ID},
 					[2]string{"Continue:", continueCmd})
 				return 1, ui.Reported(errors.Join(terminalCorrectionErr, restoreErr, departureErr, unownedErr, windowErr, releaseErr))
 			}

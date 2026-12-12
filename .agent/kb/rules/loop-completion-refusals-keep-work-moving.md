@@ -4,7 +4,7 @@ description: ordinary completion mistakes get immediate feedback and bounded saf
 scope: loop
 sources: [internal/loop/loop.go, internal/loop/completion.go, internal/loop/prompts.go, internal/loop/wait_test.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/tasks/checkout_snapshot.go, internal/tasks/completion_dependency_test.go, internal/tasks/completion_checklist.go, internal/tasks/cmd.go, internal/tasks/audit.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/pending_review.go, internal/tasks/pending_review_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go]
 check: "go test ./internal/tasks -run 'TestNoChangeCompletionDoesNotRefreshIndex|TestNoChangeCompletionAfterAcceptedDependency|TestUncommittedCompletionCanRetry|TestParkUncommittedCompletion|TestTrustedCompletionRequiresCurrentChecklist|TestIncompleteForkCompletionRefusesAcceptanceButCanResume|TestForkChecklistCheckedAgainAtPublicationAndLanding|TestPendingReviewKeepsEarlierDebtAcrossLaterTaskRework|TestCarryReopenedReviewsAcrossSiblingRework|TestPendingReviewResumesInterruptedReworkForItsSiblings|TestIncompleteChecklistNamesOpenItems|TestDoneRefusalShowsOpenItemsAndWhereToTickThem|TestDoneForceClosesAnUnfinishedChecklistAndRecordsIt|TestDoneForceNeedsATerminal|TestDoneForceKeepsEveryOtherRefusal|TestForcedCloseNoteWaitsForTheReceipt|TestDoneFromForkNeedsATerminal|TestDoneFromForkRefusesWithoutALandedCommit|TestNoChangeRefusalNamesTheChangedPaths'"
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # Recover ordinary completion mistakes without losing work or acceptance
@@ -55,6 +55,9 @@ another session can edit the checkout during the attempt. A refused no-change ou
 in the loop's rejection or repair alert and in log.md, as that refusal, never as the missing
 commit it never needed. The tool's refusal counts only while it is the worker's latest refused
 terminal action: a later close refused before its claim was judged makes it stale.
+A built-in worker that exits with its task still in progress gets its last refusal back in the
+same session, at most twice. When that stops the loop, the stop and log.md name the cause and the
+worker's last refused close with its reason (`terminalCorrectionStop`), never a bare stop.
 Release the snapshot only after host acceptance, retaining the separate review base.
 Park a repeated eligible refusal with an unanswered decision
 and continue the remaining queue. A blocked task is unfinished, including in the final verdict.
@@ -91,6 +94,13 @@ code. The check above pins the conservative recovery boundary; the tagged script
 also runs in `make check` and proves continuation and both terminal modes.
 
 ## Changelog
+- 2026-12-12 — the terminal-correction stop named no cause and wrote nothing to log.md; it now
+  names the correction's error and the worker's last refused close, bounded to one line, in both.
+  Swept the loop's other task stops: the failed-attempts stop, the stop before the agent started
+  and the binding rejection already name their cause and log it; the unconfirmed-completion stop
+  names its checklist and logs nothing, left as is. Pinned by
+  TestTerminalCorrectionStopNamesTheRefusedClose and TestLoopCompletionMCPRepair's correction-cap
+  and unsupported-session cases (task 2026-12-11-say-why-the-loop-stopped-when-a-built-in-agent-s).
 - 2026-12-11 — another session edited an untracked file while a worker closed its task as
   already satisfied; the refusal was right, but the loop said no commit bound the task and log.md
   got the missing-commit advice. Swept the no-change refusal sites: the tool's precheck and the
