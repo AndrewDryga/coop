@@ -312,8 +312,18 @@ or <code>COOP_EGRESS=offline</code> turns networking off. An offline run gets no
 <p>Sign in and remove accounts on the host, with <code>coop login</code> and
 <code>coop credentials &lt;agent&gt; &lt;account&gt; rm</code>. Don&#39;t run a provider&#39;s own login or logout command in a
 box. If the authentication files in a provider folder don&#39;t match the account co:op selected,
-co:op refuses the next launch and keeps the files so you can recover them. See
-<a href="migrating.html">migration and recovery</a>.</p>
+co:op refuses the next launch and keeps the files so you can recover them. The error shows the
+provider folder and, labeled <code>recovery custody</code>, the folder that holds it. To recover:</p>
+<ol>
+<li>Stop the sessions that use that provider folder.</li>
+<li>Back up the whole recovery custody folder, including <code>home/</code>, <code>owner.json</code> and the auth and
+import receipts.</li>
+<li>If you signed in inside the box, sign in on the host instead, with <code>coop login</code>.</li>
+<li>Restore the authentication files from a known-good backup, or move the whole recovery custody
+folder aside to start fresh. If you move only <code>home/</code>, the ownership receipts stay behind and
+co:op refuses to start.</li>
+</ol>
+<p>Keep the backup. A fresh provider folder doesn&#39;t recover the history in the old one.</p>
 </section><section class="doc-section reference-section" id="authentication"><h2>Authentication</h2>
 <h3 id="sign-in">Sign in</h3>
 <p>Sign in on the host with <code>coop login</code>. co:op keeps the credentials in storage on the host only.

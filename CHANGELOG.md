@@ -4223,8 +4223,9 @@
 ## 10.1.2
 
 Changes since v8.1.0 include provider-client updates, `coop usage`, and the new controller-worker
-workflow. Follow the [upgrade guide](MIGRATING.md#v1012-upgrading-from-v810), including the
-session-state backup, before upgrading.
+workflow. Follow the
+[upgrade guide](https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md#v1012-upgrading-from-v810),
+including the session-state backup, before upgrading.
 [Compare the public upgrade](https://github.com/AndrewDryga/coop/compare/v8.1.0...v10.1.2).
 
 - **Fix large worker result delivery.** Results containing Unicode separators stay within
@@ -4399,7 +4400,8 @@ session-state backup, before upgrading.
   Start/recreate, merge, remove, and stop reject unsupported state before runtime or
   workspace effects while retaining the exact file as lifecycle authority. Stop detached forks
   with v8 before upgrading, or follow the verified process/container procedure in the
-  [migration guide](MIGRATING.md#canonical-tasks-across-isolated-forks); never fabricate current
+  [migration guide](https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md#canonical-tasks-across-isolated-forks);
+  never fabricate current
   ownership by prepending the header. Worker, cleanup-pending, reservation, stable-identity,
   exact-owner reap, and atomic-write behavior retain ownership checks. Detached startup hands the
   exact launched reservation from parent to child and publishes the child's PID/token before any child mutation,

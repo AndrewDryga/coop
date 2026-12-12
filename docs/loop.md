@@ -340,8 +340,7 @@ with `git fetch --unshallow`.
 ### Sweeps and commit hooks
 
 The `/sweep` skill has a `Stop` hook that keeps a sweep running while tasks remain, and doesn't
-hold other sessions open. `coop init` sets the hook up in new projects. A repo set up by an older
-co:op needs [a manual update](../MIGRATING.md#the-sweep-stop-hook-in-older-repos).
+hold other sessions open. `coop init` sets the hook up in new projects.
 
 `coop init` also installs a fast format check for commits:
 
