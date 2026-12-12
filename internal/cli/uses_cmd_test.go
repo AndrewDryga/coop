@@ -10,9 +10,21 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
+
+// Without a terminal, pending dependencies fail coop approve, and the refusal offers no program
+// path, since coop approve --json does not review them.
+func TestApproveWithoutTerminalRefusesPendingUses(t *testing.T) {
+	consumer, _ := usesPair(t, webUsesAPI)
+	a := &app{cfg: &config.Config{RepoOverride: consumer}}
+	code, err := a.approveWithoutTerminal(false)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "needs your confirmation in a terminal") || strings.Contains(err.Error(), "--json") {
+		t.Fatalf("pending uses = %d, %v", code, err)
+	}
+}
 
 // usesPair is a producer checkout with a GitHub remote and named ports, and a consumer next to it
 // that uses it through path:.

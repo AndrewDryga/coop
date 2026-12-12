@@ -194,7 +194,7 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 			return 1, err
 		}
 		if uses.Pending() {
-			return 1, refused
+			return 1, netTerminalOnly("coop approve") // --json does not cover uses: yet
 		}
 	}
 	services, err := box.ProjectServicesRefusal(context.Background(), a.cfg, repo)
