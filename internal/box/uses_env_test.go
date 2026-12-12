@@ -2,6 +2,7 @@ package box
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"reflect"
 	"strings"
@@ -22,7 +23,7 @@ func TestUsesEnvironmentInLoops(t *testing.T) {
 	if _, ok := env.Env["B"]; ok || env.Env["A"] != "1" || !reflect.DeepEqual(env.Private, []string{"own"}) {
 		t.Fatalf("loop environment = %+v", env)
 	}
-	if note := usesNote(env, true); !strings.Contains(note, "in_loops: private") || !strings.Contains(note, "own") {
+	if note := usesNote(env, usesLinks{}); !strings.Contains(note, "in_loops: private") || !strings.Contains(note, "own") {
 		t.Errorf("the run is not told: %q", note)
 	}
 	for kind, want := range map[forkspace.ExecutionKind]bool{
@@ -48,32 +49,37 @@ func TestUsesEnvironmentNamesEachVariableTwice(t *testing.T) {
 		"API_URL": "http://localhost:1", "COOP_USES_SERVER_API_URL": "http://localhost:1",
 		"X": "https://x", "COOP_USES_REMOTE_X": "https://x", "OWN": "1", "COOP_USES_OWN_OWN": "1",
 	}
-	if !reflect.DeepEqual(env.Env, want) || !reflect.DeepEqual(env.Ports, []int{1}) || !reflect.DeepEqual(env.Down, []string{"server"}) {
+	reach := []UsesReach{{Name: "server", Producer: "/p", Ports: []UsePort{api, api}}}
+	if !reflect.DeepEqual(env.Env, want) || !reflect.DeepEqual(env.Reach, reach) || !reflect.DeepEqual(env.Down, []string{"server"}) {
 		t.Fatalf("environment = %+v", env)
 	}
 }
 
-func TestUsesRunArgsForwardOnlyInAnOpenBox(t *testing.T) {
-	env := UsesEnvironment{Env: map[string]string{"B": "2", "A": "1"}, Ports: []int{24000}}
-	args, forwards := usesRunArgs(env, true)
-	if want := []string{"-e", "A=1", "-e", "B=2", "--add-host", "host.docker.internal:host-gateway"}; !reflect.DeepEqual(args, want) {
-		t.Errorf("open args = %q", args)
+// Every box gets the variables; the forwarders, and silence about reach, come only with a network
+// it joins to reach that producer.
+func TestUsesRunArgsForwardOverThePairNetwork(t *testing.T) {
+	api := UsePort{ServePort: project.ServePort{Port: 8000, Name: "api"}, HostPort: 24000}
+	env := UsesEnvironment{Env: map[string]string{"B": "2", "A": "1"}, Reach: []UsesReach{{Name: "server", Producer: "/p", Ports: []UsePort{api}}}}
+	links := usesLinks{consumes: []usesConsumerLink{{name: "server", network: usesNetwork{name: "coop-uses-x", subnet: netip.MustParsePrefix("172.30.0.0/24")}, ports: []UsePort{api}}}}
+	args, forwards := usesRunArgs(env, links)
+	if want := []string{"-e", "A=1", "-e", "B=2"}; !reflect.DeepEqual(args, want) {
+		t.Errorf("args = %q", args)
 	}
-	if want := []string{"24000:host.docker.internal:24000"}; !reflect.DeepEqual(forwards, want) {
-		t.Errorf("open forwards = %q", forwards)
+	if want := []string{"24000:172.30.0.254:8000"}; !reflect.DeepEqual(forwards, want) {
+		t.Errorf("forwards = %q", forwards)
 	}
-	args, forwards = usesRunArgs(env, false)
+	if note := usesNote(env, links); note != "" {
+		t.Errorf("a box that reaches everything up gets %q", note)
+	}
+	args, forwards = usesRunArgs(env, usesLinks{})
 	if want := []string{"-e", "A=1", "-e", "B=2"}; !reflect.DeepEqual(args, want) || forwards != nil {
-		t.Errorf("filtered = %q, %q", args, forwards)
+		t.Errorf("without a network = %q, %q", args, forwards)
 	}
-	if note := usesNote(env, false); !strings.Contains(note, "filtered networking") {
-		t.Errorf("a filtered box is not told: %q", note)
+	if note := usesNote(env, usesLinks{}); !strings.Contains(note, "can't reach these projects' dev servers") || !strings.Contains(note, "server") {
+		t.Errorf("a box that can't reach its dependency is not told: %q", note)
 	}
-	if note := usesNote(UsesEnvironment{Down: []string{"api"}}, true); !strings.Contains(note, "not running: api") {
+	if note := usesNote(UsesEnvironment{Down: []string{"api"}}, links); !strings.Contains(note, "not running: api") {
 		t.Errorf("a down dependency is not told: %q", note)
-	}
-	if note := usesNote(env, true); note != "" {
-		t.Errorf("an open box with everything up gets %q", note)
 	}
 }
 

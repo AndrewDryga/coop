@@ -228,6 +228,25 @@ func dockerNetworkName(value string) bool {
 // It is not `docker network create`: a network this daemon does not already
 // have is an error, so a launch cannot invent connectivity for itself.
 func (d *Docker) ConnectNetwork(ctx context.Context, network string, ref DockerRef, aliases ...string) error {
+	if err := d.connectNetwork(ctx, network, ref, netip.Addr{}, aliases); err != nil {
+		return errors.Join(errors.New("cannot attach the gateway to the project's services network"), err)
+	}
+	return nil
+}
+
+// ConnectNetworkAt is ConnectNetwork at one fixed IPv4 address, which must lie in a subnet the
+// network was created with, or at the address Docker picks when address is the zero value.
+func (d *Docker) ConnectNetworkAt(ctx context.Context, network string, ref DockerRef, address netip.Addr, aliases ...string) error {
+	if address.IsValid() && !address.Is4() {
+		return errors.New("invalid exact Docker network attachment")
+	}
+	if err := d.connectNetwork(ctx, network, ref, address, aliases); err != nil {
+		return errors.Join(errors.New("cannot attach the container to network "+network), err)
+	}
+	return nil
+}
+
+func (d *Docker) connectNetwork(ctx context.Context, network string, ref DockerRef, address netip.Addr, aliases []string) error {
 	if !dockerNetworkName(network) || !ref.valid(false) || ref.ID == "" {
 		return errors.New("invalid exact Docker network attachment")
 	}
@@ -248,11 +267,54 @@ func (d *Docker) ConnectNetwork(ctx context.Context, network string, ref DockerR
 	for _, alias := range aliases {
 		args = append(args, "--alias", alias)
 	}
+	if address.IsValid() {
+		args = append(args, "--ip", address.String())
+	}
 	args = append(args, network, ref.ID)
-	if _, err := d.output(ctx, 64<<10, args...); err != nil {
-		return errors.Join(errors.New("cannot attach the gateway to the project's services network"), err)
+	_, err := d.output(ctx, 64<<10, args...)
+	return err
+}
+
+// CreateIsolatedNetwork creates one internal bridge network that gives the host no address on it
+// (IsolatedGatewayOption), so nothing on it reaches the internet or the host's listeners. A valid
+// subnet is declared with ipRange as the part Docker hands out by itself, which leaves the rest for
+// addresses a caller fixes with ConnectNetworkAt. Without one, Docker picks the subnet.
+func (d *Docker) CreateIsolatedNetwork(ctx context.Context, name string, subnet, ipRange netip.Prefix, labels map[string]string) error {
+	if !dockerNetworkName(name) || len(labels) == 0 || len(labels) > 8 ||
+		subnet.IsValid() && (!subnet.Addr().Is4() || subnet != subnet.Masked() || !ipRange.IsValid() || ipRange != ipRange.Masked() ||
+			ipRange.Bits() < subnet.Bits() || !subnet.Contains(ipRange.Addr())) {
+		return errors.New("invalid Docker network creation")
+	}
+	args := []string{"network", "create", "--internal", "--opt", IsolatedGatewayOption + "=isolated"}
+	for _, key := range slices.Sorted(maps.Keys(labels)) {
+		if !dockerToken(key, 128) || !dockerToken(labels[key], 512) || strings.Contains(key, "=") {
+			return errors.New("invalid Docker network creation")
+		}
+		args = append(args, "--label", key+"="+labels[key])
+	}
+	if subnet.IsValid() {
+		args = append(args, "--subnet", subnet.String(), "--ip-range", ipRange.String())
+	}
+	if err := d.VerifyLaunch(ctx); err != nil {
+		return err
+	}
+	if _, err := d.output(ctx, 4096, append(args, name)...); err != nil {
+		return errors.Join(errors.New("cannot create Docker network "+name), err)
 	}
 	return nil
+}
+
+// RemoveNetwork removes one network by name. Docker refuses while anything is attached, and that
+// refusal is returned.
+func (d *Docker) RemoveNetwork(ctx context.Context, name string) error {
+	if !dockerNetworkName(name) {
+		return errors.New("invalid Docker network name")
+	}
+	if err := d.Verify(ctx); err != nil {
+		return err
+	}
+	_, err := d.output(ctx, 4096, "network", "rm", name)
+	return err
 }
 
 // NetworkMembers returns the IPv4 address each container on this network holds,
@@ -334,6 +396,9 @@ type DockerNetwork struct {
 	IsolatedGateway bool
 	Subnets         []netip.Prefix
 	Gateways        []netip.Addr
+	// IPRanges are the parts of Subnets Docker hands out by itself, when the network declares them.
+	IPRanges []netip.Prefix
+	Labels   map[string]string
 }
 
 // IsolatedGatewayOption is the bridge driver option that keeps the host off an internal network.
@@ -388,8 +453,9 @@ func (d *Docker) Networks(ctx context.Context) ([]DockerNetwork, error) {
 		ID, Name, Scope string
 		Internal        bool
 		Options         map[string]string
+		Labels          map[string]string
 		IPAM            *struct {
-			Config []struct{ Subnet, Gateway string }
+			Config []struct{ Subnet, Gateway, IPRange string }
 		}
 	}
 	var values []observation
@@ -426,13 +492,16 @@ func (d *Docker) Networks(ctx context.Context) ([]DockerNetwork, error) {
 			}
 			value = inspected
 		}
-		network := DockerNetwork{Name: value.Name, Internal: value.Internal, IsolatedGateway: value.Options[IsolatedGatewayOption] == "isolated"}
+		network := DockerNetwork{Name: value.Name, Internal: value.Internal, IsolatedGateway: value.Options[IsolatedGatewayOption] == "isolated", Labels: value.Labels}
 		for _, config := range value.IPAM.Config {
 			if prefix, err := netip.ParsePrefix(config.Subnet); err == nil && prefix.Addr().Is4() {
 				network.Subnets = append(network.Subnets, prefix.Masked())
 			}
 			if address, err := netip.ParseAddr(config.Gateway); err == nil && address.Is4() {
 				network.Gateways = append(network.Gateways, address)
+			}
+			if prefix, err := netip.ParsePrefix(config.IPRange); err == nil && prefix.Addr().Is4() {
+				network.IPRanges = append(network.IPRanges, prefix.Masked())
 			}
 		}
 		out = append(out, network)

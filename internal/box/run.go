@@ -159,6 +159,7 @@ type RunSpec struct {
 	Serve           bool               // publish .agent/project.yaml serve.ports so a dev server in the box is reachable from the host
 	servePorts      []int              // validated project policy carried into argument assembly by Run
 	servePlan       []servePublication // each serve port's outcome, decided once by Run for the note and the publish args
+	usesEnv         UsesEnvironment    // what this run's approved uses: give it, resolved once by Run
 	native          *nativeRun         // host-only canonical account broker for this exact run
 	nativeNamespace string             // full inspected open namespace-owner ID
 	SupervisorID    string             // non-empty for a supervised inner box: tags it coop.supervised=1
@@ -771,6 +772,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			usesCtx = context.Background()
 		}
 		usesEnv = ResolveUsesEnvironment(usesCtx, policyRepo, p, spec.ActivityKind)
+		spec.usesEnv = usesEnv
 	}
 	// MCP assembly may replace cfg with a generated snapshot later. Mount authority still protects
 	// the operator's original config and MCP source, not merely that disposable copy.
@@ -1872,6 +1874,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if err := appendInstructionNote(noteMounts, filteredServicesNote(filtered.preparedServices, launchServePlan(cfg, spec, filtered, hostPortFree))); err != nil {
 			return finish(-1, err)
 		}
+		if err := appendInstructionNote(noteMounts, usesNote(usesEnv, filtered.uses)); err != nil {
+			return finish(-1, err)
+		}
 		options := assembleOptions(cfg, rt.SupportsInit(), spec, mounts, decoy.Name(), decoyDir, workdir, mode, rawMCP,
 			mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, "", envFile, boxLimits(cfg, rt)...)
 		options, capturedEnv, err := captureRequiredMCPEnv(options, requiredMCPEnv, artifacts)
@@ -2070,23 +2075,43 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			}
 		}
 	}
-	// uses: variables, and in an open box a forwarder per producer port, so the box reaches another
-	// project's dev server at the localhost URL the host browser uses.
-	usesOpen := filtered == nil && cfg.Egress == "open" && rt.Name != "container"
-	usesArgs, usesForwards := usesRunArgs(usesEnv, usesOpen)
+	// Decide each serve port ONCE, so the note below and the publish arguments agree, then tell the
+	// agent what this box actually got. The instruction files exist but are not mounted yet; the
+	// sidecars simply start after they are assembled, so their facts are appended here.
+	spec.servePlan = launchServePlan(cfg, spec, filtered, hostPortFree)
+	// uses: variables, and a forwarder per producer port over the pair networks (uses_network.go), so
+	// the box reaches another project's dev server at the localhost URL the host browser uses. The box
+	// joins them below, where each kind of open launch can.
+	var uses usesLinks
+	var usesBinding *runtime.Docker
+	if cfg.Egress == "open" && rt.IsDocker() && !spec.HandshakeOnly && !spec.ControllerJob &&
+		(len(usesEnv.Reach) > 0 || len(stableServePorts(spec.servePlan)) > 0) {
+		planCtx, stopPlan := context.WithTimeout(serviceCtx, time.Minute)
+		endpoint, daemon := rt.ComposeBinding()
+		if usesBinding, err = runtime.BindDockerForSetup(planCtx, rt, endpoint, daemon); err != nil {
+			ui.Warn("uses: this box can't reach other projects' dev servers, or serve the projects that use it: %s", ui.SafeInline(firstErrorLine(err)))
+		} else {
+			defer usesBinding.Close()
+			uses = planUsesLinks(planCtx, usesBinding, usesEnv, spec.Repo, stableServePorts(spec.servePlan))
+		}
+		stopPlan()
+	}
+	usesArgs, usesForwards := usesRunArgs(usesEnv, uses)
 	spec.ExtraArgs = append(spec.ExtraArgs, usesArgs...)
 	if forwards = append(forwards, usesForwards...); len(forwards) > 0 {
 		spec.ExtraArgs = append(spec.ExtraArgs, "-e", "COOP_FORWARD="+strings.Join(forwards, ","))
 	}
-	if err := appendInstructionNote(noteMounts, usesNote(usesEnv, usesOpen)); err != nil {
+	if err := appendInstructionNote(noteMounts, usesNote(usesEnv, uses)); err != nil {
 		return finish(-1, err)
 	}
-
-	// Decide each serve port ONCE, so the note below and the publish arguments agree, then tell the
-	// agent what this box actually got. The instruction files exist but are not mounted yet; the
-	// sidecars simply start after they are assembled, so their facts are appended here.
+	// A box `docker run` starts is named, so the uses: networks join that box and no other.
+	var usesBox runtime.DockerRef
+	if !uses.empty() && spec.native == nil && spec.filesystem == nil {
+		var named []string
+		usesBox, named = usesBoxRef()
+		spec.ExtraArgs = append(spec.ExtraArgs, named...)
+	}
 	joined := networkName != "" && rt.Name != "container"
-	spec.servePlan = launchServePlan(cfg, spec, filtered, hostPortFree)
 	if err := appendInstructionNote(noteMounts, servicesNote(services, servicePorts, joined, spec.servePlan)); err != nil {
 		return finish(-1, err)
 	}
@@ -2134,8 +2159,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return finish(-1, startErr)
 		}
 		spec.nativeNamespace = owner.ref.ID
-		// The broker owns the box's network, so the ports were published on it, not by appendPublish.
+		// The broker owns the box's network, so the ports were published on it, not by appendPublish,
+		// and it joins the uses: networks.
 		announceServePlan(spec.servePlan)
+		uses.join(nativeCtx, owner.docker, owner.ref)
 		if spec.filesystem != nil && (spec.filesystem.docker.Endpoint() != owner.docker.Endpoint() || spec.filesystem.docker.Info().ID != owner.docker.Info().ID) {
 			return finish(-1, errors.New("docker daemon changed after filesystem admission"))
 		}
@@ -2232,6 +2259,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	sections.starting()
 	if spec.filesystem != nil {
+		if spec.native == nil { // a native box shares its owner's namespace, which joined above
+			spec.filesystem.uses = uses
+		}
 		code, runErr := spec.filesystem.run(spec.Ctx, spec.filesystem.workloadImage, spec.Cmd, finalOptions, stdin, stdout, stderr, func() error { started = true; return nil })
 		if interrupt.exitCode() != 0 && errors.Is(runErr, context.Canceled) {
 			runErr = interruptedRun{} // the stop line names the signal; the cancellation is not a second fault
@@ -2243,6 +2273,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			sections.stopping()
 		}
 		return finish(code, runErr)
+	}
+	if usesBox.Name != "" {
+		defer uses.attachWhenRunning(serviceCtx, usesBinding, usesBox)()
 	}
 	if spec.Ctx != nil {
 		code, runErr := runCancelable(spec.Ctx, stdin, stdout, stderr, args...)

@@ -281,5 +281,6 @@ func (a *filesystemAdmission) run(ctx context.Context, image string, command, op
 	if err := a.verify(ctx, ref, image); err != nil {
 		return -1, err
 	}
+	a.uses.join(ctx, a.docker, ref)
 	return a.docker.StartAttached(ctx, ref, stdin, stdout, stderr, started)
 }

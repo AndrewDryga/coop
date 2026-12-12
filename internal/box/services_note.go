@@ -101,6 +101,19 @@ func publishedServePorts(plan []servePublication) []int {
 	return ports
 }
 
+// stableServePorts are the box ports a plan bound on their stable host ports itself, not on an
+// editor session's private ones: the dev server the host browser, and a project that uses this
+// one, reach.
+func stableServePorts(plan []servePublication) []int {
+	var ports []int
+	for _, s := range plan {
+		if s.Published && s.Bind == 0 {
+			ports = append(ports, s.Port)
+		}
+	}
+	return ports
+}
+
 // servicesNote is the few lines an agent reads once so it never burns a turn diagnosing a host
 // condition it cannot see: whether sidecar startup was proved, where each proved service answers
 // from INSIDE the box, which

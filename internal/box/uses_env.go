@@ -19,15 +19,24 @@ import (
 
 // UsesEnvironment is what one consumer's boxes and services get from its dependencies.
 type UsesEnvironment struct {
+	// Consumer is the checkout whose approval this came from: one side of each pair network.
+	Consumer string
 	// Env is every variable: each env: entry, and its COOP_USES_<NAME>_<VARIABLE> twin.
 	Env map[string]string
-	// Ports are the producers' host ports the variables name, which an open box forwards from its own
-	// localhost.
-	Ports []int
+	// Reach is each dependency on this computer whose ports the variables name. A box reaches it over a
+	// private network (uses_network.go), at the localhost URL the host browser uses.
+	Reach []UsesReach
 	// Down names each dependency whose dev server is not running, for the run to be told.
 	Down []string
 	// Private names each in_loops: private dependency a loop or editor session left out.
 	Private []string
+}
+
+// UsesReach is one producer a box reaches: its checkout and the ports the variables name.
+type UsesReach struct {
+	Name     string
+	Producer string
+	Ports    []UsePort
 }
 
 // ResolveUsesEnvironment is the environment the consumer at repo gets from its approved uses: for a
@@ -47,7 +56,9 @@ func ResolveUsesEnvironment(ctx context.Context, repo string, p *project.Project
 		ui.Warn("uses: the dependencies have not been approved; this run starts without their variables. Review them: coop approve")
 		return UsesEnvironment{}
 	}
-	return usesEnvironment(review.Uses, loopOrSession(kind))
+	env := usesEnvironment(review.Uses, loopOrSession(kind))
+	env.Consumer = repo
+	return env
 }
 
 // loopOrSession is whether a run is a loop's, a review's or an editor session's, which in_loops:
@@ -74,16 +85,16 @@ func usesEnvironment(uses []ResolvedUse, isolated bool) UsesEnvironment {
 			out.Env[variable] = value
 			out.Env["COOP_USES_"+strings.ToUpper(use.Name)+"_"+variable] = value
 		}
-		for _, port := range use.Ports {
-			if !slices.Contains(out.Ports, port.HostPort) {
-				out.Ports = append(out.Ports, port.HostPort)
-			}
+		if use.URL != "" {
+			continue // a remote dev server: the variables name its URL, which no network of Coop's reaches
 		}
-		if use.URL == "" && !use.Running() {
+		if len(use.Ports) > 0 {
+			out.Reach = append(out.Reach, UsesReach{Name: use.Name, Producer: use.Path, Ports: slices.Clone(use.Ports)})
+		}
+		if !use.Running() {
 			out.Down = append(out.Down, use.Name)
 		}
 	}
-	slices.Sort(out.Ports)
 	return out
 }
 
@@ -92,31 +103,18 @@ func firstErrorLine(err error) string {
 	return line
 }
 
-// usesHostAlias is the name an open box reaches this computer by, which coop-entry's forwarders
-// connect to: Docker Desktop and OrbStack route it to the host's loopback, where the producer's
-// ports listen.
-const usesHostAlias = "host.docker.internal"
-
-// usesRunArgs are the docker run arguments for an open or filtered box: each variable, and in an
-// open box the host alias its forwarders connect through. forwards are COOP_FORWARD entries, which
-// the caller joins with the services' own, so localhost:<port> in the box reaches the producer at
-// the URL the host browser uses.
-func usesRunArgs(env UsesEnvironment, open bool) (args, forwards []string) {
+// usesRunArgs are the docker run arguments for a box: each variable. forwards are the COOP_FORWARD
+// entries for the producers it reaches, which the caller joins with the services' own, so
+// localhost:<port> in the box reaches the producer at the URL the host browser uses.
+func usesRunArgs(env UsesEnvironment, links usesLinks) (args, forwards []string) {
 	for _, name := range slices.Sorted(maps.Keys(env.Env)) {
 		args = append(args, "-e", name+"="+env.Env[name])
 	}
-	if !open || len(env.Ports) == 0 {
-		return args, nil
-	}
-	args = append(args, "--add-host", usesHostAlias+":host-gateway")
-	for _, port := range env.Ports {
-		forwards = append(forwards, fmt.Sprintf("%d:%s:%d", port, usesHostAlias, port))
-	}
-	return args, forwards
+	return args, links.forwards()
 }
 
-// usesNote tells the agent which dependencies are down, and that a filtered box can't reach them.
-func usesNote(env UsesEnvironment, open bool) string {
+// usesNote tells the agent which dependencies are down, and which ones this box can't reach.
+func usesNote(env UsesEnvironment, links usesLinks) string {
 	var b strings.Builder
 	if len(env.Down) > 0 {
 		fmt.Fprintf(&b, "\nThese projects' dev servers, from uses: in .agent/project.yaml, are not running: %s. "+
@@ -126,8 +124,15 @@ func usesNote(env UsesEnvironment, open bool) string {
 		fmt.Fprintf(&b, "\nThese projects in uses: ask for a dev server of their own for each loop or editor session (in_loops: private), "+
 			"which Coop does not start, so their variables are not set: %s.\n", strings.Join(env.Private, ", "))
 	}
-	if !open && len(env.Ports) > 0 {
-		b.WriteString("\nThis box has filtered networking, so it can't reach the other projects' dev servers that uses: names. Their variables are set.\n")
+	var unreached []string
+	for _, reach := range env.Reach {
+		if !slices.Contains(links.reached(), reach.Name) {
+			unreached = append(unreached, reach.Name)
+		}
+	}
+	if len(unreached) > 0 {
+		fmt.Fprintf(&b, "\nThis box can't reach these projects' dev servers from uses: in .agent/project.yaml: %s. "+
+			"Their variables are set, but their URLs will not answer here.\n", strings.Join(unreached, ", "))
 	}
 	return b.String()
 }

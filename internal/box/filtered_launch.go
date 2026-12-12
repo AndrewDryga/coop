@@ -378,6 +378,17 @@ func (f *filteredExecution) prepareRuntime(ctx context.Context) error {
 	if err := f.waitReady(ctx); err != nil {
 		return err
 	}
+	// The uses: networks join only now, with the gateway's rules in force: from its first packet
+	// on a pair network, the namespace admits only the uses: routes there.
+	if connector, ok := f.docker.(interface {
+		ConnectNetworkAt(context.Context, string, runtime.DockerRef, netip.Addr, ...string) error
+	}); ok {
+		f.uses.attach(func(network string, address netip.Addr, aliases ...string) error {
+			attach, stop := context.WithTimeout(ctx, filteredControlTimeout)
+			defer stop()
+			return connector.ConnectNetworkAt(attach, network, f.ref("controller"), address, aliases...)
+		})
+	}
 	f.runtimePrepared = true
 	return nil
 }
@@ -434,6 +445,7 @@ func (f *filteredExecution) launch(ctx context.Context, spec RunSpec, options []
 		"--network", "container:"+f.ref("controller").ID)
 	options = append(options, f.serveEnv...)
 	options = append(options, f.serviceEnv...)
+	options = append(options, f.usesEnv...)
 	command := spec.Cmd
 	if f.filesystem != nil {
 		options, command, err = f.filesystem.guarded(ctx, f.image, command, options)

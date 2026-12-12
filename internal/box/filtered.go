@@ -124,6 +124,8 @@ type filteredExecution struct {
 	serviceProxyClients []networkgateway.ServiceProxyClient
 	preparedServices    *preparedFilteredServices
 	sections            *launchSections // the launch's narration, for a wait on the service launch lock
+	uses                usesLinks       // the uses: networks the controller joins (uses_network.go)
+	usesEnv             []string        // the uses: variables and their COOP_FORWARD for the agent container
 	// taskVolume is the run-private task-channel volume coop created THIS run (taskchannel.go).
 	// It is coop-owned, holds only the coop socket, and is mounted read-only, so it is exempt from
 	// the workload volume-exposure check the same way this run's generated files are — its backing
@@ -379,6 +381,16 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 		}
 		f.serviceEnv = filteredServiceEnv(composeFile, spec.Repo, spec.RepoReadOnly, approvedServices)
 	}
+	// The uses: networks exist before the envelope below is read, so their subnets are protected and
+	// the gateway's uses: routes are the only way across them.
+	if !spec.HandshakeOnly && !spec.ControllerJob {
+		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, stableServePorts(f.servePlan))
+		var forwards []string
+		f.usesEnv, forwards = usesRunArgs(spec.usesEnv, f.uses)
+		if len(forwards) > 0 {
+			f.usesEnv = append(f.usesEnv, "-e", "COOP_FORWARD="+strings.Join(forwards, ","))
+		}
+	}
 	// The protection envelope is inventoried AFTER Compose creates the approved
 	// sidecars and their stopped internal network. Preparing them can add a
 	// runtime network, and this run must protect the
@@ -422,9 +434,10 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	if f.native != nil {
 		f.native.runID = f.record.ID
 	}
+	usesProducers, usesConsumers := f.uses.routes()
 	launch := networkgateway.LaunchConfig{Version: 1, RunID: f.record.ID, Epoch: f.record.Epoch, AgentUID: uint32(f.agentIdentity.uid), Policy: policy, Protected: protected,
 		Services: f.services, ServiceProxyClients: f.serviceProxyClients, Serve: servePorts, Ingress: ingress, Brokers: f.broker.gatewayRoutes(), NativeOrigins: f.native.origins(),
-		SecretOrigins: f.native.secretOrigins(), SSHDestinations: f.sshDestinations}
+		SecretOrigins: f.native.secretOrigins(), SSHDestinations: f.sshDestinations, UsesProducers: usesProducers, UsesConsumers: usesConsumers}
 	if err := launch.Validate(); err != nil {
 		return f, err
 	}

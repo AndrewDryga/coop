@@ -110,7 +110,7 @@ func TestDockerNetworksRejectsIncompleteObservation(t *testing.T) {
 						values = append(values, value)
 					}
 				case "wire overflow":
-					value["Labels"] = strings.Repeat("x", 4<<20)
+					value["Labels"] = map[string]string{"pad": strings.Repeat("x", 4<<20)}
 				case "projection overflow":
 					value["Name"] = strings.Repeat("x", 1<<20)
 				case "daemon error":
@@ -220,7 +220,7 @@ func TestDockerNetworksInspectsSwarmLocalAllocations(t *testing.T) {
 				value := map[string]any{"Id": id, "Name": "swarm-bridge", "Scope": "swarm", "IPAM": map[string]any{"Config": nil}}
 				if r.URL.Path == "/networks" {
 					if kind == "aggregate overflow" {
-						value["Labels"] = strings.Repeat("x", 2<<20)
+						value["Labels"] = map[string]string{"pad": strings.Repeat("x", 2<<20)}
 					}
 					_ = json.NewEncoder(w).Encode([]any{map[string]any{"Id": strings.Repeat("1", 64), "Name": "host", "Scope": "local", "IPAM": map[string]any{"Config": nil}}, value})
 					return
@@ -243,9 +243,9 @@ func TestDockerNetworksInspectsSwarmLocalAllocations(t *testing.T) {
 					fmt.Fprint(w, "inert-private-value")
 					return
 				case "wire overflow":
-					value["Labels"] = strings.Repeat("x", 4<<20)
+					value["Labels"] = map[string]string{"pad": strings.Repeat("x", 4<<20)}
 				case "aggregate overflow":
-					value["Labels"] = strings.Repeat("x", 3<<20)
+					value["Labels"] = map[string]string{"pad": strings.Repeat("x", 3<<20)}
 				case "canceled":
 					w.Header().Set("Content-Length", "4096")
 					fmt.Fprint(w, "{")

@@ -62,6 +62,7 @@ type filesystemAdmission struct {
 	workloadExecution *runtime.DockerImageExecution
 	lease             *os.File
 	reused            bool
+	uses              usesLinks // the uses: networks an open box joins between its create and its start
 }
 
 func filesystemRef(parent, role string) runtime.DockerRef {

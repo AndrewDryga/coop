@@ -1108,14 +1108,23 @@ dependencies that lead back to a project already in the chain, and names the cha
 copy named <code>COOP_USES_&lt;NAME&gt;_&lt;VARIABLE&gt;</code>, such as <code>COOP_USES_API_API_URL</code>, for tools that read
 every dependency. A service that sets the variable in its own <code>environment:</code> keeps its own value,
 and <code>coop up</code> says so.</p>
-<p>In a box with open networking, <code>localhost:&lt;port&gt;</code> reaches the producer at the URL your browser
-uses, the way <a href="#one-url-inside-and-out">one URL inside and out</a> works for services: a forwarder in
-the box connects to the port on your computer through <code>host.docker.internal</code>. Docker Desktop and
-OrbStack route that name to your computer&#39;s loopback. Docker on Linux doesn&#39;t, so there the
-producer&#39;s URL doesn&#39;t answer from the box.</p>
-<p>A box with filtered networking gets the variables but can&#39;t reach the producer, because it can&#39;t
-reach your computer, and the box&#39;s instructions say so. A Compose service&#39;s <code>localhost</code> is the
-service&#39;s own container, so a service reaches a producer only at an address you give it yourself.</p>
+<p>In the box, <code>localhost:&lt;port&gt;</code> reaches the producer at the URL your browser uses, the way
+<a href="#one-url-inside-and-out">one URL inside and out</a> works for services. co:op makes a private Docker
+network for the two projects. The consumer&#39;s box joins it, and so does the producer&#39;s box that
+holds the producer&#39;s stable ports, such as the one <code>coop up --serve</code> runs, at a fixed address. A
+forwarder in the consumer&#39;s box connects <code>localhost:&lt;port&gt;</code> to the producer&#39;s port there. The
+network has no route to the internet or to your computer, and no other project&#39;s box is on it.
+This works with open and filtered networking alike, on Docker Engine 28 or later.
+<a href="networking.html#another-projects-dev-server">Another project&#39;s dev server</a> says what a filtered box
+allows on it.</p>
+<p>The producer&#39;s box joins the networks of the consumers approved when it starts. If it was already
+running when you approved a consumer&#39;s dependencies, restart it once with <code>coop up --serve</code>; each
+box the consumer starts says so until then. An editor session&#39;s boxes don&#39;t hold the stable ports,
+so they don&#39;t serve consumers. <code>coop down</code> removes the networks that no box uses any more.</p>
+<p>When the box can&#39;t reach a producer, such as with a container runtime other than Docker, it gets
+the variables, and its instructions say that their URLs don&#39;t answer there. A Compose service&#39;s
+<code>localhost</code> is the service&#39;s own container, so a service reaches a producer only at an address you
+give it yourself.</p>
 <p>When a dependency&#39;s dev server isn&#39;t running as a box starts, the variables are still set, and
 the box&#39;s instructions name the dependency.</p>
 <h4 id="loops-editor-sessions-and-forks">Loops, editor sessions and forks</h4>

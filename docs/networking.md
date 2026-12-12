@@ -575,6 +575,31 @@ Allowed and blocked external requests appear in `coop net watch`, `inspect`, `bl
 views, labeled with the Compose service they came from. Direct traffic between services stays on
 the internal network and isn't reported as external traffic.
 
+## Another project's dev server
+
+A project that [uses another project's dev server](box.md#using-another-projects-dev-server)
+reaches it over a private network, not through your computer, and needs no rule for it: the
+dependencies you approved with `coop approve` are the grant.
+
+co:op makes one internal Docker network for each pair of projects, the consumer and the producer.
+Docker gives your computer no address on it and it has no route to the internet, so it needs
+Docker Engine 28 or later. Only two kinds of box join it: the consumer's boxes, and the producer's
+box that holds the producer's [stable serve ports](box.md#dev-servers-in-your-browser), such as the
+one `coop up --serve` runs, which joins at a fixed address. No other project's box and no Compose
+service is on it.
+
+On that network, a filtered box allows only what the approved dependencies name:
+
+- A consumer's box may connect to the producer's address on the container ports the consumer's
+  variables name, and nowhere else on the network. Replies come back only on those connections.
+- A producer's box accepts connections from the network only on those same serve ports, and may
+  not open a connection into the network.
+
+The box joins the network after the gateway's rules are in place, and the network's subnet is in
+the box's protected ranges, so these two rules are the only way across it. With open networking,
+a producer's box accepts connections on every port it listens on, as it does from any container on
+Docker's default network; run the producer filtered to limit it to the mapped ports.
+
 ## TLS ports and localhost
 
 A `tls` rule isn't limited to port 443. The rule lists its ports, such as `[443]`, `[853]` or
@@ -756,13 +781,17 @@ network change stops the box only if the update is refused or the protected set 
 ranges. An address remains blocked after it disappears from the host.
 
 An approved CIDR can't override these protected ranges, and packets to protected addresses are
-still dropped and counted. The only exception is an approved `service:` rule, which allows that
-service's exact container address without allowing the rest of its subnet.
+still dropped and counted. There are two exceptions. An approved `service:` rule allows that
+service's exact container address without allowing the rest of its subnet. An approved `uses:`
+dependency allows the producer's exact address on its private network, on the ports the dependency
+maps (see [Another project's dev server](#another-projects-dev-server)).
 
 ### Serve ports and mounts
 
 A published `serve` port accepts connections only from the host. Other containers on the same bridge
-can't connect through it.
+can't connect through it. The exception is a project that uses this one: its boxes reach the ports
+its approved dependency maps over their private network (see
+[Another project's dev server](#another-projects-dev-server)).
 
 A Docker socket or kernel control directory could let the agent bypass the gateway. For example,
 one `curl` request to a Docker socket could start another container outside the filtered network.

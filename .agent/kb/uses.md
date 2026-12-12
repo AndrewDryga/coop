@@ -2,7 +2,7 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, and what coop approve records for it
 subsystem: box/services
-sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go]
+sources: [internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go]
 updated: 2026-12-12
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
@@ -45,11 +45,30 @@ main checkout's overrides and approval. A pending approval or a resolve error is
 empty environment: a run is never refused over uses. The variables reach the box as `-e`, and the
 services through a context value (`WithUsesEnvironment`) that `startServicesFileOnce` turns into
 one more Compose override; `coop up` sets the same value on `LockComposeStart`'s context. Values
-are written with `$` doubled, since Compose interpolates override files. In an open box each
-producer host port becomes a `COOP_FORWARD` entry `<port>:host.docker.internal:<port>` (merged
-with the sidecar entries into one variable) plus `--add-host host.docker.internal:host-gateway`.
-That reaches the host's loopback on Docker Desktop and OrbStack only; a filtered box can't reach
-the host at all (protected range), so it only gets the variables and an instruction note.
+are written with `$` doubled, since Compose interpolates override files. A filtered box gets them
+through `filteredExecution.usesEnv` (before 2026-12-12 it got none: the open path's args were
+appended after the filtered branch returned).
+
+Reach (`internal/box/uses_network.go`, owner decision 2026-12-12): never through the host. One
+network per (consumer, producer) pair, `coop-uses-<16 hex of sha256(consumer NUL producer)>`,
+internal and `gateway_mode_ipv4=isolated` (Docker 28+), labelled with sha256 of each path. Made
+by whichever side needs it first: a throwaway probe network learns a free subnet, then the real
+one declares it with `--ip-range` = the lower half, so the producer's fixed address, the last
+usable one (`usesNetwork.producer()`), is never handed out dynamically and survives restarts.
+`readUsesNetwork` refuses a same-named network that differs. The consumer key is
+`UsesEnvironment.Consumer` (policyRepo); the producer key is the serving box's `spec.Repo`.
+`planUsesLinks`: a consumer joins a network per `Reach` entry (the producer's ports); a box that
+publishes serve ports on their stable host ports itself (`stableServePorts`: not an editor
+session's private binds) reads every approval in `$XDG_STATE_HOME/coop/uses/*.json`
+(`usesConsumersOf`) naming its checkout and joins at the fixed address for the ports that approval
+maps. Everything is a warning, never a refusal. `COOP_FORWARD` gets `<host port>:<producer
+address>:<container port>`; Coop dials the address, since a filtered box resolves names only
+through its gateway (the `coop-producer` alias is for people). Who joins: the filtered controller
+after `waitReady` (rules first), the native open owner after it starts, the kernel-filesystem box
+between create and start, and a plain `docker run` box by a `--name`/label `attachWhenRunning`
+poll. Filtered routes go to the gateway as `UsesProducers`/`UsesConsumers` (network-gateway card).
+`coop down` removes this checkout's empty pair networks (`RemoveUsesNetworks`). A producer already
+running when the consumer was approved is not on the network; the consumer warns to restart it.
 
 Loops and sessions: `ResolveUsesEnvironment` takes the run's `ExecutionKind`; anything but "",
 interactive and fork-interactive is a loop, review or editor session (`loopOrSession`). Box runs
@@ -65,3 +84,5 @@ runs git on each producer.
 - 2026-12-12 — start: auto, readiness, the cycle check and coop down --with-deps.
 - 2026-12-12 — the environment in boxes and services, and the open-box forwarders.
 - 2026-12-12 — loops, editor sessions, forks and the uses field of coop fork ls --json.
+- 2026-12-12 — private-network reach: pair networks replace host.docker.internal; filtered boxes
+  get the variables and reach the producer through the gateway's uses: routes.

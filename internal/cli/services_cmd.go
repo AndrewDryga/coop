@@ -539,12 +539,20 @@ func (a *app) removeKilledRunServices(repo string) {
 func (a *app) cmdDown(args []string) (int, error) {
 	withDeps := slices.Contains(args, "--with-deps")
 	code, err := a.downServices(slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--with-deps" }))
-	if !withDeps || code == 2 {
+	if code == 2 {
 		return code, err
 	}
 	repo, rerr := box.ResolveRepo(a.cfg.RepoOverride)
-	if rerr == nil {
+	if rerr == nil && withDeps {
 		rerr = a.stopStartedProducers(repo)
+	}
+	if repo != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		box.RemoveUsesNetworks(ctx, a.rt, repo)
+		cancel()
+	}
+	if !withDeps {
+		return code, err
 	}
 	if rerr != nil && code == 0 {
 		code = 1

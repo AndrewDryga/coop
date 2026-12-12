@@ -126,6 +126,7 @@
 <li><a href="#api-secrets">API secrets</a></li>
 <li><a href="#ssh">SSH</a></li>
 <li><a href="#project-services">Project services</a></li>
+<li><a href="#another-projects-dev-server">Another project&#39;s dev server</a></li>
 <li><a href="#tls-ports-and-localhost">TLS ports and localhost</a></li>
 <li><a href="#your-projects-image">Your project&#39;s image</a></li>
 <li><a href="#refused-with-the-reason-you-will-see">Refused, with the reason you will see</a></li>
@@ -761,6 +762,27 @@ bypass the gateway.</p>
 <p>Allowed and blocked external requests appear in <code>coop net watch</code>, <code>inspect</code>, <code>blocked</code> and the JSON
 views, labeled with the Compose service they came from. Direct traffic between services stays on
 the internal network and isn&#39;t reported as external traffic.</p>
+</section><section class="doc-section reference-section" id="another-projects-dev-server"><h2>Another project&#39;s dev server</h2>
+<p>A project that <a href="box.html#using-another-projects-dev-server">uses another project&#39;s dev server</a>
+reaches it over a private network, not through your computer, and needs no rule for it: the
+dependencies you approved with <code>coop approve</code> are the grant.</p>
+<p>co:op makes one internal Docker network for each pair of projects, the consumer and the producer.
+Docker gives your computer no address on it and it has no route to the internet, so it needs
+Docker Engine 28 or later. Only two kinds of box join it: the consumer&#39;s boxes, and the producer&#39;s
+box that holds the producer&#39;s <a href="box.html#dev-servers-in-your-browser">stable serve ports</a>, such as the
+one <code>coop up --serve</code> runs, which joins at a fixed address. No other project&#39;s box and no Compose
+service is on it.</p>
+<p>On that network, a filtered box allows only what the approved dependencies name:</p>
+<ul>
+<li>A consumer&#39;s box may connect to the producer&#39;s address on the container ports the consumer&#39;s
+variables name, and nowhere else on the network. Replies come back only on those connections.</li>
+<li>A producer&#39;s box accepts connections from the network only on those same serve ports, and may
+not open a connection into the network.</li>
+</ul>
+<p>The box joins the network after the gateway&#39;s rules are in place, and the network&#39;s subnet is in
+the box&#39;s protected ranges, so these two rules are the only way across it. With open networking,
+a producer&#39;s box accepts connections on every port it listens on, as it does from any container on
+Docker&#39;s default network; run the producer filtered to limit it to the mapped ports.</p>
 </section><section class="doc-section reference-section" id="tls-ports-and-localhost"><h2>TLS ports and localhost</h2>
 <p>A <code>tls</code> rule isn&#39;t limited to port 443. The rule lists its ports, such as <code>[443]</code>, <code>[853]</code> or
 <code>[443, 8443]</code>, and the gateway redirects only those. The gateway reads the original destination
@@ -1016,11 +1038,15 @@ gateways and host addresses to the running box&#39;s protected set in one atomic
 network change stops the box only if the update is refused or the protected set would exceed 256
 ranges. An address remains blocked after it disappears from the host.</p>
 <p>An approved CIDR can&#39;t override these protected ranges, and packets to protected addresses are
-still dropped and counted. The only exception is an approved <code>service:</code> rule, which allows that
-service&#39;s exact container address without allowing the rest of its subnet.</p>
+still dropped and counted. There are two exceptions. An approved <code>service:</code> rule allows that
+service&#39;s exact container address without allowing the rest of its subnet. An approved <code>uses:</code>
+dependency allows the producer&#39;s exact address on its private network, on the ports the dependency
+maps (see <a href="#another-projects-dev-server">Another project&#39;s dev server</a>).</p>
 <h3 id="serve-ports-and-mounts">Serve ports and mounts</h3>
 <p>A published <code>serve</code> port accepts connections only from the host. Other containers on the same bridge
-can&#39;t connect through it.</p>
+can&#39;t connect through it. The exception is a project that uses this one: its boxes reach the ports
+its approved dependency maps over their private network (see
+<a href="#another-projects-dev-server">Another project&#39;s dev server</a>).</p>
 <p>A Docker socket or kernel control directory could let the agent bypass the gateway. For example,
 one <code>curl</code> request to a Docker socket could start another container outside the filtered network.
 So filtered runs reject mounts of <code>/var/run</code>, <code>/run</code>, <code>/proc</code>, <code>/sys</code>, <code>/dev</code>, <code>/</code> and the Docker
