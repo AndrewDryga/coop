@@ -125,8 +125,8 @@ func TestForkRmRemovesAForkLeftAsAnEmptyShell(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(ws, ".git", "objects"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if names, err := forkspace.LifecycleNames(repo); err != nil || !slices.Contains(names, "shell") {
-				t.Fatalf("coop fork ls does not list the shell, so this proves nothing: %q, %v", names, err)
+			if !forkspace.WorkspaceShell(repo, "shell") {
+				t.Fatal("the fork's folder is no shell, so this proves nothing")
 			}
 			c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
 			var code int

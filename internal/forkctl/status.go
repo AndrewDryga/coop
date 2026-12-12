@@ -204,7 +204,7 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 		Ins:                 ins,
 		Del:                 del,
 		Dirty:               gitDirty(ws),
-		Legacy:              generationErr == nil && !hasIdentity && pathExists(ws),
+		Legacy:              generationErr == nil && !hasIdentity && !forkspace.WorkspaceGone(repo, name),
 		Isolated:            isolated,
 		Counts:              counts,
 		Doing:               doing,

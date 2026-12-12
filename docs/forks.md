@@ -366,9 +366,10 @@ effect, which [Land it](#land-it) explains.
 `--force` stops the fork's background loop, but any other box of the fork that is open or waits for
 cleanup, such as an editor session's, makes `rm` refuse even with `--force`. The refusal names the
 `coop stop` command for each box. A fork folder that holds nothing but empty folders counts as
-deleted: `rm` removes it with the fork's records, without `--force`, and `coop fork <name> <target>`
-makes a new fork in its place. A deletion first moves the fork's folder away from its name. If the
-deletion stops partway, run `coop fork rm <name>` again to finish it.
+deleted: `coop fork ls` and `coop status` do not list it as a fork, `rm` removes it with the fork's
+records, without `--force`, and `coop fork <name> <target>` makes a new fork in its place. A
+deletion first moves the fork's folder away from its name. If the deletion stops partway, run
+`coop fork rm <name>` again to finish it.
 
 co:op keeps each project's fork records in its private state until you delete the forks, so a
 repository you delete without `coop fork rm` leaves its records. To remove them, run this at a

@@ -188,6 +188,10 @@ func TestForkLsJSONIncludesForkStatus(t *testing.T) {
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A file makes the folder a fork: one that holds only empty folders counts as gone.
+	if err := os.WriteFile(filepath.Join(workspace, "README.md"), []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	c := &Control{cfg: &config.Config{RepoOverride: repo}}
 	out := captureStdout(t, func() {
 		if code, err := c.ForkLs([]string{"--json"}); code != 0 || err != nil {

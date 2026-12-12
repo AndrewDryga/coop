@@ -162,7 +162,9 @@ func Names(repo string) ([]string, error) {
 }
 
 // LifecycleNames includes pidfile-only forks whose workspace was removed after a worker crash.
-// They remain visible until `coop fork stop` can finish exact-owner runtime cleanup.
+// They remain visible until `coop fork stop` can finish exact-owner runtime cleanup. A folder that
+// holds only empty folders (WorkspaceShell) names no fork by itself, as coop fork rm and coop fork
+// <name> take it for a fork that is gone.
 func LifecycleNames(repo string) ([]string, error) {
 	seen := map[string]bool{}
 	names, err := Names(repo)
@@ -170,7 +172,9 @@ func LifecycleNames(repo string) ([]string, error) {
 		return nil, err
 	}
 	for _, name := range names {
-		seen[name] = true
+		if !WorkspaceShell(repo, name) {
+			seen[name] = true
+		}
 	}
 	entries, err := readFolder(StateDir(repo))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

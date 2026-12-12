@@ -355,6 +355,72 @@ func listForkStatus(t *testing.T, c *Control, name string) (text, stderr, status
 	return "", "", ""
 }
 
+// A folder that holds only empty folders, such as the lone .git a box's bind mount makes again at a
+// removed fork's path, is no fork: coop fork rm and coop fork <name> take it for one that is gone, so
+// coop fork ls, coop fork ls --json and coop status --json leave it out, where they listed it as an
+// older fork. A folder that holds a file is still listed. A shell a worker record names is listed
+// for that record, as cleanup, never as an older fork.
+func TestForkListingsLeaveOutAFolderOfEmptyFolders(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	for _, name := range []string{"shell", "recorded"} {
+		if err := os.MkdirAll(filepath.Join(forkspace.Workspace(repo, name), ".git", "objects"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head := filepath.Join(forkspace.Workspace(repo, "old"), ".git", "HEAD")
+	if err := os.MkdirAll(filepath.Dir(head), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(head, []byte("ref: refs/heads/old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(forkspace.PidPath(repo, "recorded"), []byte("unreadable\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &Control{cfg: &config.Config{RepoOverride: repo}}
+
+	text, _, status := listForkStatus(t, c, "old")
+	if strings.Contains(text, "shell") || !strings.Contains(text, "  old · older fork format") {
+		t.Errorf("fork ls printed:\n%s", text)
+	}
+	if !strings.Contains(status, `"state":"legacy"`) || !strings.Contains(status, `"legacy_generation":true`) {
+		t.Errorf("fork ls --json status of the folder with a file: %s", status)
+	}
+	if _, _, status = listForkStatus(t, c, "recorded"); !strings.Contains(status, `"state":"cleanup"`) || strings.Contains(status, `"legacy_generation":true`) {
+		t.Errorf("fork ls --json status of the shell with a worker record: %s", status)
+	}
+	// coop status --json lists ForkStatuses' workspaces.
+	payload, err := c.ForkStatuses(repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(payload["workspaces"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workspaces []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(data, &workspaces); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, workspace := range workspaces {
+		names = append(names, workspace.Name)
+	}
+	if want := []string{"root", "old", "recorded"}; !slices.Equal(names, want) {
+		t.Errorf("coop status --json lists workspaces %q, want %q", names, want)
+	}
+	for _, fork := range tasks.ReadProjectSnapshot(repo, nil).Forks {
+		if fork.Name == "shell" {
+			t.Error("the project snapshot lists the shell as a fork")
+		}
+	}
+}
+
 func TestForkStatusKeepsExactCleanupActionVisibleBesideProblems(t *testing.T) {
 	status := forkStatus{Cleanup: true, Problems: []string{"workspace is missing"}}
 	if got := status.stateCell(); got != "cleanup" {

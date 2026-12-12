@@ -329,8 +329,11 @@ such a writer stopped partway left a folder at the name (an owner's case: one em
 every record kept, which no command could finish. `WorkspaceShell` is a bounded no-follow walk that
 accepts folders only; `WorkspaceGone` (missing or a shell) sends `coop fork rm` to
 `removeForkRemains`, and `coop fork <name>` treats it as no fork (`existed`, the recovery under the
-lock, `forkBoundaryMode`). `RecoverOrphanedGenerationLocked` accepts a shell and purges the name's
-staged trees before `RequireForkNameAvailable`, which refuses them and names `coop fork rm`; a
+lock, `forkBoundaryMode`). `LifecycleNames` leaves a shell out, so `coop fork ls` and `coop status`
+list one only for a pid file or generation record that names it, and never as an older fork
+(`forkStatus.Legacy` asks `WorkspaceGone`); `Names` still returns it, for the stamps, container
+matching and completion that read the folders as they are. `RecoverOrphanedGenerationLocked`
+accepts a shell and purges the name's staged trees before `RequireForkNameAvailable`, which refuses them and names `coop fork rm`; a
 shell no generation claims it removes unless a box is on record for it. rm's early check is
 `RequireNoNameReservation` only, and under the lock it purges the name's staged trees before
 `RequireForkNameAvailable`, so it finishes an earlier discard. A shell is removed by `rmdir` only,
@@ -426,6 +429,8 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-11 — `coop fork ls` and `coop status` no longer list a shell as an older fork
+  (`LifecycleNames`; task 2026-12-11-show-a-fork-folder-that-holds-only-empty-folders).
 - 2026-12-11 — a status or fork ls read no longer creates `index.lock` in a fork (task
   2026-12-11-keep-coop-s-read-only-git-reads-of-a-fork-from-w).
 - 2026-12-11 — added the `.attempts` marks next to each loop log, read by `logs --task`.

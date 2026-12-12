@@ -552,6 +552,10 @@ func TestForkStopAndLsRefuseStateThatIsNotARecord(t *testing.T) {
 				if err := os.MkdirAll(forkspace.Workspace(repo, name), 0o755); err != nil {
 					t.Fatal(err)
 				}
+				// A file makes the folder a fork: one that holds only empty folders counts as gone.
+				if err := os.WriteFile(filepath.Join(forkspace.Workspace(repo, name), "README.md"), []byte("fork\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := forkspace.WriteWorkerState(repo, "other", deadWorkerOf(bindTestFork(t, repo, "other"))); err != nil {
 				t.Fatal(err)
