@@ -4,7 +4,8 @@
 //   - subprojects: for a monorepo, the member project dirs whose .agent/tasks queues coop aggregates
 //     automatically, so you don't hand-maintain COOP_TASKS.
 //   - serve.ports: container ports coop publishes so a dev server running in the box is reachable from
-//     the host browser, each mapped to a stable host port.
+//     the host browser, each mapped to a stable host port. serve.command is that dev server, which
+//     `coop up --serve` runs in a box, and serve.watch the globs whose changes restart it.
 //   - box: the committed box policy and literal environment defaults every run in this repo
 //     inherits — applied below explicit user/runtime settings (box.Run overlays it).
 //   - gate: the revalidation checks `coop fork merge` runs in the box, one command or named checks
@@ -28,6 +29,7 @@ import (
 	"hash/crc32"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -181,9 +183,69 @@ type Route struct {
 	Include []string `yaml:"include"` // repo-relative docs to compile when a path matches
 }
 
-// Serve is the serving config: container ports to publish.
+// Serve is the serving config: container ports to publish, and the dev server `coop up --serve` runs.
 type Serve struct {
 	Ports []int `yaml:"ports"` // what your dev server listens on inside the box
+	// Command is the dev server, run in a box as `coop run -- <command>` would run it: split into words
+	// like gate:, never through a shell. An agent can edit it, so it only ever runs inside a box.
+	Command string `yaml:"command"`
+	// Watch is repo-relative globs (`*` within a folder, `**` across folders) whose changes restart
+	// Command under `coop up --serve --watch`.
+	Watch []string `yaml:"watch"`
+}
+
+// Bounds on serve: input. The command is shown on one line, and each watch glob is walked on the host
+// while the dev server runs.
+const (
+	maxServeCommandBytes = 4096
+	maxServeWatch        = 32
+)
+
+func (s *Serve) validate() error {
+	if strings.TrimSpace(s.Command) == "" && s.Command != "" {
+		return fmt.Errorf("%s: serve.command is empty; name the command that starts the dev server", File)
+	}
+	if strings.ContainsAny(s.Command, "\r\n\x00") {
+		return fmt.Errorf("%s: serve.command must be one line; for more, run a script or bash -c '...'", File)
+	}
+	if len(s.Command) > maxServeCommandBytes {
+		return fmt.Errorf("%s: serve.command is longer than %d bytes", File, maxServeCommandBytes)
+	}
+	if len(s.Watch) > 0 && s.Command == "" {
+		return fmt.Errorf("%s: serve.watch needs serve.command, the dev server it restarts", File)
+	}
+	if len(s.Watch) > maxServeWatch {
+		return fmt.Errorf("%s: serve.watch lists more than %d globs", File, maxServeWatch)
+	}
+	for i, glob := range s.Watch {
+		clean, ok := watchGlob(glob)
+		if !ok {
+			return fmt.Errorf("%s: serve.watch %q must be a relative glob inside the repo, such as config/*.json or .env.local", File, glob)
+		}
+		s.Watch[i] = clean
+	}
+	return nil
+}
+
+// watchGlob is glob in slash form when it names files inside the repository: relative, no `..`
+// folder, and each folder a pattern path.Match accepts.
+func watchGlob(glob string) (string, bool) {
+	if strings.TrimSpace(glob) != glob || glob == "" || strings.ContainsAny(glob, "\\\x00\r\n") || path.IsAbs(glob) {
+		return "", false
+	}
+	clean := path.Clean(glob)
+	if clean == "." {
+		return "", false
+	}
+	for _, segment := range strings.Split(clean, "/") {
+		if segment == ".." {
+			return "", false
+		}
+		if _, err := path.Match(segment, ""); err != nil {
+			return "", false
+		}
+	}
+	return clean, true
 }
 
 // Box is the committed per-repo box policy. Every field is optional; an unset field keeps the
@@ -401,6 +463,9 @@ func Parse(data []byte) (*Project, error) {
 		if port < 1 || port > 65535 {
 			return nil, fmt.Errorf("%s: serve port %d out of range (1-65535)", File, port)
 		}
+	}
+	if err := p.Serve.validate(); err != nil {
+		return nil, err
 	}
 	for i, sub := range p.Subprojects {
 		clean := filepath.Clean(sub)

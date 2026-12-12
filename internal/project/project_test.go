@@ -209,6 +209,38 @@ func TestLoadInvalid(t *testing.T) {
 	}
 }
 
+// serve.command is the dev server coop up --serve runs, and serve.watch the globs that restart it.
+func TestLoadServeCommandAndWatch(t *testing.T) {
+	p, err := Load(writeProject(t, "serve:\n  ports: [5173]\n  command: ./run serve --port 5173\n  watch: [./config//*.json, .env.local, 'src/**/*.graphql']\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Serve.Command != "./run serve --port 5173" || !slices.Equal(p.Serve.Watch, []string{"config/*.json", ".env.local", "src/**/*.graphql"}) {
+		t.Fatalf("serve = %+v", p.Serve)
+	}
+	for name, tc := range map[string]struct{ body, want string }{
+		"blank command":        {"serve:\n  command: '  '\n", "serve.command is empty"},
+		"multiline command":    {"serve:\n  command: |\n    one\n    two\n", "serve.command must be one line"},
+		"nul in command":       {"serve:\n  command: \"run\\0x\"\n", "serve.command must be one line"},
+		"long command":         {"serve:\n  command: " + strings.Repeat("x", maxServeCommandBytes+1) + "\n", "longer than 4096 bytes"},
+		"watch alone":          {"serve:\n  watch: [.env]\n", "serve.watch needs serve.command"},
+		"absolute watch":       {"serve:\n  command: x\n  watch: [/etc/passwd]\n", `serve.watch "/etc/passwd" must be a relative glob`},
+		"escaping watch":       {"serve:\n  command: x\n  watch: [config/../../secrets]\n", "must be a relative glob"},
+		"parent watch":         {"serve:\n  command: x\n  watch: ['../*']\n", "must be a relative glob"},
+		"whole repo watch":     {"serve:\n  command: x\n  watch: [.]\n", "must be a relative glob"},
+		"empty watch":          {"serve:\n  command: x\n  watch: ['']\n", "must be a relative glob"},
+		"bad pattern":          {"serve:\n  command: x\n  watch: ['config/[a']\n", "must be a relative glob"},
+		"backslash watch":      {"serve:\n  command: x\n  watch: ['config\\*.json']\n", "must be a relative glob"},
+		"too many watch":       {"serve:\n  command: x\n  watch: [" + strings.Repeat("a,", maxServeWatch) + "a]\n", "more than 32 globs"},
+		"padded watch glob":    {"serve:\n  command: x\n  watch: [' .env']\n", "must be a relative glob"},
+		"multiline watch glob": {"serve:\n  command: x\n  watch: [\"a\\nb\"]\n", "must be a relative glob"},
+	} {
+		if _, err := Load(writeProject(t, tc.body)); err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), File+": ") {
+			t.Errorf("%s: %v, want an error naming %s and %q", name, err, File, tc.want)
+		}
+	}
+}
+
 // box.memory and box.cpus take the forms COOP_MEMORY and COOP_CPUS take, the values below being
 // internal/config's own test values, since Docker refuses any other form only once the box is being
 // created. A refusal names the setting, the value and what to use instead.
