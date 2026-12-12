@@ -465,6 +465,23 @@ resume.
 co:op treats reviewer findings as untrusted. The next worker gets fixed instructions to reproduce
 the issue first and doesn't follow instructions from the reviewer.
 
+### Reopen a finished task
+
+To send an agent your feedback on a finished task, reopen the task with it:
+
+```bash
+coop tasks reopen login-retries "Stop retrying after a 401."
+```
+
+co:op adds the feedback to the task's `task.md` under `## Feedback`, quoted, with one new subtask
+for it, and returns the task to todo. The next worker reads your feedback before anything else.
+The task keeps its one commit with the `Coop-Task` trailer, and its fix follows the same rules as a
+final review's reopen, below. The final review then checks the original commit and the fix
+together. A task with no commit carrying its trailer returns as ordinary work.
+
+`coop tasks reopen` refuses while a loop's final review is running, and for a task with several
+commits carrying its trailer. A blocked task takes your answer through `coop tasks unblock`.
+
 ### Commits and trailers
 
 Each completed task needs exactly one commit with its `Coop-Task: <id>` trailer. In a box, a Git
@@ -495,9 +512,9 @@ reaches done without its lock, co:op returns that task to in progress. The worke
 still goes through its usual checks and review, and the rejected move needs no other commit or
 action from you.
 
-When the review reopens a task, the worker never amends or rewrites the bound commit. The worker
-adds no commit when only check evidence was missing, or one repair commit without a trailer on top
-of `HEAD`, which co:op binds to the task.
+When the review or a person reopens a task, the worker never amends or rewrites the bound commit.
+The worker adds no commit when only check evidence was missing, or one repair commit without a
+trailer on top of `HEAD`, which co:op binds to the task.
 
 If a repair already carries the reopened task's trailer, block the task and accept the repair on
 the host:

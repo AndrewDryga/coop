@@ -148,7 +148,7 @@ func earlierForkRefusal(rest []string, err error) error {
 // earlierForkVerbs are the commands that act on one task, with the word their refusal uses.
 var earlierForkVerbs = map[string]string{
 	"claim": "claim", "release": "release", "block": "block", "unblock": "unblock", "done": "complete",
-	"rm": "delete", "lease": "lease", "park": "park",
+	"rm": "delete", "lease": "lease", "park": "park", "reopen": "reopen",
 }
 
 func cmdTasksFolder(repo, root string, rest []string) (int, error) {
@@ -201,6 +201,8 @@ func cmdTasksFolder(repo, root string, rest []string) (int, error) {
 			fromFork:   fromFork,
 			project:    repo,
 		})
+	case "reopen":
+		return tasksFolderReopen(repo, root, args)
 	case "edit":
 		return tasksFolderEdit(root, args)
 	case "path":
@@ -217,7 +219,7 @@ func cmdTasksFolder(repo, root string, rest []string) (int, error) {
 // TasksVerbs are the canonical `coop tasks` subcommands (primary spellings, no aliases): the single
 // source for the unknown-subcommand suggester and isTasksSubcommand, so the two can't drift. `watch`
 // belongs here even though CmdTasks (not CmdTasksFolder) handles it — a mistype of it should suggest it.
-var TasksVerbs = []string{"ls", "lint", "add", "claim", "release", "lease", "block", "unblock", "park", "done", "edit", "watch", "queues", "path", "rm", "decisions"}
+var TasksVerbs = []string{"ls", "lint", "add", "claim", "release", "lease", "block", "unblock", "park", "done", "reopen", "edit", "watch", "queues", "path", "rm", "decisions"}
 
 // isTasksSubcommand reports whether s names a `coop tasks` subcommand. CmdTasks uses it to catch
 // `coop tasks --tasks <sub>`, where --tasks swallows the subcommand as a queue path.

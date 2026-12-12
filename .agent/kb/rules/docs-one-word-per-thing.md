@@ -4,7 +4,7 @@ description: one term for each thing across the README, docs, help text and mess
 scope: docs
 sources: [README.md, docs, MIGRATING.md, CONTRIBUTING.md, internal/cli/help.go, site/docs.html]
 check: none
-updated: 2026-12-01
+updated: 2026-12-12
 ---
 
 # Use one word for each thing, on every page
@@ -44,6 +44,7 @@ define it where a page first uses it, and use it the same way after that.
 | dry run | preview (the review API's patch preview keeps its name) |
 | 95% range | bound, confidence interval |
 | the overview (`site/docs.html`); a guide (the first-run pages) | "the guide" for the overview |
+| feedback (what a person writes when they reopen a task or rework a fork) | review comments, notes |
 
 **Why:** on 2026-12-01 the owner read `site/docs.html` line by line and stopped at each second word
 for one thing. About `claude:opus/xhigh`: "We should define a term how we call things like this and
@@ -61,6 +62,9 @@ client image) and four notations for a target.
 - A new term goes into this table in the same commit that introduces it.
 
 ## Changelog
+- 2026-12-12 — added "feedback" for what `coop tasks reopen` takes (task
+  2026-12-09-send-a-person-s-review-comments-to-an-agent-reop). Swept docs/ and help.go: no other
+  word names it yet.
 - 2026-12-01 — created from the owner's pass over `site/docs.html` and the docs pass after it (task
   `2026-12-01-polish-every-docs-page-to-the-owner-s-standard`). Swept README.md, docs/*.md,
   MIGRATING.md, CONTRIBUTING.md and `internal/cli/help.go` for every word in the right-hand column

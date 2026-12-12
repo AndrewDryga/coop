@@ -2,7 +2,7 @@
 name: task-state-is-the-folder
 description: a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 subsystem: tasks
-sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/tasks/completion_checklist.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh]
+sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/tasks/completion_checklist.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh, internal/tasks/reopen.go]
 updated: 2026-12-12
 ---
 A task is a folder, and its STATE is which directory it sits in: `00_todo/` `10_in_progress/`
@@ -78,6 +78,8 @@ A blocked task whose decision waits for an answer leaves 50_blocked/ only throug
 `coop tasks unblock` with the answer, `coop tasks done --force`, or `coop tasks done --from-fork`
 for a fork's task whose commit already landed. Claim, a plain `coop tasks done` and the box's
 `tasks_complete` all refuse it.
+A done task leaves 99_done/ on the host through a final review's verdict or a person's
+`coop tasks reopen <id> "<feedback>"`, which returns it to todo (`ReopenTask`); no box can do either.
 The host's plain `coop tasks done` closes a task nobody ever wrote (`neverWritten` in
 `internal/tasks/completion_checklist.go`): every checklist item is a template `<…>` placeholder,
 state.md is missing or still has template fields, and no commit carries its trailer. The command
@@ -100,6 +102,8 @@ Git status; task paths still append last so route reasons and scope ordering sta
   task (task 2026-12-11-make-coop-tasks-done-fast-when-the-archive-holds).
 - 2026-12-11 — a box's task tools refuse a task ID in another letter case (`FindTaskByID` calls
   `exactTask`; task 2026-12-11-check-that-a-box-s-task-lookup-on-macos-cannot-r).
+- 2026-12-12 — done → todo by a person through `coop tasks reopen` (task
+  2026-12-09-send-a-person-s-review-comments-to-an-agent-reop). Checked against reopen.go.
 - 2026-12-11 — a whole ID is looked up in its task's own folders before any whole read, with the
   letter case checked against the state folder's listing (task
   2026-12-11-make-one-task-commands-fast-when-the-archive-hol). Checked cmd.go, queue.go, dir.go,

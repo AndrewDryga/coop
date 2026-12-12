@@ -119,6 +119,11 @@ header comment says exactly this, so the reminder travels with the task.
 A subtask is a `- [ ]` line; `[x]` marks it done and `coop tasks` shows the count. Lines inside
 fenced code blocks don't count, so you can paste examples freely.
 
+A task a person reopened with `coop tasks reopen <id> "<feedback>"` carries a `## Feedback` section
+just before `## Subtasks`: one round per reopen, newest last, every line of the person's words quoted
+with `> ` so they can't add subtasks or sections. Each round adds one `Address feedback round <n>`
+subtask, so the task can't close again with the round unanswered.
+
 The loop takes todo tasks in folder order. To move one ahead or back, add `priority: high` or
 `priority: low` to its frontmatter; a task without the field is `normal`, and `coop tasks lint`
 rejects any other value.

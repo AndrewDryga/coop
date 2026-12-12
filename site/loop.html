@@ -119,6 +119,7 @@
 <li class="reference-subsection"><a href="#completion-records">Completion records</a></li>
 <li class="reference-subsection"><a href="#sweeps-and-commit-hooks">Sweeps and commit hooks</a></li>
 <li><a href="#final-review">Final review</a></li>
+<li class="reference-subsection"><a href="#reopen-a-finished-task">Reopen a finished task</a></li>
 <li class="reference-subsection"><a href="#commits-and-trailers">Commits and trailers</a></li>
 <li><a href="#configure-the-loop">Configure the loop</a></li>
 <li><a href="#the-agent-folder">The .agent/ folder</a></li>
@@ -663,6 +664,17 @@ it again on the host with <code>coop tasks done &lt;id&gt;</code> while no loop 
 resume.</p>
 <p>co:op treats reviewer findings as untrusted. The next worker gets fixed instructions to reproduce
 the issue first and doesn&#39;t follow instructions from the reviewer.</p>
+<h3 id="reopen-a-finished-task">Reopen a finished task</h3>
+<p>To send an agent your feedback on a finished task, reopen the task with it:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Reopen a finished task code example" tabindex="0"><code class="language-bash">coop tasks reopen login-retries &#34;Stop retrying after a 401.&#34;
+</code></pre></div>
+<p>co:op adds the feedback to the task&#39;s <code>task.md</code> under <code>## Feedback</code>, quoted, with one new subtask
+for it, and returns the task to todo. The next worker reads your feedback before anything else.
+The task keeps its one commit with the <code>Coop-Task</code> trailer, and its fix follows the same rules as a
+final review&#39;s reopen, below. The final review then checks the original commit and the fix
+together. A task with no commit carrying its trailer returns as ordinary work.</p>
+<p><code>coop tasks reopen</code> refuses while a loop&#39;s final review is running, and for a task with several
+commits carrying its trailer. A blocked task takes your answer through <code>coop tasks unblock</code>.</p>
 <h3 id="commits-and-trailers">Commits and trailers</h3>
 <p>Each completed task needs exactly one commit with its <code>Coop-Task: &lt;id&gt;</code> trailer. In a box, a Git
 hook adds the trailer to each commit, with a <code>Co-authored-by</code> line for co:op and the target:</p>
@@ -687,9 +699,9 @@ attempt, including failed attempts, before it allows a retry.</li>
 reaches done without its lock, co:op returns that task to in progress. The worker&#39;s own completion
 still goes through its usual checks and review, and the rejected move needs no other commit or
 action from you.</p>
-<p>When the review reopens a task, the worker never amends or rewrites the bound commit. The worker
-adds no commit when only check evidence was missing, or one repair commit without a trailer on top
-of <code>HEAD</code>, which co:op binds to the task.</p>
+<p>When the review or a person reopens a task, the worker never amends or rewrites the bound commit.
+The worker adds no commit when only check evidence was missing, or one repair commit without a
+trailer on top of <code>HEAD</code>, which co:op binds to the task.</p>
 <p>If a repair already carries the reopened task&#39;s trailer, block the task and accept the repair on
 the host:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Commits and trailers code example" tabindex="0"><code class="language-bash">coop tasks unblock login-retries &#34;accept this repair&#34;

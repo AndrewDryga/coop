@@ -426,11 +426,12 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 		}
 		return 0, nil
 	}
-	if sub == "done" {
+	if sub == "done" || sub == "reopen" {
 		// completeTrustedTask's audit-reopen branch validates against HEAD and consumes authority
 		// operations later — this host-driven completion path takes the same ref-authority lock as
 		// the work loop's own validate→consume window, so `coop tasks done` can never land mid-loop
-		// (and a running loop can never make this refuse by moving HEAD underneath it).
+		// (and a running loop can never make this refuse by moving HEAD underneath it). A reopen
+		// captures its review authority from HEAD, so it takes the same lock.
 		release, lockErr := LockRefAuthority(cfg, repo)
 		if lockErr != nil {
 			return -1, fmt.Errorf("acquire ref authority for %s: %w", repo, lockErr)
@@ -449,7 +450,7 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 			return tasksLintAll(repo, rels)
 		case "decisions":
 			return tasksDecisionsAll(repo, rels, rest[1:])
-		case "claim", "release", "lease", "block", "unblock", "park", "done", "edit", "path", "rm":
+		case "claim", "release", "lease", "block", "unblock", "park", "done", "reopen", "edit", "path", "rm":
 			return tasksAcrossQueues(repo, rels, sub, rest)
 		case "":
 			return tasksListAll(repo, rels, nil)

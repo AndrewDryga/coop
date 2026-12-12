@@ -132,6 +132,7 @@
 <li><a href="#coop-tasks-unblock-record-a-decision-and-return-a-task-to-todo">coop tasks unblock</a></li>
 <li><a href="#coop-tasks-park-set-a-todo-or-blocked-task-aside-in-the-backlog">coop tasks park</a></li>
 <li><a href="#coop-tasks-done-move-completed-work-to-the-archive">coop tasks done</a></li>
+<li><a href="#coop-tasks-reopen-return-a-done-task-to-todo-with-your-feedback">coop tasks reopen</a></li>
 <li><a href="#coop-tasks-edit-set-a-tasks-priority-and-labels">coop tasks edit</a></li>
 <li><a href="#coop-tasks-path-print-a-tasks-folder-path">coop tasks path</a></li>
 <li><a href="#coop-tasks-queues-print-task-queue-paths">coop tasks queues</a></li>
@@ -693,6 +694,7 @@ WORK
   unblock &lt;id&gt; [&#34;&lt;answer&gt;&#34;]  record a decision and return the task to todo
   park &lt;id&gt; [&#34;&lt;reason&gt;&#34;]     set a todo or blocked task aside in the backlog
   done &lt;id&gt;                  move completed work to the archive
+  reopen &lt;id&gt; &#34;&lt;feedback&gt;&#34;   return a done task to todo with your feedback
   edit &lt;id&gt;                  set a task&#39;s priority and labels
 
 REVIEW
@@ -943,7 +945,27 @@ OPTIONS
   at a terminal.
 
 EXAMPLES
-  coop tasks done login-retries</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-edit-set-a-tasks-priority-and-labels"><h2>coop tasks edit: set a task&#39;s priority and labels</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks edit: set a task&#39;s priority and labels code example" tabindex="0"><code>Usage: coop tasks edit &lt;id&gt; [--tasks &lt;path&gt;]... [&lt;options&gt;]
+  coop tasks done login-retries</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-reopen-return-a-done-task-to-todo-with-your-feedback"><h2>coop tasks reopen: return a done task to todo with your feedback</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks reopen: return a done task to todo with your feedback code example" tabindex="0"><code>Usage: coop tasks reopen &lt;id&gt; &#34;&lt;feedback&gt;&#34; [--tasks &lt;path&gt;]... [--json]
+
+OPTIONS
+  --json  print the reopened task as JSON
+
+  Coop adds your feedback to task.md as the next round, quoted, with one
+  new checklist item for it. The next worker reads it before anything else.
+  The task returns to todo, for whichever loop or agent takes it next.
+
+  When one commit on this branch carries the task&#39;s Coop-Task trailer, the
+  task keeps it. Its fix is one more commit without the trailer, or none when
+  the feedback asks only for a check or an answer. The final review checks
+  both commits.
+
+  A blocked task takes your answer instead: coop tasks unblock.
+  Coop refuses while a loop&#39;s final review is running, and for a task with
+  several commits carrying its trailer.
+
+EXAMPLES
+  coop tasks reopen login-retries &#34;Stop retrying after a 401.&#34;
+  coop tasks reopen login-retries &#34;$(cat review.md)&#34; --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-edit-set-a-tasks-priority-and-labels"><h2>coop tasks edit: set a task&#39;s priority and labels</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks edit: set a task&#39;s priority and labels code example" tabindex="0"><code>Usage: coop tasks edit &lt;id&gt; [--tasks &lt;path&gt;]... [&lt;options&gt;]
 
 OPTIONS
   --priority &lt;level&gt;  high, normal or low; normal removes the priority line

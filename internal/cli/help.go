@@ -261,7 +261,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"login", "credentials", "credentials default", "credentials rm", "credentials account", "credentials transfer",
 	"models", "usage", "presets init", "presets",
 	"tasks", "tasks ls", "tasks add", "tasks claim", "tasks release", "tasks lease",
-	"tasks block", "tasks unblock", "tasks park", "tasks done", "tasks edit", "tasks path", "tasks queues",
+	"tasks block", "tasks unblock", "tasks park", "tasks done", "tasks reopen", "tasks edit", "tasks path", "tasks queues",
 	"tasks decisions", "tasks lint", "tasks rm", "tasks watch",
 	"backlog", "backlog ls", "backlog add", "backlog promote", "backlog rm",
 	"context", "loop", "stop",
@@ -1042,6 +1042,7 @@ WORK
   unblock <id> ["<answer>"]  record a decision and return the task to todo
   park <id> ["<reason>"]     set a todo or blocked task aside in the backlog
   done <id>                  move completed work to the archive
+  reopen <id> "<feedback>"   return a done task to todo with your feedback
   edit <id>                  set a task's priority and labels
 
 REVIEW
@@ -1329,6 +1330,30 @@ OPTIONS
 
 EXAMPLES
   coop tasks done login-retries`,
+
+	"tasks reopen": `coop tasks reopen: return a done task to todo with your feedback
+
+Usage: coop tasks reopen <id> "<feedback>" [--tasks <path>]... [--json]
+
+OPTIONS
+  --json  print the reopened task as JSON
+
+  Coop adds your feedback to task.md as the next round, quoted, with one
+  new checklist item for it. The next worker reads it before anything else.
+  The task returns to todo, for whichever loop or agent takes it next.
+
+  When one commit on this branch carries the task's Coop-Task trailer, the
+  task keeps it. Its fix is one more commit without the trailer, or none when
+  the feedback asks only for a check or an answer. The final review checks
+  both commits.
+
+  A blocked task takes your answer instead: coop tasks unblock.
+  Coop refuses while a loop's final review is running, and for a task with
+  several commits carrying its trailer.
+
+EXAMPLES
+  coop tasks reopen login-retries "Stop retrying after a 401."
+  coop tasks reopen login-retries "$(cat review.md)" --json`,
 
 	"tasks edit": `coop tasks edit: set a task's priority and labels
 

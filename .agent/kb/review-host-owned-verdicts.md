@@ -2,8 +2,8 @@
 name: review-host-owned-verdicts
 description: reviews report bounded evidence; Coop alone applies validated task lifecycle changes
 subsystem: box
-sources: [internal/loop/prompts.go, internal/loop/changes_test.go, internal/tasks/tagged_repair.go, internal/tasks/tagged_repair_review_test.go, internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
-updated: 2026-12-04
+sources: [internal/tasks/reopen.go, internal/tasks/feedback.go, internal/loop/prompts.go, internal/loop/changes_test.go, internal/tasks/tagged_repair.go, internal/tasks/tagged_repair_review_test.go, internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
+updated: 2026-12-12
 ---
 
 `between`, `signoff`, and `verify` default to `writes: tasks`. The name is retained for
@@ -204,7 +204,19 @@ content its round recorded, every commit in the subject's review range up to HEA
 never clears a commit that changed after signoff, an untrailered repair included; that task goes
 back to signoff. They never derive authority by scanning historical archives.
 
+A person's `coop tasks reopen` (`ReopenTask`, internal/tasks/reopen.go) takes the same path as a
+review's verdict: `PrepareReviewReopen` with no finding, then one `MoveTrustedTasksFromDoneWith`
+move to todo, not in progress, since no loop holds it. The record's `Feedback` field is the
+SHA-256 of the feedback round, whose text lives in a host-only `<key>.feedback.json` beside it
+(internal/tasks/feedback.go); task.md gets the words quoted, so a box that edits task.md never
+changes what the prompt quotes. With no finding, the dispute rule never fires on a person's words.
+A task no commit binds returns with no record, as ordinary work; one with two bindings is refused.
+The move snapshots task.md too, and a failure restores the feedback record with everything else.
+
 ## Changelog
+- 2026-12-12 — a person's `coop tasks reopen` and its feedback record (task
+  2026-12-09-send-a-person-s-review-comments-to-an-agent-reop). Checked against reopen.go,
+  feedback.go, lease.go and review_dispute.go.
 - 2026-12-04 — Ordinary review reopens now deliver bounded full findings to the repair worker.
 
 - 2026-11-29 — signing also transports inert pending tagged-repair anchors; tested both interrupted
