@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -31,7 +32,7 @@ import (
 // The producer joins at one fixed address, the last of the subnet, which Docker never hands out by
 // itself (the network's ip-range is the lower half), so a filtered consumer's grant and its
 // COOP_FORWARD name an address that outlives a producer restart. Both sides make the network the
-// first time they need it, and `coop down` removes the empty ones.
+// first time they need it, and `coop down` removes the empty ones that no launch holds (usesLock).
 
 const (
 	labelUsesConsumer = "coop.uses.consumer" // sha256 of the consumer's checkout, never the path itself
@@ -41,6 +42,8 @@ const (
 	// usesProducerAlias names the producer on its network for a person reading docker network inspect.
 	// Coop connects by address: a filtered box resolves names only through its gateway.
 	usesProducerAlias = "coop-producer"
+	usesNetworkPrefix = "coop-uses-"
+	usesProbePrefix   = "coop-uses-probe-"
 )
 
 // usesDocker is the runtime surface the uses: networks need. *runtime.Docker has it; a filtered
@@ -61,7 +64,7 @@ func usesKey(path string) string {
 // usesNetworkName is the pair's network.
 func usesNetworkName(consumer, producer string) string {
 	sum := sha256.Sum256([]byte(consumer + "\x00" + producer))
-	return "coop-uses-" + hex.EncodeToString(sum[:8])
+	return usesNetworkPrefix + hex.EncodeToString(sum[:8])
 }
 
 func usesLabels(consumer, producer string) map[string]string {
@@ -120,10 +123,34 @@ func ensureUsesNetwork(ctx context.Context, d usesDocker, consumer, producer str
 	}
 }
 
+// usesLock takes a lock file in Coop's uses: state. A launch holds a pair network's lock shared from
+// planning the network until its box ends, and coop down takes it exclusive without waiting, so it
+// never removes a network a launch is about to join. "probe" makes the throwaway networks one at a
+// time. A lock ends with its process, so a crash leaves none held.
+func usesLock(ctx context.Context, name string, exclusive, wait bool) (*os.File, error) {
+	state, err := config.StateHome()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(state, "coop", "uses", "networks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return filesystemControllerLock(ctx, filepath.Join(dir, name+".lock"), exclusive, wait)
+}
+
 // freeUsesSubnet is a subnet Docker would give a new network now, found by making one and removing
 // it again.
 func freeUsesSubnet(ctx context.Context, d usesDocker) (netip.Prefix, error) {
-	probe := "coop-uses-probe-" + randid.Hex(8)
+	lock, err := usesLock(ctx, "probe", true, true)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	defer lock.Close()
+	if err := removeUsesProbes(ctx, d); err != nil {
+		return netip.Prefix{}, err
+	}
+	probe := usesProbePrefix + randid.Hex(8)
 	if err := d.CreateIsolatedNetwork(ctx, probe, netip.Prefix{}, netip.Prefix{}, map[string]string{labelUsesProbe: "1"}); err != nil {
 		return netip.Prefix{}, err
 	}
@@ -142,10 +169,27 @@ func freeUsesSubnet(ctx context.Context, d usesDocker) (netip.Prefix, error) {
 	return networks[i].Subnets[0], nil
 }
 
-// readUsesNetwork accepts an existing network only as Coop makes it: internal, the host given no
-// address, one subnet whose lower half is all Docker hands out, and this pair's labels.
+// removeUsesProbes removes the throwaway networks a launch that stopped mid-probe left behind, each
+// holding a subnet. The caller holds the probe lock, so no probe found here is in use. One Docker
+// will not remove stays, as it does not stop a new probe.
+func removeUsesProbes(ctx context.Context, d usesDocker) error {
+	networks, err := d.Networks(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range networks {
+		if n.Labels[labelUsesProbe] == "1" && strings.HasPrefix(n.Name, usesProbePrefix) {
+			_ = d.RemoveNetwork(ctx, n.Name)
+		}
+	}
+	return nil
+}
+
+// readUsesNetwork accepts an existing network only as Coop makes it: an internal IPv4-only bridge,
+// the host given no address, one subnet whose lower half is all Docker hands out, and this pair's
+// labels.
 func readUsesNetwork(n runtime.DockerNetwork, labels map[string]string) (usesNetwork, error) {
-	if !n.Internal || !n.IsolatedGateway || len(n.Subnets) != 1 || n.Subnets[0].Bits() > 29 ||
+	if n.Driver != "bridge" || n.IPv6 || !n.Internal || !n.IsolatedGateway || len(n.Subnets) != 1 || n.Subnets[0].Bits() > 29 ||
 		!slices.Equal(n.IPRanges, []netip.Prefix{usesIPRange(n.Subnets[0])}) ||
 		n.Labels[labelUsesConsumer] != labels[labelUsesConsumer] || n.Labels[labelUsesProducer] != labels[labelUsesProducer] {
 		return usesNetwork{}, fmt.Errorf("network %s is not one Coop made for uses:; remove it with docker network rm %s", n.Name, n.Name)
@@ -154,10 +198,12 @@ func readUsesNetwork(n runtime.DockerNetwork, labels map[string]string) (usesNet
 }
 
 // usesLinks are the pair networks one box joins: as a consumer, to reach its producers, and as a
-// producer, to serve its consumers at its fixed address.
+// producer, to serve its consumers at its fixed address. locks are each network's shared lock
+// (usesLock), which release lets go once the box has ended.
 type usesLinks struct {
 	consumes []usesConsumerLink
 	serves   []usesServedLink
+	locks    []*os.File
 }
 
 type usesConsumerLink struct {
@@ -173,19 +219,39 @@ type usesServedLink struct {
 
 func (l usesLinks) empty() bool { return len(l.consumes) == 0 && len(l.serves) == 0 }
 
+// release lets coop down remove the networks again. The box's owner calls it once the box has ended.
+func (l usesLinks) release() {
+	for _, lock := range l.locks {
+		_ = lock.Close()
+	}
+}
+
 // planUsesLinks makes the networks this box joins: one to each producer env reaches, and, when
 // this box serves ports on their stable host ports itself (served), so it is the dev server the
 // host browser reaches, one to each consumer whose approval maps them. producer is this box's own
 // checkout. A network it cannot make is a warning: the box starts without that reach, as it does
-// when uses: cannot resolve.
+// when uses: cannot resolve. The caller releases the links once the box has ended.
 func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, producer string, served []int) usesLinks {
 	var links usesLinks
+	ensure := func(consumer, producer string) (usesNetwork, error) {
+		lock, err := usesLock(ctx, usesNetworkName(consumer, producer), false, true)
+		if err != nil {
+			return usesNetwork{}, err
+		}
+		network, err := ensureUsesNetwork(ctx, d, consumer, producer)
+		if err != nil {
+			_ = lock.Close()
+			return usesNetwork{}, err
+		}
+		links.locks = append(links.locks, lock)
+		return network, nil
+	}
 	for _, reach := range env.Reach {
 		if len(links.consumes) == networkgateway.MaxUsesRoutes {
 			ui.Warn("uses.%s: a box reaches at most %d dev servers, so this box can't reach this one", reach.Name, networkgateway.MaxUsesRoutes)
 			continue
 		}
-		network, err := ensureUsesNetwork(ctx, d, env.Consumer, reach.Producer)
+		network, err := ensure(env.Consumer, reach.Producer)
 		if err != nil {
 			ui.Warn("uses.%s: this box can't reach its dev server: %s", reach.Name, ui.SafeInline(firstErrorLine(err)))
 			continue
@@ -208,7 +274,7 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 	for _, c := range consumers {
 		var ports []int
 		for _, port := range served {
-			if slices.Contains(c.hostPorts, project.HostPort(producer, port)) {
+			if slices.Contains(c.servePorts, port) && slices.Contains(c.hostPorts, project.HostPort(producer, port)) {
 				ports = append(ports, port)
 			}
 		}
@@ -219,7 +285,7 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 			ui.Warn("uses: a box serves at most %d projects that use it, so %s can't reach this box", networkgateway.MaxUsesRoutes, ui.SafeInline(c.path))
 			continue
 		}
-		network, err := ensureUsesNetwork(ctx, d, c.path, producer)
+		network, err := ensure(c.path, producer)
 		if err != nil {
 			ui.Warn("uses: %s can't reach this box: %s", ui.SafeInline(c.path), ui.SafeInline(firstErrorLine(err)))
 			continue
@@ -231,35 +297,103 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 
 // attach joins the box's network namespace to each network through connect: at the fixed address
 // to serve consumers, at a Docker-picked one to reach a producer. Each network is joined once: two
-// dependencies can name one producer, and a project can use itself. A join that fails is a warning;
-// the box runs without that reach.
-func (l usesLinks) attach(connect func(network string, address netip.Addr, aliases ...string) error) {
-	joined := map[string]bool{}
-	for _, link := range l.serves {
-		if joined[link.network.name] {
-			continue
+// dependencies can name one producer, and a project can use itself. It returns the joins that
+// failed.
+func (l usesLinks) attach(connect func(network string, address netip.Addr, aliases ...string) error) []error {
+	var failed []error
+	for _, join := range l.joins() {
+		if join.dependency == "" {
+			if err := connect(join.network.name, join.network.producer(), usesProducerAlias); err != nil {
+				failed = append(failed, fmt.Errorf("uses: a project that uses this one can't reach this box: network %s: %w", join.network.name, err))
+			}
+		} else if err := connect(join.network.name, netip.Addr{}); err != nil {
+			failed = append(failed, fmt.Errorf("uses.%s: this box can't reach its dev server: network %s: %w", join.dependency, join.network.name, err))
 		}
-		joined[link.network.name] = true
-		if err := connect(link.network.name, link.network.producer(), usesProducerAlias); err != nil {
-			ui.Warn("uses: a project that uses this one can't reach this box: %s", ui.SafeInline(firstErrorLine(err)))
+	}
+	return failed
+}
+
+// usesJoin is one network a box joins: to reach the dependency it names, or, with none, to serve
+// the consumer at the producer's fixed address.
+type usesJoin struct {
+	network    usesNetwork
+	dependency string
+}
+
+// joins are the distinct networks the box joins, each once and serving first, so a project that
+// uses itself joins its own pair network at the producer's fixed address.
+func (l usesLinks) joins() []usesJoin {
+	var out []usesJoin
+	seen := map[string]bool{}
+	for _, link := range l.serves {
+		if !seen[link.network.name] {
+			seen[link.network.name] = true
+			out = append(out, usesJoin{network: link.network})
 		}
 	}
 	for _, link := range l.consumes {
-		if joined[link.network.name] {
-			continue
+		if !seen[link.network.name] {
+			seen[link.network.name] = true
+			out = append(out, usesJoin{network: link.network, dependency: link.name})
 		}
-		joined[link.network.name] = true
-		if err := connect(link.network.name, netip.Addr{}); err != nil {
-			ui.Warn("uses.%s: this box can't reach its dev server: %s", link.name, ui.SafeInline(firstErrorLine(err)))
-		}
+	}
+	return out
+}
+
+// usesConnector joins a container to a network; *runtime.Docker is one.
+type usesConnector interface {
+	ConnectNetworkAt(context.Context, string, runtime.DockerRef, netip.Addr, ...string) error
+}
+
+// join attaches the container ref, which owns an open box's network namespace, through d. A join
+// that fails is a warning: an open box has no rule a missing network could bypass, and runs
+// without that reach.
+func (l usesLinks) join(ctx context.Context, d usesConnector, ref runtime.DockerRef) {
+	for _, err := range l.attach(func(network string, address netip.Addr, aliases ...string) error {
+		return d.ConnectNetworkAt(ctx, network, ref, address, aliases...)
+	}) {
+		ui.Warn("%s", ui.SafeInline(firstErrorLine(err)))
 	}
 }
 
-// join attaches the container ref, which owns its box's network namespace, through d.
-func (l usesLinks) join(ctx context.Context, d *runtime.Docker, ref runtime.DockerRef) {
-	l.attach(func(network string, address netip.Addr, aliases ...string) error {
-		return d.ConnectNetworkAt(ctx, network, ref, address, aliases...)
-	})
+// usesJoined is the runtime surface verifyJoined reads.
+type usesJoined interface {
+	Networks(context.Context) ([]runtime.DockerNetwork, error)
+	NetworkMembers(context.Context, string) (map[string]netip.Addr, error)
+}
+
+// verifyJoined confirms that container id sits on each network at an address of the subnet this
+// launch planned, and that the network still has exactly that subnet. A filtered box's gateway
+// admits the uses: addresses ahead of its protected drop, so a network that was removed, or made
+// again with another subnet, between the plan and the join would send those packets out of the
+// box's default route instead. Membership is read first: Docker removes no network a container is
+// on, so the inventory read after it shows the network the box joined.
+func (l usesLinks) verifyJoined(ctx context.Context, d usesJoined, id string) error {
+	joins := l.joins()
+	if len(joins) == 0 {
+		return nil
+	}
+	for _, join := range joins {
+		members, err := d.NetworkMembers(ctx, join.network.name)
+		if err != nil {
+			return err
+		}
+		address, joined := members[id]
+		if !joined || !join.network.subnet.Contains(address) || join.dependency == "" && address != join.network.producer() {
+			return fmt.Errorf("this box is not on network %s at an address it planned", join.network.name)
+		}
+	}
+	networks, err := d.Networks(ctx)
+	if err != nil {
+		return err
+	}
+	for _, join := range joins {
+		i := slices.IndexFunc(networks, func(n runtime.DockerNetwork) bool { return n.Name == join.network.name })
+		if i < 0 || networks[i].IPv6 || !slices.Equal(networks[i].Subnets, []netip.Prefix{join.network.subnet}) {
+			return fmt.Errorf("network %s is not the one this box planned to join", join.network.name)
+		}
+	}
+	return nil
 }
 
 // usesBoxRef names a box `docker run` starts, so attachWhenRunning joins that box and no other.
@@ -271,9 +405,9 @@ func usesBoxRef() (ref runtime.DockerRef, args []string) {
 }
 
 // routes are a filtered box's gateway routes (networkgateway.UsesRoute): to each producer's fixed
-// address on the container ports its approval maps, and from each consumer's network to the serve
-// ports its approval maps. Port 53 to a producer is left out: the gateway sends every port 53 to its
-// own resolver.
+// address on the container ports its approval maps, and from the half of each consumer's network
+// Docker hands out (where every consumer box is) to the serve ports its approval maps. Port 53 to a
+// producer is left out: the gateway sends every port 53 to its own resolver.
 func (l usesLinks) routes() (producers, consumers []networkgateway.UsesRoute) {
 	add := func(routes []networkgateway.UsesRoute, network netip.Prefix, ports []int) []networkgateway.UsesRoute {
 		i := slices.IndexFunc(routes, func(route networkgateway.UsesRoute) bool { return route.Network == network })
@@ -300,16 +434,23 @@ func (l usesLinks) routes() (producers, consumers []networkgateway.UsesRoute) {
 		producers = add(producers, netip.PrefixFrom(link.network.producer(), 32), ports)
 	}
 	for _, link := range l.serves {
-		consumers = add(consumers, link.network.subnet, link.ports)
+		consumers = add(consumers, usesIPRange(link.network.subnet), link.ports)
 	}
 	return producers, consumers
 }
 
+// usesStartWait is how long attachWhenRunning waits for Docker to report the box running.
+var usesStartWait = 2 * time.Minute
+
 // attachWhenRunning joins a box `docker run` starts to its networks once Docker reports it running:
 // that box has no step between its create and its start to join them in. The box is named ref by
-// its run, so this finds that box and no other. stop ends the wait and returns once it has.
-func (l usesLinks) attachWhenRunning(ctx context.Context, d *runtime.Docker, ref runtime.DockerRef) (stop func()) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+// its run, so this finds that box and no other. stop ends the wait and returns once it has; a box
+// still not running when the wait runs out is warned about, as it can't reach its dev servers.
+func (l usesLinks) attachWhenRunning(ctx context.Context, d interface {
+	usesConnector
+	InspectContainer(context.Context, runtime.DockerRef) (runtime.DockerContainer, bool, error)
+}, ref runtime.DockerRef) (stop func()) {
+	ctx, cancel := context.WithTimeout(ctx, usesStartWait)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -323,6 +464,9 @@ func (l usesLinks) attachWhenRunning(ctx context.Context, d *runtime.Docker, ref
 			}
 			select {
 			case <-ctx.Done():
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					ui.Warn("uses: Docker did not report the box running within %s, so it did not join the networks to other projects' dev servers", usesStartWait)
+				}
 				return
 			case <-tick.C:
 			}
@@ -332,15 +476,20 @@ func (l usesLinks) attachWhenRunning(ctx context.Context, d *runtime.Docker, ref
 }
 
 // forwards are the COOP_FORWARD entries for the producers this box reaches: localhost:<host port>
-// in the box goes to the producer's port at its fixed address, the URL the host browser uses.
+// in the box goes to the producer's port at its fixed address, the URL the host browser uses. They
+// name exactly the ports routes() grants a filtered box, so no forward points at a port the gateway
+// sends elsewhere, such as 53.
 func (l usesLinks) forwards() []string {
+	producers, _ := l.routes()
 	var out []string
 	seen := map[int]bool{}
 	for _, link := range l.consumes {
+		address := link.network.producer()
+		i := slices.IndexFunc(producers, func(route networkgateway.UsesRoute) bool { return route.Network.Addr() == address })
 		for _, port := range link.ports {
-			if !seen[port.HostPort] {
+			if i >= 0 && slices.Contains(producers[i].Ports, port.Port) && !seen[port.HostPort] {
 				seen[port.HostPort] = true
-				out = append(out, fmt.Sprintf("%d:%s:%d", port.HostPort, link.network.producer(), port.Port))
+				out = append(out, fmt.Sprintf("%d:%s:%d", port.HostPort, address, port.Port))
 			}
 		}
 	}
@@ -357,10 +506,11 @@ func (l usesLinks) reached() []string {
 }
 
 // usesConsumer is a checkout on this computer whose approved uses: name a producer, with the host
-// ports that approval maps.
+// ports that approval maps and the producer's own ports behind them.
 type usesConsumer struct {
-	path      string
-	hostPorts []int
+	path       string
+	hostPorts  []int
+	servePorts []int
 }
 
 // usesConsumersOf reads every consumer's approval on this computer for the ones that resolve to
@@ -386,28 +536,51 @@ func usesConsumersOf(producer string) ([]usesConsumer, error) {
 		}
 		for _, grant := range *record.Approved {
 			if grant.Location == producer && len(grant.Ports) > 0 {
-				out = append(out, usesConsumer{path: record.Path, hostPorts: grant.Ports})
+				out = append(out, usesConsumer{path: record.Path, hostPorts: grant.Ports, servePorts: grant.ServePorts})
 			}
 		}
 	}
 	return out, nil
 }
 
-// RemoveUsesNetworks removes this checkout's pair networks, as consumer or producer, that nothing is
-// attached to. Docker refuses one a box still uses, and that box keeps it.
+// RemoveUsesNetworks removes this checkout's pair networks, as consumer or producer, that no box is
+// on and no launch holds, and the throwaway networks a stopped probe left behind.
 func RemoveUsesNetworks(ctx context.Context, rt runtime.Runtime, repo string) {
 	if !rt.IsDocker() {
 		return
 	}
-	for _, label := range []string{labelUsesConsumer, labelUsesProducer} {
-		networks, err := rt.Networks(ctx, []string{"label=" + label + "=" + usesKey(repo)})
+	endpoint, daemon := rt.ComposeBinding()
+	d, err := runtime.BindDockerForSetup(ctx, rt, endpoint, daemon)
+	if err != nil {
+		return
+	}
+	defer d.Close()
+	removeUsesNetworks(ctx, d, repo)
+}
+
+func removeUsesNetworks(ctx context.Context, d usesDocker, repo string) {
+	if lock, err := usesLock(ctx, "probe", true, true); err == nil {
+		_ = removeUsesProbes(ctx, d)
+		_ = lock.Close()
+	}
+	networks, err := d.Networks(ctx)
+	if err != nil {
+		return
+	}
+	key := usesKey(repo)
+	for _, n := range networks {
+		if n.Labels[labelUsesConsumer] != key && n.Labels[labelUsesProducer] != key || !strings.HasPrefix(n.Name, usesNetworkPrefix) {
+			continue
+		}
+		// A launch holds the lock from planning the network until its box ends: one about to join
+		// has no member yet, and keeps its network.
+		lock, err := usesLock(ctx, n.Name, true, false)
 		if err != nil {
 			continue
 		}
-		for _, network := range networks {
-			if ids, err := rt.ContainerIDsOnNetwork(ctx, network); err == nil && len(ids) == 0 {
-				_ = rt.RemoveNetwork(ctx, network.ID)
-			}
+		if members, err := d.NetworkMembers(ctx, n.Name); err == nil && len(members) == 0 {
+			_ = d.RemoveNetwork(ctx, n.Name)
 		}
+		_ = lock.Close()
 	}
 }

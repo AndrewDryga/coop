@@ -582,23 +582,35 @@ reaches it over a private network, not through your computer, and needs no rule 
 dependencies you approved with `coop approve` are the grant.
 
 co:op makes one internal Docker network for each pair of projects, the consumer and the producer.
-Docker gives your computer no address on it and it has no route to the internet, so it needs
-Docker Engine 28 or later. Only two kinds of box join it: the consumer's boxes, and the producer's
-box that holds the producer's [stable serve ports](box.md#dev-servers-in-your-browser), such as the
-one `coop up --serve` runs, which joins at a fixed address. No other project's box and no Compose
-service is on it.
+Docker gives your computer no address on it, and it has no route to the internet and no IPv6, so
+it needs Docker Engine 28 or later. Only two kinds of box join it: the consumer's boxes, and the
+producer's box that holds the producer's [stable serve ports](box.md#dev-servers-in-your-browser),
+such as the one `coop up --serve` runs, which joins at a fixed address. No other project's box and
+no Compose service is on it.
 
 On that network, a filtered box allows only what the approved dependencies name:
 
 - A consumer's box may connect to the producer's address on the container ports the consumer's
   variables name, and nowhere else on the network. Replies come back only on those connections.
-- A producer's box accepts connections from the network only on those same serve ports, and may
-  not open a connection into the network.
+- A producer's box accepts connections from the consumers' addresses only on those same serve
+  ports, and may not open a connection into the network.
 
 The box joins the network after the gateway's rules are in place, and the network's subnet is in
-the box's protected ranges, so these two rules are the only way across it. With open networking,
-a producer's box accepts connections on every port it listens on, as it does from any container on
-Docker's default network; run the producer filtered to limit it to the mapped ports.
+the box's protected ranges, so these two rules are the only way across it. A filtered box that
+can't join the network as planned doesn't start: without the network, its connections to the
+producer's address would leave through Docker's default network.
+
+Only a filtered box sets these limits. When both boxes run with open networking, the network has
+no port or direction limits: the producer's box can connect to any port a consumer's box listens
+on, and pass traffic between its consumers. A filtered consumer of an open producer reaches
+whatever the producer's dev server reaches or forwards, such as a proxy to the internet. Run the
+producer filtered to limit it to the mapped ports and its own rules.
+
+A change to the approval reaches a box when the box starts. After you withdraw a dependency, a
+running producer's box stays on that consumer's network and accepts its connections until it
+restarts. The producer's box joins the network of every consumer approved on this computer,
+whether or not one is running, so a consumer that starts later reaches it without a restart. Each
+network holds a subnet from Docker's address pool until `coop down` removes it.
 
 ## TLS ports and localhost
 

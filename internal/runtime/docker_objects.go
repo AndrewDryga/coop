@@ -275,17 +275,18 @@ func (d *Docker) connectNetwork(ctx context.Context, network string, ref DockerR
 	return err
 }
 
-// CreateIsolatedNetwork creates one internal bridge network that gives the host no address on it
-// (IsolatedGatewayOption), so nothing on it reaches the internet or the host's listeners. A valid
-// subnet is declared with ipRange as the part Docker hands out by itself, which leaves the rest for
-// addresses a caller fixes with ConnectNetworkAt. Without one, Docker picks the subnet.
+// CreateIsolatedNetwork creates one internal IPv4-only bridge network that gives the host no address
+// on it (IsolatedGatewayOption), so nothing on it reaches the internet or the host's listeners. IPv6
+// stays off even where the daemon's default-network-opts turn it on. A valid subnet is declared with
+// ipRange as the part Docker hands out by itself, which leaves the rest for addresses a caller fixes
+// with ConnectNetworkAt. Without one, Docker picks the subnet.
 func (d *Docker) CreateIsolatedNetwork(ctx context.Context, name string, subnet, ipRange netip.Prefix, labels map[string]string) error {
 	if !dockerNetworkName(name) || len(labels) == 0 || len(labels) > 8 ||
 		subnet.IsValid() && (!subnet.Addr().Is4() || subnet != subnet.Masked() || !ipRange.IsValid() || ipRange != ipRange.Masked() ||
 			ipRange.Bits() < subnet.Bits() || !subnet.Contains(ipRange.Addr())) {
 		return errors.New("invalid Docker network creation")
 	}
-	args := []string{"network", "create", "--internal", "--opt", IsolatedGatewayOption + "=isolated"}
+	args := []string{"network", "create", "--driver", "bridge", "--internal", "--ipv6=false", "--opt", IsolatedGatewayOption + "=isolated"}
 	for _, key := range slices.Sorted(maps.Keys(labels)) {
 		if !dockerToken(key, 128) || !dockerToken(labels[key], 512) || strings.Contains(key, "=") {
 			return errors.New("invalid Docker network creation")
@@ -399,6 +400,9 @@ type DockerNetwork struct {
 	// IPRanges are the parts of Subnets Docker hands out by itself, when the network declares them.
 	IPRanges []netip.Prefix
 	Labels   map[string]string
+	Driver   string
+	// IPv6 is a network with IPv6 on or an IPv6 subnet, which Subnets leaves out.
+	IPv6 bool
 }
 
 // IsolatedGatewayOption is the bridge driver option that keeps the host off an internal network.
@@ -450,11 +454,11 @@ func (d *Docker) Networks(ctx context.Context) ([]DockerNetwork, error) {
 		return nil, err
 	}
 	type observation struct {
-		ID, Name, Scope string
-		Internal        bool
-		Options         map[string]string
-		Labels          map[string]string
-		IPAM            *struct {
+		ID, Name, Scope, Driver string
+		Internal, EnableIPv6    bool
+		Options                 map[string]string
+		Labels                  map[string]string
+		IPAM                    *struct {
 			Config []struct{ Subnet, Gateway, IPRange string }
 		}
 	}
@@ -492,10 +496,13 @@ func (d *Docker) Networks(ctx context.Context) ([]DockerNetwork, error) {
 			}
 			value = inspected
 		}
-		network := DockerNetwork{Name: value.Name, Internal: value.Internal, IsolatedGateway: value.Options[IsolatedGatewayOption] == "isolated", Labels: value.Labels}
+		network := DockerNetwork{Name: value.Name, Internal: value.Internal, IsolatedGateway: value.Options[IsolatedGatewayOption] == "isolated", Labels: value.Labels,
+			Driver: value.Driver, IPv6: value.EnableIPv6}
 		for _, config := range value.IPAM.Config {
 			if prefix, err := netip.ParsePrefix(config.Subnet); err == nil && prefix.Addr().Is4() {
 				network.Subnets = append(network.Subnets, prefix.Masked())
+			} else if err == nil {
+				network.IPv6 = true
 			}
 			if address, err := netip.ParseAddr(config.Gateway); err == nil && address.Is4() {
 				network.Gateways = append(network.Gateways, address)

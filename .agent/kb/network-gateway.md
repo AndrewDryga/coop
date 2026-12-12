@@ -55,10 +55,13 @@ owner it also publishes `serve.ports` (`validServePorts`, rendered in `initialRu
 ingress rule matches ONLY the bridge gateway address host-published traffic is NAT'd from, so a
 sibling container cannot reach a served port. The `uses:` routes (`uses_routes.go`,
 `LaunchConfig.UsesProducers`/`UsesConsumers`) render beside the service grants, before both
-protected drops: out to a producer's one /32 on the mapped ports (agent skuid), in from a consumer's
-pair subnet to the mapped serve ports, replies by conntrack only. `validUsesRoutes` requires each
-inside a protected IPv4 subnet, no producer port 53 (the capture would take it), and consumer ports
-within `Serve`; the guard's `boundary.captured` accounts for those sockets. Leases are relative kernel timeouts: the controller
+protected drops: out to a producer's one /32 on the mapped ports (agent skuid), in from the lower
+half of a consumer's pair subnet (Docker's `--ip-range`, where consumer boxes get addresses) to the
+mapped serve ports, replies by conntrack only. `validUsesRoutes` pins each to where a pair network
+puts it: a producer at the last usable address of a protected IPv4 subnet of /8../29 and never a
+protected /32 (host addresses, bridge gateways), a consumer exactly that subnet's lower half; no
+producer port 53 (the capture would take it), and consumer ports within `Serve`. The guard's
+`boundary.captured` accounts for those sockets. Leases are relative kernel timeouts: the controller
 reserves the whole 250 ms commit budget plus a 20 ms tick allowance out of every TTL and returns the
 conservative lower bound to the guard (`leaseRules`), so a slow kernel commit can never extend DNS
 authority. The controller commits ONE lease at a time and answers every concurrent request
@@ -500,6 +503,8 @@ largest block of a start. `markReady` now wakes the collector (`Collector.Wake`,
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
 ## Changelog
+- 2026-12-12 — `uses:` routes pinned to a pair network's shape: the producer at a subnet's last
+  usable address and no protected /32, the consumer as the subnet's lower half.
 - 2026-12-12 — `uses:` routes: the controller admits a consumer's box to a producer's fixed address
   on a private pair network, and nothing else across it (box/uses_network.go plans the networks).
 - 2026-12-12 — the image pins fifteen packages: libc6 and libc-bin 2.35-0ubuntu3.19 for

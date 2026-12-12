@@ -351,7 +351,10 @@ Traps:
   filtered controller joins, with or without services. It joins only after `waitReady`, so its
   rules exist before the interface does; the pair subnet is created before the launch reads the
   protected set, so it is in `protected4`, and the gateway's `uses:` routes (network-gateway card)
-  are the only accepts across it. Docker's resolver comes with it, refused as below.
+  are the only accepts across it. Docker's resolver comes with it, refused as below. A join that
+  fails, or that `verifyJoined` finds off the planned subnet, ends the launch before the agent
+  exists: those accepts sit ahead of the protected drop, so an address the controller is not on
+  would leave by `--network bridge`'s default route.
 - Docker's own resolver is not a way out. A run with services joins a user-defined network, so
   Docker answers names at 127.0.0.11 in the namespace the box shares. Its port 53 reaches the guard,
   because the gateway's capture (nat output, priority -110) runs before Docker's own redirect
@@ -445,6 +448,7 @@ Traps:
 direct runs and remote sessions consume one.
 
 ## Changelog
+- 2026-12-12 — a failed or unverified `uses:` join ends a filtered launch (fail closed).
 - 2026-12-12 — a filtered controller joins `uses:` pair networks after its rules are ready; the
   pair subnet is protected and only the gateway's `uses:` routes cross it.
 - 2026-12-12 — review lines for another checkout name `cd <folder> && coop approve`; the board's restart goes back with `cd <project> &&` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).

@@ -190,6 +190,7 @@ type filteredDocker interface {
 	TreeDigest(context.Context, runtime.DockerRef, string, int64) (runtime.DockerTree, error)
 	ExistingNamedVolumeExposure(context.Context, []string) (runtime.VolumeExposure, error)
 	ConnectNetwork(context.Context, string, runtime.DockerRef, ...string) error
+	ConnectNetworkAt(context.Context, string, runtime.DockerRef, netip.Addr, ...string) error
 	NetworkMembers(context.Context, string) (map[string]netip.Addr, error)
 	Networks(context.Context) ([]runtime.DockerNetwork, error)
 	ComposeServiceID(context.Context, string, string) (string, error)

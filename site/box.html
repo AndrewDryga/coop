@@ -1116,11 +1116,13 @@ forwarder in the consumer&#39;s box connects <code>localhost:&lt;port&gt;</code>
 network has no route to the internet or to your computer, and no other project&#39;s box is on it.
 This works with open and filtered networking alike, on Docker Engine 28 or later.
 <a href="networking.html#another-projects-dev-server">Another project&#39;s dev server</a> says what a filtered box
-allows on it.</p>
+allows on it. When both boxes run with open networking, the network sets no limits between them,
+and a consumer reaches whatever the producer&#39;s dev server reaches or forwards.</p>
 <p>The producer&#39;s box joins the networks of the consumers approved when it starts. If it was already
 running when you approved a consumer&#39;s dependencies, restart it once with <code>coop up --serve</code>; each
-box the consumer starts says so until then. An editor session&#39;s boxes don&#39;t hold the stable ports,
-so they don&#39;t serve consumers. <code>coop down</code> removes the networks that no box uses any more.</p>
+box the consumer starts says so until then. Withdrawing a dependency also takes effect when the
+producer&#39;s box restarts. An editor session&#39;s boxes don&#39;t hold the stable ports, so they don&#39;t serve
+consumers. <code>coop down</code> removes the networks that no box is on and no starting box is about to join.</p>
 <p>When the box can&#39;t reach a producer, such as with a container runtime other than Docker, it gets
 the variables, and its instructions say that their URLs don&#39;t answer there. A Compose service&#39;s
 <code>localhost</code> is the service&#39;s own container, so a service reaches a producer only at an address you
@@ -1139,9 +1141,10 @@ same approval, and <code>path:</code> relative to the main checkout. A fork of t
 own; to use it, point at it with <code>coop uses set &lt;name&gt; &lt;fork folder&gt;</code>.</p>
 <h4 id="approving-dependencies">Approving dependencies</h4>
 <p><code>uses:</code> is in the repository, so an agent can change it. <code>coop approve</code> lists each dependency: its
-repository, the checkout or URL it resolved to, its <code>start</code> and <code>in_loops</code> policy, and the host
-ports a box may reach. After any change to these, including a <code>coop uses set</code>, <code>coop approve</code> asks
-again. <code>coop uses</code> says when the dependencies are not approved.</p>
+repository, the checkout or URL it resolved to, its <code>start</code> and <code>in_loops</code> policy, and the ports a
+box may reach, each as its host port and the producer&#39;s own port. After any change to these,
+including a <code>coop uses set</code>, <code>coop approve</code> asks again. <code>coop uses</code> says when the dependencies are
+not approved.</p>
 </section><section class="doc-section reference-section" id="keeping-the-box-current"><h2>Keeping the box current</h2>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Keeping the box current code example" tabindex="0"><code class="language-bash">coop update              # the binary, then the project&#39;s box image
 coop update --self-only  # only the coop binary

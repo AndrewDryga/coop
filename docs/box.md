@@ -996,12 +996,14 @@ forwarder in the consumer's box connects `localhost:<port>` to the producer's po
 network has no route to the internet or to your computer, and no other project's box is on it.
 This works with open and filtered networking alike, on Docker Engine 28 or later.
 [Another project's dev server](networking.md#another-projects-dev-server) says what a filtered box
-allows on it.
+allows on it. When both boxes run with open networking, the network sets no limits between them,
+and a consumer reaches whatever the producer's dev server reaches or forwards.
 
 The producer's box joins the networks of the consumers approved when it starts. If it was already
 running when you approved a consumer's dependencies, restart it once with `coop up --serve`; each
-box the consumer starts says so until then. An editor session's boxes don't hold the stable ports,
-so they don't serve consumers. `coop down` removes the networks that no box uses any more.
+box the consumer starts says so until then. Withdrawing a dependency also takes effect when the
+producer's box restarts. An editor session's boxes don't hold the stable ports, so they don't serve
+consumers. `coop down` removes the networks that no box is on and no starting box is about to join.
 
 When the box can't reach a producer, such as with a container runtime other than Docker, it gets
 the variables, and its instructions say that their URLs don't answer there. A Compose service's
@@ -1027,9 +1029,10 @@ own; to use it, point at it with `coop uses set <name> <fork folder>`.
 #### Approving dependencies
 
 `uses:` is in the repository, so an agent can change it. `coop approve` lists each dependency: its
-repository, the checkout or URL it resolved to, its `start` and `in_loops` policy, and the host
-ports a box may reach. After any change to these, including a `coop uses set`, `coop approve` asks
-again. `coop uses` says when the dependencies are not approved.
+repository, the checkout or URL it resolved to, its `start` and `in_loops` policy, and the ports a
+box may reach, each as its host port and the producer's own port. After any change to these,
+including a `coop uses set`, `coop approve` asks again. `coop uses` says when the dependencies are
+not approved.
 
 ## Keeping the box current
 

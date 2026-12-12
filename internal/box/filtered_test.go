@@ -64,6 +64,9 @@ type filteredDaemonFixture struct {
 	onApply                                func()                  // runs inside ExecApply, after it applied
 	applyErr                               error
 	networkMembers                         map[string]netip.Addr
+	joined                                 map[string]map[string]netip.Addr // uses: network → container → address, from ConnectNetworkAt
+	joinedAddress                          netip.Addr                       // the address Docker picks for a ConnectNetworkAt without one
+	connectAtErr                           error
 	composeServices                        map[string]string
 	connected                              []string
 	onStart                                func(string)
@@ -100,6 +103,29 @@ func (d *filteredDaemonFixture) ConnectNetwork(_ context.Context, network string
 	return nil
 }
 
+// ConnectNetworkAt joins a uses: network: at address, or at joinedAddress when Docker picks one.
+// NetworkMembers then lists the container on that network.
+func (d *filteredDaemonFixture) ConnectNetworkAt(_ context.Context, network string, ref runtime.DockerRef, address netip.Addr, aliases ...string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ref.ID == "" {
+		return errors.New("network attachment needs an exact container id")
+	}
+	d.log = append(d.log, "connect-at:"+ref.Labels["coop.network.role"])
+	if d.connectAtErr != nil {
+		return d.connectAtErr
+	}
+	if !address.IsValid() {
+		address = d.joinedAddress
+	}
+	if d.joined == nil {
+		d.joined = map[string]map[string]netip.Addr{}
+	}
+	d.joined[network] = map[string]netip.Addr{ref.ID: address}
+	d.connected = append(d.connected, network+"/"+ref.ID+"/"+address.String()+"/"+strings.Join(aliases, ","))
+	return nil
+}
+
 // Networks is the daemon's own topology: one bridge, and the compose network
 // the fixture's approved sidecars sit on.
 func (d *filteredDaemonFixture) Networks(context.Context) ([]runtime.DockerNetwork, error) {
@@ -129,9 +155,12 @@ func (d *filteredDaemonFixture) ExecApply(_ context.Context, _ runtime.DockerRef
 	return nil
 }
 
-func (d *filteredDaemonFixture) NetworkMembers(context.Context, string) (map[string]netip.Addr, error) {
+func (d *filteredDaemonFixture) NetworkMembers(_ context.Context, network string) (map[string]netip.Addr, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if joined, ok := d.joined[network]; ok {
+		return maps.Clone(joined), nil
+	}
 	return maps.Clone(d.networkMembers), nil
 }
 

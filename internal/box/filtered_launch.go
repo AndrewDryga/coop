@@ -379,15 +379,24 @@ func (f *filteredExecution) prepareRuntime(ctx context.Context) error {
 		return err
 	}
 	// The uses: networks join only now, with the gateway's rules in force: from its first packet
-	// on a pair network, the namespace admits only the uses: routes there.
-	if connector, ok := f.docker.(interface {
-		ConnectNetworkAt(context.Context, string, runtime.DockerRef, netip.Addr, ...string) error
-	}); ok {
-		f.uses.attach(func(network string, address netip.Addr, aliases ...string) error {
-			attach, stop := context.WithTimeout(ctx, filteredControlTimeout)
-			defer stop()
-			return connector.ConnectNetworkAt(attach, network, f.ref("controller"), address, aliases...)
-		})
+	// on a pair network, the namespace admits only the uses: routes there. Those routes sit ahead of
+	// the protected drop, so the box starts only once every network they name is joined as planned:
+	// without one, the agent's packets to a producer's address would leave by the default route.
+	controller := f.ref("controller")
+	failed := f.uses.attach(func(network string, address netip.Addr, aliases ...string) error {
+		attach, stop := context.WithTimeout(ctx, filteredControlTimeout)
+		defer stop()
+		return f.docker.ConnectNetworkAt(attach, network, controller, address, aliases...)
+	})
+	if len(failed) == 0 {
+		verify, stop := context.WithTimeout(ctx, filteredControlTimeout)
+		if err := f.uses.verifyJoined(verify, f.docker, controller.ID); err != nil {
+			failed = append(failed, err)
+		}
+		stop()
+	}
+	if len(failed) > 0 {
+		return errors.Join(append([]error{errors.New("a filtered box starts only on every uses: network its gateway admits, and this one could not join them")}, failed...)...)
 	}
 	f.runtimePrepared = true
 	return nil

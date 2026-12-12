@@ -27,12 +27,12 @@ func TestDockerNetworksReadsFreshTopologyWithoutCLI(t *testing.T) {
 			t.Errorf("unexpected network inventory request: %s %s", r.Method, r.URL)
 		}
 		_ = json.NewEncoder(w).Encode([]any{
-			map[string]any{"Id": strings.Repeat("1", 64), "Name": "bridge", "Scope": "local", "Internal": true, "IPAM": map[string]any{"Config": []any{
+			map[string]any{"Id": strings.Repeat("1", 64), "Name": "bridge", "Driver": "bridge", "Scope": "local", "Internal": true, "IPAM": map[string]any{"Config": []any{
 				map[string]string{"Subnet": subnet, "Gateway": "172.18.0.1"},
 				map[string]string{"Subnet": "fd00::/64", "Gateway": "fd00::1"},
 			}}},
 			map[string]any{"Id": strings.Repeat("2", 64), "Name": "host", "Scope": "local", "IPAM": map[string]any{"Config": nil}},
-			map[string]any{"Id": "fsf1dmx3i9q75an49z36jycxd", "Name": "overlay", "Scope": "global", "IPAM": map[string]any{"Config": []any{
+			map[string]any{"Id": "fsf1dmx3i9q75an49z36jycxd", "Name": "overlay", "Scope": "global", "EnableIPv6": true, "IPAM": map[string]any{"Config": []any{
 				map[string]string{"Subnet": "10.0.0.0/24", "Gateway": "10.0.0.1"},
 			}}},
 		})
@@ -48,9 +48,9 @@ func TestDockerNetworksReadsFreshTopologyWithoutCLI(t *testing.T) {
 		subnet = value
 		got, err := d.Networks(t.Context())
 		want := []DockerNetwork{
-			{Name: "bridge", Internal: true, Subnets: []netip.Prefix{netip.MustParsePrefix(value).Masked()}, Gateways: []netip.Addr{netip.MustParseAddr("172.18.0.1")}},
+			{Name: "bridge", Driver: "bridge", IPv6: true, Internal: true, Subnets: []netip.Prefix{netip.MustParsePrefix(value).Masked()}, Gateways: []netip.Addr{netip.MustParseAddr("172.18.0.1")}},
 			{Name: "host"},
-			{Name: "overlay", Subnets: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}, Gateways: []netip.Addr{netip.MustParseAddr("10.0.0.1")}},
+			{Name: "overlay", IPv6: true, Subnets: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}, Gateways: []netip.Addr{netip.MustParseAddr("10.0.0.1")}},
 		}
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("fresh topology: got %+v, %v; want %+v", got, err, want)

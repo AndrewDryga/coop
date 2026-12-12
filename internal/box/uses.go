@@ -87,6 +87,9 @@ type UseGrant struct {
 	Start    string `json:"start"`
 	InLoops  string `json:"in_loops"`
 	Ports    []int  `json:"ports,omitempty"` // host ports, sorted
+	// ServePorts are the producer's own ports behind them, sorted: two of its ports can share a host
+	// port, so a producer that moves a variable to another port is reviewed again.
+	ServePorts []int `json:"serve_ports,omitempty"`
 }
 
 // usesState is this machine's record for one consumer checkout, kept with Coop's private state.
@@ -428,8 +431,10 @@ func (r ResolvedUse) Grant() UseGrant {
 	grant := UseGrant{Name: r.Name, Repo: r.Repo, Location: r.Location(), Start: r.Start, InLoops: r.InLoops}
 	for _, port := range r.Ports {
 		grant.Ports = append(grant.Ports, port.HostPort)
+		grant.ServePorts = append(grant.ServePorts, port.Port)
 	}
 	slices.Sort(grant.Ports)
+	slices.Sort(grant.ServePorts)
 	return grant
 }
 

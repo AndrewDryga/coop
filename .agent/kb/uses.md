@@ -61,14 +61,26 @@ usable one (`usesNetwork.producer()`), is never handed out dynamically and survi
 publishes serve ports on their stable host ports itself (`stableServePorts`: not an editor
 session's private binds) reads every approval in `$XDG_STATE_HOME/coop/uses/*.json`
 (`usesConsumersOf`) naming its checkout and joins at the fixed address for the ports that approval
-maps. Everything is a warning, never a refusal. `COOP_FORWARD` gets `<host port>:<producer
-address>:<container port>`; Coop dials the address, since a filtered box resolves names only
-through its gateway (the `coop-producer` alias is for people). Who joins: the filtered controller
-after `waitReady` (rules first), the native open owner after it starts, the kernel-filesystem box
-between create and start, and a plain `docker run` box by a `--name`/label `attachWhenRunning`
-poll. Filtered routes go to the gateway as `UsesProducers`/`UsesConsumers` (network-gateway card).
-`coop down` removes this checkout's empty pair networks (`RemoveUsesNetworks`). A producer already
-running when the consumer was approved is not on the network; the consumer warns to restart it.
+maps: a served port counts only when the grant holds both its host port and the port itself
+(`UseGrant.ServePorts`), since two ports can share a crc32 host port. A network it can't plan is a
+warning. `COOP_FORWARD` gets `<host port>:<producer address>:<container port>` for exactly the
+ports `routes()` grants (no 53, at most `egress.MaxConstraints` per producer); Coop dials the
+address, since a filtered box resolves names only through its gateway (the `coop-producer` alias is
+for people). Who joins: the filtered controller after `waitReady` (rules first), the native open
+owner after it starts, the kernel-filesystem box between create and start, and a plain `docker
+run` box by a `--name`/label `attachWhenRunning` poll, which warns after `usesStartWait`. A failed
+open join is a warning; a filtered one ends the launch (fail closed), and so does
+`verifyJoined` finding the controller off the planned subnet: the gateway's uses: accepts sit
+ahead of the protected drop, so an unjoined address would leave by the default route. Filtered
+routes go to the gateway as `UsesProducers`/`UsesConsumers` (network-gateway card).
+Locks (`usesLock`, `$XDG_STATE_HOME/coop/uses/networks/<name>.lock`, flock): a launch holds each
+planned network's lock shared until its box ends (`usesLinks.release`, from the filtered cleanup or
+the open run's defer); `coop down` (`RemoveUsesNetworks`) takes it exclusive without waiting and
+skips a held one, so it never removes a network a launch planned but has not joined yet.
+`probe.lock` serializes probes; whoever holds it first removes leftover `coop.uses.probe` networks.
+A producer already running when the consumer was approved is not on the network; the consumer
+warns to restart it. Withdrawal works the same way: a running producer keeps its networks and
+accepts until it restarts. The producer joins every approved consumer's network, running or not.
 
 Loops and sessions: `ResolveUsesEnvironment` takes the run's `ExecutionKind`; anything but "",
 interactive and fork-interactive is a loop, review or editor session (`loopOrSession`). Box runs
@@ -86,3 +98,5 @@ runs git on each producer.
 - 2026-12-12 — loops, editor sessions, forks and the uses field of coop fork ls --json.
 - 2026-12-12 — private-network reach: pair networks replace host.docker.internal; filtered boxes
   get the variables and reach the producer through the gateway's uses: routes.
+- 2026-12-12 — review fixes: filtered joins fail closed and are verified, network locks against
+  `coop down`, IPv6-off bridge networks, forwards match routes, grants carry the serve ports.

@@ -220,7 +220,7 @@ func TestApproveUsesAsksOnlyForAChange(t *testing.T) {
 	if code, _ := approveUses(context.Background(), &out, consumer, confirm); code != 1 || asked != 1 {
 		t.Fatalf("declined review = %d, asked %d", code, asked)
 	}
-	for _, want := range []string{"api  github.com/acme/api", "at     " + producer, "start  never, in loops shared", "localhost:" + strconv.Itoa(project.HostPort(producer, 5173))} {
+	for _, want := range []string{"api  github.com/acme/api", "at     " + producer, "start  never, in loops shared", "localhost:" + strconv.Itoa(project.HostPort(producer, 5173)) + " (port 5173)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("review lacks %q:\n%s", want, out.String())
 		}

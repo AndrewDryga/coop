@@ -77,6 +77,36 @@ func TestRestrictedNetworkUsesReach(t *testing.T) {
 	}()
 	hostPort := project.HostPort(producer, 8000)
 
+	// Fail closed: with another container on the producer's fixed address, the filtered producer's
+	// controller cannot join the pair network its gateway admits, so the launch ends before the
+	// agent's box exists.
+	planned, err := ensureUsesNetwork(build, docker, consumer, producer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	squatter := runtime.DockerRef{Name: "coop-net-e2e-uses-squatter", Labels: map[string]string{"coop.network.test": "uses"}}
+	_ = docker.RemoveContainer(build, squatter)
+	if squatter.ID, err = docker.CreateContainer(build, runtime.DockerCreate{Ref: squatter, Image: candidate.ClientImage,
+		Options: []string{"--entrypoint", "python3", "--user", "0:0"}, Command: []string{"-c", "import time; time.sleep(600)"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := docker.ConnectNetworkAt(build, pair, squatter, planned.producer()); err != nil {
+		_ = docker.RemoveContainer(build, squatter)
+		t.Fatal(err)
+	}
+	if err := docker.StartContainer(build, squatter); err != nil {
+		_ = docker.RemoveContainer(build, squatter)
+		t.Fatal(err)
+	}
+	refused := runUsesLiveBox(store, candidate, clients, producer, t.TempDir(), "touch /workspace/.started", true)
+	if err := docker.RemoveContainer(build, squatter); err != nil {
+		t.Fatalf("the container on the producer's address was not removed: %v", err)
+	}
+	if _, started := os.Stat(filepath.Join(producer, ".started")); refused.err == nil || !strings.Contains(refused.err.Error(), "could not join them") || started == nil {
+		t.Fatalf("a producer that could not join its pair network: exit %d, %v, started: %v\n%s", refused.code, refused.err, started == nil, refused.output)
+	}
+	t.Logf("a producer that could not join its pair network: %v", refused.err)
+
 	// The producer serves 8000, which uses: maps, and 8001, which nothing maps, on every address.
 	// It probes the targets the test hands it, then waits to be stopped.
 	producerScript := transportProbe + `

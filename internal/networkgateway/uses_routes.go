@@ -1,6 +1,7 @@
 package networkgateway
 
 import (
+	"encoding/binary"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -13,19 +14,35 @@ import (
 const MaxUsesRoutes = 16
 
 // UsesRoute is one uses: link between two projects' boxes over a private Docker network Coop made
-// for that pair. In UsesProducers, Network is the producer box's ONE fixed address (a /32) and Ports
-// are the container ports the consumer's approval maps; in UsesConsumers, Network is the pair
-// network's subnet and Ports are the serve ports that consumer's approval maps.
+// for that pair, a subnet of at least 8 addresses whose lower half is all Docker hands out. In
+// UsesProducers, Network is the producer box's ONE fixed address (a /32), the last usable address of
+// that subnet, and Ports are the container ports the consumer's approval maps; in UsesConsumers,
+// Network is the lower half of the subnet, where every consumer box is, and Ports are the serve
+// ports that consumer's approval maps.
 type UsesRoute struct {
 	Network netip.Prefix `json:"network"`
 	Ports   []int        `json:"ports"`
 }
 
-// validUsesRoutes is the check both lists pass before a controller renders them. Each destination
-// or source lies inside one of the runtime's own subnets, which the run protects, so neither list
-// can grant a public address, the host or a metadata service. A producer port is never 53, which
-// the capture chain sends to the guard whatever the address; a consumer port is one this run serves.
+// validUsesRoutes is the check both lists pass before a controller renders them. Each route lies in
+// one of the runtime's own subnets, which the run protects, at the place a pair network has it: a
+// producer at the subnet's last usable address and never at a host address or bridge gateway (each
+// protected as a /32), a consumer as the subnet's lower half. So neither list can grant a public
+// address, the host, a gateway, a metadata service or a whole Docker network. A producer port is
+// never 53, which the capture chain sends to the guard whatever the address; a consumer port is one
+// this run serves.
 func validUsesRoutes(protected []netip.Prefix, serve []int, producers, consumers []UsesRoute) bool {
+	pairSubnet := func(network netip.Prefix, producer bool) bool {
+		return slices.ContainsFunc(protected, func(subnet netip.Prefix) bool {
+			if !subnet.Addr().Is4() || subnet.Bits() < 8 || subnet.Bits() > 29 || subnet != subnet.Masked() {
+				return false
+			}
+			if producer {
+				return network.Addr() == lastUsable(subnet)
+			}
+			return network == netip.PrefixFrom(subnet.Addr(), subnet.Bits()+1)
+		}) && (!producer || !slices.Contains(protected, network))
+	}
 	valid := func(routes []UsesRoute, producer bool) bool {
 		if len(routes) > MaxUsesRoutes {
 			return false
@@ -33,11 +50,9 @@ func validUsesRoutes(protected []netip.Prefix, serve []int, producers, consumers
 		for i, route := range routes {
 			network := route.Network
 			if !network.IsValid() || !network.Addr().Is4() || network != network.Masked() ||
-				producer && network.Bits() != 32 || !producer && (network.Bits() < 8 || network.Bits() > 30) ||
+				producer && network.Bits() != 32 || !producer && (network.Bits() < 9 || network.Bits() > 30) ||
 				slices.ContainsFunc(routes[:i], func(other UsesRoute) bool { return other.Network == network }) ||
-				!slices.ContainsFunc(protected, func(subnet netip.Prefix) bool {
-					return subnet.Addr().Is4() && subnet.Bits() <= 30 && subnet.Bits() <= network.Bits() && subnet.Contains(network.Addr())
-				}) {
+				!pairSubnet(network, producer) {
 				return false
 			}
 			if len(route.Ports) == 0 || len(route.Ports) > egress.MaxConstraints {
@@ -52,6 +67,14 @@ func validUsesRoutes(protected []netip.Prefix, serve []int, producers, consumers
 		return true
 	}
 	return valid(producers, true) && valid(consumers, false)
+}
+
+// lastUsable is an IPv4 subnet's address before its broadcast address.
+func lastUsable(subnet netip.Prefix) netip.Addr {
+	raw := subnet.Addr().As4()
+	last := binary.BigEndian.Uint32(raw[:]) | (uint32(1)<<(32-subnet.Bits()) - 1)
+	binary.BigEndian.PutUint32(raw[:], last-1)
+	return netip.AddrFrom4(raw)
 }
 
 // usesRules renders both lists into the chains' rules that sit BEFORE the protected drop, beside the

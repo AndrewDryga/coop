@@ -767,22 +767,32 @@ the internal network and isn&#39;t reported as external traffic.</p>
 reaches it over a private network, not through your computer, and needs no rule for it: the
 dependencies you approved with <code>coop approve</code> are the grant.</p>
 <p>co:op makes one internal Docker network for each pair of projects, the consumer and the producer.
-Docker gives your computer no address on it and it has no route to the internet, so it needs
-Docker Engine 28 or later. Only two kinds of box join it: the consumer&#39;s boxes, and the producer&#39;s
-box that holds the producer&#39;s <a href="box.html#dev-servers-in-your-browser">stable serve ports</a>, such as the
-one <code>coop up --serve</code> runs, which joins at a fixed address. No other project&#39;s box and no Compose
-service is on it.</p>
+Docker gives your computer no address on it, and it has no route to the internet and no IPv6, so
+it needs Docker Engine 28 or later. Only two kinds of box join it: the consumer&#39;s boxes, and the
+producer&#39;s box that holds the producer&#39;s <a href="box.html#dev-servers-in-your-browser">stable serve ports</a>,
+such as the one <code>coop up --serve</code> runs, which joins at a fixed address. No other project&#39;s box and
+no Compose service is on it.</p>
 <p>On that network, a filtered box allows only what the approved dependencies name:</p>
 <ul>
 <li>A consumer&#39;s box may connect to the producer&#39;s address on the container ports the consumer&#39;s
 variables name, and nowhere else on the network. Replies come back only on those connections.</li>
-<li>A producer&#39;s box accepts connections from the network only on those same serve ports, and may
-not open a connection into the network.</li>
+<li>A producer&#39;s box accepts connections from the consumers&#39; addresses only on those same serve
+ports, and may not open a connection into the network.</li>
 </ul>
 <p>The box joins the network after the gateway&#39;s rules are in place, and the network&#39;s subnet is in
-the box&#39;s protected ranges, so these two rules are the only way across it. With open networking,
-a producer&#39;s box accepts connections on every port it listens on, as it does from any container on
-Docker&#39;s default network; run the producer filtered to limit it to the mapped ports.</p>
+the box&#39;s protected ranges, so these two rules are the only way across it. A filtered box that
+can&#39;t join the network as planned doesn&#39;t start: without the network, its connections to the
+producer&#39;s address would leave through Docker&#39;s default network.</p>
+<p>Only a filtered box sets these limits. When both boxes run with open networking, the network has
+no port or direction limits: the producer&#39;s box can connect to any port a consumer&#39;s box listens
+on, and pass traffic between its consumers. A filtered consumer of an open producer reaches
+whatever the producer&#39;s dev server reaches or forwards, such as a proxy to the internet. Run the
+producer filtered to limit it to the mapped ports and its own rules.</p>
+<p>A change to the approval reaches a box when the box starts. After you withdraw a dependency, a
+running producer&#39;s box stays on that consumer&#39;s network and accepts its connections until it
+restarts. The producer&#39;s box joins the network of every consumer approved on this computer,
+whether or not one is running, so a consumer that starts later reaches it without a restart. Each
+network holds a subnet from Docker&#39;s address pool until <code>coop down</code> removes it.</p>
 </section><section class="doc-section reference-section" id="tls-ports-and-localhost"><h2>TLS ports and localhost</h2>
 <p>A <code>tls</code> rule isn&#39;t limited to port 443. The rule lists its ports, such as <code>[443]</code>, <code>[853]</code> or
 <code>[443, 8443]</code>, and the gateway redirects only those. The gateway reads the original destination

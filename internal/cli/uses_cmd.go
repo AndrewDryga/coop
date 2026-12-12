@@ -205,10 +205,10 @@ func writeUsesReview(w io.Writer, pal ui.Palette, review box.UsesReview) {
 		fmt.Fprintf(w, "  %s  %s\n", pal.Bold(use.Name), use.Repo)
 		fmt.Fprintf(w, "    at     %s\n", ui.SafeInline(location))
 		fmt.Fprintf(w, "    start  %s, in loops %s\n", use.Start, use.InLoops)
-		if len(grant.Ports) > 0 {
-			ports := make([]string, len(grant.Ports))
-			for i, port := range grant.Ports {
-				ports[i] = fmt.Sprintf("localhost:%d", port)
+		if len(use.Ports) > 0 {
+			ports := make([]string, len(use.Ports))
+			for i, port := range use.Ports {
+				ports[i] = fmt.Sprintf("localhost:%d (port %d)", port.HostPort, port.Port)
 			}
 			fmt.Fprintf(w, "    ports  %s\n", strings.Join(ports, ", "))
 		}

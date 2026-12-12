@@ -2093,6 +2093,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		} else {
 			defer usesBinding.Close()
 			uses = planUsesLinks(planCtx, usesBinding, usesEnv, spec.Repo, stableServePorts(spec.servePlan))
+			defer uses.release() // once the box has ended, so coop down can remove the networks
 		}
 		stopPlan()
 	}
