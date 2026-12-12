@@ -740,12 +740,18 @@ func TestRuntimeConnectionEnvChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The parent starts the child in the layout's repository, and Coop works on the project of the
+	// folder it runs from.
+	repo, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	rt, err := coopruntime.Detect(cfg.RuntimeName)
 	if err != nil {
 		t.Fatal("detect fake runtime")
 	}
 	if code, err := box.Run(cfg, rt, box.RunSpec{
-		Image: "fixture", Repo: cfg.RepoOverride, Cmd: []string{"true"}, Batch: true, Quiet: true,
+		Image: "fixture", Repo: repo, Cmd: []string{"true"}, Batch: true, Quiet: true,
 	}); err != nil || code != 0 {
 		t.Fatal("run fake runtime")
 	}
