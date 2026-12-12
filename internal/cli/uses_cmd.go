@@ -129,8 +129,8 @@ func listUses(ctx context.Context, w io.Writer, pal ui.Palette, repo string, p *
 		}
 		if !use.Missing() && use.URL == "" {
 			state := "yes"
-			if len(use.Ports) == 0 {
-				state = "not checked: no variable names a port"
+			if len(use.ReadyPorts()) == 0 {
+				state = "not checked: it has no serve ports"
 			} else if !use.Running() {
 				state = "no"
 			}

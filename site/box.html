@@ -1049,6 +1049,24 @@ coop uses unset api                            # back to project.yaml
 <p>With a URL, the producer&#39;s first port is that URL. Its other ports and <code>provides</code> values come only
 from <code>coop uses set api.&lt;name&gt; &lt;value&gt;</code>. Until you set them, their variables are unset, and
 <code>coop uses</code> shows a warning for each.</p>
+<h4 id="starting-the-producer">Starting the producer</h4>
+<p>With <code>start: auto</code>, <code>coop up</code> in the consumer first checks each such dependency&#39;s ports. When one
+is not running, co:op runs the producer&#39;s own <code>coop up --serve</code> in the producer&#39;s checkout, with
+the producer&#39;s settings, image and approvals, and waits until every port the consumer&#39;s variables
+name is ready, as its <code>ready:</code> key defines. When the variables name no port, it waits for all of
+the producer&#39;s ports. If a port is not ready after 2 minutes, or the producer&#39;s dev server stops
+first, <code>coop up</code> stops and prints the last lines of its output and the command to start it
+yourself. A producer that is not built or not approved stops that way too, with its own message:
+co:op never builds or approves another project for you.</p>
+<p>The producer&#39;s dev server keeps running when the consumer&#39;s <code>coop up</code> ends, and <code>coop down</code> in the
+consumer leaves it running. To stop it, run <code>coop down</code> in the producer&#39;s checkout, or
+<code>coop down --with-deps</code> in the consumer, which stops only the producers that the consumer&#39;s
+<code>coop up</code> started and then runs <code>coop down</code> in their checkouts. The producer&#39;s output goes to a
+log file in co:op&#39;s state folder, which the failure message names.</p>
+<p>A producer&#39;s own <code>uses:</code> start the same way when its <code>coop up</code> runs. co:op refuses <code>start: auto</code>
+dependencies that lead back to a project already in the chain, and names the chain, such as
+<code>web → api → web</code>. Dependencies with <code>start: never</code> can form such a loop.</p>
+<p>With <code>start: never</code>, <code>coop up</code> only reports a dependency that is not running.</p>
 <h4 id="approving-dependencies">Approving dependencies</h4>
 <p><code>uses:</code> is in the repository, so an agent can change it. <code>coop approve</code> lists each dependency: its
 repository, the checkout or URL it resolved to, its <code>start</code> and <code>in_loops</code> policy, and the host

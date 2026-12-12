@@ -412,10 +412,10 @@ func (r *ResolvedUse) offered() []string {
 	return names
 }
 
-// Running is whether every port the variables name accepts a connection on this computer. A remote
-// dependency, or one that names no port, is not checked and counts as running.
+// Running is whether every port ReadyPorts names accepts a connection on this computer. A remote
+// dependency, or a producer with no serve ports, is not checked and counts as running.
 func (r ResolvedUse) Running() bool {
-	for _, port := range r.Ports {
+	for _, port := range r.ReadyPorts() {
 		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port.HostPort)), 300*time.Millisecond)
 		if err != nil {
 			return false
@@ -562,4 +562,80 @@ func RepoIdentity(remote string) string {
 
 func sameRepo(repo string) func(string) bool {
 	return func(identity string) bool { return strings.EqualFold(identity, repo) }
+}
+
+// ReadyPorts are the ports `start: auto` waits for: the ones the variables name, or every serve
+// port of the producer when they name none.
+func (r ResolvedUse) ReadyPorts() []UsePort {
+	if len(r.Ports) > 0 || r.Producer == nil {
+		return r.Ports
+	}
+	ports := make([]UsePort, 0, len(r.Producer.Serve.Entries()))
+	for _, port := range r.Producer.Serve.Entries() {
+		ports = append(ports, UsePort{ServePort: port, HostPort: project.HostPort(r.Path, port.Port)})
+	}
+	return ports
+}
+
+// UsesLog is the file a producer started for this computer's consumers writes its output to.
+func UsesLog(producer string) (string, error) {
+	state, err := config.StateHome()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(producer))
+	return filepath.Join(state, "coop", "uses", "logs", hex.EncodeToString(sum[:8])+".log"), nil
+}
+
+// RecordStartedProducer remembers a producer coop up started for consumer.
+func RecordStartedProducer(consumer string, started StartedProducer) error {
+	state, err := loadUsesState(consumer)
+	if err != nil {
+		return err
+	}
+	state.Started = append(slices.DeleteFunc(state.Started, func(s StartedProducer) bool { return s.Path == started.Path }), started)
+	return saveUsesState(state)
+}
+
+// StartedProducers is what coop up started for consumer and coop down --with-deps has not stopped.
+func StartedProducers(consumer string) ([]StartedProducer, error) {
+	state, err := loadUsesState(consumer)
+	return state.Started, err
+}
+
+// ForgetStartedProducer drops the record once coop down --with-deps stopped it.
+func ForgetStartedProducer(consumer, path string) error {
+	state, err := loadUsesState(consumer)
+	if err != nil {
+		return err
+	}
+	state.Started = slices.DeleteFunc(state.Started, func(s StartedProducer) bool { return s.Path == path })
+	return saveUsesState(state)
+}
+
+// StartCycle is the chain of start: auto dependencies that leads back to one already in it, such
+// as "web → api → web", or "" when there is none. A dependency that does not resolve ends its chain
+// here; starting it reports why.
+func StartCycle(ctx context.Context, repo string, p *project.Project) string {
+	return startCycle(ctx, []string{repo}, []string{filepath.Base(repo)}, p)
+}
+
+func startCycle(ctx context.Context, chain, names []string, p *project.Project) string {
+	uses, err := ResolveUses(ctx, chain[len(chain)-1], p)
+	if err != nil {
+		return ""
+	}
+	for _, use := range uses {
+		if use.Start != project.StartAuto || use.Path == "" || use.Producer == nil {
+			continue
+		}
+		next := append(slices.Clone(names), use.Name)
+		if slices.Contains(chain, use.Path) {
+			return strings.Join(next, " → ")
+		}
+		if cycle := startCycle(ctx, append(slices.Clone(chain), use.Path), next, use.Producer); cycle != "" {
+			return cycle
+		}
+	}
+	return ""
 }

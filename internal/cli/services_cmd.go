@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -49,6 +50,12 @@ func (a *app) cmdUp(args []string) (int, error) {
 	repo, p, err := loadProject(a.cfg.RepoOverride)
 	if err != nil {
 		return -1, err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err = startUses(ctx, repo, p)
+	stop()
+	if err != nil {
+		return 1, err
 	}
 	if !serve {
 		return a.upServices(repo, p, false)
@@ -491,7 +498,7 @@ func (d *distinctLines) flush() {
 
 // downOptions is `coop down`'s whole grammar, and the list a correction is drawn from. Compose's
 // -v/--volumes is not in it: deleting stored data takes the spelled-out --delete-volumes.
-var downOptions = []string{"--delete-volumes", "--yes"}
+var downOptions = []string{"--delete-volumes", "--with-deps", "--yes"}
 
 // servicesLeft reports whether this project's development stack still has something only its
 // Compose file can stop: a running container, or with --delete-volumes a stored volume. A runtime
@@ -529,6 +536,22 @@ func (a *app) removeKilledRunServices(repo string) {
 }
 
 func (a *app) cmdDown(args []string) (int, error) {
+	withDeps := slices.Contains(args, "--with-deps")
+	code, err := a.downServices(slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--with-deps" }))
+	if !withDeps || code == 2 {
+		return code, err
+	}
+	repo, rerr := box.ResolveRepo(a.cfg.RepoOverride)
+	if rerr == nil {
+		rerr = a.stopStartedProducers(repo)
+	}
+	if rerr != nil && code == 0 {
+		code = 1
+	}
+	return code, errors.Join(err, rerr)
+}
+
+func (a *app) downServices(args []string) (int, error) {
 	// Validate flags before any runtime/compose work, so a typo fails clearly here instead of
 	// later as an unrelated "no .agent/compose.yml".
 	deleteVolumes, yes := false, false
@@ -539,7 +562,7 @@ func (a *app) cmdDown(args []string) (int, error) {
 		case "-y", "--yes":
 			yes = true
 		default:
-			return 2, extraArgErr(x, "coop down", "coop down [--delete-volumes] [--yes]", downOptions)
+			return 2, extraArgErr(x, "coop down", "coop down [--delete-volumes] [--with-deps] [--yes]", downOptions)
 		}
 	}
 	repo, p, err := loadProject(a.cfg.RepoOverride)

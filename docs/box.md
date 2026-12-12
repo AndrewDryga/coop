@@ -914,6 +914,29 @@ With a URL, the producer's first port is that URL. Its other ports and `provides
 from `coop uses set api.<name> <value>`. Until you set them, their variables are unset, and
 `coop uses` shows a warning for each.
 
+#### Starting the producer
+
+With `start: auto`, `coop up` in the consumer first checks each such dependency's ports. When one
+is not running, co:op runs the producer's own `coop up --serve` in the producer's checkout, with
+the producer's settings, image and approvals, and waits until every port the consumer's variables
+name is ready, as its `ready:` key defines. When the variables name no port, it waits for all of
+the producer's ports. If a port is not ready after 2 minutes, or the producer's dev server stops
+first, `coop up` stops and prints the last lines of its output and the command to start it
+yourself. A producer that is not built or not approved stops that way too, with its own message:
+co:op never builds or approves another project for you.
+
+The producer's dev server keeps running when the consumer's `coop up` ends, and `coop down` in the
+consumer leaves it running. To stop it, run `coop down` in the producer's checkout, or
+`coop down --with-deps` in the consumer, which stops only the producers that the consumer's
+`coop up` started and then runs `coop down` in their checkouts. The producer's output goes to a
+log file in co:op's state folder, which the failure message names.
+
+A producer's own `uses:` start the same way when its `coop up` runs. co:op refuses `start: auto`
+dependencies that lead back to a project already in the chain, and names the chain, such as
+`web → api → web`. Dependencies with `start: never` can form such a loop.
+
+With `start: never`, `coop up` only reports a dependency that is not running.
+
 #### Approving dependencies
 
 `uses:` is in the repository, so an agent can change it. `coop approve` lists each dependency: its

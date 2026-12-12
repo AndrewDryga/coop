@@ -1721,6 +1721,11 @@ Usage:
   service by its Compose name. Running it again is safe. Requires Docker with
   Compose support.
 
+  First, for each uses: entry with start: auto whose dev server is not
+  running, it runs coop up --serve in that project's checkout and waits up to
+  2 minutes for its ports. That dev server keeps running after this one
+  stops. See coop help uses.
+
 OPTIONS
   --serve  then run serve.command in a box, as coop run -- <command> does,
            and print its output. Ctrl-C stops the box; the services keep
@@ -1764,7 +1769,7 @@ Guide:         https://coop.dryga.com/box.html#project-services
 
 coop down: stop this project's services
 
-Usage: coop down [--delete-volumes] [--yes]
+Usage: coop down [--delete-volumes] [--with-deps] [--yes]
 
   Stops and removes this project's Compose containers and networks.
   Uses .agent/compose.yml, or the configured Compose path. When that file
@@ -1772,6 +1777,8 @@ Usage: coop down [--delete-volumes] [--yes]
 
 OPTIONS
   --delete-volumes  also permanently delete service volumes and their data
+  --with-deps       also stop the uses: dev servers this project's coop up
+                    started, and run coop down in their checkouts
   -y, --yes         skip the volume-deletion confirmation
 
   Coop lists the volumes before asking. Press Enter to cancel.
