@@ -218,3 +218,45 @@ func isUsage(err error) bool {
 	var usage *ui.UsageError
 	return errors.As(err, &usage)
 }
+
+// A fork takes no task a person reopened, with a commit or without one: the prompt quotes the
+// feedback from this checkout's host record. The project's loop takes it, with its record.
+func TestAForkTakesNoTaskAPersonReopened(t *testing.T) {
+	for _, bound := range []bool{true, false} {
+		t.Run(map[bool]string{true: "with its commit", false: "with no commit"}[bound], func(t *testing.T) {
+			repo, run := gitRepo(t)
+			message := "base"
+			if bound {
+				message = "Work\n\nCoop-Task: reopened"
+			}
+			run("commit", "-q", "--allow-empty", "-m", message)
+			root := filepath.Join(repo, TasksRoot)
+			task := doneTask(t, repo, root, "reopened")
+			if _, err := ReopenTask(repo, root, task, "Fix the edge case.", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			taskWithCompletedChecklist(t, root, StateTodo, "z-next")
+			workspace, identity := testAssignmentFork(t, repo, "c")
+			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			fork, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
+				AuthorityRepo: repo, Fork: identity, WorkspaceRoot: workspace, BaselineHead: head, LeaseOwner: testLeaseOwner(),
+			})
+			if err != nil || fork.Task.Item.ID != "z-next" {
+				t.Fatalf("fork assignment = %q, %v; want z-next", fork.Task.Item.ID, err)
+			}
+			if err := fork.Lease.Release(); err != nil {
+				t.Fatal(err)
+			}
+			loop, err := AssignLoopTaskOnly([]string{root}, testLeaseOwner(), "")
+			if loop.Lease != nil {
+				defer loop.Lease.Release()
+			}
+			if err != nil || loop.Task.Item.ID != "reopened" || (loop.Lease.Reopen != nil) != bound {
+				t.Fatalf("the project's loop = %q, %v; want the reopened task", loop.Task.Item.ID, err)
+			}
+			if bound && loop.Lease.Reopen.Feedback == "" {
+				t.Fatal("the loop's lease lost the person's feedback mark")
+			}
+		})
+	}
+}

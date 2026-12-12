@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // A person's feedback on a task: what `coop tasks reopen` and `coop fork rework` record. Each
@@ -310,6 +311,45 @@ func withFeedbackRound(content string, round FeedbackRound, now time.Time) strin
 		out = withFrontmatterField(out, "updated", now.Format(time.RFC3339))
 	}
 	return out
+}
+
+// feedbackPromptLimit keeps the whole headless work prompt under the one-argument limit (131071
+// bytes, see the review-prompt-fits-one-argument card) with the largest round allowed.
+const feedbackPromptLimit = 32 << 10
+
+// FeedbackResumePrompt puts the newest unanswered round of task id in front of the next worker's
+// prompt, quoted from the host record, never from task.md, which a box can edit. Empty when no
+// round is open.
+func FeedbackResumePrompt(root, id string) (string, error) {
+	open, err := UnansweredFeedback(root, id)
+	if err != nil || len(open) == 0 {
+		return "", err
+	}
+	text := open[len(open)-1].Text
+	if len(text) > feedbackPromptLimit {
+		cut := feedbackPromptLimit
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut] + "\n\n[The rest of this round is in task.md's " + FeedbackHeading + " section.]"
+	}
+	return "A person reviewed this task after it closed and reopened it with this feedback. It comes from the " +
+		"person, not from a review: address every point before anything else. task.md's " + FeedbackHeading +
+		" section keeps every round.\n\n" + text, nil
+}
+
+// feedbackResumeLine is the informed-resume preamble when the lease's authority came from a person's
+// coop tasks reopen: the audit rework rules, worded for the person's feedback.
+func feedbackResumeLine(id string) string {
+	return "Task " + id + " already has its Coop-Task commit in history, and a person reopened it after it closed, " +
+		"with the feedback quoted below. This is NOT crash recovery: do not amend that commit or add a Coop-Recovery " +
+		"trailer. If the feedback asks only for checks or for an explanation, run the checks or write the answer, record " +
+		"the exact commands and results in state.md, and re-close with ZERO new commits: leave history untouched and call " +
+		"tasks_complete without outcome. If it needs a change, add exactly one real repair commit WITHOUT a Coop-Task or " +
+		"Coop-Recovery trailer on top of the current HEAD, and name the task ID in the commit body; the host binds that " +
+		"repair to this task. Never amend, rebase, squash, or fold the bound commit or any later one. In log.md, answer " +
+		"each point of the feedback in one line: what changed, or why the code stays as it is. Tick the round's subtask " +
+		"only when every point is answered."
 }
 
 // AddFeedbackToTask writes round into the task.md of the task folder at taskDir.

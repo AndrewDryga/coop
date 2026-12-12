@@ -250,11 +250,11 @@ func TestLoopWorkPromptSeparatesTaskChecksFromTheBatchGate(t *testing.T) {
 	}
 	rework := LoopWorkPrompt("/repo", ".agent/tasks", "task-42", "claude", nil, nil, true)
 	for _, want := range []string{
-		"including every check the review named",
+		"including every check the review or the person's feedback named",
 		"only asks for missing check evidence",
 		"if it passes, complete it with zero new commits and record the evidence. If it fails, the finding is real",
-		"A check the review named is required for this task: list it in unrun_checks until it has run.",
-		"AFTER the required checks, including those the review named",
+		"A check the review or the feedback named is required for this task: list it in unrun_checks until it has run.",
+		"AFTER the required checks, including those the review or the feedback named",
 	} {
 		if !strings.Contains(rework, want) {
 			t.Errorf("rework prompt lacks %q", want)

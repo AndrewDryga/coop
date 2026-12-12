@@ -3,7 +3,7 @@ name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
 sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 The canonical queue is the task database. Fork work never creates a second authority: the host
@@ -18,7 +18,9 @@ queue as given, else COOP_TASKS's, else project.yaml's, then work in progress fi
 by priority, queue order breaking ties before folder order. It skips a todo task that waits for
 another, and any task with an audit reopen record (`ReadAuditReopenRecord`; a final review reopened
 it, in progress or back in todo), or one it cannot read: that rework is held to the history the
-review saw in the project, and a projection carries no reopen record. `forkCreate` resolves COOP_TASKS as
+review saw in the project, and a projection carries no reopen record. A task a person reopened with
+`coop tasks reopen` has that record when a commit binds it, and with none it still has open feedback
+in the project's host record (`UnansweredFeedback`), which the prompt quotes; a fork skips both. `forkCreate` resolves COOP_TASKS as
 `tasks.TaskQueues` does for coop loop and makes the existing queues the loop's own `--tasks`, so a
 detached worker and every Continue line carry them.
 
@@ -196,6 +198,8 @@ Coop only ever adds to it (a hand-back appends what the fork added, a rollback t
 notes), which needs a spec. Do not make the append re-read until its note is there.
 
 ## Changelog
+- 2026-12-12 — forks also skip a task with open feedback from `coop tasks reopen` (task
+  2026-12-09-send-a-person-s-review-comments-to-an-agent-reop). Checked against assignment.go.
 - 2026-12-11 — `forkAssignmentCandidates` skips a task with an audit reopen record, or an unreadable
   one: a fork took a reopened task whose loop had stopped, worked it without the record, and its fix
   (a second trailer commit) could not complete it (task

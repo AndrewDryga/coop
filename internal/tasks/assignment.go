@@ -144,9 +144,16 @@ func forkAssignmentCandidates(hosts []string, fork forkspace.Identity) (owned, u
 	// is held to the history the review saw in this checkout, and the review waits on it. A fork's
 	// copy carries no reopen record, so the fork would work it as a new task, and its commit would be
 	// a second one carrying the task's trailer, which `coop tasks done --from-fork` refuses.
+	// The same goes for a task a person reopened (coop tasks reopen), and for one with no commit
+	// they reopened as ordinary work: the prompt quotes the feedback from this checkout's host
+	// record, which a fork's copy does not have.
 	unowned = slices.DeleteFunc(unowned, func(candidate QueuedTask) bool {
 		_, reopened, err := ReadAuditReopenRecord(candidate.Root, candidate.Item.ID)
-		return reopened || err != nil
+		if reopened || err != nil {
+			return true
+		}
+		open, err := UnansweredFeedback(candidate.Root, candidate.Item.ID)
+		return len(open) > 0 || err != nil
 	})
 	sort.Slice(owned, func(i, j int) bool { return less(owned[i], owned[j]) })
 	sort.Slice(unowned, func(i, j int) bool { return less(unowned[i], unowned[j]) })

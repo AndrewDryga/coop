@@ -2,8 +2,8 @@
 name: loop-resume-never-rewrites-history
 description: a leaked box descendant un-completes committed work; resuming it later must never amend a non-HEAD commit, because that reparents the whole branch and cannot pass validation
 subsystem: loop
-sources: [internal/tasks/audit.go, internal/tasks/committed_block.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/loop/completion.go, internal/loop/iteration.go, internal/loop/prompts.go, internal/loop/ratelimit.go, internal/loop/loop.go, internal/box/supervisor/main.go, internal/box/run.go]
-updated: 2026-12-11
+sources: [internal/tasks/audit.go, internal/tasks/feedback.go, internal/tasks/committed_block.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/loop/completion.go, internal/loop/iteration.go, internal/loop/prompts.go, internal/loop/ratelimit.go, internal/loop/loop.go, internal/box/supervisor/main.go, internal/box/run.go]
+updated: 2026-12-12
 ---
 A completed, committed task can land back in the queue with its work already in history. The chain,
 observed twice in emisar on 2026-08-01:
@@ -88,7 +88,9 @@ content, not its id, because host signing rewrites the commit right after. Only 
 `Answered` audit-reopen record, moved past later commits so it authorizes no rewrite, and only when
 the task's one binding still has that content; the command then names that commit (short id and
 subject). A plain unblock, which may rest on a Resolution the box wrote, leaves the note unused, so
-a later answer can still spend it. The loop's pre-flight skips such a task with a warning, since a
+a later answer can still spend it. A person's `coop tasks reopen` writes a record with `Feedback` set instead; `ResumePrefixFor`
+routes it to `feedbackResumeLine` (the same rules, worded for the feedback), and the loop puts
+`FeedbackResumePrompt`, the newest open round from the host record, in front of the work prompt. The loop's pre-flight skips such a task with a warning, since a
 box can write the Resolution it reads. A crash-recovery attempt that blocks made no binding, so it
 gets no note.
 
@@ -169,6 +171,8 @@ checked nothing" would again diff to nothing. For the same reason a history that
 parent (a root commit, an unreadable log) leaves the variable unset rather than falling back to HEAD.
 
 ## Changelog
+- 2026-12-12 — the feedback resume line and prompt for a task a person reopened (task
+  2026-12-09-send-a-person-s-review-comments-to-an-agent-reop). Checked against audit.go, feedback.go and loop.go.
 - 2026-12-11 — names the fingerprint by its live function, `checkoutFingerprint`; the exported
   `CheckoutFingerprint` only tests called moved into its test file (task
   2026-10-15-add-a-dead-code-check-and-a-tagged-staticcheck-p).

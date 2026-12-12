@@ -103,7 +103,7 @@ func validateLoopResult(index int, stage, result string) error {
 			result == "background-drained-complete" || result == "background-timeout-after-restored-completion" ||
 			result == "tool-wait" || result == "tool-gated-complete" || result == "forged-flood-wait" ||
 			result == "uncommitted-complete" || result == "uncommitted-dirty-complete" || result == "decision-complete" ||
-			result == "complete-unlisted-range" || result == "forged-archive-binding-ordinary" {
+			result == "complete-unlisted-range" || result == "forged-archive-binding-ordinary" || result == "feedback-repair" {
 			return nil
 		}
 	case "between", "signoff", "verify":
@@ -209,8 +209,13 @@ func serveLoopAttempt(root, trace, provider string, providerArgv []string, plan 
 		return waitLoopSignal(root, trace)
 	case "pass-parts", "pass-parts-gated", "reopen-parts", "reopen-parts-gated", "reopen-outside-part":
 		return serveLoopReviewPart(root, trace, provider, providerArgv, plan.TaskID, attempt)
-	case "complete", "complete-template-log", "complete-tool-failure", "complete-gated", "complete-reopen-archive", "complete-host-reopen-archive", "complete-forged-archive-binding", "complete-extra-finalized", "complete-wait", "complete-unlisted-range", "unbound", "unbound-extra-finalized", "unbound-wait", "unbound-log-symlink", "unbound-state-symlink", "repair-binding", "repair-review-binding", "repair-older-binding", "repair-older-binding-blocked", "repair-older-binding-changed-descendant", "verify-only", "verify-only-after-block", "second-binding", "background-drained-complete", "uncommitted-complete", "uncommitted-dirty-complete", "decision-complete":
+	case "complete", "complete-template-log", "complete-tool-failure", "complete-gated", "complete-reopen-archive", "complete-host-reopen-archive", "complete-forged-archive-binding", "complete-extra-finalized", "complete-wait", "complete-unlisted-range", "unbound", "unbound-extra-finalized", "unbound-wait", "unbound-log-symlink", "unbound-state-symlink", "repair-binding", "repair-review-binding", "repair-older-binding", "repair-older-binding-blocked", "repair-older-binding-changed-descendant", "verify-only", "verify-only-after-block", "second-binding", "background-drained-complete", "uncommitted-complete", "uncommitted-dirty-complete", "decision-complete", "feedback-repair":
 		outcome := attempt.Result
+		if outcome == "feedback-repair" {
+			if err := verifyLoopFeedbackPrompt(provider, providerArgv); err != nil {
+				return 1, "", err
+			}
+		}
 		if outcome == "complete" || outcome == "complete-tool-failure" || outcome == "complete-gated" || outcome == "complete-reopen-archive" || outcome == "complete-host-reopen-archive" || outcome == "complete-forged-archive-binding" || outcome == "complete-extra-finalized" || outcome == "complete-wait" || outcome == "complete-unlisted-range" || outcome == "background-drained-complete" {
 			outcome = ""
 		} else if outcome == "unbound-extra-finalized" {
@@ -894,6 +899,23 @@ func hasLoopArgPair(argv []string, flag, value string) bool {
 // carries crash-recovery guidance or lacks the audit-rework guidance: the generic case-(a) recipe
 // steers the worker into exactly the message-only Coop-Recovery rewrite that audit completion
 // validation rejects.
+// verifyLoopFeedbackPrompt checks the work prompt of a task a person reopened: the person's words
+// first, and the rework rules worded for them.
+func verifyLoopFeedbackPrompt(provider string, argv []string) error {
+	prompt := loopPromptFrom(provider, argv)
+	for _, want := range []string{
+		"a person reopened it after it closed",
+		"A person reviewed this task after it closed and reopened it with this feedback.",
+		"FIXTURE FEEDBACK: stop retrying after a 401.",
+		"WITHOUT a Coop-Task or Coop-Recovery trailer",
+	} {
+		if !strings.Contains(prompt, want) {
+			return fmt.Errorf("feedback work prompt is missing %q", want)
+		}
+	}
+	return nil
+}
+
 func verifyLoopAuditResumePrompt(provider string, argv []string) error {
 	prompt := loopPromptFrom(provider, argv)
 	for _, forbidden := range []string{
@@ -1469,6 +1491,34 @@ func serveLoopWorker(root, provider, taskID, outcome string) error {
 	change := "loop-" + provider + ".txt"
 	if outcome == "uncommitted-complete" {
 		// Deliberately claims completion with no source or history change.
+	} else if outcome == "feedback-repair" {
+		// A person reopened the task with feedback: one repair commit without the trailer on top of
+		// the task's commit, naming the task in its body, and the feedback round's subtask ticked.
+		f, err := procharness.OpenRegularFile(root, filepath.Join(repo, change), os.O_WRONLY|os.O_APPEND)
+		if err != nil {
+			return fmt.Errorf("open the task's change for the feedback repair: %w", err)
+		}
+		_, writeErr := io.WriteString(f, "feedback repair\n")
+		if err := errors.Join(writeErr, f.Close()); err != nil {
+			return err
+		}
+		if err := runLoopGit(repo, "add", "--", change); err != nil {
+			return err
+		}
+		if err := runLoopGit(repo, "commit", "-q", "-m", "fixture: answer the person's feedback", "-m", "Repairs task "+taskID+"."); err != nil {
+			return err
+		}
+		taskFile, err := procharness.OpenRegularFile(root, filepath.Join(taskDir, "task.md"), os.O_RDONLY)
+		if err != nil {
+			return err
+		}
+		body, readErr := io.ReadAll(io.LimitReader(taskFile, 256<<10))
+		if err := errors.Join(readErr, taskFile.Close()); err != nil {
+			return err
+		}
+		if err := writeLoopTaskFile(root, filepath.Join(taskDir, "task.md"), strings.ReplaceAll(string(body), "- [ ] ", "- [x] "), false); err != nil {
+			return err
+		}
 	} else if outcome == "decision-complete" {
 		if err := runLoopGit(repo, "commit", "--allow-empty", "--only", "-m", "Keep the existing contract\n\nVerified the fixture acceptance; no source change is needed.\n\nCoop-Task: "+taskID); err != nil {
 			return err

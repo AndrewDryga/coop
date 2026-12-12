@@ -1110,6 +1110,11 @@ func ReopenedClaimNote(root, id string) string {
 	if record.TaggedRepair != nil {
 		return "A person's unblock accepted this task's original commit and tagged repair. Verify the finding and close it without another commit if the repair resolves it; any further fix must be one commit without a Coop-Task trailer. The final review still checks both accepted commits."
 	}
+	if record.Feedback != "" {
+		return "A person reopened this task with feedback, in task.md's " + FeedbackHeading + " section: commit its fix as one " +
+			"commit without a Coop-Task trailer, naming the task in the message body, or close it again without a commit " +
+			"if the feedback asks only for a check or an answer." + stuck
+	}
 	return "A final review reopened this task: commit its fix as one commit without a Coop-Task trailer, " +
 		"or close it again without a commit if the finding does not hold." + stuck
 }
@@ -4622,6 +4627,9 @@ func answeredResumeLine(id string) string {
 func ResumePrefixFor(repo, id, state string, reopen *AuditReopenRecord) string {
 	if reopen != nil && reopen.Answered {
 		return answeredResumeLine(id)
+	}
+	if reopen != nil && reopen.Feedback != "" {
+		return feedbackResumeLine(id)
 	}
 	if reopen != nil {
 		return auditResumeLine(id)

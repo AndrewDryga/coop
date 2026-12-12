@@ -1137,6 +1137,13 @@ reviewAgain:
 			if decision != "" {
 				work = decision + "\n\n" + work
 			}
+			feedback, feedbackErr := tasks.FeedbackResumePrompt(assigned.Root, assigned.Item.ID)
+			if feedbackErr != nil {
+				return 1, errors.Join(fmt.Errorf("read task %s feedback: %w", assigned.Item.ID, feedbackErr), lease.Release())
+			}
+			if feedback != "" {
+				work = feedback + "\n\n" + work
+			}
 			iterWork := work
 			if pre := tasks.ResumePrefixFor(repo, assigned.Item.ID, assigned.Item.State, lease.Reopen); pre != "" {
 				iterWork = pre + "\n\n" + work
