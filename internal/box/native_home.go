@@ -199,7 +199,7 @@ func checkNativeHistorySettled(home string) error {
 			decodeErr := json.NewDecoder(file).Decode(&receipt)
 			closeErr := file.Close()
 			if decodeErr != nil || closeErr != nil || receipt.Version != 1 || !receipt.Done {
-				return fmt.Errorf("the history import of %s was started by an older Coop and never finished; open this project once with a Coop build from before the pre-v11 history import was removed (see MIGRATING.md), then try again", filepath.Dir(home))
+				return fmt.Errorf("the history import of %s was started by an older Coop and never finished; open this project once with Coop v12.1.0, which finishes it, then try again", filepath.Dir(home))
 			}
 		}
 		if errors.Is(readErr, io.EOF) {

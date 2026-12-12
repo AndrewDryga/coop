@@ -117,7 +117,7 @@ func TestUnfinishedHistoryImportIsRefusedByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := checkNativeHistorySettled(home)
-	if err == nil || !strings.Contains(err.Error(), "never finished") || !strings.Contains(err.Error(), "MIGRATING.md") {
+	if err == nil || !strings.Contains(err.Error(), "never finished") || !strings.Contains(err.Error(), "Coop v12.1.0") {
 		t.Fatalf("err = %v, want a refusal naming the unfinished import", err)
 	}
 	if data, readErr := os.ReadFile(receipt); readErr != nil || string(data) != `{"Version":1,"Done":false}` {

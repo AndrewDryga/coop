@@ -206,11 +206,6 @@ rolled back to it.
 - **Filtered runs with Compose services need Docker Engine 28 or later.** With an older Docker they
   refuse to start services and say so. Upgrade Docker.
 
-## v13.0.0: unfinished history imports from before v11
-
-If a launch says a history import "was started by an older Coop and never finished", open that
-project once with co:op v12.1.0 or earlier, then upgrade again.
-
 ## v13.0.0: `coop codex -p` runs one prompt
 
 `coop codex -p <name>` used to pick a Codex profile. It now runs `<name>` as a prompt, as `-p` does

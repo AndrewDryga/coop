@@ -114,7 +114,6 @@
 <li><a href="#v1500-changed-session-api-answers-service-variables-and-fork-merges">v15.0.0: changed session API answers, service variables and fork merges</a></li>
 <li><a href="#v1400-stricter-defaults-changed-exit-codes-and-session-api-answers">v14.0.0: stricter defaults, changed exit codes and session API answers</a></li>
 <li><a href="#v1310-per-project-tools-git-folders-and-docker-engine-28">v13.1.0: per-project tools, Git folders and Docker Engine 28</a></li>
-<li><a href="#v1300-unfinished-history-imports-from-before-v11">v13.0.0: unfinished history imports from before v11</a></li>
 <li><a href="#v1300-coop-codex--p-runs-one-prompt">v13.0.0: coop codex -p runs one prompt</a></li>
 <li><a href="#v1300-boxes-use-filtered-networking-by-default">v13.0.0: boxes use filtered networking by default</a></li>
 <li><a href="#v1300-coop-tasks-watch---json-names-task-states-like-its-counts">v13.0.0: coop tasks watch --json names task states like its counts</a></li>
@@ -470,9 +469,6 @@ docker volume rm &#34;coop-asdf-$(id -u)-$(id -g)&#34; \
 refuse to start services and say so. Upgrade Docker.</p>
 </li>
 </ul>
-</section><section class="doc-section reference-section" id="v1300-unfinished-history-imports-from-before-v11"><h2>v13.0.0: unfinished history imports from before v11</h2>
-<p>If a launch says a history import &#34;was started by an older Coop and never finished&#34;, open that
-project once with co:op v12.1.0 or earlier, then upgrade again.</p>
 </section><section class="doc-section reference-section" id="v1300-coop-codex--p-runs-one-prompt"><h2>v13.0.0: <code>coop codex -p</code> runs one prompt</h2>
 <p><code>coop codex -p &lt;name&gt;</code> used to pick a Codex profile. It now runs <code>&lt;name&gt;</code> as a prompt, as <code>-p</code> does
 on every other agent. To pick a profile, use <code>coop codex --profile &lt;name&gt;</code>.</p>
