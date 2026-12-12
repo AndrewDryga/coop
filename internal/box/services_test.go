@@ -26,6 +26,12 @@ func startDefaultTestServices(rt runtime.Runtime, repo string, stdout, stderr io
 	return startAutomaticTestServices(rt, repo, ComposeFileAt(repo, filepath.Join(".agent", "compose.yml")), stdout, stderr)
 }
 
+// UpServicesReviewed starts file's services the way ComposeStart.Up does, without its locks.
+func UpServicesReviewed(rt runtime.Runtime, workspace, file string, review *ServiceStartReview, stdout, stderr io.Writer, exposedRoots ...string) (ServiceStart, error) {
+	started, err := startServicesFileContext(context.Background(), rt, workspace, file, "", "", nil, stdout, stderr, false, false, review, nil, exposedRoots...)
+	return ServiceStart{Names: started.names, Ports: started.ports}, err
+}
+
 // TestAutoUpServices: box.Run auto-starts sibling services only when enabled (COOP_AUTO_UP),
 // the box is on the services network, it's online, and the runtime has compose — Apple
 // `container` does not.

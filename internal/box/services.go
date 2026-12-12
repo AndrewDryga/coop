@@ -30,13 +30,6 @@ type ServiceStart struct {
 	Ports []ServicePort
 }
 
-// UpServicesReviewed is the terminal-only start path. Its review came from one validated file
-// snapshot under the exclusive service launch lock and is checked again before Compose runs.
-func UpServicesReviewed(rt runtime.Runtime, workspace, file string, review *ServiceStartReview, stdout, stderr io.Writer, exposedRoots ...string) (ServiceStart, error) {
-	started, err := startServicesFileContext(context.Background(), rt, workspace, file, "", "", nil, stdout, stderr, false, false, review, nil, exposedRoots...)
-	return ServiceStart{Names: started.names, Ports: started.ports}, err
-}
-
 type startedServices struct {
 	names  []string
 	ports  []ServicePort

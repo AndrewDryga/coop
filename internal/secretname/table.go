@@ -22,21 +22,6 @@ const (
 	maxStates = 2048
 )
 
-// column is the table column of one code point of a name, the mapping filter.c applies.
-func column(r rune) int {
-	switch {
-	case 'A' <= r && r <= 'Z':
-		return int(r - 'A' + 'a')
-	case 0 <= r && r < otherColumn:
-		return int(r)
-	case r == 0x130:
-		return 'i'
-	case r == 0x212a:
-		return 'k'
-	}
-	return otherColumn
-}
-
 type table struct {
 	next   [][columns]uint16
 	hidden []bool

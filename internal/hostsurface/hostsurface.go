@@ -162,13 +162,8 @@ func (c Configured) Classify(status, relPath string) (reason string, automatic b
 	return reason, automatic
 }
 
-// Findings classifies exact changed paths. A rename's new path counts; results
-// are sorted by path and deduplicated. Display escaping belongs to the caller.
-func Findings(changes []gitdiff.Change) []Finding {
-	return Configured{}.Findings(changes)
-}
-
-// Findings is the package Findings, with the configured paths.
+// Findings classifies exact changed paths, with the configured paths. A rename's new path counts;
+// results are sorted by path and deduplicated. Display escaping belongs to the caller.
 func (c Configured) Findings(changes []gitdiff.Change) []Finding {
 	seen := map[string]bool{}
 	var out []Finding

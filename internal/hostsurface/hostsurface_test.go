@@ -81,11 +81,11 @@ func TestFindingsReadsNameStatusAndKeepsRenameTargets(t *testing.T) {
 		{Status: "R100", OldPath: "old.mk", Path: "Makefile"}, {Status: "D", Path: ".envrc"},
 		{Status: "M", Path: ".claude/settings.json"}, {Status: "M", Path: ".claude/settings.json"},
 	}
-	got := Findings(changes)
+	got := Configured{}.Findings(changes)
 	if len(got) != 3 || got[0].Path != ".claude/settings.json" || got[1].Path != ".githooks/pre-commit" || got[2].Path != "Makefile" {
 		t.Fatalf("Findings = %+v; want the hook, the settings file (once) and the renamed Makefile, sorted", got)
 	}
-	if Findings(nil) != nil {
+	if (Configured{}).Findings(nil) != nil {
 		t.Fatal("empty listing must yield nothing")
 	}
 }

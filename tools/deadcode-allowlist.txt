@@ -1,0 +1,44 @@
+# Production functions no program in this module calls, kept because tests in other packages need
+# them. `make deadcode` fails on any other function deadcode reports in every run (Linux and macOS,
+# with and without the e2e build tags), and on a name here that a run no longer reports. A helper
+# only its own package's tests call goes in a _test.go file instead. Names are deadcode's, without
+# the module path; internal/testutil is left out, since it exists for tests.
+
+# The credential-matrix test in internal/cli proves the selector offers the lead's credentials and
+# accounts.
+internal/acpctl.Control.Accounts
+internal/acpctl.Control.Creds
+
+# The live provider suites name a failed CLI run's class without keeping its output.
+internal/agent.ClassifyCLIError
+
+# agent_config_test.go and the box tests read the base image's rendered Dockerfile.
+internal/box.BaseDockerfile
+
+# internal/testutil/liveprovider and the loop's live account tests copy a signed-in account,
+# read-only.
+internal/box.SnapshotNativeAccess
+internal/box.readNativeAccountSnapshot
+
+# The cli tests write box labels that name this host and this process.
+internal/box.ThisHost
+internal/box.WorkspaceSupervisorLabel
+
+# Tests in cli, loop, taskmcp and forkctl close a task the strict way an agent does, without a
+# person's options, and count the whole-queue reads a lookup makes.
+internal/tasks.CompleteLandedForkTask
+internal/tasks.CompleteTrustedTask
+internal/tasks.TaskTreeReads
+
+# Tests in other packages answer a confirmation, and prove a renderer's styling with color on.
+internal/ui.AnswerConfirmationsFrom
+internal/ui.Colored
+
+# The sessionsvc tests poll a worker once through the serial executor (production polls through
+# Connector.Run) and build its hello with the daemon's proven capabilities.
+internal/workerconnector.Connector.PollOnce
+internal/workerconnector.Executor.Execute
+internal/workerconnector.LiveCapabilities
+
+# The sessionsvc tests decode exported session evidence as strictly as a reader does.
+internal/workerproto.DecodeSessionEvidence

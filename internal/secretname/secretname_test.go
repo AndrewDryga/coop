@@ -24,6 +24,21 @@ func TestHidden(t *testing.T) {
 	}
 }
 
+// column is the table column of one code point of a name, the mapping filter.c applies.
+func column(r rune) int {
+	switch {
+	case 'A' <= r && r <= 'Z':
+		return int(r - 'A' + 'a')
+	case 0 <= r && r < otherColumn:
+		return int(r)
+	case r == 0x130:
+		return 'i'
+	case r == 0x212a:
+		return 'k'
+	}
+	return otherColumn
+}
+
 // The guard can only lower what strings.ToLower lowers into ASCII; every other code point is one
 // column. A Unicode table that lowered a third code point into ASCII would make the guard miss it.
 func TestColumnLowersLikeStringsToLower(t *testing.T) {

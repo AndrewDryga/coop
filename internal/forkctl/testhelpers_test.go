@@ -230,5 +230,5 @@ func mustHostSurfaces(t *testing.T, repo, ref string) []hostsurface.Finding {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return hostsurface.Findings(changes)
+	return hostsurface.Configured{}.Findings(changes)
 }

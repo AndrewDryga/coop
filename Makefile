@@ -6,10 +6,10 @@ LDFLAGS := -s -w -X github.com/AndrewDryga/coop/internal/cli.Version=$(VERSION)
 
 # The gate tool pins. CI installs exactly these versions (it reads them from here), and the
 # corresponding targets refuse any other build, so a laptop, a box, and CI cannot silently use
-# different analyzers. Staticcheck's isolated module also pins its Go export-data importer.
-# This repository's .agent/Dockerfile installs them for the gate in its box: Staticcheck from
-# that module, the scanner and ShellCheck at pins mirrored there (agent_config_test.go holds them
-# equal).
+# different analyzers. Staticcheck's isolated module also pins its Go export-data importer,
+# golang.org/x/tools, which deadcode comes from. This repository's .agent/Dockerfile installs them
+# for the gate in its box: Staticcheck and deadcode from that module, the scanner and ShellCheck at
+# pins mirrored there (agent_config_test.go holds them equal).
 STATICCHECK_MODFILE := tools/staticcheck.mod
 # VET_TAGS are the build tags vet and staticcheck add, so the tagged suites are linted too.
 VET_TAGS := filesystemruntimee2e,acpe2e,boxruntimee2e,networkruntimee2e,providere2e,providerlivee2e,reviewwritee2e
@@ -96,6 +96,33 @@ staticcheck-version:
 
 install-staticcheck: ## Install the pinned analyzer and compatible Go importer
 	@go install -modfile=$(STATICCHECK_MODFILE) -mod=readonly honnef.co/go/tools/cmd/staticcheck
+
+# deadcode lists the functions no program in the module reaches, which is code only tests call. A
+# test helper belongs in a _test.go file, and a seam other packages' tests need is listed, with its
+# reason, in DEADCODE_ALLOWLIST. One deadcode run judges one platform and tag set, so a function
+# fails the check only when every run reports it. A listed name that no run reports fails too, so
+# the list cannot outlive its code. deadcode does not report an exported method of a type that
+# reaches reflection, so such a method can still be dead.
+DEADCODE_ALLOWLIST := tools/deadcode-allowlist.txt
+
+deadcode: ## Fail on production functions only tests reach, beyond the seams in tools/deadcode-allowlist.txt
+	@command -v deadcode >/dev/null 2>&1 || { echo "deadcode is not installed — run: make install-deadcode"; exit 1; }
+	@go version -m "$$(command -v deadcode)" | awk '$$1 == "mod" && $$2 == "golang.org/x/tools" && $$3 == "$(STATICCHECK_XTOOLS_VERSION)" {found=1} END {exit !found}' || { echo "deadcode is not built from the pinned golang.org/x/tools $(STATICCHECK_XTOOLS_VERSION) — run: make install-deadcode"; exit 1; }
+	@set -e; dir="$$(mktemp -d)"; trap 'rm -rf "$$dir"' EXIT; module="$$(go list -m)/"; runs=0; \
+	for os in linux darwin; do for tags in '' '$(VET_TAGS)'; do \
+	  CGO_ENABLED=0 GOOS=$$os deadcode -tags "$$tags" -f '{{range .Funcs}}{{$$.Path}}.{{.Name}}{{"\n"}}{{end}}' ./... >"$$dir/raw"; \
+	  runs=$$((runs + 1)); LC_ALL=C sort -u "$$dir/raw" >"$$dir/run.$$runs"; \
+	done; done; \
+	LC_ALL=C sort "$$dir"/run.* | uniq -c | awk -v runs=$$runs -v module="$$module" \
+	  '$$1 == runs && index($$2, module) == 1 { name = substr($$2, length(module) + 1); if (name !~ /^internal\/testutil\//) print name }' >"$$dir/dead"; \
+	sed 's/#.*//' $(DEADCODE_ALLOWLIST) | awk NF | LC_ALL=C sort -u >"$$dir/allowed"; \
+	unreached="$$(LC_ALL=C comm -23 "$$dir/dead" "$$dir/allowed")"; stale="$$(LC_ALL=C comm -13 "$$dir/dead" "$$dir/allowed")"; \
+	[ -z "$$unreached" ] || printf 'deadcode: no program reaches these functions; delete them or move them into a _test.go file:\n%s\n' "$$unreached"; \
+	[ -z "$$stale" ] || printf 'deadcode: $(DEADCODE_ALLOWLIST) lists functions a program reaches or that are gone; remove them:\n%s\n' "$$stale"; \
+	[ -z "$$unreached$$stale" ]
+
+install-deadcode: ## Install the pinned dead-code analyzer
+	@go install -modfile=$(STATICCHECK_MODFILE) -mod=readonly golang.org/x/tools/cmd/deadcode
 
 govulncheck-version:
 	@echo $(GOVULNCHECK_VERSION)
@@ -305,7 +332,7 @@ trim-gate-cache:
 	  [ "$$left" = 0 ] || { echo "Could not remove $$left old entries from $(GATE_GOCACHE): check its permissions"; exit 1; }; \
 	fi
 
-check-static: mod-check gateway-sources-check filesystem-sources-check lint shellcheck build-all vuln npm-audit align docs-check rules-check ## Free source, analyzer, build, docs and tool checks
+check-static: mod-check gateway-sources-check filesystem-sources-check lint deadcode shellcheck build-all vuln npm-audit align docs-check rules-check ## Free source, analyzer, build, docs and tool checks
 check-unit: test-minimal-path ## Free ordinary unit tests, with only the host programs CONTRIBUTING.md requires
 check-process: check-process-loop check-process-rest ## Free scripted-provider and process-control tests
 check-process-loop: provider-scripted-loop-e2e ## The scripted provider suite's loop tests
@@ -486,6 +513,7 @@ help: ## List targets
 	@grep -hE '^[a-z][a-z0-9-]*:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## / — /' | sort
 
 .PHONY: thread-messages-check
+.PHONY: deadcode install-deadcode
 .PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint staticcheck-version install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e network-runtime-e2e clean help
 .PHONY: provider-delegate-live-e2e-all provider-accounts-live-e2e-all
 .PHONY: check-local docs-tests bench-tools-test services-bench lifecycle-bench require-services-workspace

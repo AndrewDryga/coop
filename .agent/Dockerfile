@@ -27,12 +27,13 @@ RUN cd /home/node \
 #     -v "$PWD":/src:ro -w /src -e HOME=/home/node <this project's box image> -lc 'go mod download'
 ENV GOMODCACHE=/home/node/.cache/go-mod
 
-# The gate's own tools (make check), at the Makefile's STATICCHECK_VERSION and GOVULNCHECK_VERSION,
-# since Coop's box images carry neither. The gate's version checks fail loudly if these drift, and
-# agent_config_test.go holds the pins equal. Built as node, installed for every shell.
+# The gate's own tools (make check): Staticcheck and deadcode from the Makefile's
+# STATICCHECK_MODFILE, and govulncheck at its GOVULNCHECK_VERSION, since Coop's box images carry
+# none of them. The gate's version checks fail loudly if these drift, and agent_config_test.go
+# holds the pins equal. Built as node, installed for every shell.
 COPY --chown=node:node tools/staticcheck.mod /tmp/staticcheck/go.mod
 COPY --chown=node:node tools/staticcheck.sum /tmp/staticcheck/go.sum
-RUN GOBIN=/tmp/gate-tools go -C /tmp/staticcheck install -mod=readonly honnef.co/go/tools/cmd/staticcheck \
+RUN GOBIN=/tmp/gate-tools go -C /tmp/staticcheck install -mod=readonly honnef.co/go/tools/cmd/staticcheck golang.org/x/tools/cmd/deadcode \
  && GOBIN=/tmp/gate-tools go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
 # Login shells reset PATH, so restore the same order after /etc/profile runs (this drop-in sorts

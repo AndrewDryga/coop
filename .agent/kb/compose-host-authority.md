@@ -3,7 +3,7 @@ name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
 sources: [internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
-updated: 2026-11-28
+updated: 2026-12-11
 ---
 
 Sibling service definitions are agent-writable but execute on the host daemon. `readValidatedCompose`
@@ -200,7 +200,7 @@ object identity. Unsupported driver/options refuse; an absent custom-named volum
 default local storage only after Yes and reinspection. A No
 stops before Compose; secret-file No keeps decoys instead. Even a saved volume approval cannot be
 used by automatic, filtered, or nonterminal starts. Ordinary project-prefixed named volumes need
-no grant. `ReviewServiceStart` and `UpServicesReviewed` keep review and launch on the same bytes;
+no grant. `ReviewServiceStart` and `ComposeStart.Up` keep review and launch on the same bytes;
 filtered service digests are checked against their frozen launch snapshot too.
 
 An approved host-data consumer also runs by its local Docker `sha256:` image ID, not the mutable
@@ -226,6 +226,8 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+- 2026-12-11 — names `ComposeStart.Up`, the start `coop up` runs; `UpServicesReviewed`, which only
+  tests called, moved into a test file (task 2026-10-15-add-a-dead-code-check-and-a-tagged-staticcheck-p).
 - 2026-11-28 — wrote down the unchecked moment between Coop's look at the workspace root and
   Docker's first mount of the `coop-workspace` volume; the owner chose to leave it (task
   2026-11-27-check-the-workspace-volume-mounted-the-workspace).

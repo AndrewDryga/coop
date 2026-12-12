@@ -114,6 +114,7 @@ The gate needs these tools:
 | Tool | Pinned by | Install it with |
 |---|---|---|
 | `staticcheck` | `tools/staticcheck.mod` | `make install-staticcheck` |
+| `deadcode` | `tools/staticcheck.mod` | `make install-deadcode` |
 | `govulncheck` | `GOVULNCHECK_VERSION` in the Makefile | `go install golang.org/x/vuln/cmd/govulncheck@$(make -s govulncheck-version)` |
 | `shellcheck` | `SHELLCHECK_VERSION` in the Makefile | `make install-shellcheck`, which installs the release to `~/.local/bin` after checking its digest |
 | npm | `NPM_VERSION` in the Makefile | `make install-npm` |
@@ -122,6 +123,10 @@ The gate needs these tools:
 A missing or wrong-version tool fails the gate and prints the command that installs it. The gate
 never skips a check silently. CI and this repository's own box (`.agent/Dockerfile`) install the
 same pins. co:op's box images ship neither `staticcheck` nor `govulncheck`.
+
+`make deadcode` fails on a production function that no program in the module calls, so only tests
+do. Move a helper only its own package's tests call into a `_test.go` file. A function that other
+packages' tests need goes in `tools/deadcode-allowlist.txt` with the reason.
 
 `.tool-versions` pins the exact Go toolchain, so an asdf user and co:op's own box get the
 repository's required `go` and `gofmt` version automatically. CI reads the version from `go.mod`.

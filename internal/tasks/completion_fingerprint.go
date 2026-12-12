@@ -16,18 +16,6 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
-// CheckoutFingerprint binds a no-change completion to the index and actual checkout bytes.
-// Status labels and diffs miss same-status edits and files hidden by index flags. Git supplies
-// metadata only; direct rooted reads avoid filters, textconv and recursive submodule drivers.
-func CheckoutFingerprint(repo string) (string, error) {
-	root, err := os.OpenRoot(repo)
-	if err != nil {
-		return "", err
-	}
-	defer root.Close()
-	return checkoutFingerprint(repo, root, nil, nil)
-}
-
 func checkoutStatus(repo string) (string, error) {
 	cmd, err := forkspace.GitCommand(context.Background(), repo, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all")
 	if err != nil {
@@ -50,6 +38,9 @@ func checkoutStatus(repo string) (string, error) {
 	return string(out), nil
 }
 
+// checkoutFingerprint binds a no-change completion to the index and actual checkout bytes.
+// Status labels and diffs miss same-status edits and files hidden by index flags. Git supplies
+// metadata only; direct rooted reads avoid filters, textconv and recursive submodule drivers.
 func checkoutFingerprint(repo string, root *os.Root, ancestors []os.FileInfo, snapshot *CheckoutSnapshot) (string, error) {
 	identity, err := root.Stat(".")
 	if err != nil {

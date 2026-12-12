@@ -132,7 +132,7 @@ checkout/index state, and no binding for this task except one older commit (abov
 work is allowed — UNCHANGED IN CONTENT, which `git status` cannot establish. Its lines carry a path
 and a state, so an agent that inherits a dirty or staged file can rewrite those bytes, leave the line
 reading exactly as before, and claim it changed nothing; both the pre-move and post-exit checks
-compared those labels. `tasks.CheckoutFingerprint` binds raw NUL-delimited status and semantic index
+compared those labels. The checkout fingerprint (`checkoutFingerprint`) binds raw NUL-delimited status and semantic index
 entries, then hashes tracked and nonignored untracked bytes, modes and literal symlink targets
 through held roots. It reads tracked paths even with assume-unchanged/skip-worktree flags. Git
 supplies metadata only: content diffs can both hide flagged files and execute a submodule's own
@@ -169,6 +169,9 @@ checked nothing" would again diff to nothing. For the same reason a history that
 parent (a root commit, an unreadable log) leaves the variable unset rather than falling back to HEAD.
 
 ## Changelog
+- 2026-12-11 — names the fingerprint by its live function, `checkoutFingerprint`; the exported
+  `CheckoutFingerprint` only tests called moved into its test file (task
+  2026-10-15-add-a-dead-code-check-and-a-tagged-staticcheck-p).
 - 2026-11-29 — foreign unleased completion recovery preserves the independently valid assigned close;
   checked the loop's audit, finalization and review path and retained historical recovery guards.
 - 2026-12-11 — a no-change outcome may close a task over its one older commit; protectorate's

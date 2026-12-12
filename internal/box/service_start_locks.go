@@ -204,7 +204,8 @@ func (s *ComposeStart) Review(file string, terminal bool) (*ServiceStartReview, 
 	return review, err
 }
 
-// Up is UpServicesReviewed under this start's locks.
+// Up is the terminal-only start under this start's locks. Its review came from one validated file
+// snapshot and is checked again before Compose runs.
 func (s *ComposeStart) Up(file string, review *ServiceStartReview, stdout, stderr io.Writer, exposedRoots ...string) (ServiceStart, error) {
 	started, err := startServicesFileContext(s.ctx, s.rt, s.repo, file, "", "", nil, stdout, stderr, false, false, review, nil, exposedRoots...)
 	return ServiceStart{Names: started.names, Ports: started.ports}, err

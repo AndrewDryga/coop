@@ -11,6 +11,17 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
+// CheckoutFingerprint is the checkout's fingerprint alone, without the snapshot a completion
+// captures with it.
+func CheckoutFingerprint(repo string) (string, error) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	return checkoutFingerprint(repo, root, nil, nil)
+}
+
 // A no-change completion is the one path that skips review, so its guard has to turn on CONTENT.
 // Every case here starts from checkout state a task is ALLOWED to inherit, edits it in a way that
 // leaves `git status --porcelain` byte-identical, and requires the completion to be refused anyway.

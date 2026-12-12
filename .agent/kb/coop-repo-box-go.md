@@ -3,7 +3,7 @@ name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
 sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
-updated: 2026-11-29
+updated: 2026-12-11
 ---
 
 A filtered box runs the locked client image, which carries the asdf binary but installs nothing on
@@ -12,14 +12,16 @@ project's `.agent/Dockerfile` can put a toolchain there (`boxEnvNote` in `intern
 blocked with `go: not found` before it could run `make check`.
 
 `.agent/Dockerfile` (from `coop init --stack asdf`) installs `.tool-versions` (Go) at build time and
-adds the gate's tools at the Makefile's pins (staticcheck, govulncheck, npm, and ShellCheck from its
+adds the gate's tools at the Makefile's pins (staticcheck, deadcode, govulncheck, npm, and ShellCheck from its
 release archive with the digests in `tools/installshellcheck/checksums.txt`), plus git-lfs and make. Changing it, or anything it copies, makes launches refuse until `coop build` runs. It is the
 only source of the Go analyzers in coop's box: since 2026-10-16 Coop's own box images carry none, so
 an analyzer bump moves no user's box tag or network setup, only this project's image.
 
 Staticcheck's alternate module (`tools/staticcheck.mod` and `.sum`) pins its importer as
 well as the analyzer: Go1.27.2 emits V5 export data that Staticcheck0.8.1's published dependency
-could not read (0.8.2 requires the fixed `golang.org/x/tools` itself, but the pin stays). `make install-staticcheck` uses that graph, and this project's Dockerfile installs the
+could not read (0.8.2 requires the fixed `golang.org/x/tools` itself, but the pin stays). The same
+module pins deadcode, which is that `golang.org/x/tools`. `make install-staticcheck` and `make
+install-deadcode` use that graph, and this project's Dockerfile installs both from the
 same files as `go.mod`/`go.sum`. Never install with `@version` here: that would bypass the importer
 pin. The gate checks both versions, and `TestOwnDockerfileInstallsTheGatePins` holds the
 Dockerfile's module path and analyzer/npm versions to the Makefile's.
@@ -79,6 +81,8 @@ full gate in the folder; the owner chose the 4g size over a too-small fallback i
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+- 2026-12-11 — the Dockerfile installs deadcode from the Staticcheck module for `make deadcode`
+  (task 2026-10-15-add-a-dead-code-check-and-a-tagged-staticcheck-p).
 - 2026-11-29 — the no-limit folder is 4g and coop's `make check` uses it when it holds 4 GiB (task 2026-11-29-make-coop-s-full-gate-fit-the-box-s-gate-memory).
 - 2026-11-29 — check-local uses the memory folder only when it holds 2 GiB (`-tmp-min`); the full gate peaked at 2.62 GiB (task 2026-11-29-use-the-box-memory-folder-for-check-local-only-w).
 - 2026-11-29 — coop's own check-local tests keep their temp files in `/tmp/coop-gate` through

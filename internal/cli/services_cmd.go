@@ -64,7 +64,7 @@ func (a *app) cmdUp(args []string) (int, error) {
 	}
 	defer start.Release()
 	ask, atTerminal := askTerminal()
-	// The start reads the Compose file again and checks it against this review (UpServicesReviewed), so a
+	// The start reads the Compose file again and checks it against this review (ComposeStart.Up), so a
 	// box that edits it while the host waits for an answer gets a refusal, not a start of other bytes.
 	review, err := start.Review(file, atTerminal)
 	if err != nil {

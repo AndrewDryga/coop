@@ -64,8 +64,8 @@ func TestOwnProjectYAMLLoads(t *testing.T) {
 }
 
 // This repository's gate runs in its own box, and Coop's box images carry no Go analyzers, so
-// .agent/Dockerfile installs them at the Makefile's pins: Staticcheck from its module file, which
-// pins the importer too, and govulncheck at its version. A bump on one side alone would otherwise
+// .agent/Dockerfile installs them at the Makefile's pins: Staticcheck and deadcode from Staticcheck's
+// module file, which pins the importer too, and govulncheck at its version. A bump on one side alone would otherwise
 // surface only when the gate next ran in a box.
 func TestOwnDockerfileInstallsTheGatePins(t *testing.T) {
 	data, err := os.ReadFile(".agent/Dockerfile")
@@ -77,7 +77,7 @@ func TestOwnDockerfileInstallsTheGatePins(t *testing.T) {
 		"npm install --global --ignore-scripts --no-audit --no-fund npm@" + makeVariable(t, "NPM_VERSION") + "\n",
 		"COPY --chown=node:node " + modfile + " /tmp/staticcheck/go.mod\n",
 		"COPY --chown=node:node " + strings.TrimSuffix(modfile, ".mod") + ".sum /tmp/staticcheck/go.sum\n",
-		"go -C /tmp/staticcheck install -mod=readonly honnef.co/go/tools/cmd/staticcheck",
+		"go -C /tmp/staticcheck install -mod=readonly honnef.co/go/tools/cmd/staticcheck golang.org/x/tools/cmd/deadcode",
 		"go install golang.org/x/vuln/cmd/govulncheck@" + makeVariable(t, "GOVULNCHECK_VERSION") + "\n",
 	} {
 		if !strings.Contains(string(data), want) {
