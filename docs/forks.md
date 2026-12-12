@@ -613,6 +613,11 @@ fork, then reviews the complete candidate again. Missing handoff records can be 
 another code commit. If the same finding comes back after a repair that changed no commits, or co:op
 can't safely authorize a task's rework, the task waits for your decision with the finding recorded.
 
+When a candidate's tasks don't fit one review prompt, the review runs in parts, one reviewer after
+another, each with an equal share of the tasks. The findings of every part are reworked together
+after the last part, and the candidate is approved only when every part passes. If the review stops
+before its last part, nothing is recorded, and the next run reviews every part again.
+
 ### When forks conflict
 
 Forks that work in parallel often change the same files, so after you merge one, the next fork's

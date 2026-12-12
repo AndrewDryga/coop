@@ -64,11 +64,31 @@ a byte limit uses `truncateBytes`. The work prompt of an ordinary iteration goes
 has no bound of its own. `{loop.tasks}` in `signoff.prompt` or `verify.prompt` names every task of
 the range in every part, so it does not shrink with the part: a range of a few thousand tasks with
 `{loop.tasks}` cannot be split below the limit. A floor measures a left-out block by its stand-in
-text, not as empty, because `seedReviewPrompt` leaves out only a block that has text. The fork
-candidate review (`forkCandidateReviewPrompt`) does not go through `seedReviewPrompt` and has no
-bound.
+text, not as empty, because `seedReviewPrompt` leaves out only a block that has text.
+
+The fork candidate review (`forkCandidateReviewPrompt`) has no optional context and does not go
+through `seedReviewPrompt`; `candidateStage.split` measures its instructions the same way (with no
+queue) and splits its tasks with `reviewParts`, the prompt itself being the floor. A fork gives each
+task its own projection queue (`.coop/task-executions/<32 hex>/<32 hex>/tasks` in the fork
+workspace), and the prompt's Context line lists the queues, so a part names only its own tasks'
+queues (`candidateStage.build`); one part names them all, as before. A 55-character task ID costs
+about 265 bytes (60 of list line, 205 of response-format line) plus its queue path, about 400 bytes
+in a fork, so one prompt holds about 290 such tasks.
+
+Its parts run in one process and nothing is stored between them: findings of every part go to the
+fork controller together after the last part, approval needs every part to pass, and a part that
+stops ends the review with its error and nothing recorded, so the next run reviews every part again.
+`AuthorizeForkCandidateReview` checks HEAD, tree and every assignment after the last part, which
+covers the gaps between parts. Its `signoff.prompt` is read from the fork's `.agent/loop.yaml` at
+each run, not stored, so its too-long failure shows `Continue:`
+(`TestCandidateReviewTooLargeForOnePromptRunsInParts`, `...PartNamesOnlyItsOwnQueues`,
+`...RefusesInstructionsTooLargeForAnyPart`).
 
 ## Changelog
+- 2026-12-11 — the fork candidate review runs in parts too (task
+  2026-12-11-bound-the-fork-candidate-review-prompt-like-the); one outcome after the last part,
+  nothing stored between parts, and a part names only its own tasks' projection queues (the review
+  found the queue list did not shrink with the part).
 - 2026-12-11 — a review that does not fit runs in parts (task
   2026-11-27-review-a-cohort-too-large-for-one-prompt-in-seve); sizes from the task's spec and its
   unit test. The instructions are measured first, and the failure names what does not fit and no

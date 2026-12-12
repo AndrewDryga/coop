@@ -662,31 +662,60 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	printLoopPreparation(preparation, nudges, awake)
 	if spec.CandidateReview != nil {
 		review := *spec.CandidateReview
-		ui.Note("")
-		ui.Note("%s", candidateReviewHeading(review))
-		ui.Note("Reviewer · %s · %s", cleanDiagnosticLine(agents.DisplayTarget(activeRotations.signoff.Active().String())), ui.Count(len(review.TaskIDs), "task"))
-		prompt := forkCandidateReviewPrompt(repo, queues, review, lc.Signoff.Prompt)
-		observe := func(run reviewRunResult, start time.Time, headBefore string) {
-			c.recordStage(repo, runid, "candidate-review", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, nil, run.usage)
+		// A candidate whose tasks do not fit one prompt is reviewed in parts, one reviewer after
+		// another, each with its own receipt for its own tasks. The review has one outcome, decided
+		// after the last part: the fork controller gets every part's findings together, and approves
+		// only a review whose every part passed. A part that does not finish ends the review with
+		// nothing recorded, as a review in one part does, so the next run reviews every part again.
+		stage, err := newCandidateStage(repo, queues, review, lc.Signoff.Prompt)
+		if err != nil {
+			return 1, fmt.Errorf("read candidate review queues: %w", err)
 		}
-		run, reviewErr := c.runCandidateReviewVerdict(iterCtx, repo, img, activeRotations.signoff, forkName, prompt,
-			reviewActivity("candidate review", review.TaskIDs), reviewCmd, hosts, review.TaskIDs, sink, peers, wake, observe)
-		if errors.Is(reviewErr, errReviewInterrupted) {
-			ui.Failure("Candidate review interrupted", "No approval from the review was recorded.", [2]string{"Continue:", continueCmd})
-			return LoopInterruptedExitCode, ui.Reported(reviewErr)
+		parts, promptErr := stage.split()
+		if promptErr != nil {
+			ui.Failure("The candidate review prompt is too long", reviewPromptFailure(promptErr)+"\nNo reviewer started, and the candidate is not approved.",
+				[2]string{"Continue:", continueCmd})
+			return 1, ui.Reported(fmt.Errorf("build candidate review prompt: %w", promptErr))
 		}
-		if errors.As(reviewErr, new(box.UnreadableCoopignore)) {
-			return 1, reviewErr // drawn by the CLI, the folder names a box chose escaped
+		findings := &CandidateReviewFindings{}
+		for i, subjects := range parts {
+			at := reviewPart{index: i + 1, count: len(parts), total: len(review.TaskIDs)}
+			heading, count := candidateReviewHeading(review), ui.Count(len(subjects), "task")
+			if at.count > 1 {
+				heading += fmt.Sprintf(" Part %d of %d.", at.index, at.count)
+				count = fmt.Sprintf("%d of %d tasks", len(subjects), at.total)
+			}
+			ui.Note("")
+			ui.Note("%s", heading)
+			ui.Note("Reviewer · %s · %s", cleanDiagnosticLine(agents.DisplayTarget(activeRotations.signoff.Active().String())), count)
+			prompt := stage.build(subjects, at)
+			observe := func(run reviewRunResult, start time.Time, headBefore string) {
+				c.recordStage(repo, runid, "candidate-review", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, nil, run.usage)
+			}
+			run, reviewErr := c.runCandidateReviewVerdict(iterCtx, repo, img, activeRotations.signoff, forkName, prompt,
+				reviewActivity(at.activity("candidate review"), subjects), reviewCmd, hosts, subjects, sink, peers, wake, observe)
+			if errors.Is(reviewErr, errReviewInterrupted) {
+				ui.Failure("Candidate review interrupted", "No approval from the review was recorded.", [2]string{"Continue:", continueCmd})
+				return LoopInterruptedExitCode, ui.Reported(reviewErr)
+			}
+			if errors.As(reviewErr, new(box.UnreadableCoopignore)) {
+				return 1, reviewErr // drawn by the CLI, the folder names a box chose escaped
+			}
+			var partFindings *CandidateReviewFindings
+			if errors.As(reviewErr, &partFindings) {
+				findings.Tasks = append(findings.Tasks, partFindings.Tasks...)
+				continue
+			}
+			if reviewErr != nil {
+				ui.Failure(candidateReviewFailure(reviewErr), reviewErr.Error(), [2]string{"Continue:", continueCmd})
+				return 1, ui.Reported(reviewErr)
+			}
+			if len(run.reopened) != 0 {
+				return 1, errors.New("candidate review returned unresolved findings without an error")
+			}
 		}
-		if errors.As(reviewErr, new(*CandidateReviewFindings)) {
-			return 1, reviewErr // the fork controller owns the durable rework transition
-		}
-		if reviewErr != nil {
-			ui.Failure(candidateReviewFailure(reviewErr), reviewErr.Error(), [2]string{"Continue:", continueCmd})
-			return 1, ui.Reported(reviewErr)
-		}
-		if len(run.reopened) != 0 {
-			return 1, errors.New("candidate review returned unresolved findings without an error")
+		if len(findings.Tasks) > 0 {
+			return 1, findings // the fork controller owns the durable rework transition
 		}
 		ui.OK("Candidate review round %d passed", review.Round)
 		return 0, nil

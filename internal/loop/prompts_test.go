@@ -655,7 +655,7 @@ func TestLoopPromptCarriesTheSavedAnswer(t *testing.T) {
 // candidate instead of sending the reviewer the literal placeholders.
 func TestForkCandidateReviewPromptFillsLoopVariables(t *testing.T) {
 	review := CandidateReviewSpec{CandidateID: "c1", Head: "abc123", Tree: "def456", Round: 1, TaskIDs: []string{"task-a", "task-b"}}
-	got := forkCandidateReviewPrompt("/repo", []string{".agent/tasks"}, review, "Check {loop.tasks} in {loop.affected}; read {loop.changes}.")
+	got := forkCandidateReviewPrompt("/repo", []string{".agent/tasks"}, review, review.TaskIDs, reviewPart{}, "Check {loop.tasks} in {loop.affected}; read {loop.changes}.")
 	if strings.Contains(got, "{loop.") || !strings.Contains(got, "Check task-a, task-b in the areas the candidate diff touches; read the exact candidate diff at HEAD abc123.") {
 		t.Errorf("candidate prompt kept or misfilled its variables:\n%s", got)
 	}
@@ -665,11 +665,11 @@ func TestForkCandidateReviewPromptFillsLoopVariables(t *testing.T) {
 // the small change since the earlier round, which its history no longer contains.
 func TestForkCandidateReviewPromptReviewsARebaseInFull(t *testing.T) {
 	review := CandidateReviewSpec{CandidateID: "c2", Head: "abc123", Tree: "def456", Round: 2, PreviousRound: 1, TaskIDs: []string{"task-a"}}
-	if got := forkCandidateReviewPrompt("/repo", []string{".agent/tasks"}, review, ""); strings.Contains(got, "rebased onto") {
+	if got := forkCandidateReviewPrompt("/repo", []string{".agent/tasks"}, review, review.TaskIDs, reviewPart{}, ""); strings.Contains(got, "rebased onto") {
 		t.Errorf("an ordinary round reads as a rebase:\n%s", got)
 	}
 	review.RebasedOnto = "fed987"
-	got := forkCandidateReviewPrompt("/repo", []string{".agent/tasks"}, review, "")
+	got := forkCandidateReviewPrompt("/repo", []string{".agent/tasks"}, review, review.TaskIDs, reviewPart{}, "")
 	for _, want := range []string{"rebased onto: fed987", "complete diff from that commit to HEAD as new work"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("rebased round's prompt does not say %q:\n%s", want, got)

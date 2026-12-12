@@ -181,8 +181,11 @@ func loopSignoffPrompt(repo string, queues []string, appendPrompt string, finish
 	return b.String()
 }
 
-func forkCandidateReviewPrompt(repo string, queues []string, review CandidateReviewSpec, appendPrompt string) string {
+// forkCandidateReviewPrompt is the prompt of one reviewer of a fork candidate. subjects are the tasks
+// it reviews: all of the candidate's, or one part's when the review runs in parts (part).
+func forkCandidateReviewPrompt(repo string, queues []string, review CandidateReviewSpec, subjects []string, part reviewPart, appendPrompt string) string {
 	var b strings.Builder
+	b.WriteString(part.line("candidate review", "review"))
 	fmt.Fprintf(&b, "Final fork candidate review round %d. Review exactly this frozen candidate:\n", review.Round)
 	fmt.Fprintf(&b, "  candidate: %s\n  HEAD: %s\n  tree: %s\n", review.CandidateID, review.Head, review.Tree)
 	if review.PreviousRound > 0 {
@@ -200,25 +203,97 @@ func forkCandidateReviewPrompt(repo string, queues []string, review CandidateRev
 			b.WriteString(rebaseReportEnd + "\n")
 		}
 	}
-	b.WriteString("The ONLY task projections in this candidate are:\n")
-	for _, id := range review.TaskIDs {
+	if part.count < 2 {
+		b.WriteString("The ONLY task projections in this candidate are:\n")
+	} else {
+		b.WriteString("The task projections this part reviews are:\n")
+	}
+	for _, id := range subjects {
 		b.WriteString("  - " + id + "\n")
 	}
 	b.WriteString("\nAct as the senior engineer giving final signoff for the complete fork snapshot. Read the project contract and each named task's problem, acceptance criteria, final state, artifacts, and implementation. Inspect the exact candidate diff and surrounding source. Check correctness, regressions, security boundaries, failure and retry behavior, operator UX, and maintainability. Do not run tests, gates, services, or other executable probes. Inspect the worker-reported verification handoff; reopen a task with the exact missing check when its report is missing, failed, or stale. Repeated Coop-Task trailers can be legitimate history across review rounds; judge the final reachable implementation rather than requiring one historical commit per task. Do not modify source, task folders, Git, or host state. Report findings only; Coop returns flagged tasks to rework in this fork, or blocks them for a decision, before reviewing the complete candidate again.\n\n")
-	if s := strings.TrimSpace(appendPrompt); s != "" {
-		// signoff.prompt may use the {loop.*} variables. The candidate is reviewed as one frozen
-		// snapshot, not a run's commit range, so they name the candidate instead of staying literal.
-		s = strings.NewReplacer(
-			"{loop.tasks}", strings.Join(review.TaskIDs, ", "),
-			"{loop.changes}", "the exact candidate diff at HEAD "+review.Head,
-			"{loop.affected}", "the areas the candidate diff touches",
-		).Replace(s)
+	if s := candidateSignoffChecks(review, appendPrompt); s != "" {
 		b.WriteString("Also apply these project-specific final-signoff checks:\n" + s + "\n\n")
 	}
-	b.WriteString(auditEvidencePrompt(review.TaskIDs))
+	b.WriteString(auditEvidencePrompt(subjects))
 	b.WriteString("\n\nContext: the task projection queue(s) are at " + absJoin(repo, queues) + " and the project contract is " + filepath.Join(repo, "AGENTS.md") + ". Source and task lifecycle are read-only. Review every named subject as one exact candidate-wide cohort. A missing, malformed, interrupted, stale, or out-of-scope proposal authorizes nothing.")
 	b.WriteString(" You are the authoritative review for this stage: do not invoke the review-board skill or spawn another review board. End with exactly one receipt line and nothing after it: `REVIEW COMPLETE — PASS — reopened: none` if every subject passed, or `REVIEW COMPLETE — FAIL — reopened: <id1>,<id2>` listing every failing subject sorted by task ID with no spaces.")
 	return b.String()
+}
+
+// candidateSignoffChecks is signoff.prompt as a candidate review gives it, "" when it is empty. It may
+// use the {loop.*} variables. The candidate is reviewed as one frozen snapshot, not a run's commit
+// range, so they name the candidate, all of its tasks in every part, instead of staying literal.
+func candidateSignoffChecks(review CandidateReviewSpec, appendPrompt string) string {
+	return strings.NewReplacer(
+		"{loop.tasks}", strings.Join(review.TaskIDs, ", "),
+		"{loop.changes}", "the exact candidate diff at HEAD "+review.Head,
+		"{loop.affected}", "the areas the candidate diff touches",
+	).Replace(strings.TrimSpace(appendPrompt))
+}
+
+// candidateStage is a fork candidate review and what every prompt of it shares. prompt is the
+// project's signoff.prompt. held names the queues that hold each task: a fork gives every task its
+// own projection queue, so a part's prompt names only its own tasks' queues.
+type candidateStage struct {
+	repo   string
+	queues []string
+	held   map[string][]string
+	review CandidateReviewSpec
+	prompt string
+}
+
+// newCandidateStage reads which of queues holds each task.
+func newCandidateStage(repo string, queues []string, review CandidateReviewSpec, prompt string) (candidateStage, error) {
+	held := map[string][]string{}
+	for _, queue := range queues {
+		items, err := tasks.ReadTaskTree(filepath.Join(repo, queue))
+		if err != nil {
+			return candidateStage{}, err
+		}
+		for _, item := range items {
+			held[item.ID] = append(held[item.ID], queue)
+		}
+	}
+	return candidateStage{repo: repo, queues: queues, held: held, review: review, prompt: prompt}, nil
+}
+
+// build is one part's prompt: subjects are the part's tasks, all of the candidate's in one part.
+func (s candidateStage) build(subjects []string, part reviewPart) string {
+	queues := s.queues
+	if part.count > 1 {
+		own := map[string]bool{}
+		for _, id := range subjects {
+			for _, queue := range s.held[id] {
+				own[queue] = true
+			}
+		}
+		queues = slices.DeleteFunc(slices.Clone(queues), func(queue string) bool { return !own[queue] })
+	}
+	return forkCandidateReviewPrompt(s.repo, queues, s.review, subjects, part, s.prompt)
+}
+
+// split splits the candidate's tasks into the parts its review runs in (see reviewParts), one part
+// when they fit one prompt. A candidate prompt has no optional context, so a part's smallest prompt
+// is its prompt. As in reviewStage.split, the instructions every part repeats are measured first:
+// the prompt for one task with an empty ID, in no queue.
+func (s candidateStage) split() ([][]string, error) {
+	tooLong := reviewPromptTooLong{setting: "signoff.prompt", vars: strings.Contains(s.prompt, "{loop."), bare: true, own: len(candidateSignoffChecks(s.review, s.prompt))}
+	if tooLong.size = len(forkCandidateReviewPrompt(s.repo, nil, s.review, []string{""}, reviewPart{}, s.prompt)); tooLong.size > reviewPromptLimit {
+		return nil, tooLong
+	}
+	ids := s.review.TaskIDs
+	parts, part, size := reviewParts(ids, reviewPromptLimit, func(p []string, index, count int) int {
+		return len(s.build(p, reviewPart{index: index, count: count, total: len(ids)}))
+	})
+	if parts != nil {
+		return parts, nil
+	}
+	if len(part) > 0 {
+		tooLong.task = part[0]
+	}
+	tooLong.size = size
+	return nil, tooLong
 }
 
 // forkRebasePrompt is the fork's rebase pass: its reviewed commits conflict with the parent branch,
@@ -409,11 +484,11 @@ func (s reviewStage) split(subjects []string, place func(index, count int) revie
 
 // reviewPromptTooLong is a review stage none of whose parts fits a box: the instructions every part
 // repeats (no task), or the part that names task alone. size is that prompt without its optional
-// context, and own is the share of setting, the project's prompt, with its {loop.*} variables (vars)
-// filled in.
+// context, the whole prompt where it has none (bare), and own is the share of setting, the project's
+// prompt, with its {loop.*} variables (vars) filled in.
 type reviewPromptTooLong struct {
 	task, setting string
-	vars          bool
+	vars, bare    bool
 	size, own     int
 }
 
@@ -421,7 +496,11 @@ func (e reviewPromptTooLong) Error() string {
 	if e.task == "" {
 		return fmt.Sprintf("the review instructions alone are %d KB, and a box takes at most %d KB as one program argument", kb(e.size), kb(reviewPromptLimit))
 	}
-	return fmt.Sprintf("the review prompt for task %s alone is %d KB without its optional context, and a box takes at most %d KB as one program argument", e.task, kb(e.size), kb(reviewPromptLimit))
+	without := " without its optional context"
+	if e.bare {
+		without = ""
+	}
+	return fmt.Sprintf("the review prompt for task %s alone is %d KB%s, and a box takes at most %d KB as one program argument", e.task, kb(e.size), without, kb(reviewPromptLimit))
 }
 
 // detail is the failure's text: what does not fit, and how much of it the project's prompt is.

@@ -736,6 +736,10 @@ task.</p>
 fork, then reviews the complete candidate again. Missing handoff records can be repaired without
 another code commit. If the same finding comes back after a repair that changed no commits, or co:op
 can&#39;t safely authorize a task&#39;s rework, the task waits for your decision with the finding recorded.</p>
+<p>When a candidate&#39;s tasks don&#39;t fit one review prompt, the review runs in parts, one reviewer after
+another, each with an equal share of the tasks. The findings of every part are reworked together
+after the last part, and the candidate is approved only when every part passes. If the review stops
+before its last part, nothing is recorded, and the next run reviews every part again.</p>
 <h3 id="when-forks-conflict">When forks conflict</h3>
 <p>Forks that work in parallel often change the same files, so after you merge one, the next fork&#39;s
 reviewed commits can conflict with your branch. Then nothing is merged, and co:op prints the
