@@ -223,6 +223,13 @@ func openForkApprovalSnapshotStore(t *testing.T) *networkstate.Store {
 
 func approveForkApprovalSnapshotProject(t *testing.T, store *networkstate.Store, repo string) {
 	t.Helper()
+	reviewForkApprovalSnapshotProject(t, store, repo)()
+}
+
+// reviewForkApprovalSnapshotProject starts a review, as coop approve does before its question, and
+// returns the approval of that review. The review alone already marks the checkout.
+func reviewForkApprovalSnapshotProject(t *testing.T, store *networkstate.Store, repo string) (approve func()) {
+	t.Helper()
 	loaded, err := project.Load(repo)
 	if err != nil {
 		t.Fatal(err)
@@ -232,8 +239,10 @@ func approveForkApprovalSnapshotProject(t *testing.T, store *networkstate.Store,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Approve(context.Background(), repo, mode, loaded.Box.EgressRules, nil, nil, nil, nil, review.Digest); err != nil {
-		t.Fatal(err)
+	return func() {
+		if err := store.Approve(context.Background(), repo, mode, loaded.Box.EgressRules, nil, nil, nil, nil, review.Digest); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

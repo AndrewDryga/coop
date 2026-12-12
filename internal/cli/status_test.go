@@ -431,13 +431,16 @@ func TestStatusWatchPrintsOnApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := openForkApprovalSnapshotStore(t)
+	// The review marks the checkout and changes the pending reason, so it comes before the watch:
+	// the watch then sees the approval alone.
+	approve := reviewForkApprovalSnapshotProject(t, store, repo)
 	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	a.cfg.RepoOverride = repo
 	ctx, cancel := context.WithCancel(context.Background())
 	out := captureStdout(t, func() {
 		go func() {
 			time.Sleep(1500 * time.Millisecond)
-			approveForkApprovalSnapshotProject(t, store, repo)
+			approve()
 			time.Sleep(1500 * time.Millisecond)
 			cancel()
 		}()
