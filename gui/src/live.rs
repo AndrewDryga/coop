@@ -483,6 +483,18 @@ fn publish(parts: &Parts, w: &mut World) {
                     runs.remove(at);
                 }
             }
+            // A fork's loop is two boxes: the one that supervises it, and the one an attempt works
+            // in, which knows the task, the step and the model. One row stands for the fork: the
+            // one that knows more, or the newer.
+            if kind == RunKind::Fork {
+                if let Some(at) = runs.iter().position(|r: &Run| r.project == p.project.name && r.kind == RunKind::Fork && r.name == name) {
+                    let (has, had) = (!b.target.is_empty() || !b.task.is_empty(), !runs[at].target.is_empty() || !runs[at].task.is_empty());
+                    if had && !has || (had == has && runs[at].started >= b.started) {
+                        continue;
+                    }
+                    runs.remove(at);
+                }
+            }
             // A session is known by its box, which stays the same when its network record arrives.
             let id = b.id.clone();
             // Figures that have not come within half a minute are not coming: the row says so
@@ -1627,8 +1639,9 @@ fn docker_loop(live: Arc<Live>) {
 }
 
 /// While a run is live, samples what crossed the filter once a second. Each
-/// point is the average over the last three seconds, because coop reports a
-/// connection's bytes when it closes and a one-second figure would flicker.
+/// point is the average over the last thirty seconds, because coop reports a
+/// connection's bytes when it closes: a shorter window shows one spike per closed
+/// connection and zero between them, which reads as a graph that keeps resetting.
 fn sample_loop(live: Arc<Live>) {
     loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -1643,7 +1656,7 @@ fn sample_loop(live: Arc<Live>) {
         live.update(|parts| {
             for r in parts.records.values_mut().filter(|r| r.live) {
                 r.window.push_back((Instant::now(), r.recv, r.sent));
-                while r.window.len() > 4 {
+                while r.window.len() > 31 {
                     r.window.pop_front();
                 }
                 let (Some(first), Some(last)) = (r.window.front(), r.window.back()) else { continue };

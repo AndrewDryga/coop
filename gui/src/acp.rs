@@ -238,6 +238,11 @@ pub enum State {
 
 /// The command that starts a conversation's agent, without the name it is given: what tells
 /// one agent from another.
+/// A number that stands for the instructions a conversation gives its agent: it changes when they do.
+fn brief_mark(spec: &Spec) -> u64 {
+    spec.brief.bytes().chain(SHOWS.bytes()).fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)).max(1)
+}
+
 fn agent_of(spec: &Spec) -> String {
     let mut out: Vec<&str> = Vec::new();
     let mut skip = false;
@@ -248,7 +253,7 @@ fn agent_of(spec: &Spec) -> String {
 }
 
 /// What the window draws from a reply beyond plain markdown, told to every new session.
-const SHOWS: &str = "\n\nYour replies are shown in a window that draws markdown, and more:\n- A picture: `![caption](path/to/file.png)` on its own line, written plainly with no backslash before the `!`, the path from the project folder. Two or more on one line open side by side for comparison, so use that for before and after.\n- A link to a file in the project: `[label](path/to/file)`. A page (.html) opens in the browser, a picture in a viewer, any other file in the editor.\n- A list of steps: when the work has several steps and you have a todo or plan tool, keep the list with it; the window shows it and ticks the steps as you go.\n- Names: a task's id, a commit's id written as code, and a fork's name written as code become links that open them, so name them exactly.\n- Offers: a fenced block with the language `actions` shows buttons the person may press; nothing happens until they do. One per line: `run <task id>` runs that task in a fork, `task <title>` files a new task with that title, `answer <text>` answers this task's open decision with that text and returns the task to todo. You cannot answer a decision or move a task yourself, so when the person agrees on an answer, offer it this way. Use it instead of doing either yourself when the person has not asked for it yet.\n- A question to the person, when you need a decision before going on: a fenced block with the language `ask`, the question on the first line, then one choice per line. `- [ ] choice` lets them pick several, `- choice` exactly one, and no choices asks for a written answer. To ask several things at once, put them in one block: each question on its own line, followed by its choices, with an empty line between questions. Their answer comes back as their next message, each question quoted with the picks and what they wrote under it. Ask only when the answer changes what you do.";
+const SHOWS: &str = "\n\nYour replies are shown in a window that draws markdown, and more:\n- A picture: `![caption](path/to/file.png)` on its own line, written plainly with no backslash before the `!`, the path from the project folder. Two or more on one line open side by side for comparison, so use that for before and after.\n- A link to a file in the project: `[label](path/to/file)`. A page (.html) opens in the browser, a picture in a viewer, any other file in the editor.\n- A list of steps: when the work has several steps and you have a todo or plan tool, keep the list with it; the window shows it and ticks the steps as you go.\n- Names: a task's id, a commit's id written as code, and a fork's name written as code become links that open them, so name them exactly.\n- Offers: a fenced block with the language `actions` shows buttons the person may press; nothing happens until they do. One per line: `run <task id>` runs that task in a fork, `task <title>` files a new task with that title, `answer <text>` answers this task's open decision with that text and returns the task to todo. You cannot answer a decision or move a task yourself, so when the person agrees on an answer, offer it this way. Use it instead of doing either yourself when the person has not asked for it yet. An offer is one line: text after a line break is lost, so write a long answer on one line. A line that starts with a word not listed for you, or whose text starts with `-`, is not shown. For example:\n```actions\nrun 2026-01-05-fix-login\ntask Add a retry to the upload\n```\n- A question to the person, when you need a decision before going on: a fenced block with the language `ask`, the question on the first line, then one choice per line. `- [ ] choice` lets them pick several, `- choice` exactly one, and no choices asks for a written answer. To ask several things at once, put them in one block: each question on its own line, followed by its choices, with an empty line between questions. Their answer comes back as their next message, each question quoted with the picks and what they wrote under it. Ask only when the answer changes what you do.";
 
 /// What a conversation needs to start its agent.
 #[derive(Clone, Default)]
@@ -282,6 +287,12 @@ pub struct Thread {
     /// The checkout as it was when the prompt went out.
     before: Mutex<Option<String>>,
     briefed: AtomicBool,
+    /// Which instructions the saved session was given, as `brief_mark`; 0 for none.
+    told: std::sync::atomic::AtomicU64,
+    /// The session is an earlier one, opened again: it remembers what was said.
+    resumed: AtomicBool,
+    /// The person closed this conversation's tab: it stays away until they say something in it.
+    away: AtomicBool,
     /// The steps the agent listed for the answer it is working on, each with how far it is:
     /// 0 waiting, 1 on it, 2 done.
     plan: Mutex<Vec<(String, u8)>>,
@@ -425,6 +436,7 @@ impl Thread {
             items
         });
         let mut session = kept.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
+        let told = kept.get("brief").and_then(Value::as_u64).unwrap_or(0);
         // coop reopens a session with the agent that held it, whatever agent the command names.
         // So a conversation saved with another agent starts a new session with the one named now.
         let was = kept.get("agent").and_then(Value::as_str).unwrap_or("coop acp");
@@ -432,7 +444,7 @@ impl Thread {
             session.clear();
             spec.argv.iter().skip(2).filter(|a| *a != "--label").nth(1).cloned().unwrap_or_else(|| "The default agent".into())
         });
-        Arc::new(Thread { details: Mutex::new(details), handed: Mutex::new(handed), spec, items: Mutex::new(items.unwrap_or_default()), state: Mutex::new(State::Off), session: Mutex::new(session), wire: Mutex::new(None), pending: Mutex::new(None), turn: Mutex::new(None), before: Mutex::new(None), briefed: AtomicBool::new(false), plan: Mutex::new(Vec::new()), works: AtomicBool::new(false), ids: std::sync::atomic::AtomicI64::new(10), rev: std::sync::atomic::AtomicU64::new(0), read: std::sync::atomic::AtomicU64::new(0), last: Mutex::new(std::time::Instant::now()), asked: Mutex::new(std::time::Instant::now()) })
+        Arc::new(Thread { details: Mutex::new(details), handed: Mutex::new(handed), spec, items: Mutex::new(items.unwrap_or_default()), state: Mutex::new(State::Off), session: Mutex::new(session), wire: Mutex::new(None), pending: Mutex::new(None), turn: Mutex::new(None), before: Mutex::new(None), briefed: AtomicBool::new(false), told: std::sync::atomic::AtomicU64::new(told), resumed: AtomicBool::new(false), away: AtomicBool::new(false), plan: Mutex::new(Vec::new()), works: AtomicBool::new(false), ids: std::sync::atomic::AtomicI64::new(10), rev: std::sync::atomic::AtomicU64::new(0), read: std::sync::atomic::AtomicU64::new(0), last: Mutex::new(std::time::Instant::now()), asked: Mutex::new(std::time::Instant::now()) })
     }
 
     /// A conversation with nothing behind it, for a picture or a simulated project.
@@ -581,7 +593,7 @@ impl Thread {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, json!({"session": *locked(&self.session), "agent": agent_of(&self.spec), "items": items}).to_string());
+        let _ = std::fs::write(path, json!({"session": *locked(&self.session), "agent": agent_of(&self.spec), "brief": self.told.load(Ordering::Relaxed), "items": items}).to_string());
     }
 
     fn write(&self, v: Value) -> bool {
@@ -602,6 +614,7 @@ impl Thread {
         if self.busy() {
             return;
         }
+        self.away.store(false, Ordering::Relaxed);
         if let Some(who) = locked(&self.handed).take() {
             self.push(Item::Coop(format!("{who} answers from here.")));
         }
@@ -644,8 +657,13 @@ impl Thread {
         *locked(&self.before) = checkout(&self.spec.dir);
         let said = if self.briefed.swap(true, Ordering::Relaxed) {
             text
+        } else if self.resumed.load(Ordering::Relaxed) {
+            // An earlier session remembers the conversation and lacks only the instructions.
+            self.told.store(brief_mark(&self.spec), Ordering::Relaxed);
+            if self.spec.brief.is_empty() { text } else { format!("The window this conversation is in has these instructions for you now. They replace any it gave you before.\n\n{}{SHOWS}\n\nThe person's new message:\n\n{text}", self.spec.brief) }
         } else {
             // A new session knows nothing: it gets what the conversation is about and what was said.
+            self.told.store(brief_mark(&self.spec), Ordering::Relaxed);
             let earlier = self.earlier();
             let mut said = self.spec.brief.clone();
             if !said.is_empty() {
@@ -672,6 +690,18 @@ impl Thread {
         if locked(&self.turn).is_none() || !self.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}})) {
             self.close();
         }
+    }
+
+    /// Ends the agent and takes its tab away, whatever it was doing.
+    pub fn put_away(&self) {
+        self.away.store(true, Ordering::Relaxed);
+        self.mark_read();
+        self.close();
+    }
+
+    /// Its tab was closed and nothing was said in it since.
+    pub fn is_away(&self) -> bool {
+        self.away.load(Ordering::Relaxed)
     }
 
     /// Ends the agent. What was said stays, and the session can be reopened.
@@ -739,7 +769,11 @@ impl Thread {
                     if error.is_some() {
                         self.write(new.clone());
                     } else {
-                        self.briefed.store(true, Ordering::Relaxed);
+                        // It keeps what was said. It has the instructions only if it was given
+                        // these ones: a session opened before it was ever written to has none,
+                        // and one from before the instructions changed has the old ones.
+                        self.resumed.store(true, Ordering::Relaxed);
+                        self.briefed.store(self.told.load(Ordering::Relaxed) == brief_mark(&self.spec), Ordering::Relaxed);
                         self.opened();
                     }
                 }
@@ -751,6 +785,7 @@ impl Thread {
                     let fresh = v.pointer("/result/sessionId").and_then(Value::as_str).unwrap_or_default().to_string();
                     let had = std::mem::replace(&mut *locked(&self.session), fresh);
                     self.briefed.store(false, Ordering::Relaxed);
+                    self.resumed.store(false, Ordering::Relaxed);
                     let _ = had;
                     self.opened();
                 }

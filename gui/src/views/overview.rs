@@ -23,7 +23,7 @@ fn step_of(step: &str) -> (usize, gpui::Hsla, &'static str) {
 /// picks an icon. The icon is the role's mode, which coop defines: an eye for
 /// one that only reads, a pencil for one that may edit. The name is in the
 /// tooltip, and beside the icon while that role works.
-pub(super) fn facts(ix: usize, r: &Run) -> Div {
+pub fn facts(ix: usize, r: &Run) -> Div {
     let (at, color, meaning) = step_of(&r.step);
     let kind_icon = match r.kind {
         RunKind::Loop => "loop",

@@ -132,6 +132,8 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "minus" => icon!(r#"<path d="M5 12h14"/>"#),
         "columns" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M12 3v18"/>"#),
         "x" => icon!(r#"<path d="M18 6 6 18"/> <path d="m6 6 12 12"/>"#),
+        "maximize" => icon!(r#"<path d="M15 3h6v6"/> <path d="m21 3-7 7"/> <path d="m3 21 7-7"/> <path d="M9 21H3v-6"/>"#),
+        "minimize" => icon!(r#"<path d="m14 10 7-7"/> <path d="M20 10h-6V4"/> <path d="m3 21 7-7"/> <path d="M4 14h6v6"/>"#),
         "power" => icon!(r#"<path d="M12 2v10"/> <path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>"#),
         "copy" => icon!(r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#),
         "terminal" => icon!(r#"<path d="m7 11 2-2-2-2"/> <path d="M11 13h4"/> <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>"#),

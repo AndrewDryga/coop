@@ -4,6 +4,7 @@
 
 mod acp;
 mod approve;
+mod brief;
 mod charts;
 mod demo;
 mod input;
@@ -112,7 +113,7 @@ fn menus_and_keys(cx: &mut App) {
             MenuItem::action("Boxes", GoBoxes),
             MenuItem::action("Accounts", GoAccounts),
             MenuItem::separator(),
-            MenuItem::action("Ask an Agent", AskAgent),
+            MenuItem::action("Super Agent", AskAgent),
             MenuItem::separator(),
             MenuItem::action("Back", GoBack),
             MenuItem::action("Forward", GoForward),
@@ -536,12 +537,23 @@ fn main() {
                             ("console", _) => shell.console("Loop · Say hi", "/tmp", &["sh".to_string(), "-c".to_string(), std::env::var("COOP_GUI_CONSOLE_CMD").unwrap_or_else(|_| "echo first line; seq 1 30; echo a long line that should wrap when the window is narrow enough to need it: the quick brown fox jumps over the lazy dog again and again and again and again and again and again and again and again and again and again".to_string())], false, cx),
                             ("discard", _) => shell.confirm_discard = true,
                             // The drawer with a project's conversation.
-                            ("agent", _) => {
+                            ("agent", how) => {
                                 shell.show_agent("atlas-api", cx);
                                 if let Some(t) = shell.project_threads.get("atlas-api") {
                                     t.push(acp::Item::You("What is stuck?".into()));
                                     t.push(acp::Item::Tool("tasks_list".into()));
                                     t.push(acp::Item::Agent("Two tasks wait for your answer, and the csv-export fork failed its checks.".into()));
+                                    // "agent=long": a conversation longer than the drawer, and a file in the message.
+                                    if how == "long" {
+                                        for n in 1..=4 {
+                                            t.push(acp::Item::You(format!("And question {n}?")));
+                                            t.push(acp::Item::Agent(format!("Answer {n}.\n\n- One point about it.\n- A second point.\n- A third point, so the drawer has to scroll.")));
+                                        }
+                                    }
+                                }
+                                if how == "long" {
+                                    shell.attach_files(vec!["/tmp/before.png".into()], true, cx);
+                                    shell.agent_input.update(cx, |f, cx| f.insert("what about this one?", cx));
                                 }
                             }
                             // Several cards picked: "pick=todo" two todo tasks, "pick=mixed" one with an idea.
@@ -1508,6 +1520,39 @@ async fn self_test(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) -> bool
         cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
         let held = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text().to_string()).unwrap_or_default();
         check("a reply of several lines becomes the answer without stopping the window", !held.is_empty());
+    }
+    {
+        // What an agent may offer: the wider offers are kept, an option or an unknown word is not.
+        let offered = markdown::parse("```actions\nqueue\nstop-queue ledger\nreview quota\nmerge atlas-api/quota\ndecide 2026-01-01-x Pick B\ndecide 2026-01-01-x\nstop-box 1d3c\napprove\nmerge --force\nrm everything\n```", None);
+        let kinds: Vec<String> = offered.iter().flat_map(|b| match b { markdown::Block::Actions(o) => o.iter().map(|(k, a)| format!("{k}:{a}")).collect(), _ => Vec::new() }).collect();
+        check("an agent's wider offers are read, and an option or unknown word is dropped", kinds == ["queue:", "stop-queue:ledger", "review:quota", "merge:atlas-api/quota", "decide:2026-01-01-x Pick B", "stop-box:1d3c", "approve:"]);
+        // The live state written for the project's agent.
+        let state = window.update(cx, |shell, _, _| {
+            let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let name = world.projects.first().map(|p| p.name.clone()).unwrap_or_default();
+            brief::status(&world, &name, &[])
+        }).unwrap_or_default();
+        let folder = std::env::temp_dir().join(format!("coop-gui-brief-{}", std::process::id()));
+        let saved = folder.join("saved");
+        let _ = std::fs::create_dir_all(&saved);
+        let _ = std::fs::write(saved.join("abc-2026-01-01-x.json"), r#"{"items":[{"kind":"you","text":"hello"},{"kind":"agent","text":"hi there"}]}"#);
+        let _ = std::fs::write(saved.join("abc-project.json"), r#"{"items":[{"kind":"you","text":"own"}]}"#);
+        let dir = folder.to_string_lossy().to_string();
+        brief::write(&dir, &state, &saved.to_string_lossy(), "abc-");
+        let read = |f: &str| std::fs::read_to_string(folder.join(brief::FOLDER).join(f)).unwrap_or_default();
+        // A fork's copy in the project: none, then current, then behind, read from the files.
+        let (ours, theirs) = (folder.join("p/.git/refs/heads/review"), folder.join("f/.git/refs/heads"));
+        let _ = std::fs::create_dir_all(&ours);
+        let _ = std::fs::create_dir_all(&theirs);
+        let _ = std::fs::write(theirs.join("quota"), "aaa\n");
+        let (p, f) = (folder.join("p").to_string_lossy().to_string(), folder.join("f").to_string_lossy().to_string());
+        let none = brief::copy_state(&p, &f, "quota");
+        let _ = std::fs::write(ours.join("quota"), "aaa\n");
+        let current = brief::copy_state(&p, &f, "quota");
+        let _ = std::fs::write(theirs.join("quota"), "bbb\n");
+        check("a fork's copy in the project is told current from behind", (none, current, brief::copy_state(&p, &f, "quota")) == (Some("none"), Some("current"), Some("behind")));
+        check("the project agent is given the live state and the other conversations", state.contains("Queue:") && state.contains("Loop:") && read("status.md") == state && read("conversations/2026-01-01-x.md").contains("hi there") && !folder.join(brief::FOLDER).join("conversations/project.md").exists());
+        let _ = std::fs::remove_dir_all(&folder);
     }
     println!("{}", if failed == 0 { "all checks passed".to_string() } else { format!("{failed} checks failed") });
     failed == 0

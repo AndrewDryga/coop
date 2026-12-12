@@ -1808,7 +1808,7 @@ fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
 
 /// What a run starts with, as three quiet controls: the agent or preset, its model, and a menu
 /// for the account and the effort. Each opens a menu above it.
-fn run_pickers(shell: &Shell, w: &World, dir: String, cx: &mut Context<Shell>) -> Div {
+pub fn run_pickers(shell: &Shell, w: &World, dir: String, cx: &mut Context<Shell>) -> Div {
     // The agents a run can start with: the ones that have an account signed in here.
     let mut agents: Vec<String> = w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)).map(|pr| pr.name.to_lowercase()).collect();
     if agents.is_empty() {
@@ -2377,56 +2377,107 @@ pub fn rich_view(shell: &Shell, key: (usize, usize), blocks: &[crate::markdown::
                             .flex_col()
                             .gap(px(5.))
                             .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_pictures(all.clone(), k, false, cx)))
-                            .child(div().w_full().h(px(112.)).rounded(px(8.)).overflow_hidden().border_1().border_color(theme::ring()).bg(theme::inset()).hover(|s| s.border_color(theme::white(0.30))).child(gpui::img(std::path::PathBuf::from(file)).size_full().object_fit(gpui::ObjectFit::Cover)))
+                            .on_click(cx.listener(move |this, _, _, cx| { let several = all.len() > 1; this.open_pictures(key.0, all.clone(), k, several, cx) }))
+                            .child(div().w_full().h(px(112.)).rounded(px(8.)).overflow_hidden().border_1().border_color(theme::ring()).bg(theme::inset()).hover(|s| s.border_color(theme::white(0.30))).child(gpui::img(std::path::PathBuf::from(file)).size_full().object_fit(gpui::ObjectFit::Contain)))
                             .when(!caption.is_empty(), |d| d.child(div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(theme::muted()).child(caption.clone()))),
                     );
                 }
-                // Two or more open side by side from one button under them.
-                div().flex().flex_col().items_start().gap(px(8.)).child(row).when(files.len() > 1, |d| {
-                    let all = files.clone();
-                    d.child(crate::ui::button(("reply-compare", uid), "Compare", false).on_click(cx.listener(move |this, _, _, cx| this.open_pictures(all.clone(), 0, true, cx))))
-                })
+                // Two or more open side by side, at the one that was pressed.
+                row
             }
             Block::Actions(offers) => {
                 let mut row = div().flex().flex_wrap().gap(px(8.));
                 for (k, (kind, about)) in offers.iter().enumerate() {
                     let offer_key = (key.0, key.1, part + k);
                     let taken = shell.offers_taken.contains(&offer_key);
+                    // What it names, by its title, and why it cannot be pressed when that is not there.
+                    let look = shell.offer_look(key.0, dir, kind, about, taken);
+                    let (about_s, of) = (&look.shown, look.other.as_deref());
                     // A decision takes one answer: once one was pressed, the others offered up to
                     // then are closed. Offers in a later message are for a later decision.
                     let closed = kind == "answer" && !taken && shell.answers_taken.iter().any(|(thread, message)| *thread == key.0 && *message >= key.1);
+                    let armed = shell.delete_waits(&Shell::offer_arm(offer_key));
                     let label = match (kind.as_str(), taken) {
-                        ("answer", false) if closed => format!("Not chosen: {about}"),
-                        ("answer", false) => format!("Answer the decision: {about}"),
-                        ("answer", true) => format!("Answered: {about}"),
-                        ("run", false) => format!("Run {about} in a fork"),
-                        ("run", true) => format!("Started {about}"),
-                        (_, false) => format!("File task: {about}"),
-                        (_, true) => format!("Filed: {about}"),
+                        ("answer", false) if closed => format!("Not chosen: {about_s}"),
+                        ("answer", false) => format!("Answer the decision: {about_s}"),
+                        ("answer", true) => format!("Answered: {about_s}"),
+                        ("run", false) => format!("Run {about_s} in a fork"),
+                        ("run", true) => format!("Started {about_s}"),
+                        ("queue", false) => of.map(|p| format!("Start {p}'s queue")).unwrap_or_else(|| "Start the queue".to_string()),
+                        ("queue", true) => "Started the queue".to_string(),
+                        ("stop-queue", false) if armed => "Press again to stop the queue".to_string(),
+                        ("stop-queue", false) => of.map(|p| format!("Stop {p}'s queue after its task")).unwrap_or_else(|| "Stop the queue after its task".to_string()),
+                        ("stop-queue", true) => "Asked the queue to stop".to_string(),
+                        ("approve", _) => of.map(|p| format!("Review {p}'s approval request")).unwrap_or_else(|| "Review the approval request".to_string()),
+                        ("review", _) => format!("Open the review of {about_s}"),
+                        ("push", _) => of.map(|p| format!("Sign and push {p}'s commits…")).unwrap_or_else(|| "Sign and push the commits…".to_string()),
+                        ("merge", _) => format!("Merge {about_s}…"),
+                        ("stop", false) if armed => format!("Press again to stop fork {about_s}"),
+                        ("stop", false) => format!("Stop the loop of fork {about_s}"),
+                        ("stop", true) => format!("Stopped fork {about_s}"),
+                        ("stop-box", false) if armed => format!("Press again to stop box {about_s}"),
+                        ("stop-box", false) => format!("Stop box {about_s}"),
+                        ("stop-box", true) => format!("Stopped box {about_s}"),
+                        ("decide", false) => format!("Answer {about_s}"),
+                        ("decide", true) => format!("Answered {about_s}"),
+                        (_, false) => format!("File task: {about_s}"),
+                        (_, true) => format!("Filed: {about_s}"),
                     };
-                    // An answer is read whole before it is pressed; the others are one line.
-                    let wraps = kind == "answer";
+                    // An answer is read whole before it is pressed, on a row of its own; the others are one line.
+                    let wraps = matches!(kind.as_str(), "answer" | "decide");
+                    // One that only opens a page is outlined quietly: amber is for what acts at once.
+                    let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push");
+                    let missing = look.why_not.clone().filter(|_| !taken && !closed);
+                    let live = !taken && !closed && missing.is_none();
+                    let glyph = match kind.as_str() { "run" | "queue" => "play", "answer" | "decide" => "check", "stop" | "stop-queue" | "stop-box" => "power", "task" => "plus", "merge" => "merge", "approve" => "shield", "push" => "up", "review" => "diff", _ => "right" };
                     let (dir, kind, about) = (dir.to_string(), kind.clone(), about.clone());
-                    row = row.child(
-                        div()
-                            .id(("offer", uid + k))
-                            .max_w_full()
-                            .min_h(px(30.))
-                            .py(px(5.))
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(7.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .when(taken, |d| d.border_color(theme::white(0.08)).text_color(theme::muted()).child(icon("check", 12., theme::success())))
-                            .when(closed, |d| d.border_color(theme::white(0.06)).text_color(alpha(theme::muted(), 0.7)))
-                            .when(!taken && !closed, |d| d.border_color(alpha(theme::amber(), 0.45)).text_color(theme::text()).cursor_pointer().hover(|s| s.bg(alpha(theme::amber(), 0.10))).child(icon(match kind.as_str() { "run" => "play", "answer" => "check", _ => "plus" }, 12., theme::amber())).on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
-                            .child(div().min_w_0().when(wraps, |d| d.line_height(px(18.))).when(!wraps, |d| d.truncate()).child(label)),
-                    );
+                    let button = div()
+                        .id(("offer", uid + k))
+                        .max_w_full()
+                        .min_h(px(30.))
+                        .py(px(5.))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .when(taken, |d| d.border_color(theme::white(0.08)).text_color(theme::muted()).child(icon("check", 12., theme::success())))
+                        .when(closed, |d| d.border_color(theme::white(0.06)).text_color(alpha(theme::muted(), 0.7)))
+                        .when_some(missing, |d, why| d.border_color(theme::white(0.06)).text_color(alpha(theme::muted(), 0.7)).child(icon(glyph, 12., alpha(theme::muted(), 0.6))).tooltip(tip(why)))
+                        .when(live && armed, |d| d.border_color(alpha(theme::danger(), 0.6)).bg(alpha(theme::danger(), 0.10)).text_color(theme::text()).cursor_pointer().child(icon(glyph, 12., theme::danger())))
+                        .when(live && !armed && opens, |d| d.border_color(theme::white(0.16)).text_color(theme::text()).cursor_pointer().hover(|s| s.bg(theme::white(0.06))).child(icon(glyph, 12., theme::muted())))
+                        .when(live && !armed && !opens, |d| d.border_color(alpha(theme::amber(), 0.45)).text_color(theme::text()).cursor_pointer().hover(|s| s.bg(alpha(theme::amber(), 0.10))).child(icon(glyph, 12., theme::amber())))
+                        .when(live, |d| d.on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
+                        .child(div().min_w_0().when(wraps, |d| d.line_height(px(18.))).when(!wraps, |d| d.truncate()).child(label));
+                    // The thing it is about is at work: the button is its state, and opens or stops it.
+                    let button = match look.now.clone() {
+                        Some((words, press, tells)) => {
+                            let (stops, pressed) = (matches!(press, OfferPress::StopNow(_)), press != OfferPress::None);
+                            div()
+                                .id(("offer-now", uid + k))
+                                .max_w_full()
+                                .min_h(px(30.))
+                                .py(px(5.))
+                                .px(px(12.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme::body())
+                                .border_color(if stops { alpha(theme::danger(), 0.45) } else { alpha(theme::success(), 0.35) })
+                                .child(if stops { icon("power", 12., theme::danger()).into_any_element() } else { div().size(px(7.)).flex_none().rounded_full().bg(if pressed { theme::success() } else { theme::muted() }).into_any_element() })
+                                .child(div().min_w_0().truncate().child(words))
+                                .when(pressed, |d| d.cursor_pointer().hover(|s| s.bg(theme::white(0.05))).tooltip(tip(tells)).on_click(cx.listener(move |this, _, _, cx| this.offer_press(&press, cx))))
+                        }
+                        None => button,
+                    };
+                    row = if wraps { row.child(div().w_full().flex().child(button)) } else { row.child(button) };
                 }
                 row
             }
@@ -2438,7 +2489,7 @@ pub fn rich_view(shell: &Shell, key: (usize, usize), blocks: &[crate::markdown::
                 let mut card = div().flex().flex_col().p(px(14.)).rounded(px(10.)).border_1();
                 card = if live.is_some() { card.bg(alpha(theme::amber(), 0.05)).border_color(alpha(theme::amber(), 0.28)) } else { card.bg(theme::white(0.03)).border_color(theme::white(0.08)) };
                 // A question that waits for an answer is a stop for the conversation's arrows.
-                let stops = live.filter(|th| shell.open_thread().is_some_and(|open| std::sync::Arc::ptr_eq(&open, th))).map(|_| shell.question_tops.clone());
+                let stops = live.and_then(|th| shell.tops_of(th));
                 for (n, (qpart, question, multi, options)) in run.iter().enumerate() {
                     if let Some(tops) = stops.clone() {
                         card = card.child(gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top()) - 14.0), |_, _, _, _| {}).h(px(0.)).w(px(1.)));
@@ -2536,8 +2587,7 @@ pub fn said(shell: &Shell, thread: &std::sync::Arc<crate::acp::Thread>, blocked:
             Item::You(full) => {
                 // What was said after the answers, when the message began with them.
                 let text = folded.get(&ix).unwrap_or(full);
-                let open = shell.open_thread().is_some_and(|open| std::sync::Arc::ptr_eq(&open, thread));
-                let tops = open.then(|| shell.question_tops.clone());
+                let tops = shell.tops_of(thread);
                 let k: usize = asked;
                 asked += 1;
                 out = out.child(

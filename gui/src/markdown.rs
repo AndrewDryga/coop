@@ -134,7 +134,14 @@ pub fn link_names(blocks: &mut [Block], names: &[(String, String, bool)]) {
             while let Some(found) = rich.text[from..].find(name.as_str()) {
                 let (start, end) = (from + found, from + found + name.len());
                 from = end;
-                let alone = !rich.text[..start].chars().next_back().is_some_and(part_of_name) && !rich.text[end..].chars().next().is_some_and(part_of_name);
+                // A full stop that ends the sentence is not part of the name; one inside a file name is.
+                let mut after = rich.text[end..].chars();
+                let ends = match after.next() {
+                    Some('.') => !after.next().is_some_and(|c| c.is_alphanumeric()),
+                    Some(c) => !part_of_name(c),
+                    None => true,
+                };
+                let alone = !rich.text[..start].chars().next_back().is_some_and(part_of_name) && ends;
                 let as_code = rich.spans.iter().any(|(r, kind)| kind & MONO != 0 && r.start <= start && end <= r.end);
                 if alone && (as_code || !code_only) {
                     rich.link(start..end, target);
@@ -333,8 +340,18 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
             if lang == "actions" {
                 let offered: Vec<(String, String)> = body
                     .lines()
-                    .filter_map(|l| l.trim().trim_start_matches("- ").split_once(' '))
-                    .filter(|(kind, about)| matches!(*kind, "run" | "task" | "answer") && !about.trim().is_empty() && !about.trim().trim_matches('`').starts_with('-'))
+                    .map(|l| l.trim().trim_start_matches("- "))
+                    .map(|l| l.split_once(' ').unwrap_or((l, "")))
+                    // What an offer is about is one argument of a command: never an option.
+                    .filter(|(_, about)| !about.trim().trim_matches('`').starts_with('-'))
+                    .filter(|(kind, about)| match *kind {
+                        "run" | "task" | "answer" | "review" | "merge" | "stop" | "stop-box" => !about.trim().is_empty(),
+                        // A named task's answer: the task, then the answer.
+                        "decide" => about.trim().split_once(' ').is_some_and(|(_, answer)| !answer.trim().is_empty()),
+                        // These take a project, or nothing for the conversation's own.
+                        "queue" | "stop-queue" | "approve" | "push" => true,
+                        _ => false,
+                    })
                     .map(|(kind, about)| (kind.to_string(), about.trim().trim_matches('`').to_string()))
                     .collect();
                 if !offered.is_empty() {
@@ -982,6 +999,9 @@ pub fn selftest() -> Vec<String> {
     };
     expect("names", targets == ["task:t", "commit:1a804a79", "fork:f", "https://example.com"]);
     expect("names keep spans in order", matches!(b.first(), Some(Block::Text(r)) if r.spans.windows(2).all(|w| w[0].0.end <= w[1].0.start)));
+    let mut dotted = parse("It is in the fork `atlas`. See notes.md too.", None);
+    link_names(&mut dotted, &[("atlas".into(), "fork:f".into(), true), ("notes".into(), "task:n".into(), false)]);
+    expect("a name before a full stop is a link, one inside a file name is not", matches!(dotted.first(), Some(Block::Text(r)) if r.links.len() == 1 && r.links[0].1 == "fork:f"));
     expect("actions", matches!(b.last(), Some(Block::Actions(a)) if a.len() == 2 && a[0] == ("run".to_string(), "2026-12-11-test-task".to_string()) && a[1].0 == "task"));
     let b = parse("```ask\nWhich store holds the keys?\n- [ ] Postgres\n- [ ] Redis\n```\n```ask\nWhich one?\n- A\n- B\n```\n```ask\nWhat should the title say?\n```", None);
     expect("questions", matches!(&b[..], [Block::Ask { multi: true, options, .. }, Block::Ask { multi: false, options: one, .. }, Block::Ask { options: none, question, .. }] if options.len() == 2 && one == &["A", "B"] && none.is_empty() && question == "What should the title say?"));
