@@ -222,7 +222,7 @@ coop eval run core codex --timeout 35m --dry-run
 ```
 
 To compare agents on your own code,
-[turn a bug you’ve fixed into a repeatable test](https://coop.dryga.com/evals.html#try-a-bug-from-your-own-project).
+[turn a bug you've fixed into a repeatable test](https://coop.dryga.com/evals.html#try-a-bug-from-your-own-project).
 
 ## Updating
 
