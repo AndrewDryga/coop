@@ -2,8 +2,8 @@
 name: provider-client-qualification
 description: locked clients, conformance rows, on-demand live suites and the client bump procedure
 subsystem: agent
-sources: [internal/agent/locked_clients.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json, internal/agent/locked-clients/package-lock.json, internal/box/locked_image.go, internal/box/image.go, internal/box/gitenv.go, Makefile, internal/cli/provider_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/acpproxy/e2e_test.go, internal/box/credential_broker_test.go, internal/box/locked_client_fixture_e2e_test.go, internal/box/skills_runtime_e2e_test.go, internal/box/native_roles_runtime_e2e_test.go, internal/box/mcp_runtime_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/credentials.go, internal/acpctl/network.go, internal/acpctl/control.go, internal/acpctl/visible_selects.go, internal/box/mcp_broker_test.go, internal/ladder/limit_test.go, internal/cli/scripted_skills_process_e2e_test.go, internal/cli/scripted_mcp_process_e2e_test.go, internal/box/testdata/mcpprobe/main.go]
-updated: 2026-12-05
+sources: [internal/agent/locked_clients.go, internal/agent/model_catalog_test.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json, internal/agent/locked-clients/package-lock.json, internal/box/locked_image.go, internal/box/image.go, internal/box/gitenv.go, Makefile, internal/cli/provider_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/acpproxy/e2e_test.go, internal/box/credential_broker_test.go, internal/box/locked_client_fixture_e2e_test.go, internal/box/skills_runtime_e2e_test.go, internal/box/native_roles_runtime_e2e_test.go, internal/box/mcp_runtime_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/credentials.go, internal/acpctl/network.go, internal/acpctl/control.go, internal/acpctl/visible_selects.go, internal/box/mcp_broker_test.go, internal/ladder/limit_test.go, internal/cli/scripted_skills_process_e2e_test.go, internal/cli/scripted_mcp_process_e2e_test.go, internal/box/testdata/mcpprobe/main.go]
+updated: 2026-12-12
 ---
 
 **One manifest.** `locked-clients/package.json` + `package-lock.json` (embedded) and each adapter's
@@ -189,6 +189,9 @@ digests) and any `NetworkBundle` source URLs; re-read what the pins encode (the 
 closure/request/adaptor tests. Offer the smallest affected live check with its scope and billing
 clear; a missing live run is reported, not waived.
 `validateClientClosure` also pins Playwright's version.
+`internal/agent/testdata/acp-session-new/` holds each pinned adapter's `session/new` result,
+captured offline with synthetic API keys; recapture it on a bump so
+`TestPinnedClientCatalogsReachTheLaunch` reads the catalog the new client offers.
 A bump also re-reads how each client runs its shell tool: a client that resets
 `GIT_CONFIG_GLOBAL`, the system file or `core.hooksPath` for its commands hides the box identity or
 skips Coop's `prepare-commit-msg` hook.
@@ -244,6 +247,17 @@ executable or world-writable modes, retaining their paths/types and exact semant
 reflog and index checks.
 
 ## Changelog
+- 2026-12-12 — Claude Code 2.1.346, claude-agent-acp 0.117.1 (SDK claude 2.1.341), Codex 0.176.1
+  (not 0.177.3: codex-acp 2.14.0 requires ^0.176.0), codex-acp 2.14.0, Grok 1.0.106, agy 1.5.30,
+  Playwright 1.66.0, Node 24.24.0. Same offline method, old and new images through capx and a local
+  listener, Linux arm64. Changed: Codex's models query carries 0.176.1 and it no longer has
+  `ps/plugins/tooling-state/turtle` (route removed); its `plugin/list` also reads the
+  credential-free `plugins/featured`; agy also posts `v1internal:fetchAdminControls` (already
+  admitted) and its MCP client no longer probes `/.well-known/oauth-protected-resource`. Unchanged:
+  API-key and MCP lines and header secrets, the ACP option sets, rejected-key output, stream
+  shapes, the managed layer over `-c` with `daemon_auto_start`, and the box git identity in every
+  client's shell tool (agy's `run_command` refuses extra arguments such as `Cwd`). Added the
+  `session/new` catalog fixtures.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI. Removed the Gemini overlay, folder-trust control,
   shell-tool gitconfig, thinking-pin and OAuth-history facts; named agy's update control, base-URL
   capture and MCP file; noted that the offline skills, MCP and role rows have no Antigravity probe yet

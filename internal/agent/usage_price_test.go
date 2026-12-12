@@ -15,6 +15,7 @@ func TestUsageTokenValue(t *testing.T) {
 	}{
 		{"claude", "claude-sonnet-4-6", 20, 100, 10, 20, 40, .0008475},
 		{"claude", "claude-haiku-4-5-20251001", 20, 100, 10, 20, 40, .0002825},
+		{"codex", "gpt-6.3-astra", 0, 40, 60, 0, 10, .001016},
 		{"codex", "gpt-6.2-astra", 0, 40, 60, 0, 10, .001016},
 		{"codex", "gpt-6.2-sol", 0, 40, 60, 0, 10, .000254},
 		{"codex", "gpt-6.1-terra", 0, 40, 60, 0, 10, .000127},
@@ -22,6 +23,10 @@ func TestUsageTokenValue(t *testing.T) {
 		{"codex", "gpt-6-sol", 0, 40, 60, 0, 10, .000258},
 		{"codex", "gpt-5.6-terra", 0, 40, 60, 0, 10, .000278},
 		{"codex", "gpt-5.6-luna", 0, 40, 60, 0, 10, .0000278},
+		{"antigravity", "gemini-4-carbon-high", 40, 60, 0, 0, 25, .000672},
+		{"antigravity", "gemini-4-argon", 40, 60, 0, 0, 25, .000672},
+		{"antigravity", "gemini-4-neon-medium", 40, 60, 0, 0, 25, .000504},
+		{"antigravity", "gemini-4-hydrogen-xhigh", 40, 60, 0, 0, 25, .000252},
 		{"antigravity", "gemini-3.1-pro", 40, 60, 0, 0, 25, .000392},
 		{"antigravity", "gemini-3.1-pro-high", 40, 60, 0, 0, 25, .000392}, // agy records the effort suffix
 		{"antigravity", "gemini-3.8-flash-medium", 40, 60, 0, 0, 25, .00012825},
@@ -56,6 +61,8 @@ func TestUsageTokenValue(t *testing.T) {
 		input           int64
 		expected        float64
 	}{
+		{"codex", "gpt-6.3-astra", 272000, 2.216},
+		{"codex", "gpt-6.3-astra", 272001, 4.412016},
 		{"codex", "gpt-6.2-astra", 272000, 2.216},
 		{"codex", "gpt-6.2-astra", 272001, 4.412016},
 		{"codex", "gpt-6.1-terra", 272000, .277},

@@ -2,8 +2,12 @@ package agent
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/config"
 )
 
 func TestModelCatalogDescriptors(t *testing.T) {
@@ -40,6 +44,63 @@ func TestModelCatalogListsFamiliesByAlias(t *testing.T) {
 	grok, _ := Get("grok")
 	if ids := []string{"grok-4.7", "grok-4.5"}; !slices.Equal(grok.ModelCatalog().Listed(ids), ids) {
 		t.Error("a provider without aliases had its catalog rewritten")
+	}
+}
+
+// testdata/acp-session-new holds each pinned adapter's own session/new result, captured offline in
+// the locked image with synthetic API keys on 2026-12-12 (claude-agent-acp 0.117.1, codex-acp 2.14.0,
+// grok 1.0.106, agy 1.5.30; recipe in .agent/kb/provider-client-qualification.md). `coop models`
+// reads each catalog as listed here, and a listed model reaches both launches. A model the client
+// does not list is passed on unchanged, so the client refuses it instead of Coop picking another.
+func TestPinnedClientCatalogsReachTheLaunch(t *testing.T) {
+	cleanCmdEnv(t)
+	for _, tc := range []struct {
+		provider, pick, unlisted string
+		listed                   []string
+	}{
+		{"claude", "fable", "claude-fable-5-1", []string{"default", "opus", "fable", "sonnet", "haiku"}},
+		// gpt-6.3-astra needs Codex 0.177.0; codex-acp 2.14.0 runs the 0.176 series.
+		{"codex", "gpt-6.2-astra", "gpt-6.3-astra", []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
+			"gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"}},
+		// Offline, grok lists its built-in models; a signed-in account's catalog comes from xAI.
+		{"grok", "grok-4.6", "grok-4.7", []string{"grok-4.6", "grok-4.5"}},
+		{"antigravity", "gemini-4-carbon", "gemini-3.5-flash", []string{"gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen",
+			"gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.1-pro"}},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("testdata", "acp-session-new", tc.provider+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ag, _ := Get(tc.provider)
+			var ids []string
+			for _, model := range ag.ModelCatalog().ParseACP(raw) {
+				ids = append(ids, model.ID)
+			}
+			if got := ag.ModelCatalog().Listed(ids); !slices.Equal(got, tc.listed) {
+				t.Fatalf("listed catalog = %v, want %v", got, tc.listed)
+			}
+			if slices.Contains(ids, tc.unlisted) {
+				t.Fatalf("the pinned client lists %s", tc.unlisted)
+			}
+			for _, model := range []string{tc.pick, tc.unlisted} {
+				target, err := ParseTarget(tc.provider + ":" + model + "/high")
+				if err != nil || target.Model != model {
+					t.Fatalf("target with %s = %+v, %v", model, target, err)
+				}
+				cfg := &config.Config{}
+				cfg.SetActiveModel(tc.provider, target.Model)
+				if got := ag.Interactive(cfg); !slices.Contains(got, model) || !hasModelFlag(got) {
+					t.Errorf("interactive launch for %s = %v", model, got)
+				}
+				// The ACP model rides grok's command, and a session setting everywhere else.
+				acp := slices.Contains(ag.ACP(cfg), model) || slices.ContainsFunc(ag.ACPSessionSettings(target),
+					func(s ACPSessionSetting) bool { return s.Value == model })
+				if !acp {
+					t.Errorf("ACP launch for %s carries no model: %v %v", model, ag.ACP(cfg), ag.ACPSessionSettings(target))
+				}
+			}
+		})
 	}
 }
 

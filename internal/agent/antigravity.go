@@ -28,9 +28,9 @@ func (antigravityAgent) DisplayName() string { return "Antigravity CLI" }
 func (antigravityAgent) Vendor() string      { return "Google" }
 
 const (
-	antigravityVersion = "1.5.24"
+	antigravityVersion = "1.5.30"
 	// antigravityBuild names the vendor's build of antigravityVersion in its download path.
-	antigravityBuild  = "5270640559783936"
+	antigravityBuild  = "6546581994995712"
 	antigravityBinary = lockedClientRoot + "/native/agy"
 	// antigravityState is the client's own folder inside its home.
 	antigravityState = "antigravity-cli"
@@ -43,9 +43,9 @@ func (antigravityAgent) LockedClients(platform ClientPlatform) []LockedClient {
 	if !platform.valid() {
 		return nil
 	}
-	dir, file, digest := "linux-arm", "cli_linux_arm64", "f52384af98841b81c8ed47748301688a3df011e47da67c5f0592c525a64f2a36"
+	dir, file, digest := "linux-arm", "cli_linux_arm64", "7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192"
 	if platform.Architecture == "amd64" {
-		dir, file, digest = "linux-x64", "cli_linux_x64", "65bbc9ed7e880eece4a7ff8a81c16fd7f469010384080708a531cf3f1fe1520e"
+		dir, file, digest = "linux-x64", "cli_linux_x64", "716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060"
 	}
 	client := LockedClient{Version: antigravityVersion, Binary: "agy", Exec: []string{antigravityBinary}, SetupFile: antigravityFamilySetup,
 		RequiredExecutables: []LockedExecutable{{Path: antigravityBinary, Version: antigravityVersion}},
@@ -235,7 +235,7 @@ func (antigravityAgent) LoginConfig(*config.Config) (MCPConfig, error) { return 
 // the catalog depends on the account: a free Google sign-in offers gemini-4-hydrogen alone (seen live,
 // 2026-12-05), which an API key offers too, so it is the example every account can run.
 func (antigravityAgent) Models() []string {
-	return []string{"gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.1-pro"}
+	return []string{"gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon", "gemini-3.8-flash", "gemini-3.1-pro"}
 }
 
 func (antigravityAgent) ExampleModel() string { return "gemini-4-hydrogen" }

@@ -92,11 +92,12 @@ func TestNativeBrokerAdmitsThePagesAndProbeThePinnedClientsSend(t *testing.T) {
 			}},
 		{name: "codex plugin discovery", provider: "codex", selection: "chatgpt", host: "chatgpt.com", account: "selected-id",
 			admitted: []string{
-				"/backend-api/ps/plugins/tooling-state/turtle",
 				"/backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false",
 				"/backend-api/ps/plugins/suggested/codex?scope=GLOBAL",
 			},
 			refused: map[string]string{
+				// Codex 0.172.0 read this at startup; 0.176.1 no longer has the path.
+				"/backend-api/ps/plugins/tooling-state/turtle":                                                       "GET /backend-api/ps/plugins/tooling-state/turtle",
 				"/backend-api/ps/plugins/tooling-state/turtle?x=1":                                                   "GET /backend-api/ps/plugins/tooling-state/turtle?x",
 				"/backend-api/ps/plugins/tooling-state/turtle/":                                                      "GET /backend-api/ps/plugins/tooling-state/turtle/",
 				"/backend-api/ps/plugins/tooling-state/other":                                                        "GET /backend-api/ps/plugins/tooling-state/other",

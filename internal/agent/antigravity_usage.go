@@ -75,9 +75,14 @@ func antigravityModelFamily(model string) string {
 	return model
 }
 
-// Standard text-token rates, https://ai.google.dev/gemini-api/docs/pricing — 2026-10-01.
+// Standard text-token rates, https://aistudio.google.com/docs/pricing — 2026-10-01; Gemini 4
+// 2026-12-12 (Argon is deprecated and bills as Carbon from 2026-12-15, at the same rates).
 // Flash 3.6–3.8 use the published promotion through 2026-12-31, not their future tariffs.
 var antigravityUsageRates = map[string]usageTariff{
+	"gemini-4-carbon":       {Input: 4, Read: .2, Output: 20},
+	"gemini-4-argon":        {Input: 4, Read: .2, Output: 20},
+	"gemini-4-neon":         {Input: 3, Read: .15, Output: 15},
+	"gemini-4-hydrogen":     {Input: 1.5, Read: .075, Output: 7.5},
 	"gemini-3.8-flash":      {Input: .75, Read: .075, Output: 3.75},
 	"gemini-3.7-flash":      {Input: .75, Read: .075, Output: 3.75},
 	"gemini-3.6-flash":      {Input: .75, Read: .075, Output: 3.75},

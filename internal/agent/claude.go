@@ -402,7 +402,7 @@ func claudeUsageQuota(ctx context.Context, input UsageQuotaInput) (UsageQuota, e
 	var raw claudeQuotaResponse
 	headers := http.Header{
 		"Authorization": {"Bearer " + source.AccessToken}, "Anthropic-Beta": {"oauth-2025-04-20"},
-		"Content-Type": {"application/json"}, "User-Agent": {"claude-cli/2.1.335 (external, cli)"},
+		"Content-Type": {"application/json"}, "User-Agent": {"claude-cli/2.1.346 (external, cli)"},
 	}
 	err = readUsageQuota(ctx, http.MethodGet, "https://api.anthropic.com/api/oauth/usage", headers, nil, &raw)
 	if err != nil {
@@ -582,8 +582,8 @@ func (claudeAgent) LockedClients(platform ClientPlatform) []LockedClient {
 		cpu = "x64"
 	}
 	return []LockedClient{
-		{Client: egress.ClientCLI, Package: "@anthropic-ai/claude-code", Version: "2.1.335", Binary: "claude", Exec: []string{lockedClientRoot + "/node_modules/@anthropic-ai/claude-code-linux-" + cpu + "/claude"}, RequiredExecutables: []LockedExecutable{{Path: lockedClientRoot + "/node_modules/@anthropic-ai/claude-code-linux-" + cpu + "/claude", Version: "2.1.335"}}},
-		{Client: egress.ClientACP, Package: "@agentclientprotocol/claude-agent-acp", Version: "0.114.0", Binary: "claude-agent-acp", Exec: []string{"/usr/local/bin/node", lockedClientRoot + "/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"}, UnsetEnv: []string{"CLAUDE_CODE_EXECUTABLE"}, RequiredExecutables: []LockedExecutable{{Path: lockedClientRoot + "/node_modules/@anthropic-ai/claude-agent-sdk-linux-" + cpu + "/claude", Version: "0.3.333"}}},
+		{Client: egress.ClientCLI, Package: "@anthropic-ai/claude-code", Version: "2.1.346", Binary: "claude", Exec: []string{lockedClientRoot + "/node_modules/@anthropic-ai/claude-code-linux-" + cpu + "/claude"}, RequiredExecutables: []LockedExecutable{{Path: lockedClientRoot + "/node_modules/@anthropic-ai/claude-code-linux-" + cpu + "/claude", Version: "2.1.346"}}},
+		{Client: egress.ClientACP, Package: "@agentclientprotocol/claude-agent-acp", Version: "0.117.1", Binary: "claude-agent-acp", Exec: []string{"/usr/local/bin/node", lockedClientRoot + "/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"}, UnsetEnv: []string{"CLAUDE_CODE_EXECUTABLE"}, RequiredExecutables: []LockedExecutable{{Path: lockedClientRoot + "/node_modules/@anthropic-ai/claude-agent-sdk-linux-" + cpu + "/claude", Version: "0.3.341"}}},
 	}
 }
 
@@ -789,7 +789,7 @@ func (claudeAgent) Effort() EffortSpec {
 	return EffortSpec{Flag: "--effort", Levels: claudeEfforts, Validate: validateClaudeEffort}
 }
 
-// claudeEfforts are the levels the pinned Claude Code lists for --effort (2.1.335). It only warns
+// claudeEfforts are the levels the pinned Claude Code lists for --effort (2.1.346). It only warns
 // about any other level and runs at its default effort, so a typo in a preset would quietly lower
 // every run: Coop refuses the rest itself. Recheck this list when the pin moves.
 var claudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}

@@ -4,7 +4,8 @@ in the structured output mode the loop and the role wrappers run them in. The Cl
 `not-logged-in` and `rejected-key` captures were re-taken on 2026-11-21 from Claude Code 2.1.330 and
 Codex 0.170.0 (no key, or a fake one, against the real API). `<provider>-<case>.stdout`
 is the client's stdout, `.stderr` its stderr; a missing `.stderr` was empty. Claude reports it only on
-stdout, in its JSON result.
+stdout, in its JSON result. On 2026-12-12 Claude Code 2.1.346, Codex 0.176.1 and agy 1.5.30 printed
+the same rejected-key output as the versions before them, against a local listener, offline.
 
 `codex-workspace-routing.stdout` retains only the final stable error events captured from
 Codex 0.159.2 on 2026-10-01 with a closed synthetic ChatGPT credential. Reconnect counters,

@@ -303,7 +303,7 @@ func TestNetworkBundleAndLockedClientSupportAgree(t *testing.T) {
 
 func TestQualifiedClientsAreTheSameOnEveryPlatform(t *testing.T) {
 	want := QualifiedClients()
-	if len(want) != 6 || !slices.Contains(want, "@anthropic-ai/claude-code 2.1.335") || !slices.Contains(want, "grok 1.0.100") {
+	if len(want) != 6 || !slices.Contains(want, "@anthropic-ai/claude-code 2.1.346") || !slices.Contains(want, "grok 1.0.106") {
 		t.Fatalf("qualified clients = %v", want)
 	}
 	for _, arch := range []string{"amd64", "arm64"} {

@@ -365,18 +365,18 @@ Managed images on Docker Desktop for macOS keep UID/GID 1000.</p>
 contract:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">Dockerfile</p><pre class="code" role="region" aria-label="The box contract code example" tabindex="0" data-copy-source=""><code class="language-dockerfile">FROM &lt;your-language-base&gt;
 RUN &lt;install your toolchain&gt; \
- &amp;&amp; npm install -g @anthropic-ai/claude-code@2.1.335 \
-      @openai/codex@0.172.0 \
-      @agentclientprotocol/claude-agent-acp@0.114.0 \
-      @agentclientprotocol/codex-acp@2.13.0 \
+ &amp;&amp; npm install -g @anthropic-ai/claude-code@2.1.346 \
+      @openai/codex@0.176.1 \
+      @agentclientprotocol/claude-agent-acp@0.117.1 \
+      @agentclientprotocol/codex-acp@2.14.0 \
  &amp;&amp; url=https://storage.googleapis.com/grok-build-public-artifacts \
- &amp;&amp; curl -fsSL &#34;$url/cli/grok-1.0.100-linux-$(uname -m).gz&#34; \
+ &amp;&amp; curl -fsSL &#34;$url/cli/grok-1.0.106-linux-$(uname -m).gz&#34; \
       | gunzip &gt; /usr/local/bin/grok \
  &amp;&amp; chmod 755 /usr/local/bin/grok \
  &amp;&amp; url=https://storage.googleapis.com/antigravity-public/antigravity-cli \
  &amp;&amp; case &#34;$(uname -m)&#34; in x86_64) agy=linux-x64/cli_linux_x64 ;; \
       *) agy=linux-arm/cli_linux_arm64 ;; esac \
- &amp;&amp; curl -fsSL &#34;$url/1.5.24-5270640559783936/$agy.tar.gz&#34; \
+ &amp;&amp; curl -fsSL &#34;$url/1.5.30-6546581994995712/$agy.tar.gz&#34; \
       | tar -xzO antigravity &gt; /usr/local/bin/agy \
  &amp;&amp; chmod 755 /usr/local/bin/agy \
  &amp;&amp; git config --system --add safe.directory &#39;*&#39;
@@ -446,18 +446,18 @@ co:op leaves alone:</p>
 top:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">Dockerfile</p><pre class="code" role="region" aria-label="Reusing a devcontainer code example" tabindex="0" data-copy-source=""><code class="language-dockerfile"># The team&#39;s source of truth for the environment.
 FROM your-devcontainer-image
-RUN npm install -g @anthropic-ai/claude-code@2.1.335 \
-      @openai/codex@0.172.0 \
-      @agentclientprotocol/claude-agent-acp@0.114.0 \
-      @agentclientprotocol/codex-acp@2.13.0 \
+RUN npm install -g @anthropic-ai/claude-code@2.1.346 \
+      @openai/codex@0.176.1 \
+      @agentclientprotocol/claude-agent-acp@0.117.1 \
+      @agentclientprotocol/codex-acp@2.14.0 \
  &amp;&amp; url=https://storage.googleapis.com/grok-build-public-artifacts \
- &amp;&amp; curl -fsSL &#34;$url/cli/grok-1.0.100-linux-$(uname -m).gz&#34; \
+ &amp;&amp; curl -fsSL &#34;$url/cli/grok-1.0.106-linux-$(uname -m).gz&#34; \
       | gunzip &gt; /usr/local/bin/grok \
  &amp;&amp; chmod 755 /usr/local/bin/grok \
  &amp;&amp; url=https://storage.googleapis.com/antigravity-public/antigravity-cli \
  &amp;&amp; case &#34;$(uname -m)&#34; in x86_64) agy=linux-x64/cli_linux_x64 ;; \
       *) agy=linux-arm/cli_linux_arm64 ;; esac \
- &amp;&amp; curl -fsSL &#34;$url/1.5.24-5270640559783936/$agy.tar.gz&#34; \
+ &amp;&amp; curl -fsSL &#34;$url/1.5.30-6546581994995712/$agy.tar.gz&#34; \
       | tar -xzO antigravity &gt; /usr/local/bin/agy \
  &amp;&amp; chmod 755 /usr/local/bin/agy \
  &amp;&amp; git config --system --add safe.directory &#39;*&#39;

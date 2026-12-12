@@ -548,7 +548,7 @@ func TestAntigravityUsagePrice(t *testing.T) {
 			t.Errorf("%s = %v, %v; want the family's %v", suffixed.Model, value, ok, base)
 		}
 	}
-	for _, model := range []string{"gemini-2.5-pro", "gemini-4-neon-medium", "gemini-3.8-flash-ultra", "claude-sonnet-4-6", ""} {
+	for _, model := range []string{"gemini-2.5-pro", "gemini-4-live-medium", "gemini-3.8-flash-ultra", "claude-sonnet-4-6", ""} {
 		unknown := event
 		unknown.Model = model
 		if value, ok := antigravityUsagePrice(unknown); ok {
@@ -762,10 +762,10 @@ func TestAntigravityMCPMount(t *testing.T) {
 func TestAntigravityLockedClients(t *testing.T) {
 	antigravity, _ := Get("antigravity")
 	for arch, want := range map[string]struct{ url, digest string }{
-		"amd64": {"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/linux-x64/cli_linux_x64.tar.gz",
-			"65bbc9ed7e880eece4a7ff8a81c16fd7f469010384080708a531cf3f1fe1520e"},
-		"arm64": {"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/linux-arm/cli_linux_arm64.tar.gz",
-			"f52384af98841b81c8ed47748301688a3df011e47da67c5f0592c525a64f2a36"},
+		"amd64": {"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/linux-x64/cli_linux_x64.tar.gz",
+			"716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060"},
+		"arm64": {"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/linux-arm/cli_linux_arm64.tar.gz",
+			"7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192"},
 	} {
 		t.Run(arch, func(t *testing.T) {
 			platform := ClientPlatform{"linux", arch, "glibc"}
@@ -776,9 +776,9 @@ func TestAntigravityLockedClients(t *testing.T) {
 			for _, client := range clients {
 				native := client.NativeArtifact
 				if native == nil || native.URL != want.url || native.SHA256 != want.digest || native.Member != "antigravity" ||
-					native.Destination != "/opt/coop/clients/native/agy" || client.Binary != "agy" || client.Version != "1.5.24" || client.Package != "" ||
+					native.Destination != "/opt/coop/clients/native/agy" || client.Binary != "agy" || client.Version != "1.5.30" || client.Package != "" ||
 					!slices.Equal(client.Exec, []string{"/opt/coop/clients/native/agy"}) ||
-					!slices.Equal(client.RequiredExecutables, []LockedExecutable{{Path: "/opt/coop/clients/native/agy", Version: "1.5.24"}}) {
+					!slices.Equal(client.RequiredExecutables, []LockedExecutable{{Path: "/opt/coop/clients/native/agy", Version: "1.5.30"}}) {
 					t.Fatalf("client = %+v, artifact %+v", client, native)
 				}
 			}
@@ -802,9 +802,9 @@ func TestAntigravityLockedClients(t *testing.T) {
 			}
 			for name, mutate := range map[string]func(*LockedNativeArtifact){
 				"other platform": func(a *LockedNativeArtifact) {
-					a.URL = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/" + other + ".tar.gz"
+					a.URL = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/" + other + ".tar.gz"
 				},
-				"other release": func(a *LockedNativeArtifact) { a.URL = strings.Replace(a.URL, "1.5.24-", "1.5.25-", 1) },
+				"other release": func(a *LockedNativeArtifact) { a.URL = strings.Replace(a.URL, "1.5.30-", "1.5.31-", 1) },
 				"plain gz":      func(a *LockedNativeArtifact) { a.URL = strings.TrimSuffix(a.URL, ".tar.gz") + ".gz" },
 				"other member":  func(a *LockedNativeArtifact) { a.Member = "agy" },
 				"no member":     func(a *LockedNativeArtifact) { a.Member = "" },
