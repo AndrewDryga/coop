@@ -437,6 +437,13 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         }
     }
     enrich(&mut projects);
+    // The calendar task waited once before, on its first question; its current wait began at its last change.
+    if let Some(t) = projects[2].tasks.iter_mut().find(|t| t.id == cal_id) {
+        let asked = t.more.changed.unwrap_or_else(SystemTime::now);
+        let hours = |h: u64| Duration::from_secs(h * 3600);
+        t.more.blocked_periods =
+            vec![BlockedPeriod { since: asked - hours(16), until: Some(asked - hours(9)) }, BlockedPeriod { since: asked, until: None }];
+    }
     for p in &mut projects {
         p.recount();
     }
@@ -1541,6 +1548,10 @@ pub fn answer(w: &mut World, project: &str, id: &str, number: Option<usize>, tex
             }
             t.state = TaskState::Todo;
             t.needs_answer = false;
+            // Coop notes the move out of blocked, which ends the open period.
+            if let Some(open) = t.more.blocked_periods.last_mut().filter(|b| b.until.is_none()) {
+                open.until = Some(SystemTime::now());
+            }
             if let Some(docs) = &mut t.docs {
                 docs.decision = String::new();
                 docs.state = format!("Status: todo\nAnswer: {text}\nNext action: continue with the answer above");

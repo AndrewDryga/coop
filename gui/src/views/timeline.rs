@@ -147,6 +147,28 @@ fn plan<'a>(
     placed
 }
 
+/// The stretches the task waited for a person, as (start, end) days: the periods coop recorded
+/// that ended, oldest first, and the wait still under way, which runs to now. A blocked task with
+/// no open period was blocked before coop recorded them, so its wait runs from when coop put it
+/// there, else from its last change.
+fn waits(t: &Task, now: f64) -> (Vec<(f64, f64)>, Option<(f64, f64)>) {
+    let periods = &t.more.blocked_periods;
+    let ended = periods.iter().filter_map(|b| Some((day_frac(b.since), day_frac(b.until?)))).collect();
+    let open = match periods.iter().find(|b| b.until.is_none()) {
+        Some(b) => Some(b.since),
+        None if t.state == TaskState::Blocked => t.more.standing.as_ref().and_then(|s| s.since).or(t.more.changed),
+        None => None,
+    };
+    (ended, open.map(|at| (day_frac(at), now)))
+}
+
+/// How long the task waited for the person between `start` and now. A blocked task whose
+/// questions are all answered waits on its loop, not on the person, so its current wait is left out.
+fn waited_for_you(t: &Task, start: f64, now: f64) -> f64 {
+    let (ended, open) = waits(t, now);
+    ended.into_iter().chain(open.filter(|_| t.needs_answer)).map(|(a, b)| (b.min(now) - a.max(start)).max(0.0)).sum()
+}
+
 fn open_item<'a>(p: &'a Project, t: &'a Task, now: f64) -> Item<'a> {
     let filed = filed_of(t).unwrap_or(now).min(now - 0.01);
     Item { p, t, filed, begin: filed, end: now, kind: if t.state == TaskState::Blocked { Kind::Blocked } else { Kind::Open } }
@@ -431,7 +453,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         done.truncate(CLOSED_SHOWN);
         // What waits for the person, the longest wait first.
         let mut blocked = blocked;
-        let since = |t: &Task| t.more.standing.as_ref().and_then(|s| s.since).or(t.more.changed).map(day_frac).unwrap_or(now);
+        let since = |t: &Task| waits(t, now).1.map_or(now, |w| w.0);
         blocked.sort_by(|a, b| since(a.t).total_cmp(&since(b.t)));
         for (name, mut items) in [("Queue", queued), ("Blocked", blocked), ("Done", done)] {
             items.retain(shown);
@@ -491,13 +513,14 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // The share of the open tasks' time in view that was spent waiting for the person.
     let (mut waited, mut open_time) = (0.0f64, 0.0f64);
     for p in projects {
-        for t in p.tasks.iter().filter(|t| matches!(t.state, TaskState::InProgress | TaskState::Blocked)) {
+        // An answered task back in the queue is still open work that waited for the person.
+        for t in p.tasks.iter().filter(|t| {
+            matches!(t.state, TaskState::InProgress | TaskState::Blocked)
+                || (t.state == TaskState::Todo && !t.more.blocked_periods.is_empty())
+        }) {
             let from = filed_of(t).unwrap_or(now).max(start);
             open_time += (now - from).max(0.0);
-            if t.state == TaskState::Blocked && t.needs_answer {
-                let asked = t.more.standing.as_ref().and_then(|s| s.since).or(t.more.changed).map(day_frac).unwrap_or(now).max(start);
-                waited += (now - asked).max(0.0);
-            }
+            waited += waited_for_you(t, start, now);
         }
     }
     let per_day = finished.len() as f64 / (now - start).max(1.0 / 24.0);
@@ -988,8 +1011,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             }
             segs.retain(|s| s.phase != crate::history::Phase::Other && s.end >= start && s.begin <= end);
             let recorded = !segs.is_empty();
-            // Since when it waits for the person: when coop put it there, else its last change.
-            let asked = (it.kind == Kind::Blocked).then(|| t.more.standing.as_ref().and_then(|s| s.since).or(t.more.changed).map(day_frac)).flatten();
+            // When it waited for the person before, and since when it waits now.
+            let (ended, asked) = waits(t, now);
             // The commits that carry its trailer, each a mark that opens the commit.
             let commits: Vec<(f64, String, String)> = w.shipped.iter().filter(|c| c.project == p.name && c.task == t.id).map(|c| (day_frac(c.at), c.sha.clone(), c.subject.clone())).filter(|c| c.0 >= start && c.0 <= end).collect();
             // The part of the bar an agent is on right now.
@@ -1084,19 +1107,35 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                         ),
                                 ),
                             // With its stages recorded the bar is the time it existed, drawn faint under them.
-                            _ if recorded || asked.is_some() => d.child(bar.when(cut, |d| d.rounded_l(px(0.))).bg(alpha(color, 0.10))),
+                            _ if recorded || asked.is_some() || !ended.is_empty() => {
+                                d.child(bar.when(cut, |d| d.rounded_l(px(0.))).bg(alpha(color, 0.10)))
+                            }
                             _ => d.child(bar.when(cut, |d| d.rounded_l(px(0.))).bg(linear_gradient(
                                 90.,
                                 linear_color_stop(alpha(color, if cut { 0.04 } else { 0.14 }), 0.),
                                 linear_color_stop(alpha(color, if done { 0.30 } else { 0.42 }), 1.),
                             ))),
                         })
-                        // Waiting for the person, from when the question was asked.
-                        .when_some(asked, |d, at| {
-                            let (a, b) = (x(at).clamp(-12., width + 12.), x(now).clamp(-12., width + 12.));
-                            let waited = fmt_dur(((now - at).max(0.0) * 86_400.0) as u64);
-                            d.child(div().id(("waits", i)).absolute().top(px(11.)).h(px(14.)).left(px(a)).w(px((b - a).max(4.))).rounded(px(4.)).bg(alpha(theme::amber(), 0.55)).tooltip(tip(format!("Waiting for you for {waited}"))))
-                        })
+                        // Each wait for the person, from when a question was asked: those that ended,
+                        // then the one under way.
+                        .children(ended.into_iter().map(|w| (w, false)).chain(asked.map(|w| (w, true))).enumerate().map(
+                            |(k, ((at, until), open))| {
+                                let (a, b) = (x(at).clamp(-12., width + 12.), x(until).clamp(-12., width + 12.));
+                                let waited = fmt_dur(((until - at).max(0.0) * 86_400.0) as u64);
+                                let says =
+                                    if open { format!("Waiting for you for {waited}") } else { format!("Waited for you for {waited}") };
+                                div()
+                                    .id(("waits", i * 64 + k))
+                                    .absolute()
+                                    .top(px(11.))
+                                    .h(px(14.))
+                                    .left(px(a))
+                                    .w(px((b - a).max(4.)))
+                                    .rounded(px(4.))
+                                    .bg(alpha(theme::amber(), 0.55))
+                                    .tooltip(tip(says))
+                            },
+                        ))
                         // Each stage: work green, a failed attempt red, a review blue.
                         .children(segs.iter().enumerate().map(|(k, s)| {
                             let (a, b) = (x(s.begin).clamp(-12., width + 12.), x(s.end).clamp(-12., width + 12.));
@@ -1239,4 +1278,41 @@ fn priority_does_not_make_ready_work_wait_for_a_timer_or_a_cycle() {
     let bars = plan(&p, p.tasks.iter().collect(), true, day_frac(SystemTime::now()), 0.1, 0.01, &mut HashMap::new());
     assert_eq!(bars[..3].iter().map(|i| i.t.id.as_str()).collect::<Vec<_>>(), ["urgent", "ordinary", "later"]);
     assert!(bars[3..].iter().all(|i| matches!(i.kind, Kind::Plan { held: true, .. })));
+}
+
+#[test]
+fn every_blocked_period_is_a_wait_and_counts_toward_the_share() {
+    let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+        {"id":"asked-twice","state":"blocked","decisions":[{"question":"a","answered":true},{"question":"b","answered":false}],
+         "standing":{"section":"needs_you","since":"2026-12-11T12:00:00Z"},"updated_at":"2026-12-11T13:00:00Z",
+         "blocked_periods":[{"question":1,"since":"2026-12-10T08:00:00Z","until":"2026-12-10T14:00:00Z"},{"question":2,"since":"2026-12-11T12:00:00Z"}]},
+        {"id":"answered","state":"todo","blocked_periods":[{"question":1,"since":"2026-12-10T08:00:00Z","until":"2026-12-10T14:00:00Z"}]},
+        {"id":"all-answered","state":"blocked","decisions":[{"question":"a","answered":true}],
+         "blocked_periods":[{"question":1,"since":"2026-12-10T08:00:00Z","until":"2026-12-10T14:00:00Z"},{"question":1,"since":"2026-12-11T12:00:00Z"}]},
+        {"id":"blocked-before-periods","state":"blocked","decisions":[{"question":"a","answered":false}],
+         "standing":{"section":"needs_you","since":"2026-12-11T18:00:00Z"}},
+        {"id":"never-blocked","state":"in_progress"}
+    ]}));
+    let task = |id: &str| tasks.iter().find(|t| t.id == id).unwrap();
+    let day = |at: &str| day_frac(parse_time(at).unwrap());
+    let now = day("2026-12-12T00:00:00Z");
+    let first = (day("2026-12-10T08:00:00Z"), day("2026-12-10T14:00:00Z"));
+    let hours = |t: &Task, start: &str| (waited_for_you(t, day(start), now) * 24.0 * 1e6).round() / 1e6;
+
+    // A closed and an open period: the open one runs to now from its own start.
+    assert_eq!(waits(task("asked-twice"), now), (vec![first], Some((day("2026-12-11T12:00:00Z"), now))));
+    assert_eq!(hours(task("asked-twice"), "2026-12-09T00:00:00Z"), 18.0);
+    // Only the part of a wait inside the chart counts.
+    assert_eq!(hours(task("asked-twice"), "2026-12-10T11:00:00Z"), 15.0);
+    // Answered and back in the queue: the past wait is drawn and still counts.
+    assert_eq!(waits(task("answered"), now), (vec![first], None));
+    assert_eq!(hours(task("answered"), "2026-12-09T00:00:00Z"), 6.0);
+    // Every question answered: the open period is drawn, but only the past wait was for the person.
+    assert_eq!(waits(task("all-answered"), now).1, Some((day("2026-12-11T12:00:00Z"), now)));
+    assert_eq!(hours(task("all-answered"), "2026-12-09T00:00:00Z"), 6.0);
+    // Blocked before coop recorded periods: the current wait from its standing, as before.
+    assert_eq!(waits(task("blocked-before-periods"), now), (vec![], Some((day("2026-12-11T18:00:00Z"), now))));
+    assert_eq!(hours(task("blocked-before-periods"), "2026-12-09T00:00:00Z"), 6.0);
+    assert_eq!(waits(task("never-blocked"), now), (vec![], None));
+    assert_eq!(hours(task("never-blocked"), "2026-12-09T00:00:00Z"), 0.0);
 }

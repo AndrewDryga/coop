@@ -157,6 +157,17 @@ pub struct TaskMore {
     pub backlog: bool,
     /// Where `coop tasks` lists it and why, as coop reports it.
     pub standing: Option<Standing>,
+    /// Each time it waited in blocked for a person, oldest first. Empty for a task last
+    /// blocked before coop recorded these.
+    pub blocked_periods: Vec<BlockedPeriod>,
+}
+
+/// One of a task's `blocked_periods` in `coop status --json`.
+#[derive(Clone)]
+pub struct BlockedPeriod {
+    pub since: SystemTime,
+    /// `None` while the task still waits.
+    pub until: Option<SystemTime>,
 }
 
 /// A task's `standing` in `coop status --json`.

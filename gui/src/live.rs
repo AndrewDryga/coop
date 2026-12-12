@@ -1057,6 +1057,10 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             }
             task.more.standing = Some(standing);
         }
+        task.more.blocked_periods = list(t, "blocked_periods")
+            .iter()
+            .filter_map(|b| Some(BlockedPeriod { since: time_of(b, "since")?, until: time_of(b, "until") }))
+            .collect();
         task.more.stopped = t.get("loop").is_some_and(|l| !text(l, "stopped_at").is_empty());
         if task.more.waits_on.is_some() && task.waits.is_none() {
             task.waits = Some("on another task".into());
@@ -3607,6 +3611,27 @@ mod tests {
         assert_eq!(active.all.iter().map(|q| (q.number, q.answered)).collect::<Vec<_>>(), vec![(1, true), (2, false)]);
         assert_eq!(active.current(None).map(|q| q.number), Some(2));
         assert_eq!(active.current(Some(1)).map(|q| q.number), Some(2));
+    }
+
+    #[test]
+    fn snapshot_reads_each_blocked_period_and_leaves_an_open_one_open() {
+        let data = json!({"tasks":[
+            {"state":"blocked","id":"asked-twice","blocked_periods":[
+                {"question":1,"since":"2026-12-10T08:00:00Z","until":"2026-12-10T09:30:00Z"},
+                {"question":2,"since":"2026-12-11T14:00:00-06:00"}]},
+            {"state":"blocked","id":"blocked-before-periods"}
+        ]});
+        let (tasks, _) = tasks_from(&data);
+        let task = |id: &str| tasks.iter().find(|t| t.id == id).unwrap();
+        let periods: Vec<_> = task("asked-twice").more.blocked_periods.iter().map(|b| (b.since, b.until)).collect();
+        assert_eq!(
+            periods,
+            [
+                (parse_time("2026-12-10T08:00:00Z").unwrap(), parse_time("2026-12-10T09:30:00Z")),
+                (parse_time("2026-12-11T20:00:00Z").unwrap(), None),
+            ]
+        );
+        assert!(task("blocked-before-periods").more.blocked_periods.is_empty());
     }
 
     #[test]
