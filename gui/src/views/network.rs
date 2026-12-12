@@ -565,10 +565,10 @@ fn change_count(sign: &str, n: usize, color: gpui::Hsla) -> Option<Div> {
     (n > 0).then(|| div().font_family(MONO).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(format!("{sign}{n}")))
 }
 
-/// The side panel for a project whose file asks for access you have not approved. It runs the
-/// real `coop approve` and shows what that prints: each section, with added and removed rows as a
-/// diff. The buttons type the answer to the question coop asks, so what is approved is exactly
-/// what is shown. Until coop has printed, the panel shows the change `coop net` reports.
+/// The side panel for a project whose file asks for access you have not approved. It reads the
+/// review with `coop approve --json` and shows each section, with added and removed rows as a diff.
+/// Approve saves that review by its digest, so what is approved is exactly what is shown. Until
+/// coop has answered, the panel shows the change `coop net` reports.
 /// Whether the Network page has one of its side panels open, without building it.
 pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
     (approval_open(shell, w) && shell.approval.as_ref().and_then(|name| w.project(name)).is_some_and(|p| p.policy.is_some()))
@@ -627,6 +627,19 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let foot = div().flex_none().min_h(px(60.)).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(12.)).border_t_1().border_color(theme::rule());
     let said = |text: String, color: gpui::Hsla| div().text_size(px(13.)).line_height(px(19.)).text_color(color).child(text);
     let foot = match (&review.question, review.done) {
+        // Only a terminal can answer this review: coop's reason, and coop approve in the console.
+        (None, None) if review.needs_terminal.is_some() => {
+            let project = name.clone();
+            foot.children(review.needs_terminal.iter().flat_map(|why| why.lines()).map(|l| said(l.to_string(), theme::body()))).child(
+                div().flex().items_center().gap(px(8.)).child(div().flex_1()).child(
+                    button("approval-console", "Answer in the console", true)
+                        .h(px(32.))
+                        .px(px(16.))
+                        .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.add_service_rules(&project, cx))),
+                ),
+            )
+        }
         // coop's question is not repeated: the two buttons are the answer to it.
         (Some(_), _) => {
             let first = review.answered.is_empty();

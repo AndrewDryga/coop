@@ -1825,26 +1825,27 @@ pub fn run_task(w: &mut World, project: &str, id: &str, target: &str) {
     recount(p);
 }
 
-/// What `coop approve` would print for a project's waiting request, in coop's own layout.
-pub fn approval_text(w: &World, project: &str) -> String {
-    let Some(policy) = w.project(project).and_then(|p| p.policy.as_ref()) else { return String::new() };
-    let Some(pending) = &policy.pending else { return String::new() };
-    let line = |r: &Rule| format!("{}:{} · {}", r.host, r.port, r.proto);
+/// What `coop approve --json` would print for a project's waiting request.
+pub fn approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
+    use serde_json::json;
+    let policy = w.project(project).and_then(|p| p.policy.as_ref())?;
+    let pending = policy.pending.as_ref()?;
+    let rule = |r: &Rule| json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": [r.port]});
     let gone = |r: &Rule| pending.remove.iter().any(|x| x.host == r.host);
-    let mut text = String::from("Review the requested project access.\n\nNETWORK ACCESS\n  Filtered: only approved network traffic is allowed.\n\nNETWORK RULES (+ new, - removed)\n");
-    for r in policy.rules.iter().filter(|r| !r.pending && !gone(r)) {
-        text.push_str(&format!("    {}\n", line(r)));
-    }
-    for r in &pending.add {
-        text.push_str(&format!("  + {}\n", line(r)));
-    }
-    for r in &pending.remove {
-        text.push_str(&format!("  - {}\n", line(r)));
-    }
-    text.push_str("\nSECRETS (+ new)\n  STRIPE_API_KEY may be used for:\n    + POST api.stripe.com/v1/charges\n    + GET api.stripe.com/v1/balance\n  Filtered runs also allow these requests without the secret.\n");
-    text.push_str("\nSSH (+ new)\n  + deploy@bastion.ledger.example:22\n      key  SHA256:u1Yq…e9Xw  ~/.ssh/id_ed25519\n      host keys are read from the server after you approve\n");
-    text.push_str("Approve this access for new runs and running editor sessions? [y/N] ");
-    text
+    let kept: Vec<&Rule> = policy.rules.iter().filter(|r| !r.pending).collect();
+    let approved: Vec<serde_json::Value> = kept.iter().map(|r| rule(r)).collect();
+    let mut approve: Vec<serde_json::Value> = kept.iter().filter(|r| !gone(r)).map(|r| rule(r)).collect();
+    approve.extend(pending.add.iter().map(rule));
+    let ssh = json!([{"host": "bastion.ledger.example", "port": 22, "user": "deploy", "use_key": "SHA256:u1Yq", "host_keys": ["ssh-ed25519 AAAA"]}]);
+    Some(json!({
+        "version": 1,
+        "project": project,
+        "pending": true,
+        "why": pending.reason,
+        "approved": {"mode": "filtered", "rules": approved, "ssh": ssh},
+        "approve": {"mode": "filtered", "rules": approve, "secrets": {"STRIPE_API_KEY": ["GET api.stripe.com/v1/balance", "POST api.stripe.com/v1/charges"]}, "ssh": ssh},
+        "digest": "5f1d0c3a9e7b",
+    }))
 }
 
 /// The request is approved: what it asked for is now the project's access.

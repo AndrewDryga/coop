@@ -5013,8 +5013,9 @@ impl Shell {
     }
 
     /// Opens a project's waiting access request beside its Network page.
-    /// Runs `coop approve` in the console for a project whose services have no network rules:
-    /// it drafts the rules from the project's Compose file and asks before it adds them.
+    /// Runs `coop approve` in the console, for what only a terminal can answer: services with no
+    /// network rules (it drafts them from the Compose file and asks before it adds them), SSH host
+    /// keys read after the yes, a new client key, a path JSON cannot carry.
     pub fn add_service_rules(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.project_path(project) else { return };
         self.console(&format!("Network rules · {project}"), &dir, &words("coop approve"), false, cx);
@@ -5032,18 +5033,16 @@ impl Shell {
         cx.notify();
     }
 
-    /// Starts `coop approve` for the open request, so the panel shows coop's own review of it.
-    /// Nothing is approved until the person answers; see `approve.rs`.
+    /// Reads the open request with `coop approve --json`, so the panel shows coop's own review of
+    /// it. Nothing is approved until the person answers; see `approve.rs`.
     pub fn review_approval(&mut self, cx: &mut Context<Self>) {
-        if let Some(old) = self.approve.take() {
-            old.cancel();
-        }
+        self.approve = None;
         let Some(project) = self.approval.clone() else { return };
         self.approve = Some(match self.mode {
             Mode::Demo => {
                 let shared = self.shared().clone();
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-                crate::approve::Session::simulated(&project, demo::approval_text(&world, &project))
+                crate::approve::Session::simulated(&project, demo::approval_json(&world, &project))
             }
             Mode::Live => match self.project_path(&project) {
                 Some(dir) => crate::approve::Session::start(&project, &dir),
@@ -5063,9 +5062,7 @@ impl Shell {
 
     pub fn close_approval(&mut self, cx: &mut Context<Self>) {
         self.approval = None;
-        if let Some(session) = self.approve.take() {
-            session.cancel();
-        }
+        self.approve = None;
         cx.notify();
     }
 

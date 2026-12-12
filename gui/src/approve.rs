@@ -1,41 +1,56 @@
-//! A `coop approve` session run for the side panel of the Network page.
+//! A `coop approve` review for the side panel of the Network page.
 //!
-//! coop takes an approval only at a terminal, because the answer must be a person's. So this
-//! starts the real command on a pseudo-terminal, shows what it prints, and writes the answer only
-//! when the person presses a button. Nothing here answers on its own: closing the panel or the
-//! app ends the command with SIGTERM, which coop treats as "nothing was approved".
+//! coop prints the review a terminal would show as JSON with `coop approve --json`, with a digest
+//! of everything a yes saves, and saves it with `coop approve --digest <digest> --yes` only while
+//! the review still has that digest. So the panel shows exactly what a yes saves, and a request
+//! that changed after it was shown is refused instead of approved. Nothing here answers on its
+//! own: the second command runs only when the person presses Approve.
+//!
+//! A review coop can answer only at a terminal (`needs_terminal`: SSH host keys read after the
+//! yes, a new client key, a path JSON cannot carry) goes to `coop approve` in the window's console.
 
-use std::fs::File;
-use std::io::{Read, Write};
-use std::os::fd::{FromRawFd, OwnedFd};
-use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+
+use serde_json::Value;
 
 use crate::live;
 
 pub struct Session {
     pub project: String,
-    text: Mutex<String>,
-    /// Set when the command ended: whether it exited with success.
-    done: Mutex<Option<bool>>,
-    input: Mutex<Option<File>>,
-    pid: AtomicI32,
+    /// The project's folder; empty for the simulated data, which runs no command.
+    dir: String,
+    state: Mutex<State>,
     /// The window has shown this session's end.
     pub told: AtomicBool,
 }
 
-/// One printed line of the review.
+#[derive(Default)]
+struct State {
+    /// `coop approve --json`, once it has printed.
+    doc: Option<Value>,
+    /// Why it printed no review.
+    failed: Option<String>,
+    /// The yes is being saved.
+    saving: bool,
+    /// What coop said after the answer, and whether it saved the review.
+    after: Vec<String>,
+    done: Option<bool>,
+    /// The person declined.
+    declined: bool,
+}
+
+/// One line of the review.
 pub struct Row {
-    /// '+' for what the request adds, '-' for what it removes, ' ' for everything else.
+    /// '+' for what a yes adds, '-' for what it removes, ' ' for everything else.
     pub mark: char,
-    /// How far coop indented it, in levels below the section.
+    /// How far in it sits, in levels below the section.
     pub depth: usize,
     pub text: String,
 }
 
-/// A section of the review, under coop's own heading. The first one may have no heading.
+/// A section of the review.
 #[derive(Default)]
 pub struct Part {
     pub title: String,
@@ -43,195 +58,238 @@ pub struct Part {
     pub rows: Vec<Row>,
 }
 
-/// What a session has printed so far, in the shape the panel draws.
+/// What the panel draws.
 #[derive(Default)]
 pub struct Review {
     pub parts: Vec<Part>,
     /// Questions already answered, with the answer.
     pub answered: Vec<(String, bool)>,
-    /// The question coop waits on now.
+    /// The question that waits for the person's answer.
     pub question: Option<String>,
-    /// What coop printed after the last answer: its result, or its reason for stopping.
+    /// Why only `coop approve` at a terminal can answer this review.
+    pub needs_terminal: Option<String>,
+    /// What coop said after the answer: its result, or its reason for refusing.
     pub after: Vec<String>,
     pub done: Option<bool>,
 }
 
+/// The question the two buttons answer. coop asks it in these words at a terminal.
+const QUESTION: &str = "Approve this access for new runs and running editor sessions?";
+
 impl Session {
-    /// Starts `coop approve` in `dir` on a pseudo-terminal.
+    /// Reads the project's review with `coop approve --json` in `dir`, in the background.
     pub fn start(project: &str, dir: &str) -> Arc<Session> {
-        let session = Session::simulated(project, String::new());
-        let fail = |session: &Arc<Session>, why: String| {
-            *session.text.lock().unwrap_or_else(|e| e.into_inner()) = format!("{why}\n");
-            *session.done.lock().unwrap_or_else(|e| e.into_inner()) = Some(false);
-        };
-        let (mut master, mut slave) = (0, 0);
-        // SAFETY: openpty fills the two descriptors; both are owned from here on.
-        if unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) } != 0 {
-            fail(&session, "Could not open a terminal for coop approve".into());
-            return session;
-        }
-        // SAFETY: both descriptors came from openpty above and nothing else holds them.
-        let (master, slave) = unsafe { (File::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-        let ends = slave.try_clone().and_then(|a| slave.try_clone().map(|b| (a, b)));
-        let Ok((out, err)) = ends else {
-            fail(&session, "Could not open a terminal for coop approve".into());
-            return session;
-        };
-        let mut command = Command::new(live::find("coop"));
-        command.arg("approve").current_dir(dir).env("PATH", live::child_path()).env("NO_COLOR", "1").env("TERM", "dumb").stdin(Stdio::from(slave)).stdout(Stdio::from(out)).stderr(Stdio::from(err));
-        // SAFETY: only async-signal-safe calls. The child gets its own session with the
-        // pseudo-terminal as its controlling terminal, as a terminal window would give it.
-        unsafe {
-            command.pre_exec(|| {
-                libc::setsid();
-                libc::ioctl(0, libc::TIOCSCTTY as _, 0);
-                Ok(())
-            });
-        }
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(err) => {
-                fail(&session, format!("Could not start coop approve: {err}"));
-                return session;
-            }
-        };
-        drop(command); // closes this side's copies of the terminal's other end
-        session.pid.store(child.id() as i32, Ordering::Relaxed);
-        let Ok(mut reader) = master.try_clone() else {
-            let _ = child.kill();
-            fail(&session, "Could not read from coop approve".into());
-            return session;
-        };
-        *session.input.lock().unwrap_or_else(|e| e.into_inner()) = Some(master);
+        let session = Arc::new(Session { project: project.to_string(), dir: dir.to_string(), state: Mutex::new(State::default()), told: AtomicBool::new(false) });
         let shared = session.clone();
         std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            let mut bytes = Vec::new();
-            // The read fails once the command has exited and closed its end.
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                bytes.extend_from_slice(&buf[..n]);
-                *shared.text.lock().unwrap_or_else(|e| e.into_inner()) = String::from_utf8_lossy(&bytes).replace('\r', "");
+            let out = coop(&shared.dir, &["approve", "--json"]);
+            let mut state = shared.lock();
+            match out {
+                Ok((true, stdout, _)) => match serde_json::from_str::<Value>(&stdout) {
+                    Ok(doc) => state.doc = Some(doc),
+                    Err(_) => state.failed = Some("coop approve --json printed no review.".into()),
+                },
+                Ok((false, stdout, stderr)) => state.failed = Some(crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes()).unwrap_or_else(|| "coop approve --json failed.".into())),
+                Err(err) => state.failed = Some(format!("Could not run coop: {err}")),
             }
-            let ok = child.wait().map(|s| s.success()).unwrap_or(false);
-            shared.pid.store(0, Ordering::Relaxed);
-            shared.input.lock().unwrap_or_else(|e| e.into_inner()).take();
-            *shared.done.lock().unwrap_or_else(|e| e.into_inner()) = Some(ok);
+            if state.failed.is_some() {
+                state.done = Some(false);
+            }
         });
         session
     }
 
-    /// A session that runs no command: the simulated data's request, in coop's own layout.
-    pub fn simulated(project: &str, text: String) -> Arc<Session> {
-        Arc::new(Session { project: project.to_string(), text: Mutex::new(text), done: Mutex::new(None), input: Mutex::new(None), pid: AtomicI32::new(0), told: AtomicBool::new(false) })
+    /// A session that runs no command, on a review the simulated data made.
+    pub fn simulated(project: &str, doc: Option<Value>) -> Arc<Session> {
+        Arc::new(Session { project: project.to_string(), dir: String::new(), state: Mutex::new(State { doc, ..Default::default() }), told: AtomicBool::new(false) })
     }
 
-    /// Types the person's answer to the question coop waits on.
-    pub fn answer(&self, yes: bool) {
-        let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
-        match input.as_mut() {
-            Some(file) => {
-                let _ = file.write_all(if yes { b"y\n" } else { b"n\n" });
-            }
-            // Simulated: say what coop says.
-            None => {
-                let mut text = self.text.lock().unwrap_or_else(|e| e.into_inner());
-                text.push_str(if yes { "y\n✓ Approved for new runs and running editor sessions\n" } else { "n\n✗ cancelled — nothing was approved\n" });
-                *self.done.lock().unwrap_or_else(|e| e.into_inner()) = Some(yes);
-            }
-        }
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Ends a command that still waits, the way closing its terminal would. coop approves nothing.
-    pub fn cancel(&self) {
-        let pid = self.pid.load(Ordering::Relaxed);
-        if pid > 0 {
-            // SAFETY: the pid is this session's own child, cleared by the reader once it is reaped.
-            unsafe { libc::kill(pid, libc::SIGTERM) };
-        }
+    /// The person's answer. A yes saves the review shown, by its digest; a no saves nothing.
+    pub fn answer(self: &Arc<Session>, yes: bool) {
+        let digest = {
+            let mut state = self.lock();
+            if state.done.is_some() || state.saving {
+                return;
+            }
+            if !yes {
+                state.declined = true;
+                state.after = vec!["Nothing was approved.".into()];
+                state.done = Some(false);
+                return;
+            }
+            let digest = state.doc.as_ref().and_then(|d| d.get("digest")).and_then(Value::as_str).unwrap_or("").to_string();
+            if self.dir.is_empty() {
+                state.after = vec!["Approved for new runs and running editor sessions".into()];
+                state.done = Some(true);
+                return;
+            }
+            state.saving = true;
+            digest
+        };
+        let shared = self.clone();
+        std::thread::spawn(move || {
+            let out = coop(&shared.dir, &["approve", "--digest", &digest, "--yes"]);
+            let mut state = shared.lock();
+            state.saving = false;
+            let lines = |text: &str| text.lines().map(|l| crate::model::plain_line(l).trim().trim_start_matches(['✓', '✗']).trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<_>>();
+            match out {
+                Ok((ok, stdout, stderr)) => {
+                    state.after = if ok { lines(&format!("{stdout}\n{stderr}")) } else { lines(&stderr) };
+                    if state.after.is_empty() {
+                        state.after = vec![if ok { "Approved".into() } else { "coop saved nothing.".into() }];
+                    }
+                    state.done = Some(ok);
+                }
+                Err(err) => {
+                    state.after = vec![format!("Could not run coop: {err}")];
+                    state.done = Some(false);
+                }
+            }
+        });
+    }
+
+    /// The review as coop printed it, for the shot hooks.
+    pub fn doc(&self) -> Option<Value> {
+        self.lock().doc.clone()
     }
 
     pub fn done(&self) -> Option<bool> {
-        *self.done.lock().unwrap_or_else(|e| e.into_inner())
+        self.lock().done
     }
 
     pub fn review(&self) -> Review {
-        let text = self.text.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        parse(&text, self.done())
-    }
-}
-
-/// "NETWORK RULES" as "Network rules"; a short all-capital name such as SSH stays.
-fn sentence(heading: &str) -> String {
-    if heading.len() <= 4 {
-        return heading.to_string();
-    }
-    let lower = heading.to_lowercase();
-    let mut chars = lower.chars();
-    chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-}
-
-/// Reads what `coop approve` printed. coop's layout carries the meaning without color: headings in
-/// capitals, rows marked + and -, and each question ending in "[y/N]".
-pub fn parse(text: &str, done: Option<bool>) -> Review {
-    let mut review = Review { done, ..Default::default() };
-    let mut skip_reason = false;
-    let lines: Vec<&str> = text.split('\n').collect();
-    for (i, line) in lines.iter().enumerate() {
-        let body = line.trim();
-        if let Some((question, answer)) = line.split_once(" [y/N]") {
-            let answer = answer.trim().to_lowercase();
-            if i + 1 == lines.len() && answer.is_empty() && done.is_none() {
-                review.question = Some(question.trim().to_string());
+        let state = self.lock();
+        let mut review = Review { done: state.done, after: state.after.clone(), ..Default::default() };
+        if let Some(why) = &state.failed {
+            review.after = vec![why.clone()];
+            return review;
+        }
+        let Some(doc) = &state.doc else { return review };
+        review.parts = parts(doc);
+        let pending = doc.get("pending").and_then(Value::as_bool).unwrap_or(false);
+        let terminal = doc.get("needs_terminal").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if !pending {
+            let services = doc.get("services_need_rules").and_then(Value::as_str).unwrap_or("").to_string();
+            if services.is_empty() {
+                review.after = vec!["Nothing waits for approval any more.".into()];
+                review.done = Some(false);
             } else {
-                review.answered.push((question.trim().to_string(), answer == "y" || answer == "yes"));
-                review.after.clear();
+                review.needs_terminal = Some(services);
             }
-            continue;
+            return review;
         }
-        if body.is_empty() || body == "Review the requested project access." {
-            continue;
+        if !terminal.is_empty() {
+            review.needs_terminal = Some(terminal);
+            return review;
         }
-        if body == "Why approval is needed:" {
-            skip_reason = true; // the panel's header already carries coop's reason
-            continue;
+        if state.saving || state.done.is_some() {
+            review.answered.push((QUESTION.into(), !state.declined));
+        } else {
+            review.question = Some(QUESTION.into());
         }
-        if std::mem::take(&mut skip_reason) {
-            continue;
-        }
-        if !review.answered.is_empty() {
-            review.after.push(body.to_string());
-            continue;
-        }
-        let indent = line.len() - line.trim_start().len();
-        let name = body.split(" (").next().unwrap_or(body);
-        if indent == 0 && name.chars().any(|c| c.is_ascii_uppercase()) && name.chars().all(|c| c.is_ascii_uppercase() || c == ' ') {
-            let legend = body.strip_prefix(name).unwrap_or("").trim().trim_matches(|c| c == '(' || c == ')').to_string();
-            review.parts.push(Part { title: sentence(name), legend, rows: Vec::new() });
-            continue;
-        }
-        let (mark, text, at) = match (body.strip_prefix("+ "), body.strip_prefix("- ")) {
-            (Some(rest), _) => ('+', rest, indent),
-            (_, Some(rest)) => ('-', rest, indent),
-            // A row with no marker sits two columns further in than a marked one.
-            _ => (' ', body, indent.saturating_sub(2)),
-        };
-        if review.parts.is_empty() {
-            review.parts.push(Part::default());
-        }
-        if let Some(part) = review.parts.last_mut() {
-            part.rows.push(Row { mark, depth: at.saturating_sub(2) / 2, text: text.to_string() });
-        }
+        review
     }
-    review
 }
 
-/// `--approve-probe <dir> <y|n|close>`: runs one session with no window and prints what the panel
-/// would read. For checking the pseudo-terminal against a real coop in a scratch project.
+/// Runs coop in `dir` with no terminal: (success, stdout, stderr).
+fn coop(dir: &str, args: &[&str]) -> std::io::Result<(bool, String, String)> {
+    let out = Command::new(live::find("coop")).args(args).current_dir(dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).output()?;
+    Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+}
+
+/// A rule as one line: its destination, ports and protocol, "api.stripe.com:443 · tcp".
+fn rule_line(rule: &Value) -> String {
+    let to = rule.get("to").cloned().unwrap_or(Value::Null);
+    let s = |k: &str| to.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut place = ["domain", "ip", "cidr"].iter().map(|k| s(k)).find(|v| !v.is_empty()).unwrap_or_default();
+    if place.is_empty() && !s("service").is_empty() {
+        place = format!("service {}", s("service"));
+    }
+    if place.is_empty() && !s("provider").is_empty() {
+        let features: Vec<&str> = to.get("features").and_then(Value::as_array).map(|f| f.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        place = if features.is_empty() { format!("provider {}", s("provider")) } else { format!("provider {} ({})", s("provider"), features.join(", ")) };
+    }
+    let ports: Vec<String> = rule.get("ports").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_i64).map(|p| p.to_string()).collect()).unwrap_or_default();
+    let proto = rule.get("protocol").and_then(Value::as_str).unwrap_or("");
+    let mut line = if ports.is_empty() { place } else { format!("{place}:{}", ports.join(",")) };
+    if !proto.is_empty() {
+        line.push_str(&format!(" · {proto}"));
+    }
+    line
+}
+
+/// The review's sections from `coop approve --json`: what a yes saves (`approve`) against what it
+/// replaces (`approved`), then the file access it approves, as coop prints it for display.
+fn parts(doc: &Value) -> Vec<Part> {
+    let empty = Value::Null;
+    let before = doc.get("approved").unwrap_or(&empty);
+    let after = doc.get("approve").unwrap_or(&empty);
+    let list = |v: &Value, k: &str| v.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut parts = Vec::new();
+    if !after.is_null() {
+        let mode = |v: &Value| v.get("mode").and_then(Value::as_str).unwrap_or("").to_string();
+        let said = |m: &str| match m {
+            "filtered" => "Filtered: only approved network traffic is allowed.".to_string(),
+            "open" => "Open: the box may reach any address.".to_string(),
+            "none" => "None: the box has no network.".to_string(),
+            other => other.to_string(),
+        };
+        let mut rows = Vec::new();
+        if !before.is_null() && mode(before) != mode(after) {
+            rows.push(Row { mark: '-', depth: 0, text: said(&mode(before)) });
+            rows.push(Row { mark: '+', depth: 0, text: said(&mode(after)) });
+        } else {
+            rows.push(Row { mark: ' ', depth: 0, text: said(&mode(after)) });
+        }
+        parts.push(Part { title: "Network access".into(), legend: String::new(), rows });
+
+        let (was, now) = (list(before, "rules"), list(after, "rules"));
+        let mut rows: Vec<Row> = now.iter().map(|r| Row { mark: if was.contains(r) { ' ' } else { '+' }, depth: 0, text: rule_line(r) }).collect();
+        rows.extend(was.iter().filter(|r| !now.contains(r)).map(|r| Row { mark: '-', depth: 0, text: rule_line(r) }));
+        parts.push(Part { title: "Network rules".into(), legend: "+ new, - removed".into(), rows });
+
+        let secrets = |v: &Value| v.get("secrets").and_then(Value::as_object).cloned().unwrap_or_default();
+        let (was, now) = (secrets(before), secrets(after));
+        let mut rows = Vec::new();
+        let names: std::collections::BTreeSet<&String> = was.keys().chain(now.keys()).collect();
+        for name in names {
+            let lines = |m: &serde_json::Map<String, Value>| m.get(name).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+            let (old, new) = (lines(&was), lines(&now));
+            rows.push(Row { mark: ' ', depth: 0, text: format!("{name} may be used for:") });
+            rows.extend(new.iter().map(|l| Row { mark: if old.contains(l) { ' ' } else { '+' }, depth: 1, text: l.clone() }));
+            rows.extend(old.iter().filter(|l| !new.contains(l)).map(|l| Row { mark: '-', depth: 1, text: l.clone() }));
+        }
+        parts.push(Part { title: "Secrets".into(), legend: "+ new, - removed".into(), rows });
+
+        let host = |g: &Value| {
+            let s = |k: &str| g.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let user = s("user");
+            let port = g.get("port").and_then(Value::as_i64).unwrap_or(22);
+            if user.is_empty() { format!("{}:{port}", s("host")) } else { format!("{user}@{}:{port}", s("host")) }
+        };
+        let (was, now): (Vec<String>, Vec<String>) = (list(before, "ssh").iter().map(host).collect(), list(after, "ssh").iter().map(host).collect());
+        let mut rows: Vec<Row> = now.iter().map(|h| Row { mark: if was.contains(h) { ' ' } else { '+' }, depth: 0, text: h.clone() }).collect();
+        rows.extend(was.iter().filter(|h| !now.contains(h)).map(|h| Row { mark: '-', depth: 0, text: h.clone() }));
+        for left in list(doc, "ssh_not_approved") {
+            rows.push(Row { mark: ' ', depth: 0, text: format!("Left out: {}", host(&left)) });
+            rows.push(Row { mark: ' ', depth: 1, text: left.get("reason").and_then(Value::as_str).unwrap_or("").to_string() });
+        }
+        parts.push(Part { title: "SSH".into(), legend: "+ new, - removed".into(), rows });
+    }
+    // The paths as coop prints them for a person, hidden characters written as codes. The raw
+    // paths stay unread: they are what coop saves, not what a person should be shown.
+    let files: Vec<Row> = list(doc, "file_access_display").iter().filter_map(Value::as_str).map(|p| Row { mark: '+', depth: 0, text: p.to_string() }).collect();
+    parts.push(Part { title: "File access".into(), legend: "+ new".into(), rows: files });
+    parts
+}
+
+/// `--approve-probe <dir> <y|n|wait-y|wait-n>`: reads one review with no window, prints what the panel would
+/// show, then answers it. For checking against a real coop in a scratch project.
 pub fn probe(dir: &str, answer: &str) -> i32 {
-    let yes = answer == "y";
     let session = Session::start("probe", dir);
     let wait = |until: &dyn Fn(&Review) -> bool| {
         for _ in 0..300 {
@@ -242,8 +300,8 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         }
         false
     };
-    if !wait(&|r| r.question.is_some() || r.done.is_some()) {
-        println!("no question within 30 s");
+    if !wait(&|r| r.question.is_some() || r.needs_terminal.is_some() || r.done.is_some()) {
+        println!("no review within 30 s");
         return 1;
     }
     let show = |r: &Review| {
@@ -255,20 +313,25 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         }
         println!("answered: {:?}", r.answered);
         println!("question: {:?}", r.question);
+        println!("needs terminal: {:?}", r.needs_terminal);
         println!("after: {:?}", r.after);
         println!("done: {:?}", r.done);
     };
     show(&session.review());
-    if answer == "close" {
-        session.cancel(); // what closing the panel does
+    if session.review().question.is_some() {
+        // "wait-y": answers after 8 s, time to change the project and see the refusal.
+        let answer = match answer.strip_prefix("wait-") {
+            Some(rest) => {
+                println!("answering in 8 s");
+                std::thread::sleep(std::time::Duration::from_secs(8));
+                rest
+            }
+            None => answer,
+        };
+        session.answer(answer == "y");
+        wait(&|r| r.done.is_some());
+        println!("---");
+        show(&session.review());
     }
-    while answer != "close" && session.review().question.is_some() {
-        let before = session.review().answered.len();
-        session.answer(yes);
-        wait(&|r| r.answered.len() > before && (r.question.is_some() || r.done.is_some()));
-    }
-    wait(&|r| r.done.is_some());
-    println!("---");
-    show(&session.review());
     if session.done() == Some(true) { 0 } else { 1 }
 }

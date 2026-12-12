@@ -284,7 +284,7 @@ fn fail(msg: &str) -> ! {
 }
 
 fn main() {
-    // `--approve-probe <dir> <y|n|close>` checks the approval session against a real coop, with no window.
+    // `--approve-probe <dir> <y|n|wait-y|wait-n>` checks the approval session against a real coop, with no window.
     let probe: Vec<String> = std::env::args().collect();
     if probe.get(1).map(String::as_str) == Some("--approve-probe") {
         std::process::exit(approve::probe(probe.get(2).map(String::as_str).unwrap_or("."), probe.get(3).map(String::as_str).unwrap_or("n")));
@@ -685,7 +685,14 @@ fn main() {
                             // The panel as it is before coop approve has printed anything.
                             ("approval-wait", project) => {
                                 shell.open_approval(project, cx);
-                                shell.approve = Some(approve::Session::simulated(project, String::new()));
+                                shell.approve = Some(approve::Session::simulated(project, None));
+                            }
+                            // A review coop answers only at a terminal.
+                            ("approval-terminal", project) => {
+                                shell.open_approval(project, cx);
+                                let mut doc = shell.approve.as_ref().and_then(|s| s.doc()).unwrap_or_else(|| serde_json::json!({"pending": true}));
+                                doc["needs_terminal"] = "SSH host git.example.com:22 has no saved host key.\nIts key is read and confirmed at a terminal.".into();
+                                shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
                             ("new", _) => shell.start_task(window, cx),
                             ("open", title) => shell.open_task_titled(title, cx),
