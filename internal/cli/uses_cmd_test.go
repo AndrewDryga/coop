@@ -118,6 +118,18 @@ func TestUsesRefusesWhatItCannotResolveWithTheFix(t *testing.T) {
 			t.Fatalf("resolved = %+v, %v", uses, err)
 		}
 	})
+	t.Run("an optional dependency that does not offer a name", func(t *testing.T) {
+		consumer, _ := usesPair(t, strings.Replace(webUsesAPI, "API_URL: api", "API_URL: web", 1)+"    optional: true\n")
+		uses, err := resolveUses(t, consumer)
+		if err != nil || len(uses) != 1 {
+			t.Fatalf("resolved = %+v, %v", uses, err)
+		}
+		if _, ok := uses[0].Env["API_URL"]; ok || uses[0].Env["BASE"] == "" || len(uses[0].Warnings) != 1 ||
+			!strings.Contains(uses[0].Warnings[0], "API_URL is not set: {web} names no port or provides value") ||
+			!strings.Contains(uses[0].Warnings[0], "names it offers: api, 9000, base, realm") {
+			t.Fatalf("env %v warnings %q; want API_URL unset with a warning and the other variables set", uses[0].Env, uses[0].Warnings)
+		}
+	})
 	t.Run("a name the producer does not offer", func(t *testing.T) {
 		consumer, _ := usesPair(t, strings.Replace(webUsesAPI, "API_URL: api", "API_URL: web", 1))
 		_, err := resolveUses(t, consumer)

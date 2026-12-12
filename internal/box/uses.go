@@ -324,6 +324,10 @@ func (r *ResolvedUse) values(overrides map[string]string) error {
 			r.Env[variable] = value
 		case r.URL != "":
 			r.Warnings = append(r.Warnings, fmt.Sprintf("%s is not set: %v at %s; set it with coop uses set %s.<name> <value>", variable, err, r.URL, r.Name))
+		case r.Optional:
+			// The checkout may be on a branch that doesn't offer the name yet, as during a rollout
+			// across both repositories: an optional dependency must not stop the consumer then.
+			r.Warnings = append(r.Warnings, fmt.Sprintf("%s is not set: %v in %s; names it offers: %s", variable, err, r.Path, strings.Join(r.offered(), ", ")))
 		default:
 			return &ui.UsageError{ExitCode: 1,
 				Headline: fmt.Sprintf("uses.%s.env.%s: %v in %s", r.Name, variable, err, r.Path),

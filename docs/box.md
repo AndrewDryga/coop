@@ -877,7 +877,7 @@ uses:
 | `repo` | The producer's repository as `host/owner/name`. co:op matches it against the checkout's Git remotes. | required |
 | `path` | A folder to look in first, relative to the consumer. | none |
 | `start` | `auto`: `coop up` starts the producer's dev server. `never`: only read its values. | `never` |
-| `optional` | `true`: a missing producer leaves the variables unset instead of stopping. | `false` |
+| `optional` | `true`: a missing producer, or a name the producer's checkout doesn't offer yet, leaves those variables unset with a warning instead of stopping. | `false` |
 | `in_loops` | What a loop or editor session uses: `shared`, the dev server you run, or `private`, one of its own, which co:op doesn't start yet. See [loops, editor sessions and forks](#loops-editor-sessions-and-forks). | `shared` |
 | `env` | The variables the consumer gets, each a port name, a `provides` name, or a template over them. | none |
 
