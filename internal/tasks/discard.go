@@ -22,6 +22,7 @@ import (
 type ForkTaskStateSummary struct {
 	Assignments       int      `json:"assignments"`
 	AssignedTasks     []string `json:"assigned_tasks,omitempty"` // their task IDs, so a refusal can name them
+	ReplacedTasks     []string `json:"replaced_tasks,omitempty"` // of those, the tasks whose folder was made again since
 	Candidate         bool     `json:"candidate"`
 	CandidatePhase    string   `json:"candidate_phase,omitempty"`
 	CandidateRound    uint64   `json:"candidate_round,omitempty"`
@@ -113,6 +114,14 @@ func ReadForkTaskStateSummary(repo string, identity forkspace.Identity) (ForkTas
 	var pending []string
 	for _, index := range indexes {
 		owner, err := ownerForProposalIndex(index)
+		if earlier, ok := earlierFolderAssignment(index, err); ok {
+			// The task's folder was made again after the fork took it. The assignment still counts,
+			// and its proposals too, until deleting the fork ends it (discardReplacedForkAssignment).
+			owner, err = *earlier.Fork, nil
+			if assignedFolderReplacedNow(index) {
+				summary.ReplacedTasks = append(summary.ReplacedTasks, index.Task.Ref.ID)
+			}
+		}
 		if err != nil {
 			if hasDiscard {
 				// Mid-discard: the owner record can already be gone while its index remains
@@ -154,6 +163,7 @@ func ReadForkTaskStateSummary(repo string, identity forkspace.Identity) (ForkTas
 			return ForkTaskStateSummary{}, err
 		}
 	}
+	sort.Strings(summary.ReplacedTasks)
 	sort.Strings(pending)
 	summary.PendingProposals = len(pending)
 	if err := write("pending-proposals", pending); err != nil {
@@ -419,11 +429,19 @@ func discardForkAssignment(repo string, identity forkspace.Identity, index ForkA
 	if !ok {
 		return fmt.Errorf("discard assignment %s: canonical task is missing", index.AssignmentID)
 	}
-	instance, err := ReadTaskInstance(root, item)
-	if err != nil || !sameTaskInstance(instance, index.Task) {
-		return errors.Join(err, fmt.Errorf("discard assignment %s: canonical task was replaced", index.AssignmentID))
+	replaced, err := assignedFolderReplaced(index, item)
+	if err != nil {
+		return fmt.Errorf("discard assignment %s: %w", index.AssignmentID, err)
+	}
+	if replaced {
+		return discardReplacedForkAssignment(repo, index, authority, ownerLock)
 	}
 	record, owned, err := ownerLock.Read()
+	if earlier, ok := earlierFolderAssignment(index, err); ok {
+		// The assigned folder itself, whose identity file is gone: its fork's ticks and snapshot are
+		// there, so it goes back like any other.
+		record, owned, err = earlier, true, nil
+	}
 	if err != nil {
 		return err
 	}
@@ -464,4 +482,74 @@ func discardForkAssignment(repo string, identity forkspace.Identity, index ForkA
 		return err
 	}
 	return RemoveForkAssignmentIndex(repo, index)
+}
+
+// discardReplacedForkAssignment ends an assignment whose task folder, or whole queue, was deleted and
+// made again after the fork took it. The folder there now is another instance of the task, which the
+// fork never owned, so it stays as it is. The owner record goes only while it is still this exact
+// assignment on the earlier folder (earlierFolderAssignment), with the completion receipt of that
+// time, cleared first so a replay after a crash between the two still clears it; a claim on the
+// folder there now is left alone. Deleting the fork is the one way such an assignment ends: every
+// other command refuses it.
+func discardReplacedForkAssignment(repo string, index ForkAssignmentIndex, authority *os.File, ownerLock *taskOwnerLock) error {
+	record, owned, err := ownerLock.Read()
+	if _, ours := earlierFolderAssignment(index, err); ours {
+		if err := clearLeaseCompletionReceipt(authority); err != nil {
+			return err
+		}
+		if err := removeTaskOwnerRecordFile(index.CanonicalRoot, index.Task.Ref.ID); err != nil {
+			return err
+		}
+	} else if owned && record.Kind == TaskOwnerFork && record.Fork != nil && record.Fork.AssignmentID == index.AssignmentID {
+		// The folder read as this assignment's own a moment after it read as another: its identity
+		// file came back. Removing the index alone would leave the task owned by a deleted fork.
+		return errors.New("canonical task owner changed during fork discard")
+	} else if err != nil && !errors.As(err, new(*staleClaimError)) {
+		return err
+	}
+	return RemoveForkAssignmentIndex(repo, index)
+}
+
+// earlierFolderAssignment returns the owner record of index when err refuses it as one on an earlier
+// folder of the task (staleClaimError) and it is still exactly this assignment.
+func earlierFolderAssignment(index ForkAssignmentIndex, err error) (TaskOwnerRecord, bool) {
+	var stale *staleClaimError
+	if !errors.As(err, &stale) {
+		return TaskOwnerRecord{}, false
+	}
+	record := stale.record
+	if record.Kind != TaskOwnerFork || record.Fork == nil || record.Fork.Fork != index.Fork ||
+		record.Fork.AssignmentID != index.AssignmentID || record.Task == nil || !sameTaskInstance(*record.Task, index.Task) {
+		return TaskOwnerRecord{}, false
+	}
+	return record, true
+}
+
+// assignedFolderReplaced says whether item, the folder of index's task there now, is another folder
+// than the one the fork was assigned: another instance, or, when an identity file is gone, another
+// folder. The assigned folder whose identity file was deleted is still the assigned folder.
+func assignedFolderReplaced(index ForkAssignmentIndex, item Item) (bool, error) {
+	instance, err := ReadTaskInstance(index.CanonicalRoot, item)
+	if identityFileMissing(err) {
+		generation, err := taskFolderGeneration(item.Dir)
+		if err != nil {
+			return false, err
+		}
+		return !generation.SameInstanceAs(index.Task.Generation), nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !sameTaskInstance(instance, index.Task), nil
+}
+
+// assignedFolderReplacedNow is assignedFolderReplaced for a summary, which looks the task up itself
+// and counts a folder it cannot judge as replaced: the discard judges it again under the task's lock.
+func assignedFolderReplacedNow(index ForkAssignmentIndex) bool {
+	item, ok, err := CurrentTask(index.CanonicalRoot, index.Task.Ref.ID)
+	if err != nil || !ok {
+		return true
+	}
+	replaced, err := assignedFolderReplaced(index, item)
+	return replaced || err != nil
 }

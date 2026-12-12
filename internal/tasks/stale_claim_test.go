@@ -1,14 +1,17 @@
 package tasks
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -248,6 +251,333 @@ func TestAForkAssignmentOnAnEarlierFolderStaysRefused(t *testing.T) {
 	}
 	if record, ok, err := readTaskOwnerRecordUnvalidated(root, "owned"); err != nil || !ok || record.Kind != TaskOwnerFork {
 		t.Fatalf("the fork's assignment after the refused claim = %+v, %v, %v", record, ok, err)
+	}
+}
+
+// Every host command on a task a fork was assigned on an earlier folder refuses it and names the one
+// command that ends that assignment: deleting the fork. The assignment stays.
+func TestTaskCommandsOnAForkAssignmentOnAnEarlierFolderNameForkRm(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tasks")
+	assignToForkC(t, root, "owned")
+	assignToForkC(t, root, "asked")
+	addAgain(t, root, "owned", StateInProgress)
+	addAgain(t, root, "asked", StateBlocked)
+	if err := writeDecisionScaffold(filepath.Join(root, StateBlocked, "asked"), "asked", "asked"); err != nil {
+		t.Fatal(err)
+	}
+	records := map[string][]byte{"owned": ownerRecordBytes(t, root, "owned"), "asked": ownerRecordBytes(t, root, "asked")}
+	for _, args := range [][]string{
+		{"claim", "owned"}, {"release", "owned"}, {"block", "owned"}, {"unblock", "asked", "Use A."},
+		{"done", "owned"}, {"rm", "owned", "--yes"}, {"lease", "owned"}, {"park", "asked"},
+	} {
+		verb := map[string]string{"done": "complete", "rm": "delete"}[args[0]]
+		if verb == "" {
+			verb = args[0]
+		}
+		var code int
+		var err error
+		captureStderr(t, func() { code, err = CmdTasksFolder("", root, args) })
+		var usage *ui.UsageError
+		if code != 1 || !errors.As(err, &usage) {
+			t.Fatalf("coop tasks %s = %d, %v; want a drawn refusal", args[0], code, err)
+		}
+		want := "\n✗ Could not " + verb + " " + args[1] + "\n\n" +
+			"      It was assigned to fork c on an earlier folder of this task, since deleted or replaced.\n" +
+			"      That assignment ends only when fork c is deleted.\n\n" +
+			"  Delete the fork: coop fork rm c --force\n"
+		if got := usage.Render(ui.Palette{}); got != want {
+			t.Errorf("coop tasks %s refusal:\n%s\nwant:\n%s", args[0], got, want)
+		}
+	}
+	for id, before := range records {
+		if after := ownerRecordBytes(t, root, id); !slices.Equal(before, after) {
+			t.Errorf("a refused command changed the fork's assignment of %s:\n%s\nwant\n%s", id, after, before)
+		}
+	}
+	if current, _ := mustCurrentTask(t, root, "owned"); current.State != StateInProgress {
+		t.Fatalf("a refused command moved the task to %s", current.State)
+	}
+	if current, _ := mustCurrentTask(t, root, "asked"); current.State != StateBlocked {
+		t.Fatalf("a refused command moved the task to %s", current.State)
+	}
+}
+
+// Deleting the fork (its journaled discard, which coop fork rm runs) ends its assignment on an
+// earlier folder: the record and the fork's index go, and the folder there now, which the fork never
+// owned, stays as it is. Only that exact assignment's record goes.
+func TestDeletingTheForkEndsItsAssignmentOnAnEarlierFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		forged bool // the record names another assignment of the fork
+		queue  bool // the whole queue was made again, not only the task folder
+	}{
+		{name: "task folder made again"},
+		{name: "queue made again", queue: true},
+		{name: "record of another assignment", forged: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "tasks")
+			repo, identity := assignToForkC(t, root, "owned")
+			addAgain(t, root, "owned", StateInProgress)
+			if tc.queue {
+				removeAllForTest(t, root)
+				writeTaskFile(t, filepath.Join(root, StateInProgress, "owned", "task.md"), "# owned\n\n- [x] my own step\n")
+			}
+			writeTaskFile(t, filepath.Join(root, StateInProgress, "owned", "state.md"), "# State\n\n**Status:** mine\n")
+			if tc.forged {
+				record, _, err := readTaskOwnerRecordUnvalidated(root, "owned")
+				if err != nil {
+					t.Fatal(err)
+				}
+				record.Fork.AssignmentID = newAssignmentID()
+				writeOwnerRecordForTest(t, root, record)
+			}
+			before := ownerRecordBytes(t, root, "owned")
+			dir := filepath.Join(root, StateInProgress, "owned")
+			files := map[string]string{}
+			for _, name := range []string{"task.md", "state.md"} {
+				files[name] = readFileString(filepath.Join(dir, name))
+			}
+			if !tc.forged {
+				// coop fork rm reads this before it asks: the assignment and its proposal still count.
+				record, _, err := readTaskOwnerRecordUnvalidated(root, "owned")
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeForkProposal(t, *record.Fork, testForkProposal(strings.Repeat("d", 32), "Found on the way"))
+				if summary, err := ReadForkTaskStateSummary(repo, identity); err != nil || !slices.Equal(summary.AssignedTasks, []string{"owned"}) ||
+					!slices.Equal(summary.ReplacedTasks, []string{"owned"}) || summary.PendingProposals != 1 {
+					t.Fatalf("fork task state before the discard = %+v, %v; want owned, replaced, with its proposal", summary, err)
+				}
+			}
+
+			if err := DiscardForkTaskStateLocked(repo, identity); err != nil {
+				t.Fatalf("discard = %v", err)
+			}
+			if indexes, problems := IndexedForkAssignments(repo, identity); len(indexes) != 0 || len(problems) != 0 {
+				t.Fatalf("fork index after the discard = %+v, %v; want none", indexes, problems)
+			}
+			if active, err := ForkTaskState(repo, identity); err != nil || active {
+				t.Fatalf("fork task state after the discard = %v, %v; want none", active, err)
+			}
+			if current, _ := mustCurrentTask(t, root, "owned"); current.State != StateInProgress {
+				t.Fatalf("the discard moved the folder there now to %s", current.State)
+			}
+			for name, want := range files {
+				if got := readFileString(filepath.Join(dir, name)); got != want {
+					t.Fatalf("the discard changed %s:\n%s\nwant\n%s", name, got, want)
+				}
+			}
+			if tc.forged {
+				if after := ownerRecordBytes(t, root, "owned"); !slices.Equal(before, after) {
+					t.Fatalf("the discard removed a record of another assignment:\n%s", after)
+				}
+				return
+			}
+			if _, ok, err := readTaskOwnerRecordUnvalidated(root, "owned"); err != nil || ok {
+				t.Fatalf("the fork's assignment after the discard = %v, %v; want it gone", ok, err)
+			}
+			if code, err := CmdTasksFolder("", root, []string{"claim", "owned"}); code != 0 || err != nil {
+				t.Fatalf("claim after the discard = %d, %v", code, err)
+			}
+		})
+	}
+}
+
+// The assigned folder whose identity file was deleted reads as an earlier folder, but it is still the
+// folder the fork's work ticked: deleting the fork returns it to the queue like any other, unticked.
+func TestDeletingTheForkReturnsItsFolderWhoseIdentityFileWasDeleted(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tasks")
+	repo, identity := assignToForkC(t, root, "owned")
+	dir := filepath.Join(root, StateInProgress, "owned")
+	writeTaskFile(t, filepath.Join(dir, "task.md"), "# owned\n\n- [x] the fork's step\n")
+	removeAllForTest(t, filepath.Join(dir, TaskIdentityFile))
+	if _, _, err := ReadTaskOwnerRecord(root, "owned"); err == nil || !strings.Contains(err.Error(), "earlier folder") {
+		t.Fatalf("the record without its identity file = %v; want it read as on an earlier folder", err)
+	}
+	if summary, err := ReadForkTaskStateSummary(repo, identity); err != nil || !slices.Equal(summary.AssignedTasks, []string{"owned"}) || len(summary.ReplacedTasks) != 0 {
+		t.Fatalf("fork task state = %+v, %v; want owned, not replaced", summary, err)
+	}
+	if err := DiscardForkTaskStateLocked(repo, identity); err != nil {
+		t.Fatalf("discard = %v", err)
+	}
+	current, _ := mustCurrentTask(t, root, "owned")
+	if current.State != StateTodo || !strings.Contains(readFileString(filepath.Join(current.Dir, "task.md")), "- [ ] the fork's step") {
+		t.Fatalf("after the discard the task is in %s with task.md:\n%s", current.State, readFileString(filepath.Join(current.Dir, "task.md")))
+	}
+	if _, ok, err := readTaskOwnerRecordUnvalidated(root, "owned"); err != nil || ok {
+		t.Fatalf("the fork's assignment after the discard = %v, %v; want it gone", ok, err)
+	}
+}
+
+// A discard replayed after a crash that removed the record but not the fork's index removes the index
+// and leaves the claim a person made on the folder there now meanwhile.
+func TestAReplayedDiscardOfAReplacedFolderLeavesTheNewClaim(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tasks")
+	repo, identity := assignToForkC(t, root, "owned")
+	addAgain(t, root, "owned", StateTodo)
+	if err := removeTaskOwnerRecordFile(root, "owned"); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := CmdTasksFolder("", root, []string{"claim", "owned"}); code != 0 || err != nil {
+		t.Fatalf("claim of the folder there now = %d, %v", code, err)
+	}
+	claim := ownerRecordBytes(t, root, "owned")
+	if err := DiscardForkTaskStateLocked(repo, identity); err != nil {
+		t.Fatalf("discard = %v", err)
+	}
+	if indexes, problems := IndexedForkAssignments(repo, identity); len(indexes) != 0 || len(problems) != 0 {
+		t.Fatalf("fork index after the discard = %+v, %v; want none", indexes, problems)
+	}
+	if after := ownerRecordBytes(t, root, "owned"); !slices.Equal(claim, after) {
+		t.Fatalf("the discard changed the new claim:\n%s\nwant\n%s", after, claim)
+	}
+}
+
+// A folder judged replaced whose record then reads as this assignment's own, live (its identity
+// file came back between the two reads), stops the discard: removing the index alone would leave the
+// task owned by a deleted fork.
+func TestAReplacedFolderDiscardStopsOnARecordLiveAgain(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tasks")
+	repo, identity := assignToForkC(t, root, "owned")
+	indexes, problems := IndexedForkAssignments(repo, identity)
+	if len(indexes) != 1 || len(problems) != 0 {
+		t.Fatalf("fork index = %+v, %v", indexes, problems)
+	}
+	before := ownerRecordBytes(t, root, "owned")
+	authority, err := lockLeaseAuthority(root, "owned", true, syscall.LOCK_EX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlockLeaseFile(authority)
+	ownerLock, err := lockTaskOwner(root, "owned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ownerLock.Close()
+	if err := discardReplacedForkAssignment(repo, indexes[0], authority, ownerLock); err == nil || !strings.Contains(err.Error(), "owner changed") {
+		t.Fatalf("discard of a replaced folder over a live record = %v; want it stopped", err)
+	}
+	if after := ownerRecordBytes(t, root, "owned"); !slices.Equal(before, after) {
+		t.Fatalf("the stopped discard changed the record:\n%s", after)
+	}
+	if indexes, _ := IndexedForkAssignments(repo, identity); len(indexes) != 1 {
+		t.Fatalf("the stopped discard removed the index: %+v", indexes)
+	}
+}
+
+// A box's task tools never clear a fork's assignment on an earlier folder: each refuses the task in
+// the refusal's own words, which name no host command, and the record stays byte for byte.
+func TestABoxNeverClearsAForkAssignmentOnAnEarlierFolder(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tasks")
+	assignToForkC(t, root, "owned")
+	assignToForkC(t, root, "asked")
+	addAgain(t, root, "owned", StateInProgress)
+	addAgain(t, root, "asked", StateBlocked)
+	if err := writeDecisionScaffold(filepath.Join(root, StateBlocked, "asked"), "asked", "asked"); err != nil {
+		t.Fatal(err)
+	}
+	me := selfActor(t, "claude")
+	owned, _ := mustCurrentTask(t, root, "owned")
+	asked, _ := mustCurrentTask(t, root, "asked")
+	records := map[string][]byte{"owned": ownerRecordBytes(t, root, "owned"), "asked": ownerRecordBytes(t, root, "asked")}
+	for name, call := range map[string]func() error{
+		"write check": func() error { return BoxWriteRefusal(root, "owned", me) },
+		"claim":       func() error { _, err := ClaimSessionTask(root, owned, me); return err },
+		"release":     func() error { return ReleaseSessionTask(root, owned, me) },
+		"block":       func() error { return BlockBoxTask(root, owned, me) },
+		"complete":    func() error { _, err := CompleteBoxTask("", root, owned, me); return err },
+		"loop complete": func() error {
+			_, err := CompleteBoxTask("", root, owned, ClaimActor{})
+			return err
+		},
+		"unblock": func() error { _, err := UnblockSessionTask(root, asked, me, 0, "Use A."); return err },
+	} {
+		err := call()
+		id := "owned"
+		if name == "unblock" {
+			id = "asked"
+		}
+		if want := id + " was assigned to fork c on an earlier folder of this task"; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("box %s = %v; want a refusal containing %q", name, err, want)
+		} else if strings.Contains(err.Error(), "coop ") {
+			t.Errorf("box %s refusal names a host command: %v", name, err)
+		}
+	}
+	for id, before := range records {
+		if after := ownerRecordBytes(t, root, id); !slices.Equal(before, after) {
+			t.Errorf("a box changed the fork's assignment of %s:\n%s\nwant\n%s", id, after, before)
+		}
+	}
+	if current, _ := mustCurrentTask(t, root, "owned"); current.State != StateInProgress {
+		t.Fatalf("a box moved the task to %s", current.State)
+	}
+}
+
+// assignToForkC assigns id, added to todo, to a fork named c of a project of its own.
+func assignToForkC(t *testing.T, root, id string) (string, forkspace.Identity) {
+	t.Helper()
+	taskForLease(t, root, StateTodo, id)
+	repo := filepath.Join(filepath.Dir(root), "project-"+id)
+	workspace, identity := testAssignmentFork(t, repo, "c")
+	assignment, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
+		AuthorityRepo: repo, Fork: identity, WorkspaceRoot: workspace, BaselineHead: strings.Repeat("c", 40), LeaseOwner: testLeaseOwner(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = assignment.Lease.Release()
+	if assignment.Task.Item.ID != id {
+		t.Fatalf("the fork took %q, want %q", assignment.Task.Item.ID, id)
+	}
+	return repo, identity
+}
+
+// addAgain deletes the folder of id, assigned to a fork, and adds the task again in state, so the
+// assignment names a folder that is gone.
+func addAgain(t *testing.T, root, id, state string) {
+	t.Helper()
+	removeAllForTest(t, filepath.Join(root, StateInProgress, id))
+	writeTaskFile(t, filepath.Join(root, state, id, "task.md"), "# "+id+"\n\n- [x] my own step\n")
+}
+
+// ownerRecordBytes is the owner record of id as it sits in the registry.
+func ownerRecordBytes(t *testing.T, root, id string) []byte {
+	t.Helper()
+	name, err := taskOwnerRecordName(root, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := OpenLeaseAuthorityRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	data, err := registry.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// writeOwnerRecordForTest writes record as it is, without the instance check writeTaskOwnerRecord makes.
+func writeOwnerRecordForTest(t *testing.T, root string, record TaskOwnerRecord) {
+	t.Helper()
+	name, err := taskOwnerRecordName(root, record.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := OpenLeaseAuthorityRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AtomicWriteTaskFile(registry, name, append(data, '\n')); err != nil {
+		t.Fatal(err)
 	}
 }
 

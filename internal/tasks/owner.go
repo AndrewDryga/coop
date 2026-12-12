@@ -279,7 +279,9 @@ func ownerRecordOfInstance(root string, item Item, record TaskOwnerRecord) (Task
 // lets the folder there now inherit that owner, so it is neither owned nor free. A caller that judges
 // a claim by who made it reads the claim of a person or an agent as the claim on the task
 // (ReadTaskClaim, taskOwnerLock.Read), so the usual rules decide it and claim, release, block, unblock,
-// done, rm and pre-flight clear it. A fork's stays refused everywhere: its projection names that folder.
+// done, rm and pre-flight clear it. A fork's stays refused, since its projection names that folder,
+// until the fork is deleted: its discard removes it (discardReplacedForkAssignment), and the host
+// task commands name that (earlierForkRefusal).
 type staleClaimError struct{ record TaskOwnerRecord }
 
 func (e *staleClaimError) Error() string {

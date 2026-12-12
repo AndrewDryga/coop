@@ -2,7 +2,7 @@
 name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
-sources: [internal/tasks/lease_cmd.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
+sources: [internal/tasks/lease_cmd.go, internal/tasks/discard.go, internal/forkctl/rm.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
 updated: 2026-12-11
 ---
 Coop has FOUR separate authorities over a task and its checkout. Each answers a different question,
@@ -183,9 +183,19 @@ return a person's or process's record as the claim on the task: claim, release, 
 done, rm, pre-flight, the loop, the fork loop and the board judge it by the usual rules, and claim
 notes the replacement in `log.md`. The record is never written back on the new folder
 (`writeTaskOwnerRecord` refuses a record that names another instance), so session adoption skips it
-and an unblock rollback leaves it cleared. A fork's record stays refused.
+and an unblock rollback leaves it cleared. A fork's record stays refused, because its projection
+names that folder, and the host task commands name the one way out (`earlierForkRefusal`,
+`cmd.go`): `coop fork rm <fork> --force`. The fork's state still counts the assignment and its
+proposals (`ReadForkTaskStateSummary`), naming it in `ReplacedTasks` so `coop fork rm` offers no
+`--loop` for it and does not promise to return it. Its journaled discard ends it
+(`discardReplacedForkAssignment`, `discard.go`): the record goes only while it is still that exact
+assignment, the folder there now stays as it is, and the index goes. Whether the folder was
+replaced is judged by `assignedFolderReplaced`: the assigned folder whose identity file alone was
+deleted (same inode) is still the assigned folder, and goes back to todo unticked like any other. A
+box's task tools refuse it in words that name no host command.
 
 ## Changelog
+- 2026-12-11 — a fork's assignment on an earlier folder of its task now ends when the fork is deleted (`discardReplacedForkAssignment`); the host task commands name `coop fork rm <fork> --force` and a box still only reads the refusal (task 2026-12-11-let-a-command-clear-a-fork-assignment-whose-task). Checked cmd.go, discard.go, owner.go, session_claim.go and forkctl/rm.go.
 - 2026-12-11 — a claim on an earlier folder of its task (folder or queue deleted by hand and added again) is refused in words by the strict read and judged as the task's claim through `ReadTaskClaim` and `taskOwnerLock.readClaim`; a fork's stays refused (task 2026-12-11-a-claim-left-by-a-deleted-task-folder-blocks-cla). Checked owner.go, identity.go, cmd.go, audit.go, assignment.go, queue.go and session_claim.go.
 - 2026-11-29 — recorded the owner's accepted no-hold policy; checked `ReleaseGoneOwners` and `adoptSessionClaim` against the existing behavior.
 - 2026-11-28 — `coop tasks ls` marks a done task whose loop stopped before Coop accepted it, from the lease metadata left behind and the missing receipt (task 2026-11-28-clear-a-killed-loop-s-execution-record-and-its-d). Checked cmd.go, lease.go and audit.go.

@@ -284,8 +284,16 @@ func rmGuardRefusal(repo, name string, unmerged, dirty bool) error {
 // apply. Unmerged commits were refused before this, so merge is offered only for a reviewed change.
 func taskStateRefusal(name string, needsRebase bool, s tasks.ForkTaskStateSummary) error {
 	var held []string
-	if s.Assignments > 0 {
-		held = append(held, ui.Count(s.Assignments, "assigned task")+": "+listTaskIDs(s.AssignedTasks))
+	// A task whose folder was made again since the fork took it is not returned to the queue: the
+	// fork can no longer work it, and deleting the fork only ends the assignment.
+	returned := slices.DeleteFunc(slices.Clone(s.AssignedTasks), func(id string) bool { return slices.Contains(s.ReplacedTasks, id) })
+	if len(returned) > 0 {
+		held = append(held, ui.Count(len(returned), "assigned task")+": "+listTaskIDs(returned))
+	}
+	if n := len(s.ReplacedTasks); n == 1 {
+		held = append(held, "1 assigned task whose folder was made again: "+listTaskIDs(s.ReplacedTasks))
+	} else if n > 1 {
+		held = append(held, fmt.Sprintf("%d assigned tasks whose folders were made again: %s", n, listTaskIDs(s.ReplacedTasks)))
 	}
 	if s.Candidate {
 		held = append(held, "a reviewed change waiting to merge")
@@ -314,15 +322,19 @@ func taskStateRefusal(name string, needsRebase bool, s tasks.ForkTaskStateSummar
 		rows = append(rows, [2]string{"Rebase and review it:", "coop fork " + name + " --loop"})
 	case s.Candidate:
 		rows = append(rows, [2]string{"Merge it:", "coop fork merge " + name})
-	case s.Assignments > 0 || s.PreparedProposals+s.PendingProposals > 0:
+	case len(returned) > 0 || len(s.ReplacedTasks) == 0 && s.PreparedProposals+s.PendingProposals > 0:
 		rows = append(rows, [2]string{"Finish it:", "coop fork " + name + " --loop"})
 	}
 	force := "coop fork rm " + name + " --force"
 	switch {
-	case s.Assignments == 1:
+	case len(returned) == 1:
 		rows = append(rows, [2]string{"Return the task and delete it:", force})
-	case s.Assignments > 1:
+	case len(returned) > 1:
 		rows = append(rows, [2]string{"Return the tasks and delete it:", force})
+	case len(s.ReplacedTasks) == 1:
+		rows = append(rows, [2]string{"End the assignment and delete it:", force})
+	case len(s.ReplacedTasks) > 1:
+		rows = append(rows, [2]string{"End the assignments and delete it:", force})
 	case s.DiscardPending && len(held) == 1:
 		rows = append(rows, [2]string{"Finish deleting it:", force})
 	default:
@@ -393,8 +405,13 @@ func ForkDestroyDescription(needsStop, dirty, unmerged bool, summary tasks.ForkT
 	if needsStop {
 		p.Will = append(p.Will, "Stop its running worker.")
 	}
-	if summary.Assignments > 0 {
-		p.Will = append(p.Will, fmt.Sprintf("Return %s to the project queue.", ui.Count(summary.Assignments, "assigned task")))
+	if returned := summary.Assignments - len(summary.ReplacedTasks); returned > 0 {
+		p.Will = append(p.Will, fmt.Sprintf("Return %s to the project queue.", ui.Count(returned, "assigned task")))
+	}
+	if replaced := len(summary.ReplacedTasks); replaced == 1 {
+		p.Will = append(p.Will, "End its assignment of a task whose folder was made again, and leave that folder as it is.")
+	} else if replaced > 1 {
+		p.Will = append(p.Will, fmt.Sprintf("End its assignments of %d tasks whose folders were made again, and leave those folders as they are.", replaced))
 	}
 	switch {
 	case dirty && unmerged:

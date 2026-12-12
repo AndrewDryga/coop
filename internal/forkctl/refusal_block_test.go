@@ -60,11 +60,59 @@ func TestForkRmGuardNamesWhatDeletingWouldDiscard(t *testing.T) {
 // fork could hold — and offers only the ways out that apply: a fork with no commits has nothing to
 // merge, and --force returns its task to the queue.
 func TestForkRmTaskRefusalNamesTheAssignedTask(t *testing.T) {
+	repo, _, ws := forkAssignedFixLogin(t)
+	c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+	refuseForkRm(t, c, `Fork "f2" still has 1 assigned task: fix-login`,
+		[][2]string{{"Finish it:", "coop fork f2 --loop"}, {"Return the task and delete it:", "coop fork rm f2 --force"}})
+	if !pathExists(ws) {
+		t.Fatal("a refused fork rm deleted the fork")
+	}
+}
+
+// A task whose folder was deleted and added again after a fork took it is still that fork's
+// assignment, which its loop can no longer work: coop fork rm names it and offers only --force, the
+// one command that ends that assignment. That deletes the fork and its record and leaves the folder
+// there now as it is, free to claim.
+func TestForkRmForceEndsAnAssignmentOnAnEarlierFolder(t *testing.T) {
+	repo, root, _ := forkAssignedFixLogin(t)
+	dir := filepath.Join(root, tasks.StateInProgress, "fix-login")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	writeTaskFile(t, filepath.Join(dir, "task.md"), "# Fix login again\n")
+	c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+	refuseForkRm(t, c, `Fork "f2" still has 1 assigned task whose folder was made again: fix-login`,
+		[][2]string{{"End the assignment and delete it:", "coop fork rm f2 --force"}})
+
+	var code int
+	var err error
+	stderr := captureStderr(t, func() { code, err = c.ForkRm([]string{"f2", "--force", "--yes"}) })
+	if code != 0 || err != nil {
+		t.Fatalf("coop fork rm f2 --force = (%d, %v)", code, err)
+	}
+	if !strings.Contains(stderr, "End its assignment of a task whose folder was made again, and leave that folder as it is.") ||
+		strings.Contains(stderr, "Return 1 assigned task") {
+		t.Errorf("coop fork rm f2 --force preview:\n%s", stderr)
+	}
+	if left := forkRemains(t, repo, "f2"); len(left) > 0 {
+		t.Fatalf("coop fork rm exited 0 and left: %q", left)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "task.md")); err != nil || string(data) != "# Fix login again\n" {
+		t.Fatalf("the folder there now after coop fork rm = %q, %v", data, err)
+	}
+	if code, err := tasks.CmdTasksFolder(repo, root, []string{"claim", "fix-login"}); code != 0 || err != nil {
+		t.Fatalf("claim after coop fork rm = %d, %v", code, err)
+	}
+}
+
+// forkAssignedFixLogin makes a repo whose fork f2 was assigned its task fix-login.
+func forkAssignedFixLogin(t *testing.T) (repo, root, ws string) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	repo := initRepo(t)
-	root := filepath.Join(repo, tasks.TasksRoot)
+	repo = initRepo(t)
+	root = filepath.Join(repo, tasks.TasksRoot)
 	if err := tasks.ScaffoldStateDirs(root); err != nil {
 		t.Fatal(err)
 	}
@@ -93,19 +141,19 @@ func TestForkRmTaskRefusalNamesTheAssignedTask(t *testing.T) {
 	if err := assignment.Lease.Release(); err != nil {
 		t.Fatal(err)
 	}
+	return repo, root, ws
+}
 
-	c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+// refuseForkRm checks that coop fork rm f2, without --force, refuses with headline and rows.
+func refuseForkRm(t *testing.T, c *Control, headline string, rows [][2]string) {
+	t.Helper()
 	code, err := c.ForkRm([]string{"f2", "--yes"})
 	var usage *ui.UsageError
 	if code != 1 || !errors.As(err, &usage) {
 		t.Fatalf("fork rm with an assigned task = (%d, %v), want exit 1 in the shared block", code, err)
 	}
-	if usage.Headline != `Fork "f2" still has 1 assigned task: fix-login` || usage.Cause != "" ||
-		!slices.Equal(usage.Rows, [][2]string{{"Finish it:", "coop fork f2 --loop"}, {"Return the task and delete it:", "coop fork rm f2 --force"}}) {
+	if usage.Headline != headline || usage.Cause != "" || !slices.Equal(usage.Rows, rows) {
 		t.Errorf("assigned-task refusal = %#v", usage)
-	}
-	if !pathExists(ws) {
-		t.Fatal("a refused fork rm deleted the fork")
 	}
 }
 
@@ -123,6 +171,18 @@ func TestForkRmTaskRefusalOffersOnlyTheWaysOutThatApply(t *testing.T) {
 		name:     "several assigned tasks",
 		summary:  tasks.ForkTaskStateSummary{Assignments: 5, AssignedTasks: []string{"a", "b", "c", "d", "e"}},
 		headline: `Fork "f2" still has 5 assigned tasks: a, b, c and 2 more`,
+		rows:     [][2]string{{"Finish it:", "coop fork f2 --loop"}, {"Return the tasks and delete it:", "coop fork rm f2 --force"}},
+	}, {
+		name:     "a task whose folder was made again",
+		summary:  tasks.ForkTaskStateSummary{Assignments: 1, AssignedTasks: []string{"a"}, ReplacedTasks: []string{"a"}, PendingProposals: 1},
+		headline: `Fork "f2" still has task work`,
+		cause:    "1 assigned task whose folder was made again: a.\n1 proposed task not yet added to the project.",
+		rows:     [][2]string{{"End the assignment and delete it:", "coop fork rm f2 --force"}},
+	}, {
+		name:     "tasks to return and a task whose folder was made again",
+		summary:  tasks.ForkTaskStateSummary{Assignments: 3, AssignedTasks: []string{"a", "b", "c"}, ReplacedTasks: []string{"b"}},
+		headline: `Fork "f2" still has task work`,
+		cause:    "2 assigned tasks: a, c.\n1 assigned task whose folder was made again: b.",
 		rows:     [][2]string{{"Finish it:", "coop fork f2 --loop"}, {"Return the tasks and delete it:", "coop fork rm f2 --force"}},
 	}, {
 		name:     "reviewed change",

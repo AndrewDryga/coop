@@ -116,6 +116,42 @@ func validateArgs(cmd string, args []string, spec taskArgSpec) error {
 // CmdTasksFolder routes `coop tasks <sub>` against a folder-mode tree rooted at root
 // (absolute path to .agent/tasks). No sub-command lists the tree.
 func CmdTasksFolder(repo, root string, rest []string) (int, error) {
+	code, err := cmdTasksFolder(repo, root, rest)
+	if refusal := earlierForkRefusal(rest, err); refusal != nil {
+		return 1, refusal
+	}
+	return code, err
+}
+
+// earlierForkRefusal draws the refusal of a command on a task that a fork was assigned on an earlier
+// folder of it (staleClaimError), or returns nil for any other error. Deleting the fork ends that
+// assignment, and nothing else does. Only the host commands name it: a box cannot run it.
+func earlierForkRefusal(rest []string, err error) error {
+	var stale *staleClaimError
+	if !errors.As(err, &stale) || stale.record.Kind != TaskOwnerFork || stale.record.Fork == nil || len(rest) == 0 {
+		return nil
+	}
+	verb, ok := earlierForkVerbs[rest[0]]
+	if !ok {
+		return nil
+	}
+	id, fork := ui.SafeInline(stale.record.TaskID), ui.SafeInline(stale.record.Fork.Fork.Name)
+	return &drawnRefusal{
+		usage: ui.CommandFailed("Could not "+verb+" "+id,
+			"It was assigned to fork "+fork+" on an earlier folder of this task, since deleted or replaced.\n"+
+				"That assignment ends only when fork "+fork+" is deleted.",
+			[2]string{"Delete the fork:", "coop fork rm " + fork + " --force"}),
+		err: err,
+	}
+}
+
+// earlierForkVerbs are the commands that act on one task, with the word their refusal uses.
+var earlierForkVerbs = map[string]string{
+	"claim": "claim", "release": "release", "block": "block", "unblock": "unblock", "done": "complete",
+	"rm": "delete", "lease": "lease", "park": "park",
+}
+
+func cmdTasksFolder(repo, root string, rest []string) (int, error) {
 	sub := ""
 	var args []string
 	if len(rest) > 0 {

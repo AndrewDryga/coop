@@ -809,6 +809,15 @@ func TestForkDestroyDescriptionNamesTaskBlastRadius(t *testing.T) {
 	if len(quiet.Deleted) != 1 || !strings.Contains(quiet.Deleted[0], "Service containers") {
 		t.Errorf("service data is always part of the loss: %+v", quiet.Deleted)
 	}
+
+	// A task whose folder was made again since the fork took it does not go back to the queue.
+	replaced := ForkDestroyDescription(false, false, false, tasks.ForkTaskStateSummary{
+		Assignments: 3, AssignedTasks: []string{"a", "b", "c"}, ReplacedTasks: []string{"b", "c"},
+	})
+	if !slices.Equal(replaced.Will, []string{"Return 1 assigned task to the project queue.",
+		"End its assignments of 2 tasks whose folders were made again, and leave those folders as they are."}) {
+		t.Errorf("preview with tasks whose folders were made again = %q", replaced.Will)
+	}
 }
 
 // `coop fork ls` UPDATED must reflect the fork's OWN activity, not the base commit time it inherited
