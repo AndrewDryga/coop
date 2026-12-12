@@ -132,7 +132,7 @@ the task back. Without `--tasks` or `COOP_TASKS`, unblock also searches the queu
 index names (`forkQueuesBeyond`, internal/tasks/queue.go), so a fork's `--tasks` queue needs no
 flag. Run in a fork's own checkout, unblock works on the project the host's generation record binds
 that checkout to (`forkspace.ResolveProjectBinding`), never on a queue in the checkout, which the
-box can write; the restart its note names carries `COOP_REPO=<project>` wherever the person is
+box can write; the restart its note names starts with `cd <project> &&` wherever the person is
 outside the project (`forkResumeNote`).
 
 Merge writes a replayable land intent before the parent fast-forward. Recovery can therefore finish
@@ -205,6 +205,7 @@ Coop only ever adds to it (a hand-back appends what the fork added, a rollback t
 notes), which needs a spec. Do not make the append re-read until its note is there.
 
 ## Changelog
+- 2026-12-12 — the fork restart note starts with `cd <project> &&` instead of `COOP_REPO=<project>` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-12 — `coop fork rework` makes and assigns a fork's new task under one held lock (task
   2026-12-09-send-a-person-s-review-comments-to-an-agent-reop).
 - 2026-12-12 — forks also skip a task with open feedback from `coop tasks reopen` (task

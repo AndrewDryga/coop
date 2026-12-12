@@ -76,7 +76,7 @@ func checkServicesHaveRules(cfg *config.Config, spec RunSpec, composeFile string
 
 // servicesReviewCommand is the command that reviews the rules of the project this run's policy comes
 // from, for the person running coop here: plain `coop approve` for their own project, else the same
-// with COOP_REPO naming the checkout, as the refusal of unapproved network access says it. A fork loop
+// after a cd to the checkout, as the refusal of unapproved network access says it. A fork loop
 // started from its parent is such a run, and the parent's approvals never reach the fork.
 func servicesReviewCommand(cfg *config.Config, spec RunSpec) string {
 	folder := projectPolicyRepo(spec)
@@ -125,7 +125,7 @@ func (e *ServicesNeedRules) PasteRemedy() string {
 	return e.pasteRules() + "  Then review it: " + e.reviewCommand() + "\n  " + e.TurnOff
 }
 
-// reviewCommand is the command that reviews the rules: coop approve, with COOP_REPO naming the
+// reviewCommand is the command that reviews the rules: coop approve, after a cd to the
 // checkout when the person's own is another one (servicesReviewCommand).
 func (e *ServicesNeedRules) reviewCommand() string {
 	if e.review == "" {

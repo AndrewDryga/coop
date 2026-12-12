@@ -3,7 +3,7 @@ name: restricted-networking
 description: the layers between an --egress filtered flag and docker run, where network authority lives, the precedence ladder, and what a filtered run refuses
 subsystem: networking
 sources: [internal/cli/net_approve_json.go, internal/networkstate/approval_review.go, internal/cli/net_watch_all.go, internal/runtime/docker_build.go, internal/box/fork_approvals.go, internal/networkstate/fork_approvals.go, internal/box/build_context_ignore.go, internal/cli/fork_cmd.go, internal/cli/fork_cmd_test.go, internal/box/filtered_test.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_test.go, internal/egress/snapshot.go, internal/networkgateway/controller.go, internal/networkgateway/credential_broker.go, internal/networkgateway/events.go, internal/networkgateway/guard.go, internal/networkview/records.go, internal/networkreport/report.go, internal/networkstate/admission.go, internal/networkstate/authority.go, internal/networkstate/snapshot_retention.go, internal/networkstate/project_anchor.go, internal/networkstate/approval_forget.go, internal/networkstate/old_records.go, internal/networkstate/qualification.go, internal/networkstate/bundles.go, internal/box/network_admission.go, internal/box/network_bundles.go, internal/box/network_approval.go, internal/box/network_forget.go, internal/box/network_setup.go, internal/box/authority_mounts.go, internal/box/credential_broker.go, internal/box/filtered_mounts.go, internal/box/filtered_services.go, internal/box/composecheck.go, internal/box/derived_image.go, internal/box/project_build.go, internal/box/locked_image.go, internal/box/run.go, internal/networkstate/image_files.go, internal/networkstate/image_trees.go, internal/networkstate/project_builds.go, internal/agent/network_bundle.go, internal/agent/locked_clients.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/acpctl/network.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/net_cmd.go, internal/cli/modelscache.go, docs/networking.md, internal/sessionsvc/acp.go, internal/networkstate/approval_generation.go, internal/cli/acp_refresh.go, internal/acpproxy/restarter.go, internal/box/network_transports_live_test.go, Makefile, internal/egress/policy.go, internal/cli/network_flags.go, internal/sessionsvc/network.go, internal/config/config.go, internal/cli/doctor.go, internal/cli/eval_trial.go, internal/cli/eval_loop.go, internal/box/launch_sections.go, internal/networkstate/approval_withdrawal.go, internal/networkstate/execution.go, internal/box/native_open.go, internal/box/native_broker.go, internal/box/filtered.go, internal/networkgateway/service.go, internal/box/mcp_broker.go]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 A filtered box — the built-in default, or `coop <agent> --egress filtered` — runs behind a per-run
@@ -106,11 +106,12 @@ marker whose private anchor is missing proves nothing and is skipped.
 
 A fork's loop, interactive start and local ACP admit against the fork's own checkout (no
 `PolicyRepo`), while fork merge gates set the parent and controller jobs their staged source.
-`coop approve` reviews only the project it runs in (`netProject`: COOP_REPO, else the working
-folder's checkout), so the refusal's review line comes from `box.ApproveCommand`: plain
-`coop approve` when that is the launch's policy folder, else `COOP_REPO=<folder> coop approve`,
-never `cd` (the fork restart that follows belongs in the project). `coop tasks watch` names the
-same command for a fork task stopped on the refusal.
+`coop approve` reviews only the project it runs in (`netProject`: the working folder's checkout),
+so the refusal's review line comes from `box.ApproveCommand`: plain `coop approve` when that is the
+launch's policy folder, else `cd <folder> && coop approve` (`box.CommandIn`). `coop tasks watch`
+names the same command for a fork task stopped on the refusal, and its restart of the fork's loop
+goes back first: `cd <project> && coop fork <name> --loop -d`, since the person is then in the
+fork's folder.
 
 Approval review has a two-phase concurrency rule. An exact existing marker/private-anchor pair may
 be reviewed read-only without pausing running boxes. Any missing, replaced, or moved binding is a
@@ -439,6 +440,7 @@ Traps:
 direct runs and remote sessions consume one.
 
 ## Changelog
+- 2026-12-12 — review lines for another checkout name `cd <folder> && coop approve`; the board's restart goes back with `cd <project> &&` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-11 — `coop approve --json` and `--digest <d> --yes` let a host program review and answer
   without a terminal; `networkstate.ProposedApproval` is the one builder of approval content for the
   store review and the read-only preview, so both digest the same values. A path that is not valid

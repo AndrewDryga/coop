@@ -1922,10 +1922,9 @@ func TestDetachedWorkerWithoutItsRecordExitsUntouched(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "fork", name, "claude", "--loop", "--_detached")
 	var childErr strings.Builder
-	cmd.Stderr = &childErr
+	cmd.Dir, cmd.Stderr = repo, &childErr
 	cmd.Env = append(os.Environ(),
 		detachedChildEnv+"=1",
-		"COOP_REPO="+repo,
 		"COOP_CONFIG_DIR="+filepath.Join(t.TempDir(), "config"),
 		"XDG_CONFIG_HOME="+xdgConfig,
 		"TMPDIR="+childTmp,

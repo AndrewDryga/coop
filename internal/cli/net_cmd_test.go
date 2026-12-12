@@ -1699,7 +1699,7 @@ func TestNetWhenReadsLikeAClock(t *testing.T) {
 	}
 }
 
-// An approval binds only a Git repository or the folder COOP_REPO names, while the views read the
+// An approval binds only a Git repository or the folder an override names, while the views read the
 // folder `coop run` uses (TestNetViewsFindTheProjectCoopRunUsesOutsideGit).
 func TestNetApprovalProjectRefusesToGuessOutsideAProject(t *testing.T) {
 	dir := t.TempDir()

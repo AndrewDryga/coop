@@ -17,25 +17,18 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// ResolveRepo returns the repository to operate on: the override if set, else the repository that
-// FindRepo finds, else the working directory.
+// ResolveRepo returns the repository to operate on: override if set, else the repository that
+// FindRepo finds, else the working directory. No setting supplies the override: Coop's own code
+// passes one for coop login's empty folder, for the folder `coop uses set` checks, and in tests.
 //
 // The override is followed through links to the folder they name. The secret scan walks the
 // repository from its root and never follows a link, so a linked override would be mounted whole
 // with no secret hidden; and the working directory never names a link, so everything keyed by the
 // repository's path would see two projects. For the same reason the override takes the spelling the
-// disk stores: on a disk that ignores letter case (a Mac's), COOP_REPO=~/projects/APP names the
-// folder the working directory calls ~/Projects/app, and task leases, fork records and network
-// approvals must not split between the two. An override that cannot be resolved, one that does not
-// exist say, is kept as given, for the command that uses it to report.
-//
-// A link may not take the override to the home folder or a folder above it. A box that can write
-// the folder above the override, a checkout kept inside the one it works in say, could swap the
-// override for such a link, and the next launch would mount all the user's files read-write with
-// only the secret names hidden. An override spelled as HOME spells the home folder, or as a folder
-// above it, still names that folder when a link in that spelling changes its path, as /home does on
-// some Linux systems: such a link sits above the home folder, and a box that could change it could
-// already write the home folder.
+// disk stores: on a disk that ignores letter case (a Mac's), ~/projects/APP names the folder the
+// working directory calls ~/Projects/app, and task leases, fork records and network approvals must
+// not split between the two. An override that cannot be resolved, one that does not exist say, is
+// kept as given, for the command that uses it to report.
 func ResolveRepo(override string) (string, error) {
 	if override != "" {
 		abs, err := filepath.Abs(override)
@@ -45,14 +38,6 @@ func ResolveRepo(override string) (string, error) {
 		resolved := canonicalWorkspace(abs)
 		if stored, err := fsidentity.StoredPath(resolved); err == nil {
 			resolved = stored
-		}
-		if resolved != abs {
-			if home, above := shadowpath.HomeOrAbove(resolved); above {
-				if rel, err := filepath.Rel(abs, home); err != nil || !filepath.IsLocal(rel) {
-					return "", fmt.Errorf("COOP_REPO %s leads through a link to %s, your home folder or above. "+
-						"Remove the link, or set COOP_REPO to the folder itself", abs, resolved)
-				}
-			}
 		}
 		return resolved, nil
 	}
@@ -76,22 +61,21 @@ func ResolveRepo(override string) (string, error) {
 // that needs no project, such as building the shared image, tells this refusal from the others.
 //
 //lint:ignore ST1005 it ends a sentence, and Coop is a name
-var ErrHomeProject = errors.New("Coop never uses one of those as a project: cd to your project folder (run `git init` there if it is new), or set COOP_REPO to it")
+var ErrHomeProject = errors.New("Coop never uses one of those as a project: cd to your project folder (run `git init` there if it is new)")
 
 // ResolveBoxRepo is ResolveRepo for a command that starts a box on the project: coop run, shell, acp,
-// loop and an agent. COOP_REPO may name the home folder, or a folder above it, for a command that only
-// reads the project, such as coop tasks, but a box there could read and change all the user's files,
-// so a launch refuses it here, before any Docker work. It refuses a project that holds Coop's own
-// settings or state too (CheckCoopFolders).
+// loop and an agent. It refuses, before any Docker work, the home folder or a folder above it, where
+// a box could read and change all the user's files, and a project that holds Coop's own settings or
+// state (CheckCoopFolders). ResolveRepo already refuses the home folder as the working folder's
+// project; this keeps an override Coop's own code passes from ever reaching it.
 func ResolveBoxRepo(cfg *config.Config) (string, error) {
 	repo, err := ResolveRepo(cfg.RepoOverride)
 	if err != nil {
 		return "", err
 	}
 	if home, above := shadowpath.HomeOrAbove(repo); above {
-		return "", fmt.Errorf("COOP_REPO, %s, is your home folder (%s) or above it. Coop never starts a box there, "+
-			"because the box could read and change all your files. Set COOP_REPO to your project folder instead, "+
-			"or unset it and cd there", repo, home)
+		return "", fmt.Errorf("%s is your home folder (%s) or above it. Coop never starts a box there, "+
+			"because the box could read and change all your files. cd to your project folder", repo, home)
 	}
 	if err := CheckCoopFolders(cfg, repo); err != nil {
 		return "", err
@@ -299,7 +283,7 @@ func ownedRepository(root string) error {
 		if info, err := os.Lstat(path); err == nil {
 			if st, isUnix := info.Sys().(*syscall.Stat_t); isUnix && int(st.Uid) != os.Getuid() {
 				return fmt.Errorf("the Git repository at %s belongs to another user, so Coop does not use it as a project: "+
-					"set COOP_REPO to the folder to use", root)
+					"run `git init` in your project folder", root)
 			}
 		}
 	}

@@ -133,7 +133,7 @@ func TestSessionTurnRunnerNewThenExactLoadAndPrivateProjection(t *testing.T) {
 	}
 	if got := readFile(t, fixture.envLog); !strings.Contains(got, "config="+fixture.private) ||
 		!strings.Contains(got, "authority="+fixture.source) ||
-		!strings.Contains(got, "repo="+fixture.repo) || !strings.Contains(got, "run=session-") ||
+		!strings.Contains(got, "repo="+realPath(t, fixture.repo)+" repo_env= ") || !strings.Contains(got, "run=session-") ||
 		!strings.Contains(got, "files=env,mcp.json,INSTRUCTIONS.md,.coop-conf-disabled") ||
 		strings.Contains(got, "secret") || !strings.Contains(got, "mcp= openai=") {
 		t.Fatalf("child environment was not private: %q", got)
@@ -3272,14 +3272,13 @@ func TestSessionACPChildEnvironmentForwardsOnlyResolvedBoxSettings(t *testing.T)
 		Workspace: "/snapshot", BaseCommit: strings.Repeat("a", 40),
 	}}
 	for _, item := range sessionACPChildEnvironment(
-		"/repo", companions, true, "/private", "session-000000000000000000000000",
+		companions, true, "/private", "session-000000000000000000000000",
 		cfg, "docker",
 	) {
 		key, value, _ := strings.Cut(item, "=")
 		got[key] = value
 	}
 	for key, want := range map[string]string{
-		"COOP_REPO":                         "/repo",
 		"COOP_CONFIG_DIR":                   "/private",
 		"COOP_HOMES":                        "1",
 		"COOP_RUNTIME":                      "docker",
@@ -3298,7 +3297,7 @@ func TestSessionACPChildEnvironmentForwardsOnlyResolvedBoxSettings(t *testing.T)
 		gotCompanions[0] != companions[0] {
 		t.Fatalf("companion environment = %+v, %v", gotCompanions, err)
 	}
-	for _, key := range []string{"COOP_RUN_ARGS", "OPENAI_API_KEY", "COOP_MCP_FILE"} {
+	for _, key := range []string{"COOP_REPO", "COOP_RUN_ARGS", "OPENAI_API_KEY", "COOP_MCP_FILE"} {
 		if _, ok := got[key]; ok {
 			t.Fatalf("unsafe ambient %s reached child environment", key)
 		}
@@ -3307,7 +3306,7 @@ func TestSessionACPChildEnvironmentForwardsOnlyResolvedBoxSettings(t *testing.T)
 	// Ambient COOP_* input is stripped; only the persisted session bit may add
 	// this mount authority to the trusted child environment.
 	for _, item := range sessionACPChildEnvironment(
-		"/repo", companions, false, "/private", "session-000000000000000000000000",
+		companions, false, "/private", "session-000000000000000000000000",
 		cfg, "docker",
 	) {
 		if strings.HasPrefix(item, "COOP_SESSION_REPOSITORY_READ_ONLY=") {
@@ -3820,6 +3819,16 @@ func readSessionACPLog(t *testing.T, path string) []string {
 	return methods
 }
 
+// realPath is path with its links resolved, as a child that works in it names its working folder.
+func realPath(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
 func readFile(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -3935,9 +3944,10 @@ func TestSessionACPChildHelper(t *testing.T) {
 			projected = append(projected, name)
 		}
 	}
-	fmt.Fprintf(env, "config=%s repo=%s mcp=%s openai=%s run=%s files=%s ro=%s authority=%s\n", os.Getenv("COOP_CONFIG_DIR"), os.Getenv("COOP_REPO"), os.Getenv("COOP_MCP_FILE"), os.Getenv("OPENAI_API_KEY"), os.Getenv("COOP_SESSION_RUN_ID"), strings.Join(projected, ","), os.Getenv("COOP_SESSION_REPOSITORY_READ_ONLY"), os.Getenv("COOP_NATIVE_AUTHORITY_DIR"))
+	repo, _ := os.Getwd() // the child works on the project of its working folder
+	fmt.Fprintf(env, "config=%s repo=%s repo_env=%s mcp=%s openai=%s run=%s files=%s ro=%s authority=%s\n", os.Getenv("COOP_CONFIG_DIR"), repo, os.Getenv("COOP_REPO"), os.Getenv("COOP_MCP_FILE"), os.Getenv("OPENAI_API_KEY"), os.Getenv("COOP_SESSION_RUN_ID"), strings.Join(projected, ","), os.Getenv("COOP_SESSION_REPOSITORY_READ_ONLY"), os.Getenv("COOP_NATIVE_AUTHORITY_DIR"))
 	env.Close()
-	if home, err := box.NativeHomePath(&config.Config{ConfigDir: os.Getenv("COOP_CONFIG_DIR")}, "codex", "work", os.Getenv("COOP_REPO"), true); err == nil {
+	if home, err := box.NativeHomePath(&config.Config{ConfigDir: os.Getenv("COOP_CONFIG_DIR")}, "codex", "work", repo, true); err == nil {
 		_ = os.MkdirAll(home, 0o700)
 		_ = os.WriteFile(filepath.Join(home, "native-history"), []byte("native"), 0o600)
 	}

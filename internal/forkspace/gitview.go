@@ -448,7 +448,7 @@ func resolveGitDirs(workTree string, checkStores bool) (gitDir, commonDir string
 	// A box that deletes the folder's own .git moves the walk up to whatever repository holds the
 	// folder, a home folder kept in Git among them, and host git would then read and write that
 	// repository; box.FindRepo never climbs to one either. A folder that holds the .git itself
-	// still names its repository, as a COOP_REPO at the home folder does. The refusal is not
+	// still names its repository, the home folder's own .git included. The refusal is not
 	// errNoRepository, on which GitCommand and GitRefCommand run plain git, and plain git climbs
 	// there by itself.
 	if root != abs {

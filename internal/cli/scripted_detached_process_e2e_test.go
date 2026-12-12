@@ -306,7 +306,6 @@ func TestProviderScriptedDetachedCrashCleanupIsRepoScoped(t *testing.T) {
 	}
 	initProcessRepo(t, gitBin, secondRepo, suite.env)
 	seedLoopProcessTask(t, secondRepo, taskID)
-	secondEnv := replaceProcessEnv(suite.env, "COOP_REPO", secondRepo)
 
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: provider, ProviderHomes: agents.Names(),
@@ -321,7 +320,7 @@ func TestProviderScriptedDetachedCrashCleanupIsRepoScoped(t *testing.T) {
 		t.Fatalf("start %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s", suite.layout.Repo, started.ExitCode, started.Err, started.Stdout, started.Stderr)
 	}
 	firstReady := awaitProcessEventCount(t, suite.layout.Trace, "provider", "ready", 1)
-	started = runDetachedCLI(t, suite, secondRepo, secondEnv,
+	started = runDetachedCLI(t, suite, secondRepo, suite.env,
 		"fork", name, target, "--loop", "--detach", "--tasks", filepath.Join(secondRepo, tasksRoot))
 	if started.Err != nil || started.ExitCode != 0 {
 		t.Fatalf("start %s = exit %d err %v\nstdout:\n%s\nstderr:\n%s", secondRepo, started.ExitCode, started.Err, started.Stdout, started.Stderr)
@@ -331,7 +330,7 @@ func TestProviderScriptedDetachedCrashCleanupIsRepoScoped(t *testing.T) {
 		for _, row := range []struct {
 			repo string
 			env  []string
-		}{{suite.layout.Repo, suite.env}, {secondRepo, secondEnv}} {
+		}{{suite.layout.Repo, suite.env}, {secondRepo, suite.env}} {
 			if pathExists(forkspace.PidPath(row.repo, name)) {
 				_ = runDetachedCLI(t, suite, row.repo, row.env, "fork", "stop", name)
 			}
@@ -448,7 +447,7 @@ func TestProviderScriptedDetachedCrashCleanupIsRepoScoped(t *testing.T) {
 	if err := os.WriteFile(forkspace.PidPath(secondRepo, name), secondReused, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	secondStop := runDetachedCLI(t, suite, secondRepo, secondEnv, "fork", "stop", name)
+	secondStop := runDetachedCLI(t, suite, secondRepo, suite.env, "fork", "stop", name)
 	if secondStop.Err != nil || secondStop.ExitCode != 0 || !strings.Contains(secondStop.Stderr, "removed 1 orphaned box container") {
 		t.Fatalf("stop second repo namesake = exit %d err %v\nstdout:\n%s\nstderr:\n%s", secondStop.ExitCode, secondStop.Err, secondStop.Stdout, secondStop.Stderr)
 	}

@@ -53,6 +53,9 @@ type mergedTask struct {
 	approve string
 	// build is the coop build that builds a stopped fork's own project box from the project.
 	build string
+	// resume restarts a stopped fork's loop after approve or build, which leave the person in the
+	// fork's checkout: a cd back to the project, then the restart.
+	resume string
 	// What the loop that let go of the task said (ProjectTaskLoop): a person stopped it, or it waits
 	// out a usage limit until limitUntil. startingServices: the task's box waits to start its services.
 	stoppedByYou     bool
@@ -184,8 +187,10 @@ func mergeTasks(repo string, roots []string, snapshot ProjectSnapshot, now time.
 			}
 			if task.Item.State == StateInProgress && classifyTask(m).section == sectionStopped {
 				m.stopReason = forkStopReason(repo, task.Fork.Name, loopErrors[*task.Fork], m.stoppedByYou)
-				m.approve = box.ApproveCommand(repo, forkspace.Workspace(repo, task.Fork.Name))
-				m.build = box.BuildCommand(repo, forkspace.Workspace(repo, task.Fork.Name))
+				workspace := forkspace.Workspace(repo, task.Fork.Name)
+				m.approve = box.ApproveCommand(repo, workspace)
+				m.build = box.BuildCommand(repo, workspace)
+				m.resume = box.CommandIn(workspace, repo, "coop fork "+task.Fork.Name+" --loop -d")
 			}
 		} else if task.Item.State == StateInProgress {
 			m.lease = observeTaskLease(task.Item, now)
@@ -981,7 +986,7 @@ func classifyForkTask(m mergedTask) taskRow {
 		row.others = "in fork " + m.fork
 		return row
 	}
-	state, failure, verb, fix := forkStopNext(m.fork, m.approve, m.build, m.stopReason)
+	state, failure, verb, fix := forkStopNext(m.fork, m.approve, m.build, m.resume, m.stopReason)
 	return taskRow{section: sectionStopped, reason: forkStopWord(verb, fix, failure, m.stopReason), state: state, failure: failure, tone: toneStopped, fixVerb: verb, fix: fix, others: "in fork " + m.fork}
 }
 
@@ -991,7 +996,8 @@ func classifyForkTask(m mergedTask) taskRow {
 // reads as that reason. Any other failure is an error as the loop or its log put it: the state
 // says the loop failed, and the error comes as written, on lines of its own. A fork's approvals are
 // its own, so approve reviews the fork's checkout, and so are its build files, which build builds.
-func forkStopNext(fork, approve, build, reason string) (state, failure, verb string, fix []string) {
+// resume is the restart after either of them; "" means the plain restart.
+func forkStopNext(fork, approve, build, resume, reason string) (state, failure, verb string, fix []string) {
 	restart := "coop fork " + fork + " --loop -d"
 	if approve == "" {
 		approve = "coop approve"
@@ -999,21 +1005,24 @@ func forkStopNext(fork, approve, build, reason string) (state, failure, verb str
 	if build == "" {
 		build = "coop build --egress filtered"
 	}
+	if resume == "" {
+		resume = restart
+	}
 	switch {
 	case reason == "":
 		return "loop ended unexpectedly", "", "resume", []string{restart}
 	case strings.Contains(reason, "has not been approved"):
-		return "network access not approved", "", "fix", []string{approve, restart}
+		return "network access not approved", "", "fix", []string{approve, resume}
 	case strings.Contains(reason, "run coop login"), strings.Contains(reason, "authentication failed"):
 		return "sign-in no longer accepted", "", "fix", []string{"coop login", restart}
 	case strings.Contains(reason, " cannot start because this project's ") && strings.Contains(reason, " is not ready: "):
 		// box.ProjectBuildRequired: build files nobody built or approved as they are now.
-		return "project box needs a build", "", "fix", []string{build, restart}
+		return "project box needs a build", "", "fix", []string{build, resume}
 	}
 	// box.ProjectBuildRequired for files Coop refused: the reason says what to change, on lines of its
 	// own since it quotes the files, and only then does a build go through.
 	if _, why, ok := strings.Cut(reason, " cannot start because Coop refused the last build of this project's box: "); ok && why != "" {
-		return "project build refused", why, "fix", []string{build, restart}
+		return "project build refused", why, "fix", []string{build, resume}
 	}
 	if _, clause, ok := strings.Cut(reason, " cannot start because "); ok && clause != "" {
 		return clause, "", "resume", []string{restart}

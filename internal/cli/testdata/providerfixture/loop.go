@@ -752,7 +752,6 @@ func hostCompleteLoopTask(root, taskID string) error {
 		"GIT_CONFIG_NOSYSTEM=1",
 		"COOP_CONF=" + conf,
 		"COOP_CONFIG_DIR=" + filepath.Join(root, "config"),
-		"COOP_REPO=" + repo,
 		"COOP_NO_UPDATE_CHECK=1",
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {

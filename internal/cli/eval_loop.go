@@ -118,22 +118,18 @@ func (r *trialRunner) runLoopTrial(ctx context.Context, t eval.Trial, workspace 
 	// With no CommandContext, WaitDelay starts when the loop exits, not when its deadline fires.
 	// A stray descendant cannot hold the output pipes indefinitely after the leader is gone.
 	cmd.WaitDelay = time.Second
-	// The child's environment is PINNED, not merely inherited. An inherited COOP_REPO is the one
-	// that matters most: `coop loop` resolves its repository from config, not from the working
-	// directory, so an operator who has COOP_REPO set would have the trial run the loop against
-	// THEIR OWN CHECKOUT with their credentials — real commits in a real repo — and then grade the
-	// untouched trial workspace. Every knob that could redirect the loop is set explicitly here,
-	// the network included: the candidate network an agent trial gets, since the filtered default
-	// would refuse COOP_IMAGE. --no-mcp keeps operator MCP servers out of the trial, and
-	// COOP_MCP_FILE stays the operator's: an offline or filtered trial box still needs that file to
-	// keep the tokens it names out of its env.
+	// The child's environment is PINNED, not merely inherited. The working folder names the trial's
+	// repository, and every knob that could redirect the loop is set explicitly here, the network
+	// included: the candidate network an agent trial gets, since the filtered default would refuse
+	// COOP_IMAGE. --no-mcp keeps operator MCP servers out of the trial, and COOP_MCP_FILE stays the
+	// operator's: an offline or filtered trial box still needs that file to keep the tokens it names
+	// out of its env.
 	network := egress.Mode(evalCandidateEgress(r.app.cfg)).Word()
 	cmd.Env = append(os.Environ(),
-		"COOP_REPO="+workspace, // the trial's repository, never the operator's
-		"COOP_TASKS=",          // the queue we materialized, not a configured one
-		"COOP_IMAGE="+r.image,  // the same image the grader uses, never one built from the fixture
-		"COOP_CACHE=0",         // no shared cache volume between trials
-		"COOP_RUN_ARGS=",       // no ambient host mounts or unrecorded runtime flags
+		"COOP_TASKS=",         // the queue we materialized, not a configured one
+		"COOP_IMAGE="+r.image, // the same image the grader uses, never one built from the fixture
+		"COOP_CACHE=0",        // no shared cache volume between trials
+		"COOP_RUN_ARGS=",      // no ambient host mounts or unrecorded runtime flags
 		"COOP_NO_UPDATE_CHECK=1",
 		"COOP_EVAL_DISABLE_WEB_TOOLS=1",
 		"COOP_EVAL_LOOP_STARTED_FILE="+started,

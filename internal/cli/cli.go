@@ -123,6 +123,31 @@ func (a *app) ensureRuntimeContext(ctx context.Context) error {
 	return nil
 }
 
+// retiredRepoSetting refuses a COOP_REPO left in the environment, even one naming the folder coop
+// runs in, so no setup keeps depending on it. Coop works on the project of the folder it runs from:
+// a path read again on every run could pass through a link a box changed since the last one.
+func retiredRepoSetting(argv []string) error {
+	dir := os.Getenv("COOP_REPO")
+	if dir == "" {
+		return nil
+	}
+	steps := []string{"unset COOP_REPO"}
+	if word, ok := ui.ShellWord(dir); ok {
+		steps = append(steps, "cd "+word)
+	}
+	command := "coop"
+	for _, arg := range argv {
+		word, ok := ui.ShellWord(arg)
+		if !ok {
+			command = "coop …"
+			break
+		}
+		command += " " + word
+	}
+	return ui.CommandFailed("COOP_REPO is no longer read", "Coop works on the project of the folder it runs from.",
+		[2]string{"Run coop from the project folder:", strings.Join(append(steps, command), " && ")})
+}
+
 // Main is the process entry point. It returns the exit code to pass to os.Exit.
 func Main(argv []string) int {
 	started := time.Now() // an interactive launch's Starting line counts from here
@@ -130,6 +155,9 @@ func Main(argv []string) int {
 		return box.RunLifeline(argv[1:]) // a launch's own helper: it reads no settings
 	}
 	cfg, err := config.Load()
+	if err == nil {
+		err = retiredRepoSetting(argv)
+	}
 	if err != nil {
 		// The version reads no settings, and which build is installed is worth knowing most when
 		// they are broken. Every other command stops here.

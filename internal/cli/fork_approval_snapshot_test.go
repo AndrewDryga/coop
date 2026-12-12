@@ -98,7 +98,7 @@ func TestForkApprovalRecoveryFollowsTheRefusal(t *testing.T) {
 	yes := func(string) bool { return true }
 	approve := func(folder string) string {
 		t.Helper()
-		here, err := box.ResolveRepo(folder) // what COOP_REPO=<folder> coop approve reviews
+		here, err := box.ResolveRepo(folder) // what cd <folder> && coop approve reviews
 		if err != nil {
 			t.Fatal(err)
 		}

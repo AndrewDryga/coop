@@ -502,7 +502,7 @@ func TestProjectRuntimeChildUsesTheFrozenJobAndPrivateSource(t *testing.T) {
 		t.Fatalf("child lost frozen private runtime authority: %s", env[0])
 	}
 	t.Setenv(box.ControllerRuntimeEnv, "forged-host-grant")
-	for _, item := range sessionACPChildEnvironment(bound.Repository, nil, false, t.TempDir(), "session-one", nil, "docker") {
+	for _, item := range sessionACPChildEnvironment(nil, false, t.TempDir(), "session-one", nil, "docker") {
 		if strings.HasPrefix(item, box.ControllerRuntimeEnv+"=") {
 			t.Fatalf("inherited host runtime grant reached child: %s", item)
 		}

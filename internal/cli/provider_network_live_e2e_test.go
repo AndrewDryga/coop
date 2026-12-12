@@ -57,7 +57,7 @@ func executeProviderNetworkLiveChild(target agents.Target, marker, attemptFile, 
 		result.Status, result.ReasonCode = liveprovider.StatusSkipped, reason
 		return result
 	}
-	cfg, err := config.Load()
+	cfg, err := loadLiveChildConfig()
 	if err != nil {
 		return harnessFail("config")
 	}

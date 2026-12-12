@@ -899,7 +899,7 @@ func TestServicesRefusalNamesTheCheckoutToReview(t *testing.T) {
 		}
 		return refused
 	}
-	named := "COOP_REPO=" + fork + " coop approve"
+	named := "cd " + fork + " && coop approve"
 	for _, tc := range []struct {
 		name, here, policy string
 		want               string // the command that reviews the rules
@@ -913,7 +913,7 @@ func TestServicesRefusalNamesTheCheckoutToReview(t *testing.T) {
 			if !strings.Contains(text, "Then review it: "+tc.want+"\n") {
 				t.Errorf("%s, %s remedy lacks %q:\n%s", tc.name, name, "Then review it: "+tc.want, text)
 			}
-			if tc.want == "coop approve" && strings.Contains(text, "COOP_REPO=") {
+			if tc.want == "coop approve" && strings.Contains(text, " && coop approve") {
 				t.Errorf("%s, %s remedy names a checkout it should not:\n%s", tc.name, name, text)
 			}
 		}

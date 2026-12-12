@@ -3,7 +3,7 @@ name: init-preflight
 description: init resolves stack prerequisites and renders the Dockerfile before any scaffold or hook mutation; its in-place edits (Compose, project.yaml, .gitignore) refuse links and files hidden from the box, new files and agent links are created, checked and removed through one parent handle, and what it prints from the repository goes through ui.SafeInline
 subsystem: scaffold
 sources: [internal/scaffold/scaffold.go, internal/scaffold/compose_add.go, internal/scaffold/projectfile.go, internal/scaffold/gates.go, internal/scaffold/docker.go, internal/shadowpath/shadowpath.go, internal/cli/init_cmd.go, internal/cli/init_test.go, internal/cli/net_cmd.go, internal/cli/cli.go, internal/cli/report.go, internal/agent/antigravity.go]
-updated: 2026-12-05
+updated: 2026-12-12
 ---
 
 # Stack validation precedes scaffold writes
@@ -25,7 +25,7 @@ chooser nobody can answer (exit 2, as on an initialized project), and a folder o
 (`forkspace.RepositoryRoot`, exit 1), since nothing init sets up can run there and nobody can be
 asked whether to create the repository. At a terminal Git is offered on every run while
 `forkspace.RepositoryRoot` finds no repository, even where an earlier run left files; a folder
-inside a repository, such as a `COOP_REPO` subfolder, is never offered a nested one. Any answer
+inside a repository, such as a subfolder an override names, is never offered a nested one. Any answer
 but yes returns that same refusal (`notAGitRepository`) before another question or a write, so
 init never finishes outside Git and its result has no Git job.
 
@@ -131,6 +131,7 @@ yaml's `TypeError` entries and the paths of `fs.PathError` and `os.LinkError` �
 put in a key or a file name stays on its line.
 
 ## Changelog
+- 2026-12-12 — `COOP_REPO` retired; reworded the nested-folder example (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-05 — `coop init` no longer links GEMINI.md: Antigravity reads AGENTS.md itself
   (`antigravityAgent.InstructionFile`).
 - 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task

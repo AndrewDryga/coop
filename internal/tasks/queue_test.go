@@ -148,8 +148,8 @@ func TestTaskQueues(t *testing.T) {
 		t.Error("an absolute path outside the repo should error")
 	}
 
-	// A COOP_REPO naming a link resolves to the folder it points to, and an absolute COOP_TASKS
-	// written through that link, its queue not made yet, still names a queue inside that folder.
+	// The project is named by its real path, and an absolute COOP_TASKS written through a link to
+	// it, its queue not made yet, still names a queue inside that folder.
 	real, err := filepath.EvalSymlinks(repo)
 	if err != nil {
 		t.Fatal(err)

@@ -334,7 +334,7 @@ func TestComputeMountsSubdirCoopIgnore(t *testing.T) {
 	}
 }
 
-// A COOP_REPO that names a link launches the folder the link points to, its secrets hidden as they
+// A project named through a link launches the folder the link points to, its secrets hidden as they
 // are for that folder. The walk that finds them never follows a link, so a linked repository used
 // to reach the box whole, every secret in it readable. A root still a link when the mounts are
 // computed, one ResolveRepo could not follow, or a file, stops the launch instead.
@@ -387,7 +387,7 @@ func TestRunHidesTheSecretsOfALinkedRepository(t *testing.T) {
 	file := filepath.Join(repo, "src", "app.js")
 	for _, root := range []string{link, file} {
 		if mounts, err := ComputeMounts(root, "/workspace"); err == nil || !strings.Contains(err.Error(), "not a folder") ||
-			!strings.Contains(err.Error(), "set COOP_REPO") {
+			!strings.Contains(err.Error(), "run coop in the project folder itself") {
 			t.Errorf("ComputeMounts(%s) = %+v, %v; want a refusal", root, mounts, err)
 		}
 	}

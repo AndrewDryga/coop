@@ -35,11 +35,10 @@ func TestSummaryCountsAFailedLaunchWithoutTimingIt(t *testing.T) {
 	}
 }
 
-// standIn is a stand-in coop: it records each call (where it ran, its arguments, and the project and
-// auto-up it was given), and `run` does what the box would, or hangs after its marker, or talks a
-// lot first.
+// standIn is a stand-in coop: it records each call (where it ran, its arguments, and the auto-up it
+// was given), and `run` does what the box would, or hangs after its marker, or talks a lot first.
 const standIn = `#!/bin/sh
-printf '%s|%s|%s|%s\n' "$(pwd -P)" "$*" "$COOP_REPO" "$COOP_AUTO_UP" >> "@LOG@"
+printf '%s|%s|%s\n' "$(pwd -P)" "$*" "$COOP_AUTO_UP" >> "@LOG@"
 [ "$1" = up ] && [ -n "$STAND_IN_UP_FAILS" ] && { echo "services did not start" >&2; exit 1; }
 [ "$1" = run ] || exit 0
 echo $$ > "@LOG@.tmp" && mv "@LOG@.tmp" "@LOG@.pid"
@@ -64,7 +63,7 @@ func project(t *testing.T) (string, string, string) {
 	return repo, coop, log
 }
 
-// calls is every call the stand-in recorded, as its working directory, arguments, project and auto-up.
+// calls is every call the stand-in recorded, as its working directory, arguments and auto-up.
 func calls(t *testing.T, log string) [][]string {
 	t.Helper()
 	data, err := os.ReadFile(log)
@@ -112,8 +111,7 @@ func counted(summaries map[string]summary) map[string]int {
 func TestItOnlyRunsUpDownAndRunInItsProject(t *testing.T) {
 	// The bench runs coop up, coop down and coop run in the project it was given, and nothing else:
 	// it never removes a box or volume itself, and it always leaves the project's services stopped.
-	// A shell pointed at another project, with services off, changes neither.
-	t.Setenv("COOP_REPO", "/somewhere/else")
+	// A shell with services off changes neither.
 	t.Setenv("COOP_AUTO_UP", "0")
 	repo, coop, log := project(t)
 	code, summaries, said := benchOn(t, context.Background(), newBench(), repo, coop, 2)
@@ -129,9 +127,9 @@ func TestItOnlyRunsUpDownAndRunInItsProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, call := range calls(t, log) {
-		if call[0] != physical || call[2] != repo || call[3] != "1" {
+		if call[0] != physical || call[2] != "1" {
 			// auto-up 1: the stopped case must time the launch that starts the services
-			t.Errorf("call %q ran in %s on project %s with auto-up %q", call[1], call[0], call[2], call[3])
+			t.Errorf("call %q ran in %s with auto-up %q", call[1], call[0], call[2])
 		}
 	}
 	if _, err := os.Stat(filepath.Join(repo, mark)); err == nil {

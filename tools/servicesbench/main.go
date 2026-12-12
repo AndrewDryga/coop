@@ -126,10 +126,9 @@ func run(ctx context.Context, args []string, b *bench, stdout, stderr io.Writer)
 	// Absolute, always: every call runs in the project, so a relative name such as ./coop would
 	// resolve against the project there.
 	b.coop, b.repo = absolute(*coop), *repo
-	project, _ := filepath.Abs(*repo)
-	// Every coop call works on the project the bench was given, whatever COOP_REPO the shell has, and
-	// lets the launch start the services, whatever the project says: that start is what it times.
-	b.env = append(os.Environ(), "COOP_REPO="+project, "COOP_AUTO_UP=1")
+	// Every coop call runs in the project, so it works on that project, and lets the launch start the
+	// services, whatever the project says: that start is what it times.
+	b.env = append(os.Environ(), "COOP_AUTO_UP=1")
 
 	taken, err := b.measure(ctx, *samples)
 	_ = b.step(context.WithoutCancel(ctx), "down") // leave the services stopped, however it ended

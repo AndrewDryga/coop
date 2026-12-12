@@ -162,7 +162,7 @@ func TestCheckProjectBuildRefusesOnlyFilesNobodyApproved(t *testing.T) {
 		t.Helper()
 		err := check(fork, &filtered)
 		var required *ProjectBuildRequired
-		want := "then build it: COOP_REPO=" + fork + " coop build --egress filtered\n"
+		want := "then build it: cd " + fork + " && coop build --egress filtered\n"
 		if !errors.As(err, &required) || required.Approved || !strings.Contains(required.Reason, reason) || !strings.Contains(err.Error(), want) {
 			t.Fatalf("check of build files nobody approved = %v, want %q and the command %q", err, reason, want)
 		}

@@ -139,7 +139,7 @@ func TestInitAsksForGitAgainInAFolderAnEarlierRunFilled(t *testing.T) {
 	}
 }
 
-// A project folder inside a repository, one COOP_REPO names say, is already in Git: init never
+// A project folder inside a repository, one an override names say, is already in Git: init never
 // offers to nest a second repository in it.
 func TestInitOffersNoGitInsideARepository(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

@@ -3,7 +3,7 @@ name: lifecycle-latency-measurement
 description: how to measure a box/editor start or stop change without fooling yourself — pair the two builds and alternate them, never bisect a noisy metric single-shot, build the comparison binary where its version stamp is honest, and know why an old binary cannot run in an approved project
 subsystem: testing
 sources: [tools/lifecyclebench, tools/servicesbench, Makefile, internal/box/run.go, internal/cli/acp_cmd.go, internal/cli/cli.go, internal/runtime/docker_lifecycle.go]
-updated: 2026-11-17
+updated: 2026-12-12
 ---
 
 `make lifecycle-bench` (`go run ./tools/lifecyclebench`) is the instrument for every start/stop
@@ -58,7 +58,7 @@ running, seen as a marker file on the host), two cases taken in turns after one 
 `stopped` (`coop down` first, so the launch starts the services) and `running` (`coop up` first).
 It removes nothing itself; between samples it runs `coop up`/`coop down` in its own project, so it
 is safe beside other runs, and it stops rather than file samples under the wrong case when either
-fails. Every call pins `COOP_REPO` to that project and `COOP_AUTO_UP=1` (an explicit value beats
+fails. Every call runs in that project with `COOP_AUTO_UP=1` (an explicit value beats
 `box.auto_up`), so the `stopped` case always times the launch that starts the services; a launch
 that hangs, or a Ctrl-C, is stopped (its whole session, a child that ignores TERM included) and the
 services are still taken down. On 2026-10-07 (coop v10.1.2-107-g9bfb4478, a throwaway filtered project from `coop init` with
@@ -159,6 +159,7 @@ until 2026-09-20's paired A/B put a number against it. That comment is gone with
 don't write an unmeasured performance claim in its place.
 
 ## Changelog
+- 2026-12-12 — the bench runs every call in the project; it no longer pins `COOP_REPO`, which Coop retired (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-11-17 — the +0.23 s `acp_initialize` cause is no longer open: 887b4d55 traced it to the warm
   fan-out starting beside the lead and gated it on the editor's answer (`acpFanOut`,
   `leadAnswerGrace`). The comment section no longer points at comments that are gone.

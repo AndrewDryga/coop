@@ -356,7 +356,7 @@ func TestTasksUnblockAnswersAForksTaskFromTheForksCheckout(t *testing.T) {
 			restart := "resume it: coop fork here --loop -d\n"
 			if where == "fork" {
 				t.Chdir(ws)
-				restart = "resume it: COOP_REPO=" + shellWord(project) + " coop fork here --loop -d\n"
+				restart = "resume it: cd " + shellWord(project) + " && coop fork here --loop -d\n"
 			} else {
 				t.Chdir(repo)
 			}

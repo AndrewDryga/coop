@@ -392,25 +392,25 @@ func modeSource(input networkstate.Admission, mode egress.Mode) string {
 }
 
 // ApproveCommand is the command that reviews the network request of the project in folder, for a
-// person whose coop approve reviews the project here. A fork's approvals are its own, so a launch
-// in another checkout, such as a fork loop started from its parent, names that checkout. COOP_REPO,
-// not cd: the next command a person runs, a fork restart say, belongs in the folder they are in.
-func ApproveCommand(here, folder string) string { return commandFor(here, folder, "coop approve") }
+// person in the project here. A fork's approvals are its own, so a launch in another checkout, such
+// as a fork loop started from its parent, names that checkout.
+func ApproveCommand(here, folder string) string { return CommandIn(here, folder, "coop approve") }
 
 // BuildCommand is ApproveCommand for `coop build --egress filtered`, which builds the checkout it
 // runs in: a fork's build files, like its approvals, are its own.
 func BuildCommand(here, folder string) string {
-	return commandFor(here, folder, "coop build --egress filtered")
+	return CommandIn(here, folder, "coop build --egress filtered")
 }
 
-// commandFor is command for the project in folder, run by a person whose coop works on the project
-// here: as it is when that is the same folder, else with COOP_REPO naming folder.
-func commandFor(here, folder, command string) string {
+// CommandIn is command for the project in folder, run by a person in the project here: as it is when
+// that is the same folder, else after a cd to folder. Coop works on the project of the folder it
+// runs from. The person stays in folder, so a command after it that belongs here needs its own cd.
+func CommandIn(here, folder, command string) string {
 	if here != "" && SameFolder(here, folder) {
 		return command
 	}
 	if word, ok := ui.ShellWord(folder); ok {
-		return "COOP_REPO=" + word + " " + command
+		return "cd " + word + " && " + command
 	}
 	return command
 }
@@ -441,8 +441,8 @@ func projectBuildCommand(cfg *config.Config, folder string) string {
 }
 
 // approvingProject is the project coop approve reviews, and coop build builds, when this process's
-// person runs it, as cli.netProject finds it: COOP_REPO, else the working folder's checkout. "" when
-// there is none.
+// person runs it, as cli.netProject finds it: the working folder's checkout, or the override Coop's own
+// code set. "" when there is none.
 func approvingProject(cfg *config.Config) string {
 	if cfg.RepoOverride != "" {
 		here, err := ResolveRepo(cfg.RepoOverride)

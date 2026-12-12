@@ -125,7 +125,7 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 			// is one it could not follow.
 			if !d.IsDir() {
 				return fmt.Errorf("the repository %s is a link or a file, not a folder, so Coop cannot hide the secrets in it: "+
-					"set COOP_REPO to the project folder itself", repo)
+					"run coop in the project folder itself", repo)
 			}
 			return nil // never shadow the repo root itself
 		}

@@ -183,10 +183,8 @@ func TestLoopScenarioCarriesThePresetIntoTheWorkspace(t *testing.T) {
 	}
 }
 
-// The child loop must be PINNED to the trial, not merely started in its directory. `coop loop`
-// resolves its repository from configuration, so an operator with COOP_REPO set would otherwise have
-// the trial run against their own checkout, with their credentials, making real commits — and then
-// grade the untouched trial workspace.
+// The child loop must be PINNED to the trial: it starts in the trial's folder, which names its
+// repository, and the operator's queue, runtime flags and network setting never reach it.
 func TestLoopTrialPinsTheChildToTheTrial(t *testing.T) {
 	suite := loopSuite(t)
 	r := loopRunner(t, suite, nil)
@@ -195,7 +193,7 @@ func TestLoopTrialPinsTheChildToTheTrial(t *testing.T) {
 	dump := filepath.Join(t.TempDir(), "dump")
 	shim := filepath.Join(t.TempDir(), "coop-shim")
 	script := "#!/bin/sh\n{ echo \"ARGS=$*\"; echo \"PWD=$PWD\"; " +
-		"echo \"COOP_REPO=$COOP_REPO\"; echo \"COOP_TASKS=[$COOP_TASKS]\"; echo \"COOP_IMAGE=$COOP_IMAGE\"; " +
+		"echo \"COOP_REPO=[$COOP_REPO]\"; echo \"COOP_TASKS=[$COOP_TASKS]\"; echo \"COOP_IMAGE=$COOP_IMAGE\"; " +
 		"echo \"COOP_MCP_FILE=[$COOP_MCP_FILE]\"; echo \"COOP_RUN_ARGS=[$COOP_RUN_ARGS]\"; echo \"COOP_CACHE=$COOP_CACHE\"; " +
 		"echo \"COOP_EVAL_DISABLE_WEB_TOOLS=$COOP_EVAL_DISABLE_WEB_TOOLS\"; echo \"COOP_EGRESS=$COOP_EGRESS\"; " +
 		"echo \"COOP_EVAL_LOOP_STARTED_FILE=$COOP_EVAL_LOOP_STARTED_FILE\"; } > " + dump + "\n" +
@@ -207,8 +205,7 @@ func TestLoopTrialPinsTheChildToTheTrial(t *testing.T) {
 	loopExecutable = func() (string, error) { return shim, nil }
 	defer func() { loopExecutable = restore }()
 
-	// An operator whose environment points at their own repository and queue.
-	t.Setenv("COOP_REPO", "/the/operators/real/checkout")
+	// An operator whose environment points at their own queue.
 	t.Setenv("COOP_TASKS", "/the/operators/real/queue")
 	t.Setenv("COOP_RUN_ARGS", "-v /the/operators/real/checkout:/leak")
 	t.Setenv("COOP_EVAL_DISABLE_WEB_TOOLS", "0")
@@ -227,8 +224,8 @@ func TestLoopTrialPinsTheChildToTheTrial(t *testing.T) {
 	}
 	got := string(body)
 	for _, want := range []string{
-		"COOP_REPO=" + ws, // the trial's repository, NOT the operator's
-		"COOP_TASKS=[]",   // the queue we materialized, not a configured one
+		"COOP_REPO=[]",  // retired: the working folder names the trial's repository
+		"COOP_TASKS=[]", // the queue we materialized, not a configured one
 		"COOP_IMAGE=coop-box:test",
 		// --no-mcp keeps the operator's MCP servers out; their file stays named, so the trial's
 		// offline and filtered boxes still keep the tokens it names out of their env.

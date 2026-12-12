@@ -221,6 +221,7 @@ func TestMainConfAbsentVersusInvalid(t *testing.T) {
 		{"box delegate timeout", "COOP_DELEGATE_TIMEOUT=3600\n", "COOP_DELEGATE_TIMEOUT is read inside the box, not from coop.conf."},
 		{"invalid value", "COOP_CACHE=maybe\n", "Invalid value for COOP_CACHE."},
 		{"retired key", "COOP_LOOP_MODEL=old\n", `Setting "COOP_LOOP_MODEL" was retired.`},
+		{"retired project folder", "COOP_REPO=/work/app\n", `Setting "COOP_REPO" was retired.`},
 		{"retired package override", "COOP_AGENT_PACKAGES=@openai/codex@0.1.0\n", `Setting "COOP_AGENT_PACKAGES" was retired.`},
 		{"misspelled adapter", "COOP_CLUADE_CMD=claude\n", `Unknown setting "COOP_CLUADE_CMD".`},
 		{"misspelled adapter suffix", "COOP_CODEX_MODLE=gpt\n", `Unknown setting "COOP_CODEX_MODLE".`},

@@ -62,7 +62,7 @@ func forkNetworkPreflightApp(t *testing.T, repo string) *app {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("COOP_REPO", repo)
+	t.Chdir(repo)
 	t.Setenv("COOP_EGRESS", "open")
 	t.Setenv("COOP_BASE_IMAGE", "test-image")
 	configDir := t.TempDir()
@@ -85,7 +85,7 @@ func reviewIn(t *testing.T, folder string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "Review it: COOP_REPO=" + canonical + " coop approve"
+	return "Review it: cd " + canonical + " && coop approve"
 }
 
 // forkReview is reviewIn for a fork's checkout, which holds the fork's own approvals.
@@ -376,7 +376,7 @@ func forkBuildPreflightApp(t *testing.T, dockerfile string) (*app, string, strin
 	}
 	// A detached start re-executes this test binary as coop: give it the same settings.
 	configDir := t.TempDir()
-	t.Setenv("COOP_REPO", repo)
+	t.Chdir(repo)
 	t.Setenv("COOP_CONFIG_DIR", configDir)
 	t.Setenv("COOP_BASE_IMAGE", "test-image")
 	t.Setenv("COOP_RUNTIME", docker)
@@ -421,7 +421,7 @@ func TestDetachedForkLoopChecksTheProjectBuildBeforeStarting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	build := "then build it: COOP_REPO=" + workspace + " coop build --egress filtered\n"
+	build := "then build it: cd " + workspace + " && coop build --egress filtered\n"
 	var required *box.ProjectBuildRequired
 	if code != 1 || !errors.As(runErr, &required) || required.Approved || !strings.Contains(runErr.Error(), build) {
 		t.Errorf("detached fork with unapproved build files = (%d, %v), want exit 1 and the refusal to %q", code, runErr, build)
@@ -454,7 +454,7 @@ func TestForkLoopChecksItsBuildFilesBeforeEachTask(t *testing.T) {
 	if wsErr != nil {
 		t.Fatal(wsErr)
 	}
-	build := "then build it: COOP_REPO=" + workspace + " coop build --egress filtered\n"
+	build := "then build it: cd " + workspace + " && coop build --egress filtered\n"
 	var required *box.ProjectBuildRequired
 	if !slices.Equal(ran, []string{first}) || code != 1 || !errors.As(err, &required) || !strings.Contains(err.Error(), build) {
 		t.Fatalf("fork loop = (%d, %v) after working %v; want it to stop before the next task, refusing with %q\n%s", code, err, ran, build, output)

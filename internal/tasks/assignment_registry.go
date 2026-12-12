@@ -114,8 +114,8 @@ func RegisterForkAssignmentIndex(repo string, record ForkAssignmentIndex) error 
 }
 
 // sameForkAssignmentIndex reports whether next replays current. The queue root matches by folder:
-// an assignment made while COOP_REPO reached the project through a link above it recorded that
-// spelling, and resuming it names the queue by its real path.
+// an assignment made while the retired COOP_REPO reached the project through a link above it
+// recorded that spelling, and resuming it names the queue by its real path.
 func sameForkAssignmentIndex(current, next ForkAssignmentIndex) bool {
 	if !box.SameFolder(current.CanonicalRoot, next.CanonicalRoot) {
 		return false

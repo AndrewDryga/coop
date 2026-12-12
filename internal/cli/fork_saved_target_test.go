@@ -23,7 +23,7 @@ func savedTargetApp(t *testing.T, repo string) (*app, string) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("COOP_REPO", repo)
+	t.Chdir(repo)
 	t.Setenv("COOP_EGRESS", "open")
 	t.Setenv("COOP_BASE_IMAGE", "coop-box")
 	configDir := t.TempDir()

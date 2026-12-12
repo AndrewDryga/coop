@@ -29,8 +29,8 @@ is returned after the network review so it never blocks that one. `coop approve 
 
 Starting (`internal/cli/uses_start.go`): `cmdUp` calls `startUses` before either branch. It
 refuses pending approval and a `start: auto` cycle (`box.StartCycle`, a DFS that re-resolves each
-producer's own uses), then runs `usesProducerCommand` = this binary's `up --serve` with
-`COOP_REPO=<producer>` (an inherited COOP_REPO would otherwise point the child at the consumer),
+producer's own uses), then runs `usesProducerCommand` = this binary's `up --serve` in the
+producer's checkout (`cmd.Dir`; Coop works on the project of the folder it runs in),
 `Setsid` so it outlives the consumer and its terminal, stdin `/dev/null`, output truncated into
 `$XDG_STATE_HOME/coop/uses/logs/<hash>.log`. The child's own `cmdUp` starts its dependencies, so
 starts are depth-first for free. The PID and its `processidentity.StartToken` go into `started`;
@@ -60,6 +60,7 @@ under `uses` on every workspace (forkctl `usesValues`), only when `services` is 
 runs git on each producer.
 
 ## Changelog
+- 2026-12-12 — the producer's `coop up --serve` and `coop down` run in its checkout, without `COOP_REPO` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-12 — created with the uses: config and resolution commits; verified against the sources.
 - 2026-12-12 — start: auto, readiness, the cycle check and coop down --with-deps.
 - 2026-12-12 — the environment in boxes and services, and the open-box forwarders.

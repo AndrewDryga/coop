@@ -35,7 +35,7 @@ type Config struct {
 	chosenMCPFile string // the path COOP_MCP_FILE named, "" when it fell to the default (MCPFileChosen)
 
 	RuntimeName   string // COOP_RUNTIME — "" means autodetect
-	RepoOverride  string // COOP_REPO — overrides finding the repository from the working directory
+	RepoOverride  string // the project, set only in code (coop login's empty folder, tests); "" means the working folder's
 	ImageOverride string // COOP_IMAGE — overrides image selection
 
 	Homes         bool // COOP_HOMES — mount the per-agent home dirs
@@ -284,7 +284,6 @@ func Load() (*Config, error) {
 		nativeAuthorityDir: os.Getenv("COOP_NATIVE_AUTHORITY_DIR"),
 
 		RuntimeName:   get("COOP_RUNTIME", ""),
-		RepoOverride:  get("COOP_REPO", ""),
 		ImageOverride: get("COOP_IMAGE", ""),
 
 		Homes:               homes,
@@ -1034,7 +1033,6 @@ var mainConfigKeys = map[string]struct{}{
 	"COOP_PIDS":                       {},
 	"COOP_PRESETS_DIR":                {},
 	"COOP_PROVIDER_TIMEOUTS":          {},
-	"COOP_REPO":                       {},
 	"COOP_REVIEW_CMD":                 {},
 	"COOP_RUNTIME":                    {},
 	"COOP_RUN_ARGS":                   {},
@@ -1069,6 +1067,7 @@ var retiredMainConfigKeys = map[string]struct{}{
 	"COOP_LOOP_MODEL":        {},
 	"COOP_MAX_REVIEW_ROUNDS": {},
 	"COOP_PREFLIGHT":         {},
+	"COOP_REPO":              {},
 	"COOP_REVIEW_MODEL":      {},
 }
 

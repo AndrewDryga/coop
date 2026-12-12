@@ -200,6 +200,10 @@ func TestProviderAccountsLiveChild(t *testing.T) {
 	if err != nil {
 		return
 	}
+	// The parent starts this child in the layout's repository: Coop works on the folder it runs from.
+	if cfg.RepoOverride, err = os.Getwd(); err != nil {
+		return
+	}
 	rt, err := runtime.Detect(cfg.RuntimeName)
 	if err != nil {
 		return

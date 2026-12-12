@@ -57,15 +57,13 @@ from unchanged approved files without asking again. An approved service volume t
 has its own `name:` is the same Docker volume in the fork and in your project.
 
 New network rules, a changed Compose file or changed build files need approval in the fork.
-Approvals you give your project later don't reach an existing fork. Approve the changes from the
-project, with `COOP_REPO` set to the fork's folder:
+Approvals you give your project later don't reach an existing fork. Approve the changes in the
+fork's folder:
 
 ```bash
-# new network access
-COOP_REPO="$(coop fork path perf)" coop approve
-
-# new build files
-COOP_REPO="$(coop fork path perf)" coop build --egress filtered
+cd "$(coop fork path perf)"
+coop approve                   # new network access
+coop build --egress filtered   # new build files
 ```
 
 Recreating the fork with `--fresh` copies your project's approvals again.

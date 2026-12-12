@@ -181,13 +181,11 @@ Reopening the fork leaves them unchanged, and co:op keeps a file the fork alread
 from unchanged approved files without asking again. An approved service volume that is external or
 has its own <code>name:</code> is the same Docker volume in the fork and in your project.</p>
 <p>New network rules, a changed Compose file or changed build files need approval in the fork.
-Approvals you give your project later don&#39;t reach an existing fork. Approve the changes from the
-project, with <code>COOP_REPO</code> set to the fork&#39;s folder:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="What a new fork gets code example" tabindex="0"><code class="language-bash"># new network access
-COOP_REPO=&#34;$(coop fork path perf)&#34; coop approve
-
-# new build files
-COOP_REPO=&#34;$(coop fork path perf)&#34; coop build --egress filtered
+Approvals you give your project later don&#39;t reach an existing fork. Approve the changes in the
+fork&#39;s folder:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="What a new fork gets code example" tabindex="0"><code class="language-bash">cd &#34;$(coop fork path perf)&#34;
+coop approve                   # new network access
+coop build --egress filtered   # new build files
 </code></pre></div>
 <p>Recreating the fork with <code>--fresh</code> copies your project&#39;s approvals again.</p>
 <p>co:op refuses to copy approvals when your project&#39;s identity or its stored approval records are

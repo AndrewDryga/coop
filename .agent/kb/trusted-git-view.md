@@ -3,7 +3,7 @@ name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
 sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -167,20 +167,20 @@ scope, walks up from the kernel's name for the working directory to the nearest 
 regular file of at most 64 KiB, never waiting on a FIFO). `rev-parse --show-toplevel` follows
 `core.worktree` from a box-writable `.git/config`, so a planted value moved the next launch's
 workspace mount anywhere, the home folder included. The walk also refuses a repository another
-user owns (the folder or its `.git`), and never climbs to one at the home folder or above it;
-only `COOP_REPO` can name one of those. Outside any repository the working directory is still
-the project. The nearest `.git` wins even when a box planted it inside the real project; the
-`.coopignore` rules of the folders above still apply there ([[secret-shadow-walk]]). `COOP_REPO`
+user owns (the folder or its `.git`), and never climbs to one at the home folder or above it.
+Outside any repository the working directory is still the project. The nearest `.git` wins even
+when a box planted it inside the real project; the `.coopignore` rules of the folders above still
+apply there ([[secret-shadow-walk]]). `COOP_REPO` is retired; an override only Coop's own code sets
 is followed through links to its folder (`EvalSymlinks`), so a linked override and a walk from
-inside the folder give one path, and the secret walk looks inside it (see
-[[secret-shadow-walk]]); an override that cannot be resolved is kept as given. `EvalSymlinks` keeps
-the case the override was typed in, so on a case-insensitive disk that spelling still differs.
+inside the folder give one path, and the secret walk looks inside it (see [[secret-shadow-walk]]);
+an override that cannot be resolved is kept as given, and one typed in another case takes the
+disk's spelling (`fsidentity.StoredPath`).
 
 A view refuses the same climb (in `gitDirsOf`, so `RunGitFsck` and the
 observation snapshots too): a box that deleted the `.git` of a folder Coop later runs host git for
 (a loop's commit, sign or review step, a fork merge, a session clone) moved the view, and host
 git's reads and writes, to a home folder kept in Git. Only a climb is refused. A folder holding the
-`.git` itself keeps its repository, so a `COOP_REPO` at the home folder still has views; the task
+`.git` itself keeps its repository, so an override at the home folder still has views; the task
 audit reads history from the project folder its caller resolved (`auditHistory`: `coop tasks`'
 project, the task tools' workspace), never from inside a queue, so every queue of a home-folder
 project — its own, a subproject's `<member>/.agent/tasks`, a `--tasks`/COOP_TASKS queue — still
@@ -284,6 +284,7 @@ person's own git), but `includeIf "gitdir:"`/`"onbranch:"` cannot match without 
 repository config is ever read: trust still starts only at the global file.
 
 ## Changelog
+- 2026-12-12 — `COOP_REPO` retired; the override is code-only and takes the disk's spelling (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-11 — merge's conflict listing turns `diff.autoRefreshIndex` off too (task
   2026-12-11-keep-the-remaining-fork-git-reads-and-listings-f); it was the last work-tree diff of a
   fork without it.

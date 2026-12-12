@@ -421,7 +421,7 @@ func executeProviderLiveChild(target agents.Target, workflow, stage, sessionID, 
 		result.Status, result.ReasonCode = liveprovider.StatusSkipped, reason
 		return result
 	}
-	cfg, err := config.Load()
+	cfg, err := loadLiveChildConfig()
 	if err != nil {
 		return harnessFail(false, "config")
 	}
@@ -626,6 +626,17 @@ func executeProviderLiveChild(target agents.Target, workflow, stage, sessionID, 
 // running a brokered API key — and only to launch behind the qualification a
 // human already made on this machine. The parent itself keeps its own state.
 func hostStateHome() string { return teststate.DeveloperStateHome() }
+
+// loadLiveChildConfig reads a clean child's configuration. The parent starts the child in the
+// layout's repository, and Coop works on the project of the folder it runs from.
+func loadLiveChildConfig() (*config.Config, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	cfg.RepoOverride, err = os.Getwd()
+	return cfg, err
+}
 
 func liveCIDArgs(rt runtime.Runtime, cidDir, phase string) []string {
 	if !rt.SupportsCIDFile() {

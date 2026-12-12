@@ -204,7 +204,7 @@ func TestContextRefusesARepeatedTask(t *testing.T) {
 	}
 }
 
-// A COOP_REPO naming a link resolves to the folder it points to, while the shell's working
+// A project named through a link resolves to the folder it points to, while the shell's working
 // directory keeps the link's spelling; the subproject the shell is in still leads the scope.
 func TestContextScopeFindsTheSubprojectThroughALinkedRepo(t *testing.T) {
 	repo, a := contextTaskFixture(t, "", "")

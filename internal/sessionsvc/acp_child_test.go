@@ -83,7 +83,7 @@ func TestARepositoryReadOnlySessionLaunchesItsForkWithAPrivateOutputRoot(t *test
 	if want := []string{"fork", "fork", "acp", "claude@work"}; !slices.Equal(*argv, want) {
 		t.Fatalf("read-only child argv = %q, want %q", *argv, want)
 	}
-	if env := readFile(t, fixture.envLog); !strings.Contains(env, "ro=1 authority=") || !strings.Contains(env, "repo="+fixture.repo+" ") {
+	if env := readFile(t, fixture.envLog); !strings.Contains(env, "ro=1 authority=") || !strings.Contains(env, "repo="+realPath(t, fixture.repo)+" ") {
 		t.Fatalf("read-only child environment = %q", env)
 	}
 	private := filepath.Join(filepath.Dir(filepath.Dir(fixture.private)), "output", fixture.session.ID)

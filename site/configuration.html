@@ -127,6 +127,9 @@
 <p>co:op reads its settings from environment variables, from <code>~/.config/coop/coop.conf</code> and from the
 committed <code>.agent/project.yaml</code>. The <a href="https://coop.dryga.com/docs.html#config">overview</a>
 lists the settings you&#39;re most likely to change.</p>
+<p>co:op works on the project of the folder you run it from: the nearest folder at or above it with
+<code>.git</code>, or the folder itself outside a repository. It refuses your home folder and the folders
+above it. To work on another project, <code>cd</code> to its folder first.</p>
 </section><section class="doc-section reference-section" id="environment-variables"><h2>Environment variables</h2>
 <p>Set these in your shell or in <a href="#coopconf"><code>coop.conf</code></a>:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Environment variables code example" tabindex="0"><code class="language-bash">export COOP_CPUS=4            # every command in this shell
@@ -163,11 +166,6 @@ rejects any other value.</p>
 <td><code>COOP_<wbr/>BASE_<wbr/>IMAGE</code></td>
 <td><code>coop-box</code></td>
 <td>The shared base image. <code>coop-box</code> selects co:op&#39;s own image, tagged <code>coop-box:&lt;definition&gt;</code> for each box definition.</td>
-</tr>
-<tr>
-<td><code>COOP_<wbr/>REPO</code></td>
-<td>the nearest folder with <code>.git</code></td>
-<td>Sets the project folder instead of detecting it from the current directory. co:op follows symlinks, but refuses one that leads to your home folder or above it. With this unset outside a repository, the current folder is the project, unless that is your home folder or above it, which co:op refuses. With this set to your home folder, commands such as <code>coop tasks</code> work, but no box starts there.</td>
 </tr>
 <tr>
 <td><code>COOP_<wbr/>WORKDIR</code></td>

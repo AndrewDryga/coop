@@ -330,7 +330,7 @@ func probeReason(errOut string, runErr error, fallback string) string {
 	return sentence(strings.TrimSpace(why[strings.LastIndex(why, "\n")+1:]))
 }
 
-// doctorProject is the project whose image and boxes doctor looks at: COOP_REPO's, else the Git
+// doctorProject is the project whose image and boxes doctor looks at: the override's, else the Git
 // repository around the working folder. Doctor attacks its own fixture, so it needs no project:
 // outside one, or in a folder Coop refuses as one, such as a home folder that is a repository, it
 // checks the shared image, and withoutProject says why it looked at no project's boxes.

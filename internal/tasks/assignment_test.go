@@ -448,10 +448,10 @@ func TestForkCandidateFinalizesExactCanonicalTask(t *testing.T) {
 	}
 }
 
-// A fork that took its task while COOP_REPO reached the project through a link in a folder above
-// it recorded the link's spelling of the queue and projection. Coop now names the project by its
-// real path, and that fork still resumes, merges, lands and can be removed; a queue or projection
-// recorded under another folder is still refused.
+// A fork that took its task while the retired COOP_REPO reached the project through a link in a
+// folder above it recorded the link's spelling of the queue and projection. Coop now names the
+// project by its real path, and that fork still resumes, merges, lands and can be removed; a queue
+// or projection recorded under another folder is still refused.
 func TestForkAssignedThroughAParentLinkStillResumesAndLands(t *testing.T) {
 	top, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

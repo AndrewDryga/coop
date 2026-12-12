@@ -5130,7 +5130,7 @@ type blockedAuditRebaseFixture struct {
 	git                           func(...string)
 }
 
-// With COOP_REPO=~ the home folder is the project. Every queue coop aggregates there — the
+// When the home folder is the project, every queue coop aggregates there — the
 // project's own, a member's, a --tasks folder — has the audit read history from the project
 // folder, whose own .git a trusted git view takes without the climb it refuses at the home folder:
 // from each, an interrupted unblock finishes and the reopened task then completes.

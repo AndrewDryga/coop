@@ -232,7 +232,7 @@ func TestBoxWaitIsSilentWhenTheBoxCanStart(t *testing.T) {
 // coop build builds the checkout it runs in, so a fork's editor session says to run the command its
 // build miss names: the fork's own.
 func TestBoxWaitSaysTheBuildCommandItsMissNames(t *testing.T) {
-	command := "COOP_REPO=/private/coop-forks/review coop build --egress filtered"
+	command := "cd /private/coop-forks/review && coop build --egress filtered"
 	waits := &box.ProjectBuildRequired{Dockerfile: ".agent/Dockerfile", Reason: "project build inputs or settings changed", Command: command}
 	approved := &box.ProjectBuildRequired{Dockerfile: ".agent/Dockerfile", Reason: "the image is missing", Approved: true, Command: command}
 	refused := &box.ProjectBuildRequired{Dockerfile: ".agent/Dockerfile", Reason: ".dockerignore is a symbolic link. Replace it with the file it points to", Refused: true, Command: command}

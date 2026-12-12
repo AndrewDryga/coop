@@ -2099,13 +2099,12 @@ func taskForkName(root string, item Item) string {
 // forkResumeNote tells a person who answered a fork's decision how the fork goes on: its loop picks
 // the task up by itself, and a stopped loop resumes with the board's restart command. The person
 // types that command in the folder they are in, so outside the project, in the fork's own checkout
-// say, it names the project with COOP_REPO.
+// say, it starts with a cd to the project.
 func forkResumeNote(project, fork string) string {
 	restart := "coop fork " + fork + " --loop -d"
-	if here, ok, _ := box.FindRepo(); project != "" && (!ok || !box.SameFolder(here, project)) {
-		if word, ok := ui.ShellWord(project); ok {
-			restart = "COOP_REPO=" + word + " " + restart
-		}
+	if project != "" {
+		here, _, _ := box.FindRepo() // "" outside a project
+		restart = box.CommandIn(here, project, restart)
 	}
 	return "Fork " + fork + " picks it up on its next pass. If its loop has stopped, resume it: " + restart
 }

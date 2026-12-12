@@ -1,9 +1,9 @@
 ---
 name: secret-shadow-walk
-description: every launch walks the whole checkout from a real-folder root (a linked root and a link to home are refused, though a box that writes the root's parent can still swap it), gitignored task folders included, to hide secrets; its cost grows with local clutter, so the decider remembers directory verdicts, lstats for .coopignore and pre-filters its globs; the .coopignore files above the repository, short of home, apply too
+description: every launch walks the whole checkout from a real-folder root (a linked root is refused, though a box that writes the root's parent can still swap it), gitignored task folders included, to hide secrets; its cost grows with local clutter, so the decider remembers directory verdicts, lstats for .coopignore and pre-filters its globs; the .coopignore files above the repository, short of home, apply too
 subsystem: box
 sources: [internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, tools/lifecyclebench]
-updated: 2026-11-29
+updated: 2026-12-12
 ---
 
 The mount backend uses `box.ComputeMounts`; qualified eBPF launches capture the same semantic
@@ -36,23 +36,17 @@ the new record names at another path (a hard link to a file this walk hid), at i
 
 **The root must be a real folder.** `filepath.WalkDir` lstats its root and never follows a link,
 so a repository path that is itself a link was walked as one entry and bound whole: no decoy, no
-`.coopignore`, every secret readable in the box. A `COOP_REPO` naming a link did exactly that
-until 2026-10-16. `box.ResolveRepo` now follows a linked override to its folder (an unresolvable one
-is kept as given), and `ComputeMounts` refuses a root that is still a link or a file. For the walk,
+`.coopignore`, every secret readable in the box. A `COOP_REPO` (retired since) naming a link did
+exactly that until 2026-10-16. `box.ResolveRepo` follows a linked override, which only Coop's own
+code sets now, to its folder (an unresolvable one is kept as given), and `ComputeMounts` refuses a
+root that is still a link or a file. For the walk,
 a link in a parent folder (macOS `/var` → `/private/var`) is harmless: only the last component
 decides. `TestRunHidesTheSecretsOfALinkedRepository` launches through a linked override and checks
 both.
 
-**A link may not lead to the home folder.** `ResolveRepo` refuses an override that a link, in its
-last part or an earlier one, takes to the home folder or a folder above it (`HomeOrAbove`).
-Otherwise a box that can write the folder above a nested checkout could swap it for a link to
-`$HOME`, and the next launch would mount every file you own with only the decoys hiding anything.
-An override spelled as `HOME` spells the home folder, or as a folder above it, is still taken when
-a link in that spelling changes its path (macOS `/var`, `/home` on some Linux systems); one that
-reaches the home folder through any other link is refused.
-`TestResolveRepoRefusesALinkToTheHomeFolder` covers both.
-
-"Above" counts every path to the home folder, not only its real one: `HomeOrAbove` also walks up
+**The home folder or above it.** `FindRepo` never climbs to a repository there, and the
+working-directory fallback refuses one (`ErrHomeProject`). "Above" counts every path to the home
+folder, not only its real one: `HomeOrAbove` also walks up
 the paths a second mount gives. On macOS that is the mount point of each volume holding home's
 real path or a folder above it, followed by that path, through real folders, so the data volume
 counts (`/System/Volumes/Data`, `/System/Volumes` and `/System`) for a home under `/Users` and for
@@ -74,15 +68,14 @@ check the root by path, and the runtime binds that path later: Coop hands `docke
 never a folder it holds open, so nothing binds what was checked. A box that can write the folder
 above the root, as one working in a project can for a repository nested in it, a
 `.claude/worktrees/*` checkout or a task's `tmp/` clone, can swap the root for a link just after
-the walk, and the runtime binds whatever the path names then. Before a launch it can also swap the
-override for a link to any other folder, `~/.config` say, which then mounts read-write with only
-the decoys hiding anything. That is an escape, not a leak: the next box can write
-`coop/coop.conf` there with `COOP_RUN_ARGS=-v /:/host`, and the launch after it gets the host's
-root. Backlog item 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent holds the decision.
-The working-directory fallback does not take the home folder: a shell that entered the swapped
-folder through its link has the home folder as its kernel working directory, and with no `.git` at
-or above it `ResolveRepo` refuses it as home or above (`ErrHomeProject`). The parent-writable gap
-above still holds for any other folder.
+the walk, and the runtime binds whatever the path names then. Coop no longer reads `COOP_REPO`, a
+path it looked up again on every run, which a box could swap for a link to any other folder,
+`~/.config` say, before the next launch (task
+2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent). A shell that enters such a swapped
+folder has the folder the link leads to as its kernel working directory: with no `.git` at or
+above it the working-directory fallback uses that folder, unless it is the home folder or above
+(`ErrHomeProject`), and a launch still refuses one that is or holds Coop's settings or state
+(`CheckCoopFolders`).
 
 **Cost follows local clutter, not the repo.** On 2026-10-04 this checkout held 44k files in 12k
 directories, 41k of them under `.agent/tasks`. The walk took 4.1 s, while a clean clone of the same
@@ -167,7 +160,7 @@ publication refuses; a preset file under it fails naming the .coopignore, not th
 in `coop presets` too.
 
 The prefix keeps the spelling of the repository path it was given. FindRepo uses the disk's own
-spelling, and since 2026-10-19 ResolveRepo gives a `COOP_REPO` typed in another case the disk's
+spelling, and since 2026-10-19 ResolveRepo gives an override typed in another case the disk's
 spelling too (`fsidentity.StoredPath`), so a wildcard path rule from a folder above
 (`app/config/*.yml`) matches either way. A caller that builds a repository path itself in another
 case still gets its prefix in that case; base patterns, and the final name of a literal path rule,
@@ -186,6 +179,9 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+- 2026-12-12 — `COOP_REPO` retired, so no saved path is looked up again on every run; the override
+  is code-only and its link-to-home refusal went with it (task
+  2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task
   2026-11-29-rename-coop-check-secrets-to-coop-secrets-find).
 - 2026-11-17 — remembered entries carry a proof (inode generation, else size and mtime) so a reused inode number no longer hides an ordinary file (audit B1-2/B2-2, owner decision A with B fallback).

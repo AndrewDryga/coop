@@ -4,6 +4,10 @@ co:op reads its settings from environment variables, from `~/.config/coop/coop.c
 committed `.agent/project.yaml`. The [overview](https://coop.dryga.com/docs.html#config)
 lists the settings you're most likely to change.
 
+co:op works on the project of the folder you run it from: the nearest folder at or above it with
+`.git`, or the folder itself outside a repository. It refuses your home folder and the folders
+above it. To work on another project, `cd` to its folder first.
+
 ## Environment variables
 
 Set these in your shell or in [`coop.conf`](#coopconf):
@@ -24,7 +28,6 @@ rejects any other value.
 | `COOP_RUNTIME` | auto (Docker preferred) | The container runtime: `docker` or `container`. |
 | `COOP_IMAGE` | auto | Runs boxes from this image, skipping `.agent/Dockerfile` detection. co:op never builds or replaces it, so pull or build it yourself. With it set, `coop build` and every automatic build refuse, and no filtered box starts. |
 | `COOP_BASE_IMAGE` | `coop-box` | The shared base image. `coop-box` selects co:op's own image, tagged `coop-box:<definition>` for each box definition. |
-| `COOP_REPO` | the nearest folder with `.git` | Sets the project folder instead of detecting it from the current directory. co:op follows symlinks, but refuses one that leads to your home folder or above it. With this unset outside a repository, the current folder is the project, unless that is your home folder or above it, which co:op refuses. With this set to your home folder, commands such as `coop tasks` work, but no box starts there. |
 | `COOP_WORKDIR` | the repo's real path | Where the repo mounts in the box, as an absolute path. |
 | `COOP_HOME_IN_BOX` | `/home/node` | The box's home folder, where provider folders and instructions mount. |
 | `COOP_RUN_ARGS` | unset | Extra arguments for the container runtime. A filtered box accepts only bind mounts, `-e KEY=VALUE` and `--label KEY=VALUE`. |

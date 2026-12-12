@@ -397,7 +397,7 @@ func executeProviderConsultLiveChild(
 	delegate bool,
 ) []liveprovider.ProviderResult {
 	results := consultLiveResultSkeleton(targets)
-	cfg, err := config.Load()
+	cfg, err := loadLiveChildConfig()
 	if err != nil {
 		return failedConsultLiveResults(targets, liveprovider.ReasonHarnessFailed, "config")
 	}
@@ -769,8 +769,8 @@ func validateConsultLiveChildControls(marker, resultFile, attemptDir, supervisor
 	if !liveprovider.ValidIdentifier(marker) || !liveprovider.ValidIdentifier(supervisor) {
 		return errors.New("invalid identifier")
 	}
-	repo := filepath.Clean(os.Getenv("COOP_REPO"))
-	if !filepath.IsAbs(repo) {
+	repo, err := os.Getwd() // the child runs in the layout's repository
+	if err != nil || !filepath.IsAbs(repo) {
 		return errors.New("invalid repository")
 	}
 	root := filepath.Dir(repo)
@@ -879,7 +879,7 @@ func TestProviderConsultLiveContract(t *testing.T) {
 	if args := consultLiveCIDArgs(docker, cidDir, "edge-grok-claude", nil); len(args) != 2 || args[0] != "--cidfile" {
 		t.Fatalf("open peer launch lost its owned cidfile: %v", args)
 	}
-	t.Setenv("COOP_REPO", layout.Repo)
+	t.Chdir(layout.Repo)
 	if err := validateConsultLiveChildControls(marker, filepath.Join(layout.State, "consult-result.json"), attemptDir, "consult-live-1", cidDir); err != nil {
 		t.Fatalf("valid child controls rejected: %v", err)
 	}

@@ -339,7 +339,6 @@ func TestProviderScriptedForkSessionProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		secondEnv := replaceProcessEnv(override.env, "COOP_PROVIDER_FIXTURE_SCENARIO", secondScenarioPath)
-		secondEnv = replaceProcessEnv(secondEnv, "COOP_REPO", secondRepo)
 		contenderCtx, contenderCancel := context.WithTimeout(context.Background(), wait.Deadline)
 		contended := procharness.Run(contenderCtx, procharness.Command{
 			Path: override.coopBin, Args: []string{"fork", "overlap-b", target},

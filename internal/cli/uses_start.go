@@ -44,7 +44,6 @@ func producerUpCommand(path string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	cmd.Dir = path
-	cmd.Env = append(os.Environ(), "COOP_REPO="+path)
 	return cmd, nil
 }
 
@@ -242,7 +241,6 @@ func (a *app) stopStartedProducers(repo string) error {
 			continue
 		}
 		down.Dir = producer.Path
-		down.Env = append(os.Environ(), "COOP_REPO="+producer.Path)
 		down.Stdout, down.Stderr = os.Stderr, os.Stderr
 		if err := down.Run(); err != nil {
 			errs = append(errs, fmt.Errorf("uses.%s: Coop could not stop the services in %s: %w", producer.Name, producer.Path, err))

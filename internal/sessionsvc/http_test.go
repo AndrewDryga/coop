@@ -1747,7 +1747,7 @@ func TestSessionChildKeepsCoopHome(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "coop")
 	t.Setenv("COOP_HOME", home)
 	t.Setenv("COOP_EGRESS", "open")
-	env := sessionACPChildEnvironment(t.TempDir(), nil, false, t.TempDir(), "run", &config.Config{}, "")
+	env := sessionACPChildEnvironment(nil, false, t.TempDir(), "run", &config.Config{}, "")
 	if !slices.Contains(env, "COOP_HOME="+home) {
 		t.Errorf("COOP_HOME did not reach the child: %q", env)
 	}

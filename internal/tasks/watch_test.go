@@ -298,14 +298,16 @@ func TestTaskWatchEdgeCaseRows(t *testing.T) {
 			[]string{"  ✕ " + title, "    0/3 · codex in fork sweep-b · the box image is missing", "    to resume, run: coop fork sweep-b --loop -d"}},
 		{"fork loop refused, reason recorded",
 			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentPaused, agent: "codex", stopReason: "this project asks for unrestricted internet access, which has not been approved",
-				approve: "COOP_REPO=/work/app-forks/sweep-b coop approve"}, "Stopped (1)",
-			[]string{"  ✕ " + title, "    0/3 · codex in fork sweep-b · network access not approved", "    to fix, run: COOP_REPO=/work/app-forks/sweep-b coop approve, then coop fork sweep-b --loop -d"}},
+				approve: "cd /work/app-forks/sweep-b && coop approve", resume: "cd /work/app && coop fork sweep-b --loop -d"}, "Stopped (1)",
+			[]string{"  ✕ " + title, "    0/3 · codex in fork sweep-b · network access not approved",
+				"    to fix, run: cd /work/app-forks/sweep-b && coop approve, then cd /work/app && coop fork sweep-b --loop -d"}},
 		{"fork loop refused, its project box not built",
 			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentPaused, agent: "codex",
 				stopReason: "Codex cannot start because this project's .agent/Dockerfile is not ready: no explicit project build is recorded for this client image",
-				build:      "COOP_REPO=/work/app-forks/sweep-b coop build --egress filtered"}, "Stopped (1)",
+				build:      "cd /work/app-forks/sweep-b && coop build --egress filtered", resume: "cd /work/app && coop fork sweep-b --loop -d"}, "Stopped (1)",
 			[]string{"  ✕ " + title, "    0/3 · codex in fork sweep-b · project box needs a build",
-				"    to fix, run: COOP_REPO=/work/app-forks/sweep-b coop build --egress filtered, then coop fork sweep-b --loop -d"}},
+				"    to fix, run: cd /work/app-forks/sweep-b && coop build --egress filtered",
+				"    then cd /work/app && coop fork sweep-b --loop -d"}},
 		{"fork loop refused, its project build refused",
 			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentPaused, agent: "codex",
 				stopReason: "Codex cannot start because Coop refused the last build of this project's box: .agent/Dockerfile is a symbolic link. Replace it with the file it points to"}, "Stopped (1)",
@@ -1356,9 +1358,10 @@ func TestTaskWatchShowsAForksRecordedLoopFailure(t *testing.T) {
 	if got := loopError(); got != refusal {
 		t.Errorf("--json loop_error = %q, want %q", got, refusal)
 	}
-	// A fork's approvals are its own, so the fix approves the fork's checkout, from the project.
+	// A fork's approvals are its own, so the fix approves the fork's checkout, then goes back to the
+	// project to restart the fork's loop.
 	if out := watch(false); !strings.Contains(out, " in fork sweep-a · network access not approved\n") ||
-		!strings.Contains(out, "COOP_REPO="+workspace+" coop approve") || !strings.Contains(out, "then coop fork sweep-a --loop -d\n") {
+		!strings.Contains(out, "cd "+workspace+" && coop approve") || !strings.Contains(out, "cd "+repo+" && coop fork sweep-a --loop -d\n") {
 		t.Errorf("the stopped fork's row:\n%s", out)
 	}
 	worker := forkspace.WorkerState{Pid: os.Getpid(), Token: processidentity.StartToken(os.Getpid()), Generation: identity.Generation}

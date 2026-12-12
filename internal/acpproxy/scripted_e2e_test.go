@@ -854,8 +854,8 @@ func containsAll(s string, parts []string) bool {
 	return true
 }
 
-// scriptedTempDir is t.TempDir by its real path. Coop follows a linked COOP_REPO to the folder it
-// names, so a script expecting the repository's path must spell it the same way, and macOS keeps
+// scriptedTempDir is t.TempDir by its real path. Coop names the project by the folder a link leads
+// to, so a script expecting the repository's path must spell it the same way, and macOS keeps
 // temp folders under /var, a link to /private/var.
 func scriptedTempDir(t *testing.T) string {
 	t.Helper()
@@ -903,7 +903,6 @@ func startScriptedACPArgs(t *testing.T, coopBin, fixtureBin, repo, tmp, plan str
 		"XDG_STATE_HOME":         filepath.Join(tmp, "xdg-state"),
 		"COOP_CONF":              conf,
 		"COOP_CONFIG_DIR":        configDir,
-		"COOP_REPO":              repo,
 		"COOP_RUNTIME":           fixtureBin,
 		"COOP_IMAGE":             "fixture-image",
 		"COOP_HOMES":             "1",
@@ -930,7 +929,7 @@ func startScriptedACPArgs(t *testing.T, coopBin, fixtureBin, repo, tmp, plan str
 	if err := os.WriteFile(reapMarker, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd.Env = testEnv(os.Environ(), values)
+	cmd.Dir, cmd.Env = repo, testEnv(os.Environ(), values)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stderr := &lockedBuffer{}
 	cmd.Stderr = stderr

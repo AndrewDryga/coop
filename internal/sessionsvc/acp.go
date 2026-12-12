@@ -2214,8 +2214,7 @@ func (r *sessionTurnRunner) startChildWithRunID(ctx context.Context, bound sessi
 		return nil, errors.Join(acpFailure(sessionACPProcessError, "session job resources are unavailable"), err)
 	}
 	env := append(sessionACPChildEnvironment(
-		bound.Repository, bound.Companions, bound.RepositoryReadOnly, privateRoot, runID,
-		launchCfg, r.rt.Name,
+		bound.Companions, bound.RepositoryReadOnly, privateRoot, runID, launchCfg, r.rt.Name,
 	), network...)
 	if r.store == nil || r.store.ID() == "" {
 		return nil, acpFailure(sessionACPProcessError, "session store ownership is unavailable")
@@ -2272,7 +2271,9 @@ func (r *sessionTurnRunner) startChildWithRunID(ctx context.Context, bound sessi
 	if cmd == nil {
 		return nil, acpFailure(sessionACPProcessError, "Coop child could not be constructed")
 	}
-	cmd.Env = env
+	// The child works on the project of the folder it runs in: the session's repository, whose fork
+	// it opens.
+	cmd.Dir, cmd.Env = bound.Repository, env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := ctx.Err(); err != nil {
 		return nil, classifyContextFailure(err)
@@ -2344,7 +2345,6 @@ func sessionACPMCPServerParam(servers []map[string]any) any {
 }
 
 func sessionACPChildEnvironment(
-	repo string,
 	companions []session.CompanionRepository,
 	repositoryReadOnly bool,
 	privateRoot, runID string,
@@ -2368,7 +2368,6 @@ func sessionACPChildEnvironment(
 		env = append(env, item)
 	}
 	env = append(env,
-		"COOP_REPO="+repo,
 		"COOP_CONFIG_DIR="+privateRoot,
 		"COOP_CONF="+filepath.Join(privateRoot, ".coop-conf-disabled"),
 		"COOP_HOMES=1",

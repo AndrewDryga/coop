@@ -227,8 +227,8 @@ func TaskQueues(cfg *config.Config, repo string, flags []string) ([]string, erro
 	for _, g := range given {
 		rel := g
 		if filepath.IsAbs(g) {
-			// By folder: a COOP_TASKS written through the link a COOP_REPO names still lies in the
-			// folder ResolveRepo followed that link to.
+			// By folder: a COOP_TASKS written through a link to the project still lies in the
+			// folder ResolveRepo named, which never holds a link.
 			r, err := box.RepoRelative(repo, g)
 			if err != nil {
 				return nil, err
@@ -517,7 +517,7 @@ func tasksAddInQueue(repo, project, rel string, args []string) (int, error) {
 	return tasksFolderAddWithProject(filepath.Join(repo, rel), args, StateTodo, "tasks add", project)
 }
 
-// projectFolder is the project task commands work in: COOP_REPO when it is set, else the Git
+// projectFolder is the project task commands work in: the override Coop's own code set, else the Git
 // repository holding the working folder, or "" when there is neither. ResolveRepo falls back to the
 // working folder, but a queue there holds tasks no project owns, so the task commands refuse it,
 // one that exists as well as a new one: `coop tasks add` in ~/Downloads must not start a queue, and

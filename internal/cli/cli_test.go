@@ -125,8 +125,8 @@ func TestMainRejectsInvalidConfigBeforeRuntime(t *testing.T) {
 }
 
 // A box never starts on the home folder: coop run, shell, acp, loop and an agent each refuse it with
-// one message before any runtime call, whether COOP_REPO names it, a link in COOP_REPO leads there or
-// the working folder is it. A command that only reads the project still takes COOP_REPO=~.
+// one message before any runtime call, whether the shell is in the home folder or entered it through
+// a link.
 func TestBoxLaunchesRefuseTheHomeFolderBeforeRuntime(t *testing.T) {
 	t.Setenv("COOP_NO_UPDATE_CHECK", "1")
 	home := t.TempDir()
@@ -146,15 +146,11 @@ func TestBoxLaunchesRefuseTheHomeFolderBeforeRuntime(t *testing.T) {
 	}
 	t.Setenv("COOP_CONF", conf)
 	t.Setenv("COOP_RUNTIME", runtime)
-	for _, route := range []struct{ name, repo, want string }{
-		{"COOP_REPO=~", home, "Coop never starts a box there"},
-		{"a link to ~ in COOP_REPO", link, "leads through a link to"},
-		{"the working folder ~", "", "Coop never uses one of those as a project"},
+	for _, route := range []struct{ name, folder string }{
+		{"the working folder ~", home},
+		{"a link to ~", link},
 	} {
-		t.Setenv("COOP_REPO", route.repo)
-		if route.repo == "" {
-			t.Chdir(home)
-		}
+		t.Chdir(route.folder)
 		for _, argv := range [][]string{{"run", "--", "true"}, {"shell"}, {"acp", "claude"}, {"loop", "claude"}, {"claude"}} {
 			command := "coop " + strings.Join(argv, " ")
 			stderr := captureStderr(t, func() {
@@ -162,20 +158,68 @@ func TestBoxLaunchesRefuseTheHomeFolderBeforeRuntime(t *testing.T) {
 					t.Errorf("%s: %s exit = %d, want 1", route.name, command, code)
 				}
 			})
-			if !strings.Contains(stderr, "home folder") || !strings.Contains(stderr, route.want) || strings.Count(stderr, "✗") != 1 {
-				t.Errorf("%s: %s said %q, want one refusal saying %q", route.name, command, stderr, route.want)
+			if want := "Coop never uses one of those as a project"; !strings.Contains(stderr, "home folder") ||
+				!strings.Contains(stderr, want) || strings.Count(stderr, "✗") != 1 {
+				t.Errorf("%s: %s said %q, want one refusal saying %q", route.name, command, stderr, want)
 			}
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {
 				t.Fatalf("%s: %s reached the runtime (marker: %v)", route.name, command, err)
 			}
 		}
 	}
-	t.Setenv("COOP_REPO", home)
+}
+
+// COOP_REPO is no longer read. A shell that still sets it gets one refusal, before any runtime call,
+// that names the command to run from the project's folder instead, even when it names the folder
+// coop runs in, so no setup keeps depending on it. The version still prints.
+func TestMainRefusesCOOPREPO(t *testing.T) {
+	t.Setenv("COOP_NO_UPDATE_CHECK", "1")
+	conf := filepath.Join(t.TempDir(), "coop.conf")
+	if err := os.WriteFile(conf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "runtime-called")
+	runtime := filepath.Join(t.TempDir(), "runtime")
+	if err := os.WriteFile(runtime, []byte("#!/bin/sh\n: > \""+marker+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COOP_CONF", conf)
+	t.Setenv("COOP_RUNTIME", runtime)
+	here, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(here)
+	for _, tc := range []struct {
+		name, repo string
+		argv       []string
+		want       string
+	}{
+		{"another folder", "/work/my app", []string{"tasks", "add", "Read the notes"},
+			"unset COOP_REPO && cd '/work/my app' && coop tasks add 'Read the notes'"},
+		{"this folder", here, []string{"run", "--", "true"}, "unset COOP_REPO && cd " + here + " && coop run -- true"},
+	} {
+		t.Setenv("COOP_REPO", tc.repo)
+		var code int
+		stderr := captureStderr(t, func() { code = Main(tc.argv) })
+		if code != 1 || !strings.Contains(stderr, "✗ COOP_REPO is no longer read\n") ||
+			!strings.Contains(stderr, "Coop works on the project of the folder it runs from.") ||
+			!strings.Contains(stderr, "Run coop from the project folder:") || !strings.Contains(stderr, tc.want+"\n") ||
+			strings.Count(stderr, "✗") != 1 {
+			t.Errorf("%s: exit %d, said %q; want one refusal naming %q", tc.name, code, stderr, tc.want)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("a refused command reached the runtime (marker: %v)", err)
+	}
+	if added, _ := filepath.Glob(filepath.Join(here, ".agent", "tasks", "*", "*")); len(added) != 0 {
+		t.Errorf("a refused command wrote tasks: %v", added)
+	}
+	t.Setenv("COOP_REPO", "/work/app")
 	var code int
-	captureStderr(t, func() { code = Main([]string{"tasks", "add", "Read the notes"}) })
-	added, _ := filepath.Glob(filepath.Join(home, ".agent", "tasks", "00_todo", "*-read-the-notes", "task.md"))
-	if code != 0 || len(added) != 1 {
-		t.Errorf("coop tasks add with COOP_REPO=~ = %d, added %v; want the task in the home folder's queue", code, added)
+	out := captureStdout(t, func() { code = Main([]string{"--version"}) })
+	if code != 0 || !strings.Contains(out, "coop") {
+		t.Errorf("coop --version with COOP_REPO set = %d, %q; want the version", code, out)
 	}
 }
 
@@ -220,7 +264,7 @@ func TestBoxLaunchesRefuseAProjectThatHoldsCoopsFolders(t *testing.T) {
 		{stateHome, "This folder holds Coop's state folder, " + filepath.Join(stateHome, "coop") + "."},
 		{dotfiles, "This folder holds Coop's settings file, " + conf + "."},
 	} {
-		t.Setenv("COOP_REPO", folder.repo)
+		t.Chdir(folder.repo)
 		for _, argv := range [][]string{{"run", "--", "true"}, {"shell"}, {"acp", "claude"}, {"loop", "claude"}, {"claude"}, {"fork", "feature", "claude"}, {"up"}} {
 			command := "coop " + strings.Join(argv, " ")
 			stderr := captureStderr(t, func() {
@@ -252,12 +296,13 @@ func TestBoxLaunchesRefuseAProjectThatHoldsCoopsFolders(t *testing.T) {
 	if _, _, err := a.resolveLaunchImage(); err == nil || !strings.Contains(err.Error(), "This folder holds Coop's state folder") {
 		t.Errorf("resolveLaunchImage in %s = %v; want the refusal", stateHome, err)
 	}
-	t.Setenv("COOP_REPO", configHome)
+	gitInit(t, configHome) // a dotfiles repository at ~/.config
+	t.Chdir(configHome)
 	var code int
 	captureStderr(t, func() { code = Main([]string{"tasks", "add", "Read the notes"}) })
 	added, _ := filepath.Glob(filepath.Join(configHome, ".agent", "tasks", "00_todo", "*-read-the-notes", "task.md"))
 	if code != 0 || len(added) != 1 {
-		t.Errorf("coop tasks add with COOP_REPO=%s = %d, added %v; want the task in that folder's queue", configHome, code, added)
+		t.Errorf("coop tasks add in %s = %d, added %v; want the task in that folder's queue", configHome, code, added)
 	}
 }
 

@@ -427,7 +427,7 @@ func TestAdmitNetworkNamesTheCheckoutToApproveFromAnotherProject(t *testing.T) {
 	}
 	writeCopyFixture(t, filepath.Join(fork, ".agent", "project.yaml"), projectRuleYAML)
 	_, err = admitFixture(t, cfg, fork, NetworkAdmission{})
-	want := "\n\n  Review it: COOP_REPO='" + fork + "' coop approve"
+	want := "\n\n  Review it: cd '" + fork + "' && coop approve"
 	if err == nil || !strings.HasSuffix(err.Error(), want) {
 		t.Fatalf("admission from %s = %v, want the review command for the fork, ending %q", repo, err, want)
 	}
@@ -440,7 +440,7 @@ func TestAdmitNetworkNamesTheCheckoutToApproveFromAnotherProject(t *testing.T) {
 			t.Errorf("ApproveCommand(%q, the same checkout) = %q, want plain coop approve", here, got)
 		}
 	}
-	if got := ApproveCommand("", repo); got != "COOP_REPO="+repo+" coop approve" {
+	if got := ApproveCommand("", repo); got != "cd "+repo+" && coop approve" {
 		t.Errorf("ApproveCommand outside any project = %q, want the checkout named", got)
 	}
 }

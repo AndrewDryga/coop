@@ -76,10 +76,10 @@ func TestProjectSnapshotIncludesExternalCanonicalQueueAndExactSandbox(t *testing
 	}
 }
 
-// A fork that took its task while COOP_REPO reached the project through a link above it recorded
-// the queue in that spelling, and a fork made after the update records the real one. The snapshot
-// behind coop tasks watch and coop fork ls still reads that queue once, lists each task once and
-// finds both owners in their reverse index.
+// A fork that took its task while the retired COOP_REPO reached the project through a link above it
+// recorded the queue in that spelling, and a fork made after the update records the real one. The
+// snapshot behind coop tasks watch and coop fork ls still reads that queue once, lists each task
+// once and finds both owners in their reverse index.
 func TestProjectSnapshotKeysQueuesByFolder(t *testing.T) {
 	top, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

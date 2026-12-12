@@ -329,7 +329,7 @@ func taskIDDuplicates(hosts []string, requireLive bool) ([]string, error) {
 // the project folder the caller resolved — the same history the record was captured from. Read from
 // a queue folder instead (a member's .agent/tasks, a --tasks queue), git searches upward for the
 // repository, and a trusted git view refuses a search that reaches the home folder, as it does when
-// the home folder itself is the project (COOP_REPO=~). No project means no history: the audit
+// the home folder itself is the project. No project means no history: the audit
 // refuses rather than let `git -C ""` read whatever repository holds the working directory.
 func auditHistory(project string) (repo, head string) {
 	if project == "" {

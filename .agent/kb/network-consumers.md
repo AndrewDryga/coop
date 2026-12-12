@@ -3,7 +3,7 @@ name: network-consumers
 description: how the loop, direct/ACP runs and remote sessions consume one frozen network capture per box, and which surface reads which evidence
 subsystem: networking
 sources: [internal/networkstate/execution.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 Admission happens ONCE per unit of work and the resulting `*box.CapturedEgress` is passed down; a
@@ -36,7 +36,7 @@ build miss names the command that builds it for this process's person: `withBuil
 `ProjectBuildRequired.Command` to `BuildCommand(approvingProject(cfg), folder)`, the `ApproveCommand`
 rule, in `AdmitNetwork`, `EditorBoxReadiness` and the check, and the launch's last refusal in
 `filteredProjectImage` names it too, so a fork loop, an interactive fork and a fork editor session
-started from the parent all say `COOP_REPO=<fork> coop build --egress filtered`. `coop build` builds
+started from the parent all say `cd <fork> && coop build --egress filtered`. `coop build` builds
 the checkout it runs in. The capture never crosses to the worker, and the ordinary loop still fully
 admits each run before launching boxes, so neither check is a launch grant or a policy identity
 transfer. `box.Run` reloads project policy before its final capture check, so a future caller that
@@ -223,6 +223,7 @@ daemon's StartedAt evidence; the open path's plain client exit): the recorded ho
 number — never Ctrl-C inferred from 130.
 
 ## Changelog
+- 2026-12-12 — build misses for another checkout name `cd <fork> && coop build --egress filtered` (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-11 — `coop approve` is no longer TTY only: `--json` and `--digest <d> --yes` (the
   `coop approve` row).
 - 2026-11-30 — `coop net runs/inspect/blocked` read each run's SSH log and list open runs that used SSH

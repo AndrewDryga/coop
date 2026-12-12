@@ -287,7 +287,7 @@ func TestGitViewPopulatesANoCheckoutWorktree(t *testing.T) {
 // A box can delete the .git of a folder Coop runs git for, and the walk to the nearest .git then
 // climbs to the repository that holds the folder: host git would read and write a home folder
 // kept in Git. Views, integrity checks and observations refuse that before laying out anything.
-// The home folder itself, as a COOP_REPO may name it, keeps its repository, and a repository
+// The home folder itself, as an override may name it, keeps its repository, and a repository
 // below the home folder is still found from a folder inside it.
 func TestGitViewNeverClimbsToTheHomeRepository(t *testing.T) {
 	ctx := context.Background()
