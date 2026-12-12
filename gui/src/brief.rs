@@ -56,7 +56,13 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
     let _ = writeln!(out, "Queue: {todo} todo, {doing} in progress, {blocked} blocked, {done} done, {} in the backlog.", p.backlog.len());
     match w.runs.iter().find(|r| r.project == p.name && r.kind == RunKind::Loop) {
         Some(run) => {
-            let _ = writeln!(out, "Loop: running ({}){}{}.", run.target, if run.task.is_empty() { String::new() } else { format!(", on task {}", run.task) }, if run.step.is_empty() { String::new() } else { format!(", step {}", run.step) });
+            let _ = writeln!(
+                out,
+                "Loop: running ({}){}{}.",
+                run.target,
+                if run.task.is_empty() { String::new() } else { format!(", on task {}", run.task) },
+                if run.step.is_empty() { String::new() } else { format!(", step {}", run.step) }
+            );
         }
         None => out.push_str("Loop: not running.\n"),
     }
@@ -67,7 +73,14 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
         }
         let _ = writeln!(out, "\n{title}:");
         for t in tasks.iter().take(40) {
-            let _ = writeln!(out, "- {} — {}{}{}", t.id, t.title, t.worker.as_ref().map(|a| format!(" (worker: {a})")).unwrap_or_default(), t.fork.as_ref().map(|f| format!(" (fork: {f})")).unwrap_or_default());
+            let _ = writeln!(
+                out,
+                "- {} — {}{}{}",
+                t.id,
+                t.title,
+                t.worker.as_ref().map(|a| format!(" (worker: {a})")).unwrap_or_default(),
+                t.fork.as_ref().map(|f| format!(" (fork: {f})")).unwrap_or_default()
+            );
         }
         if tasks.len() > 40 {
             let _ = writeln!(out, "- and {} more", tasks.len() - 40);
@@ -94,7 +107,9 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
             }
             facts.push(match copies.iter().find(|(name, _)| *name == f.name).map(|(_, state)| *state) {
                 Some("current") => format!("its commits are in the branch `review/{}`, which is current", f.name),
-                Some("behind") => format!("the branch `review/{}` is behind the fork and is being refreshed now, so read it again in a moment", f.name),
+                Some("behind") => {
+                    format!("the branch `review/{}` is behind the fork and is being refreshed now, so read it again in a moment", f.name)
+                }
                 Some(_) => format!("the branch `review/{}` is being made now", f.name),
                 None => "its commits cannot be read from here".to_string(),
             });
@@ -105,14 +120,27 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
     if !runs.is_empty() {
         out.push_str("\nRunning boxes:\n");
         for r in runs {
-            let _ = writeln!(out, "- {} · {} · {}{}", r.id, r.name, r.agent, if r.last.is_empty() { String::new() } else { format!(" · {}", r.last) });
+            let _ = writeln!(
+                out,
+                "- {} · {} · {}{}",
+                r.id,
+                r.name,
+                r.agent,
+                if r.last.is_empty() { String::new() } else { format!(" · {}", r.last) }
+            );
         }
     }
     let needs: Vec<_> = w.needs.iter().filter(|n| n.project == p.name).collect();
     if !needs.is_empty() {
         out.push_str("\nWaiting for the person:\n");
         for n in needs {
-            let _ = writeln!(out, "- {}: {}{}", need_word(n.kind), n.title, if n.detail.is_empty() { String::new() } else { format!(" — {}", n.detail) });
+            let _ = writeln!(
+                out,
+                "- {}: {}{}",
+                need_word(n.kind),
+                n.title,
+                if n.detail.is_empty() { String::new() } else { format!(" — {}", n.detail) }
+            );
         }
     }
     let others: Vec<_> = w.projects.iter().filter(|o| o.name != p.name && o.worktree_of.is_empty()).collect();
@@ -121,9 +149,24 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
         for o in others {
             let [todo, doing, blocked, _] = o.counts;
             let looping = w.runs.iter().any(|r| r.project == o.name && r.kind == RunKind::Loop);
-            let _ = writeln!(out, "### {}\n\nQueue: {todo} todo, {doing} in progress, {blocked} blocked. Loop: {}.", o.name, if looping { "running" } else { "not running" });
+            let _ = writeln!(
+                out,
+                "### {}\n\nQueue: {todo} todo, {doing} in progress, {blocked} blocked. Loop: {}.",
+                o.name,
+                if looping { "running" } else { "not running" }
+            );
             for t in o.tasks.iter().filter(|t| t.state != TaskState::Done).take(40) {
-                let _ = writeln!(out, "- {}: {} — {}", match t.state { TaskState::Blocked => "blocked", TaskState::InProgress => "in progress", _ => "todo" }, t.id, t.title);
+                let _ = writeln!(
+                    out,
+                    "- {}: {} — {}",
+                    match t.state {
+                        TaskState::Blocked => "blocked",
+                        TaskState::InProgress => "in progress",
+                        _ => "todo",
+                    },
+                    t.id,
+                    t.title
+                );
             }
             for f in &o.forks {
                 let _ = writeln!(out, "- fork `{}`: {}{}", f.name, f.state, if f.candidate { ", ready to merge" } else { "" });
@@ -186,14 +229,11 @@ fn tail(text: &str, bytes: usize) -> String {
 /// Writes the state and the conversations. `saved` is where the window keeps its
 /// conversations, and `prefix` what this project's files there start with.
 pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
-    let folder = format!("{dir}/{FOLDER}");
-    let talks = format!("{folder}/conversations");
-    // The conversations are written afresh, so one that was closed does not linger.
-    let _ = std::fs::remove_dir_all(&talks);
-    if std::fs::create_dir_all(&talks).is_err() {
-        return;
-    }
-    let _ = std::fs::write(format!("{folder}/status.md"), status);
+    let folder = std::path::Path::new(dir).join(FOLDER);
+    let Ok(talks) = crate::files::folder(dir, &folder.join("conversations")) else { return };
+    let _ = crate::files::replace(&folder.join("status.md"), status);
+    let manifest = folder.join("conversations.json");
+    let mut written = Vec::new();
     if let Ok(files) = std::fs::read_dir(saved) {
         for file in files.flatten() {
             let name = file.file_name().to_string_lossy().to_string();
@@ -201,8 +241,27 @@ pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
             if about == "project" {
                 continue;
             }
-            let Some(text) = std::fs::read(file.path()).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| transcript(&v)) else { continue };
-            let _ = std::fs::write(format!("{talks}/{about}.md"), tail(&text, 200_000));
+            let Some(text) = std::fs::read(file.path())
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .and_then(|v| transcript(&v))
+            else {
+                continue;
+            };
+            let name = format!("{about}.md");
+            if crate::files::replace(&talks.join(&name), &tail(&text, 200_000)).is_ok() {
+                written.push(name);
+            }
+        }
+        // Only retire snapshots this writer produced. Leave other files alone.
+        let old: Vec<String> = std::fs::read(&manifest).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        for name in old {
+            if name.ends_with(".md") && !name.contains('/') && !written.contains(&name) {
+                let _ = std::fs::remove_file(talks.join(name));
+            }
+        }
+        if let Ok(list) = serde_json::to_string(&written) {
+            let _ = crate::files::replace(&manifest, &list);
         }
     }
 }
@@ -210,7 +269,8 @@ pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
 /// Writes the end of the loop's output, from the file coop names for it.
 pub fn loop_log(dir: &str, path: Option<&str>) {
     use std::io::{Read, Seek, SeekFrom};
-    let log = format!("{dir}/{FOLDER}/loop.log");
+    let Ok(folder) = crate::files::folder(dir, &std::path::Path::new(dir).join(FOLDER)) else { return };
+    let log = folder.join("loop.log");
     let end = path.and_then(|path| {
         let mut file = std::fs::File::open(path).ok()?;
         let len = file.metadata().ok()?.len();
@@ -221,7 +281,7 @@ pub fn loop_log(dir: &str, path: Option<&str>) {
     });
     match end {
         Some(text) if !text.trim().is_empty() => {
-            let _ = std::fs::write(log, text);
+            let _ = crate::files::replace(&log, &text);
         }
         _ => {
             let _ = std::fs::remove_file(log);

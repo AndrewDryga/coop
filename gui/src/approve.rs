@@ -79,7 +79,12 @@ const QUESTION: &str = "Approve this access for new runs and running editor sess
 impl Session {
     /// Reads the project's review with `coop approve --json` in `dir`, in the background.
     pub fn start(project: &str, dir: &str) -> Arc<Session> {
-        let session = Arc::new(Session { project: project.to_string(), dir: dir.to_string(), state: Mutex::new(State::default()), told: AtomicBool::new(false) });
+        let session = Arc::new(Session {
+            project: project.to_string(),
+            dir: dir.to_string(),
+            state: Mutex::new(State::default()),
+            told: AtomicBool::new(false),
+        });
         let shared = session.clone();
         std::thread::spawn(move || {
             let out = coop(&shared.dir, &["approve", "--json"]);
@@ -89,7 +94,12 @@ impl Session {
                     Ok(doc) => state.doc = Some(doc),
                     Err(_) => state.failed = Some("coop approve --json printed no review.".into()),
                 },
-                Ok((false, stdout, stderr)) => state.failed = Some(crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes()).unwrap_or_else(|| "coop approve --json failed.".into())),
+                Ok((false, stdout, stderr)) => {
+                    state.failed = Some(
+                        crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes())
+                            .unwrap_or_else(|| "coop approve --json failed.".into()),
+                    )
+                }
                 Err(err) => state.failed = Some(format!("Could not run coop: {err}")),
             }
             if state.failed.is_some() {
@@ -101,7 +111,12 @@ impl Session {
 
     /// A session that runs no command, on a review the simulated data made.
     pub fn simulated(project: &str, doc: Option<Value>) -> Arc<Session> {
-        Arc::new(Session { project: project.to_string(), dir: String::new(), state: Mutex::new(State { doc, ..Default::default() }), told: AtomicBool::new(false) })
+        Arc::new(Session {
+            project: project.to_string(),
+            dir: String::new(),
+            state: Mutex::new(State { doc, ..Default::default() }),
+            told: AtomicBool::new(false),
+        })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -135,7 +150,12 @@ impl Session {
             let out = coop(&shared.dir, &["approve", "--digest", &digest, "--yes"]);
             let mut state = shared.lock();
             state.saving = false;
-            let lines = |text: &str| text.lines().map(|l| crate::model::plain_line(l).trim().trim_start_matches(['✓', '✗']).trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<_>>();
+            let lines = |text: &str| {
+                text.lines()
+                    .map(|l| crate::model::plain_line(l).trim().trim_start_matches(['✓', '✗']).trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+            };
             match out {
                 Ok((ok, stdout, stderr)) => {
                     state.after = if ok { lines(&format!("{stdout}\n{stderr}")) } else { lines(&stderr) };
@@ -197,7 +217,13 @@ impl Session {
 
 /// Runs coop in `dir` with no terminal: (success, stdout, stderr).
 fn coop(dir: &str, args: &[&str]) -> std::io::Result<(bool, String, String)> {
-    let out = Command::new(live::find("coop")).args(args).current_dir(dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).output()?;
+    let out = Command::new(live::find("coop"))
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", live::child_path())
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()?;
     Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
 }
 
@@ -210,10 +236,19 @@ fn rule_line(rule: &Value) -> String {
         place = format!("service {}", s("service"));
     }
     if place.is_empty() && !s("provider").is_empty() {
-        let features: Vec<&str> = to.get("features").and_then(Value::as_array).map(|f| f.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-        place = if features.is_empty() { format!("provider {}", s("provider")) } else { format!("provider {} ({})", s("provider"), features.join(", ")) };
+        let features: Vec<&str> =
+            to.get("features").and_then(Value::as_array).map(|f| f.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        place = if features.is_empty() {
+            format!("provider {}", s("provider"))
+        } else {
+            format!("provider {} ({})", s("provider"), features.join(", "))
+        };
     }
-    let ports: Vec<String> = rule.get("ports").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_i64).map(|p| p.to_string()).collect()).unwrap_or_default();
+    let ports: Vec<String> = rule
+        .get("ports")
+        .and_then(Value::as_array)
+        .map(|p| p.iter().filter_map(Value::as_i64).map(|p| p.to_string()).collect())
+        .unwrap_or_default();
     let proto = rule.get("protocol").and_then(Value::as_str).unwrap_or("");
     let mut line = if ports.is_empty() { place } else { format!("{place}:{}", ports.join(",")) };
     if !proto.is_empty() {
@@ -248,7 +283,8 @@ fn parts(doc: &Value) -> Vec<Part> {
         parts.push(Part { title: "Network access".into(), legend: String::new(), rows });
 
         let (was, now) = (list(before, "rules"), list(after, "rules"));
-        let mut rows: Vec<Row> = now.iter().map(|r| Row { mark: if was.contains(r) { ' ' } else { '+' }, depth: 0, text: rule_line(r) }).collect();
+        let mut rows: Vec<Row> =
+            now.iter().map(|r| Row { mark: if was.contains(r) { ' ' } else { '+' }, depth: 0, text: rule_line(r) }).collect();
         rows.extend(was.iter().filter(|r| !now.contains(r)).map(|r| Row { mark: '-', depth: 0, text: rule_line(r) }));
         parts.push(Part { title: "Network rules".into(), legend: "+ new, - removed".into(), rows });
 
@@ -257,7 +293,12 @@ fn parts(doc: &Value) -> Vec<Part> {
         let mut rows = Vec::new();
         let names: std::collections::BTreeSet<&String> = was.keys().chain(now.keys()).collect();
         for name in names {
-            let lines = |m: &serde_json::Map<String, Value>| m.get(name).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+            let lines = |m: &serde_json::Map<String, Value>| {
+                m.get(name)
+                    .and_then(Value::as_array)
+                    .map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            };
             let (old, new) = (lines(&was), lines(&now));
             rows.push(Row { mark: ' ', depth: 0, text: format!("{name} may be used for:") });
             rows.extend(new.iter().map(|l| Row { mark: if old.contains(l) { ' ' } else { '+' }, depth: 1, text: l.clone() }));
@@ -271,8 +312,10 @@ fn parts(doc: &Value) -> Vec<Part> {
             let port = g.get("port").and_then(Value::as_i64).unwrap_or(22);
             if user.is_empty() { format!("{}:{port}", s("host")) } else { format!("{user}@{}:{port}", s("host")) }
         };
-        let (was, now): (Vec<String>, Vec<String>) = (list(before, "ssh").iter().map(host).collect(), list(after, "ssh").iter().map(host).collect());
-        let mut rows: Vec<Row> = now.iter().map(|h| Row { mark: if was.contains(h) { ' ' } else { '+' }, depth: 0, text: h.clone() }).collect();
+        let (was, now): (Vec<String>, Vec<String>) =
+            (list(before, "ssh").iter().map(host).collect(), list(after, "ssh").iter().map(host).collect());
+        let mut rows: Vec<Row> =
+            now.iter().map(|h| Row { mark: if was.contains(h) { ' ' } else { '+' }, depth: 0, text: h.clone() }).collect();
         rows.extend(was.iter().filter(|h| !now.contains(h)).map(|h| Row { mark: '-', depth: 0, text: h.clone() }));
         for left in list(doc, "ssh_not_approved") {
             rows.push(Row { mark: ' ', depth: 0, text: format!("Left out: {}", host(&left)) });
@@ -282,7 +325,11 @@ fn parts(doc: &Value) -> Vec<Part> {
     }
     // The paths as coop prints them for a person, hidden characters written as codes. The raw
     // paths stay unread: they are what coop saves, not what a person should be shown.
-    let files: Vec<Row> = list(doc, "file_access_display").iter().filter_map(Value::as_str).map(|p| Row { mark: '+', depth: 0, text: p.to_string() }).collect();
+    let files: Vec<Row> = list(doc, "file_access_display")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|p| Row { mark: '+', depth: 0, text: p.to_string() })
+        .collect();
     parts.push(Part { title: "File access".into(), legend: "+ new".into(), rows: files });
     parts
 }

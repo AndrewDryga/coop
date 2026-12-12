@@ -25,7 +25,6 @@ pub enum Stage {
 pub struct Chat {
     pub lines: Mutex<Vec<String>>,
     pub stage: Mutex<Stage>,
-    stop: AtomicBool,
 }
 
 impl Chat {
@@ -35,16 +34,6 @@ impl Chat {
 
     pub fn running(&self) -> bool {
         matches!(self.stage(), Stage::Starting | Stage::Working)
-    }
-
-    /// Ends the session. The agent keeps what it has already committed.
-    pub fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-
-    /// A chat with nothing behind it, for a picture of each stage.
-    pub fn shown(lines: &[&str], stage: Stage) -> Arc<Chat> {
-        Arc::new(Chat { lines: Mutex::new(lines.iter().map(|l| l.to_string()).collect()), stage: Mutex::new(stage), stop: AtomicBool::new(false) })
     }
 
     fn say(&self, line: impl Into<String>) {
@@ -70,7 +59,7 @@ impl Chat {
 /// `prompt`. With no prompt it only opens the session, which proves the agent starts.
 /// `done` runs once when the session is over.
 pub fn send(dir: String, argv: Vec<String>, root: String, prompt: String, done: impl FnOnce() + Send + 'static) -> Arc<Chat> {
-    let chat = Arc::new(Chat { lines: Mutex::new(Vec::new()), stage: Mutex::new(Stage::Starting), stop: AtomicBool::new(false) });
+    let chat = Arc::new(Chat { lines: Mutex::new(Vec::new()), stage: Mutex::new(Stage::Starting) });
     let out = chat.clone();
     std::thread::spawn(move || {
         let end = match talk(&out, &dir, &argv, &root, &prompt) {
@@ -84,7 +73,16 @@ pub fn send(dir: String, argv: Vec<String>, root: String, prompt: String, done: 
 }
 
 fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) -> Result<(), String> {
-    let mut child = Command::new(live::find(&argv[0])).args(&argv[1..]).current_dir(dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("Could not run coop: {e}"))?;
+    let mut child = Command::new(live::find(&argv[0]))
+        .args(&argv[1..])
+        .current_dir(dir)
+        .env("PATH", live::child_path())
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not run coop: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("coop gave no input")?;
     let stdout = child.stdout.take().ok_or("coop gave no output")?;
     // What coop prints beside the protocol says why a start failed.
@@ -101,23 +99,13 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
             }
         });
     }
-    // A watcher ends the session when the window asks: closing the agent's input is how an
-    // editor says goodbye, and the kill is for an agent that does not listen.
-    {
-        let (chat, pid) = (chat.clone(), child.id());
-        std::thread::spawn(move || {
-            while chat.running() {
-                if chat.stop.load(Ordering::Relaxed) {
-                    let _ = Command::new("/bin/kill").arg(pid.to_string()).status();
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(300));
-            }
-        });
-    }
-    let mut ask = |stdin: &mut std::process::ChildStdin, v: Value| -> Result<(), String> { writeln!(stdin, "{v}").and_then(|_| stdin.flush()).map_err(|e| format!("The agent stopped listening: {e}")) };
-    ask(&mut stdin, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}))?;
-    let mut session = String::new();
+    let ask = |stdin: &mut std::process::ChildStdin, v: Value| -> Result<(), String> {
+        writeln!(stdin, "{v}").and_then(|_| stdin.flush()).map_err(|e| format!("The agent stopped listening: {e}"))
+    };
+    ask(
+        &mut stdin,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}),
+    )?;
     let mut fresh = true;
     let mut tools = std::collections::HashMap::<String, usize>::new();
     let mut finished = false;
@@ -127,20 +115,26 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
         let method = v.get("method").and_then(Value::as_str);
         if let Some(error) = v.get("error").filter(|_| method.is_none()) {
             let _ = child.kill();
+            let _ = child.wait();
             return Err(error.get("message").and_then(Value::as_str).unwrap_or("The agent refused").to_string());
         }
         match (method, id) {
             // The answers to what this side asked, in order.
-            (None, Some(1)) => ask(&mut stdin, json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": root, "mcpServers": []}}))?,
+            (None, Some(1)) => {
+                ask(&mut stdin, json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": root, "mcpServers": []}}))?
+            }
             (None, Some(2)) => {
-                session = v.pointer("/result/sessionId").and_then(Value::as_str).unwrap_or_default().to_string();
+                let session = v.pointer("/result/sessionId").and_then(Value::as_str).unwrap_or_default().to_string();
                 if prompt.is_empty() {
                     chat.say(format!("session {session} opened"));
                     finished = true;
                     break;
                 }
                 *chat.stage.lock().unwrap_or_else(|e| e.into_inner()) = Stage::Working;
-                ask(&mut stdin, json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": prompt}]}}))?;
+                ask(
+                    &mut stdin,
+                    json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": prompt}]}}),
+                )?;
             }
             (None, Some(3)) => {
                 finished = true;
@@ -166,12 +160,16 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
                     // A tool starts under its kind ("Terminal") and gets its real title, such as
                     // the command, a moment later.
                     "tool_call_update" => {
-                        let title = update.get("title").and_then(Value::as_str).map(|t| t.lines().next().unwrap_or("").trim()).filter(|t| !t.is_empty());
+                        let title = update
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .map(|t| t.lines().next().unwrap_or("").trim())
+                            .filter(|t| !t.is_empty());
                         let at = update.get("toolCallId").and_then(Value::as_str).and_then(|id| tools.get(id));
-                        if let (Some(title), Some(at)) = (title, at) {
-                            if let Some(line) = chat.lines.lock().unwrap_or_else(|e| e.into_inner()).get_mut(*at) {
-                                *line = format!("▸ {title}");
-                            }
+                        if let (Some(title), Some(at)) = (title, at)
+                            && let Some(line) = chat.lines.lock().unwrap_or_else(|e| e.into_inner()).get_mut(*at)
+                        {
+                            *line = format!("▸ {title}");
                         }
                     }
                     _ => {}
@@ -181,7 +179,10 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
             // let it run every tool, so the answer here is the same: yes, this once.
             (Some("session/request_permission"), Some(id)) => {
                 let options = v.pointer("/params/options").and_then(Value::as_array).cloned().unwrap_or_default();
-                let pick = options.iter().find(|o| o.get("kind").and_then(Value::as_str) == Some("allow_once")).or_else(|| options.iter().find(|o| o.get("kind").and_then(Value::as_str).is_some_and(|k| k.starts_with("allow"))));
+                let pick = options
+                    .iter()
+                    .find(|o| o.get("kind").and_then(Value::as_str) == Some("allow_once"))
+                    .or_else(|| options.iter().find(|o| o.get("kind").and_then(Value::as_str).is_some_and(|k| k.starts_with("allow"))));
                 let outcome = match pick.and_then(|o| o.get("optionId")) {
                     Some(option) => json!({"outcome": "selected", "optionId": option}),
                     None => json!({"outcome": "cancelled"}),
@@ -189,7 +190,9 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
                 ask(&mut stdin, json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}}))?;
             }
             // Anything else the agent asks of an editor, this window does not do.
-            (Some(_), Some(id)) => ask(&mut stdin, json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "not supported"}}))?,
+            (Some(_), Some(id)) => {
+                ask(&mut stdin, json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "not supported"}}))?
+            }
             _ => {}
         }
     }
@@ -197,12 +200,12 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
     if !finished {
         let _ = child.kill();
         let _ = child.wait();
-        if chat.stop.load(Ordering::Relaxed) {
-            return Err("Stopped".into());
-        }
         let said = said.lock().unwrap_or_else(|e| e.into_inner());
         // coop marks its error line with a cross; the lines after it are next steps.
-        let why = said.iter().find_map(|l| l.trim().strip_prefix('✗').map(|l| l.trim().to_string())).or_else(|| said.iter().rev().map(|l| l.trim().to_string()).find(|l| !l.is_empty()));
+        let why = said
+            .iter()
+            .find_map(|l| l.trim().strip_prefix('✗').map(|l| l.trim().to_string()))
+            .or_else(|| said.iter().rev().map(|l| l.trim().to_string()).find(|l| !l.is_empty()));
         return Err(why.unwrap_or_else(|| "The agent's session ended before it answered".into()));
     }
     // coop stops the box once its input closes.
@@ -253,7 +256,13 @@ fn agent_of(spec: &Spec) -> String {
     let mut out: Vec<&str> = Vec::new();
     let mut skip = false;
     for a in &spec.argv {
-        if skip { skip = false } else if a == "--label" { skip = true } else { out.push(a) }
+        if skip {
+            skip = false
+        } else if a == "--label" {
+            skip = true
+        } else {
+            out.push(a)
+        }
     }
     out.join(" ")
 }
@@ -275,7 +284,7 @@ pub struct Spec {
 
 struct Wire {
     stdin: std::process::ChildStdin,
-    pid: u32,
+    child: Arc<Mutex<std::process::Child>>,
 }
 
 /// A conversation with an agent over `coop acp`: many messages, one session. The agent's
@@ -286,6 +295,9 @@ pub struct Thread {
     state: Mutex<State>,
     session: Mutex<String>,
     wire: Mutex<Option<Wire>>,
+    closing: AtomicBool,
+    // A handover waits for an in-flight save before taking ownership of the file.
+    retired: Mutex<bool>,
     /// The message that waits for the session to open.
     pending: Mutex<Option<String>>,
     /// The id of the prompt the agent is answering.
@@ -334,14 +346,27 @@ fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// The checkout's tracked and untracked changes and its commit, as text to compare.
 fn checkout(dir: &str) -> Option<String> {
-    let git = |args: &[&str]| Command::new(live::find("git")).args(args).current_dir(dir).env("PATH", live::child_path()).stdin(Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string());
+    let git = |args: &[&str]| {
+        Command::new(live::find("git"))
+            .args(args)
+            .current_dir(dir)
+            .env("PATH", live::child_path())
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+    };
     Some(format!("HEAD {}{}", git(&["rev-parse", "HEAD"]).unwrap_or_default(), git(&["status", "--porcelain"])?))
 }
 
 /// The paths whose line differs between two readings of the checkout.
 fn changed(before: &str, after: &str) -> Vec<String> {
     let (a, b): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = (before.lines().collect(), after.lines().collect());
-    let mut out: Vec<String> = a.symmetric_difference(&b).map(|l| if l.starts_with("HEAD ") { "a new commit".to_string() } else { l.get(3..).unwrap_or(l).trim().to_string() }).collect();
+    let mut out: Vec<String> = a
+        .symmetric_difference(&b)
+        .map(|l| if l.starts_with("HEAD ") { "a new commit".to_string() } else { l.get(3..).unwrap_or(l).trim().to_string() })
+        .collect();
     out.sort();
     out.dedup();
     out
@@ -359,7 +384,15 @@ fn fenced(lang: &str, text: &str) -> String {
     while text.contains(&fence) {
         fence.push('`');
     }
-    let cut: String = if text.len() > DETAIL_MAX { format!("{}\n… ({} more characters)", text.chars().take(DETAIL_MAX).collect::<String>(), text.chars().count().saturating_sub(DETAIL_MAX)) } else { text.to_string() };
+    let cut: String = if text.len() > DETAIL_MAX {
+        format!(
+            "{}\n… ({} more characters)",
+            text.chars().take(DETAIL_MAX).collect::<String>(),
+            text.chars().count().saturating_sub(DETAIL_MAX)
+        )
+    } else {
+        text.to_string()
+    };
     format!("{fence}{lang}\n{}\n{fence}", cut.trim_end())
 }
 
@@ -373,16 +406,37 @@ fn step_detail(update: &Value) -> Option<String> {
                 input = fenced("sh", command);
             } else if let Some(Value::Array(argv)) = raw.get("command") {
                 input = fenced("sh", &argv.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "));
-            } else if let (Some(path), true) = (raw.get("file_path").or_else(|| raw.get("path")).and_then(Value::as_str), raw.contains_key("old_string") || raw.contains_key("new_string")) {
+            } else if let (Some(path), true) = (
+                raw.get("file_path").or_else(|| raw.get("path")).and_then(Value::as_str),
+                raw.contains_key("old_string") || raw.contains_key("new_string"),
+            ) {
                 // An edit of a file: what went and what came, as a diff.
-                let lines = |key: &str, sign: char| raw.get(key).and_then(Value::as_str).unwrap_or("").lines().map(|l| format!("{sign} {l}")).collect::<Vec<_>>();
-                input = format!("`{path}`\n\n{}", fenced("diff", &lines("old_string", '-').into_iter().chain(lines("new_string", '+')).collect::<Vec<_>>().join("\n")));
-            } else if let (Some(path), Some(text)) = (raw.get("file_path").or_else(|| raw.get("path")).and_then(Value::as_str), raw.get("content").and_then(Value::as_str)) {
+                let lines = |key: &str, sign: char| {
+                    raw.get(key).and_then(Value::as_str).unwrap_or("").lines().map(|l| format!("{sign} {l}")).collect::<Vec<_>>()
+                };
+                input = format!(
+                    "`{path}`\n\n{}",
+                    fenced("diff", &lines("old_string", '-').into_iter().chain(lines("new_string", '+')).collect::<Vec<_>>().join("\n"))
+                );
+            } else if let (Some(path), Some(text)) =
+                (raw.get("file_path").or_else(|| raw.get("path")).and_then(Value::as_str), raw.get("content").and_then(Value::as_str))
+            {
                 // A whole file written.
                 input = format!("`{path}`\n\n{}", fenced("", text));
             } else {
                 // Long texts show cut here; the result has what matters of them.
-                let short: serde_json::Map<String, Value> = raw.iter().map(|(k, v)| (k.clone(), match v { Value::String(t) if t.len() > 400 => Value::String(format!("{}…", t.chars().take(400).collect::<String>())), v => v.clone() })).collect();
+                let short: serde_json::Map<String, Value> = raw
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            k.clone(),
+                            match v {
+                                Value::String(t) if t.len() > 400 => Value::String(format!("{}…", t.chars().take(400).collect::<String>())),
+                                v => v.clone(),
+                            },
+                        )
+                    })
+                    .collect();
                 input = fenced("json", &serde_json::to_string_pretty(&short).unwrap_or_default());
             }
         }
@@ -394,7 +448,9 @@ fn step_detail(update: &Value) -> Option<String> {
         match part.get("type").and_then(Value::as_str) {
             Some("diff") => {
                 let path = part.get("path").and_then(Value::as_str).unwrap_or("a file");
-                let lines = |key: &str, sign: char| part.get(key).and_then(Value::as_str).unwrap_or("").lines().map(|l| format!("{sign} {l}")).collect::<Vec<_>>();
+                let lines = |key: &str, sign: char| {
+                    part.get(key).and_then(Value::as_str).unwrap_or("").lines().map(|l| format!("{sign} {l}")).collect::<Vec<_>>()
+                };
                 let (old, new) = (lines("oldText", '-'), lines("newText", '+'));
                 result.push(format!("`{path}`\n\n{}", fenced("diff", &old.into_iter().chain(new).collect::<Vec<_>>().join("\n"))));
             }
@@ -410,7 +466,9 @@ fn step_detail(update: &Value) -> Option<String> {
     if result.is_empty() {
         match update.get("rawOutput") {
             Some(Value::String(out)) if !out.trim().is_empty() => result.push(fenced("", out)),
-            Some(out @ (Value::Object(_) | Value::Array(_))) => result.push(fenced("json", &serde_json::to_string_pretty(out).unwrap_or_default())),
+            Some(out @ (Value::Object(_) | Value::Array(_))) => {
+                result.push(fenced("json", &serde_json::to_string_pretty(out).unwrap_or_default()))
+            }
             _ => {}
         }
     }
@@ -435,7 +493,11 @@ impl Thread {
         let items = kept.get("items").and_then(Value::as_array).map(|a| {
             let mut items = Vec::new();
             for i in a {
-                let (Some(text), Some(kind)) = (i.get("text").and_then(Value::as_str).map(str::to_string), i.get("kind").and_then(Value::as_str)) else { continue };
+                let (Some(text), Some(kind)) =
+                    (i.get("text").and_then(Value::as_str).map(str::to_string), i.get("kind").and_then(Value::as_str))
+                else {
+                    continue;
+                };
                 if let Some(detail) = i.get("detail").and_then(Value::as_str).filter(|d| !d.is_empty()) {
                     details.insert(items.len(), detail.to_string());
                 }
@@ -452,7 +514,12 @@ impl Thread {
         let mut session = kept.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
         let told = kept.get("brief").and_then(Value::as_u64).unwrap_or(0);
         // How full the context was when the window last saw it, shown until the agent says again.
-        let usage = (kept.pointer("/usage/0").and_then(Value::as_u64).unwrap_or(0), kept.pointer("/usage/1").and_then(Value::as_u64).unwrap_or(0), kept.pointer("/usage/2").and_then(Value::as_f64).unwrap_or(0.0), kept.pointer("/usage/3").and_then(Value::as_str).unwrap_or("USD").to_string());
+        let usage = (
+            kept.pointer("/usage/0").and_then(Value::as_u64).unwrap_or(0),
+            kept.pointer("/usage/1").and_then(Value::as_u64).unwrap_or(0),
+            kept.pointer("/usage/2").and_then(Value::as_f64).unwrap_or(0.0),
+            kept.pointer("/usage/3").and_then(Value::as_str).unwrap_or("USD").to_string(),
+        );
         // coop reopens a session with the agent that held it, whatever agent the command names.
         // So a conversation saved with another agent starts a new session with the one named now.
         let was = kept.get("agent").and_then(Value::as_str).unwrap_or("coop acp");
@@ -460,7 +527,35 @@ impl Thread {
             session.clear();
             spec.argv.iter().skip(2).filter(|a| *a != "--label").nth(1).cloned().unwrap_or_else(|| "The default agent".into())
         });
-        Arc::new(Thread { details: Mutex::new(details), handed: Mutex::new(handed), spec, items: Mutex::new(items.unwrap_or_default()), state: Mutex::new(State::Off), session: Mutex::new(session), wire: Mutex::new(None), pending: Mutex::new(None), turn: Mutex::new(None), before: Mutex::new(None), briefed: AtomicBool::new(false), told: std::sync::atomic::AtomicU64::new(told), resumed: AtomicBool::new(false), away: AtomicBool::new(false), errs: Mutex::new(Vec::new()), usage: Mutex::new(usage), peak: AtomicU64::new(0), plan: Mutex::new(Vec::new()), works: AtomicBool::new(false), ids: std::sync::atomic::AtomicI64::new(10), rev: std::sync::atomic::AtomicU64::new(0), read: std::sync::atomic::AtomicU64::new(0), last: Mutex::new(std::time::Instant::now()), asked: Mutex::new(std::time::Instant::now()) })
+        let usage = if session.is_empty() { Default::default() } else { usage };
+        Arc::new(Thread {
+            details: Mutex::new(details),
+            handed: Mutex::new(handed),
+            spec,
+            items: Mutex::new(items.unwrap_or_default()),
+            state: Mutex::new(State::Off),
+            session: Mutex::new(session),
+            wire: Mutex::new(None),
+            closing: AtomicBool::new(false),
+            retired: Mutex::new(false),
+            pending: Mutex::new(None),
+            turn: Mutex::new(None),
+            before: Mutex::new(None),
+            briefed: AtomicBool::new(false),
+            told: std::sync::atomic::AtomicU64::new(told),
+            resumed: AtomicBool::new(false),
+            away: AtomicBool::new(false),
+            errs: Mutex::new(Vec::new()),
+            usage: Mutex::new(usage),
+            peak: AtomicU64::new(0),
+            plan: Mutex::new(Vec::new()),
+            works: AtomicBool::new(false),
+            ids: std::sync::atomic::AtomicI64::new(10),
+            rev: std::sync::atomic::AtomicU64::new(0),
+            read: std::sync::atomic::AtomicU64::new(0),
+            last: Mutex::new(std::time::Instant::now()),
+            asked: Mutex::new(std::time::Instant::now()),
+        })
     }
 
     /// A conversation with nothing behind it, for a picture or a simulated project.
@@ -514,7 +609,7 @@ impl Thread {
     }
 
     pub fn busy(&self) -> bool {
-        matches!(self.state(), State::Starting | State::Working)
+        self.closing.load(Ordering::Acquire) || matches!(self.state(), State::Starting | State::Working)
     }
 
     pub fn rev(&self) -> u64 {
@@ -528,7 +623,9 @@ impl Thread {
 
     /// The agent answered and the person has not looked yet.
     pub fn unread(&self) -> bool {
-        !self.busy() && self.read.load(Ordering::Relaxed) != self.rev() && matches!(locked(&self.items).last(), Some(Item::Agent(_) | Item::Note(_)))
+        !self.busy()
+            && self.read.load(Ordering::Relaxed) != self.rev()
+            && matches!(locked(&self.items).last(), Some(Item::Agent(_) | Item::Note(_)))
     }
 
     /// Seconds the agent has been on the message it is answering.
@@ -554,11 +651,13 @@ impl Thread {
     /// The same conversation with another agent answering: the earlier agent ends, what was
     /// said stays on screen, and the new agent gets it with its first message.
     pub fn hand_over(old: &Arc<Thread>, spec: Spec, who: &str) -> Arc<Thread> {
+        *locked(&old.retired) = true;
         old.close();
         let fresh = Thread::open(spec);
         *locked(&fresh.items) = old.items();
         *locked(&fresh.details) = locked(&old.details).clone();
         locked(&fresh.session).clear();
+        *locked(&fresh.usage) = Default::default();
         *locked(&fresh.handed) = None;
         fresh.push(Item::Coop(format!("{who} answers from here.")));
         fresh.keep();
@@ -569,14 +668,24 @@ impl Thread {
     fn earlier(&self) -> String {
         let items = locked(&self.items);
         let before = items.len().saturating_sub(1); // the last one is the message being sent
-        let mut lines: Vec<String> = items[..before].iter().filter_map(|i| match i {
-            Item::You(t) => Some(format!("Person: {t}")),
-            Item::Agent(t) => Some(format!("Agent: {t}")),
-            _ => None,
-        }).collect();
+        let mut lines: Vec<String> = items[..before]
+            .iter()
+            .filter_map(|i| match i {
+                Item::You(t) => Some(format!("Person: {t}")),
+                Item::Agent(t) => Some(format!("Agent: {t}")),
+                _ => None,
+            })
+            .collect();
         // The newest 12000 characters are enough to carry on from.
         let mut size = 0;
-        let keep = lines.iter().rev().take_while(|l| { size += l.len(); size <= 12_000 }).count();
+        let keep = lines
+            .iter()
+            .rev()
+            .take_while(|l| {
+                size += l.len();
+                size <= 12_000
+            })
+            .count();
         lines.drain(..lines.len() - keep);
         lines.join("\n\n")
     }
@@ -587,7 +696,8 @@ impl Thread {
     }
 
     fn keep(&self) {
-        if self.spec.file.is_empty() {
+        let retired = locked(&self.retired);
+        if *retired || self.spec.file.is_empty() {
             return;
         }
         let details = locked(&self.details).clone();
@@ -609,8 +719,11 @@ impl Thread {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let usage = { let u = locked(&self.usage); json!([u.0, u.1, u.2, u.3.clone()]) };
-        let _ = std::fs::write(path, json!({"session": *locked(&self.session), "agent": agent_of(&self.spec), "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items}).to_string());
+        let usage = {
+            let u = locked(&self.usage);
+            json!([u.0, u.1, u.2, u.3.clone()])
+        };
+        let _ = crate::files::replace(path, &json!({"session": *locked(&self.session), "agent": agent_of(&self.spec), "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items}).to_string());
     }
 
     fn write(&self, v: Value) -> bool {
@@ -628,7 +741,7 @@ impl Thread {
     /// Sends `text` to the agent and puts `shown` in the conversation in its place: for a message
     /// the app writes, where the person only pressed a button.
     pub fn send_as(self: &Arc<Self>, text: String, shown: Item) {
-        if self.busy() {
+        if self.busy() || *locked(&self.retired) {
             return;
         }
         self.away.store(false, Ordering::Relaxed);
@@ -638,23 +751,30 @@ impl Thread {
         self.push(shown);
         *locked(&self.asked) = std::time::Instant::now();
         self.keep();
-        if self.state() == State::Waiting && locked(&self.wire).is_some() {
-            let this = self.clone();
-            std::thread::spawn(move || this.prompt(text));
-            self.set(State::Working);
-            return;
+        {
+            let wire = locked(&self.wire);
+            if let Some(wire) = wire.as_ref().filter(|_| self.state() == State::Waiting) {
+                let child = wire.child.clone();
+                let this = self.clone();
+                self.set(State::Working);
+                std::thread::spawn(move || this.prompt(text, &child));
+                return;
+            }
         }
         *locked(&self.pending) = Some(text);
         self.set(State::Starting);
         let this = self.clone();
         std::thread::spawn(move || {
             let end = this.run();
-            *locked(&this.wire) = None;
+            let mut wire = locked(&this.wire);
+            *wire = None;
             *locked(&this.turn) = None;
             match end {
                 Err(why) => this.set(State::Failed(why)),
                 Ok(()) => this.set(State::Off),
             }
+            this.closing.store(false, Ordering::Release);
+            drop(wire);
             this.keep();
         });
     }
@@ -669,15 +789,27 @@ impl Thread {
         locked(&self.plan).clone()
     }
 
-    fn prompt(&self, text: String) {
+    fn prompt(&self, text: String, child: &Arc<Mutex<std::process::Child>>) {
+        // A cancel or restart can finish while Git is reading the checkout. Only
+        // the original session may receive this message.
+        let before = checkout(&self.spec.dir);
+        let mut wire = locked(&self.wire);
+        let Some(w) = wire.as_mut().filter(|w| Arc::ptr_eq(&w.child, child)) else { return };
         locked(&self.plan).clear();
-        *locked(&self.before) = checkout(&self.spec.dir);
+        *locked(&self.before) = before;
         let said = if self.briefed.swap(true, Ordering::Relaxed) {
             text
         } else if self.resumed.load(Ordering::Relaxed) {
             // An earlier session remembers the conversation and lacks only the instructions.
             self.told.store(brief_mark(&self.spec), Ordering::Relaxed);
-            if self.spec.brief.is_empty() { text } else { format!("The window this conversation is in has these instructions for you now. They replace any it gave you before.\n\n{}{SHOWS}\n\nThe person's new message:\n\n{text}", self.spec.brief) }
+            if self.spec.brief.is_empty() {
+                text
+            } else {
+                format!(
+                    "The window this conversation is in has these instructions for you now. They replace any it gave you before.\n\n{}{SHOWS}\n\nThe person's new message:\n\n{text}",
+                    self.spec.brief
+                )
+            }
         } else {
             // A new session knows nothing: it gets what the conversation is about and what was said.
             self.told.store(brief_mark(&self.spec), Ordering::Relaxed);
@@ -696,15 +828,18 @@ impl Thread {
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         *locked(&self.turn) = Some(id);
         let session = locked(&self.session).clone();
-        if !self.write(json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": said}]}})) {
+        let request = json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": said}]}});
+        if writeln!(w.stdin, "{request}").and_then(|_| w.stdin.flush()).is_err() {
             *locked(&self.turn) = None;
+            let _ = locked(child).kill();
         }
     }
 
     /// Asks the agent to stop what it is doing. The conversation stays open.
     pub fn cancel(&self) {
         let session = locked(&self.session).clone();
-        if locked(&self.turn).is_none() || !self.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}})) {
+        let idle = locked(&self.turn).is_none();
+        if idle || !self.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}})) {
             self.close();
         }
     }
@@ -742,21 +877,36 @@ impl Thread {
 
     /// Ends the agent. What was said stays, and the session can be reopened.
     pub fn close(&self) {
-        if let Some(w) = locked(&self.wire).take() {
-            let pid = w.pid;
-            drop(w);
-            // Closing the agent's input is how an editor says goodbye; the kill is for an
-            // agent that does not listen.
+        let mut wire = locked(&self.wire);
+        if wire.is_some() || self.state() == State::Starting {
+            self.closing.store(true, Ordering::Release);
+        }
+        if let Some(Wire { stdin, child }) = wire.take() {
+            drop(stdin);
+            // The process may already have exited and its PID may have been reused.
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(5));
-                let _ = Command::new("/bin/kill").arg(pid.to_string()).stderr(Stdio::null()).status();
+                let mut child = locked(&child);
+                if matches!(child.try_wait(), Ok(None)) {
+                    let _ = child.kill();
+                }
             });
         }
     }
 
     fn run(self: &Arc<Self>) -> Result<(), String> {
         let argv = &self.spec.argv;
-        let mut child = Command::new(live::find(&argv[0])).args(&argv[1..]).current_dir(&self.spec.dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("Could not run coop: {e}"))?;
+        let program = argv.first().ok_or("This conversation has no agent command")?;
+        let mut child = Command::new(live::find(program))
+            .args(&argv[1..])
+            .current_dir(&self.spec.dir)
+            .env("PATH", live::child_path())
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not run coop: {e}"))?;
         let stdin = child.stdin.take().ok_or("coop gave no input")?;
         let stdout = child.stdout.take().ok_or("coop gave no output")?;
         let said = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -780,7 +930,18 @@ impl Thread {
                 }
             });
         }
-        *locked(&self.wire) = Some(Wire { stdin, pid: child.id() });
+        let child = Arc::new(Mutex::new(child));
+        {
+            let mut wire = locked(&self.wire);
+            if self.closing.load(Ordering::Acquire) {
+                drop(stdin);
+                let mut child = locked(&child);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(());
+            }
+            *wire = Some(Wire { stdin, child: child.clone() });
+        }
         self.write(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}));
         let new = json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": self.spec.dir, "mcpServers": []}});
         // While an earlier session loads, the agent repeats what was said in it. That is
@@ -791,11 +952,16 @@ impl Thread {
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
             let id = v.get("id").and_then(Value::as_i64);
             let method = v.get("method").and_then(Value::as_str);
-            let error = v.get("error").filter(|_| method.is_none()).map(|e| e.get("message").and_then(Value::as_str).unwrap_or("The agent refused").to_string());
+            let error = v
+                .get("error")
+                .filter(|_| method.is_none())
+                .map(|e| e.get("message").and_then(Value::as_str).unwrap_or("The agent refused").to_string());
             match (method, id) {
                 (None, Some(1)) => {
                     if let Some(why) = error {
+                        let mut child = locked(&child);
                         let _ = child.kill();
+                        let _ = child.wait();
                         return Err(why);
                     }
                     let earlier = locked(&self.session).clone();
@@ -818,20 +984,23 @@ impl Thread {
                         // and one from before the instructions changed has the old ones.
                         self.resumed.store(true, Ordering::Relaxed);
                         self.briefed.store(self.told.load(Ordering::Relaxed) == brief_mark(&self.spec), Ordering::Relaxed);
-                        self.opened();
+                        self.opened(&child);
                     }
                 }
                 (None, Some(2)) => {
                     if let Some(why) = error {
+                        let mut child = locked(&child);
                         let _ = child.kill();
+                        let _ = child.wait();
                         return Err(why);
                     }
                     let fresh = v.pointer("/result/sessionId").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let had = std::mem::replace(&mut *locked(&self.session), fresh);
+                    *locked(&self.session) = fresh;
+                    *locked(&self.usage) = Default::default();
+                    self.peak.store(0, Ordering::Relaxed);
                     self.briefed.store(false, Ordering::Relaxed);
                     self.resumed.store(false, Ordering::Relaxed);
-                    let _ = had;
-                    self.opened();
+                    self.opened(&child);
                 }
                 (None, Some(id)) if *locked(&self.turn) == Some(id) => {
                     *locked(&self.turn) = None;
@@ -845,7 +1014,11 @@ impl Thread {
                             let shown = files.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
                             let more = if files.len() > 6 { format!(" and {} more", files.len() - 6) } else { String::new() };
                             // Work the person asked for is listed plainly; anything else is a warning.
-                            self.push(if self.works.load(Ordering::Relaxed) { Item::Coop(format!("Changed in the project folder: {shown}{more}")) } else { Item::Note(format!("Changed in the checkout during this answer: {shown}{more}")) });
+                            self.push(if self.works.load(Ordering::Relaxed) {
+                                Item::Coop(format!("Changed in the project folder: {shown}{more}"))
+                            } else {
+                                Item::Note(format!("Changed in the checkout during this answer: {shown}{more}"))
+                            });
                         }
                     }
                     tools.clear();
@@ -917,7 +1090,15 @@ impl Thread {
                             self.touch();
                         }
                         "tool_call" => {
-                            let title = update.get("title").and_then(Value::as_str).unwrap_or("a tool").lines().next().unwrap_or("").trim().to_string();
+                            let title = update
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .unwrap_or("a tool")
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
                             let at = locked(&self.items).len();
                             if let Some(id) = update.get("toolCallId").and_then(Value::as_str) {
                                 tools.insert(id.to_string(), at);
@@ -928,7 +1109,11 @@ impl Thread {
                         // A tool starts under its kind ("Terminal") and gets its real title,
                         // such as the command, a moment later.
                         "tool_call_update" => {
-                            let title = update.get("title").and_then(Value::as_str).map(|t| t.lines().next().unwrap_or("").trim()).filter(|t| !t.is_empty());
+                            let title = update
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .map(|t| t.lines().next().unwrap_or("").trim())
+                                .filter(|t| !t.is_empty());
                             let at = update.get("toolCallId").and_then(Value::as_str).and_then(|id| tools.get(id));
                             if let Some(at) = at {
                                 self.note_detail(*at, &update);
@@ -948,7 +1133,10 @@ impl Thread {
                 // loops let it run every tool, so the answer here is the same: yes, this once.
                 (Some("session/request_permission"), Some(id)) => {
                     let options = v.pointer("/params/options").and_then(Value::as_array).cloned().unwrap_or_default();
-                    let pick = options.iter().find(|o| o.get("kind").and_then(Value::as_str) == Some("allow_once")).or_else(|| options.iter().find(|o| o.get("kind").and_then(Value::as_str).is_some_and(|k| k.starts_with("allow"))));
+                    let pick = options
+                        .iter()
+                        .find(|o| o.get("kind").and_then(Value::as_str) == Some("allow_once"))
+                        .or_else(|| options.iter().find(|o| o.get("kind").and_then(Value::as_str).is_some_and(|k| k.starts_with("allow"))));
                     let outcome = match pick.and_then(|o| o.get("optionId")) {
                         Some(option) => json!({"outcome": "selected", "optionId": option}),
                         None => json!({"outcome": "cancelled"}),
@@ -963,23 +1151,27 @@ impl Thread {
         }
         // The output ended: the agent is gone, because this side closed it or because it failed.
         let closed = locked(&self.wire).is_none();
+        let mut child = locked(&child);
         let _ = child.kill();
         let _ = child.wait();
         if closed || self.state() == State::Waiting {
             return Ok(());
         }
         let said = locked(&said);
-        let why = said.iter().find_map(|l| l.trim().strip_prefix('✗').map(|l| l.trim().to_string())).or_else(|| said.iter().rev().map(|l| l.trim().to_string()).find(|l| !l.is_empty()));
+        let why = said
+            .iter()
+            .find_map(|l| l.trim().strip_prefix('✗').map(|l| l.trim().to_string()))
+            .or_else(|| said.iter().rev().map(|l| l.trim().to_string()).find(|l| !l.is_empty()));
         Err(why.unwrap_or_else(|| "The agent's session ended before it answered".into()))
     }
 
     /// The session is open: the message that waited for it goes out.
-    fn opened(self: &Arc<Self>) {
+    fn opened(self: &Arc<Self>, child: &Arc<Mutex<std::process::Child>>) {
         self.keep();
         match locked(&self.pending).take() {
             Some(text) => {
                 self.set(State::Working);
-                self.prompt(text);
+                self.prompt(text, child);
             }
             None => self.set(State::Waiting),
         }

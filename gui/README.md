@@ -4,7 +4,7 @@ A desktop window onto co:op, built on [GPUI](https://gpui.rs). It shows what the
 Mac reports: what is running, what waits for a person, each project's task folders, what each box
 reaches on the network, the containers co:op runs, and how much of each account's limit is used.
 
-This is a prototype to look at. It is not part of the Go build, the gate or a release.
+The desktop app has its own Rust build and checks. The Go release builds the CLI separately.
 
 ## Run it
 
@@ -13,14 +13,19 @@ gui/run            # this Mac's real state
 gui/run --demo     # simulated data, so every view moves
 ```
 
-`run` builds the app, wraps it in `target/co-op.app` and opens it. The switch at the bottom left of
-the window, or cmd-d, changes between this Mac and the simulated data while it runs. Simulated data
-is labeled in the window, and its loops finish a task about every minute, which real ones do not.
+`run` builds the app, wraps it in `target/co-op.app` and opens it. Choose the data source at
+launch. A demo window says **Simulated** beside its page title. It runs its own sample loops
+and skips the real project, account, network and Docker readers.
 
 | Key | Does |
 | --- | --- |
 | cmd-1 to cmd-7 | Overview, Needs you, Tasks, Review, Network, Boxes, Accounts |
-| cmd-d | Switch between this Mac and simulated data |
+| cmd-[ and cmd-] | Go back and forward |
+| cmd-j | Ask the project agent |
+| Tab and Shift-Tab | Move focus forward and backward |
+| Return or Space | Activate a focused button |
+| Escape | Dismiss a menu, editor, selection or viewer |
+| cmd-=, cmd-minus, cmd-0 | Zoom in, zoom out or fit a screenshot |
 | cmd-w, cmd-q | Close the window and quit |
 
 The rail lists every project and, under each one, the agents running in it. Click a project or an
@@ -44,23 +49,29 @@ or click it to open Accounts. The scope does not narrow this panel, because acco
 this Mac and not to a project.
 
 To choose the projects yourself, pass their paths: `gui/run ~/Projects/os/coop ~/Projects/emisar`.
-Without paths, the window lists the six projects co:op ran in most recently.
+Without paths, the window follows the projects known to Coop and the folders you add or hide.
 
 ## What each page reads
 
-The window runs `coop` and reads the JSON it prints. It keeps no state, so closing it stops
-nothing. It needs a coop with these JSON forms: `coop status --json`, and `--json` on
-`coop fork review`, `coop net`, `coop credentials`, `coop usage` and `coop tasks add`.
+The window follows project changes with `coop status --json --watch`. A normal launch saves
+window state and drafts in the local configuration directory. The project reader may show
+the previous snapshot while it refreshes. A failed task read leaves a warning above the board.
+When only some queues are readable, the counts include those queues alone.
 
 | Page | Reads |
 | --- | --- |
-| Needs you | Blocked tasks and their `decision.md`, `coop fork ls --json`, `coop credentials --json`, `coop prompt`, refused hosts of live runs |
-| Tasks | `coop tasks watch --json` per project, then `task.md`, `state.md` and `decision.md` of the task you open |
-| Review | `coop fork ls --json` for the forks, `coop fork review <name> --json` for the fork you open, `coop fork logs <name>` while its Activity tab shows, `coop tasks watch --json` for the tasks a fork was given, `git log @{u}..HEAD` for commits not pushed, `git log --numstat` and `git show` for commits that closed a task |
-| Network | `coop net runs --all-projects --json`, `coop net watch <run> --json` for each live run, `coop net inspect <run> --json` for the newest finished one, `coop net --json` for each project's approved rules, `coop net check <host> --json` for each agent's provider access |
+| Needs you | Project status, blocked decisions, account sign-in state, pending approvals and blocked hosts |
+| Tasks | Project status and the selected task’s files, including task, state, log and decision text |
+| Review | Project status, `coop fork review <name> --json`, `coop fork logs <name> --follow`, Git history and diffs |
+| Network | Network policy from project status, `coop net runs --all-projects --json`, `coop net watch` for live runs and `coop net inspect` for recorded runs |
 | Boxes | `docker ps` and `docker stats`, filtered to co:op's containers, and `docker logs --tail 300` for the container you click |
 | Accounts | `coop credentials --json` and `coop usage --json` |
 | Overview | All of the above, `coop status --json` for the boxes running and who works in each, and `git log` for commits that carry a `Coop-Task` trailer |
+
+The account summary averages the remaining percentage of each signed-in account's tightest
+known limit. An unreadable limit contributes no percentage. The 30-day amounts estimate
+the value of recorded requests at list prices. Shared history counts once in the provider
+and overall totals. A partial figure covers only the requests Coop could price.
 
 ## The policy on the network map
 
@@ -159,15 +170,14 @@ one fork go together.
   The task names the commit and the task it closed, and quotes each comment with its file, line
   and the line's text, because the agent that takes the task has not seen this window. The line
   above the diff then names the new task and opens it on the Tasks page.
-- **On a fork that is not merged**, **Request changes** sends the comments to the agent that
-  works in that fork. It opens the fork's own session in a terminal (`coop fork <name>`) and puts
-  the comments on the clipboard, written as one message, for you to paste there.
-- After that the fork reads "Changes requested" until it has a new commit. The Summary tab then
-  lists your comments and says for each one whether its line changed since. The window reads the
-  open fork again whenever `coop fork ls` shows it changed.
+- **Request changes** sends the review through the fork's conversation. Sending a message
+  there also includes unsent comments. A running loop or busy agent leaves the draft in place.
+- **Auto review** asks the selected agent for suggestions. Choose which findings to include
+  before sending them to the fork. Replies and follow-up questions appear under the comment.
 - **Copy** puts the comments on the clipboard as text, for any other agent.
 
-Comments are kept while the window is open and are not written to disk.
+A normal launch keeps fork review threads and message drafts in `drafts.json` beside
+the GUI state file. Comments on a landed commit stay in the current window.
 
 ## What it changes
 
@@ -200,36 +210,31 @@ Comments are kept while the window is open and are not written to disk.
 - On simulated data none of these touch the machine. Checks, merges, signing and pushing play a
   scripted output and change only the simulated world. Two simulated forks start with a check
   run already made, one that passed and one that failed. A simulated fork's agent answers a request for
-  changes by itself about 14 seconds later, with one new commit. A real one answers after you
-  paste the comments.
+  changes by itself about 14 seconds later, with one new commit.
 
 When it runs from the app bundle on this Mac's data, a new item in Needs you raises a macOS
 notification. Items already waiting when the window opens do not.
 
-## What it does not do
+## Limits and behavior
 
-- It has no event stream to listen to, because co:op has none yet. It polls: a folder's
-  modification time decides when a slower command runs again, and `coop usage` runs every five
-  minutes.
-- It shows a running box's tokens and cost only on simulated data: coop does not record them
-  while a box runs. Its agent, model, account, roles and stage come from `coop status --json`.
-- It names the task a live box works on only when its project has exactly one claimed task.
-- It reads container figures from Docker directly, because co:op has no command for them.
-- The answer field takes typing, backspace, paste and enter. It has no cursor movement or
-  selection.
-- It does not reopen the finished task a commit closed, because coop has no command for a
-  person to do that. Comments on a landed commit become a new task that names the old one.
-- It does not hand a fork's agent your comments without you: coop has no command that sends a
-  fork a message, so you paste them into its session.
-- It does not show the agent's reply to a comment. It shows whether the commented line changed.
-- It keeps a fork's check output only while the window is open. coop records each check's result
-  and time (`last_checks`), not its output.
-- It does not delete a fork without merging it or merge with `--force`. Those stay in the
-  terminal.
-- It does not stop or remove one of coop's own helper containers. coop starts and removes them
-  itself, so the Boxes page folds them into one line and only shows them.
-- It does not stop a loop that runs in your own checkout, because coop has no command for that.
-- It cannot cancel a check or a merge once started.
+- Usage refreshes about every five minutes and after a sign-in change. Project status and
+  network watches update independently.
+- Live tokens and cost appear when Coop reports them. An execution can identify its task
+  directly. For a network record without an execution, a single claimed task gives the
+  window a fallback.
+- The window reads container figures from Docker. Session totals include the helpers that
+  belong to that session. The network filter sees traffic twice, so the totals skip its
+  copy of the traffic.
+- Check output stays in the window. Coop retains the result and duration of the last run.
+- **Discard** asks for confirmation before removing a fork and its work. **Merge** runs
+  the project's merge policy. Once a merge or check starts, the window cannot cancel it.
+
+## Editing and reading
+
+Use the arrow keys to move through a field, Shift to extend a selection, Option with
+Left or Right to move by word, and Command with Left or Right to reach a line boundary.
+In message fields, Return sends and Shift-Return inserts a line. Select text in messages
+and logs to copy it. A drag that selects text over a link leaves the link closed.
 
 ## Building
 
@@ -243,7 +248,11 @@ The first build compiles about 400 crates and writes about 1.5 GB to `gui/target
 
 ## Checking it
 
+From `gui/` with the same Rust toolchain as `run`, run the focused tests and the window check.
+
 ```sh
+cargo test --locked
+cargo build --locked
 target/debug/coop-gui --selftest
 target/debug/coop-gui --demo --page network --shot /tmp/network.png
 target/debug/coop-gui --demo --page network --scope ledger:loop --shot /tmp/one-agent.png
@@ -255,7 +264,7 @@ project and to an agent, navigation, opening and closing
 a task, typing and sending an answer, opening a container's log, stopping and starting a
 project's services, checking and merging a fork, signing a branch, pushing one branch and then
 every branch with the confirm before each, commenting on a commit and sending the comment as a
-task, asking a fork's agent for changes and reading its answer, the data switch, the shortcuts,
+task, asking a fork's agent for changes and reading its answer, the shortcuts,
 how coop's check output and file list are read, the arguments each editor gets, and that a
 hostile argument stays quoted. `--shot` renders one frame of a page to a PNG without showing a
 window.
@@ -297,6 +306,9 @@ the comment field on one.
 | `src/live.rs` | The real machine: the commands above, parsed |
 | `src/demo.rs` | The simulated machine |
 | `src/ui.rs` | The window shell, the rail and shared pieces |
+| `src/controls.rs` | Buttons, keyboard focus, menus, filters and side panels |
+| `src/input.rs` | Editing, selection, clipboard, links and selectable output |
+| `src/files.rs` | Project attachments and replacing saved files |
 | `src/views/` | One file per page |
 | `src/charts.rs` | Sparklines, the scrolling throughput chart and the boundary diagram |
 | `src/theme.rs` | Colors, fonts and icons, from `brand/DESIGN.md` |

@@ -3,11 +3,18 @@ use gpui::{Context, IntoElement, div, prelude::*, px};
 use crate::model::*;
 use crate::theme;
 use crate::ui::*;
-use super::tasks::toggle_chip;
 
 /// The kinds in the order the page lists them: what holds a running agent back first, then what
 /// holds queued work back, then finished work that waits to land.
-pub const KINDS: [(NeedKind, &str); 7] = [(NeedKind::Approval, "Approvals"), (NeedKind::Blocked, "Blocked hosts"), (NeedKind::SignIn, "Sign-ins"), (NeedKind::Decision, "Decisions"), (NeedKind::Reply, "Replies"), (NeedKind::Review, "Reviews"), (NeedKind::Unsigned, "Not pushed")];
+pub const KINDS: [(NeedKind, &str); 7] = [
+    (NeedKind::Approval, "Approvals"),
+    (NeedKind::Blocked, "Blocked hosts"),
+    (NeedKind::SignIn, "Sign-ins"),
+    (NeedKind::Decision, "Decisions"),
+    (NeedKind::Reply, "Replies"),
+    (NeedKind::Review, "Reviews"),
+    (NeedKind::Unsigned, "Not pushed"),
+];
 
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
     let rank = |kind: NeedKind| KINDS.iter().position(|k| k.0 == kind).unwrap_or(KINDS.len());
@@ -30,10 +37,12 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         })))
         .children(kinds.iter().enumerate().map(|(i, (kind, name, n))| {
             let kind = *kind;
-            toggle_chip(("needs-kind", i), *name, Some(*n), only == Some(kind), theme::cyan()).on_click(cx.listener(move |this, _, _, cx| {
-                this.needs_kind = if this.needs_kind == Some(kind) { None } else { Some(kind) };
-                cx.notify();
-            }))
+            toggle_chip(("needs-kind", i), *name, Some(*n), only == Some(kind), theme::cyan()).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.needs_kind = if this.needs_kind == Some(kind) { None } else { Some(kind) };
+                    cx.notify();
+                },
+            ))
         }));
     let needs: Vec<&Need> = all.iter().copied().filter(|n| only.is_none_or(|kind| n.kind == kind)).collect();
     let list = panel().flex().flex_col().children(if needs.is_empty() {
@@ -53,5 +62,6 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .gap(px(12.))
         .when(kinds.len() > 1, |d| d.child(filters))
         .child(list)
-        .children(super::overview::notes(w)).scrolled(&shell.scroll("needs"))
+        .children(super::overview::notes(w))
+        .scrolled(&shell.scroll("needs"))
 }

@@ -1,0 +1,234 @@
+//! Shared interactive elements. GPUI pairs pointer and keyboard presses with
+//! their releases. Only enabled actions participate in the tab order.
+use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
+
+use crate::theme::{self, alpha};
+use crate::ui::{icon, num, tip};
+
+pub fn action(id: impl Into<ElementId>) -> Stateful<Div> {
+    action_if(id, true)
+}
+
+pub fn action_if(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
+    div().id(id).when(enabled, interactive)
+}
+
+pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
+    base.tab_index(0).cursor_pointer().focus_visible(|s| s.border_1().border_color(theme::cyan())).active(|s| s.opacity(0.78))
+}
+
+pub fn icon_button(id: impl Into<ElementId>, glyph: &str, label: &'static str) -> Stateful<Div> {
+    icon_button_if(id, glyph, label, true)
+}
+
+pub fn icon_button_if(id: impl Into<ElementId>, glyph: &str, label: &'static str, enabled: bool) -> Stateful<Div> {
+    action_if(id, enabled)
+        .size(px(28.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .when(enabled, |button| button.hover(|s| s.bg(theme::white(0.08))))
+        .tooltip(tip(label))
+        .child(icon(glyph, 15., if enabled { theme::muted() } else { alpha(theme::muted(), 0.35) }))
+}
+
+pub fn side_panel(id: &'static str) -> Stateful<Div> {
+    div().id(id).occlude().absolute().top_0().right_0().bottom_0().w(px(PANEL_WIDTH))
+}
+
+pub const PANEL_WIDTH: f32 = 468.;
+
+/// A choice between a few views: its parts sit in one frame with a line between them.
+pub fn segmented() -> Div {
+    div()
+        .h(px(30.))
+        .flex()
+        .flex_none()
+        .items_stretch()
+        .rounded(px(8.))
+        .bg(theme::inset())
+        .border_1()
+        .border_color(theme::white(0.14))
+        .overflow_hidden()
+}
+
+/// One part of `segmented`. `first` has no line on its left.
+pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, first: bool) -> Stateful<Div> {
+    action(id)
+        .px(px(12.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .text_size(px(12.5))
+        .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+        .text_color(if on { theme::text() } else { theme::muted() })
+        .when(!first, |d| d.border_l_1().border_color(theme::white(0.10)))
+        .when(on, |d| d.bg(theme::white(0.07)))
+        .hover(|s| s.text_color(theme::text()))
+        .child(label.into())
+}
+
+fn button_frame(base: Stateful<Div>, label: &'static str) -> Stateful<Div> {
+    base.h(px(28.))
+        .px(px(12.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .child(label)
+}
+
+pub fn button(id: impl Into<ElementId>, label: &'static str, primary: bool) -> Stateful<Div> {
+    let base = button_frame(action(id), label);
+    if primary {
+        base.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover()))
+    } else {
+        base.bg(theme::white(0.06))
+            .border_1()
+            .border_color(theme::white(0.10))
+            .text_color(theme::text())
+            .hover(|s| s.bg(theme::white(0.10)))
+    }
+}
+
+pub fn danger_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
+    button_frame(action(id), label).bg(theme::danger()).text_color(theme::on_accent()).hover(|s| s.bg(alpha(theme::danger(), 0.85)))
+}
+
+pub fn idle_button(id: impl Into<ElementId>, label: &'static str, why: impl Into<SharedString>) -> Stateful<Div> {
+    button_frame(div().id(id), label)
+        .border_1()
+        .border_color(theme::white(0.08))
+        .text_color(theme::white(0.36))
+        .tooltip(tip(why))
+        .tooltip_show_delay(std::time::Duration::from_millis(120))
+}
+
+/// A filter or option that is on or off: its word, a count when it has one, and its color when on.
+pub fn toggle_chip(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    count: Option<usize>,
+    on: bool,
+    color: gpui::Hsla,
+) -> gpui::Stateful<Div> {
+    action(id)
+        .h(px(28.))
+        .px(px(10.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(14.))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .border_1()
+        .when(on, |d| d.bg(alpha(color, 0.14)).border_color(alpha(color, 0.5)).text_color(color))
+        .when(!on, |d| {
+            d.bg(theme::white(0.04)).border_color(theme::white(0.08)).text_color(theme::body()).hover(|s| s.bg(theme::white(0.08)))
+        })
+        .child(label.into())
+        .when_some(count, |d, n| d.child(num(n.to_string()).text_color(if on { color } else { theme::muted() })))
+}
+
+/// A choice in a menu: what it is, a quieter note beside it, and a check on the one chosen.
+pub fn menu_row(
+    id: impl Into<gpui::ElementId>,
+    mark: Option<gpui::AnyElement>,
+    label: String,
+    note: Option<String>,
+    on: bool,
+) -> gpui::Stateful<Div> {
+    action(id)
+        .h(px(30.))
+        .px(px(8.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(6.))
+        .text_size(px(13.))
+        .text_color(theme::text())
+        .when(on, |d| d.bg(theme::white(0.07)))
+        .hover(|s| s.bg(theme::white(0.09)))
+        .children(mark)
+        .child(div().min_w_0().truncate().child(label))
+        .when_some(note, |d, note| d.child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(note)))
+        .child(div().flex_1())
+        .when(on, |d| d.child(icon("check", 14., theme::amber())))
+}
+
+#[cfg(all(test, feature = "shots"))]
+mod tests {
+    use super::*;
+    use gpui::{Context, MouseButton, Render, Window, point};
+
+    #[derive(Default)]
+    struct LayerTest {
+        covered: bool,
+        hovered: bool,
+        clicks: usize,
+    }
+
+    impl Render for LayerTest {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .relative()
+                .size(px(200.))
+                .child(
+                    button("under", "Open", true)
+                        .size(px(100.))
+                        .on_hover(cx.listener(|this, over, _, _| this.hovered = *over))
+                        .on_click(cx.listener(|this, _, _, _| this.clicks += 1)),
+                )
+                .when(self.covered, |d| d.child(side_panel("panel").w(px(200.)).child(idle_button("disabled", "Delete", "Unavailable"))))
+        }
+    }
+
+    #[test]
+    fn keyboard_activation_waits_for_release() {
+        let mut app = gpui::TestAppContext::single();
+        let (view, cx) = app.add_window_view(|_, _| LayerTest::default());
+        cx.update(|window, cx| window.focus_next(cx));
+        for (i, key) in ["enter", "space"].into_iter().enumerate() {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.simulate_event(gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
+            assert_eq!(view.read_with(cx, |v, _| v.clicks), i);
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+            assert_eq!(view.read_with(cx, |v, _| v.clicks), i + 1);
+        }
+    }
+
+    #[test]
+    fn covering_a_pressed_button_cancels_the_click_and_blocks_hover() {
+        let mut app = gpui::TestAppContext::single();
+        let (view, cx) = app.add_window_view(|_, _| LayerTest::default());
+        let at = point(px(20.), px(18.));
+        let modifiers = Default::default();
+        cx.simulate_mouse_move(at, None, modifiers);
+        cx.simulate_click(at, modifiers);
+        assert_eq!(view.read_with(cx, |v, _| (v.hovered, v.clicks)), (true, 1));
+        cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
+        view.update(cx, |v, cx| {
+            v.covered = true;
+            cx.notify()
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(point(px(120.), px(12.)), None, modifiers);
+        cx.simulate_mouse_move(at, None, modifiers);
+        cx.simulate_click(at, modifiers);
+        assert_eq!(view.read_with(cx, |v, _| (v.hovered, v.clicks)), (false, 1));
+        view.update(cx, |v, cx| {
+            v.covered = false;
+            cx.notify()
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
+        assert_eq!(view.read_with(cx, |v, _| v.clicks), 1);
+    }
+}

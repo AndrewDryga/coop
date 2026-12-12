@@ -6,7 +6,47 @@ use crate::theme::{self, MONO};
 use crate::ui::*;
 
 fn head(label: &str, w: f32, right: bool) -> Div {
-    div().w(px(w)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).when(right, |d| d.text_align(gpui::TextAlign::Right)).child(label.to_string())
+    div()
+        .w(px(w))
+        .flex_none()
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::muted())
+        .when(right, |d| d.text_align(gpui::TextAlign::Right))
+        .child(label.to_string())
+}
+
+// Header and data share widths so the name can shrink without colliding with the role.
+#[derive(Clone, Copy)]
+struct Columns {
+    role: f32,
+    uptime: f32,
+    graph: f32,
+    meter: f32,
+    gap: f32,
+}
+
+impl Columns {
+    fn cpu(self) -> f32 {
+        self.graph + 64.
+    }
+    fn memory(self) -> f32 {
+        self.meter + 90.
+    }
+}
+
+/// Sessions include their helpers. The filter observes the box's own network traffic.
+fn totals<'a>(first: &'a BoxStat, rest: impl Iterator<Item = &'a BoxStat>) -> BoxStat {
+    let mut sum = first.clone();
+    let group: Vec<_> = std::iter::once(first).chain(rest).collect();
+    sum.cpu = group.iter().map(|b| b.cpu).sum();
+    sum.mem = group.iter().map(|b| b.mem).sum();
+    sum.mem_limit = if group.iter().any(|b| b.mem_limit == 0) { 0 } else { group.iter().map(|b| b.mem_limit).sum() };
+    sum.pids = group.iter().map(|b| b.pids).sum();
+    sum.rx_rate = group.iter().filter(|b| b.role != "network filter").map(|b| b.rx_rate).sum();
+    sum.tx_rate = group.iter().filter(|b| b.role != "network filter").map(|b| b.tx_rate).sum();
+    sum.cpu_hist.pts = sum_series(group.iter().map(|b| &b.cpu_hist)).into();
+    sum
 }
 
 /// How a row stands in the table: a container on its own, a session with the helpers coop
@@ -24,27 +64,34 @@ enum Place {
 
 /// One container. A click opens the end of its log, which changes nothing. A session's row
 /// carries the sum of its containers, and a click shows them.
-fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut Context<Shell>) -> AnyElement {
+fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &mut Context<Shell>) -> AnyElement {
     let busy = b.cpu > 150.0;
     let hue = if busy { theme::amber() } else { theme::success() };
     let mem_frac = if b.mem_limit > 0 { b.mem as f32 / b.mem_limit as f32 } else { 0.0 };
-    let rate = |v: f32| num(fmt_rate(v as f64)).w(px(78.)).flex_none().text_align(gpui::TextAlign::Right).text_color(if v > 1.0 { theme::body() } else { theme::muted() });
+    let rate = |v: f32| {
+        num(fmt_rate(v as f64)).w(px(78.)).flex_none().text_align(gpui::TextAlign::Right).text_color(if v > 1.0 {
+            theme::body()
+        } else {
+            theme::muted()
+        })
+    };
     let on = !matches!(place, Place::Total(_) | Place::SubTotal(_)) && shell.tail.as_ref().is_some_and(|t| t.container == b.container);
     let (container, role) = (b.container.clone(), b.role.clone());
     let total = matches!(place, Place::Total(_) | Place::SubTotal(_));
     let nested = matches!(place, Place::Part | Place::SubTotal(_) | Place::SubPart);
     let part = matches!(place, Place::Part | Place::SubPart);
-    div()
-        .id(("box", ix))
+    // A refresh can reorder rows between a press and its release. Keep focus and
+    // the pending click with their container, distinguishing its total from its log.
+    action(SharedString::from(format!("box-{total}-{container}")))
         .h(px(44.))
         .flex_none()
         .px(px(16.))
         .flex()
         .items_center()
-        .gap(px(14.))
+        .gap(px(cols.gap))
         .border_b_1()
         .border_color(theme::rule())
-        .cursor_pointer()
+        .when(cols.graph < 100., |d| d.tooltip(tip(b.container.clone())))
         .when(on, |d| d.bg(theme::white(0.05)))
         .when(!on, |d| d.hover(|s| s.bg(theme::white(0.025))))
         .when(nested, |d| d.bg(theme::white(0.015)))
@@ -68,13 +115,35 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
                 .gap(px(10.))
                 .when(matches!(place, Place::SubTotal(_)), |d| d.child(div().w(px(23.)).flex_none()))
                 .when(place == Place::SubPart, |d| d.child(div().w(px(46.)).flex_none()))
-                .when_some(Some(place).and_then(|p| if let Place::Total(open) | Place::SubTotal(open) = p { Some(open) } else { None }), |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, 13., theme::muted())))
+                .when_some(
+                    Some(place).and_then(|p| if let Place::Total(open) | Place::SubTotal(open) = p { Some(open) } else { None }),
+                    |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, 13., theme::muted())),
+                )
                 .when(place == Place::Part, |d| d.child(div().w(px(23.)).flex_none()))
                 .child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(hue))
                 .when(!b.agent.is_empty() && !part, |d| d.child(agent_icon(&b.agent, RunKind::Run, 14., theme::text())))
-                .child(div().flex_none().max_w(px(260.)).truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(if part { theme::body() } else { theme::text() }).child(b.label.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(260.))
+                        .truncate()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if part { theme::body() } else { theme::text() })
+                        .child(b.label.clone()),
+                )
                 // A container coop did not start is called by its own name, said once.
-                .when(b.label != b.container, |d| d.child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.5)).text_color(theme::white(0.3)).child(b.name.clone()))),
+                .when(b.label != b.container && cols.graph >= 100., |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(MONO)
+                            .text_size(px(11.5))
+                            .text_color(theme::white(0.3))
+                            .child(b.name.clone()),
+                    )
+                }),
         )
         .child({
             // A service's name is already in front, so its role is one word. After it, where
@@ -86,29 +155,60 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
             } else {
                 b.role.clone()
             };
-            div().w(px(176.)).flex_none().flex().items_center().gap(px(8.)).text_size(px(12.5)).text_color(theme::body()).child(div().flex_none().child(role)).when(!b.ports.is_empty(), |d| {
-                // Each address opens in the browser. The click stays here: it does not open the log.
-                d.child(div().min_w_0().flex().items_center().gap(px(8.)).overflow_hidden().children(b.ports.iter().enumerate().map(|(i, port)| {
-                    let url = format!("http://{}", port.replace("0.0.0.0:", "localhost:"));
-                    div()
-                        .id(SharedString::from(format!("port-{}-{i}", b.container)))
-                        .flex_none()
-                        .font_family(MONO)
-                        .text_size(px(11.5))
-                        .text_color(theme::cyan())
-                        .cursor_pointer()
-                        .hover(|s| s.underline())
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            cx.open_url(&url)
-                        })
-                        .child(port.clone())
-                })))
-            })
+            div()
+                .w(px(cols.role))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.5))
+                .text_color(theme::body())
+                .child(div().flex_none().child(role))
+                .when(!b.ports.is_empty(), |d| {
+                    // Each address opens in the browser. The click stays here: it does not open the log.
+                    d.child(div().min_w_0().flex().items_center().gap(px(8.)).overflow_hidden().children(b.ports.iter().enumerate().map(
+                        |(i, port)| {
+                            let url = format!("http://{}", port.replace("0.0.0.0:", "localhost:"));
+                            action(SharedString::from(format!("port-{}-{i}", b.container)))
+                                .flex_none()
+                                .font_family(MONO)
+                                .text_size(px(11.5))
+                                .text_color(theme::cyan())
+                                .hover(|s| s.underline())
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.open_url(&url)
+                                })
+                                .child(port.clone())
+                        },
+                    )))
+                })
         })
-        .child(div().w(px(92.)).flex_none().text_size(px(12.5)).text_color(theme::muted()).truncate().child(b.uptime.clone()))
-        .child(div().w(px(164.)).flex_none().flex().items_center().gap(px(10.)).child(div().w(px(100.)).h(px(22.)).child(charts::sparkline(b.cpu_hist.tail(40), hue).size_full())).child(num(format!("{:.0}%", b.cpu)).flex_1().text_align(gpui::TextAlign::Right).text_color(if busy { theme::amber() } else { theme::body() })))
-        .child(div().w(px(150.)).flex_none().flex().items_center().gap(px(10.)).child(meter(mem_frac, theme::body()).w(px(60.)).flex_none()).child(num(fmt_bytes(b.mem as f64)).text_color(theme::body())))
+        .child(div().w(px(cols.uptime)).flex_none().text_size(px(12.5)).text_color(theme::muted()).truncate().child(b.uptime.clone()))
+        .child(
+            div()
+                .w(px(cols.cpu()))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().w(px(cols.graph)).h(px(22.)).child(charts::sparkline(b.cpu_hist.tail(40), hue).size_full()))
+                .child(num(format!("{:.0}%", b.cpu)).flex_1().text_align(gpui::TextAlign::Right).text_color(if busy {
+                    theme::amber()
+                } else {
+                    theme::body()
+                })),
+        )
+        .child(
+            div()
+                .w(px(cols.memory()))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(meter(mem_frac, theme::body()).w(px(cols.meter)).flex_none())
+                .child(num(fmt_bytes(b.mem as f64)).text_color(theme::body())),
+        )
         .child(rate(b.rx_rate))
         .child(rate(b.tx_rate))
         .child(num(b.pids.to_string()).w(px(44.)).flex_none().text_align(gpui::TextAlign::Right).text_color(theme::muted()))
@@ -122,7 +222,9 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
                 let how = shell.box_stop(w, &b.group, &b.role, &b.session_label);
                 // What coop calls the boxes of this row: one box, or every box of an editor session.
                 let mut ids: Vec<String> = match b.container.strip_prefix("session:") {
-                    Some(session) => w.boxes.iter().filter(|x| x.session.as_deref() == Some(session)).filter_map(|x| x.exec.clone()).collect(),
+                    Some(session) => {
+                        w.boxes.iter().filter(|x| x.session.as_deref() == Some(session)).filter_map(|x| x.exec.clone()).collect()
+                    }
                     None => b.exec.clone().into_iter().collect(),
                 };
                 ids.dedup();
@@ -131,8 +233,8 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
                 let able = how.is_some() || !ids.is_empty();
                 let choice = |name: &'static str, kill: bool, about: String, cx: &mut Context<Shell>| {
                     let (project, how, ids) = (b.group.clone(), how.clone(), ids.clone());
-                    div()
-                        .id((if kill { "box-kill" } else { "box-halt" }, ix))
+                    let confirm = format!("box:{}", b.container);
+                    action(if kill { "box-kill" } else { "box-halt" })
                         .h(px(24.))
                         .px(px(9.))
                         .flex()
@@ -147,7 +249,9 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
                         .child(name)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.stop_box(&project, how.clone(), ids.clone(), kill, cx);
+                            if this.delete_waits(&confirm) {
+                                this.stop_box(&project, how.clone(), ids.clone(), kill, cx);
+                            }
                         }))
                 };
                 let gentle = match &how {
@@ -158,8 +262,7 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
                     None => "Asks the box to stop and waits up to 15 seconds.".to_string(),
                 };
                 cell.child(
-                    div()
-                        .id(("box-stop", ix))
+                    action_if("box-stop", able)
                         .size(px(22.))
                         .flex()
                         .items_center()
@@ -168,7 +271,11 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
                         .when(armed, |d| d.bg(theme::white(0.10)))
                         .when(able && !armed, |d| d.opacity(0.45).hover(|s| s.opacity(1.0).bg(theme::white(0.10))))
                         .when(!able, |d| d.opacity(0.2))
-                        .tooltip(tip(if able { "Stop or kill this box" } else { "coop does not list this box, so it cannot be stopped from here." }))
+                        .tooltip(tip(if able {
+                            "Stop or kill this box"
+                        } else {
+                            "coop does not list this box, so it cannot be stopped from here."
+                        }))
                         .child(icon(if armed { "x" } else { "power" }, 13., theme::muted()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -184,6 +291,8 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
                             .right(px(30.))
                             .top(px(-1.))
                             .occlude()
+                            .id("box-stop-choices")
+                            .on_click(|_, _, cx| cx.stop_propagation())
                             .flex()
                             .items_center()
                             .gap(px(6.))
@@ -193,7 +302,14 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
                             .border_1()
                             .border_color(theme::white(0.10))
                             .child(choice("Stop", false, gentle, cx))
-                            .when(!ids.is_empty(), |d| d.child(choice("Kill", true, "Ends its process at once, without waiting, and removes its containers.".to_string(), cx))),
+                            .when(!ids.is_empty(), |d| {
+                                d.child(choice(
+                                    "Kill",
+                                    true,
+                                    "Ends its process at once, without waiting, and removes its containers.".to_string(),
+                                    cx,
+                                ))
+                            }),
                     )
                 })
             }
@@ -202,7 +318,16 @@ fn row(shell: &Shell, w: &World, b: &BoxStat, place: Place, ix: usize, cx: &mut 
 }
 
 fn group_row() -> Div {
-    div().h(px(40.)).flex_none().px(px(16.)).flex().items_center().gap(px(10.)).bg(theme::white(0.02)).border_b_1().border_color(theme::rule())
+    div()
+        .h(px(40.))
+        .flex_none()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .bg(theme::white(0.02))
+        .border_b_1()
+        .border_color(theme::rule())
 }
 
 /// The end of a container's log, in a drawer under the table. Log lines are
@@ -239,13 +364,26 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .child(div().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::text()).child(tail.container.clone()))
-                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(format!("{} · the last {} lines of its log", tail.role, lines.len()))),
+                        .child(
+                            div().truncate().font_family(MONO).text_size(px(13.)).text_color(theme::text()).child(tail.container.clone()),
+                        )
+                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(format!(
+                            "{} · the last {} lines of its log",
+                            tail.role,
+                            lines.len()
+                        ))),
                 )
                 // At the end of the log the view stays there as lines arrive. Scrolled up, it
                 // holds still, and this button goes back to the end.
                 .child(if shell.tail_follow.get() {
-                    div().flex().flex_none().items_center().gap(px(7.)).child(charts::pulse(theme::success(), 0.0).size(px(12.))).child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Following")).into_any_element()
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(charts::pulse(theme::success(), 0.0).size(px(12.)))
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Following"))
+                        .into_any_element()
                 } else {
                     button("follow-log", "Follow", false)
                         .h(px(26.))
@@ -256,23 +394,10 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         }))
                         .into_any_element()
                 })
-                .child(
-                    div()
-                        .id("close-log")
-                        .size(px(28.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::white(0.08)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.close_log();
-                            cx.notify();
-                        }))
-                        .child(icon("x", 15., theme::muted())),
-                ),
+                .child(icon_button("close-log", "x", "Close log").on_click(cx.listener(|this, _, _, cx| {
+                    this.close_log();
+                    cx.notify();
+                }))),
         )
         .child(
             div()
@@ -295,12 +420,20 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 .font_family(MONO)
                 .text_size(px(12.))
                 .line_height(px(19.))
-                .children(lines.iter().map(|line| div().flex_none().min_h(px(19.)).text_color(theme::body()).child(line.clone())))
-                .when(lines.is_empty(), |d| d.child(div().font_family(theme::SANS).text_color(theme::muted()).child("This container has printed nothing yet."))).scrolled(&shell.scroll_on("container-log", &shell.tail_scroll)),
+                .when(!lines.is_empty(), |d| d.child(shell.output("container-log", lines.iter(), cx)))
+                .when(lines.is_empty(), |d| {
+                    d.child(div().font_family(theme::SANS).text_color(theme::muted()).child("This container has printed nothing yet."))
+                })
+                .scrolled(&shell.scroll_on("container-log", &shell.tail_scroll)),
         )
 }
 
-pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
+pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
+    let cols = if f32::from(window.viewport_size().width) < 1400. {
+        Columns { role: 134., uptime: 76., graph: 40., meter: 20., gap: 8. }
+    } else {
+        Columns { role: 176., uptime: 92., graph: 100., meter: 60., gap: 14. }
+    };
     let boxes: Vec<&BoxStat> = w.boxes_in(&shell.scope).collect();
     // An empty sum of floats is negative zero, which prints as -0.
     let cpu: f32 = boxes.iter().map(|b| b.cpu).sum::<f32>() + 0.0;
@@ -322,10 +455,32 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .flex()
         .flex_none()
         .gap(px(16.))
-        .child(stat_tile("boxes", "Containers", boxes.len().to_string(), format!("{} yours · {} of coop's own", boxes.iter().filter(|b| !b.internal).count(), boxes.iter().filter(|b| b.internal).count()), div()))
-        .child(stat_tile("gauge", "CPU", format!("{cpu:.0}%"), "100% is one core".to_string(), charts::sparkline(cpu_hist, theme::success()).size_full()))
+        .child(stat_tile(
+            "boxes",
+            "Containers",
+            boxes.len().to_string(),
+            format!(
+                "{} yours · {} of coop's own",
+                boxes.iter().filter(|b| !b.internal).count(),
+                boxes.iter().filter(|b| b.internal).count()
+            ),
+            div(),
+        ))
+        .child(stat_tile(
+            "gauge",
+            "CPU",
+            format!("{cpu:.0}%"),
+            "100% is one core".to_string(),
+            charts::sparkline(cpu_hist, theme::success()).size_full(),
+        ))
         .child(stat_tile("layers", "Memory", fmt_bytes(mem as f64), "resident, all containers".to_string(), div()))
-        .child(stat_tile("network", "Container traffic", fmt_rate((rx + tx) as f64), format!("{} in · {} out", fmt_rate(rx as f64), fmt_rate(tx as f64)), charts::sparkline(net_hist, theme::cyan()).size_full()));
+        .child(stat_tile(
+            "network",
+            "Container traffic",
+            fmt_rate((rx + tx) as f64),
+            format!("{} in · {} out", fmt_rate(rx as f64), fmt_rate(tx as f64)),
+            charts::sparkline(net_hist, theme::cyan()).size_full(),
+        ));
 
     let header = div()
         .h(px(38.))
@@ -333,14 +488,14 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .px(px(16.))
         .flex()
         .items_center()
-        .gap(px(14.))
+        .gap(px(cols.gap))
         .border_b_1()
         .border_color(theme::rule())
         .child(div().flex_1().min_w_0().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Container"))
-        .child(head("Role", 176., false))
-        .child(head("Up", 92., false))
-        .child(head("CPU", 164., false))
-        .child(head("Memory", 150., false))
+        .child(head("Role", cols.role, false))
+        .child(head("Up", cols.uptime, false))
+        .child(head("CPU", cols.cpu(), false))
+        .child(head("Memory", cols.memory(), false))
         .child(head("In", 78., true))
         .child(head("Out", 78., true))
         .child(head("Procs", 44., true))
@@ -354,7 +509,6 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         }
     }
     let mut rows: Vec<AnyElement> = Vec::new();
-    let mut ix = 0;
     for (gi, g) in groups.iter().enumerate() {
         let members: Vec<&BoxStat> = boxes.iter().filter(|b| !b.internal && b.group == *g).copied().collect();
         let services = members.iter().filter(|b| b.is_service()).count();
@@ -365,32 +519,40 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         rows.push(
             group_row()
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(name.clone()))
-                .child(num(format!("{} {} · {}", members.len() + with.len(), if members.len() + with.len() == 1 { "container" } else { "containers" }, fmt_bytes(memory as f64))).text_size(px(12.5)).text_color(theme::muted()))
+                .child(
+                    num(format!(
+                        "{} {} · {}",
+                        members.len() + with.len(),
+                        if members.len() + with.len() == 1 { "container" } else { "containers" },
+                        fmt_bytes(memory as f64)
+                    ))
+                    .text_size(px(12.5))
+                    .text_color(theme::muted()),
+                )
                 .child(div().flex_1())
                 .when_some(dir.filter(|_| services > 0), |d, dir| {
                     // coop down stops the services and keeps their volumes.
-                    d.child(button(SharedString::from(format!("down-{gi}")), "Stop services", false).h(px(26.)).on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, false, cx))))
+                    d.child(
+                        button(SharedString::from(format!("down-{gi}")), "Stop services", false)
+                            .h(px(26.))
+                            .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, false, cx))),
+                    )
                 })
                 .into_any_element(),
         );
         // One box with the containers coop runs for it (its network guard and controller, and
         // the one that serves its files), which are counted with it. `sub` puts it under an
         // editor session's row.
-        let one = |b: &BoxStat, sub: bool, rows: &mut Vec<AnyElement>, ix: &mut usize, cx: &mut Context<Shell>| {
+        let one = |b: &BoxStat, sub: bool, rows: &mut Vec<AnyElement>, cx: &mut Context<Shell>| {
             let parts: Vec<&BoxStat> = attached.iter().filter(|h| h.exec.is_some() && h.exec == b.exec).copied().collect();
             if parts.is_empty() {
-                rows.push(row(shell, w, b, if sub { Place::SubPart } else { Place::Alone }, *ix, cx));
-                *ix += 1;
+                rows.push(row(cols, shell, w, b, if sub { Place::SubPart } else { Place::Alone }, cx));
                 return;
             }
             let open = shell.box_open.contains(&b.container);
-            let mut sum = b.clone();
-            sum.cpu += parts.iter().map(|h| h.cpu).sum::<f32>();
-            sum.mem += parts.iter().map(|h| h.mem).sum::<u64>();
-            sum.pids += parts.iter().map(|h| h.pids).sum::<u32>();
+            let mut sum = totals(b, parts.iter().copied());
             sum.name = format!("{} containers", parts.len() + 1);
-            rows.push(row(shell, w, &sum, if sub { Place::SubTotal(open) } else { Place::Total(open) }, *ix, cx));
-            *ix += 1;
+            rows.push(row(cols, shell, w, &sum, if sub { Place::SubTotal(open) } else { Place::Total(open) }, cx));
             if open {
                 let mut own = b.clone();
                 if !b.is_service() {
@@ -398,15 +560,14 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                     own.role = String::new();
                 }
                 for part in std::iter::once(&own).chain(parts.iter().copied()) {
-                    rows.push(row(shell, w, part, if sub { Place::SubPart } else { Place::Part }, *ix, cx));
-                    *ix += 1;
+                    rows.push(row(cols, shell, w, part, if sub { Place::SubPart } else { Place::Part }, cx));
                 }
             }
         };
         let mut told: Vec<&str> = Vec::new();
         for b in members.iter().copied() {
             let Some(session) = b.session.as_deref() else {
-                one(b, false, &mut rows, &mut ix, cx);
+                one(b, false, &mut rows, cx);
                 continue;
             };
             if told.contains(&session) {
@@ -416,18 +577,20 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             // An editor session: one row for everything it keeps, the box in use first.
             let mut kept: Vec<&BoxStat> = members.iter().copied().filter(|m| m.session.as_deref() == Some(session)).collect();
             kept.sort_by_key(|m| m.role == "standby");
-            let parts: Vec<&BoxStat> = attached.iter().filter(|h| h.exec.is_some() && kept.iter().any(|m| m.exec == h.exec)).copied().collect();
+            let parts: Vec<&BoxStat> =
+                attached.iter().filter(|h| h.exec.is_some() && kept.iter().any(|m| m.exec == h.exec)).copied().collect();
             let key = format!("session:{session}");
             let open = shell.box_open.contains(&key);
             let lead = kept[0];
-            let mut sum = lead.clone();
+            let mut sum = totals(lead, kept.iter().skip(1).chain(parts.iter()).copied());
             sum.container = key;
-            sum.cpu = kept.iter().chain(parts.iter()).map(|h| h.cpu).sum();
-            sum.mem = kept.iter().chain(parts.iter()).map(|h| h.mem).sum();
-            sum.pids = kept.iter().chain(parts.iter()).map(|h| h.pids).sum();
-            sum.rx_rate = kept.iter().chain(parts.iter()).map(|h| h.rx_rate).sum();
-            sum.tx_rate = kept.iter().chain(parts.iter()).map(|h| h.tx_rate).sum();
-            sum.label = if !lead.session_label.is_empty() { lead.session_label.clone() } else if lead.session_fork.is_empty() { "Editor session".into() } else { format!("Editor session in fork {}", lead.session_fork) };
+            sum.label = if !lead.session_label.is_empty() {
+                lead.session_label.clone()
+            } else if lead.session_fork.is_empty() {
+                "Editor session".into()
+            } else {
+                format!("Editor session in fork {}", lead.session_fork)
+            };
             sum.agent = String::new();
             sum.name = if kept.len() == 1 { "1 agent".into() } else { format!("{} agents", kept.len()) };
             // Who is in use says more than the word for the row's kind.
@@ -435,24 +598,32 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                 Some(m) => m.label.clone(),
                 None => "standby".into(),
             };
-            rows.push(row(shell, w, &sum, Place::Total(open), ix, cx));
-            ix += 1;
+            rows.push(row(cols, shell, w, &sum, Place::Total(open), cx));
             if open {
                 for m in kept {
-                    one(m, true, &mut rows, &mut ix, cx);
+                    one(m, true, &mut rows, cx);
                 }
             }
         }
     }
     // A project whose Compose file has services and none of them is running.
-    for (pi, p) in w.projects.iter().filter(|p| shell.scope.has_project(&p.name) && p.compose && !boxes.iter().any(|b| b.group == p.name && b.is_service())).enumerate() {
+    for (pi, p) in w
+        .projects
+        .iter()
+        .filter(|p| shell.scope.has_project(&p.name) && p.compose && !boxes.iter().any(|b| b.group == p.name && b.is_service()))
+        .enumerate()
+    {
         let (name, dir) = (p.name.clone(), p.path.clone());
         rows.push(
             group_row()
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(p.name.clone()))
                 .child(div().text_size(px(12.5)).text_color(theme::muted()).child("its services are stopped"))
                 .child(div().flex_1())
-                .child(button(SharedString::from(format!("up-{pi}")), "Start services", false).h(px(26.)).on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, true, cx))))
+                .child(
+                    button(SharedString::from(format!("up-{pi}")), "Start services", false)
+                        .h(px(26.))
+                        .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, true, cx))),
+                )
                 .into_any_element(),
         );
     }
@@ -463,24 +634,25 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         let load: f32 = helpers.iter().map(|b| b.cpu).sum::<f32>() + 0.0;
         let open = shell.show_helpers;
         rows.push(
-            group_row()
-                .id("helpers")
-                .cursor_pointer()
+            interactive(group_row().id("helpers"))
                 .hover(|s| s.bg(theme::white(0.04)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.show_helpers = !this.show_helpers;
                     cx.notify();
                 }))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("coop's own helpers"))
-                .child(num(format!("{} containers · {} · {load:.0}% CPU", helpers.len(), fmt_bytes(memory as f64))).text_size(px(12.5)).text_color(theme::muted()))
+                .child(
+                    num(format!("{} containers · {} · {load:.0}% CPU", helpers.len(), fmt_bytes(memory as f64)))
+                        .text_size(px(12.5))
+                        .text_color(theme::muted()),
+                )
                 .child(div().flex_1())
                 .child(icon(if open { "chevron-up" } else { "chevron-down" }, 15., theme::muted()))
                 .into_any_element(),
         );
         if open {
             for b in &helpers {
-                rows.push(row(shell, w, b, Place::Alone, ix, cx));
-                ix += 1;
+                rows.push(row(cols, shell, w, b, Place::Alone, cx));
             }
         }
     }
@@ -497,8 +669,19 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .flex_col()
         .gap(px(16.))
         .child(tiles)
-        .child(panel().flex().flex_col().child(header).children(rows).when(boxes.is_empty(), |d| d.child(empty("No co:op containers are running here", ""))))
-        .children(super::overview::notes(w)).scrolled(&shell.scroll("boxes"));
+        .child(
+            div().id("box-columns").flex_none().overflow_x_scroll().child(
+                panel()
+                    .min_w(px(850.))
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .children(rows)
+                    .when(boxes.is_empty(), |d| d.child(empty("No co:op containers are running here", ""))),
+            ),
+        )
+        .children(super::overview::notes(w))
+        .scrolled(&shell.scroll("boxes"));
 
     div().flex_1().min_h_0().flex().flex_col().child(table).when_some(shell.tail.clone(), |d, tail| d.child(log_panel(shell, &tail, cx)))
 }

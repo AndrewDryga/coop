@@ -73,9 +73,31 @@ pub struct TaskDocs {
     pub files: Vec<String>,
 }
 
+/// Keep the question and its CLI number together, including after a partial answer.
+#[derive(Clone, Default)]
+pub struct OpenDecision {
+    pub question: String,
+    pub why: String,
+    pub number: Option<usize>,
+    pub total: usize,
+    pub answered: usize,
+    pub body: String,
+}
+
+impl OpenDecision {
+    pub fn label(&self) -> String {
+        if self.total > 1 {
+            format!("Question {} · {} of {} answered", self.number.unwrap_or(1), self.answered, self.total)
+        } else {
+            "Needs your answer".into()
+        }
+    }
+}
+
 /// What a task card shows beyond its title and progress.
 #[derive(Clone, Default)]
 pub struct TaskMore {
+    pub decision: Option<std::sync::Arc<OpenDecision>>,
     /// `labels:` in the task file's header.
     pub labels: Vec<String>,
     /// The task this one waits on, by id.
@@ -160,9 +182,17 @@ pub struct Task {
 }
 
 impl Task {
+    pub fn priority_order(&self) -> u8 {
+        match self.more.priority.as_str() {
+            "high" => 0,
+            "low" => 2,
+            _ => 1,
+        }
+    }
+
     /// Task ids start with the day they were filed.
     pub fn date(&self) -> &str {
-        if self.id.len() >= 10 && self.id.as_bytes()[4] == b'-' { &self.id[..10] } else { "" }
+        self.id.get(..10).filter(|s| s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' && s.is_ascii()).unwrap_or("")
     }
 }
 
@@ -271,6 +301,7 @@ pub struct Ahead {
 /// Where a git worktree stands against the remote's main branch.
 #[derive(Clone, Default)]
 pub struct Worktree {
+    pub unknown: bool,
     /// Its commits that carry a change main lacks, oldest first: id and subject.
     pub missing: Vec<(String, String)>,
     /// It holds changes that are not committed.
@@ -479,6 +510,8 @@ pub struct Project {
     /// Todo, in progress, blocked, done. Kept apart from `tasks` because the
     /// done column shows only its newest cards.
     pub counts: [u32; 4],
+    pub task_warning: Option<String>,
+    pub status_problems: Vec<String>,
     pub forks: Vec<Fork>,
     /// Commits that closed a task on each of the last 14 days, oldest first.
     pub shipped: Vec<u32>,
@@ -593,9 +626,30 @@ pub enum Verdict {
     Unknown,
 }
 
+/// The collector can retain totals after dropping individual connection details.
+#[derive(Clone, Copy, Default)]
+pub struct NetTotals {
+    pub connections: Option<u64>,
+    pub bytes: Option<u64>,
+    pub incomplete: bool,
+    pub connections_lower: bool,
+    pub bytes_lower: bool,
+}
+
+impl NetTotals {
+    pub fn connections_label(&self) -> String {
+        self.connections.map(|v| format!("{}{}", if self.connections_lower { "≥" } else { "" }, fmt_count(v))).unwrap_or_else(|| "—".into())
+    }
+
+    pub fn bytes_label(&self) -> String {
+        self.bytes.map(|v| format!("{}{}", if self.bytes_lower { "≥" } else { "" }, fmt_bytes(v as f64))).unwrap_or_else(|| "—".into())
+    }
+}
+
 /// A box that sends traffic through the filter.
 #[derive(Clone, Default)]
 pub struct NetSource {
+    pub totals: NetTotals,
     /// A record opened from the list of runs: shown in its own panel, not on the page.
     pub aside: bool,
     /// The id of the network record this came from.
@@ -732,22 +786,42 @@ pub struct Limit {
     pub label: String,
     pub used: Option<f32>,
     pub note: String,
-    /// "Limit in 4d 7h": when the limit is reached at the pace so far, if that is before it resets.
-    pub pace: Option<String>,
+    pub resets: Option<SystemTime>,
 }
 
-/// How long until a limit is reached at the pace of its window so far, when that comes before
-/// the reset. coop reports no window length: a limit named weekly, or one that resets more than
-/// five hours from now, is taken as a week, and any other as five hours.
+impl Limit {
+    pub fn detail(&self) -> String {
+        let Some(at) = self.resets else { return self.note.clone() };
+        let reset = match at.duration_since(SystemTime::now()) {
+            Ok(left) => format!("resets in {}", fmt_dur(left.as_secs())),
+            Err(_) => "reset passed · awaiting update".into(),
+        };
+        if self.note.is_empty() { reset } else { format!("{} · {reset}", self.note) }
+    }
+
+    pub fn pace(&self) -> Option<String> {
+        let left = self.resets?.duration_since(SystemTime::now()).ok()?;
+        limit_pace(&self.label, self.used?, left.as_secs_f64())
+    }
+}
+
+/// Project a pace only for a window whose length the provider names.
 pub fn limit_pace(name: &str, used: f32, resets_in: f64) -> Option<String> {
-    let window = if name.to_lowercase().contains("week") || resets_in > 5.0 * 3600.0 { 7.0 * 86400.0 } else { 5.0 * 3600.0 };
+    let label = name.to_ascii_lowercase();
+    let window = if label.contains("week") || label.contains("7d") {
+        7.0 * 86400.0
+    } else if label.contains("5h") || label.contains("5 hour") || label.contains("5-hour") {
+        5.0 * 3600.0
+    } else {
+        return None;
+    };
     let elapsed = window - resets_in;
     // Too early in the window, the pace is a guess from a few minutes of use.
     if !(1.0..100.0).contains(&used) || resets_in <= 0.0 || elapsed < window * 0.05 {
         return None;
     }
     let left = (100.0 - used as f64) / (used as f64 / elapsed);
-    (left < resets_in).then(|| format!("Limit in {}", fmt_dur(left as u64)))
+    (left < resets_in).then(|| format!("Est. limit in {}", fmt_dur(left as u64)))
 }
 
 #[derive(Clone, Default)]
@@ -769,10 +843,47 @@ pub struct Provider {
     pub subtotal: Option<String>,
 }
 
+#[derive(Default)]
+pub struct Quota {
+    pub used: f32,
+    pub left: f32,
+    pub known: u32,
+    pub unknown: u32,
+    pub signed_out: u32,
+}
+
+impl Quota {
+    pub fn remaining(&self) -> Option<f32> {
+        (self.known != 0).then(|| self.left / self.known as f32)
+    }
+}
+
+impl World {
+    pub fn quota(&self) -> Quota {
+        let mut totals = Quota::default();
+        for a in self.providers.iter().flat_map(|p| &p.accounts) {
+            if !a.ok {
+                totals.signed_out += 1;
+            } else if let Some(used) = a.tightest().and_then(|l| l.used) {
+                let used = used.clamp(0., 100.);
+                totals.used += used;
+                totals.left += 100. - used;
+                totals.known += 1;
+            } else {
+                totals.unknown += 1;
+            }
+        }
+        totals
+    }
+}
+
 impl Account {
     /// The limit nearest to used up: the one that stops this account first.
     pub fn tightest(&self) -> Option<&Limit> {
-        self.limits.iter().filter(|l| l.used.is_some()).max_by(|a, b| a.used.partial_cmp(&b.used).unwrap_or(std::cmp::Ordering::Equal))
+        self.limits
+            .iter()
+            .filter(|l| self.ok && l.used.is_some() && l.resets.is_none_or(|at| at > SystemTime::now()))
+            .max_by(|a, b| a.used.partial_cmp(&b.used).unwrap_or(std::cmp::Ordering::Equal))
     }
 }
 
@@ -830,7 +941,13 @@ pub fn parse_diff(text: &str, max_rows: usize) -> Diff {
     let mut file_row: Option<usize> = None;
     for line in text.lines() {
         if rows.len() >= max_rows {
-            rows.push(DiffRow { kind: RowKind::Note, text: "The rest of this diff is not shown. git show prints all of it.".into(), old: None, new: None, counts: (0, 0) });
+            rows.push(DiffRow {
+                kind: RowKind::Note,
+                text: "The rest of this diff is not shown. git show prints all of it.".into(),
+                old: None,
+                new: None,
+                counts: (0, 0),
+            });
             break;
         }
         if let Some(rest) = line.strip_prefix("diff --git ") {
@@ -846,7 +963,17 @@ pub fn parse_diff(text: &str, max_rows: usize) -> Diff {
             old = from.trim_start_matches('-').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
             new = to.trim_start_matches('+').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
             rows.push(DiffRow { kind: RowKind::Hunk, text: line.to_string(), old: None, new: None, counts: (0, 0) });
-        } else if file_row.is_none() || line.starts_with("index ") || line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("new file") || line.starts_with("deleted file") || line.starts_with("similarity ") || line.starts_with("rename ") || line.starts_with("old mode") || line.starts_with("new mode") {
+        } else if file_row.is_none()
+            || line.starts_with("index ")
+            || line.starts_with("--- ")
+            || line.starts_with("+++ ")
+            || line.starts_with("new file")
+            || line.starts_with("deleted file")
+            || line.starts_with("similarity ")
+            || line.starts_with("rename ")
+            || line.starts_with("old mode")
+            || line.starts_with("new mode")
+        {
             continue;
         } else if line.starts_with("Binary files") {
             rows.push(DiffRow { kind: RowKind::Note, text: "Binary file".into(), old: None, new: None, counts: (0, 0) });
@@ -875,7 +1002,7 @@ pub fn parse_diff(text: &str, max_rows: usize) -> Diff {
 }
 
 /// A person's comment on one line of a diff.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Comment {
     /// The row it sits under, in the diff as it was last read. `None` once
     /// that line is no longer in the diff.
@@ -992,7 +1119,8 @@ impl Comment {
     /// The comment as an agent should read it: where, the line, what is asked.
     pub fn brief(&self) -> String {
         if !self.above.is_empty() {
-            let code: String = self.above.iter().chain([&self.code]).map(|l| format!("    {}\n", l.chars().take(160).collect::<String>())).collect();
+            let code: String =
+                self.above.iter().chain([&self.code]).map(|l| format!("    {}\n", l.chars().take(160).collect::<String>())).collect();
             return format!("`{}`, these lines:\n{code}Comment: {}", self.place(), self.text.trim());
         }
         let line = if self.removed { "removed line" } else { "line" };
@@ -1121,6 +1249,12 @@ pub fn short(text: &str, max: usize) -> String {
     if text.chars().count() <= max { text } else { format!("{}…", text.chars().take(max - 1).collect::<String>().trim_end()) }
 }
 
+/// Coop parses flags even after positional arguments and has no end-of-options
+/// marker here. It trims titles and answers after parsing, so protect leading dashes.
+pub fn task_text_arg(text: &str) -> String {
+    if text.starts_with('-') { format!(" {text}") } else { text.to_owned() }
+}
+
 /// Review comments on a commit that is already on the branch, as the
 /// arguments of `coop tasks add`. The task has to stand on its own: the agent
 /// that takes it has not seen this window.
@@ -1133,7 +1267,11 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
     // exists. The first comment's words come early in the title, so a second
     // round of comments on the same commit gets its own task.
     let first = if note.is_empty() { comments.first().map(|c| short(&c.text, 60)).unwrap_or_default() } else { short(note, 60) };
-    let title = format!("Fix {} on {}: {first}", if n == 1 { "a review comment".to_string() } else { format!("{n} review comments") }, sha.chars().take(7).collect::<String>());
+    let title = format!(
+        "Fix {} on {}: {first}",
+        if n == 1 { "a review comment".to_string() } else { format!("{n} review comments") },
+        sha.chars().take(7).collect::<String>()
+    );
     let mut argv = vec!["coop".to_string(), "tasks".into(), "add".into(), title];
     let mut about = format!("A person reviewed commit {sha} (\"{}\") after it landed and left {n} {noun}.", short(subject, 120));
     if !closed.is_empty() {
@@ -1147,10 +1285,16 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
         argv.extend(["--context".into(), c.brief()]);
     }
     if n == 1 {
-        argv.extend(["--acceptance".into(), "The comment above is resolved in the code, or this task's log says why the code stays as it is.".into()]);
+        argv.extend([
+            "--acceptance".into(),
+            "The comment above is resolved in the code, or this task's log says why the code stays as it is.".into(),
+        ]);
         argv.extend(["--acceptance".into(), "Not done: a change that only removes the line or the test the comment is about.".into()]);
     } else {
-        argv.extend(["--acceptance".into(), format!("Each of the {n} comments above is resolved in the code, or this task's log says why the code stays as it is.")]);
+        argv.extend([
+            "--acceptance".into(),
+            format!("Each of the {n} comments above is resolved in the code, or this task's log says why the code stays as it is."),
+        ]);
         argv.extend(["--acceptance".into(), "Not done: a change that only removes the line or the test a comment is about, or a fix for one comment that leaves another open.".into()]);
     }
     argv.extend(["--approach".into(), format!("Read the commit first: git show {sha}. Change only what the {noun} {} for. A comment about behavior also needs a test that fails without the fix.", if n == 1 { "asks" } else { "ask" })]);
@@ -1173,8 +1317,13 @@ pub fn review_message(fork: &str, comments: &[Comment], note: &str) -> String {
     let note = note.trim();
     let fresh: Vec<&Comment> = comments.iter().filter(|c| c.sent.is_none() && !c.noted && !c.question && !c.suggested).collect();
     let questions: Vec<&Comment> = comments.iter().filter(|c| c.sent.is_none() && c.question && !c.suggested).collect();
-    let replied: Vec<&Comment> = comments.iter().filter(|c| (c.sent.is_some() || c.noted) && c.replies.iter().any(|r| r.mine && !r.sent)).collect();
-    let mut out = if fresh.is_empty() && replied.is_empty() && note.is_empty() { format!("About the commits in this fork ({fork}):\n") } else { format!("I reviewed the commits in this fork ({fork}) and I am not merging them yet.\n") };
+    let replied: Vec<&Comment> =
+        comments.iter().filter(|c| (c.sent.is_some() || c.noted) && c.replies.iter().any(|r| r.mine && !r.sent)).collect();
+    let mut out = if fresh.is_empty() && replied.is_empty() && note.is_empty() {
+        format!("About the commits in this fork ({fork}):\n")
+    } else {
+        format!("I reviewed the commits in this fork ({fork}) and I am not merging them yet.\n")
+    };
     if !note.is_empty() {
         out.push_str(&format!("\nAbout the fork as a whole: {note}\n"));
     }
@@ -1230,9 +1379,9 @@ pub fn review_counts(comments: &[Comment]) -> (usize, usize, usize) {
     (changes.len(), asks.len(), replies)
 }
 
-
 #[derive(Default)]
 pub struct World {
+    pub revision: u64,
     pub demo: bool,
     pub version: String,
     pub projects: Vec<Project>,
@@ -1346,12 +1495,19 @@ impl World {
     pub fn boxes_in<'a>(&'a self, scope: &'a Scope) -> impl Iterator<Item = &'a BoxStat> {
         // An editor session is one thing in the rail: narrowing to it keeps every box it holds,
         // the standby ones too, and the containers that serve them.
-        let session = scope.run.as_ref().and_then(|run| self.boxes.iter().find(|b| b.run.as_ref() == Some(run) && b.session.is_some())).and_then(|b| b.session.clone());
+        let session = scope
+            .run
+            .as_ref()
+            .and_then(|run| self.boxes.iter().find(|b| b.run.as_ref() == Some(run) && b.session.is_some()))
+            .and_then(|b| b.session.clone());
         let runs: Vec<&String> = match &session {
             Some(session) => self.boxes.iter().filter(|b| b.session.as_ref() == Some(session)).filter_map(|b| b.run.as_ref()).collect(),
             None => Vec::new(),
         };
-        self.boxes.iter().filter(move |b| scope.has_project(&b.group) && (scope.run.is_none() || b.run.is_none() || b.run == scope.run || b.run.as_ref().is_some_and(|run| runs.contains(&run))))
+        self.boxes.iter().filter(move |b| {
+            scope.has_project(&b.group)
+                && (scope.run.is_none() || b.run.is_none() || b.run == scope.run || b.run.as_ref().is_some_and(|run| runs.contains(&run)))
+        })
     }
 
     /// Indexes of the boxes whose traffic the scope includes.
@@ -1375,7 +1531,12 @@ impl World {
     pub fn throughput(&self, scope: &Scope) -> Throughput {
         let live: Vec<&NetSource> = self.net.sources.iter().filter(|s| s.live && !s.aside && scope.has_run(&s.project, &s.run)).collect();
         if !live.is_empty() {
-            return Throughput { rx: sum_series(live.iter().map(|s| &s.rx)), tx: sum_series(live.iter().map(|s| &s.tx)), basis: "", lag: if self.net.lag > 0.0 { self.net.lag } else { 2.4 } };
+            return Throughput {
+                rx: sum_series(live.iter().map(|s| &s.rx)),
+                tx: sum_series(live.iter().map(|s| &s.tx)),
+                basis: "",
+                lag: if self.net.lag > 0.0 { self.net.lag } else { 2.4 },
+            };
         }
         let boxes: Vec<&BoxStat> = self.boxes_in(scope).collect();
         Throughput {
@@ -1401,6 +1562,7 @@ impl Shared {
     pub fn update(&self, f: impl FnOnce(&mut World)) {
         if let Ok(mut world) = self.world.lock() {
             f(&mut world);
+            world.revision = world.revision.wrapping_add(1);
         }
     }
 
@@ -1432,9 +1594,7 @@ pub fn fmt_bytes(n: f64) -> String {
         v /= 1000.0;
         u += 1;
     }
-    if u == 0 {
-        format!("{v:.0} {}", units[u])
-    } else if v >= 100.0 {
+    if u == 0 || v >= 100.0 {
         format!("{v:.0} {}", units[u])
     } else if v >= 10.0 {
         format!("{v:.1} {}", units[u])
@@ -1451,7 +1611,7 @@ pub fn fmt_count(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -1466,7 +1626,8 @@ pub fn fmt_money(s: &str) -> String {
     match s[start..end].parse::<u64>() {
         // From a hundred dollars up the cents say nothing.
         Ok(n) if n >= 100 => {
-            let cents = s[end..].strip_prefix('.').map(|rest| 1 + rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())).unwrap_or(0);
+            let cents =
+                s[end..].strip_prefix('.').map(|rest| 1 + rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())).unwrap_or(0);
             format!("{}{}{}", &s[..start], fmt_count(n), &s[end + cents..])
         }
         Ok(n) => format!("{}{}{}", &s[..start], fmt_count(n), &s[end..]),
@@ -1583,6 +1744,11 @@ pub fn local_day(at: SystemTime) -> i64 {
     (unix(at) + utc_offset()).div_euclid(86400)
 }
 
+pub fn iso_day(day: i64) -> String {
+    let (y, m, d) = civil_from_days(day);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// "Dec 9" for a day number from `local_day`.
@@ -1645,7 +1811,12 @@ impl Need {
 /// the command and start another.
 pub fn terminal_script(path_env: &str, dir: &str, argv: &[String]) -> String {
     let line = shell_line(argv);
-    format!("#!/bin/sh\nexport PATH={}\ncd {} || exit 1\nclear\necho {}\n{line}\n", shell_quote(path_env), shell_quote(dir), shell_quote(&format!("$ {line}")))
+    format!(
+        "#!/bin/sh\nexport PATH={}\ncd {} || exit 1\nclear\necho {}\n{line}\n",
+        shell_quote(path_env),
+        shell_quote(dir),
+        shell_quote(&format!("$ {line}"))
+    )
 }
 
 // ---- roles, fork tasks, changed files, checks, editors ----
@@ -1724,10 +1895,9 @@ pub fn subtasks_of(task_md: &str) -> Vec<(bool, String)> {
             let l = line.trim_start();
             let (done, rest) = if let Some(rest) = l.strip_prefix("- [x]").or_else(|| l.strip_prefix("- [X]")) {
                 (true, rest)
-            } else if let Some(rest) = l.strip_prefix("- [ ]") {
-                (false, rest)
             } else {
-                return None;
+                let rest = l.strip_prefix("- [ ]")?;
+                (false, rest)
             };
             Some((done, rest.trim().to_string()))
         })
@@ -1750,7 +1920,12 @@ pub fn without_template(task_md: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
     for (i, line) in kept.iter().enumerate() {
         let next = kept[i + 1..].iter().find(|l| !l.trim().is_empty());
-        if line.starts_with('#') && i > 0 && next.is_none_or(|n| n.starts_with('#')) && kept.len() != task_md.lines().count() && line.trim_start_matches('#').trim() == "Subtasks" {
+        if line.starts_with('#')
+            && i > 0
+            && next.is_none_or(|n| n.starts_with('#'))
+            && kept.len() != task_md.lines().count()
+            && line.trim_start_matches('#').trim() == "Subtasks"
+        {
             continue;
         }
         out.push(line);
@@ -1964,7 +2139,12 @@ pub fn read_checks(lines: &[String], exit: Option<i32>) -> CheckRead {
         .skip(first)
         .find(|(_, l)| {
             let t = l.trim();
-            t.starts_with("Changes in fork ") || t.contains("Project checks passed") || t.contains("Project checks failed") || t.contains("Project checks changed files") || t.contains("Merged fork") || t.starts_with("Signing the merged")
+            t.starts_with("Changes in fork ")
+                || t.contains("Project checks passed")
+                || t.contains("Project checks failed")
+                || t.contains("Project checks changed files")
+                || t.contains("Merged fork")
+                || t.starts_with("Signing the merged")
         })
         .map(|(i, _)| i)
         .unwrap_or(lines.len());
@@ -2000,17 +2180,17 @@ pub fn read_checks(lines: &[String], exit: Option<i32>) -> CheckRead {
     // still running) takes the state of the checks as a whole.
     let mut checks: Vec<Check> = Vec::new();
     if let Some(at) = command_at {
-        for i in at..end {
-            if let Some(mut check) = check_started(&lines[i]) {
+        for (i, line) in lines.iter().enumerate().take(end).skip(at) {
+            if let Some(mut check) = check_started(line) {
                 if let Some(last) = checks.last_mut().filter(|c| c.lines.end == end) {
                     last.lines.end = i;
                 }
                 check.lines = i + 1..end;
                 checks.push(check);
-            } else if let Some(last) = checks.last_mut().filter(|c| c.lines.end == end && c.state == StepState::NotRun) {
-                if let Some((state, code)) = check_ended(&lines[i], &last.name) {
-                    (last.state, last.exit, last.lines.end) = (state, code, i);
-                }
+            } else if let Some(last) = checks.last_mut().filter(|c| c.lines.end == end && c.state == StepState::NotRun)
+                && let Some((state, code)) = check_ended(line, &last.name)
+            {
+                (last.state, last.exit, last.lines.end) = (state, code, i);
             }
         }
     }
@@ -2041,7 +2221,9 @@ pub fn editor_argv(editor: &[String], file: &str, line: u32) -> (Vec<String>, bo
             terminal = matches!(name.as_str(), "hx" | "helix");
             argv.push(at)
         }
-        "idea" | "goland" | "pycharm" | "webstorm" | "rubymine" | "clion" | "rustrover" | "phpstorm" | "fleet" => argv.extend(["--line".to_string(), line.to_string(), file.to_string()]),
+        "idea" | "goland" | "pycharm" | "webstorm" | "rubymine" | "clion" | "rustrover" | "phpstorm" | "fleet" => {
+            argv.extend(["--line".to_string(), line.to_string(), file.to_string()])
+        }
         "mate" => argv.extend(["-l".to_string(), line.to_string(), file.to_string()]),
         "vi" | "vim" | "nvim" | "nano" | "emacs" | "micro" | "kak" => {
             terminal = true;
@@ -2065,7 +2247,11 @@ pub struct ReviewChecks {
 impl ReviewChecks {
     pub fn from_json(v: &serde_json::Value) -> ReviewChecks {
         let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-        ReviewChecks { configured: v.get("configured").and_then(serde_json::Value::as_bool).unwrap_or(false), list: Check::list(v), state: s("state") }
+        ReviewChecks {
+            configured: v.get("configured").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            list: Check::list(v),
+            state: s("state"),
+        }
     }
 }
 
@@ -2075,7 +2261,9 @@ impl ReviewChecks {
 /// stderr after its ✗ mark.
 pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(stdout);
-    if let Some(error) = text.lines().rev().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).and_then(|v| v.get("error").cloned()) {
+    if let Some(error) =
+        text.lines().rev().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).and_then(|v| v.get("error").cloned())
+    {
         let headline = error.get("headline").and_then(|h| h.as_str()).unwrap_or("").to_string();
         let cause = error.get("cause").and_then(|c| c.as_str()).unwrap_or("");
         if !headline.is_empty() {
@@ -2086,7 +2274,10 @@ pub fn command_failure(stdout: &[u8], stderr: &[u8]) -> Option<String> {
     // blank one are what to run, which the window does not repeat.
     // A command run on a terminal prints everything to one stream, after the terminal's own ^D.
     let text = String::from_utf8_lossy(if stderr.iter().all(u8::is_ascii_whitespace) { stdout } else { stderr });
-    let mut lines = text.lines().map(|l| plain_line(l).trim().trim_start_matches("^D").trim_start_matches(['✗', ' ', '\u{8}']).to_string()).skip_while(|l| l.is_empty());
+    let mut lines = text
+        .lines()
+        .map(|l| plain_line(l).trim().trim_start_matches("^D").trim_start_matches(['✗', ' ', '\u{8}']).to_string())
+        .skip_while(|l| l.is_empty());
     let headline = lines.next()?;
     let cause: Vec<String> = lines.skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty()).collect();
     Some(if cause.is_empty() { headline } else { format!("{}. {}", headline.trim_end_matches('.'), cause.join(" ")) })
@@ -2101,7 +2292,13 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     let mut r = ForkReview { into: s(&v, "into"), ..Default::default() };
     for task in items(&v, "tasks") {
         let dir = std::path::Path::new(task.get("dir").and_then(Value::as_str).unwrap_or(""));
-        let under = |k: &str, sub: &str| items(&task, k).iter().filter_map(Value::as_str).map(|rel| dir.join(sub).join(rel).to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let under = |k: &str, sub: &str| {
+            items(&task, k)
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|rel| dir.join(sub).join(rel).to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
         r.shots.extend(under("screenshots", "screenshots"));
         r.artifacts.extend(under("artifacts", "artifacts"));
     }
@@ -2151,8 +2348,14 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     }
     let checks = ReviewChecks::from_json(&v.get("checks").cloned().unwrap_or(Value::Null));
     match checks.state.as_str() {
-        "not_configured" => r.warnings.push(("No project checks are configured".into(), "Set gate: in .agent/project.yaml, or COOP_GATE, to check a fork before it merges.".into())),
-        "not_run" if !checks.configured => r.warnings.push(("No project checks are configured".into(), "Set gate: in .agent/project.yaml, or COOP_GATE, to check a fork before it merges.".into())),
+        "not_configured" => r.warnings.push((
+            "No project checks are configured".into(),
+            "Set gate: in .agent/project.yaml, or COOP_GATE, to check a fork before it merges.".into(),
+        )),
+        "not_run" if !checks.configured => r.warnings.push((
+            "No project checks are configured".into(),
+            "Set gate: in .agent/project.yaml, or COOP_GATE, to check a fork before it merges.".into(),
+        )),
         "not_run" => r.notes.push("Project checks will run when you merge.".into()),
         _ => {}
     }
@@ -2234,6 +2437,16 @@ impl Task {
 }
 
 impl Project {
+    /// Open queues are complete. The archive may contain only its newest tasks.
+    pub fn recount(&mut self) {
+        let mut counts = [0; 4];
+        for task in &self.tasks {
+            counts[task.state.index()] += 1;
+        }
+        counts[3] = counts[3].max(self.counts[3]);
+        self.counts = counts;
+    }
+
     /// A task of the queue or an idea of the backlog, by id.
     pub fn find_task(&self, id: &str) -> Option<&Task> {
         self.tasks.iter().chain(self.backlog.iter()).find(|t| t.id == id)
@@ -2244,12 +2457,22 @@ impl Project {
 pub fn task_header(task_md: &str) -> Vec<(String, String)> {
     let Some(after) = task_md.trim_start().strip_prefix("---\n") else { return Vec::new() };
     let Some(end) = after.find("\n---") else { return Vec::new() };
-    after[..end].lines().filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string())).collect()
+    after[..end]
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
+        .collect()
 }
 
 /// `labels: [a, b]` as a list.
 pub fn header_labels(header: &[(String, String)]) -> Vec<String> {
-    header.iter().find(|f| f.0 == "labels").map(|f| f.1.trim_matches(['[', ']']).split(',').map(|l| l.trim().trim_matches('"').to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default()
+    header
+        .iter()
+        .find(|f| f.0 == "labels")
+        .map(|f| {
+            f.1.trim_matches(['[', ']']).split(',').map(|l| l.trim().trim_matches('"').to_string()).filter(|l| !l.is_empty()).collect()
+        })
+        .unwrap_or_default()
 }
 
 /// What the label field offers for what is typed: the labels other tasks carry that match and are
@@ -2441,25 +2664,48 @@ pub fn parse_blocked_json(text: &str) -> Blocked {
     use serde_json::Value;
     let v: Value = serde_json::from_str(text).unwrap_or_default();
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let causes = v.get("causes").and_then(Value::as_array).into_iter().flatten().map(|c| (c.get("count").and_then(Value::as_u64).unwrap_or(1), c.get("explanation").map(|e| s(e, "message")).unwrap_or_default())).collect();
-    let fix = v.get("fix").map(|f| BlockedFix { file: s(f, "file"), key: s(f, "key"), yaml: s(f, "yaml"), likely: f.get("likely").and_then(Value::as_bool).unwrap_or(false) });
+    let causes = v
+        .get("causes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|c| (c.get("count").and_then(Value::as_u64).unwrap_or(1), c.get("explanation").map(|e| s(e, "message")).unwrap_or_default()))
+        .collect();
+    let fix = v.get("fix").map(|f| BlockedFix {
+        file: s(f, "file"),
+        key: s(f, "key"),
+        yaml: s(f, "yaml"),
+        likely: f.get("likely").and_then(Value::as_bool).unwrap_or(false),
+    });
     Blocked { host: s(&v, "host"), causes, fix, failed: String::new() }
 }
 
 /// `coop models --json`: each agent's models.
 pub fn parse_models_json(text: &str) -> std::collections::HashMap<String, Vec<String>> {
     let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-    v.get("agents").and_then(|a| a.as_array()).into_iter().flatten().filter_map(|a| {
-        let name = a.get("agent")?.as_str()?.to_string();
-        let models = a.get("models")?.as_array()?.iter().filter_map(|m| m.as_str().map(String::from)).collect();
-        Some((name, models))
-    }).collect()
+    v.get("agents")
+        .and_then(|a| a.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let name = a.get("agent")?.as_str()?.to_string();
+            let models = a.get("models")?.as_array()?.iter().filter_map(|m| m.as_str().map(String::from)).collect();
+            Some((name, models))
+        })
+        .collect()
 }
 
 /// `coop presets --json`: the names of the presets that load, sorted.
 pub fn parse_presets_json(text: &str) -> Vec<String> {
     let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-    let mut names: Vec<String> = v.get("presets").and_then(|p| p.as_array()).into_iter().flatten().filter(|p| p.get("error").is_none()).filter_map(|p| p.get("name")?.as_str().map(String::from)).collect();
+    let mut names: Vec<String> = v
+        .get("presets")
+        .and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|p| p.get("error").is_none())
+        .filter_map(|p| p.get("name")?.as_str().map(String::from))
+        .collect();
     names.sort();
     names
 }
@@ -2492,7 +2738,15 @@ pub fn fmt_size(bytes: u64) -> String {
 /// folder in it. Links are skipped: a link could name anything on the disk.
 pub fn read_shots(folder: &std::path::Path) -> Vec<String> {
     let pictures = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
-        std::fs::read_dir(dir).map(|d| d.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path()).filter(|p| is_image(&p.to_string_lossy())).collect()).unwrap_or_default()
+        std::fs::read_dir(dir)
+            .map(|d| {
+                d.flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                    .map(|e| e.path())
+                    .filter(|p| is_image(&p.to_string_lossy()))
+                    .collect()
+            })
+            .unwrap_or_default()
     };
     let mut shots = pictures(folder);
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -2517,7 +2771,14 @@ pub fn with_attachments(task_md: &str, files: &[String]) -> String {
 
 /// A label as a header can hold it: lower case, words joined by dashes.
 pub fn label_name(typed: &str) -> String {
-    typed.trim().to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect::<String>().trim_matches('-').to_string()
+    typed
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
 }
 
 /// A moment as local days since 1970, with the time of day as its fraction.

@@ -1,9 +1,6 @@
 //! The real machine. Everything here comes from running `coop` (and `git` and
 //! `docker` for what coop has no command for) and reading what they print.
-//! Nothing is written: the window is a reader.
-//!
-//! coop has no event stream yet, so this polls. Cheap checks (a folder's
-//! modification time) decide when a slower command is worth running again.
+//! Project status comes from coop's watchers. Slower sources refresh separately.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
@@ -26,8 +23,15 @@ const DONE_KEPT: usize = 1000;
 /// from the Dock does not have on its PATH.
 pub fn find(program: &str) -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = std::env::var("PATH").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(PathBuf::from).collect();
-    for extra in [format!("{home}/.local/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), format!("{home}/.orbstack/bin"), "/usr/bin".into()] {
+    let mut dirs: Vec<PathBuf> =
+        std::env::var("PATH").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(PathBuf::from).collect();
+    for extra in [
+        format!("{home}/.local/bin"),
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+        format!("{home}/.orbstack/bin"),
+        "/usr/bin".into(),
+    ] {
         dirs.push(extra.into());
     }
     dirs.into_iter().map(|d| d.join(program)).find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(program))
@@ -54,7 +58,9 @@ fn run(program: &Path, args: &[&str], cwd: Option<&str>) -> Option<String> {
         cmd.current_dir(dir);
     }
     let out = cmd.output().ok()?;
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    // Usage still prints the per-account errors when no quota could be read.
+    let usage_error = args == ["usage", "--json"] && out.status.code() == Some(1);
+    (out.status.success() || usage_error).then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -90,13 +96,6 @@ struct Commit {
     removed: u32,
 }
 
-struct Decision {
-    question: String,
-    /// Why the task is blocked, in the agent's words: what a person needs to read the question.
-    why: String,
-    at: Option<SystemTime>,
-}
-
 /// A box running now, as `coop status --json` lists it, with who works in it.
 #[derive(Clone)]
 struct Running {
@@ -108,6 +107,8 @@ struct Running {
     agent: String,
     target: String,
     stage: String,
+    tokens: Option<u64>,
+    cost: Option<f32>,
     roles: Vec<Peer>,
     /// What ties the boxes one editor session started together, and the name the session
     /// was given (`coop acp --label`). Both empty for anything else.
@@ -123,7 +124,6 @@ struct ProjectPart {
     running: Vec<Running>,
     unsigned: bool,
     commits: Vec<Commit>,
-    decisions: HashMap<String, Decision>,
 }
 
 struct Conn {
@@ -155,7 +155,7 @@ struct Record {
     denials: Vec<Denial>,
     sent: u64,
     recv: u64,
-    connections: u64,
+    totals: NetTotals,
     /// Bytes per host at the previous update, to turn totals into rates.
     prev: HashMap<String, u64>,
     prev_at: Option<Instant>,
@@ -231,7 +231,11 @@ impl Live {
 fn basis(parts: &Parts, project: &str, host: &str) -> &'static str {
     if parts.provider_rules.iter().any(|r| r.host == host) {
         "Model provider"
-    } else if parts.projects.iter().any(|p| p.project.name == project && p.project.policy.as_ref().is_some_and(|pol| pol.rules.iter().any(|r| r.host == host))) {
+    } else if parts
+        .projects
+        .iter()
+        .any(|p| p.project.name == project && p.project.policy.as_ref().is_some_and(|pol| pol.rules.iter().any(|r| r.host == host)))
+    {
         "Project rules"
     } else {
         "Other"
@@ -277,7 +281,18 @@ fn publish(parts: &Parts, w: &mut World) {
             let mut project = p.project.clone();
             // A fork's tasks are the project tasks that name it.
             for fork in &mut project.forks {
-                fork.tasks = project.tasks.iter().filter(|t| t.fork.as_deref() == Some(fork.name.as_str())).map(|t| ForkTask { id: t.id.clone(), title: t.title.clone(), state: t.state, phase: t.phase.clone(), subtasks: t.subtasks.clone() }).collect();
+                fork.tasks = project
+                    .tasks
+                    .iter()
+                    .filter(|t| t.fork.as_deref() == Some(fork.name.as_str()))
+                    .map(|t| ForkTask {
+                        id: t.id.clone(),
+                        title: t.title.clone(),
+                        state: t.state,
+                        phase: t.phase.clone(),
+                        subtasks: t.subtasks.clone(),
+                    })
+                    .collect();
             }
             project.shipped = vec![0; 14];
             for c in &p.commits {
@@ -297,7 +312,13 @@ fn publish(parts: &Parts, w: &mut World) {
     // A container that is or serves an agent's box goes under that box's project, and the box
     // itself is named for who works in it.
     for b in w.boxes.iter_mut() {
-        let Some((project, own)) = b.exec.as_ref().and_then(|id| parts.projects.iter().find_map(|p| p.running.iter().find(|r| r.id == *id).map(|r| (p.project.name.clone(), r)))) else { continue };
+        let Some((project, own)) = b
+            .exec
+            .as_ref()
+            .and_then(|id| parts.projects.iter().find_map(|p| p.running.iter().find(|r| r.id == *id).map(|r| (p.project.name.clone(), r))))
+        else {
+            continue;
+        };
         b.group = project;
         b.run = b.exec.clone().or_else(|| b.net.clone());
         if b.role == "box" {
@@ -323,14 +344,24 @@ fn publish(parts: &Parts, w: &mut World) {
             }
         }
     }
-    w.boxes.sort_by(|a, b| (a.group == "This Mac").cmp(&(b.group == "This Mac")).then(a.group.cmp(&b.group)).then(a.is_service().cmp(&b.is_service())).then((a.role == "standby").cmp(&(b.role == "standby"))).then(a.label.cmp(&b.label)));
+    w.boxes.sort_by(|a, b| {
+        (a.group == "This Mac")
+            .cmp(&(b.group == "This Mac"))
+            .then(a.group.cmp(&b.group))
+            .then(a.is_service().cmp(&b.is_service()))
+            .then((a.role == "standby").cmp(&(b.role == "standby")))
+            .then(a.label.cmp(&b.label))
+    });
     w.notes = parts.notes.iter().map(|n| n.1.clone()).collect();
+    for p in &parts.projects {
+        w.notes.extend(p.project.status_problems.iter().map(|problem| format!("{} · {problem}", p.project.name)));
+    }
 
     // What waits for a person.
     let mut needs = Vec::new();
     for p in &parts.projects {
         for t in p.project.tasks.iter().filter(|t| t.state == TaskState::Blocked) {
-            let decision = p.decisions.get(&t.id);
+            let decision = t.more.decision.as_ref();
             let question = decision.map(|d| d.question.clone()).filter(|q| !q.is_empty()).unwrap_or_else(|| t.title.clone());
             // The reason it is blocked says what the question is about. A recommendation alone
             // would be an answer to a question the row has not explained.
@@ -342,8 +373,11 @@ fn publish(parts: &Parts, w: &mut World) {
                 kind: NeedKind::Decision,
                 title: question,
                 project: p.project.name.clone(),
-                detail,
-                since: decision.and_then(|d| d.at),
+                detail: match decision.filter(|d| d.total > 1) {
+                    Some(d) => format!("{} · {detail}", d.label()),
+                    None => detail,
+                },
+                since: t.more.changed,
                 action: "Answer",
                 argv: vec!["coop".into(), "tasks".into(), "unblock".into(), t.id.clone(), "<your answer>".into()],
                 task: Some(t.id.clone()),
@@ -374,7 +408,11 @@ fn publish(parts: &Parts, w: &mut World) {
                 kind: NeedKind::Approval,
                 title: policy.attention.split(". ").next().unwrap_or("New runs need your approval").to_string(),
                 project: p.project.name.clone(),
-                detail: policy.attention.split_once(". ").map(|x| x.1.to_string()).unwrap_or_else(|| "The project asks for access you have not approved".into()),
+                detail: policy
+                    .attention
+                    .split_once(". ")
+                    .map(|x| x.1.to_string())
+                    .unwrap_or_else(|| "The project asks for access you have not approved".into()),
                 since: None,
                 action: if policy.services_need_rules { "Add rules" } else { "Review" },
                 argv: words("coop approve"),
@@ -456,7 +494,9 @@ fn publish(parts: &Parts, w: &mut World) {
             // The record a box's container names is its own under whatever project the record
             // was filed: a fork's is filed under the fork's folder, not its parent's.
             let named = parts.records.values().find(|r| r.live && parts.net_box.get(&r.id) == Some(&b.id));
-            let record = named.or_else(|| records.first().copied().filter(|r| records.len() == 1 && p.running.len() == 1 && !parts.net_box.contains_key(&r.id)));
+            let record = named.or_else(|| {
+                records.first().copied().filter(|r| records.len() == 1 && p.running.len() == 1 && !parts.net_box.contains_key(&r.id))
+            });
             if let Some(r) = record {
                 lent.insert(r.id.clone());
             }
@@ -475,25 +515,25 @@ fn publish(parts: &Parts, w: &mut World) {
             };
             // A project has one loop. While its box for one attempt ends and the next starts, coop
             // lists both: the newer one is the loop.
-            if kind == RunKind::Loop {
-                if let Some(at) = runs.iter().position(|r: &Run| r.project == p.project.name && r.kind == RunKind::Loop) {
-                    if runs[at].started >= b.started {
-                        continue;
-                    }
-                    runs.remove(at);
+            if kind == RunKind::Loop
+                && let Some(at) = runs.iter().position(|r: &Run| r.project == p.project.name && r.kind == RunKind::Loop)
+            {
+                if runs[at].started >= b.started {
+                    continue;
                 }
+                runs.remove(at);
             }
             // A fork's loop is two boxes: the one that supervises it, and the one an attempt works
             // in, which knows the task, the step and the model. One row stands for the fork: the
             // one that knows more, or the newer.
-            if kind == RunKind::Fork {
-                if let Some(at) = runs.iter().position(|r: &Run| r.project == p.project.name && r.kind == RunKind::Fork && r.name == name) {
-                    let (has, had) = (!b.target.is_empty() || !b.task.is_empty(), !runs[at].target.is_empty() || !runs[at].task.is_empty());
-                    if had && !has || (had == has && runs[at].started >= b.started) {
-                        continue;
-                    }
-                    runs.remove(at);
+            if kind == RunKind::Fork
+                && let Some(at) = runs.iter().position(|r: &Run| r.project == p.project.name && r.kind == RunKind::Fork && r.name == name)
+            {
+                let (has, had) = (!b.target.is_empty() || !b.task.is_empty(), !runs[at].target.is_empty() || !runs[at].task.is_empty());
+                if had && !has || (had == has && runs[at].started >= b.started) {
+                    continue;
                 }
+                runs.remove(at);
             }
             // A session is known by its box, which stays the same when its network record arrives.
             let id = b.id.clone();
@@ -517,17 +557,21 @@ fn publish(parts: &Parts, w: &mut World) {
                 step: b.stage.clone(),
                 target: b.target.clone(),
                 started: b.started,
-                tokens: None,
-                cost: None,
+                tokens: b.tokens,
+                cost: b.cost,
                 last: {
                     // An editor session also keeps a box ready for each other agent it offers.
-                    let ready = if kind == RunKind::Editor && !b.session.is_empty() { p.running.iter().filter(|x| x.warm && x.session == b.session).count() } else { 0 };
+                    let ready = if kind == RunKind::Editor && !b.session.is_empty() {
+                        p.running.iter().filter(|x| x.warm && x.session == b.session).count()
+                    } else {
+                        0
+                    };
                     let kept = match ready {
                         0 => String::new(),
                         1 => "1 agent ready".to_string(),
                         n => format!("{n} agents ready"),
                     };
-                    let traffic = record.map(|r| format!("{} connections · {} received · {} blocked", fmt_count(r.connections.max(r.conns.len() as u64)), fmt_bytes(r.recv as f64), fmt_count(r.denials.len() as u64))).unwrap_or_default();
+                    let traffic = record.map(|r| r.traffic()).unwrap_or_default();
                     match (traffic.is_empty(), kept.is_empty()) {
                         (_, true) => traffic,
                         (true, false) => kept,
@@ -535,7 +579,7 @@ fn publish(parts: &Parts, w: &mut World) {
                     }
                 },
                 progress: task.filter(|t| t.total > 0).map(|t| (t.done, t.total)),
-                egress: record.map(|r| fmt_rate((r.rate.0 + r.rate.1) as f64)).unwrap_or_default(),
+                egress: record.filter(|r| r.totals.bytes.is_some()).map(|r| fmt_rate((r.rate.0 + r.rate.1) as f64)).unwrap_or_default(),
                 peers: b.roles.clone(),
                 task: b.task.clone(),
                 load: old.get(&id).cloned().unwrap_or_default(),
@@ -552,9 +596,15 @@ fn publish(parts: &Parts, w: &mut World) {
         let editor = r.session.starts_with("acp-");
         // A box cannot say which task it works on. When its project has
         // exactly one claimed task, that is the one.
-        let claimed: Vec<&Task> = parts.projects.iter().filter(|p| p.project.name == r.project).flat_map(|p| p.project.tasks.iter()).filter(|t| t.state == TaskState::InProgress).collect();
+        let claimed: Vec<&Task> = parts
+            .projects
+            .iter()
+            .filter(|p| p.project.name == r.project)
+            .flat_map(|p| p.project.tasks.iter())
+            .filter(|t| t.state == TaskState::InProgress)
+            .collect();
         let task = if claimed.len() == 1 { Some(claimed[0]) } else { None };
-        let traffic = format!("{} connections · {} received · {} blocked", fmt_count(r.connections.max(r.conns.len() as u64)), fmt_bytes(r.recv as f64), fmt_count(r.denials.len() as u64));
+        let traffic = r.traffic();
         runs.push(Run {
             id: r.id.clone(),
             project: r.project.clone(),
@@ -573,7 +623,7 @@ fn publish(parts: &Parts, w: &mut World) {
             cost: None,
             last: traffic,
             progress: task.filter(|t| t.total > 0).map(|t| (t.done, t.total)),
-            egress: fmt_rate((r.rate.0 + r.rate.1) as f64),
+            egress: if r.totals.bytes.is_some() { fmt_rate((r.rate.0 + r.rate.1) as f64) } else { String::new() },
             peers: Vec::new(),
             task: String::new(),
             load: old.get(&r.id).cloned().unwrap_or_default(),
@@ -605,14 +655,18 @@ fn publish(parts: &Parts, w: &mut World) {
             });
         }
     }
-    runs.sort_by(|a, b| a.started.cmp(&b.started));
+    runs.sort_by_key(|a| a.started);
     w.runs = runs;
 
     // The network: every live run, or the newest record when none is live.
     // Each record is one box, and every figure is kept per box and destination.
-    let focus: Vec<&Record> = parts.focus.iter().filter_map(|id| parts.records.get(id)).collect();
+    let mut focus: Vec<&Record> = parts.focus.iter().filter_map(|id| parts.records.get(id)).collect();
+    let primary = focus.len();
     let pin = pinned();
-    let live = focus.iter().filter(|r| r.live).count();
+    if let Some(record) = pin.as_ref().filter(|id| !parts.focus.contains(id)).and_then(|id| parts.records.get(id)) {
+        focus.push(record);
+    }
+    let live = focus[..primary].iter().filter(|r| r.live).count();
     let mut net = Net { runs: parts.runs.iter().take(40).cloned().collect(), runs_total: parts.runs_total, lag: 2.4, ..Default::default() };
     let mut events: Vec<NetEvent> = Vec::new();
     for (si, r) in focus.iter().enumerate() {
@@ -620,7 +674,12 @@ fn publish(parts: &Parts, w: &mut World) {
         let owner = parts.net_box.get(&r.id).and_then(|id| parts.projects.iter().flat_map(|p| p.running.iter()).find(|b| b.id == *id));
         // The project is the one that box runs in. A fork's record is filed under the fork's own
         // folder, and its traffic belongs with its parent project all the same.
-        let home = parts.net_box.get(&r.id).and_then(|id| parts.projects.iter().find(|p| p.running.iter().any(|b| b.id == *id))).map(|p| p.project.name.clone()).unwrap_or_else(|| r.project.clone());
+        let home = parts
+            .net_box
+            .get(&r.id)
+            .and_then(|id| parts.projects.iter().find(|p| p.running.iter().any(|b| b.id == *id)))
+            .map(|p| p.project.name.clone())
+            .unwrap_or_else(|| r.project.clone());
         let what = match owner {
             Some(b) if b.warm => "standby",
             Some(b) => match b.kind.as_str() {
@@ -632,25 +691,48 @@ fn publish(parts: &Parts, w: &mut World) {
             None if r.session.starts_with("acp-") => "editor session",
             None => "session",
         };
-        let name = owner.map(|b| if b.target.is_empty() { b.agent.clone() } else { b.target.clone() }).filter(|n| !n.is_empty()).unwrap_or_else(|| home.clone());
+        let name = owner
+            .map(|b| if b.target.is_empty() { b.agent.clone() } else { b.target.clone() })
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| home.clone());
         // Traffic is scoped by the session it belongs to: the box when one owns the record.
         let rid = owner.map(|b| b.id.clone()).unwrap_or_else(|| r.id.clone());
         // A record a person opened from the list of runs is read beside the page, not in it.
         // The record the page itself shows stays on the page when a person opens it too.
-        let aside = si > 0 && !r.live && pin.as_deref() == Some(r.id.as_str());
-        net.sources.push(NetSource { aside, record: r.id.clone(), name, detail: match owner.filter(|b| !b.fork.is_empty()) {
+        let aside = si >= primary;
+        net.sources.push(NetSource {
+            totals: r.totals,
+            aside,
+            record: r.id.clone(),
+            name,
+            detail: match owner.filter(|b| !b.fork.is_empty()) {
                 // A fork's session is told from its project's own by the fork's name.
                 Some(b) => format!("fork {} · {}", b.fork, if r.live { home.as_str() } else { "ended" }),
                 None => format!("{what} · {}", if r.live { home.as_str() } else { "ended" }),
-            }, project: home.clone(), run: rid.clone(), agent: owner.map(|b| b.agent.clone()).unwrap_or_default(), live: r.live, rx: r.rx.clone(), tx: r.tx.clone() });
-        // A host with a connection in the last few seconds counts as active
-        // even between bursts, so its path keeps moving.
-        let recent: HashSet<&str> = if r.live { r.conns.iter().filter(|c| c.at.is_some_and(|at| elapsed(at) < 5)).map(|c| c.host.as_str()).collect() } else { HashSet::new() };
+            },
+            project: home.clone(),
+            run: rid.clone(),
+            agent: owner.map(|b| b.agent.clone()).unwrap_or_default(),
+            live: r.live,
+            rx: r.rx.clone(),
+            tx: r.tx.clone(),
+        });
         let link_to = |net: &mut Net, host: &str, port: u16, proto: &str, verdict: Verdict, group: &'static str, reason: &str| -> usize {
-            let dst = match net.dests.iter().position(|d| d.host == host && d.verdict == verdict && (d.port == port || verdict == Verdict::Blocked)) {
+            let dst = match net
+                .dests
+                .iter()
+                .position(|d| d.host == host && d.verdict == verdict && (d.port == port || verdict == Verdict::Blocked))
+            {
                 Some(i) => i,
                 None => {
-                    net.dests.push(Dest { host: host.to_string(), port, proto: proto.to_uppercase(), verdict, group, reason: reason.to_string() });
+                    net.dests.push(Dest {
+                        host: host.to_string(),
+                        port,
+                        proto: proto.to_uppercase(),
+                        verdict,
+                        group,
+                        reason: reason.to_string(),
+                    });
                     net.dests.len() - 1
                 }
             };
@@ -671,14 +753,27 @@ fn publish(parts: &Parts, w: &mut World) {
             link.sent += c.sent;
             link.recv += c.recv;
             link.seen = link.seen.max(c.at.map(app_time).unwrap_or(f64::MIN));
-            link.rate = r.host_rate.get(&c.host).copied().unwrap_or(0.0).max(if recent.contains(c.host.as_str()) { 900.0 } else { 0.0 });
-            if link.hist.pts.is_empty() {
-                if let Some(hist) = r.host_hist.get(&c.host) {
-                    link.hist = hist.clone();
-                }
+            link.rate = r.host_rate.get(&c.host).copied().unwrap_or(0.0);
+            if link.hist.pts.is_empty()
+                && let Some(hist) = r.host_hist.get(&c.host)
+            {
+                link.hist = hist.clone();
             }
             if let Some(at) = c.at {
-                events.push(NetEvent { aside, record: r.id.clone(), t: app_time(at), at, project: home.clone(), run: rid.clone(), source: home.clone(), host: c.host.clone(), proto: c.proto.clone(), verdict, bytes: Some(c.sent + c.recv).filter(|b| *b > 0), note: String::new() });
+                events.push(NetEvent {
+                    aside,
+                    record: r.id.clone(),
+                    t: app_time(at),
+                    at,
+                    project: home.clone(),
+                    run: rid.clone(),
+                    source: home.clone(),
+                    host: c.host.clone(),
+                    proto: c.proto.clone(),
+                    verdict,
+                    bytes: Some(c.sent + c.recv).filter(|b| *b > 0),
+                    note: String::new(),
+                });
             }
         }
         for d in &r.denials {
@@ -689,16 +784,44 @@ fn publish(parts: &Parts, w: &mut World) {
             link.conns += 1;
             link.seen = link.seen.max(d.at.map(app_time).unwrap_or(f64::MIN));
             if let Some(at) = d.at {
-                events.push(NetEvent { aside, record: r.id.clone(), t: app_time(at), at, project: home.clone(), run: rid.clone(), source: home.clone(), host: d.host.clone(), proto: proto.into(), verdict: Verdict::Blocked, bytes: None, note: reason });
+                events.push(NetEvent {
+                    aside,
+                    record: r.id.clone(),
+                    t: app_time(at),
+                    at,
+                    project: home.clone(),
+                    run: rid.clone(),
+                    source: home.clone(),
+                    host: d.host.clone(),
+                    proto: proto.into(),
+                    verdict: Verdict::Blocked,
+                    bytes: None,
+                    note: reason,
+                });
             }
         }
     }
-    events.sort_by(|a, b| b.at.cmp(&a.at));
-    net.blocks = events.iter().filter(|e| e.verdict == Verdict::Blocked).take(400).cloned().collect();
-    events.truncate(200);
-    net.log = events.into();
-    net.note = match (live, focus.first()) {
-        (0, Some(r)) => r.started.or_else(|| parts.runs.iter().find(|x| x.id == r.id).map(|x| x.started)).map(|at| format!("Last activity {}", fmt_ago(at))).unwrap_or_default(),
+    events.sort_by_key(|item| std::cmp::Reverse(item.at));
+    net.blocks = events.iter().filter(|e| !e.aside && e.verdict == Verdict::Blocked).take(400).cloned().collect();
+    // A busy session must not evict the record being inspected from its own drawer.
+    let mut shown = 0;
+    let mut inspected = 0;
+    for event in events {
+        let on_page = !event.aside && shown < 200;
+        let in_drawer = pin.as_ref() == Some(&event.record) && inspected < 200;
+        shown += usize::from(on_page);
+        inspected += usize::from(in_drawer);
+        if on_page || in_drawer {
+            net.log.push_back(event);
+        }
+    }
+    net.note = match (live, focus[..primary].first()) {
+        (0, Some(r)) => r
+            .started
+            .or_else(|| parts.runs.iter().find(|x| x.id == r.id).map(|x| x.started))
+            .map(|at| format!("Last activity {}", fmt_ago(at)))
+            .unwrap_or_default(),
+        (0, None) if !parts.focus.is_empty() => "Network details unavailable for this run".into(),
         (0, None) => "No run has been recorded yet".into(),
         _ => String::new(),
     };
@@ -708,9 +831,20 @@ fn publish(parts: &Parts, w: &mut World) {
     let mut shipped: Vec<Shipped> = parts
         .projects
         .iter()
-        .flat_map(|p| p.commits.iter().map(|c| Shipped { sha: c.sha.clone(), project: p.project.name.clone(), at: c.at, subject: c.subject.clone(), task: c.task.clone(), files: c.files, added: c.added, removed: c.removed }))
+        .flat_map(|p| {
+            p.commits.iter().map(|c| Shipped {
+                sha: c.sha.clone(),
+                project: p.project.name.clone(),
+                at: c.at,
+                subject: c.subject.clone(),
+                task: c.task.clone(),
+                files: c.files,
+                added: c.added,
+                removed: c.removed,
+            })
+        })
         .collect();
-    shipped.sort_by(|a, b| b.at.cmp(&a.at));
+    shipped.sort_by_key(|item| std::cmp::Reverse(item.at));
     shipped.truncate(200);
     w.shipped = shipped;
 }
@@ -732,45 +866,100 @@ fn is_project(path: &str) -> bool {
 }
 
 fn mtime(path: &Path) -> u128 {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0)
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
 }
 
+fn open_decision(task: &Value) -> Option<OpenDecision> {
+    let all = task["decisions"].as_array();
+    let (number, d) = match all {
+        Some(items) => {
+            let (ix, d) = items.iter().enumerate().find(|(_, d)| !flag(d, "answered"))?;
+            (Some(ix + 1), d)
+        }
+        None => (None, task.get("decision").filter(|d| d.is_object() && !flag(d, "answered"))?),
+    };
+    let mut open =
+        OpenDecision { number, question: text(d, "question"), why: text(d, "why"), total: all.map_or(1, Vec::len), ..Default::default() };
+    if let Some(items) = all.filter(|items| items.len() > 1) {
+        open.answered = items.iter().filter(|d| flag(d, "answered")).count();
+        open.body = format!("# {}\n\n{}", open.question, open.why);
+        for option in list(d, "options").iter().filter_map(Value::as_str) {
+            open.body.push_str(&format!("\n- {option}"));
+        }
+        let recommendation = text(d, "recommendation");
+        if !recommendation.is_empty() {
+            open.body.push_str(&format!("\n\n**Recommendation:** {recommendation}"));
+        }
+    }
+    Some(open)
+}
 
-fn tasks_from(v: &Value) -> Option<(Vec<Task>, [u32; 4], HashMap<String, Decision>)> {
+fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
     let mut counts = [0u32; 4];
-    for q in list(&v, "queues") {
-        if let Some(c) = q.get("counts") {
+    for q in list(v, "queues") {
+        if text(q, "error").is_empty()
+            && let Some(c) = q.get("counts")
+        {
             counts[0] += number(c, "todo") as u32;
             counts[1] += number(c, "in_progress") as u32;
             counts[2] += number(c, "blocked") as u32;
             counts[3] += number(c, "done") as u32;
         }
     }
+    let finished: HashSet<&str> = list(v, "tasks").iter().filter(|t| t["state"] == "done").filter_map(|t| t["id"].as_str()).collect();
     let mut open = Vec::new();
     let mut done = Vec::new();
-    let mut decisions = HashMap::new();
-    for t in list(&v, "tasks") {
+    for t in list(v, "tasks") {
         let state = match text(t, "state").as_str() {
             "todo" => TaskState::Todo,
             "in_progress" => TaskState::InProgress,
             "blocked" => TaskState::Blocked,
-            _ => TaskState::Done,
+            "done" => TaskState::Done,
+            _ => continue,
         };
         // A task a fork works on names that fork and the phase of its work.
         let fork = t.get("fork").map(|f| text(f, "name")).filter(|name| !name.is_empty());
-        let subtasks: Vec<(bool, String)> = list(t, "subtasks").iter().map(|s| (flag(s, "done"), text(s, "text"))).filter(|s| !template_line(&s.1)).collect();
+        let subtasks: Vec<(bool, String)> =
+            list(t, "subtasks").iter().map(|s| (flag(s, "done"), text(s, "text"))).filter(|s| !template_line(&s.1)).collect();
         let ticked = subtasks.iter().filter(|s| s.0).count() as u32;
-        let mut task = Task { id: text(t, "id"), title: text(t, "title"), state, path: text(t, "path"), done: ticked, total: subtasks.len() as u32, waits: None, needs_answer: false, worker: None, docs: None, fork, phase: text(t, "phase"), subtasks, more: TaskMore::default() };
+        let mut task = Task {
+            id: text(t, "id"),
+            title: text(t, "title"),
+            state,
+            path: text(t, "path"),
+            done: ticked,
+            total: subtasks.len() as u32,
+            waits: None,
+            needs_answer: false,
+            worker: None,
+            docs: None,
+            fork,
+            phase: text(t, "phase"),
+            subtasks,
+            more: TaskMore::default(),
+        };
         task.more.priority = text(t, "priority");
         task.more.labels = list(t, "labels").iter().filter_map(|l| l.as_str().map(str::to_string)).collect();
         task.more.changed = time_of(t, "updated_at");
-        if let Some(d) = t.get("decision").filter(|d| d.is_object()) {
-            task.needs_answer = state == TaskState::Blocked && !flag(d, "answered");
-            decisions.insert(task.id.clone(), Decision { question: text(d, "question"), why: text(d, "why"), at: task.more.changed });
+        if state == TaskState::Blocked {
+            task.more.decision = open_decision(t).map(Arc::new);
+            task.needs_answer = task.more.decision.is_some();
         }
-        task.more.waits_on = Some(text(t, "waits_on")).filter(|w| !w.is_empty());
+        task.more.waits_on =
+            Some(text(t, "waits_on")).filter(|w| state == TaskState::Todo && !w.is_empty() && !finished.contains(w.as_str()));
         if let Some(s) = t.get("standing").filter(|s| s.is_object()) {
-            let standing = Standing { section: text(s, "section"), reason: text(s, "reason"), agent: text(s, "agent"), since: time_of(s, "since"), failure: text(s, "failure") };
+            let standing = Standing {
+                section: text(s, "section"),
+                reason: text(s, "reason"),
+                agent: text(s, "agent"),
+                since: time_of(s, "since"),
+                failure: text(s, "failure"),
+            };
             // Someone works on it now, in a loop, a fork or a session coop did not start.
             if state == TaskState::InProgress && standing.section == "now" && !standing.agent.is_empty() {
                 task.worker = Some(standing.agent.clone());
@@ -781,7 +970,7 @@ fn tasks_from(v: &Value) -> Option<(Vec<Task>, [u32; 4], HashMap<String, Decisio
         if task.more.waits_on.is_some() && task.waits.is_none() {
             task.waits = Some("on another task".into());
         }
-        if let Some(at) = parse_time(&text(t, "not_before")).filter(|at| *at > SystemTime::now()) {
+        if let Some(at) = parse_time(&text(t, "not_before")).filter(|at| state == TaskState::Todo && *at > SystemTime::now()) {
             task.more.not_before = Some(at);
             let same_day = local_day(at) == local_day(SystemTime::now());
             task.waits = Some(if same_day { format!("until {}", &clock(at)[..5]) } else { format!("until {}", day_label(local_day(at))) });
@@ -793,7 +982,7 @@ fn tasks_from(v: &Value) -> Option<(Vec<Task>, [u32; 4], HashMap<String, Decisio
     done.truncate(DONE_KEPT);
     open.sort_by(|a, b| a.state.index().cmp(&b.state.index()).then(a.id.cmp(&b.id)));
     open.extend(done);
-    Some((open, counts, decisions))
+    (open, counts)
 }
 
 fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
@@ -827,12 +1016,13 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
     forks
 }
 
-
 fn load_commits(live: &Live, path: &str) -> Vec<Commit> {
     // One header line per commit, marked so it cannot be mistaken for the
     // per-file counts that follow it.
     let format = "--format=%x1e%h%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)";
-    let Some(out) = run(&live.git, &["-C", path, "log", "-n", "600", "--since=15 days ago", "--numstat", format], None) else { return Vec::new() };
+    let Some(out) = run(&live.git, &["-C", path, "log", "-n", "600", "--since=15 days ago", "--numstat", format], None) else {
+        return Vec::new();
+    };
     let mut commits: Vec<Commit> = Vec::new();
     let mut keep = false;
     for line in out.lines() {
@@ -846,7 +1036,15 @@ fn load_commits(live: &Live, path: &str) -> Vec<Commit> {
                 keep = false;
                 continue;
             };
-            commits.push(Commit { sha: f[0].to_string(), at: SystemTime::UNIX_EPOCH + Duration::from_secs(secs), subject: f[2].to_string(), task: f[3].trim().to_string(), files: 0, added: 0, removed: 0 });
+            commits.push(Commit {
+                sha: f[0].to_string(),
+                at: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+                subject: f[2].to_string(),
+                task: f[3].trim().to_string(),
+                files: 0,
+                added: 0,
+                removed: 0,
+            });
         } else if keep {
             let mut cols = line.split('\t');
             let (Some(added), Some(removed), Some(_)) = (cols.next(), cols.next(), cols.next()) else { continue };
@@ -864,7 +1062,11 @@ fn load_commits(live: &Live, path: &str) -> Vec<Commit> {
 /// `.git/worktrees/`. This is that repository's folder.
 fn worktree_of(path: &str) -> String {
     let Ok(text) = std::fs::read_to_string(Path::new(path).join(".git")) else { return String::new() };
-    text.trim().strip_prefix("gitdir: ").and_then(|dir| dir.split_once("/.git/worktrees/")).map(|(main, _)| main.to_string()).unwrap_or_default()
+    text.trim()
+        .strip_prefix("gitdir: ")
+        .and_then(|dir| dir.split_once("/.git/worktrees/"))
+        .map(|(main, _)| main.to_string())
+        .unwrap_or_default()
 }
 
 /// Reads where a worktree stands: how many of its commits carry a change the remote's main
@@ -874,14 +1076,27 @@ fn read_worktree(live: &Live, path: &str) {
     if worktree_of(path).is_empty() {
         return;
     }
-    let main = run(&live.git, &["-C", path, "rev-parse", "--abbrev-ref", "origin/HEAD"], None).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "origin/main".into());
-    let missing: Vec<(String, String)> = run(&live.git, &["-C", path, "cherry", "-v", "--abbrev=8", &main, "HEAD"], None)
-        .map(|s| s.lines().filter_map(|l| l.strip_prefix("+ ")).map(|l| l.split_once(' ').map(|(id, subject)| (id.to_string(), subject.to_string())).unwrap_or((l.to_string(), String::new()))).collect())
-        .unwrap_or_default();
-    let dirty = run(&live.git, &["-C", path, "status", "--porcelain"], None).is_some_and(|s| !s.trim().is_empty());
+    let main = run(&live.git, &["-C", path, "rev-parse", "--abbrev-ref", "origin/HEAD"], None)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "origin/main".into());
+    let missing: Option<Vec<(String, String)>> =
+        run(&live.git, &["-C", path, "cherry", "-v", "--abbrev=8", &main, "HEAD"], None).map(|s| {
+            s.lines()
+                .filter_map(|l| l.strip_prefix("+ "))
+                .map(|l| {
+                    l.split_once(' ').map(|(id, subject)| (id.to_string(), subject.to_string())).unwrap_or((l.to_string(), String::new()))
+                })
+                .collect()
+        });
+    let dirty = run(&live.git, &["-C", path, "status", "--porcelain"], None).map(|s| !s.trim().is_empty());
     live.update(|parts| {
         if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
-            p.project.worktree = Some(Worktree { missing, dirty });
+            p.project.worktree = Some(Worktree {
+                unknown: missing.is_none() || dirty.is_none(),
+                missing: missing.unwrap_or_default(),
+                dirty: dirty.unwrap_or(false),
+            });
         }
     });
 }
@@ -893,6 +1108,7 @@ pub fn expect(project: &str, change: impl FnOnce(&mut Project)) {
         live.update(|parts| {
             if let Some(p) = parts.projects.iter_mut().find(|p| p.project.name == project) {
                 change(&mut p.project);
+                p.project.recount();
             }
         });
     }
@@ -913,7 +1129,7 @@ fn project_name(path: &str) -> String {
 
 fn projects_loop(live: Arc<Live>) {
     let mut provider_asked: Option<Instant> = None;
-    let mut watching: HashSet<String> = HashSet::new();
+    let mut watching = HashMap::<String, Arc<AtomicBool>>::new();
     loop {
         if !live.shared.is_active() {
             std::thread::sleep(Duration::from_millis(300));
@@ -924,7 +1140,17 @@ fn projects_loop(live: Arc<Live>) {
             // coop's watch sees what moves a file in the project. An approval moves none,
             // so the project in view and the ones waiting for one are read now.
             let open = OPEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let due: Vec<String> = live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().filter(|p| open.as_deref() == Some(p.project.name.as_str()) || p.project.policy.as_ref().is_some_and(|n| n.pending.is_some())).map(|p| p.project.path.clone()).collect();
+            let due: Vec<String> = live
+                .parts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .projects
+                .iter()
+                .filter(|p| {
+                    open.as_deref() == Some(p.project.name.as_str()) || p.project.policy.as_ref().is_some_and(|n| n.pending.is_some())
+                })
+                .map(|p| p.project.path.clone())
+                .collect();
             for path in due {
                 let live = live.clone();
                 std::thread::spawn(move || read_once(&live, &path));
@@ -945,7 +1171,11 @@ fn projects_loop(live: Arc<Live>) {
                 let mut wanted: Vec<String> = Vec::new();
                 for path in candidates {
                     // A folder that is gone, such as a worktree that was removed, is not listed.
-                    if wanted.len() < MAX_PROJECTS && !hidden.contains(path) && Path::new(path).is_dir() && !wanted.iter().any(|w| project_name(w) == project_name(path)) {
+                    if wanted.len() < MAX_PROJECTS
+                        && !hidden.contains(path)
+                        && Path::new(path).is_dir()
+                        && !wanted.iter().any(|w| project_name(w) == project_name(path))
+                    {
                         wanted.push(path.clone());
                     }
                 }
@@ -967,11 +1197,15 @@ fn projects_loop(live: Arc<Live>) {
             for path in &wanted {
                 if !parts.projects.iter().any(|p| &p.project.path == path) {
                     parts.projects.push(ProjectPart {
-                        project: Project { name: project_name(path), path: path.clone(), worktree_of: worktree_of(path), ..Default::default() },
+                        project: Project {
+                            name: project_name(path),
+                            path: path.clone(),
+                            worktree_of: worktree_of(path),
+                            ..Default::default()
+                        },
                         running: Vec::new(),
                         unsigned: false,
                         commits: Vec::new(),
-                        decisions: HashMap::new(),
                     });
                 }
             }
@@ -980,27 +1214,47 @@ fn projects_loop(live: Arc<Live>) {
 
         // Each project is read by a watcher of its own, side by side, and the last state each
         // one saw is shown at once on the next start.
-        for path in &wanted {
-            if watching.insert(path.clone()) {
-                let (live, path) = (live.clone(), path.clone());
-                std::thread::spawn(move || watch_project(live, path));
+        watching.retain(|path, active| {
+            let keep = wanted.contains(path);
+            if !keep {
+                active.store(false, Ordering::Release);
             }
+            keep
+        });
+        for path in &wanted {
+            watching.entry(path.clone()).or_insert_with(|| {
+                let active = Arc::new(AtomicBool::new(true));
+                let (live, path, keep) = (live.clone(), path.clone(), active.clone());
+                std::thread::spawn(move || watch_project(live, path, keep));
+                active
+            });
         }
         // Each agent's provider access is the same in every project, so one
         // project answers for all, once.
-        if provider_asked.is_none_or(|t: Instant| t.elapsed() > Duration::from_secs(600)) && live.parts.lock().unwrap_or_else(|e| e.into_inner()).provider_rules.is_empty() {
-            if let Some(path) = wanted.first() {
-                provider_asked = Some(Instant::now());
-                let mut rules = Vec::new();
-                for (agent, host) in PROVIDER_HOSTS {
-                    let Some(v) = live.coop(&["net", "check", host, "--json"], Some(path)).and_then(|out| serde_json::from_str::<Value>(&out).ok()) else { continue };
-                    if flag(&v, "allowed_by_policy") && !list(&v, "agents").is_empty() {
-                        rules.push(Rule { host: host.to_string(), port: number(&v, "port") as u16, proto: text(&v, "protocol").to_uppercase(), agent: agent.to_string(), pending: false });
-                    }
+        if provider_asked.is_none_or(|t: Instant| t.elapsed() > Duration::from_secs(600))
+            && live.parts.lock().unwrap_or_else(|e| e.into_inner()).provider_rules.is_empty()
+            && let Some(path) = wanted.first()
+        {
+            provider_asked = Some(Instant::now());
+            let mut rules = Vec::new();
+            for (agent, host) in PROVIDER_HOSTS {
+                let Some(v) =
+                    live.coop(&["net", "check", host, "--json"], Some(path)).and_then(|out| serde_json::from_str::<Value>(&out).ok())
+                else {
+                    continue;
+                };
+                if flag(&v, "allowed_by_policy") && !list(&v, "agents").is_empty() {
+                    rules.push(Rule {
+                        host: host.to_string(),
+                        port: number(&v, "port") as u16,
+                        proto: text(&v, "protocol").to_uppercase(),
+                        agent: agent.to_string(),
+                        pending: false,
+                    });
                 }
-                if !rules.is_empty() {
-                    live.update(|parts| parts.provider_rules = rules);
-                }
+            }
+            if !rules.is_empty() {
+                live.update(|parts| parts.provider_rules = rules);
             }
         }
         live.shared.pause(Duration::from_secs(3));
@@ -1009,20 +1263,59 @@ fn projects_loop(live: Arc<Live>) {
 
 // ---- network ----
 
+impl Record {
+    fn traffic(&self) -> String {
+        let data = self.totals.bytes_label();
+        let blocked = if self.totals.incomplete {
+            format!("{} recorded blocks", self.denials.len())
+        } else {
+            format!("{} blocked", self.denials.len())
+        };
+        format!("{} connections · {data} transferred · {blocked}", self.totals.connections_label())
+    }
+}
+
 fn parse_record(v: &Value, project: &str) -> Option<Record> {
     let observed = v.get("observed")?;
     let receipt = v.get("receipt").cloned().unwrap_or(Value::Null);
     let counters = observed.get("counters").cloned().unwrap_or(Value::Null);
+    let id = text(observed, "run_id");
+    if id.is_empty() {
+        return None;
+    }
+    let coverage = &observed["coverage"];
+    let count = |key: &str, metric: &str| {
+        if coverage[metric]["status"] == "unavailable" {
+            return None;
+        }
+        let value = &counters[key];
+        value.as_u64().or_else(|| value.as_str()?.parse().ok())
+    };
+    let sent = count("sent_bytes", "proxy_bytes");
+    let recv = count("received_bytes", "proxy_bytes");
+    let loss = &observed["loss"];
+    let totals = NetTotals {
+        connections: count("connections", "connections"),
+        bytes: sent.zip(recv).map(|(s, r)| s.saturating_add(r)),
+        incomplete: flag(loss, "unknown")
+            || flag(loss, "detail_truncated")
+            || number(loss, "records") > 0
+            || coverage["guard_denials"]["status"].as_str().is_some_and(|s| s != "exact")
+            || coverage["connections"]["status"].as_str().is_some_and(|s| s != "exact")
+            || counters.is_null(),
+        connections_lower: coverage["connections"]["status"] == "lower-bound",
+        bytes_lower: coverage["proxy_bytes"]["status"] == "lower-bound",
+    };
     let mut r = Record {
-        id: text(observed, "run_id"),
+        id,
         project: project.to_string(),
         session: text(&receipt, "session_id"),
         started: parse_time(&text(&receipt, "started_at")),
         live: !flag(observed, "terminal") && text(&receipt, "finality") != "final",
         mode: text(observed, "mode"),
-        sent: number(&counters, "sent_bytes"),
-        recv: number(&counters, "received_bytes"),
-        connections: number(&counters, "connections"),
+        sent: sent.unwrap_or_default(),
+        recv: recv.unwrap_or_default(),
+        totals,
         ..Default::default()
     };
     for c in list(observed, "connections") {
@@ -1057,19 +1350,21 @@ fn measure(new: &mut Record, old: Option<&Record>) {
     for c in &new.conns {
         *totals.entry(c.host.clone()).or_default() += c.sent + c.recv;
     }
-    if let Some(old) = old {
-        if let Some(at) = old.prev_at {
-            let dt = at.elapsed().as_secs_f32().max(0.2);
-            for (host, total) in &totals {
-                // coop reports a connection's bytes when it closes, so a host's
-                // rate arrives in bursts. Each burst fades over a few updates.
-                let burst = total.saturating_sub(old.prev.get(host).copied().unwrap_or(0)) as f32 / dt;
-                let fading = old.host_rate.get(host).copied().unwrap_or(0.0) * 0.6;
-                let rate = burst.max(fading);
-                if rate > 40.0 {
-                    new.host_rate.insert(host.clone(), rate);
-                }
+    if let Some(old) = old
+        && let Some(at) = old.prev_at
+    {
+        let dt = at.elapsed().as_secs_f32().max(0.2);
+        for (host, total) in &totals {
+            // coop reports a connection's bytes when it closes, so a host's
+            // rate arrives in bursts. Each burst fades over a few updates.
+            let burst = total.saturating_sub(old.prev.get(host).copied().unwrap_or(0)) as f32 / dt;
+            let fading = old.host_rate.get(host).copied().unwrap_or(0.0) * 0.6;
+            let rate = burst.max(fading);
+            if rate > 40.0 {
+                new.host_rate.insert(host.clone(), rate);
             }
+        }
+        if new.totals.bytes.is_some() && old.totals.bytes.is_some() {
             let now_rate = (new.recv.saturating_sub(old.recv) as f32 / dt, new.sent.saturating_sub(old.sent) as f32 / dt);
             new.rate = (now_rate.0.max(old.rate.0 * 0.6), now_rate.1.max(old.rate.1 * 0.6));
         }
@@ -1091,7 +1386,14 @@ fn measure(new: &mut Record, old: Option<&Record>) {
 
 /// Follows one live run until it ends.
 fn watch(live: Arc<Live>, id: String, project: String, path: String) {
-    let child = Command::new(&live.coop).args(["net", "watch", &id, "--json"]).env("PATH", child_path()).current_dir(&path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+    let child = Command::new(&live.coop)
+        .args(["net", "watch", &id, "--json"])
+        .env("PATH", child_path())
+        .current_dir(&path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
     if let Ok(mut child) = child {
         if let Some(out) = child.stdout.take() {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
@@ -1143,7 +1445,9 @@ fn network_loop(live: Arc<Live>) {
         if m != seen_mtime || due {
             seen_mtime = m;
             listed_at = Some(Instant::now());
-            if let Some(v) = live.coop(&["net", "runs", "--all-projects", "--json"], None).and_then(|out| serde_json::from_str::<Value>(&out).ok()) {
+            if let Some(v) =
+                live.coop(&["net", "runs", "--all-projects", "--json"], None).and_then(|out| serde_json::from_str::<Value>(&out).ok())
+            {
                 let mut runs = Vec::new();
                 let mut paths = HashMap::new();
                 let all = list(&v, "runs");
@@ -1152,7 +1456,12 @@ fn network_loop(live: Arc<Live>) {
                     if runs.len() < 60 || flag(r, "live") {
                         let id = text(r, "id");
                         paths.insert(id.clone(), path);
-                        runs.push(NetRun { id, project: text(r, "project_name"), started: parse_time(&text(r, "started_at")).unwrap_or_else(SystemTime::now), live: flag(r, "live") });
+                        runs.push(NetRun {
+                            id,
+                            project: text(r, "project_name"),
+                            started: parse_time(&text(r, "started_at")).unwrap_or_else(SystemTime::now),
+                            live: flag(r, "live"),
+                        });
                     }
                 }
                 let total = all.len();
@@ -1168,7 +1477,8 @@ fn network_loop(live: Arc<Live>) {
         }
 
         // Follow every live run. With none, read the newest record that has something in it.
-        let (live_runs, candidates): (Vec<(String, String, String)>, Vec<(String, String, String)>) = {
+        type RunLocation = (String, String, String);
+        let (live_runs, candidates): (Vec<RunLocation>, Vec<RunLocation>) = {
             let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
             let row = |r: &NetRun| (r.id.clone(), r.project.clone(), parts.run_paths.get(&r.id).cloned().unwrap_or_default());
             // The records the running sessions' containers name come first, and do not wait
@@ -1196,18 +1506,29 @@ fn network_loop(live: Arc<Live>) {
                 }
             }
             let ids: Vec<String> = live_runs.iter().map(|r| r.0.clone()).collect();
-            live.update(|parts| parts.focus = ids);
+            if live.parts.lock().unwrap_or_else(|e| e.into_inner()).focus != ids {
+                live.update(|parts| parts.focus = ids);
+            }
         } else {
             // The newest record with connections is the most useful one to
             // show. One with only refusals is next, then the newest of any kind.
             let mut pick: Option<String> = None;
             let mut refusals_only: Option<String> = None;
             for (id, project, path) in &candidates {
-                let known = live.parts.lock().unwrap_or_else(|e| e.into_inner()).records.get(id).map(|r| (!r.conns.is_empty(), !r.denials.is_empty()));
+                let known = live
+                    .parts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .records
+                    .get(id)
+                    .map(|r| (!r.conns.is_empty(), !r.denials.is_empty()));
                 let (conns, denials) = match known {
                     Some(v) => v,
                     None => {
-                        let record = live.coop(&["net", "inspect", id, "--json"], Some(path).filter(|p| !p.is_empty()).map(String::as_str)).and_then(|out| serde_json::from_str::<Value>(&out).ok()).and_then(|v| parse_record(&v, project));
+                        let record = live
+                            .coop(&["net", "inspect", id, "--json"], Some(path).filter(|p| !p.is_empty()).map(String::as_str))
+                            .and_then(|out| serde_json::from_str::<Value>(&out).ok())
+                            .and_then(|v| parse_record(&v, project));
                         let Some(mut record) = record else { continue };
                         record.live = false;
                         let v = (!record.conns.is_empty(), !record.denials.is_empty());
@@ -1226,20 +1547,23 @@ fn network_loop(live: Arc<Live>) {
                 }
             }
             let pick = pick.or(refusals_only);
-            let mut focus: Vec<String> = pick.or_else(|| candidates.first().map(|c| c.0.clone())).into_iter().collect();
-            live.update(|parts| {
-                // In the same step as the page's own record, so the open one never drops out
-                // between two reads.
-                if let Some(id) = pinned().filter(|id| parts.records.contains_key(id) && !focus.contains(id)) {
-                    focus.push(id);
-                }
-                parts.focus = focus;
-                let keep: HashSet<&String> = parts.focus.iter().collect();
-                let drop: Vec<String> = parts.records.keys().filter(|k| !keep.contains(k) && parts.records.len() > 12).cloned().collect();
-                for k in drop.into_iter().take(4) {
-                    parts.records.remove(&k);
-                }
-            });
+            let focus: Vec<String> = pick.or_else(|| candidates.first().map(|c| c.0.clone())).into_iter().collect();
+            let refresh = {
+                let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+                parts.focus != focus || parts.records.len() > 12
+            };
+            if refresh {
+                live.update(|parts| {
+                    parts.focus = focus;
+                    let pin = pinned();
+                    let keep: HashSet<&String> = parts.focus.iter().chain(pin.iter()).collect();
+                    let drop: Vec<String> =
+                        parts.records.keys().filter(|k| !keep.contains(k) && parts.records.len() > 12).cloned().collect();
+                    for k in drop.into_iter().take(4) {
+                        parts.records.remove(&k);
+                    }
+                });
+            }
         }
         // The record a person opened from the list of runs is shown with the others.
         if let Some(id) = pinned() {
@@ -1261,11 +1585,9 @@ fn has_services(path: &str) -> bool {
     for line in yaml.lines() {
         if !line.starts_with([' ', '\t', '#']) && !line.trim().is_empty() {
             in_box = line.trim_end() == "box:";
-        } else if in_box {
-            if let Some(file) = line.trim().strip_prefix("compose:") {
-                let file = file.split(" #").next().unwrap_or("").trim().trim_matches(['"', '\'']);
-                return !file.is_empty() && root.join(file).is_file();
-            }
+        } else if in_box && let Some(file) = line.trim().strip_prefix("compose:") {
+            let file = file.split(" #").next().unwrap_or("").trim().trim_matches(['"', '\'']);
+            return !file.is_empty() && root.join(file).is_file();
         }
     }
     false
@@ -1277,38 +1599,40 @@ fn pinned() -> Option<String> {
     PIN.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Reads the record a person opened, unless it is held already, and shows it with the others.
-/// The records `read_pinned` has finished with, whether or not coop had anything for them.
-static PINNED_READ: Mutex<Vec<String>> = Mutex::new(Vec::new());
+// A successful read always has a source, including an empty record.
+static PIN_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
-/// The read of a pinned record is over. One that recorded no connection has nothing to show, and
-/// its panel must say so instead of waiting.
-pub fn record_read(id: &str) -> bool {
-    PINNED_READ.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|r| r == id)
+pub fn record_failed(id: &str) -> bool {
+    PIN_ERROR.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(id)
 }
 
 fn read_pinned(live: &Live, id: &str) {
     let (have, path, project) = {
         let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
-        (parts.records.contains_key(id), parts.run_paths.get(id).cloned().unwrap_or_default(), parts.runs.iter().find(|r| r.id == id).map(|r| r.project.clone()).unwrap_or_default())
+        (
+            parts.records.contains_key(id),
+            parts.run_paths.get(id).cloned().unwrap_or_default(),
+            parts.runs.iter().find(|r| r.id == id).map(|r| r.project.clone()).unwrap_or_default(),
+        )
     };
     if !have {
-        let record = live.coop(&["net", "inspect", id, "--json"], Some(&path).filter(|p| !p.is_empty()).map(String::as_str)).and_then(|out| serde_json::from_str::<Value>(&out).ok()).and_then(|v| parse_record(&v, &project));
-        if let Some(mut record) = record {
+        let record = live
+            .coop(&["net", "inspect", id, "--json"], Some(&path).filter(|p| !p.is_empty()).map(String::as_str))
+            .and_then(|out| serde_json::from_str::<Value>(&out).ok())
+            .and_then(|v| parse_record(&v, &project));
+        if pinned().as_deref() != Some(id) {
+            return;
+        }
+        if let Some(mut record) = record.filter(|r| r.id == id) {
             record.live = false;
             live.update(|parts| {
-                parts.records.insert(id.to_string(), record);
+                if pinned().as_deref() == Some(id) {
+                    parts.records.entry(id.to_string()).or_insert(record);
+                }
             });
+        } else {
+            *PIN_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.into());
         }
-    }
-    live.update(|parts| {
-        if parts.records.contains_key(id) && !parts.focus.iter().any(|f| f == id) {
-            parts.focus.push(id.to_string());
-        }
-    });
-    let mut read = PINNED_READ.lock().unwrap_or_else(|e| e.into_inner());
-    if !read.iter().any(|r| r == id) {
-        read.push(id.to_string());
     }
 }
 
@@ -1317,13 +1641,9 @@ fn read_pinned(live: &Live, id: &str) {
 pub fn pin_record(id: Option<String>) {
     let was = std::mem::replace(&mut *PIN.lock().unwrap_or_else(|e| e.into_inner()), id.clone());
     let Some(live) = LIVE.get() else { return };
-    // The record that was open leaves with its panel, so it never shows on the page for a moment.
-    if let Some(was) = was.filter(|was| Some(was) != id.as_ref()) {
-        live.update(|parts| {
-            if let Some(at) = parts.focus.iter().position(|f| *f == was).filter(|at| *at > 0 && parts.records.get(&was).is_some_and(|r| !r.live)) {
-                parts.focus.remove(at);
-            }
-        });
+    if was != id {
+        *PIN_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        live.update(|_| {});
     }
     if let Some(id) = id {
         std::thread::spawn(move || read_pinned(live, &id));
@@ -1334,6 +1654,10 @@ pub fn pin_record(id: Option<String>) {
 
 fn merge_accounts(creds: &[Provider], usage: Vec<Provider>) -> Vec<Provider> {
     let mut out = usage;
+    // Usage also reports retained history. It contributes to cost, never sign-in state.
+    for p in &mut out {
+        p.accounts.retain(|a| creds.iter().any(|c| c.name == p.name && c.accounts.iter().any(|b| b.name == a.name)));
+    }
     for cp in creds {
         let Some(p) = out.iter_mut().find(|p| p.name == cp.name) else {
             out.push(cp.clone());
@@ -1348,21 +1672,30 @@ fn merge_accounts(creds: &[Provider], usage: Vec<Provider>) -> Vec<Provider> {
                     // minutes, so its sign-in state wins: a sign-in shows at once.
                     a.ok = ca.ok;
                     a.command = ca.command.clone();
-                    if ca.ok {
-                        a.facts.retain(|f| f.0 != "Limits");
+                    if !ca.ok {
+                        a.limits.clear();
                     }
                 }
                 None => p.accounts.push(ca.clone()),
             }
         }
     }
+    out.retain(|p| !p.accounts.is_empty() || p.subtotal.is_some());
     out
 }
 
+fn valid_list(out: &str, key: &str) -> bool {
+    serde_json::from_str::<Value>(out).is_ok_and(|v| v[key].is_array())
+}
+
 fn accounts_loop(live: Arc<Live>) {
-    let version = live.coop(&["version"], None).and_then(|s| s.lines().next().map(|l| l.trim_start_matches("coop ").trim().to_string())).unwrap_or_default();
+    let version = live
+        .coop(&["version"], None)
+        .and_then(|s| s.lines().next().map(|l| l.trim_start_matches("coop ").trim().to_string()))
+        .unwrap_or_default();
     live.update(|parts| parts.version = version);
     let mut usage: Vec<Provider> = Vec::new();
+    let mut creds = Vec::new();
     let mut usage_at: Option<Instant> = None;
     let mut last_signed: Vec<(String, bool)> = Vec::new();
     // The last answers, saved, so the window shows accounts and limits at once on the next start.
@@ -1372,10 +1705,14 @@ fn accounts_loop(live: Arc<Live>) {
         let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new("/")));
         let _ = std::fs::write(path, text);
     };
-    if let (Ok(c), Ok(u)) = (std::fs::read_to_string(saved("credentials.json")), std::fs::read_to_string(saved("usage.json"))) {
+    if let (Ok(c), Ok(u)) = (std::fs::read_to_string(saved("credentials.json")), std::fs::read_to_string(saved("usage.json")))
+        && valid_list(&c, "agents")
+        && valid_list(&u, "accounts")
+    {
         let (providers, total) = parse_usage(&u);
         usage = providers;
-        let merged = merge_accounts(&parse_credentials(&c), usage.clone());
+        creds = parse_credentials(&c);
+        let merged = merge_accounts(&creds, usage.clone());
         live.update(|parts| {
             parts.providers = merged;
             parts.total = total;
@@ -1387,23 +1724,29 @@ fn accounts_loop(live: Arc<Live>) {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         }
-        let creds = live.coop(&["credentials", "--json"], None).map(|out| {
+        if let Some(out) = live.coop(&["credentials", "--json"], None).filter(|o| valid_list(o, "agents")) {
             keep("credentials.json", &out);
-            parse_credentials(&out)
-        }).unwrap_or_default();
-        let merged = merge_accounts(&creds, usage.clone());
-        live.update(|parts| parts.providers = merged);
+            creds = parse_credentials(&out);
+            let merged = merge_accounts(&creds, usage.clone());
+            live.update(|parts| {
+                parts.providers = merged;
+                parts.note("credentials", None);
+            });
+        } else {
+            live.update(|parts| {
+                parts.note("credentials", Some("Account sign-in status unavailable. Showing the last successful read.".into()))
+            });
+        }
         // A sign-in that changed, such as one just finished in a terminal, reads the limits again now.
-        let signed: Vec<(String, bool)> = creds.iter().flat_map(|p| p.accounts.iter().map(move |a| (format!("{}@{}", p.name, a.name), a.ok))).collect();
+        let signed: Vec<(String, bool)> =
+            creds.iter().flat_map(|p| p.accounts.iter().map(move |a| (format!("{}@{}", p.name, a.name), a.ok))).collect();
         if signed != last_signed {
-            if !last_signed.is_empty() {
-                usage_at = None;
-            }
+            usage_at = None;
             last_signed = signed;
         }
         if usage_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
             usage_at = Some(Instant::now());
-            if let Some(out) = live.coop(&["usage", "--json"], None) {
+            if let Some(out) = live.coop(&["usage", "--json"], None).filter(|o| valid_list(o, "accounts")) {
                 keep("usage.json", &out);
                 let (providers, total) = parse_usage(&out);
                 usage = providers;
@@ -1412,6 +1755,12 @@ fn accounts_loop(live: Arc<Live>) {
                     parts.providers = merged;
                     parts.total = total;
                     parts.usage_loaded = true;
+                    parts.note("usage", None);
+                });
+            } else {
+                live.update(|parts| {
+                    parts.usage_loaded = true;
+                    parts.note("usage", Some("Usage unavailable. Any figures shown are from the last successful read.".into()));
                 });
             }
         }
@@ -1446,7 +1795,10 @@ fn pair(s: &str) -> (f64, f64) {
 
 /// Shortens the 32-character ids in coop's container names.
 fn short_name(name: &str) -> String {
-    name.split('-').map(|part| if part.len() >= 24 && part.chars().all(|c| c.is_ascii_hexdigit()) { &part[..8] } else { part }).collect::<Vec<_>>().join("-")
+    name.split('-')
+        .map(|part| if part.len() >= 24 && part.chars().all(|c| c.is_ascii_hexdigit()) { &part[..8] } else { part })
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 struct Seen {
@@ -1497,7 +1849,9 @@ fn docker_loop(live: Arc<Live>) {
                     for line in out.lines() {
                         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
                         let (name, image, labels) = (text(&v, "Names"), text(&v, "Image"), text(&v, "Labels"));
-                        let label = |key: &str| labels.split(',').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('='))).map(String::from);
+                        let label = |key: &str| {
+                            labels.split(',').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('='))).map(String::from)
+                        };
                         let ours = name.starts_with("coop-") || image.starts_with("coop") || labels.contains("coop.");
                         if !ours {
                             continue;
@@ -1509,15 +1863,24 @@ fn docker_loop(live: Arc<Live>) {
                         // Its working directory is inside the project, and the
                         // project is the nearest folder above it with .agent.
                         let group = label("com.docker.compose.project")
-                            .and_then(|p| p.strip_prefix("coop-").map(|rest| rest.rsplit_once('-').map(|x| x.0).unwrap_or(rest).to_string()))
+                            .and_then(|p| {
+                                p.strip_prefix("coop-").map(|rest| rest.rsplit_once('-').map(|x| x.0).unwrap_or(rest).to_string())
+                            })
                             .unwrap_or_else(|| "This Mac".into());
                         let dir = label("com.docker.compose.project.working_dir")
-                            .and_then(|d| Path::new(&d).ancestors().find(|a| a.join(".agent").is_dir()).map(|a| a.to_string_lossy().into_owned()))
+                            .and_then(|d| {
+                                Path::new(&d).ancestors().find(|a| a.join(".agent").is_dir()).map(|a| a.to_string_lossy().into_owned())
+                            })
                             .unwrap_or_default();
                         let service = label("com.docker.compose.service");
                         // coop names and labels what it starts. A container that only uses one of
                         // coop's images was started by someone else, and coop never removes it.
-                        let started = name.starts_with("coop-") || label("coop").is_some() || label("coop.execution").is_some() || label("coop.network.role").is_some() || label("coop.filesystem.role").is_some() || service.is_some();
+                        let started = name.starts_with("coop-")
+                            || label("coop").is_some()
+                            || label("coop.execution").is_some()
+                            || label("coop.network.role").is_some()
+                            || label("coop.filesystem.role").is_some()
+                            || service.is_some();
                         let role: String = if !started {
                             "not started by coop".into()
                         } else if let Some(service) = &service {
@@ -1543,13 +1906,37 @@ fn docker_loop(live: Arc<Live>) {
                         let internal = started && service.is_none() && role != "box";
                         // A box's task tools carry no label that names it, but they mount a file from
                         // its network record's folder, artifacts-<record>.
-                        let mounted = text(&v, "Mounts").split(',').find_map(|m| m.split("/network/artifacts-").nth(1).and_then(|r| r.split('/').next()).map(String::from));
-                        known.insert(name, Seen { label: label_text, exec: label("coop.execution"), net: label("coop.network.run").or(mounted), fs: label("coop.filesystem.parent"), group, role, dir, internal, ports: host_ports(&text(&v, "Ports")), uptime: text(&v, "Status").trim_start_matches("Up ").split(" (").next().unwrap_or("").trim_start_matches("About ").replace("an hour", "1 hour").replace("a minute", "1 minute") });
+                        let mounted = text(&v, "Mounts")
+                            .split(',')
+                            .find_map(|m| m.split("/network/artifacts-").nth(1).and_then(|r| r.split('/').next()).map(String::from));
+                        known.insert(
+                            name,
+                            Seen {
+                                label: label_text,
+                                exec: label("coop.execution"),
+                                net: label("coop.network.run").or(mounted),
+                                fs: label("coop.filesystem.parent"),
+                                group,
+                                role,
+                                dir,
+                                internal,
+                                ports: host_ports(&text(&v, "Ports")),
+                                uptime: text(&v, "Status")
+                                    .trim_start_matches("Up ")
+                                    .split(" (")
+                                    .next()
+                                    .unwrap_or("")
+                                    .trim_start_matches("About ")
+                                    .replace("an hour", "1 hour")
+                                    .replace("a minute", "1 minute"),
+                            },
+                        );
                     }
                     // A helper belongs to the box whose network record or files it serves.
                     let by_fs: HashMap<String, String> = known.values().filter_map(|s| Some((s.fs.clone()?, s.exec.clone()?))).collect();
                     for seen in known.values_mut().filter(|s| s.exec.is_none()) {
-                        seen.exec = seen.net.as_ref().and_then(|n| net_box.get(n)).or_else(|| seen.fs.as_ref().and_then(|f| by_fs.get(f))).cloned();
+                        seen.exec =
+                            seen.net.as_ref().and_then(|n| net_box.get(n)).or_else(|| seen.fs.as_ref().and_then(|f| by_fs.get(f))).cloned();
                         // A project's service has a files helper too. The two share an id made
                         // from the files they share, so the helper is listed with its service.
                         if seen.exec.is_none() {
@@ -1562,11 +1949,22 @@ fn docker_loop(live: Arc<Live>) {
                         parts.note("docker", None)
                     });
                 }
-                None => live.update(|parts| parts.note("docker", Some("docker did not answer, so container figures are missing.".into()))),
+                None => {
+                    live.update(|parts| parts.note("docker", Some("Docker did not answer. Container figures may be stale.".into())));
+                    listed_at = None;
+                    live.shared.pause(Duration::from_secs(4));
+                    continue;
+                }
             }
         }
         let started = Instant::now();
         let stats = if known.is_empty() { None } else { run(&live.docker, &["stats", "--no-stream", "--format", "{{json .}}"], None) };
+        if !known.is_empty() && stats.as_ref().is_none_or(|s| s.trim().is_empty()) {
+            live.update(|parts| parts.note("stats", Some("Container statistics unavailable. Showing the last successful read.".into())));
+            listed_at = None;
+            live.shared.pause(Duration::from_secs(2));
+            continue;
+        }
         let t = now();
         let mut boxes = Vec::new();
         let mut cpu_total = 0.0f32;
@@ -1624,6 +2022,7 @@ fn docker_loop(live: Arc<Live>) {
 
         {
             let mut parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+            parts.note("stats", None);
             parts.boxes = boxes;
             let parts = &*parts;
             live.shared.update(|w| {
@@ -1656,13 +2055,21 @@ fn sample_loop(live: Arc<Live>) {
         let t = now();
         live.update(|parts| {
             for r in parts.records.values_mut().filter(|r| r.live) {
+                if r.totals.bytes.is_none() {
+                    r.window.clear();
+                    continue;
+                }
                 r.window.push_back((Instant::now(), r.recv, r.sent));
                 while r.window.len() > 31 {
                     r.window.pop_front();
                 }
                 let (Some(first), Some(last)) = (r.window.front(), r.window.back()) else { continue };
                 let dt = last.0.duration_since(first.0).as_secs_f32();
-                let (rx, tx) = if dt > 0.5 { (last.1.saturating_sub(first.1) as f32 / dt, last.2.saturating_sub(first.2) as f32 / dt) } else { (0.0, 0.0) };
+                let (rx, tx) = if dt > 0.5 {
+                    (last.1.saturating_sub(first.1) as f32 / dt, last.2.saturating_sub(first.2) as f32 / dt)
+                } else {
+                    (0.0, 0.0)
+                };
                 r.rx.push(t, rx);
                 r.tx.push(t, tx);
             }
@@ -1673,13 +2080,11 @@ fn sample_loop(live: Arc<Live>) {
 /// The running reader, for `reread`.
 static LIVE: std::sync::OnceLock<Arc<Live>> = std::sync::OnceLock::new();
 
-/// Reads a project's task files again, before returning. coop reports a change of state,
-/// not an edit of a task's header, so the window calls this after it writes one itself; without
-/// it the copy read before the edit would be shown again.
+/// A header edit may leave the queue state unchanged. Refresh the source, not its old snapshot.
 pub fn reread(path: &str) {
-    let Some(live) = LIVE.get() else { return };
-    if let Ok(saved) = std::fs::read_to_string(status_cache(path)) {
-        apply_status(live, path, &saved);
+    if let Some(live) = LIVE.get() {
+        let path = path.to_owned();
+        std::thread::spawn(move || read_once(live, &path));
     }
 }
 
@@ -1703,11 +2108,38 @@ pub fn pushed(names: &[String]) {
     }
 }
 
-pub fn spawn(shared: Arc<Shared>, projects: Vec<String>) {
-    let fixed: Vec<String> = projects.iter().filter_map(|p| std::fs::canonicalize(p).ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+pub fn project_paths(paths: &[String]) -> Result<Vec<String>, String> {
+    let mut names = HashSet::new();
+    paths
+        .iter()
+        .map(|arg| {
+            let path = std::fs::canonicalize(arg).map_err(|err| format!("{arg}: {err}"))?;
+            if !path.is_dir() {
+                return Err(format!("Expected a project directory: {arg}"));
+            }
+            let path = path.into_os_string().into_string().map_err(|_| "Project path is not UTF-8")?;
+            if !names.insert(project_name(&path)) {
+                return Err(format!("Two projects have the same name: {arg}"));
+            }
+            Ok(path)
+        })
+        .collect()
+}
+
+pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
     // The projects seen last time, so their saved state shows before coop lists them again.
-    let known: Vec<String> = std::fs::read_to_string(PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/status/projects.txt")).map(|t| t.lines().filter(|l| is_project(l)).map(String::from).collect()).unwrap_or_default();
-    let live = Arc::new(Live { shared, parts: Mutex::new(Parts { fixed_paths: fixed, known_paths: known, ..Default::default() }), coop: find("coop"), git: find("git"), docker: find("docker"), watching: Mutex::new(HashSet::new()) });
+    let known: Vec<String> =
+        std::fs::read_to_string(PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/status/projects.txt"))
+            .map(|t| t.lines().filter(|l| is_project(l)).map(String::from).collect())
+            .unwrap_or_default();
+    let live = Arc::new(Live {
+        shared,
+        parts: Mutex::new(Parts { fixed_paths: fixed, known_paths: known, ..Default::default() }),
+        coop: find("coop"),
+        git: find("git"),
+        docker: find("docker"),
+        watching: Mutex::new(HashSet::new()),
+    });
     let _ = LIVE.set(live.clone());
     if live.parts.lock().unwrap_or_else(|e| e.into_inner()).fixed_paths.is_empty() {
         let live = live.clone();
@@ -1765,13 +2197,30 @@ pub fn editor() -> Vec<String> {
             let env = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
             let conf = || {
                 let home = std::env::var("HOME").unwrap_or_default();
-                let path = env("COOP_CONF").map(PathBuf::from).unwrap_or_else(|| env("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(&home).join(".config")).join("coop/coop.conf"));
+                let path = env("COOP_CONF").map(PathBuf::from).unwrap_or_else(|| {
+                    env("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(&home).join(".config")).join("coop/coop.conf")
+                });
                 let text = std::fs::read_to_string(path).ok()?;
-                text.lines().find_map(|l| l.trim().trim_start_matches("export ").strip_prefix("COOP_EDITOR").and_then(|rest| rest.trim_start().strip_prefix('=')).map(|v| v.trim().to_string())).filter(|v| !v.is_empty())
+                text.lines()
+                    .find_map(|l| {
+                        l.trim()
+                            .trim_start_matches("export ")
+                            .strip_prefix("COOP_EDITOR")
+                            .and_then(|rest| rest.trim_start().strip_prefix('='))
+                            .map(|v| v.trim().to_string())
+                    })
+                    .filter(|v| !v.is_empty())
             };
-            let git = || run(&find("git"), &["config", "--global", "core.editor"], None).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let git =
+                || run(&find("git"), &["config", "--global", "core.editor"], None).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
             let installed = || ["cursor", "code", "zed", "idea", "subl"].into_iter().find(|name| find(name).is_file()).map(String::from);
-            let chosen = env("COOP_EDITOR").or_else(conf).or_else(git).or_else(installed).or_else(|| env("VISUAL")).or_else(|| env("EDITOR")).unwrap_or_default();
+            let chosen = env("COOP_EDITOR")
+                .or_else(conf)
+                .or_else(git)
+                .or_else(installed)
+                .or_else(|| env("VISUAL"))
+                .or_else(|| env("EDITOR"))
+                .unwrap_or_default();
             shell_split(&chosen)
         })
         .clone()
@@ -1783,18 +2232,31 @@ pub fn editor_name() -> String {
     "your editor".into()
 }
 
-
 /// Follows a fork's loop output (`coop fork logs <name> --follow`) into `lines`, the last 600 kept,
 /// until `stop` is set. `loaded` is set once what the log already held has had time to arrive.
 pub fn follow_fork_log(dir: &str, name: &str, lines: &std::sync::Mutex<Vec<String>>, loaded: &AtomicBool, stop: &AtomicBool) {
     use std::io::BufRead;
-    let spawned = Command::new(find("coop")).args(["fork", "logs", name, "--follow"]).current_dir(dir).env("PATH", child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let spawned = Command::new(find("coop"))
+        .args(["fork", "logs", name, "--follow"])
+        .current_dir(dir)
+        .env("PATH", child_path())
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
     let Ok(mut child) = spawned else {
         *lines.lock().unwrap_or_else(|e| e.into_inner()) = vec!["Could not run coop fork logs.".to_string()];
         return loaded.store(true, Ordering::Relaxed);
     };
     std::thread::scope(|scope| {
-        let pipes: Vec<Box<dyn std::io::Read + Send>> = [child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>)].into_iter().flatten().collect();
+        let pipes: Vec<Box<dyn std::io::Read + Send>> = [
+            child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+            child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         for pipe in pipes {
             scope.spawn(move || {
                 for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
@@ -1830,16 +2292,39 @@ fn time_of(v: &Value, key: &str) -> Option<SystemTime> {
     parse_time(&text(v, key))
 }
 
-/// "resets in 3h 12m", from the time a limit resets.
-fn resets_in(at: SystemTime) -> String {
-    match at.duration_since(SystemTime::now()) {
-        Ok(left) => format!("resets in {}", fmt_dur(left.as_secs())),
-        Err(_) => "resets now".to_string(),
-    }
+#[derive(Clone, Default)]
+struct Spend {
+    usd: f64,
+    available: bool,
+    partial: bool,
+    approximate: bool,
 }
 
-fn dollars(usd: f64) -> String {
-    format!("${usd:.2}/30d")
+impl Spend {
+    fn add(&mut self, value: &Value) {
+        let partial = flag(value, "partial") || number(value, "unpriced_requests") > 0;
+        self.partial |= partial || !flag(value, "available");
+        if flag(value, "available")
+            && let Some(usd) = value["usd"].as_f64().filter(|n| *n >= 0. && (!partial || *n > 0.))
+        {
+            self.available = true;
+            self.usd += usd;
+            self.approximate |= flag(value, "approximate");
+        }
+    }
+
+    fn label(&self) -> Option<String> {
+        self.available.then(|| {
+            let qualifier = if self.partial {
+                "Partial "
+            } else if self.approximate {
+                "≈"
+            } else {
+                ""
+            };
+            format!("{qualifier}${:.2}/30d", self.usd)
+        })
+    }
 }
 
 /// Reads `coop credentials --json`: which accounts exist, which is the default, and which need
@@ -1862,7 +2347,14 @@ fn parse_credentials(out: &str) -> Vec<Provider> {
                         _ => time_of(a, "refreshed_at").map(|at| format!("refreshed {}", fmt_ago(at))).unwrap_or_default(),
                     };
                     let login = text(a, "login");
-                    Account { name: text(a, "account"), ok: sign_in == "ok", status, default: flag(a, "default"), command: Some(login).filter(|l| !l.is_empty()), ..Default::default() }
+                    Account {
+                        name: text(a, "account"),
+                        ok: sign_in == "ok",
+                        status,
+                        default: flag(a, "default"),
+                        command: Some(login).filter(|l| !l.is_empty()),
+                        ..Default::default()
+                    }
                 })
                 .collect(),
             subtotal: None,
@@ -1875,34 +2367,42 @@ fn parse_credentials(out: &str) -> Vec<Provider> {
 fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>) {
     let Ok(v) = serde_json::from_str::<Value>(out) else { return (Vec::new(), None) };
     let mut providers: Vec<Provider> = Vec::new();
-    let mut sums: Vec<f64> = Vec::new();
+    let mut sums: Vec<Spend> = Vec::new();
+    let mut total = Spend { partial: v["unlisted"].as_object().is_some_and(|u| !u.is_empty()), ..Default::default() };
     for row in list(&v, "accounts") {
         let name = title(&text(row, "agent"));
         let index = match providers.iter().position(|p| p.name == name) {
             Some(i) => i,
             None => {
                 providers.push(Provider { name: name.clone(), ..Default::default() });
-                sums.push(0.0);
+                sums.push(Spend::default());
                 providers.len() - 1
             }
         };
-        let spend = row.get("spend_30_days").cloned().unwrap_or(Value::Null);
-        let usd = spend.get("usd").and_then(Value::as_f64).unwrap_or(0.0);
-        sums[index] += usd;
+        let spend = &row["spend_30_days"];
+        // The CLI includes a shared row even when there is no shared history store.
+        if !flag(row, "shared") || flag(spend, "available") || flag(spend, "partial") || number(spend, "unpriced_requests") > 0 {
+            sums[index].add(spend);
+            total.add(spend);
+        }
         if flag(row, "shared") {
             continue;
         }
-        let mut account = Account { name: text(row, "account"), ok: true, ..Default::default() };
-        if flag(&spend, "available") {
-            account.estimate = Some(dollars(usd));
+        let mut own = Spend::default();
+        own.add(spend);
+        let mut account = Account { name: text(row, "account"), ok: true, estimate: own.label(), ..Default::default() };
+        if let Some(n) = row["reset_credits"]["available"].as_u64() {
+            account.facts.push(("Reset credits".into(), n.to_string()));
         }
         for limit in list(row, "limits") {
             let used = limit.get("used_percent").and_then(Value::as_f64).map(|u| u as f32);
             let resets = time_of(limit, "resets_at");
-            let note = resets.map(resets_in).unwrap_or_default();
-            let left = resets.and_then(|at| at.duration_since(SystemTime::now()).ok()).map(|d| d.as_secs_f64());
-            let pace = used.zip(left).and_then(|(used, left)| limit_pace(&text(limit, "name"), used, left));
-            account.limits.push(Limit { label: text(limit, "name"), used, note, pace });
+            let mut details = vec![text(limit, "remaining"), text(limit, "note")];
+            if let Some(available) = limit["available"].as_bool() {
+                details.push(if available { "Available" } else { "Unavailable" }.into());
+            }
+            let note = details.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+            account.limits.push(Limit { label: text(limit, "name"), used, note, resets });
         }
         for (label, key) in [("Plan", "plan"), ("Sign-in", "auth"), ("Note", "note")] {
             let value = text(row, key);
@@ -1915,16 +2415,16 @@ fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>) {
         if !login.is_empty() {
             account.ok = false;
             account.command = Some(login);
-        } else if !error.is_empty() {
+        }
+        if !error.is_empty() {
             account.facts.push(("Limits".to_string(), error));
         }
         providers[index].accounts.push(account);
     }
     for (provider, sum) in providers.iter_mut().zip(&sums) {
-        provider.subtotal = Some(dollars(*sum));
+        provider.subtotal = sum.label();
     }
-    let total: f64 = sums.iter().sum();
-    (providers, Some(dollars(total)))
+    (providers, total.label())
 }
 
 /// Reads `coop net --json`: the sentence about the mode, the approved rules, and whether new runs
@@ -1936,8 +2436,8 @@ fn policy_from(v: &Value) -> Policy {
         let port = r.get("ports").and_then(Value::as_array).and_then(|p| p.first()).and_then(Value::as_u64).unwrap_or(0) as u16;
         Some(Rule { host, port, proto: text(r, "protocol").to_uppercase(), agent: String::new(), pending })
     };
-    let mut policy = Policy { summary: text(&v, "summary"), ..Default::default() };
-    policy.rules = list(&v, "approved_rules").iter().filter_map(|r| rule(r, false)).collect();
+    let mut policy = Policy { summary: text(v, "summary"), ..Default::default() };
+    policy.rules = list(v, "approved_rules").iter().filter_map(|r| rule(r, false)).collect();
     if let Some(pending) = v.get("pending").filter(|p| !p.is_null()) {
         policy.attention = format!("{}. {}", text(pending, "headline"), text(pending, "reason"));
         policy.rules.extend(list(pending, "add").iter().filter_map(|r| rule(r, true)));
@@ -1945,13 +2445,13 @@ fn policy_from(v: &Value) -> Policy {
             headline: text(pending, "headline"),
             reason: text(pending, "reason"),
             refused: pending.get("refused").and_then(Value::as_bool).unwrap_or(false),
-            mode: text(&v, "mode"),
+            mode: text(v, "mode"),
             requested_mode: text(pending, "requested_mode"),
             add: list(pending, "add").iter().filter_map(|r| rule(r, true)).collect(),
             remove: list(pending, "remove").iter().filter_map(|r| rule(r, false)).collect(),
         });
     }
-    let services = text(&v, "services_need_rules");
+    let services = text(v, "services_need_rules");
     if policy.attention.is_empty() && !services.is_empty() {
         policy.services_need_rules = true;
         policy.attention = "Services need network rules. No box starts until each service it uses has a rule you approved".into();
@@ -1976,7 +2476,20 @@ fn running_from(v: &Value) -> Vec<Running> {
             agent: text(r, "agent"),
             target: text(r, "target"),
             stage: text(r, "stage"),
-            roles: list(r, "roles").iter().map(|role| Peer { role: text(role, "name"), mode: RoleMode::parse(&text(role, "mode")), target: text(role, "target"), busy: false }).collect(),
+            tokens: match (r["tokens_in"].as_u64(), r["tokens_out"].as_u64()) {
+                (None, None) => None,
+                (input, output) => Some(input.unwrap_or(0).saturating_add(output.unwrap_or(0))),
+            },
+            cost: r["reported_cost_usd"].as_f64().map(|c| c as f32),
+            roles: list(r, "roles")
+                .iter()
+                .map(|role| Peer {
+                    role: text(role, "name"),
+                    mode: RoleMode::parse(&text(role, "mode")),
+                    target: text(role, "target"),
+                    busy: false,
+                })
+                .collect(),
         })
         .collect()
 }
@@ -1992,7 +2505,13 @@ fn status_cache(path: &str) -> PathBuf {
 /// Applies one `coop status --json` document to its project.
 fn apply_status(live: &Live, path: &str, line: &str) -> bool {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
-    let tasks = tasks_from(&v);
+    if v["project"].as_str() != Some(path) || !v["version"].is_number() || !v.get("queues").is_some_and(|q| q.is_null() || q.is_array()) {
+        return false;
+    }
+    let problems = list(&v, "problems");
+    let failed = |part: &str| problems.iter().any(|s| s.as_str().and_then(|s| s.split_once(':')).is_some_and(|(label, _)| label == part));
+    let missing = list(&v, "queues").iter().filter(|q| !text(q, "error").is_empty() || !q["counts"].is_object()).count();
+    let tasks = (!failed("tasks")).then(|| tasks_from(&v));
     let forks = forks_from(list(&v, "forks"));
     let backlog = backlog_from(&v);
     let policy = v.get("network").filter(|n| !n.is_null()).map(policy_from);
@@ -2000,37 +2519,67 @@ fn apply_status(live: &Live, path: &str, line: &str) -> bool {
     let branch = v.get("branch").filter(|b| !b.is_null()).map(|b| Branch {
         name: text(b, "name"),
         upstream: text(b, "upstream"),
-        ahead: list(b, "ahead").iter().map(|c| Ahead { sha: text(c, "id").chars().take(8).collect(), subject: text(c, "subject"), signed: flag(c, "signed"), at: time_of(c, "committed_at").unwrap_or(SystemTime::UNIX_EPOCH) }).collect(),
+        ahead: list(b, "ahead")
+            .iter()
+            .map(|c| Ahead {
+                sha: text(c, "id").chars().take(8).collect(),
+                subject: text(c, "subject"),
+                signed: flag(c, "signed"),
+                at: time_of(c, "committed_at").unwrap_or(SystemTime::UNIX_EPOCH),
+            })
+            .collect(),
     });
     let checks = v.get("checks").map(Check::list).unwrap_or_default();
     live.update(|parts| {
         if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
-            if let Some((tasks, counts, decisions)) = tasks {
+            if let Some((tasks, counts)) = tasks {
                 p.project.tasks = tasks;
                 p.project.counts = counts;
-                p.decisions = decisions;
             }
-            p.project.backlog = backlog;
-            p.project.forks = forks;
+            p.project.task_warning = if failed("tasks") {
+                Some("Tasks unavailable. Any cards shown are from the previous read.".into())
+            } else if missing > 0 {
+                Some(format!(
+                    "{missing} {} unavailable. Counts only include queues Coop could read.",
+                    if missing == 1 { "queue" } else { "queues" }
+                ))
+            } else {
+                None
+            };
+            p.project.status_problems = problems.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
+            if !failed("tasks") {
+                p.project.backlog = backlog;
+            }
+            if !failed("forks") {
+                p.project.forks = forks;
+            }
             p.unsigned = branch.as_ref().is_some_and(|b| b.ahead.iter().any(|c| !c.signed));
             p.project.branch = branch;
-            p.project.policy = policy;
-            p.project.checks = checks;
+            if !failed("network") {
+                p.project.policy = policy;
+            }
+            if !failed("checks") {
+                p.project.checks = checks;
+            }
             p.project.compose = has_services(path);
-            p.running = running;
+            if !failed("execution registry") {
+                p.running = running;
+            }
             p.project.loaded = true;
         }
     });
     true
 }
 
-/// Follows one project: the saved state first, then `coop status --json --watch`, which prints the
-/// project again each time it changes. Commits that closed a task are read beside it.
 /// The projects a person added to the list by hand, and the ones they took off it.
 static CHOSEN: Mutex<Option<(Vec<String>, Vec<String>)>> = Mutex::new(None);
 
 fn chosen_file() -> PathBuf {
-    let config = std::env::var("XDG_CONFIG_HOME").ok().filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
+    let config = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
     config.join("coop-gui/projects")
 }
 
@@ -2061,7 +2610,13 @@ fn set_chosen(change: impl FnOnce(&mut Vec<String>, &mut Vec<String>)) {
 static ORDER: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 fn order() -> Vec<String> {
-    ORDER.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| std::fs::read_to_string(chosen_file().with_file_name("order")).unwrap_or_default().lines().map(String::from).collect()).clone()
+    ORDER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(|| {
+            std::fs::read_to_string(chosen_file().with_file_name("order")).unwrap_or_default().lines().map(String::from).collect()
+        })
+        .clone()
 }
 
 /// Moves a project in the list to just before another, or to the end, and keeps the list so.
@@ -2070,7 +2625,15 @@ pub fn move_project(path: &str, before: Option<&str>) {
     if before == Some(path) {
         return;
     }
-    let mut paths: Vec<String> = live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| p.project.path.clone()).filter(|p| p != path).collect();
+    let mut paths: Vec<String> = live
+        .parts
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .projects
+        .iter()
+        .map(|p| p.project.path.clone())
+        .filter(|p| p != path)
+        .collect();
     let at = before.and_then(|b| paths.iter().position(|p| p == b)).unwrap_or(paths.len());
     paths.insert(at, path.to_string());
     live.update(|parts| parts.projects.sort_by_key(|p| paths.iter().position(|w| w == &p.project.path)));
@@ -2133,10 +2696,21 @@ fn busy(live: &Live, path: &str) -> bool {
     }
     let Some(at) = parts.projects.iter().position(|p| p.project.path == path) else { return false };
     let p = &parts.projects[at];
-    at < 4 || open.as_deref() == Some(p.project.name.as_str()) || !p.running.is_empty() || p.project.forks.iter().any(|f| f.running) || p.project.tasks.iter().any(|t| t.state == TaskState::InProgress)
+    at < 4
+        || open.as_deref() == Some(p.project.name.as_str())
+        || !p.running.is_empty()
+        || p.project.forks.iter().any(|f| f.running)
+        || p.project.tasks.iter().any(|t| t.state == TaskState::InProgress)
 }
 
 /// Reads one project now, for a change no file time shows coop's watch, such as an approval.
+/// Call on the background executor before choosing the next open decision.
+pub fn refresh_now(path: &str) {
+    if let Some(live) = LIVE.get() {
+        read_once(live, path);
+    }
+}
+
 fn read_once(live: &Live, path: &str) {
     if let Some(line) = live.coop(&["status", "--json"], Some(path)) {
         let line = line.trim();
@@ -2157,14 +2731,25 @@ fn follow_all(live: Arc<Live>) {
     loop {
         let started = Instant::now();
         let mut lines = 0;
-        let child = Command::new(find("coop")).args(["status", "--json", "--watch", "--all-projects"]).current_dir(std::env::var("HOME").unwrap_or_else(|_| "/".into())).env("PATH", child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        let child = Command::new(find("coop"))
+            .args(["status", "--json", "--watch", "--all-projects"])
+            .current_dir(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
+            .env("PATH", child_path())
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
         if let Ok(mut child) = child {
             // The first lines are every project, the one used last first; later ones join.
             let mut seen: Vec<String> = Vec::new();
             if let Some(out) = child.stdout.take() {
                 for line in BufReader::new(out).lines().map_while(Result::ok) {
                     lines += 1;
-                    let Some(path) = serde_json::from_str::<Value>(&line).ok().map(|v| text(&v, "project")).filter(|p| is_project(p)) else { continue };
+                    let Some(path) = serde_json::from_str::<Value>(&line).ok().map(|v| text(&v, "project")).filter(|p| is_project(p))
+                    else {
+                        continue;
+                    };
                     let cache = status_cache(&path);
                     let _ = std::fs::create_dir_all(cache.parent().unwrap_or(Path::new("/")));
                     let _ = std::fs::write(&cache, &line);
@@ -2193,7 +2778,8 @@ fn follow_all(live: Arc<Live>) {
     }
 }
 
-fn watch_project(live: Arc<Live>, path: String) {
+/// Read the saved snapshot, then follow changes from coop status --json --watch.
+fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
     use std::io::BufRead;
     let cache = status_cache(&path);
     if let Ok(saved) = std::fs::read_to_string(&cache) {
@@ -2201,15 +2787,20 @@ fn watch_project(live: Arc<Live>, path: String) {
     }
     {
         let (live, path) = (live.clone(), path.clone());
-        std::thread::spawn(move || loop {
-            let commits = load_commits(&live, &path);
-            live.update(|parts| {
-                if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
-                    p.commits = commits;
+        std::thread::spawn(move || {
+            while active.load(Ordering::Acquire) {
+                let commits = load_commits(&live, &path);
+                if !active.load(Ordering::Acquire) {
+                    break;
                 }
-            });
-            read_worktree(&live, &path);
-            live.shared.pause(Duration::from_secs(if busy(&live, &path) { 30 } else { 300 }));
+                live.update(|parts| {
+                    if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
+                        p.commits = commits;
+                    }
+                });
+                read_worktree(&live, &path);
+                live.shared.pause(Duration::from_secs(if busy(&live, &path) { 30 } else { 300 }));
+            }
         });
     }
     // coop follows every project it knows in one process (follow_all). Only projects named
@@ -2218,7 +2809,15 @@ fn watch_project(live: Arc<Live>, path: String) {
         return;
     }
     loop {
-        let child = Command::new(find("coop")).args(["status", "--json", "--watch"]).current_dir(&path).env("PATH", child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        let child = Command::new(find("coop"))
+            .args(["status", "--json", "--watch"])
+            .current_dir(&path)
+            .env("PATH", child_path())
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
         if let Ok(mut child) = child {
             if let Some(out) = child.stdout.take() {
                 for line in BufReader::new(out).lines().map_while(Result::ok) {
@@ -2380,7 +2979,14 @@ impl ConsoleText {
                     match numbers.get(at + 1) {
                         Some(5) => {
                             if let (true, Some(n @ 0..=15)) = (fore, numbers.get(at + 2).copied()) {
-                                self.pen = ink(self.pen, match n { 0 | 8 => 8, 1..=7 => n, n => n });
+                                self.pen = ink(
+                                    self.pen,
+                                    match n {
+                                        0 | 8 => 8,
+                                        1..=7 => n,
+                                        n => n,
+                                    },
+                                );
                             }
                             at += 2;
                         }
@@ -2444,7 +3050,15 @@ pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::pr
     let mut command = Command::new(find(program));
     // A plain terminal: programs print lines and ask questions, and draw no screens. coop still
     // colours what it prints there, since only NO_COLOR turns its colour off.
-    command.args(args).current_dir(dir).env("PATH", child_path()).env("TERM", "dumb").env_remove("NO_COLOR").stdin(theirs.try_clone()?).stdout(theirs.try_clone()?).stderr(theirs);
+    command
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", child_path())
+        .env("TERM", "dumb")
+        .env_remove("NO_COLOR")
+        .stdin(theirs.try_clone()?)
+        .stdout(theirs.try_clone()?)
+        .stderr(theirs);
     // SAFETY: between fork and exec only async-signal-safe calls run: the command gets a
     // session of its own with this terminal as its controlling terminal.
     unsafe {
@@ -2490,10 +3104,17 @@ pub fn read_terminal(mut child: std::process::Child, mut from: std::fs::File, te
 /// COOP_GUI_TERMINAL, or the first of these that is installed. None is macOS's own choice.
 pub fn terminal_app() -> Option<(&'static str, Vec<&'static str>)> {
     // The app, then what it takes before the script to run.
-    const KNOWN: [(&str, &[&str]); 5] = [("Ghostty", &["-e"]), ("iTerm", &[]), ("WezTerm", &["start", "--"]), ("kitty", &[]), ("Alacritty", &["-e"])];
+    const KNOWN: [(&str, &[&str]); 5] =
+        [("Ghostty", &["-e"]), ("iTerm", &[]), ("WezTerm", &["start", "--"]), ("kitty", &[]), ("Alacritty", &["-e"])];
     let asked = std::env::var("COOP_GUI_TERMINAL").unwrap_or_default();
     let home = std::env::var("HOME").unwrap_or_default();
-    KNOWN.iter().filter(|(app, _)| asked.is_empty() || app.eq_ignore_ascii_case(&asked)).find(|(app, _)| Path::new(&format!("/Applications/{app}.app")).is_dir() || Path::new(&format!("{home}/Applications/{app}.app")).is_dir()).map(|(app, before)| (*app, before.to_vec()))
+    KNOWN
+        .iter()
+        .filter(|(app, _)| asked.is_empty() || app.eq_ignore_ascii_case(&asked))
+        .find(|(app, _)| {
+            Path::new(&format!("/Applications/{app}.app")).is_dir() || Path::new(&format!("{home}/Applications/{app}.app")).is_dir()
+        })
+        .map(|(app, before)| (*app, before.to_vec()))
 }
 
 /// What a fork changed since one of its commits, as a diff. The fork's commits are in the
@@ -2504,6 +3125,118 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
     if since.is_empty() || !since.chars().all(|c| c.is_ascii_hexdigit()) || fork.starts_with('-') {
         return None;
     }
-    let out = std::process::Command::new(find("git")).args(["diff", "--no-color", "--no-ext-diff", since, &format!("review/{fork}"), "--"]).current_dir(dir).env("PATH", child_path()).stdin(std::process::Stdio::null()).output().ok()?;
+    let out = std::process::Command::new(find("git"))
+        .args(["diff", "--no-color", "--no-ext-diff", since, &format!("review/{fork}"), "--"])
+        .current_dir(dir)
+        .env("PATH", child_path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string()).filter(|text| !text.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn snapshot_uses_the_open_question_and_only_unmet_waits() {
+        let data = json!({"tasks":[
+            {"state":"done","id":"first","waits_on":"older"},
+            {"state":"todo","id":"next","waits_on":"first"},
+            {"state":"todo","id":"later","waits_on":"next"},
+            {"state":"blocked","id":"ask","decisions":[
+                {"question":"old","answered":true},{"question":"new","answered":false}]}
+        ]});
+        let (tasks, _) = tasks_from(&data);
+        let task = |id: &str| tasks.iter().find(|t| t.id == id).unwrap();
+        assert!(task("first").waits.is_none() && task("next").waits.is_none());
+        assert!(task("later").waits.is_some());
+        assert!(task("ask").needs_answer);
+        let active = task("ask").more.decision.as_ref().unwrap();
+        assert_eq!((active.question.as_str(), active.number, active.answered), ("new", Some(2), 1));
+        assert!(!active.body.contains("old"));
+        assert_eq!(active.label(), "Question 2 · 1 of 2 answered");
+    }
+
+    #[test]
+    fn only_current_accounts_contribute_to_quota_but_shared_history_keeps_its_cost() {
+        let creds = parse_credentials(
+            &json!({"agents":[{"agent":"codex","accounts":[
+                {"account":"a","sign_in":"ok"},{"account":"b","sign_in":"sign_in_again"},{"account":"c","sign_in":"ok"}
+            ]}]})
+            .to_string(),
+        );
+        let (usage, total) = parse_usage(
+            &json!({"accounts":[
+                {"agent":"codex","account":"a","limits":[{"used_percent":32},{"used_percent":78}]},
+                {"agent":"codex","account":"b","limits":[{"used_percent":10}]},
+                {"agent":"codex","account":"gone","spend_30_days":{"available":true,"usd":1.25}},
+                {"agent":"codex","shared":true,"spend_30_days":{"available":true,"partial":true,"usd":2.75}}
+            ]})
+            .to_string(),
+        );
+        let world = World { providers: merge_accounts(&creds, usage), ..Default::default() };
+        let quota = world.quota();
+        assert_eq!((quota.known, quota.unknown, quota.signed_out, quota.left), (1, 1, 1, 22.));
+        assert_eq!(total.as_deref(), Some("Partial $4.00/30d"));
+        assert_eq!(world.providers[0].subtotal, total);
+    }
+
+    #[test]
+    fn truncated_details_do_not_replace_totals_or_invent_missing_bytes() {
+        let record = parse_record(
+            &json!({"observed":{
+                "run_id":"net-1","counters":{"connections":"18","received_bytes":"345","sent_bytes":null},
+                "loss":{"detail_truncated":true},"coverage":{"connections":{"status":"lower-bound"}}
+            }}),
+            "app",
+        )
+        .unwrap();
+        assert!(record.totals.incomplete);
+        assert_eq!(record.totals.connections_label(), "≥18");
+        assert_eq!(record.totals.bytes_label(), "—");
+    }
+
+    #[test]
+    fn wrong_project_and_failed_reads_cannot_overwrite_a_valid_queue() {
+        let path = "/missing/coop-gui-test";
+        let part =
+            ProjectPart { project: Project { path: path.into(), ..Default::default() }, unsigned: false, commits: vec![], running: vec![] };
+        let live = Live {
+            shared: Arc::new(Shared::default()),
+            parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
+            coop: PathBuf::new(),
+            git: PathBuf::new(),
+            docker: PathBuf::new(),
+            watching: Mutex::new(HashSet::new()),
+        };
+        let mut status = json!({"project":path,"version":2,"queues":[
+            {"counts":{"todo":3,"done":48}}, {"error":"offline","counts":{"done":7}}
+        ]});
+        let snapshot = || live.parts.lock().unwrap().projects[0].project.clone();
+        assert!(apply_status(&live, path, &status.to_string()));
+        assert_eq!(snapshot().counts, [3, 0, 0, 48]);
+        assert!(snapshot().task_warning.is_some());
+        status["queues"] = json!([]);
+        status["problems"] = json!(["tasks: offline"]);
+        assert!(apply_status(&live, path, &status.to_string()));
+        assert!(snapshot().task_warning.unwrap().contains("previous"));
+        status["problems"] = json!([]);
+        status["project"] = json!("/other");
+        assert!(!apply_status(&live, path, &status.to_string()));
+        assert_eq!(snapshot().counts, [3, 0, 0, 48]);
+    }
+
+    #[test]
+    fn missing_pricing_and_limits_do_not_become_zero_usage() {
+        let (providers, total) = parse_usage(
+            r#"{"accounts":[{"agent":"codex","account":"a","limits_error":"offline","spend_30_days":{"available":false,"usd":0}}]}"#,
+        );
+        assert_eq!(total, None);
+        assert_eq!(providers[0].subtotal, None);
+        let merged = merge_accounts(&providers, providers.clone());
+        assert!(merged[0].accounts[0].facts.iter().any(|(_, v)| v == "offline"));
+    }
 }

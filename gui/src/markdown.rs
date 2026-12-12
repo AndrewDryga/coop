@@ -62,7 +62,8 @@ impl Rich {
         if self.links.iter().any(|(r, _)| r.start < range.end && range.start < r.end) {
             return false;
         }
-        let touching: Vec<usize> = self.spans.iter().enumerate().filter(|(_, (r, _))| r.start < range.end && range.start < r.end).map(|(i, _)| i).collect();
+        let touching: Vec<usize> =
+            self.spans.iter().enumerate().filter(|(_, (r, _))| r.start < range.end && range.start < r.end).map(|(i, _)| i).collect();
         match touching[..] {
             [] => {
                 let at = self.spans.iter().position(|(r, _)| r.start >= range.end).unwrap_or(self.spans.len());
@@ -107,9 +108,16 @@ pub enum Block {
     /// Paragraphs, bullets and numbered lists, kept together so one selection can cross them.
     Text(Rich),
     Heading(u8, Rich),
-    Code { lang: String, body: String },
+    Code {
+        lang: String,
+        body: String,
+    },
     /// The head row, the rows under it, and which columns sit at the right.
-    Table { head: Vec<Rich>, rows: Vec<Vec<Rich>>, right: Vec<bool> },
+    Table {
+        head: Vec<Rich>,
+        rows: Vec<Vec<Rich>>,
+        right: Vec<bool>,
+    },
     Quote(Rich),
     Checks(Vec<(bool, Rich)>),
     Rule,
@@ -117,7 +125,11 @@ pub enum Block {
     /// compared.
     Images(Vec<(String, String)>),
     /// A question to the person: choices to pick one or several of, or none for a free answer.
-    Ask { question: String, multi: bool, options: Vec<String> },
+    Ask {
+        question: String,
+        multi: bool,
+        options: Vec<String>,
+    },
     /// Things the agent offers to do, each done only when its button is pressed: `run` with a
     /// task id, or `task` with the title of a task to file.
     Actions(Vec<(String, String)>),
@@ -148,7 +160,13 @@ pub fn review_line(line: &str) -> Option<ReviewLine> {
         let (place, text) = rest.split_once(": ")?;
         let (file, at) = place.trim().trim_matches('`').rsplit_once(':')?;
         at.parse::<u32>().ok()?;
-        return (!text.trim().is_empty() && !file.is_empty()).then(|| ReviewLine { id: 0, kind: ReplyKind::Asks, commit: String::new(), place: place.trim().trim_matches('`').to_string(), text: text.trim().to_string() });
+        return (!text.trim().is_empty() && !file.is_empty()).then(|| ReviewLine {
+            id: 0,
+            kind: ReplyKind::Asks,
+            commit: String::new(),
+            place: place.trim().trim_matches('`').to_string(),
+            text: text.trim().to_string(),
+        });
     }
     let (head, text) = line.strip_prefix('#')?.split_once(':')?;
     let mut words = head.split_whitespace();
@@ -159,7 +177,11 @@ pub fn review_line(line: &str) -> Option<ReviewLine> {
         "question" | "asks" | "ask" => ReplyKind::Asks,
         _ => ReplyKind::Said,
     };
-    let commit = words.next().map(|w| w.trim_matches('`').to_string()).filter(|w| w.len() >= 7 && w.len() <= 40 && w.chars().all(|c| c.is_ascii_hexdigit())).unwrap_or_default();
+    let commit = words
+        .next()
+        .map(|w| w.trim_matches('`').to_string())
+        .filter(|w| w.len() >= 7 && w.len() <= 40 && w.chars().all(|c| c.is_ascii_hexdigit()))
+        .unwrap_or_default();
     (!text.trim().is_empty()).then(|| ReviewLine { id, kind, commit, place: String::new(), text: text.trim().to_string() })
 }
 
@@ -188,7 +210,8 @@ pub fn link_names(blocks: &mut [Block], names: &[(String, String, bool)]) {
                 }
             }
         }
-        let ids: Vec<Range<usize>> = rich.spans.iter().filter(|(r, kind)| kind & MONO != 0 && is_commit(&rich.text[r.clone()])).map(|(r, _)| r.clone()).collect();
+        let ids: Vec<Range<usize>> =
+            rich.spans.iter().filter(|(r, kind)| kind & MONO != 0 && is_commit(&rich.text[r.clone()])).map(|(r, _)| r.clone()).collect();
         for range in ids {
             let target = format!("commit:{}", &rich.text[range.clone()]);
             rich.link(range, &target);
@@ -206,7 +229,10 @@ pub fn link_names(blocks: &mut [Block], names: &[(String, String, bool)]) {
 
 /// A commit's id as git prints it: 7 to 40 hex digits, with a digit and a letter among them.
 fn is_commit(text: &str) -> bool {
-    (7..=40).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) && text.bytes().any(|b| b.is_ascii_digit()) && text.bytes().any(|b| b.is_ascii_lowercase())
+    (7..=40).contains(&text.len())
+        && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && text.bytes().any(|b| b.is_ascii_digit())
+        && text.bytes().any(|b| b.is_ascii_lowercase())
 }
 
 /// The places in a message where a file is named as `[@name]`, each from its `[` to its `]`.
@@ -233,7 +259,10 @@ pub fn mentions(text: &str, base: Option<&Path>) -> Rich {
     let led;
     let text = match text.rsplit_once("\n\nAttached files:\n") {
         Some((body, list)) if list.lines().all(|l| l.starts_with("- ")) => {
-            let tags: String = list.lines().map(|l| format!("[@{}]({}) ", l[2..].rsplit('/').next().unwrap_or(&l[2..]).replace(['[', ']'], ""), &l[2..])).collect();
+            let tags: String = list
+                .lines()
+                .map(|l| format!("[@{}]({}) ", l[2..].rsplit('/').next().unwrap_or(&l[2..]).replace(['[', ']'], ""), &l[2..]))
+                .collect();
             led = format!("{tags}{body}");
             led.as_str()
         }
@@ -242,6 +271,9 @@ pub fn mentions(text: &str, base: Option<&Path>) -> Rich {
     let mut rich = Rich::default();
     let mut at = 0;
     for range in chip_ranges(text) {
+        if range.start < at {
+            continue;
+        }
         let Some(path) = text[range.end..].strip_prefix('(').and_then(|rest| rest.find(')').map(|end| &rest[..end])) else { continue };
         rich.push(&text[at..range.start], 0, None);
         let name = &text[range.start + 2..range.end - 1];
@@ -409,7 +441,8 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
             if lang == "ask" {
                 // One block may hold several questions: a line that is not a choice starts the
                 // next one once the last has its choices, or after an empty line.
-                let (mut question, mut options, mut multi, mut gap): (Vec<&str>, Vec<String>, bool, bool) = (Vec::new(), Vec::new(), false, false);
+                let (mut question, mut options, mut multi, mut gap): (Vec<&str>, Vec<String>, bool, bool) =
+                    (Vec::new(), Vec::new(), false, false);
                 let mut asked = Vec::new();
                 for line in body.lines().map(str::trim) {
                     if line.is_empty() {
@@ -421,7 +454,11 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
                         options.push(option.trim().to_string());
                     } else {
                         if !question.is_empty() && (!options.is_empty() || gap) {
-                            asked.push(Block::Ask { question: line_text(&question.join(" ")), multi, options: std::mem::take(&mut options) });
+                            asked.push(Block::Ask {
+                                question: line_text(&question.join(" ")),
+                                multi,
+                                options: std::mem::take(&mut options),
+                            });
                             question.clear();
                             multi = false;
                         }
@@ -498,7 +535,9 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
                         }
                         all
                     }
-                    Block::Table { .. } | Block::Rule | Block::Images(_) | Block::Ask { .. } | Block::Actions(_) | Block::Review(_) => continue,
+                    Block::Table { .. } | Block::Rule | Block::Images(_) | Block::Ask { .. } | Block::Actions(_) | Block::Review(_) => {
+                        continue;
+                    }
                 };
                 if !rich.text.is_empty() {
                     rich.push("\n\n", 0, None);
@@ -586,7 +625,8 @@ fn pictures(line: &str, base: Option<&Path>) -> Option<Vec<(String, String)>> {
     while !rest.is_empty() {
         // The mark is often written escaped, as `\![caption](file)`.
         rest = rest.strip_prefix('\\').unwrap_or(rest);
-        let (caption, target, len) = link_at(rest.strip_prefix('!')?).or_else(|| rest.strip_prefix("![](").and_then(|r| r.find(')').map(|end| ("", &r[..end], 3 + end + 1))))?;
+        let (caption, target, len) = link_at(rest.strip_prefix('!')?)
+            .or_else(|| rest.strip_prefix("![](").and_then(|r| r.find(')').map(|end| ("", &r[..end], 3 + end + 1))))?;
         let file = local(target, base).filter(|f| is_image(f))?;
         found.push((line_text(caption), file));
         rest = rest[1 + len..].trim_start();
@@ -728,7 +768,10 @@ fn inline(src: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
         let before = src[..i].chars().next_back();
         match c {
             // An escaped picture mark still means the picture.
-            '\\' if rest.starts_with("\\![") && link.is_none() && link_at(&rest[2..]).is_some_and(|(label, target, _)| file_target(target, label, base).is_some()) => {
+            '\\' if rest.starts_with("\\![")
+                && link.is_none()
+                && link_at(&rest[2..]).is_some_and(|(label, target, _)| file_target(target, label, base).is_some()) =>
+            {
                 i += 1;
                 continue;
             }
@@ -765,18 +808,16 @@ fn inline(src: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
                 let after = rest[n..].chars().next();
                 // An underscore inside a word is part of the word.
                 let opens = after.is_some_and(|a| !a.is_whitespace()) && (c == '*' || !before.is_some_and(|b| b.is_alphanumeric()));
-                if opens {
-                    if let Some(end) = closing(&rest[n..], &rest[..n], c == '_') {
-                        settle!();
-                        let add = match n {
-                            1 => ITALIC,
-                            2 => BOLD,
-                            _ => BOLD | ITALIC,
-                        };
-                        inline(&rest[n..n + end], flags | add, link, out, base);
-                        i += n + end + n;
-                        continue;
-                    }
+                if opens && let Some(end) = closing(&rest[n..], &rest[..n], c == '_') {
+                    settle!();
+                    let add = match n {
+                        1 => ITALIC,
+                        2 => BOLD,
+                        _ => BOLD | ITALIC,
+                    };
+                    inline(&rest[n..n + end], flags | add, link, out, base);
+                    i += n + end + n;
+                    continue;
                 }
                 plain.push_str(&rest[..n]);
                 i += n;
@@ -815,13 +856,13 @@ fn inline(src: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
             }
             // A picture inside a line reads as a link to it.
             '!' if rest.starts_with("![") => {
-                if let Some((label, target, len)) = link_at(&rest[1..]) {
-                    if let Some(to) = file_target(target, label, base).filter(|_| link.is_none()) {
-                        settle!();
-                        inline(if label.is_empty() { "picture" } else { label }, flags | LINK, Some(&to), out, base);
-                        i += 1 + len;
-                        continue;
-                    }
+                if let Some((label, target, len)) = link_at(&rest[1..])
+                    && let Some(to) = file_target(target, label, base).filter(|_| link.is_none())
+                {
+                    settle!();
+                    inline(if label.is_empty() { "picture" } else { label }, flags | LINK, Some(&to), out, base);
+                    i += 1 + len;
+                    continue;
                 }
             }
             '<' => {
@@ -897,7 +938,8 @@ fn link_at(rest: &str) -> Option<(&str, &str, usize)> {
 
 /// Only web and mail addresses open from a click: nothing that names a local program or file.
 fn opens_safely(target: &str) -> bool {
-    (target.starts_with("https://") || target.starts_with("http://") || target.starts_with("mailto:")) && !target.contains(char::is_whitespace)
+    (target.starts_with("https://") || target.starts_with("http://") || target.starts_with("mailto:"))
+        && !target.contains(char::is_whitespace)
 }
 
 /// Plain writing, word by word: a web address or a project file's path becomes a link.
@@ -973,7 +1015,12 @@ pub fn selftest() -> Vec<String> {
         Block::Text(r) | Block::Heading(_, r) | Block::Quote(r) => r.text.clone(),
         _ => String::new(),
     };
-    let flags = |r: &Rich, word: &str| r.text.find(word).and_then(|at| r.spans.iter().find(|(range, _)| range.start <= at && at + word.len() <= range.end).map(|s| s.1)).unwrap_or(0);
+    let flags = |r: &Rich, word: &str| {
+        r.text
+            .find(word)
+            .and_then(|at| r.spans.iter().find(|(range, _)| range.start <= at && at + word.len() <= range.end).map(|s| s.1))
+            .unwrap_or(0)
+    };
 
     let b = parse("**Bold**, *italic*, ***both***, ~~gone~~, `code`, and a [link](https://example.com).", None);
     let Some(Block::Text(r)) = b.first() else { return vec!["inline: not text".into()] };
@@ -997,17 +1044,29 @@ pub fn selftest() -> Vec<String> {
     expect("lists", b.first().map(text).as_deref() == Some("•  one\n•  two\n    •  nested\n\n1.  First\n2.  Second"));
 
     let b = parse("- [x] Done item\n- [ ] Open item\n", None);
-    expect("checks", matches!(&b[..], [Block::Checks(items)] if items.len() == 2 && items[0].0 && !items[1].0 && items[1].1.text == "Open item"));
+    expect(
+        "checks",
+        matches!(&b[..], [Block::Checks(items)] if items.len() == 2 && items[0].0 && !items[1].0 && items[1].1.text == "Open item"),
+    );
 
     let b = parse("| State | Count |\n|:--|--:|\n| Todo | `1` |\n| Done | 42 |\n", None);
-    expect("table", matches!(&b[..], [Block::Table { head, rows, right }] if head.len() == 2 && rows.len() == 2 && rows[0][1].text == "1" && *right == vec![false, true]));
+    expect(
+        "table",
+        matches!(&b[..], [Block::Table { head, rows, right }] if head.len() == 2 && rows.len() == 2 && rows[0][1].text == "1" && *right == vec![false, true]),
+    );
 
     let b = parse("Before\n```diff\n- old\n+ new\n```\nAfter", None);
-    expect("code", matches!(&b[..], [Block::Text(_), Block::Code { lang, body }, Block::Text(_)] if lang == "diff" && body == "- old\n+ new"));
+    expect(
+        "code",
+        matches!(&b[..], [Block::Text(_), Block::Code { lang, body }, Block::Text(_)] if lang == "diff" && body == "- old\n+ new"),
+    );
     expect("diff colours", code_spans("diff", "- old\n+ new") == vec![(0..5, REMOVED), (6..11, ADDED)]);
 
     let b = parse("A line with a hard break  \ncontinues here.\nand on.\n\nSee https://example.com/x. Done", None);
-    expect("breaks", b.first().map(text).as_deref() == Some("A line with a hard break\ncontinues here. and on.\n\nSee https://example.com/x. Done"));
+    expect(
+        "breaks",
+        b.first().map(text).as_deref() == Some("A line with a hard break\ncontinues here. and on.\n\nSee https://example.com/x. Done"),
+    );
     expect("bare address", matches!(b.first(), Some(Block::Text(r)) if r.links.len() == 1 && r.links[0].1 == "https://example.com/x"));
 
     let b = parse("<details>\n<summary>More</summary>\n\nHidden.\n\n</details>\n\nNote.[^1]\n\n[^1]: The note.", None);
@@ -1020,53 +1079,127 @@ pub fn selftest() -> Vec<String> {
     let _ = std::fs::create_dir_all(dir.join("src"));
     let _ = std::fs::write(dir.join("src/main.rs"), "");
     let b = parse("Look at src/main.rs:42, `src/main.rs` and src/none.rs or ../x/y.rs.", Some(&dir));
-    expect("file links", matches!(b.first(), Some(Block::Text(r)) if r.links.len() == 2 && r.links[0].1.starts_with("file:/") && r.links[0].1.ends_with("/src/main.rs:42") && r.links[1].1.ends_with("/src/main.rs:1")));
+    expect(
+        "file links",
+        matches!(b.first(), Some(Block::Text(r)) if r.links.len() == 2 && r.links[0].1.starts_with("file:/") && r.links[0].1.ends_with("/src/main.rs:42") && r.links[1].1.ends_with("/src/main.rs:1")),
+    );
     let _ = std::fs::write(dir.join("a.png"), "");
     let _ = std::fs::write(dir.join("b.png"), "");
     let _ = std::fs::write(dir.join("report.html"), "");
-    let b = parse("Before and after:\n\n![Before](a.png) ![After](/workspace/b.png)\n\nSee the [report](report.html) and ![inline](a.png) and [gone](none.html).", Some(&dir));
+    let b = parse(
+        "Before and after:\n\n![Before](a.png) ![After](/workspace/b.png)\n\nSee the [report](report.html) and ![inline](a.png) and [gone](none.html).",
+        Some(&dir),
+    );
     let said = mentions("See [@a.png](a.png) and [@gone.txt](gone.txt) and [not one] here", Some(&dir));
-    expect("files named in a message", said.text == "See \u{a0}a.png\u{a0} and \u{a0}gone.txt\u{a0} and [not one] here" && said.links.len() == 1 && said.spans.iter().filter(|s| s.1 & CHIP != 0).count() == 2);
+    expect(
+        "files named in a message",
+        said.text == "See \u{a0}a.png\u{a0} and \u{a0}gone.txt\u{a0} and [not one] here"
+            && said.links.len() == 1
+            && said.spans.iter().filter(|s| s.1 & CHIP != 0).count() == 2,
+    );
     expect("places of named files", chip_ranges("a [@x.png] b [@ c\n] [@y z.md]") == vec![2..10, 20..29]);
     let escaped = parse("\\![One](a.png) \\![Two](b.png)\n\nand \\![inline](a.png) here", Some(&dir));
-    expect("escaped pictures", matches!(&escaped[..], [Block::Images(shots), Block::Text(r)] if shots.len() == 2 && r.text == "and inline here" && r.links.len() == 1));
-    expect("pictures", matches!(&b[..], [Block::Text(_), Block::Images(shots), Block::Text(_)] if shots.len() == 2 && shots[0].0 == "Before" && shots[1].1.ends_with("/b.png")));
-    let lines = parse("[a](report.html:13) [b](report.html#L15) [c](report.html#L7-L9) [report.html:21](report.html) [`report.html:4:2`](report.html) [e](report.html:3:9)", Some(&dir));
+    expect(
+        "escaped pictures",
+        matches!(&escaped[..], [Block::Images(shots), Block::Text(r)] if shots.len() == 2 && r.text == "and inline here" && r.links.len() == 1),
+    );
+    expect(
+        "pictures",
+        matches!(&b[..], [Block::Text(_), Block::Images(shots), Block::Text(_)] if shots.len() == 2 && shots[0].0 == "Before" && shots[1].1.ends_with("/b.png")),
+    );
+    let lines = parse(
+        "[a](report.html:13) [b](report.html#L15) [c](report.html#L7-L9) [report.html:21](report.html) [`report.html:4:2`](report.html) [e](report.html:3:9)",
+        Some(&dir),
+    );
     let at: Vec<String> = match lines.first() {
         Some(Block::Text(r)) => r.links.iter().map(|l| l.1.rsplit(':').next().unwrap_or("").to_string()).collect(),
         _ => Vec::new(),
     };
     expect("lines of file links", at == ["13", "15", "7", "21", "4", "3"]);
-    expect("links to files", matches!(b.last(), Some(Block::Text(r)) if r.text == "See the report and inline and gone." && r.links.len() == 2 && r.links[0].1.ends_with("/report.html:1")));
-    let mut b = parse("Task 2026-12-11-test-task is done in `1a804a79` on `atlas`, not atlas-api or xatlas, see [atlas](https://example.com).\n\n```actions\nrun 2026-12-11-test-task\ntask Fix the flaky check\nrm -rf /\n```", None);
+    expect(
+        "links to files",
+        matches!(b.last(), Some(Block::Text(r)) if r.text == "See the report and inline and gone." && r.links.len() == 2 && r.links[0].1.ends_with("/report.html:1")),
+    );
+    let mut b = parse(
+        "Task 2026-12-11-test-task is done in `1a804a79` on `atlas`, not atlas-api or xatlas, see [atlas](https://example.com).\n\n```actions\nrun 2026-12-11-test-task\ntask Fix the flaky check\nrm -rf /\n```",
+        None,
+    );
     link_names(&mut b, &[("2026-12-11-test-task".into(), "task:t".into(), false), ("atlas".into(), "fork:f".into(), true)]);
     let targets: Vec<&str> = match b.first() {
         Some(Block::Text(r)) => r.links.iter().map(|l| l.1.as_str()).collect(),
         _ => Vec::new(),
     };
     expect("names", targets == ["task:t", "commit:1a804a79", "fork:f", "https://example.com"]);
-    expect("names keep spans in order", matches!(b.first(), Some(Block::Text(r)) if r.spans.windows(2).all(|w| w[0].0.end <= w[1].0.start)));
+    expect(
+        "names keep spans in order",
+        matches!(b.first(), Some(Block::Text(r)) if r.spans.windows(2).all(|w| w[0].0.end <= w[1].0.start)),
+    );
     let mut dotted = parse("It is in the fork `atlas`. See notes.md too.", None);
     link_names(&mut dotted, &[("atlas".into(), "fork:f".into(), true), ("notes".into(), "task:n".into(), false)]);
-    expect("a name before a full stop is a link, one inside a file name is not", matches!(dotted.first(), Some(Block::Text(r)) if r.links.len() == 1 && r.links[0].1 == "fork:f"));
-    expect("actions", matches!(b.last(), Some(Block::Actions(a)) if a.len() == 2 && a[0] == ("run".to_string(), "2026-12-11-test-task".to_string()) && a[1].0 == "task"));
-    let b = parse("```ask\nWhich store holds the keys?\n- [ ] Postgres\n- [ ] Redis\n```\n```ask\nWhich one?\n- A\n- B\n```\n```ask\nWhat should the title say?\n```", None);
-    expect("questions", matches!(&b[..], [Block::Ask { multi: true, options, .. }, Block::Ask { multi: false, options: one, .. }, Block::Ask { options: none, question, .. }] if options.len() == 2 && one == &["A", "B"] && none.is_empty() && question == "What should the title say?"));
+    expect(
+        "a name before a full stop is a link, one inside a file name is not",
+        matches!(dotted.first(), Some(Block::Text(r)) if r.links.len() == 1 && r.links[0].1 == "fork:f"),
+    );
+    expect(
+        "actions",
+        matches!(b.last(), Some(Block::Actions(a)) if a.len() == 2 && a[0] == ("run".to_string(), "2026-12-11-test-task".to_string()) && a[1].0 == "task"),
+    );
+    let b = parse(
+        "```ask\nWhich store holds the keys?\n- [ ] Postgres\n- [ ] Redis\n```\n```ask\nWhich one?\n- A\n- B\n```\n```ask\nWhat should the title say?\n```",
+        None,
+    );
+    expect(
+        "questions",
+        matches!(&b[..], [Block::Ask { multi: true, options, .. }, Block::Ask { multi: false, options: one, .. }, Block::Ask { options: none, question, .. }] if options.len() == 2 && one == &["A", "B"] && none.is_empty() && question == "What should the title say?"),
+    );
     let b = parse("```actions\nanswer Test press, no work wanted. Close it.\nanswer --force\n```", None);
-    let r = parse("Done.\n\n```review\n#3 fixed a1b2c3d: moved the check\n#4 disagree: the caller holds the lock\n#5 question: error or default?\nnote src/a.rs:12: kept the old name here\n#x nonsense\n```\n", None);
-    expect("a review's answers", matches!(r.last(), Some(Block::Review(l)) if l.len() == 4 && l[0].id == 3 && l[0].kind == crate::model::ReplyKind::Fixed && l[0].commit == "a1b2c3d" && l[1].kind == crate::model::ReplyKind::Disagrees && l[2].kind == crate::model::ReplyKind::Asks && l[3].id == 0 && l[3].place == "src/a.rs:12"));
-    expect("an offered answer", matches!(&b[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("answer".to_string(), "Test press, no work wanted. Close it.".to_string())));
+    let r = parse(
+        "Done.\n\n```review\n#3 fixed a1b2c3d: moved the check\n#4 disagree: the caller holds the lock\n#5 question: error or default?\nnote src/a.rs:12: kept the old name here\n#x nonsense\n```\n",
+        None,
+    );
+    expect(
+        "a review's answers",
+        matches!(r.last(), Some(Block::Review(l)) if l.len() == 4 && l[0].id == 3 && l[0].kind == crate::model::ReplyKind::Fixed && l[0].commit == "a1b2c3d" && l[1].kind == crate::model::ReplyKind::Disagrees && l[2].kind == crate::model::ReplyKind::Asks && l[3].id == 0 && l[3].place == "src/a.rs:12"),
+    );
+    expect(
+        "an offered answer",
+        matches!(&b[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("answer".to_string(), "Test press, no work wanted. Close it.".to_string())),
+    );
     // Several questions in one block, told apart by their choices or an empty line.
-    let b = parse("```ask\nWhich store?\n- [ ] Postgres\n- [ ] Redis\nRun it now?\n- Yes\n- No\n\nWhat should the title say?\n\nAnd the\nsubtitle?\n```", None);
-    expect("questions in one block", matches!(&b[..], [Block::Ask { multi: true, options: a, .. }, Block::Ask { multi: false, options: b2, question: q2 }, Block::Ask { options: c, question: q3, .. }, Block::Ask { question: q4, .. }] if a.len() == 2 && b2 == &["Yes", "No"] && q2 == "Run it now?" && c.is_empty() && q3 == "What should the title say?" && q4 == "And the subtitle?"));
+    let b = parse(
+        "```ask\nWhich store?\n- [ ] Postgres\n- [ ] Redis\nRun it now?\n- Yes\n- No\n\nWhat should the title say?\n\nAnd the\nsubtitle?\n```",
+        None,
+    );
+    expect(
+        "questions in one block",
+        matches!(&b[..], [Block::Ask { multi: true, options: a, .. }, Block::Ask { multi: false, options: b2, question: q2 }, Block::Ask { options: c, question: q3, .. }, Block::Ask { question: q4, .. }] if a.len() == 2 && b2 == &["Yes", "No"] && q2 == "Run it now?" && c.is_empty() && q3 == "What should the title say?" && q4 == "And the subtitle?"),
+    );
     // An answer is sent as text and read back as the same answer.
-    let sent = vec![Answer { question: "Which store?".into(), picks: vec!["Postgres".into(), "Redis".into()], note: "Both, for now.".into() }, Answer { question: "Run it now?".into(), picks: vec!["Yes".into()], note: String::new() }, Answer { question: "Title?".into(), picks: Vec::new(), note: "Keys".into() }];
+    let sent = vec![
+        Answer { question: "Which store?".into(), picks: vec!["Postgres".into(), "Redis".into()], note: "Both, for now.".into() },
+        Answer { question: "Run it now?".into(), picks: vec!["Yes".into()], note: String::new() },
+        Answer { question: "Title?".into(), picks: Vec::new(), note: "Keys".into() },
+    ];
     expect("answers read back", answers(&answer_text(&sent, "")) == Some((sent.clone(), String::new())));
-    expect("answers with a message after them", answers(&answer_text(&sent, "Also rename the task.\n\nThanks.")) == Some((sent.clone(), "Also rename the task.\n\nThanks.".to_string())));
+    expect(
+        "answers with a message after them",
+        answers(&answer_text(&sent, "Also rename the task.\n\nThanks."))
+            == Some((sent.clone(), "Also rename the task.\n\nThanks.".to_string())),
+    );
     expect("a plain message is no answer", answers("Pictures\nFile links\n\nOk").is_none() && answers("").is_none());
     // A message from before files stood in the text leads with them as tags.
     let old = mentions("what is on this?\n\nAttached files:\n- .agent/tasks/x/tmp/attachments/Shot 1.png", None);
-    expect("files listed after an old message", old.text.starts_with("\u{a0}Shot 1.png\u{a0}") && old.text.ends_with("what is on this?") && !old.text.contains("Attached files"));
+    expect(
+        "files listed after an old message",
+        old.text.starts_with("\u{a0}Shot 1.png\u{a0}") && old.text.ends_with("what is on this?") && !old.text.contains("Attached files"),
+    );
     let _ = std::fs::remove_dir_all(&dir);
     failed
+}
+
+#[test]
+fn a_mention_inside_a_file_target_is_not_a_second_tag() {
+    let message = mentions("[@a]([@b](c)) tail", None);
+    assert!(message.text.ends_with(" tail"));
+    assert_eq!(message.spans.len(), 1);
 }

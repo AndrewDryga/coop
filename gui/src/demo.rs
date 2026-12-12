@@ -36,6 +36,10 @@ impl Rng {
     }
 }
 
+fn day_ago(days: usize) -> String {
+    iso_day(local_day(SystemTime::now()) - days as i64)
+}
+
 fn ago(secs: u64) -> SystemTime {
     SystemTime::now() - Duration::from_secs(secs)
 }
@@ -84,6 +88,25 @@ fn docs_for(t: &Task, project: &str) -> TaskDocs {
         "# {title}\n\n## Problem\n\n{project} does not do this today. A user reported it, and the code path that should handle it returns early.\n\n## Acceptance\n\n- The reported case passes in a test that fails before the change.\n- The failure path has its own test.\n- Not done: a change that only silences the error.\n\n## Approach\n\nKeep the change inside the owning package. Reuse the existing helper before adding a new one.\n\n## Subtasks\n\n{subtasks}",
         title = t.title
     );
+    if let Some(docs) = &t.docs {
+        let mut docs = docs.clone();
+        if let Some((body, _)) = docs.task.rsplit_once("\n## Subtasks\n") {
+            if !t.subtasks.is_empty() {
+                subtasks.clear();
+                for (i, (_, title)) in t.subtasks.iter().enumerate() {
+                    let mark = if i < t.done as usize { "x" } else { " " };
+                    subtasks.push_str(&format!("- [{mark}] {title}\n"));
+                }
+            }
+            docs.task = format!("{body}\n## Subtasks\n\n{subtasks}");
+        }
+        docs.state = match t.state {
+            TaskState::InProgress => format!("Status: in progress\nSubtasks: {}/{}", t.done, t.total),
+            TaskState::Done => "Status: complete\nNext action: none".into(),
+            _ => String::new(),
+        };
+        return docs;
+    }
     let state = match t.state {
         TaskState::InProgress => "Status: in progress\nDone: the failing test, the main change\nNext action: cover the failure path, then run the checks\nTraps: the retry test needs the fake clock".to_string(),
         TaskState::Done => "Status: complete\nNext action: none".to_string(),
@@ -222,7 +245,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     let mut w = World { demo: true, version: "simulated".into(), ..Default::default() };
 
     let mut projects = Vec::new();
-    let specs: [(&str, &[(&str, TaskState, u32, u32)]); 4] = [
+    type SeedTask = (&'static str, TaskState, u32, u32);
+    let specs: [(&str, &[SeedTask]); 4] = [
         (
             "atlas-api",
             &[
@@ -261,14 +285,25 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         ),
     ];
     for (pi, (name, tasks)) in specs.iter().enumerate() {
-        let mut p = Project { name: name.to_string(), path: format!("~/Projects/{name}"), checks: demo_checks(name), loaded: true, ..Default::default() };
+        let mut p = Project {
+            name: name.to_string(),
+            path: format!("~/Projects/{name}"),
+            checks: demo_checks(name),
+            loaded: true,
+            ..Default::default()
+        };
         for (i, (title, state, done, total)) in tasks.iter().enumerate() {
-            let mut t = task(&format!("2026-12-{:02}", 9 - (i as u32 % 5)), title, *state, *done, *total);
+            let mut t = task(&day_ago(i % 5), title, *state, *done, *total);
             if *state == TaskState::Blocked {
                 t.needs_answer = true;
             }
             // Work that waits on other work: on a task under way, on one behind it, on a blocked one.
-            for (waits, on) in [("Add a request ID to every log line", "Retry webhook deliveries"), ("Return 429 with Retry-After over quota", "Add a request ID"), ("Reject uploads whose size differs from the body", "Store API keys hashed"), ("Show queue depth per priority", "Retry a job that lost")] {
+            for (waits, on) in [
+                ("Add a request ID to every log line", "Retry webhook deliveries"),
+                ("Return 429 with Retry-After over quota", "Add a request ID"),
+                ("Reject uploads whose size differs from the body", "Store API keys hashed"),
+                ("Show queue depth per priority", "Retry a job that lost"),
+            ] {
                 if *title == waits {
                     t.waits = Some(format!("after {on}"));
                 }
@@ -276,9 +311,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             p.tasks.push(t);
         }
         for i in 0..(9 + pi * 3) {
-            let title = DONE_POOL[(i * 5 + pi * 3) % DONE_POOL.len()];
-            let day = 8 - (i as i32 / 3);
-            let day = if day >= 1 { format!("2026-12-{day:02}") } else { format!("2026-11-{:02}", 30 + day) };
+            let title = DONE_POOL[(i + pi * 3) % DONE_POOL.len()];
+            let day = day_ago(1 + i / 3);
             let total = 2 + (i as u32 % 3);
             p.tasks.push(task(&day, title, TaskState::Done, total, total));
         }
@@ -323,16 +357,39 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             .collect();
         Some(LastChecks { at: Some(ago(mins * 60)), kind: kind.into(), commit: "4f1c2a9e0b7d".into(), passed: !failed, list })
     };
-    projects[0].forks = vec![fork("atlas-api", "quota", "claude@work", "idle", false, true, "41 minutes ago", 3), fork("atlas-api", "search", "codex@personal", "running", true, false, "just now", 3)];
+    projects[0].forks = vec![
+        fork("atlas-api", "quota", "claude@work", "idle", false, true, "41 minutes ago", 3),
+        fork("atlas-api", "search", "codex@personal", "running", true, false, "just now", 3),
+    ];
     projects[1].forks = vec![fork("ledger", "csv-export", "codex@work", "idle", false, false, "2 hours ago", 2)];
-    projects[2].forks = vec![Fork { uncommitted: true, error: "iteration failed 5 times since the last success".into(), last_checks: last("orbit-web", "merge", 26 * 60, true), ..fork("orbit-web", "calendar", "claude@personal", "failed", false, false, "yesterday", 1) }];
-    projects[3].forks = vec![Fork { last_checks: last("dispatch", "review", 44, false), ..fork("dispatch", "leases", "grok@default", "running", true, false, "just now", 4) }];
-    let ahead = |subject: &str, signed: bool, mins: u64, rng: &mut Rng| Ahead { sha: sha(rng), subject: subject.into(), signed, at: ago(mins * 60) };
+    projects[2].forks = vec![Fork {
+        uncommitted: true,
+        error: "iteration failed 5 times since the last success".into(),
+        last_checks: last("orbit-web", "merge", 26 * 60, true),
+        ..fork("orbit-web", "calendar", "claude@personal", "failed", false, false, "yesterday", 1)
+    }];
+    projects[3].forks = vec![Fork {
+        last_checks: last("dispatch", "review", 44, false),
+        ..fork("dispatch", "leases", "grok@default", "running", true, false, "just now", 4)
+    }];
+    let ahead = |subject: &str, signed: bool, mins: u64, rng: &mut Rng| Ahead {
+        sha: sha(rng),
+        subject: subject.into(),
+        signed,
+        at: ago(mins * 60),
+    };
     let branches: [Vec<Ahead>; 4] = [
-        vec![ahead("Reject a page size above the documented limit", true, 52, rng), ahead("Time out a stalled upstream after 30 seconds", true, 87, rng)],
+        vec![
+            ahead("Reject a page size above the documented limit", true, 52, rng),
+            ahead("Time out a stalled upstream after 30 seconds", true, 87, rng),
+        ],
         vec![ahead("Refuse a negative quantity on a line item", true, 9, rng)],
         Vec::new(),
-        vec![ahead("Wait for the queue to drain before shutdown", false, 22, rng), ahead("Cache the permission lookup per request", false, 152, rng), ahead("Stop logging the full request body", false, 190, rng)],
+        vec![
+            ahead("Wait for the queue to drain before shutdown", false, 22, rng),
+            ahead("Cache the permission lookup per request", false, 152, rng),
+            ahead("Stop logging the full request body", false, 190, rng),
+        ],
     ];
     for (p, ahead) in projects.iter_mut().zip(branches) {
         p.branch = Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead });
@@ -345,11 +402,21 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     let cal_id = cal_task.id.clone();
     enrich(&mut projects);
     for p in &mut projects {
-        recount(p);
+        p.recount();
     }
     w.projects = projects;
 
-    let run = |id: &str, project: &str, kind, title: &str, step: &str, target: &str, mins: u64, tokens: u64, cost: f32, progress, peers: Vec<Peer>| Run {
+    let run = |id: &str,
+               project: &str,
+               kind,
+               title: &str,
+               step: &str,
+               target: &str,
+               mins: u64,
+               tokens: u64,
+               cost: f32,
+               progress,
+               peers: Vec<Peer>| Run {
         id: id.into(),
         project: project.into(),
         kind,
@@ -372,7 +439,19 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     // The roles of coop's own frontier preset: two that only read, one that may edit.
     let peer = |role: &str, mode: RoleMode, target: &str| Peer { role: role.into(), mode, target: target.into(), busy: false };
     w.runs = vec![
-        run("a41c", "atlas-api", RunKind::Loop, "Retry webhook deliveries with backoff", "work", "claude:fable-5.2/high@work", 38, 1_840_000, 6.42, Some((3, 7)), vec![peer("critic", RoleMode::Consult, "codex:gpt-6.1-sol/xhigh"), peer("fast", RoleMode::Delegate, "codex:gpt-6-luna/xhigh")]),
+        run(
+            "a41c",
+            "atlas-api",
+            RunKind::Loop,
+            "Retry webhook deliveries with backoff",
+            "work",
+            "claude:fable-5.2/high@work",
+            38,
+            1_840_000,
+            6.42,
+            Some((3, 7)),
+            vec![peer("critic", RoleMode::Consult, "codex:gpt-6.1-sol/xhigh"), peer("fast", RoleMode::Delegate, "codex:gpt-6-luna/xhigh")],
+        ),
         run(
             "9e07",
             "ledger",
@@ -384,11 +463,51 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             610_000,
             2.18,
             Some((1, 4)),
-            vec![peer("thinker", RoleMode::Consult, "claude:fable-5.2/xhigh"), peer("critic", RoleMode::Consult, "codex:gpt-6.1-sol/xhigh"), peer("fast", RoleMode::Delegate, "codex:gpt-6-luna/xhigh")],
+            vec![
+                peer("thinker", RoleMode::Consult, "claude:fable-5.2/xhigh"),
+                peer("critic", RoleMode::Consult, "codex:gpt-6.1-sol/xhigh"),
+                peer("fast", RoleMode::Delegate, "codex:gpt-6-luna/xhigh"),
+            ],
         ),
-        run("c2d8", "atlas-api", RunKind::Fork, "Move search indexing to a background job", "work", "codex:gpt-6-astra/xhigh@personal", 64, 2_930_000, 11.07, Some((4, 5)), vec![]),
-        run("51fb", "dispatch", RunKind::Fork, "Stop a job when its lease expires", "gate", "grok:grok-5/high@default", 27, 980_000, 1.96, Some((5, 7)), vec![]),
-        run("e7a0", "orbit-web", RunKind::Editor, "Editor session", "turn 14", "claude:opus-5.5/high@personal", 96, 420_000, 3.31, None, vec![]),
+        run(
+            "c2d8",
+            "atlas-api",
+            RunKind::Fork,
+            "Move search indexing to a background job",
+            "work",
+            "codex:gpt-6-astra/xhigh@personal",
+            64,
+            2_930_000,
+            11.07,
+            Some((4, 5)),
+            vec![],
+        ),
+        run(
+            "51fb",
+            "dispatch",
+            RunKind::Fork,
+            "Stop a job when its lease expires",
+            "gate",
+            "grok:grok-5/high@default",
+            27,
+            980_000,
+            1.96,
+            Some((5, 7)),
+            vec![],
+        ),
+        run(
+            "e7a0",
+            "orbit-web",
+            RunKind::Editor,
+            "Editor session",
+            "turn 14",
+            "claude:opus-5.5/high@personal",
+            96,
+            420_000,
+            3.31,
+            None,
+            vec![],
+        ),
     ];
     for (r, name) in w.runs.iter_mut().zip(["loop", "loop", "fork search", "fork leases", "editor"]) {
         r.name = name.into();
@@ -435,7 +554,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             kind: NeedKind::Blocked,
             title: "A box asked for registry.yarnpkg.com".into(),
             project: "orbit-web".into(),
-            detail: "7 attempts in 10 minutes".into(),
+            detail: String::new(),
             since: Some(ago(9 * 60)),
             action: "See how to allow",
             argv: words("coop net blocked registry.yarnpkg.com"),
@@ -480,7 +599,14 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             ..Default::default()
         })
         .collect();
-    let dest = |host: &str, port: u16, verdict, group: &'static str, reason: &str| Dest { host: host.into(), port, proto: if port == 443 { "TLS".into() } else { "TCP".into() }, verdict, group, reason: reason.into() };
+    let dest = |host: &str, port: u16, verdict, group: &'static str, reason: &str| Dest {
+        host: host.into(),
+        port,
+        proto: if port == 443 { "TLS".into() } else { "TCP".into() },
+        verdict,
+        group,
+        reason: reason.into(),
+    };
     w.net.dests = vec![
         dest("api.anthropic.com", 443, Verdict::Allowed, "Model provider", "Claude's provider access"),
         dest("chatgpt.com", 443, Verdict::Allowed, "Model provider", "Codex's provider access"),
@@ -495,7 +621,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     ];
     // What the policy allows, used or not: each agent's provider access, and
     // the rules each project approved.
-    let provider = |agent: &str, host: &str| Rule { host: host.into(), port: 443, proto: "TLS".into(), agent: agent.into(), pending: false };
+    let provider =
+        |agent: &str, host: &str| Rule { host: host.into(), port: 443, proto: "TLS".into(), agent: agent.into(), pending: false };
     w.provider_rules = vec![
         provider("claude", "api.anthropic.com"),
         provider("claude", "mcp-proxy.anthropic.com"),
@@ -515,7 +642,10 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     for (p, hosts) in w.projects.iter_mut().zip(approved) {
         p.policy = Some(Policy {
             summary: "New runs reach only your agent's provider and the traffic this project approved.".into(),
-            rules: hosts.iter().map(|h| Rule { host: h.to_string(), port: 443, proto: "TLS".into(), agent: String::new(), pending: false }).collect(),
+            rules: hosts
+                .iter()
+                .map(|h| Rule { host: h.to_string(), port: 443, proto: "TLS".into(), agent: String::new(), pending: false })
+                .collect(),
             attention: String::new(),
             pending: None,
             services_need_rules: false,
@@ -558,17 +688,27 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         (2, 8, 0.0, 0.0),
         (3, 9, 0.0, 0.0),
     ];
-    let links: Vec<Wire> = wiring.iter().map(|&(src, dst, base, burst)| Wire { src, dst, rate: base, target: base, base, burst, hold: 0.0 }).collect();
+    let links: Vec<Wire> =
+        wiring.iter().map(|&(src, dst, base, burst)| Wire { src, dst, rate: base, target: base, base, burst, hold: 0.0 }).collect();
     w.net.links = wiring
         .iter()
         .map(|&(src, dst, base, _)| {
             let recv = if base > 0.0 { (rng.range(2.0, 60.0) * 1e6) as u64 } else { 0 };
-            Link { src, dst, rate: base, conns: if base > 0.0 { 20 + rng.below(180) as u32 } else { 2 + rng.below(9) as u32 }, sent: recv / (6 + rng.below(20) as u64), recv, seen: f64::MIN, hist: Series::default() }
+            Link {
+                src,
+                dst,
+                rate: base,
+                conns: if base > 0.0 { 20 + rng.below(180) as u32 } else { 2 + rng.below(9) as u32 },
+                sent: recv / (6 + rng.below(20) as u64),
+                recv,
+                seen: f64::MIN,
+                hist: Series::default(),
+            }
         })
         .collect();
     w.net.lag = 0.45;
-    for (i, r) in w.runs.iter().enumerate() {
-        w.net.runs.push(NetRun { id: format!("{}{:04x}", r.id, 0x3f1a + i * 977), project: r.project.clone(), started: r.started, live: true });
+    for r in &w.runs {
+        w.net.runs.push(NetRun { id: r.id.clone(), project: r.project.clone(), started: r.started, live: true });
     }
     w.net.runs_total = 412;
 
@@ -579,7 +719,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         p.compose = BOXES.iter().any(|b| b.1 == p.name && b.2.starts_with("service"));
     }
 
-    let limit = |label: &str, used: f32, note: &str| Limit { label: label.into(), used: Some(used), note: note.into(), pace: None };
+    let limit = |label: &str, used: f32, note: &str| Limit { label: label.into(), used: Some(used), note: note.into(), resets: None };
     let acct = |name: &str, ok: bool, status: &str, default: bool, limits: Vec<Limit>, est: &str| Account {
         name: name.into(),
         ok,
@@ -594,15 +734,40 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         Provider {
             name: "Claude".into(),
             accounts: vec![
-                acct("work", true, "refreshed 12 minutes ago", true, vec![limit("Weekly", 62.0, "resets in 2d 4h"), limit("Fable", 41.0, "resets in 2d 4h"), limit("5-hour", 78.0, "resets in 1h 12m")], "≈$1,284/30d"),
-                acct("personal", true, "refreshed 3 hours ago", false, vec![limit("Weekly", 18.0, "resets in 4d 9h"), limit("5-hour", 9.0, "resets in 3h 40m")], "≈$212/30d"),
+                acct(
+                    "work",
+                    true,
+                    "refreshed 12 minutes ago",
+                    true,
+                    vec![
+                        limit("Weekly", 62.0, "resets in 2d 4h"),
+                        limit("Fable", 41.0, "resets in 2d 4h"),
+                        limit("5-hour", 78.0, "resets in 1h 12m"),
+                    ],
+                    "≈$1,284/30d",
+                ),
+                acct(
+                    "personal",
+                    true,
+                    "refreshed 3 hours ago",
+                    false,
+                    vec![limit("Weekly", 18.0, "resets in 4d 9h"), limit("5-hour", 9.0, "resets in 3h 40m")],
+                    "≈$212/30d",
+                ),
             ],
             subtotal: Some("≈$1,496/30d".into()),
         },
         Provider {
             name: "Codex".into(),
             accounts: vec![
-                acct("work", true, "refreshed 1 hour ago", true, vec![limit("Weekly", 87.0, "resets in 1d 2h"), limit("5-hour", 54.0, "resets in 2h 05m")], "≈$903/30d"),
+                acct(
+                    "work",
+                    true,
+                    "refreshed 1 hour ago",
+                    true,
+                    vec![limit("Weekly", 87.0, "resets in 1d 2h"), limit("5-hour", 54.0, "resets in 2h 05m")],
+                    "≈$903/30d",
+                ),
                 Account {
                     name: "personal".into(),
                     ok: false,
@@ -616,12 +781,26 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         },
         Provider {
             name: "Grok".into(),
-            accounts: vec![acct("default", true, "refreshed 4 hours ago", true, vec![limit("Weekly credits", 35.0, "resets in 2d 0h")], "≈$96/30d")],
+            accounts: vec![acct(
+                "default",
+                true,
+                "refreshed 4 hours ago",
+                true,
+                vec![limit("Weekly credits", 35.0, "resets in 2d 0h")],
+                "≈$96/30d",
+            )],
             subtotal: Some("≈$96/30d".into()),
         },
         Provider {
             name: "Antigravity".into(),
-            accounts: vec![acct("default", true, "refreshed 57 minutes ago", true, vec![limit("Gemini models · weekly", 2.0, "resets in 3d 10h")], "≈$7/30d")],
+            accounts: vec![acct(
+                "default",
+                true,
+                "refreshed 57 minutes ago",
+                true,
+                vec![limit("Gemini models · weekly", 2.0, "resets in 3d 10h")],
+                "≈$7/30d",
+            )],
             subtotal: Some("≈$7/30d".into()),
         },
     ];
@@ -640,24 +819,39 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         let tag = sha(rng);
         w.shipped.push(shipped(project, text, &tag, ago(*secs)));
     }
-    let days = ["Nov 26", "Nov 27", "Nov 28", "Nov 29", "Nov 30", "Dec 1", "Dec 2", "Dec 3", "Dec 4", "Dec 5", "Dec 6", "Dec 7", "Dec 8", "Today"];
+    let today = local_day(SystemTime::now());
     let counts = [6, 9, 4, 3, 11, 13, 8, 10, 15, 5, 4, 12, 14, 7];
-    w.days = days.iter().map(|d| d.to_string()).collect();
+    w.days = (0..14).map(|i| day_label(today - 13 + i)).collect();
     for (pi, p) in w.projects.iter_mut().enumerate() {
         // Split each day's count between the four projects.
         p.shipped = counts.iter().map(|c| [c * 2 / 5, c / 4, c - c * 2 / 5 - c / 4 - c / 5, c / 5][pi]).collect();
     }
+    refresh_blocked(&mut w);
     (w, links)
 }
 
-fn recount(p: &mut Project) {
-    let done_total = p.counts[3].max(p.tasks.iter().filter(|t| t.state == TaskState::Done).count() as u32);
-    let mut c = [0u32; 4];
-    for t in &p.tasks {
-        c[t.state.index()] += 1;
-    }
-    c[3] = done_total;
-    p.counts = c;
+pub fn attempts(net: &Net, project: &str, host: &str) -> u64 {
+    net.links
+        .iter()
+        .filter(|l| {
+            let src = &net.sources[l.src];
+            let dest = &net.dests[l.dst];
+            src.live && src.project == project && dest.verdict == Verdict::Blocked && dest.host == host
+        })
+        .map(|l| u64::from(l.conns))
+        .sum()
+}
+
+fn refresh_blocked(w: &mut World) {
+    w.needs.retain_mut(|need| {
+        if need.kind != NeedKind::Blocked {
+            return true;
+        }
+        let host = need.argv.last().map(String::as_str).unwrap_or_default();
+        let n = attempts(&w.net, &need.project, host);
+        need.detail = if n == 1 { "1 attempt".into() } else { format!("{n} attempts") };
+        n > 0
+    });
 }
 
 impl Sim {
@@ -685,6 +879,10 @@ impl Sim {
         };
         let mut src_rate = vec![0.0f32; sources.len()];
         for (wire, link) in self.links.iter_mut().zip(links.iter_mut()) {
+            if !sources[wire.src].live {
+                link.rate = 0.;
+                continue;
+            }
             if wire.base == 0.0 {
                 continue;
             }
@@ -714,16 +912,21 @@ impl Sim {
             }
         }
         self.block_in -= dt;
+        let mut newly_blocked = false;
         if self.block_in <= 0.0 {
             self.block_in = rng.range(3.5, 9.0);
-            let refused: Vec<usize> = self.links.iter().enumerate().filter(|(_, l)| l.base == 0.0).map(|(i, _)| i).collect();
-            let i = *rng.pick(&refused);
-            links[i].conns += 1;
-            links[i].seen = t;
-            let blocked = event(&sources[self.links[i].src], &dests[self.links[i].dst], Verdict::Blocked, None);
-            blocks.push_front(blocked.clone());
-            blocks.truncate(300);
-            push_event(log, blocked);
+            let refused: Vec<usize> =
+                self.links.iter().enumerate().filter(|(_, l)| l.base == 0.0 && sources[l.src].live).map(|(i, _)| i).collect();
+            if !refused.is_empty() {
+                let i = *rng.pick(&refused);
+                links[i].conns += 1;
+                links[i].seen = t;
+                let blocked = event(&sources[self.links[i].src], &dests[self.links[i].dst], Verdict::Blocked, None);
+                blocks.push_front(blocked.clone());
+                blocks.truncate(300);
+                push_event(log, blocked);
+                newly_blocked = true;
+            }
         }
         let (mut rx, mut tx) = (0.0f32, 0.0f32);
         for (source, rate) in sources.iter_mut().zip(&src_rate) {
@@ -767,7 +970,8 @@ impl Sim {
             }
             w.cpu_hist.push(t, total_cpu);
             w.running_hist.push(t, w.runs.len() as f32);
-            for (i, r) in w.runs.iter_mut().enumerate() {
+            for r in &mut w.runs {
+                let Some(i) = w.net.sources.iter().position(|s| s.run == r.id) else { continue };
                 r.load.push(t, self.src_rate.get(i).copied().unwrap_or(0.0));
             }
             for p in &mut w.providers {
@@ -795,7 +999,8 @@ impl Sim {
                     p.busy = !p.busy;
                 }
             }
-            self.timers[i] -= dt;
+            let Some(slot) = w.net.sources.iter().position(|s| s.run == w.runs[i].id) else { continue };
+            self.timers[slot] -= dt;
             let step = w.runs[i].step.clone();
             if rng.chance(0.07) {
                 w.runs[i].last = match step.as_str() {
@@ -804,9 +1009,9 @@ impl Sim {
                     _ => rng.pick(work_lines(&w.runs[i].project)).to_string(),
                 };
             }
-            if self.timers[i] > 0.0 || w.runs[i].kind == RunKind::Editor {
-                if w.runs[i].kind == RunKind::Editor && self.timers[i] <= 0.0 {
-                    self.timers[i] = rng.range(20.0, 45.0);
+            if self.timers[slot] > 0.0 || w.runs[i].kind == RunKind::Editor {
+                if w.runs[i].kind == RunKind::Editor && self.timers[slot] <= 0.0 {
+                    self.timers[slot] = rng.range(20.0, 45.0);
                     let turn: u32 = step.trim_start_matches("turn ").parse().unwrap_or(14);
                     w.runs[i].step = format!("turn {}", turn + 1);
                 }
@@ -818,25 +1023,25 @@ impl Sim {
                 "work" => {
                     w.runs[i].step = "gate".into();
                     w.runs[i].last = GATE[0].into();
-                    self.timers[i] = rng.range(7.0, 12.0);
+                    self.timers[slot] = rng.range(7.0, 12.0);
                     tick_subtask(w, &project, &title, false);
                 }
                 "gate" => {
                     w.runs[i].step = "review".into();
                     w.runs[i].last = REVIEW[0].into();
-                    self.timers[i] = rng.range(7.0, 11.0);
+                    self.timers[slot] = rng.range(7.0, 11.0);
                     tick_subtask(w, &project, &title, false);
                 }
                 _ => {
                     // Review passed: the commit lands and the loop takes the next task.
                     tick_subtask(w, &project, &title, true);
                     let tag = sha(rng);
-                    if w.runs[i].kind == RunKind::Loop {
-                        if let Some(branch) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut()) {
-                            branch.ahead.insert(0, Ahead { sha: tag.clone(), subject: title.clone(), signed: project != "dispatch", at: wall });
-                            // The oldest ones count as pushed, so the list stays short.
-                            branch.ahead.truncate(8);
-                        }
+                    if w.runs[i].kind == RunKind::Loop
+                        && let Some(branch) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut())
+                    {
+                        branch.ahead.insert(0, Ahead { sha: tag.clone(), subject: title.clone(), signed: project != "dispatch", at: wall });
+                        // The oldest ones count as pushed, so the list stays short.
+                        branch.ahead.truncate(8);
                     }
                     w.shipped.insert(0, shipped(&project, &title, &tag, wall));
                     w.shipped.truncate(120);
@@ -855,7 +1060,7 @@ impl Sim {
                             *n += 3;
                         }
                     }
-                    self.timers[i] = rng.range(26.0, 48.0);
+                    self.timers[slot] = rng.range(26.0, 48.0);
                 }
             }
         }
@@ -874,8 +1079,14 @@ impl Sim {
                 self.need_in = rng.range(35.0, 55.0);
             } else if self.need_in <= 0.0 {
                 let tag = sha(rng);
-                branch.ahead.insert(0, Ahead { sha: tag, subject: TODO_POOL[self.commits as usize % TODO_POOL.len()].into(), signed: false, at: wall });
+                branch.ahead.insert(
+                    0,
+                    Ahead { sha: tag, subject: TODO_POOL[self.commits as usize % TODO_POOL.len()].into(), signed: false, at: wall },
+                );
             }
+        }
+        if newly_blocked {
+            refresh_blocked(w);
         }
         unsigned_needs(w, wall);
         land_rounds(w, t, wall);
@@ -921,6 +1132,7 @@ fn tick_subtask(w: &mut World, project: &str, title: &str, all: bool) {
     let name = p.name.clone();
     if let Some(t) = p.tasks.iter_mut().find(|t| t.title == title && t.state == TaskState::InProgress) {
         t.done = if all { t.total } else { (t.done + 1).min(t.total.saturating_sub(1)) };
+        t.more.changed = Some(SystemTime::now());
         t.docs = Some(docs_for(t, &name));
     }
 }
@@ -933,30 +1145,37 @@ fn finish_task(w: &mut World, project: &str, title: &str) -> Option<String> {
     let worker = t.worker.take();
     t.state = TaskState::Done;
     t.done = t.total;
+    t.more.changed = Some(SystemTime::now());
     t.docs = Some(docs_for(&t, &name));
     let at = p.tasks.iter().position(|t| t.state == TaskState::Done).unwrap_or(p.tasks.len());
     p.tasks.insert(at, t);
     p.counts[3] += 1;
-    recount(p);
+    p.recount();
     worker
 }
 
 fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng) -> String {
     // A title open in another project is skipped, so the board of every
     // project never shows the same card twice.
-    let elsewhere: Vec<String> = w.projects.iter().filter(|p| p.name != project).flat_map(|p| p.tasks.iter().filter(|t| t.state != TaskState::Done).map(|t| t.title.clone())).collect();
+    let elsewhere: Vec<String> = w
+        .projects
+        .iter()
+        .filter(|p| p.name != project)
+        .flat_map(|p| p.tasks.iter().filter(|t| t.state != TaskState::Done).map(|t| t.title.clone()))
+        .collect();
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return String::new() };
     let name = p.name.clone();
     if p.tasks.iter().filter(|t| t.state == TaskState::Todo && t.waits.is_none()).count() < 2 {
         // File the next unused title. Once every title has been used, an old
         // finished one is filed again, so the simulation never runs dry.
         let start = rng.below(TODO_POOL.len());
-        let pool = (0..TODO_POOL.len()).map(|i| TODO_POOL[(start + i) % TODO_POOL.len()]).filter(|title| !elsewhere.iter().any(|t| t == title));
+        let pool =
+            (0..TODO_POOL.len()).map(|i| TODO_POOL[(start + i) % TODO_POOL.len()]).filter(|title| !elsewhere.iter().any(|t| t == title));
         let fresh = pool.clone().find(|title| !p.tasks.iter().any(|t| t.title == *title));
         let title = fresh.or_else(|| pool.clone().find(|title| p.tasks.iter().any(|t| t.title == *title && t.state == TaskState::Done)));
         if let Some(title) = title {
             p.tasks.retain(|t| t.title != title);
-            let mut t = task("2026-12-09", title, TaskState::Todo, 0, 2 + rng.below(3) as u32);
+            let mut t = task(&day_ago(0), title, TaskState::Todo, 0, 2 + rng.below(3) as u32);
             t.docs = Some(docs_for(&t, &name));
             t.path = format!("~/Projects/{name}/.agent/tasks/{}", t.id);
             let at = p.tasks.iter().position(|t| t.state == TaskState::Done).unwrap_or(p.tasks.len());
@@ -972,18 +1191,14 @@ fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng
         Some(t) => {
             t.state = TaskState::InProgress;
             t.worker = worker;
+            t.more.changed = Some(SystemTime::now());
             t.done = 0;
+            t.docs = Some(docs_for(t, &name));
             t.title.clone()
         }
         None => String::new(),
     };
-    if let Some(t) = p.tasks.iter().find(|t| t.title == title) {
-        let docs = docs_for(t, &name);
-        if let Some(t) = p.tasks.iter_mut().find(|t| t.title == title) {
-            t.docs = Some(docs);
-        }
-    }
-    recount(p);
+    p.recount();
     title
 }
 
@@ -992,16 +1207,23 @@ pub fn spawn(shared: Arc<Shared>) {
         let mut rng = Rng(0x9E3779B97F4A7C15);
         let (world, links) = seed(&mut rng);
         let runs = world.runs.len();
-        let mut sim = Sim { rng, links, src_rate: Vec::new(), timers: vec![19.0, 33.0, 41.0, 6.0, 12.0][..runs].to_vec(), block_in: 2.0, need_in: 18.0, sample_in: 0.0, commits: 0 };
+        let mut sim = Sim {
+            rng,
+            links,
+            src_rate: Vec::new(),
+            timers: vec![19.0, 33.0, 41.0, 6.0, 12.0][..runs].to_vec(),
+            block_in: 2.0,
+            need_in: 18.0,
+            sample_in: 0.0,
+            commits: 0,
+        };
         let dt = 0.2f32;
         let mut world = world;
         let start = now();
         for i in (1..=600).rev() {
             sim.step(&mut world, dt, start - i as f64 * dt as f64);
         }
-        if let Ok(mut w) = shared.world.lock() {
-            *w = world;
-        }
+        shared.update(|w| *w = world);
         loop {
             if !shared.is_active() {
                 std::thread::sleep(Duration::from_millis(250));
@@ -1213,7 +1435,16 @@ pub fn diff_for(project: &str, sha: &str) -> String {
 
 fn shipped(project: &str, subject: &str, sha: &str, at: SystemTime) -> Shipped {
     let diff = parse_diff(&diff_for(project, sha), usize::MAX);
-    Shipped { sha: sha.to_string(), project: project.to_string(), at, subject: subject.to_string(), task: format!("2026-12-09-{}", slug(subject)), files: diff.files, added: diff.added, removed: diff.removed }
+    Shipped {
+        sha: sha.to_string(),
+        project: project.to_string(),
+        at,
+        subject: subject.to_string(),
+        task: format!("{}-{}", iso_day(local_day(at)), slug(subject)),
+        files: diff.files,
+        added: diff.added,
+        removed: diff.removed,
+    }
 }
 
 /// What answering a decision does in the simulated world: the task goes back
@@ -1228,9 +1459,9 @@ pub fn answer(w: &mut World, project: &str, id: &str, text: &str) {
                 docs.state = format!("Status: todo\nAnswer: {text}\nNext action: continue with the answer above");
             }
         }
-        recount(p);
+        p.recount();
     }
-    w.needs.retain(|n| n.task.as_deref() != Some(id));
+    w.needs.retain(|n| !(n.project == project && n.task.as_deref() == Some(id)));
 }
 
 // ---- landing work ----
@@ -1248,8 +1479,8 @@ fn fork_commits(f: &Fork) -> Vec<String> {
 /// What `coop tasks add` does in the simulated world: one more task in the
 /// project's todo, with the text the real command would write. Returns its id.
 pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {
-    let title = argv.get(3).cloned().unwrap_or_default();
-    let mut t = task("2026-12-09", &title, TaskState::Todo, 0, 0);
+    let title = argv.get(3).map(|s| s.trim().to_string()).unwrap_or_default();
+    let mut t = task(&day_ago(0), &title, TaskState::Todo, 0, 0);
     let (mut context, mut acceptance, mut approach, mut subtasks) = (Vec::new(), Vec::new(), Vec::new(), String::new());
     let mut args = argv.iter().skip(4);
     while let (Some(flag), Some(value)) = (args.next(), args.next()) {
@@ -1264,21 +1495,32 @@ pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {
             _ => {}
         }
     }
+    t.subtasks = subtasks.lines().filter_map(|s| s.strip_prefix("- [ ] ").map(|s| (false, s.to_string()))).collect();
     t.docs = Some(TaskDocs {
-        task: format!("# {title}\n\n**Context:** {}\n\n**Acceptance criteria:** {}\n\n**Approach:** {}\n\n## Subtasks\n\n{subtasks}", context.join("\n\n"), acceptance.join("\n\n"), approach.join("\n\n")),
-        state: "Status: todo\nNext action: start with the first comment".into(),
+        task: format!(
+            "# {title}\n\n**Context:** {}\n\n**Acceptance criteria:** {}\n\n**Approach:** {}\n\n## Subtasks\n\n{subtasks}",
+            context.join("\n\n"),
+            acceptance.join("\n\n"),
+            approach.join("\n\n")
+        ),
+        state: String::new(),
         decision: String::new(),
         log: String::new(),
         shots: Vec::new(),
         files: Vec::new(),
     });
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return String::new() };
+    t.id = t.id.trim_end_matches('-').to_owned();
+    let base = t.id.clone();
+    let mut n = 1;
+    while p.find_task(&t.id).is_some() {
+        n += 1;
+        t.id = format!("{base}-{n}");
+    }
     t.path = format!("~/Projects/{project}/.agent/tasks/{}", t.id);
     let id = t.id.clone();
-    if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
-        p.tasks.retain(|old| old.id != id);
-        p.tasks.insert(0, t);
-        recount(p);
-    }
+    p.tasks.insert(0, t);
+    p.recount();
     id
 }
 
@@ -1303,7 +1545,8 @@ pub fn request_changes(w: &mut World, project: &str, fork: &str, lines: Vec<(Str
 /// was commented on carries a note, so it reads as changed.
 fn fork_diff(w: &World, project: &str, name: &str) -> String {
     let text = diff_for(project, &format!("fork-{name}"));
-    let asked: Vec<&(String, String)> = w.rounds.iter().filter(|r| r.landed && r.project == project && r.fork == name).flat_map(|r| &r.lines).collect();
+    let asked: Vec<&(String, String)> =
+        w.rounds.iter().filter(|r| r.landed && r.project == project && r.fork == name).flat_map(|r| &r.lines).collect();
     if asked.is_empty() {
         return text;
     }
@@ -1324,20 +1567,36 @@ fn fork_diff(w: &World, project: &str, name: &str) -> String {
 }
 
 fn land_rounds(w: &mut World, t: f64, wall: SystemTime) {
-    let due: Vec<(String, String)> = w.rounds.iter().filter(|r| !r.landed && t >= r.due).map(|r| (r.project.clone(), r.fork.clone())).collect();
+    let due: Vec<(String, String)> =
+        w.rounds.iter().filter(|r| !r.landed && t >= r.due).map(|r| (r.project.clone(), r.fork.clone())).collect();
     for (project, fork) in due {
         for r in w.rounds.iter_mut().filter(|r| r.project == project && r.fork == fork) {
             r.landed = true;
         }
         let diff = parse_diff(&fork_diff(w, &project, &fork), usize::MAX);
-        let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == fork)) else { continue };
+        let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == fork)) else {
+            continue;
+        };
         f.running = false;
         f.candidate = true;
         f.state = "idle".into();
         f.updated = "just now".into();
         f.added = diff.added;
         f.removed = diff.removed;
-        w.needs.insert(0, Need { kind: NeedKind::Review, title: format!("Fork {fork} answered your comments"), project: project.clone(), detail: "1 new commit · review it again".into(), since: Some(wall), action: "Review", argv: vec!["coop".into(), "fork".into(), "review".into(), fork.clone()], task: None, fork: Some(fork.clone()) });
+        w.needs.insert(
+            0,
+            Need {
+                kind: NeedKind::Review,
+                title: format!("Fork {fork} answered your comments"),
+                project: project.clone(),
+                detail: "1 new commit · review it again".into(),
+                since: Some(wall),
+                action: "Review",
+                argv: vec!["coop".into(), "fork".into(), "review".into(), fork.clone()],
+                task: None,
+                fork: Some(fork.clone()),
+            },
+        );
     }
 }
 
@@ -1349,7 +1608,13 @@ pub fn review_text(w: &World, project: &str, name: &str) -> String {
     let commits = subjects.len();
     let answered = w.rounds.iter().filter(|r| r.landed && r.project == project && r.fork == name).count();
     let total = commits + answered;
-    let mut out = format!("Changes in fork {name}\n  Into: main\n  {total} {} · {} files · +{} −{}\n\nCommits\n", if total == 1 { "commit" } else { "commits" }, diff.files, diff.added, diff.removed);
+    let mut out = format!(
+        "Changes in fork {name}\n  Into: main\n  {total} {} · {} files · +{} −{}\n\nCommits\n",
+        if total == 1 { "commit" } else { "commits" },
+        diff.files,
+        diff.added,
+        diff.removed
+    );
     for i in 0..answered {
         let id = name.bytes().fold(i as u32 * 104729 + 91, |acc, b| acc.wrapping_mul(137).wrapping_add(b as u32));
         out.push_str(&format!("  {:08x} Address review comments\n", id));
@@ -1412,9 +1677,17 @@ pub fn op_script(w: &World, kind: OpKind, project: &str, target: &str, projects:
                 }
                 lines.push((400, format!("  Pushing {} to {}", commits(count), b.upstream)));
                 lines.push((900, format!("  To github.com:acme/{name}.git")));
-                let (old, new) = (b.ahead.last().map(|c| c.sha.clone()).unwrap_or_default(), b.ahead.first().map(|c| c.sha.clone()).unwrap_or_default());
+                let (old, new) =
+                    (b.ahead.last().map(|c| c.sha.clone()).unwrap_or_default(), b.ahead.first().map(|c| c.sha.clone()).unwrap_or_default());
                 lines.push((300, format!("     {}..{}  {} -> {}", &old[..old.len().min(7)], &new[..new.len().min(7)], b.name, b.name)));
-                lines.push((200, format!("  ✓ {} on {}", if count == 1 { "1 commit is".to_string() } else { format!("{count} commits are") }, b.upstream)));
+                lines.push((
+                    200,
+                    format!(
+                        "  ✓ {} on {}",
+                        if count == 1 { "1 commit is".to_string() } else { format!("{count} commits are") },
+                        b.upstream
+                    ),
+                ));
             }
         }
     }
@@ -1458,7 +1731,19 @@ pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projec
                 if let Some(branch) = p.branch.as_mut() {
                     branch.ahead.insert(0, Ahead { sha: sha.clone(), subject: subject.clone(), signed: true, at: now });
                 }
-                w.shipped.insert(0, Shipped { sha: sha.clone(), project: project.to_string(), at: now, subject: subject.clone(), task: format!("2026-12-09-{}", slug(subject)), files: review.diff.files, added: review.diff.added, removed: review.diff.removed });
+                w.shipped.insert(
+                    0,
+                    Shipped {
+                        sha: sha.clone(),
+                        project: project.to_string(),
+                        at: now,
+                        subject: subject.clone(),
+                        task: format!("{}-{}", iso_day(local_day(now)), slug(subject)),
+                        files: review.diff.files,
+                        added: review.diff.added,
+                        removed: review.diff.removed,
+                    },
+                );
             }
             w.needs.retain(|n| !(n.project == project && n.fork.as_deref() == Some(target)));
         }
@@ -1491,7 +1776,7 @@ fn sim_box(name: &str, group: &str, role: &str, cpu: f32, gb: f32, ix: usize, pi
         session_fork: String::new(),
         label: role.strip_prefix("service: ").unwrap_or(name).to_string(),
         agent: String::new(),
-        exec: None,
+        exec: (role == "agent box").then(|| name.to_string()),
         net: None,
         name: name.to_string(),
         group: group.to_string(),
@@ -1530,7 +1815,7 @@ pub fn services(w: &mut World, project: &str, up: bool) {
 
 /// The end of a simulated container's log.
 pub fn log_lines(container: &str, role: &str) -> Vec<String> {
-    let t = |i: usize| format!("2026-12-09 14:{:02}:{:02}", 30 + i / 6, (i * 10) % 60);
+    let t = |i: usize| format!("{} 14:{:02}:{:02}", day_ago(0), 30 + i / 6, (i * 10) % 60);
     let line = |i: usize| -> String {
         if role.contains("postgres") {
             match i % 4 {
@@ -1562,7 +1847,36 @@ pub fn log_lines(container: &str, role: &str) -> Vec<String> {
 
 /// `coop fork stop` in the simulated world: the fork's agent goes away and
 /// its work stays.
+pub fn stop_run(w: &mut World, project: &str, name: &str) {
+    let Some(index) = w.runs.iter().position(|r| r.project == project && r.name == name) else { return };
+    let run = w.runs.remove(index);
+    if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
+        for t in p.tasks.iter_mut().filter(|t| {
+            t.state == TaskState::InProgress
+                && t.worker.as_deref().and_then(|s| s.split_once(" · ")).is_some_and(|(_, session)| session == name)
+        }) {
+            t.worker = None;
+        }
+    }
+    w.boxes.retain(|b| b.run.as_deref() != Some(&run.id));
+    for r in &mut w.net.runs {
+        if r.id == run.id {
+            r.live = false;
+        }
+    }
+    for (i, source) in w.net.sources.iter_mut().enumerate() {
+        if source.run == run.id {
+            source.live = false;
+            for link in w.net.links.iter_mut().filter(|l| l.src == i) {
+                link.rate = 0.;
+            }
+        }
+    }
+    refresh_blocked(w);
+}
+
 pub fn stop_fork(w: &mut World, project: &str, name: &str) {
+    stop_run(w, project, &format!("fork {name}"));
     if let Some(f) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.forks.iter_mut().find(|f| f.name == name)) {
         f.running = false;
         f.state = "idle".into();
@@ -1573,22 +1887,32 @@ pub fn stop_fork(w: &mut World, project: &str, name: &str) {
 /// `coop fork rm --force` in the simulated world: the fork and its work go,
 /// and the tasks it had not finished return to the project's queue.
 pub fn discard_fork(w: &mut World, project: &str, name: &str) {
+    stop_fork(w, project, name);
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
     let Some(i) = p.forks.iter().position(|f| f.name == name) else { return };
-    let fork = p.forks.remove(i);
-    p.counts[0] += fork.todo + fork.in_progress + fork.blocked;
+    p.forks.remove(i);
+    w.needs.retain(|n| !(n.project == project && n.fork.as_deref() == Some(name)));
     w.rounds.retain(|r| !(r.project == project && r.fork == name));
 }
 
 // ---- a fork's tasks, its loop log and its checks ----
 
+type ForkPlan = (&'static str, &'static [(&'static str, &'static [&'static str])]);
+
 /// The tasks each simulated fork was given, oldest first, each with its
 /// subtasks. The first `done` are finished; a running fork works on the next.
-const FORK_TASKS: &[(&str, &[(&str, &[&str])])] = &[
+const FORK_TASKS: &[ForkPlan] = &[
     (
         "quota",
         &[
-            ("Return 429 with Retry-After over quota", &["Add quota.ErrExceeded and map it to 429", "Take Retry-After from the bucket's refill time", "Cover the over-quota path in the API test"]),
+            (
+                "Return 429 with Retry-After over quota",
+                &[
+                    "Add quota.ErrExceeded and map it to 429",
+                    "Take Retry-After from the bucket's refill time",
+                    "Cover the over-quota path in the API test",
+                ],
+            ),
             ("Cover the quota error path", &["Test a burst that empties the bucket", "Test the header when the wait is under a second"]),
             ("Document the retry behavior", &["Describe 429 and Retry-After in docs/api.md", "Add a CHANGELOG line"]),
         ],
@@ -1598,12 +1922,39 @@ const FORK_TASKS: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("Index tags as exact terms", &["Stop splitting a tag at its dash", "Reindex the tag field"]),
             ("Return an empty page past the last result", &["Return 200 with no rows", "Cover the page after the last"]),
-            ("Escape reserved characters in the query", &["Escape the reserved set before parsing", "Cover a query that is only punctuation"]),
-            ("Move search indexing to a background job", &["Add the indexing queue and its worker", "Enqueue on write and not inline", "Retry a failed index job with backoff", "Drain the queue on shutdown", "Report queue depth on /metrics"]),
+            (
+                "Escape reserved characters in the query",
+                &["Escape the reserved set before parsing", "Cover a query that is only punctuation"],
+            ),
+            (
+                "Move search indexing to a background job",
+                &[
+                    "Add the indexing queue and its worker",
+                    "Enqueue on write and not inline",
+                    "Retry a failed index job with backoff",
+                    "Drain the queue on shutdown",
+                    "Report queue depth on /metrics",
+                ],
+            ),
         ],
     ),
-    ("csv-export", &[("Export invoices as CSV", &["Stream rows and do not build the file in memory", "Name the columns in the first row"]), ("Quote fields that contain a comma", &["Quote and double the quotes inside", "Cover a customer name with a comma"])]),
-    ("calendar", &[("Show the week view", &["Lay out seven columns", "Mark today"]), ("Keep the selected day across views", &["Hold the day in the URL", "Restore it when the view changes", "Cover a day in another month"])]),
+    (
+        "csv-export",
+        &[
+            ("Export invoices as CSV", &["Stream rows and do not build the file in memory", "Name the columns in the first row"]),
+            ("Quote fields that contain a comma", &["Quote and double the quotes inside", "Cover a customer name with a comma"]),
+        ],
+    ),
+    (
+        "calendar",
+        &[
+            ("Show the week view", &["Lay out seven columns", "Mark today"]),
+            (
+                "Keep the selected day across views",
+                &["Hold the day in the URL", "Restore it when the view changes", "Cover a day in another month"],
+            ),
+        ],
+    ),
     (
         "leases",
         &[
@@ -1611,7 +1962,15 @@ const FORK_TASKS: &[(&str, &[(&str, &[&str])])] = &[
             ("Renew a lease while its job reports progress", &["Renew on each heartbeat", "Cover a job that stops reporting"]),
             ("Refuse a second worker on a held lease", &["Take the lease with a conditional update", "Cover two workers racing"]),
             ("Free a lease when its worker exits", &["Release on clean exit", "Release on a crash, from the supervisor"]),
-            ("Stop a job when its lease expires", &["Cancel the job's context at expiry", "Mark the job as abandoned", "Cover a job that ignores the cancel", "Document the timeout in docs/jobs.md"]),
+            (
+                "Stop a job when its lease expires",
+                &[
+                    "Cancel the job's context at expiry",
+                    "Mark the job as abandoned",
+                    "Cover a job that ignores the cancel",
+                    "Document the timeout in docs/jobs.md",
+                ],
+            ),
         ],
     ),
 ];
@@ -1628,7 +1987,7 @@ fn fork_tasks(name: &str, done: u32, running: bool, failed: bool) -> Vec<ForkTas
         // The task in hand has all but its last step or two ticked.
         let ticked = if finished { steps.len() } else { steps.len().saturating_sub(if failed { 2 } else { 1 }) };
         tasks.push(ForkTask {
-            id: format!("2026-12-0{}-{}", 9 - (i % 4), slug(title)),
+            id: format!("{}-{}", day_ago((i % 4) as usize), slug(title)),
             title: title.to_string(),
             state: if finished { TaskState::Done } else { TaskState::InProgress },
             phase: if finished { "ready".into() } else { String::new() },
@@ -1642,18 +2001,35 @@ fn fork_tasks(name: &str, done: u32, running: bool, failed: bool) -> Vec<ForkTas
 /// uses around them, so the window reads it the way it reads the real thing.
 fn check_lines(project: &str, fork: &str, checks: &[Check], passed: bool, merge: bool) -> Vec<(u64, String)> {
     let module = project;
-    let mut lines = vec![(300, if merge { "Running project checks".to_string() } else { "Checking the changes after rebasing onto main".to_string() })];
+    let mut lines =
+        vec![(300, if merge { "Running project checks".to_string() } else { "Checking the changes after rebasing onto main".to_string() })];
     for (i, check) in checks.iter().enumerate() {
         let last = i + 1 == checks.len();
-        lines.push((500, if check.name.is_empty() { format!("  Running: {}", check.command) } else { format!("  Running {}: {}", check.name, check.command) }));
+        lines.push((
+            500,
+            if check.name.is_empty() {
+                format!("  Running: {}", check.command)
+            } else {
+                format!("  Running {}: {}", check.name, check.command)
+            },
+        ));
         if project == "orbit-web" {
-            lines.extend([(600, "> orbit-web@2.14.0 check".to_string()), (500, "> tsc --noEmit && vitest run".to_string()), (900, " ✓ src/components/FilterBar.test.tsx (6 tests) 48ms".to_string()), (500, " ✓ src/routes/calendar.test.tsx (11 tests) 132ms".to_string()), (400, " Test Files  2 passed (2)".to_string())]);
+            lines.extend([
+                (600, "> orbit-web@2.14.0 check".to_string()),
+                (500, "> tsc --noEmit && vitest run".to_string()),
+                (900, " ✓ src/components/FilterBar.test.tsx (6 tests) 48ms".to_string()),
+                (500, " ✓ src/routes/calendar.test.tsx (11 tests) 132ms".to_string()),
+                (400, " Test Files  2 passed (2)".to_string()),
+            ]);
         } else if !last {
             lines.extend([(700, format!("{} ./...", check.command.trim_start_matches("make "))), (500, "0 issues.".to_string())]);
         } else {
             lines.extend([(900, "go test -race ./...".to_string()), (800, format!("ok  \t{module}/internal/api\t1.204s"))]);
             if passed {
-                lines.extend([(500, format!("ok  \t{module}/internal/quota\t0.611s")), (600, format!("ok  \t{module}/internal/webhook\t2.038s"))]);
+                lines.extend([
+                    (500, format!("ok  \t{module}/internal/quota\t0.611s")),
+                    (600, format!("ok  \t{module}/internal/webhook\t2.038s")),
+                ]);
             } else {
                 lines.extend([
                     (500, "--- FAIL: TestExportQuotesComma (0.01s)".to_string()),
@@ -1666,7 +2042,14 @@ fn check_lines(project: &str, fork: &str, checks: &[Check], passed: bool, merge:
             }
         }
         if !check.name.is_empty() {
-            lines.push((200, if passed || !last { format!("  ✓ {} passed in {}s", check.name, 3 + i * 11) } else { format!("  ✗ {} failed in 41s, exit code 2", check.name) }));
+            lines.push((
+                200,
+                if passed || !last {
+                    format!("  ✓ {} passed in {}s", check.name, 3 + i * 11)
+                } else {
+                    format!("  ✗ {} failed in 41s, exit code 2", check.name)
+                },
+            ));
         }
     }
     if !merge {
@@ -1696,7 +2079,8 @@ pub fn demo_checks(project: &str) -> Vec<Check> {
 
 /// The check runs the simulated world starts with: one that passed and one
 /// that failed, each as (project, fork, passed, minutes ago, seconds it took).
-pub const SEEDED_CHECKS: &[(&str, &str, bool, u64, f64)] = &[("atlas-api", "quota", true, 38, 72.0), ("ledger", "csv-export", false, 104, 41.0)];
+pub const SEEDED_CHECKS: &[(&str, &str, bool, u64, f64)] =
+    &[("atlas-api", "quota", true, 38, 72.0), ("ledger", "csv-export", false, 104, 41.0)];
 
 /// What a seeded check run printed.
 pub fn seeded_check_lines(project: &str, fork: &str, passed: bool) -> Vec<String> {
@@ -1757,7 +2141,10 @@ const LABELS: &[&str] = &["api", "bug", "billing", "ux", "infra", "docs", "perf"
 
 /// Simulated ideas for the backlog lane, per project.
 const IDEAS: &[(&str, &[&str])] = &[
-    ("atlas-api", &["Let customers rotate API keys on a schedule", "Move rate limits to a sliding window", "Offer webhooks for quota events"]),
+    (
+        "atlas-api",
+        &["Let customers rotate API keys on a schedule", "Move rate limits to a sliding window", "Offer webhooks for quota events"],
+    ),
     ("ledger", &["Support invoices in more than one currency", "Archive closed periods to cold storage"]),
     ("orbit-web", &["Offline drafts for the editor"]),
     ("dispatch", &["Priority lanes per tenant", "Replay a dead-lettered job from the dashboard"]),
@@ -1800,41 +2187,47 @@ fn enrich(projects: &mut [Project]) {
         }
         if let Some((_, ideas)) = IDEAS.iter().find(|(name, _)| *name == p.name) {
             for (i, title) in ideas.iter().enumerate() {
-                let mut idea = task(&format!("2026-11-{:02}", 28 - i * 6), title, TaskState::Todo, 0, 0);
+                let mut idea = task(&day_ago(11 + i * 6), title, TaskState::Todo, 0, 0);
                 idea.more.backlog = true;
                 idea.more.labels = vec![LABELS[(i * 2 + p.name.len()) % LABELS.len()].to_string()];
-                idea.docs = Some(TaskDocs { task: format!("# {title}\n\n## Problem\n\nAn idea that needs a spec before anyone can start. Customers asked for it twice this quarter.\n\n## Open questions\n\n- What is the smallest version worth shipping?\n- Who decides the defaults?\n"), ..Default::default() });
+                idea.docs = Some(TaskDocs {
+                    task: format!(
+                        "# {title}\n\n## Problem\n\nAn idea that needs a spec before anyone can start. Customers asked for it twice this quarter.\n\n## Open questions\n\n- What is the smallest version worth shipping?\n- Who decides the defaults?\n"
+                    ),
+                    ..Default::default()
+                });
                 p.backlog.push(idea);
             }
         }
     }
     // One task nobody works on any more, to show what stuck looks like.
     if let Some(p) = projects.iter_mut().find(|p| p.name == "orbit-web") {
-        let mut stuck = task("2026-12-08", "Debounce the search box", TaskState::InProgress, 2, 4);
+        let mut stuck = task(&day_ago(1), "Debounce the search box", TaskState::InProgress, 2, 4);
         stuck.more.changed = Some(ago(5 * 3600 + 900));
         stuck.more.labels = vec!["ux".into()];
         stuck.more.cost = Some(1.84);
-        stuck.docs = Some(TaskDocs { log: "- Wrote the failing test.\n- Added the debounce hook.\n".into(), ..docs_for(&stuck, "orbit-web") });
+        stuck.docs =
+            Some(TaskDocs { log: "- Wrote the failing test.\n- Added the debounce hook.\n".into(), ..docs_for(&stuck, "orbit-web") });
         p.tasks.insert(0, stuck);
-        recount(p);
+        p.recount();
     }
     // Queued work that waits on other work: on the task under way, on one queued behind it, and
     // on one that waits for a person.
     if let Some(p) = projects.iter_mut().find(|p| p.name == "atlas-api") {
         let first = |p: &Project, state| p.tasks.iter().find(|t| t.state == state).map(|t| t.id.clone());
         let (running, blocked) = (first(p, TaskState::InProgress), first(p, TaskState::Blocked));
-        let mut sign = task("2026-12-09", "Sign webhook payloads with a rotating key", TaskState::Todo, 0, 3);
+        let mut sign = task(&day_ago(0), "Sign webhook payloads with a rotating key", TaskState::Todo, 0, 3);
         sign.more.waits_on = running;
-        let mut document = task("2026-12-10", "Document the webhook signature", TaskState::Todo, 0, 2);
+        let mut document = task(&day_ago(0), "Document the webhook signature", TaskState::Todo, 0, 2);
         document.more.waits_on = Some(sign.id.clone());
-        let mut rotate = task("2026-12-08", "Rotate API keys without downtime", TaskState::Todo, 0, 4);
+        let mut rotate = task(&day_ago(1), "Rotate API keys without downtime", TaskState::Todo, 0, 4);
         rotate.more.waits_on = blocked;
         for mut t in [sign, document, rotate] {
             t.waits = Some("on another task".into());
             t.docs = Some(docs_for(&t, "atlas-api"));
             p.tasks.push(t);
         }
-        recount(p);
+        p.recount();
     }
 }
 
@@ -1844,9 +2237,10 @@ pub fn promote(w: &mut World, project: &str, id: &str) {
     let Some(i) = p.backlog.iter().position(|t| t.id == id) else { return };
     let mut t = p.backlog.remove(i);
     t.more.backlog = false;
+    t.more.changed = Some(SystemTime::now());
     t.docs = Some(docs_for(&t, project));
     p.tasks.insert(0, t);
-    recount(p);
+    p.recount();
 }
 
 /// What "run this task" does in the simulated world: an agent claims it.
@@ -1855,8 +2249,9 @@ pub fn run_task(w: &mut World, project: &str, id: &str, target: &str) {
     let Some(t) = p.tasks.iter_mut().find(|t| t.id == id) else { return };
     t.state = TaskState::InProgress;
     t.worker = Some(format!("{} · fork", agent_of(target)));
+    t.docs = Some(docs_for(t, project));
     t.more.changed = Some(SystemTime::now());
-    recount(p);
+    p.recount();
 }
 
 /// What `coop approve --json` would print for a project's waiting request.
@@ -1898,9 +2293,28 @@ pub fn park(w: &mut World, project: &str, id: &str) {
     let Some(i) = p.tasks.iter().position(|t| t.id == id && matches!(t.state, TaskState::Todo | TaskState::Blocked)) else { return };
     let mut t = p.tasks.remove(i);
     t.more.backlog = true;
+    t.more.changed = Some(SystemTime::now());
     t.state = TaskState::Todo;
     t.needs_answer = false;
+    t.docs = Some(docs_for(&t, project));
     p.backlog.insert(0, t);
-    recount(p);
+    p.recount();
     w.needs.retain(|n| !(n.project == project && n.task.as_deref() == Some(id)));
+}
+
+#[test]
+fn filing_and_moving_same_title_keeps_each_tasks_content() {
+    let mut world = World { projects: vec![Project { name: "qa".into(), ..Default::default() }], ..Default::default() };
+    let args = words("coop tasks add Example --context Unique --subtask First");
+    let first = add_task(&mut world, "qa", &args);
+    park(&mut world, "qa", &first);
+    let second = add_task(&mut world, "qa", &args);
+    assert_ne!(first, second);
+    promote(&mut world, "qa", &first);
+    run_task(&mut world, "qa", &first, "codex");
+    tick_subtask(&mut world, "qa", "Example", true);
+    let project = &world.projects[0];
+    let text = &project.find_task(&first).unwrap().docs.as_ref().unwrap().task;
+    assert!(text.contains("Unique") && text.contains("[x] First"));
+    assert_eq!(project.counts, [1, 1, 0, 0]);
 }

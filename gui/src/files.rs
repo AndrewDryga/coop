@@ -1,0 +1,114 @@
+//! File writes shared by the task form, conversation composers and project brief.
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Component, Path, PathBuf};
+
+/// Only descend into real directories below the selected checkout. In particular, a
+/// project-supplied link in the working state must never redirect a write.
+pub fn folder(root: &str, path: &Path) -> io::Result<PathBuf> {
+    let mut at = PathBuf::from(root);
+    let invalid = || io::Error::other("expected a folder inside the selected project");
+    let relative = path.strip_prefix(&at).map_err(|_| invalid())?;
+    if !at.symlink_metadata()?.is_dir() {
+        return Err(invalid());
+    }
+    for part in relative.components() {
+        let Component::Normal(name) = part else {
+            return Err(invalid());
+        };
+        at.push(name);
+        match fs::create_dir(&at) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        if !at.symlink_metadata()?.is_dir() {
+            return Err(invalid());
+        }
+    }
+    Ok(at)
+}
+
+/// Reserve before copying. Files from different folders often have the same basename.
+pub fn attach(dir: &Path, name: &str, mut source: impl Read) -> io::Result<PathBuf> {
+    let file = Path::new(name);
+    if file.file_name().and_then(|n| n.to_str()) != Some(name) {
+        return Err(io::Error::other("invalid attachment name"));
+    }
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = file.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+    for n in 1..=10000 {
+        let path = if n == 1 { dir.join(file) } else { dir.join(format!("{stem}-{n}{ext}")) };
+        let mut out = match File::create_new(&path) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            result => result?,
+        };
+        if let Err(e) = io::copy(&mut source, &mut out) {
+            let _ = fs::remove_file(&path);
+            return Err(e);
+        }
+        return Ok(path);
+    }
+    Err(io::Error::other("too many attachments with this name"))
+}
+
+pub fn copy(dir: &Path, source: &Path) -> io::Result<PathBuf> {
+    let name = source.file_name().unwrap_or_default().to_string_lossy();
+    attach(dir, &name, File::open(source)?)
+}
+
+/// Do not truncate a previous snapshot or follow an existing link on a failed update.
+pub fn replace(path: &Path, text: &str) -> io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_file_name(format!(".coop-gui-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
+    let mut file = File::create_new(&tmp)?;
+    let result = file.write_all(text.as_bytes()).and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+pub fn attach_task_files(root: &str, path: Option<&str>, files: &[PathBuf]) -> io::Result<()> {
+    let path = Path::new(path.ok_or_else(|| io::Error::other("missing task folder"))?);
+    let parent = path.parent().filter(|_| path.ends_with("task.md")).unwrap_or(path);
+    let task = folder(root, parent)?;
+    let file = task.join("task.md");
+    if !file.symlink_metadata()?.is_file() {
+        return Err(io::Error::other("invalid task file"));
+    }
+    let mut listed = Vec::new();
+    let copied = files.iter().try_for_each(|f| {
+        let sub = if crate::model::is_image(&f.to_string_lossy()) { "screenshots" } else { "artifacts" };
+        let dir = folder(root, &task.join(sub))?;
+        let saved = copy(&dir, f)?;
+        listed.push(format!("{sub}/{}", saved.file_name().unwrap_or_default().to_string_lossy()));
+        Ok(())
+    });
+    if !listed.is_empty() {
+        let text = fs::read_to_string(&file)?;
+        replace(&file, &crate::model::with_attachments(&text, &listed))?;
+    }
+    copied
+}
+
+#[test]
+fn copies_are_distinct_and_project_links_cannot_redirect_writes() {
+    let root = std::env::temp_dir().join(format!("coop-gui-files-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let dir = folder(root.to_str().unwrap(), &root.join("files")).unwrap();
+    let first = attach(&dir, "shot.png", &b"one"[..]).unwrap();
+    let second = attach(&dir, "shot.png", &b"two"[..]).unwrap();
+    assert_eq!(fs::read(&first).unwrap(), b"one");
+    assert_eq!(fs::read(&second).unwrap(), b"two");
+    assert!(attach(&dir, "../escape", io::empty()).is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&dir, root.join(".agent")).unwrap();
+        assert!(folder(root.to_str().unwrap(), &root.join(".agent/tmp")).is_err());
+        std::os::unix::fs::symlink(&first, dir.join("status")).unwrap();
+        replace(&dir.join("status"), "current").unwrap();
+        assert_eq!(fs::read(first).unwrap(), b"one");
+    }
+    fs::remove_dir_all(root).unwrap();
+}

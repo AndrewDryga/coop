@@ -128,8 +128,11 @@ pub fn sparkline(values: Vec<f32>, color: Hsla) -> impl IntoElement + Styled {
             let span = (max - min).max(1e-6);
             let pad = 3.0;
             let step = (w - pad) / (values.len() - 1) as f32;
-            let pts: Vec<(f32, f32)> =
-                values.iter().enumerate().map(|(i, v)| (x0 + i as f32 * step, y0 + pad + (h - pad * 2.0) * (1.0 - (v - min) / span))).collect();
+            let pts: Vec<(f32, f32)> = values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (x0 + i as f32 * step, y0 + pad + (h - pad * 2.0) * (1.0 - (v - min) / span)))
+                .collect();
             if let Some(p) = area(&pts, y0 + h) {
                 window.paint_path(p, fade(color, 0.22));
             }
@@ -156,7 +159,8 @@ pub fn backdrop(values: Vec<f32>, color: Hsla) -> impl IntoElement + Styled {
                 return;
             }
             let step = w / (values.len() - 1) as f32;
-            let pts: Vec<(f32, f32)> = values.iter().enumerate().map(|(i, v)| (x0 + i as f32 * step, y0 + 1.0 + (h - 2.0) * (1.0 - v / max))).collect();
+            let pts: Vec<(f32, f32)> =
+                values.iter().enumerate().map(|(i, v)| (x0 + i as f32 * step, y0 + 1.0 + (h - 2.0) * (1.0 - v / max))).collect();
             if let Some(p) = area(&pts, y0 + h) {
                 window.paint_path(p, fade(color, 0.16));
             }
@@ -209,7 +213,15 @@ pub struct Mark {
 ///
 /// `place` receives where the chart was drawn, so the page can tell which
 /// mark the pointer is on.
-pub fn time_chart(lines: Vec<Line>, marks: Vec<Mark>, window_s: f64, lag: f64, max: f32, rules: usize, place: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + Styled {
+pub fn time_chart(
+    lines: Vec<Line>,
+    marks: Vec<Mark>,
+    window_s: f64,
+    lag: f64,
+    max: f32,
+    rules: usize,
+    place: Rc<Cell<Bounds<Pixels>>>,
+) -> impl IntoElement + Styled {
     canvas(
         move |bounds, _, _| place.set(bounds),
         move |bounds, _, window, _| {
@@ -251,20 +263,18 @@ pub fn time_chart(lines: Vec<Line>, marks: Vec<Mark>, window_s: f64, lag: f64, m
                         }
                     }
                     // The newest run reaches the right edge while it is fresh.
-                    if end - last_t < gap {
-                        if let Some(&(lx, ly)) = runs.last().and_then(|r| r.last()) {
-                            if lx < x0 + w {
-                                if let Some(run) = runs.last_mut() {
-                                    run.push((x0 + w + 1.0, ly));
-                                }
-                            }
-                        }
+                    if end - last_t < gap
+                        && let Some(&(lx, ly)) = runs.last().and_then(|r| r.last())
+                        && lx < x0 + w
+                        && let Some(run) = runs.last_mut()
+                    {
+                        run.push((x0 + w + 1.0, ly));
                     }
                     for pts in &runs {
-                        if line.fill > 0.0 {
-                            if let Some(p) = area(pts, y0 + h) {
-                                window.paint_path(p, fade(line.color, line.fill));
-                            }
+                        if line.fill > 0.0
+                            && let Some(p) = area(pts, y0 + h)
+                        {
+                            window.paint_path(p, fade(line.color, line.fill));
                         }
                         if let Some(p) = stroke(pts, 1.6) {
                             window.paint_path(p, line.color);
@@ -276,7 +286,8 @@ pub fn time_chart(lines: Vec<Line>, marks: Vec<Mark>, window_s: f64, lag: f64, m
                     if x < x0 || x > x0 + w {
                         continue;
                     }
-                    let mut b = if mark.hot { PathBuilder::stroke(px(1.5)) } else { PathBuilder::stroke(px(1.0)).dash_array(&[px(2.0), px(3.0)]) };
+                    let mut b =
+                        if mark.hot { PathBuilder::stroke(px(1.5)) } else { PathBuilder::stroke(px(1.0)).dash_array(&[px(2.0), px(3.0)]) };
                     b.move_to(pt(x, y0 + 1.0));
                     b.line_to(pt(x, y0 + h - 1.0));
                     if let Ok(p) = b.build() {
@@ -323,9 +334,7 @@ pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled 
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            // The dots move every frame: ask for the next one from the display, which paces frames
-            // evenly where a timer does not.
-            window.request_animation_frame();
+            // The shell already paces this page at 60 Hz while active.
             let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
             let w = f32::from(bounds.size.width);
             let (xs, xe, xd) = (ox + g.x_src, ox + g.x_edge, ox + w - g.right_inset);
@@ -390,7 +399,8 @@ pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled 
                         const DOTS: usize = 4;
                         let speed = 0.17 + 0.05 * l.phase as f64;
                         for k in 0..DOTS {
-                            let lit = if k == 0 { (wgt * 12.0).clamp(0.0, 1.0) } else { (wgt * DOTS as f32 - k as f32 + 0.5).clamp(0.0, 1.0) };
+                            let lit =
+                                if k == 0 { (wgt * 12.0).clamp(0.0, 1.0) } else { (wgt * DOTS as f32 - k as f32 + 0.5).clamp(0.0, 1.0) };
                             if lit <= 0.01 {
                                 continue;
                             }
