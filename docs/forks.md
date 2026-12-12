@@ -547,6 +547,21 @@ before any other loop can take it.
 since its review (run `coop fork <name> --loop -d` to review it again first), and for a blocked
 task, which takes your answer through `coop tasks unblock`.
 
+`coop fork ls` shows the request until the fork has a new reviewed version. While the loop works on
+it, the fork's state reads `working on requested changes`. Then a row says where it stands:
+
+```text
+  api · ready to merge · updated 2 minutes ago
+    Agent: codex
+    Branch: api
+    Tasks: 1 ready to merge
+    Requested changes: answered 2 minutes ago
+```
+
+The row reads `not answered` when the loop stopped before a new reviewed version, and `waiting for
+your decision` when a task of the fork is blocked. `coop fork ls --json` and `coop status --json`
+carry it as `requested_changes`.
+
 ## Land it
 
 `coop fork merge <name>` rebases the fork's commits onto your current branch, then moves the branch

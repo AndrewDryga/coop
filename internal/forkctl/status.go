@@ -9,6 +9,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // forkStatus is the at-a-glance state of one fork, joined from its host-owned lifecycle,
@@ -48,6 +49,8 @@ type forkStatus struct {
 	// waits for, in the words the wait itself prints (box.ServiceLaunchBusy).
 	LaunchWaiting bool
 	LaunchWait    []string
+	// Request is a person's latest request for changes (coop fork rework) in this generation.
+	Request *forkspace.ChangeRequest
 }
 
 // forkReaders bounds how many forks gatherForkStatuses reads at once.
@@ -181,6 +184,14 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 			}
 		}
 	}
+	var request *forkspace.ChangeRequest
+	if hasIdentity {
+		if r, ok, err := forkspace.ReadChangeRequest(repo, identity); err != nil {
+			problems = append(problems, "request: "+err.Error())
+		} else if ok {
+			request = &r
+		}
+	}
 	cost, _ := c.host.forkCost(ws)
 	updatedAt := forkUpdatedAt(repo, ws)
 	launchWait, launchWaiting := forkspace.LaunchWaits(repo, name)
@@ -222,6 +233,7 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 		StartError:          ReadForkStartError(ws),
 		LoopError:           readForkLoopError(ws, identity.Generation),
 		LoopEnd:             readForkLoopEnd(ws, identity.Generation),
+		Request:             request,
 	}
 }
 
@@ -449,4 +461,34 @@ func (c *Control) ForkState(repo, name string) (state, words string) {
 	s := c.gatherForkStatus(repo, name, tasks.ReadProjectSnapshot(repo, nil))
 	state = s.stateCell()
 	return state, stateWords(state, s.Elsewhere)
+}
+
+// requestState is where a person's request for changes stands: "working" while the fork's loop runs
+// on it, "answered" once the fork published a reviewed round after it, "waiting" while a task of the
+// fork waits for a decision, else "not_answered". Empty without a request.
+func (s forkStatus) requestState() string {
+	switch {
+	case s.Request == nil:
+		return ""
+	case s.Request.AnsweredAt != nil:
+		return "answered"
+	case s.Running:
+		return "working"
+	case s.Blocked > 0:
+		return "waiting"
+	}
+	return "not_answered"
+}
+
+// requestLine is the listing's "Requested changes:" row, or "" while the state words already say it.
+func (s forkStatus) requestLine() string {
+	switch s.requestState() {
+	case "answered":
+		return "answered " + ui.Ago(*s.Request.AnsweredAt)
+	case "waiting":
+		return "waiting for your decision"
+	case "not_answered":
+		return "not answered"
+	}
+	return ""
 }

@@ -843,15 +843,15 @@ func RemoveWorkerState(repo, name string) error {
 }
 
 // leftoverRecordSuffixes end the names of fork name's records that only it can use: its log, attempt
-// marks, continue note (which only repeats a stopped worker's start command) and last check run.
-// RemoveLeftoverRecordsLocked removes them and HasRemains counts them.
-var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix}
+// marks, continue note (which only repeats a stopped worker's start command), last check run and
+// request for changes. RemoveLeftoverRecordsLocked removes them and HasRemains counts them.
+var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix, requestSuffix}
 
 // RemoveLeftoverRecordsLocked removes what a deleted fork leaves in the records folder that nothing
-// else can use: its log and attempt marks, its continue note, its last check run, the record of its
-// last isolated publication and the private copies its reviews kept. identity is the fork's, or the
-// zero Identity for a fork that never had a generation, which has no publication record or review
-// copies to remove. The caller holds the lifecycle lock.
+// else can use: its log and attempt marks, its continue note, its last check run, its request for
+// changes, the record of its last isolated publication and the private copies its reviews kept.
+// identity is the fork's, or the zero Identity for a fork that never had a generation, which has no
+// publication record or review copies to remove. The caller holds the lifecycle lock.
 //
 // The lock file stays here: the caller unlinks it last, with RemoveLockLocked, once nothing more of the
 // removal needs the lock.

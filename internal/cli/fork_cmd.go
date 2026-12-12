@@ -1779,8 +1779,10 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				ui.Note("The previous reviewed version has been kept in history.")
 				continue
 			}
-			if _, _, err := tasks.PublishForkCandidate(repo, identity, head, tree); err != nil {
+			if _, published, err := tasks.PublishForkCandidate(repo, identity, head, tree); err != nil {
 				return 1, err
+			} else if published {
+				noteForkRequestAnswered(repo, identity)
 			}
 			if detached {
 				printForkReady(name) // the worker's output is its log, which would stay empty
@@ -1924,6 +1926,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			_, published, err := tasks.PublishForkCandidate(repo, identity, head, tree)
 			if err != nil {
 				return 1, err
+			}
+			if published {
+				noteForkRequestAnswered(repo, identity)
 			}
 			if published {
 				printForkReady(name)

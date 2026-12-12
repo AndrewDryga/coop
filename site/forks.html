@@ -668,6 +668,16 @@ before any other loop can take it.</p>
 <p><code>coop fork rework</code> refuses while the fork runs or a session uses it, after the fork&#39;s branch changed
 since its review (run <code>coop fork &lt;name&gt; --loop -d</code> to review it again first), and for a blocked
 task, which takes your answer through <code>coop tasks unblock</code>.</p>
+<p><code>coop fork ls</code> shows the request until the fork has a new reviewed version. While the loop works on
+it, the fork&#39;s state reads <code>working on requested changes</code>. Then a row says where it stands:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Request changes code example" tabindex="0"><code class="language-text">  api · ready to merge · updated 2 minutes ago
+    Agent: codex
+    Branch: api
+    Tasks: 1 ready to merge
+    Requested changes: answered 2 minutes ago
+</code></pre></div>
+<p>The row reads <code>not answered</code> when the loop stopped before a new reviewed version, and <code>waiting for your decision</code> when a task of the fork is blocked. <code>coop fork ls --json</code> and <code>coop status --json</code>
+carry it as <code>requested_changes</code>.</p>
 </section><section class="doc-section reference-section" id="land-it"><h2>Land it</h2>
 <p><code>coop fork merge &lt;name&gt;</code> rebases the fork&#39;s commits onto your current branch, then moves the branch
 forward to include them, with no merge commit. The rebase runs on your computer. If you sign commits

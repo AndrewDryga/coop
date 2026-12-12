@@ -79,6 +79,9 @@ func (c *Control) ForkLs(args []string) (int, error) {
 		if s.neverStarted() {
 			state = "never started"
 		}
+		if s.requestState() == "working" && s.stateCell() == "running" {
+			state = "working on requested changes"
+		}
 		heading := "  " + s.Name + " · " + state
 		if s.Updated != "" {
 			heading += " · updated " + s.Updated
@@ -113,6 +116,9 @@ func (c *Control) ForkLs(args []string) (int, error) {
 		}
 		if tasksLine := s.tasksLine(); tasksLine != "" {
 			listing("    Tasks: %s", tasksLine)
+		}
+		if line := s.requestLine(); line != "" {
+			listing("    Requested changes: %s", line)
 		}
 		if s.Ins != 0 || s.Del != 0 || s.Dirty {
 			listing("    Changes: %s", s.changesLine())
@@ -261,7 +267,8 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		LastLoop    string         `json:"last_loop,omitempty"`
 		Cost        float64        `json:"reported_cost_usd,omitempty"`
 		// LastChecks is the last run of the project's checks on the fork, by a review or a merge.
-		LastChecks *lastChecks `json:"last_checks,omitempty"`
+		LastChecks *lastChecks      `json:"last_checks,omitempty"`
+		Request    *forkJSONRequest `json:"requested_changes,omitempty"`
 	}
 	type workspace struct {
 		Name     string                       `json:"name"`
@@ -328,6 +335,9 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		if s.stateCell() == "launch-wait" {
 			status.LaunchWait = s.LaunchWait
 		}
+		if state := s.requestState(); state != "" {
+			status.Request = &forkJSONRequest{State: state, AskedAt: s.Request.AskedAt, AnsweredAt: s.Request.AnsweredAt, Tasks: s.Request.Tasks}
+		}
 		if last, err := readLastChecks(repo, n); err != nil {
 			status.Problems = append(status.Problems, err.Error())
 		} else {
@@ -344,6 +354,15 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		payload["problems"] = problems
 	}
 	return payload, nil
+}
+
+// forkJSONRequest is a person's latest request for changes (coop fork rework): state is "working",
+// "answered", "not_answered" or "waiting" (forkStatus.requestState).
+type forkJSONRequest struct {
+	State      string     `json:"state"`
+	AskedAt    time.Time  `json:"asked_at"`
+	AnsweredAt *time.Time `json:"answered_at,omitempty"`
+	Tasks      []string   `json:"tasks"`
 }
 
 // forkJSONPhases counts a fork's tasks by the phase its own records give each one. The status's

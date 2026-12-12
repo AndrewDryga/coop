@@ -101,7 +101,7 @@ func (a *app) forkRework(args []string) (int, error) {
 	}
 	state, words := a.forkctl().ForkState(repo, name)
 	var sent []tasks.ForkFeedback
-	kind := ""
+	kind, round := "", uint64(0)
 	switch state {
 	case "running", "active", "launch-wait", "parked":
 		return refuse("It is in use: "+words+".", [2]string{"Stop it first:", "coop fork stop " + name})
@@ -111,7 +111,10 @@ func (a *app) forkRework(args []string) (int, error) {
 		return refuse("Its reviewed version no longer matches its branch.",
 			[2]string{"Review it again:", "coop fork " + name + " --loop -d"}, [2]string{"Then rework it:", forkReworkUsage})
 	case "ready":
-		kind = "reopened"
+		kind = forkspace.RequestReopened
+		if status, ok, err := tasks.ReadForkCandidateRoundStatus(repo, identity); err == nil && ok {
+			round = status.CurrentRound
+		}
 		sent, err = tasks.RequestForkCandidateChanges(repo, identity, req.feedback, req.only, time.Now())
 		if err != nil && len(sent) == 0 {
 			return refuse(ui.SafeInline(err.Error()) + ".")
@@ -123,10 +126,10 @@ func (a *app) forkRework(args []string) (int, error) {
 		if code, err := refuseBlockedForkTask(repo, identity, name); err != nil {
 			return code, err
 		}
-		kind = "resumed"
+		kind = forkspace.RequestResumed
 		one, err := tasks.AddFeedbackToForkTask(repo, identity, req.feedback, req.only, time.Now())
 		if errors.Is(err, tasks.ErrForkFeedbackNoTask) {
-			kind = "added"
+			kind = forkspace.RequestAdded
 			one, err = a.newForkReworkTask(repo, identity, req.feedback)
 		}
 		if err != nil {
@@ -135,6 +138,14 @@ func (a *app) forkRework(args []string) (int, error) {
 		sent = []tasks.ForkFeedback{one}
 	default:
 		return refuse("It is " + words + ".")
+	}
+	ids := make([]string, 0, len(sent))
+	for _, task := range sent {
+		ids = append(ids, task.TaskID)
+	}
+	// coop fork ls shows the request until the fork publishes its next reviewed round.
+	if err := forkspace.WriteChangeRequest(repo, identity, kind, ids, round, time.Now()); err != nil {
+		ui.Warn("coop fork ls will not show this request: %s", ui.SafeInline(err.Error()))
 	}
 	start := forkReworkStart(repo, name, kind, sent)
 	if !req.json {
@@ -199,7 +210,7 @@ func forkReworkStart(repo, name, kind string, sent []tasks.ForkFeedback) []strin
 			}
 		}
 	}
-	if kind != "reopened" {
+	if kind != forkspace.RequestReopened {
 		for _, task := range sent {
 			args = append(args, "--task", task.TaskID)
 		}
@@ -275,4 +286,12 @@ func continueQueues(repo, name string) []string {
 		}
 	}
 	return queues
+}
+
+// noteForkRequestAnswered marks a person's open request answered once the fork published a reviewed
+// round after it. Best effort: the round is published either way, and ls only shows the request.
+func noteForkRequestAnswered(repo string, identity forkspace.Identity) {
+	if err := forkspace.AnswerChangeRequest(repo, identity, time.Now()); err != nil {
+		ui.Warn("coop fork ls may still show the request for changes as open: %s", ui.SafeInline(err.Error()))
+	}
 }
