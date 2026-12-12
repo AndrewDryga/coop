@@ -52,6 +52,10 @@ type Guard struct {
 	sshDestinations []SSHDestination
 	sshResolvers    map[string]*Resolver
 	sshSocket       string
+	// servePorts and ingress are the published serve ports and the address host traffic to them comes
+	// from, so the socket inventory accounts for a browser's connection (boundary.captured).
+	servePorts []int
+	ingress    netip.Addr
 }
 
 func (g *Guard) setDestinationReader(read destinationReader) { g.original.Store(&read) }
@@ -76,7 +80,8 @@ func NewGuard(agentUID uint32, policy egress.Snapshot, clock *BootClock, resolve
 // which addresses are permanently denied, and which raw destinations a grant
 // lets the agent dial without a proxied leg to correlate.
 func (g *Guard) boundary() boundary {
-	return boundary{agentUID: g.agentUID, protected: g.resolver.protected, policy: g.policy, tlsPorts: g.policy.TLSPorts(), serviceProxyClients: g.serviceProxyClients}
+	return boundary{agentUID: g.agentUID, protected: g.resolver.protected, policy: g.policy, tlsPorts: g.policy.TLSPorts(), serviceProxyClients: g.serviceProxyClients,
+		serve: g.servePorts, ingress: g.ingress}
 }
 
 func (g *Guard) Serve(ctx context.Context, ready func()) error {

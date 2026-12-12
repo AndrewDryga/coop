@@ -171,6 +171,10 @@ type boundary struct {
 	// tlsPorts is the policy's TLS port set — what the capture chain redirects —
 	// held here because the inventory asks about it once per row per sample.
 	tlsPorts []int
+	// serve and ingress are the published serve ports and the bridge gateway address host traffic
+	// to them arrives from: the pair the controller's ingress rule admits.
+	serve   []int
+	ingress netip.Addr
 }
 
 // captured reports a socket the boundary accounts for. An agent socket the
@@ -178,7 +182,13 @@ type boundary struct {
 // an address grant permits directly — a raw grant has no proxied leg to
 // correlate, so treating it as an unattributed flow would report an allowed
 // connection as an evidence gap and, mid-handshake, as a denial that never happened.
+// So is a host browser's connection to a published serve port: the server's accepted socket has
+// the served port as its local port and the ingress address as its peer, exactly what the
+// controller admits. That is ingress the operator asked for, not an agent connection.
 func (b boundary) captured(uid uint32, local, peer netip.AddrPort) bool {
+	if uid == b.agentUID && b.ingress.IsValid() && peer.Addr() == b.ingress && slices.Contains(b.serve, int(local.Port())) {
+		return true
+	}
 	if uid == b.agentUID && peer.Addr().Is4() {
 		// The run's own namespace loopback is permitted, not a protected host
 		// surface: an agent's `npm test` server is its own business, and

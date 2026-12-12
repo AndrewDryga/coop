@@ -63,6 +63,25 @@ func TestSocketInventoryMatchesEveryFixedLocalCaptureLeg(t *testing.T) {
 	}
 }
 
+// A browser on the host reaching a published serve port is ingress the operator asked for: the dev
+// server's accepted socket (local = the served port, peer = the bridge gateway) is accounted for.
+// An agent socket to the same gateway from another port, and a sibling container reaching the
+// served port, still count as unexpected.
+func TestServedPortIngressIsNotAnAgentConnection(t *testing.T) {
+	served := strings.Replace(procRow(1000, "01", 1), "020011AC:C001 01010101:01BB", "020011AC:1435 01D7A8C0:C738", 1)
+	outbound := strings.Replace(procRow(1000, "01", 2), "020011AC:C001 01010101:01BB", "020011AC:C002 01D7A8C0:270F", 1)
+	sibling := strings.Replace(procRow(1000, "01", 3), "020011AC:C001 01010101:01BB", "020011AC:1435 030011AC:C739", 1)
+	b := boundary{agentUID: 1000, tlsPorts: []int{443}, serve: []int{5173}, ingress: netip.MustParseAddr("192.168.215.1")}
+	rows, err := parseSocketInventory(strings.NewReader(procHeader+served+outbound+sibling), b)
+	if err != nil || len(rows) != 2 || rows[0].Inode != 2 || rows[1].Inode != 3 {
+		t.Fatalf("served-port ingress or a real unexpected connection misclassified: %#v %v", rows, err)
+	}
+	b.serve = nil
+	if rows, err := parseSocketInventory(strings.NewReader(procHeader+served), b); err != nil || len(rows) != 1 {
+		t.Fatalf("a port that is not served was accounted for: %#v %v", rows, err)
+	}
+}
+
 // A raw grant has no proxied leg to correlate, so its socket must be accounted
 // for by the policy itself. Otherwise an allowed connection is reported as an
 // unattributed evidence gap and, sampled mid-handshake, as a denial.

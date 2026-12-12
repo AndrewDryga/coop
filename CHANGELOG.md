@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- A browser on your computer opening a filtered box's `serve:` port no longer counts as an unexpected agent connection. Each such connection marked the box's network enforcement as unknown in `coop net inspect`, and one dev-server session suppressed 1,897 of these alerts, which could hide a real one. An agent's own unexpected connection, and another container reaching the served port, still count. The gateway image changed, so the next filtered run checks the network setup again.
+
 - When the loop stops with `Task completion was not confirmed`, the task's `log.md` now records it: the cause, any open checklist items, and the commands to inspect the task and continue. Before, the stop was only in the terminal.
 - When an editor session's box exits by itself and Coop starts it again, the session's standby boxes for the other signed-in providers start again too, once the new box is up, and `coop status --json` lists them with the role `warm`. Before, a standby box that could not start at that moment, or one that had exited unseen, left its provider without a standby box until the next provider switch, so that switch started a box from scratch. `COOP_ACP_WARM=0` still turns standby boxes off.
 
