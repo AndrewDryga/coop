@@ -2,7 +2,7 @@
 name: status-watch-read-cost
 description: what one coop status read costs, what the watch stamps, and where the project record lives
 subsystem: cli
-sources: [internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/forkctl/status.go, internal/cli/known_projects.go, internal/tasks/dtos.go]
+sources: [internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/cli/known_projects.go, internal/tasks/dtos.go]
 updated: 2026-12-11
 ---
 
@@ -26,8 +26,9 @@ apart, eight requests open at most, with docker stats' formulas (`cpuPercent`, `
 seconds; it is still the path when the CLI's endpoint is not a local `unix://` socket, when the
 socket reading does not finish within its own two-second deadline (`socketUseTimeout`, so the
 fallback keeps the rest of the caller's time), and when the socket's daemon knows none of the
-listed containers. Finding the endpoint runs `docker context show` and `docker context inspect` at
-every reading, so a test that fakes the docker CLI sets `DOCKER_HOST` and `DOCKER_CONTEXT` empty
+listed containers. The endpoint is the docker CLI's: a set `DOCKER_HOST` as is, otherwise the
+context `DOCKER_CONTEXT` names or `docker context show` prints, read with `docker context inspect`
+at every reading. So a test that fakes the docker CLI sets `DOCKER_HOST` and `DOCKER_CONTEXT` empty
 (`fakeRuntimeScript`), or serves the socket with `dockersock.ServeHandler`.
 
 The closing-commit log is read ahead, beside the task read, and read again at HEAD after the task
@@ -57,5 +58,6 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+- 2026-12-11 - the socket endpoint follows the docker CLI's order: a set `DOCKER_HOST` wins over `DOCKER_CONTEXT`
 - 2026-12-11 - parts read side by side, container use from the Docker socket (bounded, own deadline, docker stats fallbacks), numstat in parallel, closing log reread after the task states, measured costs
 - 2026-12-10 - created with the project record and `coop status --json --all-projects`

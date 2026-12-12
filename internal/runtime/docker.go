@@ -217,10 +217,13 @@ func discoverDockerEndpoint(ctx context.Context, binary string, env []string) (s
 		key, value, _ := strings.Cut(item, "=")
 		values[key] = value
 	}
-	selected := values["DOCKER_CONTEXT"]
-	if selected == "" && values["DOCKER_HOST"] != "" {
-		return values["DOCKER_HOST"], nil
+	// The docker CLI's order (resolveContextName in docker/cli's cli/command/cli.go): a set DOCKER_HOST
+	// selects the default context, whose endpoint it is, even when DOCKER_CONTEXT names another; then
+	// DOCKER_CONTEXT; then the configured context, which `docker context show` prints.
+	if host := values["DOCKER_HOST"]; host != "" {
+		return host, nil
 	}
+	selected := values["DOCKER_CONTEXT"]
 	if selected == "" {
 		data, err := dockerOutput(ctx, binary, env, 1024, "context", "show")
 		if err != nil {

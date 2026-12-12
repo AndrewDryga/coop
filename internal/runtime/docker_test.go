@@ -609,7 +609,6 @@ func TestDockerStopRefusesUnconfirmedCleanup(t *testing.T) {
 func TestDockerBindingFreezesEndpointEnvironmentAndFencesDaemon(t *testing.T) {
 	rt, file := fixtureDocker(t, dockerFixture{Context: "explicit"})
 	t.Setenv("DOCKER_CONTEXT", "explicit")
-	t.Setenv("DOCKER_HOST", "tcp://unselected.invalid:2375")
 	t.Setenv("DOCKER_TLS_VERIFY", "1")
 	t.Setenv("DOCKER_API_VERSION", "invalid")
 	d, err := BindDocker(context.Background(), rt, "", "")
@@ -627,6 +626,62 @@ func TestDockerBindingFreezesEndpointEnvironmentAndFencesDaemon(t *testing.T) {
 	writeDockerFixture(t, file, dockerFixture{ID: "another-daemon"})
 	if err := d.Verify(context.Background()); err == nil {
 		t.Fatal("replacement daemon retained custody")
+	}
+}
+
+// Coop reads the daemon the docker CLI would ask (resolveContextName in docker/cli's
+// cli/command/cli.go): a set DOCKER_HOST wins, even when DOCKER_CONTEXT is set too; then
+// DOCKER_CONTEXT, "default" included; then the configured context. An empty variable counts as unset.
+func TestDockerEndpointIsTheOneTheDockerCLIPicks(t *testing.T) {
+	client := filepath.Join(t.TempDir(), "docker")
+	// The configured context is "desktop", and a context's endpoint names it; the default context's
+	// is the platform socket, as the CLI's is with no DOCKER_HOST.
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> "$CALLS"
+for last; do :; done
+case "$1 $2:$last" in
+"context show:show") echo desktop ;;
+"context inspect:default") echo '{"Host":"unix:///var/run/docker.sock","SkipTLSVerify":false}' ;;
+"context inspect:"*) echo "{\"Host\":\"unix:///contexts/$last.sock\",\"SkipTLSVerify\":false}" ;;
+*) exit 64 ;;
+esac
+`
+	if err := os.WriteFile(client, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const inspect = "context inspect --format {{json .Endpoints.docker}} "
+	for _, tc := range []struct {
+		name  string
+		env   []string
+		want  string
+		calls []string
+	}{
+		{"neither set", nil, "unix:///contexts/desktop.sock", []string{"context show", inspect + "desktop"}},
+		{"only DOCKER_HOST", []string{"DOCKER_HOST=unix:///host.sock"}, "unix:///host.sock", nil},
+		{"only DOCKER_CONTEXT", []string{"DOCKER_CONTEXT=remote"}, "unix:///contexts/remote.sock", []string{inspect + "remote"}},
+		{"both set", []string{"DOCKER_CONTEXT=remote", "DOCKER_HOST=unix:///host.sock"}, "unix:///host.sock", nil},
+		{"the default context", []string{"DOCKER_CONTEXT=default"}, "unix:///var/run/docker.sock", []string{inspect + "default"}},
+		{"an empty DOCKER_HOST", []string{"DOCKER_HOST=", "DOCKER_CONTEXT=remote"}, "unix:///contexts/remote.sock", []string{inspect + "remote"}},
+		{"an empty DOCKER_CONTEXT", []string{"DOCKER_CONTEXT="}, "unix:///contexts/desktop.sock", []string{"context show", inspect + "desktop"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := filepath.Join(t.TempDir(), "calls")
+			got, err := discoverDockerEndpoint(t.Context(), client, append([]string{"CALLS=" + calls}, tc.env...))
+			if err != nil || got != tc.want {
+				t.Errorf("endpoint = %q, %v; want %q", got, err, tc.want)
+			}
+			data, err := os.ReadFile(calls)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			var ran []string
+			if len(data) > 0 {
+				ran = strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			}
+			if !slices.Equal(ran, tc.calls) {
+				t.Errorf("docker ran %q, want %q", ran, tc.calls)
+			}
+		})
 	}
 }
 
