@@ -4804,13 +4804,7 @@ impl Shell {
                     self.demo.update(|w| demo::answer(w, &project, id, answer.trim()));
                     self.say("Answered. The task is back in todo.", cx);
                 } else if let Some(dir) = self.project_path(&project) {
-                    // The answer is one argument. No shell reads it.
-                    self.run_quiet(
-                        dir,
-                        vec!["coop".into(), "tasks".into(), "unblock".into(), task_text_arg(id), task_text_arg(answer.trim())],
-                        "Answer recorded.".into(),
-                        cx,
-                    );
+                    self.run_quiet(dir, task_answer_command(id, answer.trim()), "Answer recorded.".into(), cx);
                 }
             }
             "stop-box" if self.mode == Mode::Demo => self.say(format!("Simulated: stopped box {name}"), cx),
@@ -5078,7 +5072,7 @@ impl Shell {
                 .spawn(async move {
                     // The answer is one argument. No shell reads it.
                     let mut command = std::process::Command::new(live::find("coop"));
-                    command.args(&task_command("unblock", &id)[1..]).arg(task_text_arg(&answer));
+                    command.args(&task_answer_command(&id, &answer)[1..]);
                     if let Some(n) = number {
                         command.arg("--question").arg(n.to_string());
                     }

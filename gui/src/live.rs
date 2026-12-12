@@ -416,7 +416,7 @@ fn publish(parts: &Parts, w: &mut World) {
                 },
                 since: t.more.changed,
                 action: "Answer",
-                argv: vec!["coop".into(), "tasks".into(), "unblock".into(), t.id.clone(), "<your answer>".into()],
+                argv: task_answer_command(&t.id, "<your answer>"),
                 task: Some(t.id.clone()),
                 fork: None,
             });
@@ -3369,6 +3369,10 @@ mod tests {
         assert_eq!(task.path, "portal/.agent/tasks/99_done/2026-11-30-link");
         assert_eq!(task_command("edit", &task.id), ["coop", "tasks", "edit", "2026-11-30-link", "--tasks", "portal/.agent/tasks"]);
         assert_eq!(task_command("edit", "simple"), ["coop", "tasks", "edit", "simple"]);
+        assert_eq!(
+            task_answer_command(&task.id, "--keep both"),
+            ["coop", "tasks", "unblock", "2026-11-30-link", "--tasks", "portal/.agent/tasks", " --keep both"]
+        );
     }
 
     #[test]

@@ -1363,10 +1363,16 @@ pub fn task_target(key: &str) -> (Option<&str>, &str) {
 pub fn task_command(verb: &str, key: &str) -> Vec<String> {
     let (queue, id) = task_target(key);
     let family = if verb == "promote" { "backlog" } else { "tasks" };
-    let mut argv = vec!["coop".to_owned(), family.into(), verb.into(), id.into()];
+    let mut argv = vec!["coop".to_owned(), family.into(), verb.into(), task_text_arg(id)];
     if let Some(queue) = queue {
         argv.extend(["--tasks".into(), queue.into()]);
     }
+    argv
+}
+
+pub fn task_answer_command(key: &str, answer: &str) -> Vec<String> {
+    let mut argv = task_command("unblock", key);
+    argv.push(task_text_arg(answer));
     argv
 }
 
