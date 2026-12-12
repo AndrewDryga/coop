@@ -214,9 +214,7 @@ func TestLogTaskAttemptsRefusesAnUnknownID(t *testing.T) {
 // fork, and an unknown id is rejected input.
 func TestForkLogsTaskShowsOneTask(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "perf")
 	log := newTaskLog(t, repo, forkspace.LogPath(repo, "perf"))
 	log.part("", "Using built-in defaults\n")
 	log.part("alpha", "alpha works\n")

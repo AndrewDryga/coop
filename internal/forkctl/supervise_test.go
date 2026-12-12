@@ -63,9 +63,7 @@ func TestForkStopMessages(t *testing.T) {
 		t.Errorf("ForkStop(ghost) = (%d, %v), want (2, no such fork)", code, err)
 	}
 	// Stopping an already-idle fork is idempotent.
-	if err := os.MkdirAll(forkspace.Workspace(repo, "idle"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "idle")
 	if code, err := a.ForkStop([]string{"idle"}); code != 0 || err != nil {
 		t.Errorf("ForkStop(idle) = (%d, %v), want (0, nil)", code, err)
 	}
@@ -75,9 +73,7 @@ func TestForkStopMessages(t *testing.T) {
 func TestDetachStartFailureLeavesNoRecord(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	name := "perf"
-	if err := os.MkdirAll(forkspace.Workspace(repo, name), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, name)
 	if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -121,9 +117,7 @@ func TestForkStartAndStopRefuseALinkAtTheLockOrLog(t *testing.T) {
 			// repo itself is never created, so a start that wrongly got past the log fails to start
 			// its worker there instead of re-executing the test binary.
 			repo := filepath.Join(t.TempDir(), "proj")
-			if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			forkFolder(t, repo, "perf")
 			if err := forkspace.EnsureStateDir(repo); err != nil {
 				t.Fatal(err)
 			}
@@ -160,9 +154,7 @@ func TestForkStartAndStopRefuseALinkAtTheLockOrLog(t *testing.T) {
 func TestForkStopNeverRemovesARecordThroughASwappedStateFolder(t *testing.T) {
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repo")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "perf")
 	if err := forkspace.WriteWorkerState(repo, "perf", deadWorkerOf(bindTestFork(t, repo, "perf"))); err != nil {
 		t.Fatal(err)
 	}
@@ -434,9 +426,7 @@ func TestForkStopFindsALeftoverNameWithoutWorkspace(t *testing.T) {
 
 func TestForkStopRejectsMalformedStateWithoutSignaling(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "perf")
 	if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -549,9 +539,7 @@ func TestForkStopAndLsRefuseStateThatIsNotARecord(t *testing.T) {
 			dir := t.TempDir()
 			repo := filepath.Join(dir, "repo")
 			for _, name := range []string{"perf", "other"} {
-				if err := os.MkdirAll(forkspace.Workspace(repo, name), 0o755); err != nil {
-					t.Fatal(err)
-				}
+				forkFolder(t, repo, name)
 				// A file makes the folder a fork: one that holds only empty folders counts as gone.
 				if err := os.WriteFile(filepath.Join(forkspace.Workspace(repo, name), "README.md"), []byte("fork\n"), 0o644); err != nil {
 					t.Fatal(err)
@@ -653,9 +641,7 @@ func TestForkStopRefusesStateThatIsNotARecordUnderTheLock(t *testing.T) {
 	for _, tc := range nonRecords {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := filepath.Join(t.TempDir(), "repo")
-			if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			forkFolder(t, repo, "perf")
 			path := forkspace.PidPath(repo, "perf")
 			var before os.FileInfo
 			c := &Control{cfg: &config.Config{RepoOverride: repo}}
@@ -672,9 +658,7 @@ func TestForkStopRefusesStateThatIsNotARecordUnderTheLock(t *testing.T) {
 
 func TestForkStopRejectsPIDOneWithoutSignaling(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "perf")
 	if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -702,9 +686,7 @@ func TestForkStopReportsCleanupStateRemovalFailure(t *testing.T) {
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repo")
 	runtimeCLI := filepath.Join(dir, "runtime")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "perf")
 	if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -736,9 +718,7 @@ func TestForkStopReapsBoxAfterWorkerCrash(t *testing.T) {
 	repo := filepath.Join(dir, "repo")
 	runtimeCLI := filepath.Join(dir, "runtime")
 	events := filepath.Join(dir, "events")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "perf")
 	if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -780,9 +760,7 @@ func TestForkStopKeepsARecordFromAnotherSystem(t *testing.T) {
 	for _, pid := range []int{deadWorker.Pid, os.Getpid()} {
 		t.Run(strconv.Itoa(pid), func(t *testing.T) {
 			repo := filepath.Join(t.TempDir(), "repo")
-			if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			forkFolder(t, repo, "perf")
 			if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -1177,9 +1155,7 @@ while :; do sleep 10 & wait $!; done
 				time.Sleep(10 * time.Millisecond)
 			}
 
-			if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			forkFolder(t, repo, "perf")
 			if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -1292,9 +1268,7 @@ func TestRunningForkNames(t *testing.T) {
 func detachFixture(t *testing.T) string {
 	t.Helper()
 	repo := filepath.Join(t.TempDir(), "proj")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "perf")
 	if err := os.MkdirAll(forkspace.LogPath(repo, "perf"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1572,9 +1546,7 @@ func TestStreamLogEndsEveryPrefixedPiece(t *testing.T) {
 
 func TestForkLogsNamedMissingIsExplicit(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "quiet"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "quiet")
 	var notes []string
 	ui.SetLiveSink(func(line string) { notes = append(notes, line) })
 	t.Cleanup(func() { ui.SetLiveSink(nil) })
@@ -1748,9 +1720,7 @@ func reapFilters(repo, name string, generation forkspace.Generation) string {
 // the record, and the fork does not read as unbound.
 func TestForkStopRefusesAnOldGenerationRecord(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "perf")
 	if err := forkspace.EnsureStateDir(repo); err != nil {
 		t.Fatal(err)
 	}
@@ -1792,9 +1762,7 @@ func TestForkStopRefusesAnUnreadableRegistryBeforeSignaling(t *testing.T) {
 	}
 	runtimeCLI := filepath.Join(dir, "runtime")
 	events := filepath.Join(dir, "events")
-	if err := os.MkdirAll(forkspace.Workspace(repo, "perf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	forkFolder(t, repo, "perf")
 	if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}

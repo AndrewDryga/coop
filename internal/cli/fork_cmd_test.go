@@ -144,9 +144,7 @@ func TestForkHelpRefusesVerbTypo(t *testing.T) {
 			t.Errorf("helpForPath(%q, asHelp=%v) = (%d, %v) printing %q, want (2, %q) and no page", tc.path, tc.asHelp, code, err, out, tc.want)
 		}
 	}
-	if err := os.MkdirAll(forkspace.Workspace(cfg.RepoOverride, "merg"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeTaskFile(t, filepath.Join(forkspace.Workspace(cfg.RepoOverride, "merg"), "README.md"), "fork\n") // a folder of empty folders is no fork
 	for _, path := range [][]string{{"fork", "merg"}, {"fork", "api"}} {
 		var code int
 		var err error
@@ -1002,6 +1000,7 @@ func TestForkACPWithoutTargetStartsTheForksAgent(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			writeTaskFile(t, filepath.Join(ws, "README.md"), "fork\n") // a folder of empty folders is no fork
 			if tc.saved != "" {
 				if err := forkctl.SaveForkAgent(ws, tc.saved); err != nil {
 					t.Fatal(err)
@@ -1059,6 +1058,7 @@ func TestForkACPMountsSessionCompanionsReadOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	writeTaskFile(t, filepath.Join(forkspace.Workspace(repo, "myfork"), "README.md"), "fork\n") // a folder of empty folders is no fork
 	bindings, err := json.Marshal([]map[string]string{{
 		"name": "topology", "repository": filepath.Join(root, "source-checkout"),
 		"workspace":   companion,
@@ -1111,9 +1111,7 @@ func TestForkACPTreatsAKeyAsTheAgentsOwnClient(t *testing.T) {
 	if err := os.MkdirAll(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(forkspace.Workspace(repo, "keyed"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeTaskFile(t, filepath.Join(forkspace.Workspace(repo, "keyed"), "README.md"), "fork\n") // a folder of empty folders is no fork
 	configDir := filepath.Join(root, "config")
 	if err := os.MkdirAll(configDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -1344,6 +1342,7 @@ func TestRemoteForksKeepPrivateHostSourcesWithOneBoxWorkdir(t *testing.T) {
 	if err := os.MkdirAll(local, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeTaskFile(t, filepath.Join(local, "README.md"), "fork\n") // a folder of empty folders is no fork
 	recorder := filepath.Join(root, "local-runtime-args")
 	a := &app{
 		cfg: &config.Config{
@@ -1426,6 +1425,7 @@ func TestForkACPRejectsReadOnlySessionOutputSourceInsideWorkspace(t *testing.T) 
 	if err := os.MkdirAll(outputRoot, 0o750); err != nil {
 		t.Fatal(err)
 	}
+	writeTaskFile(t, filepath.Join(workspace, "README.md"), "fork\n") // a folder of empty folders is no fork
 	t.Setenv("COOP_SESSION_REPOSITORY_READ_ONLY", "1")
 	t.Setenv(sessionsvc.SessionOutputRootEnv, outputRoot)
 	recorder := filepath.Join(root, "runtime-args")
