@@ -470,6 +470,14 @@ func TestFilesystemLateSecretLinksRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cases, err := os.ReadFile("testdata/link_rule_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := []string{"id_rsa", "id_ecdsa"}
+	for _, c := range linkRuleCases(t) {
+		written = append(written, c.Link)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	go func() {
@@ -482,7 +490,7 @@ func TestFilesystemLateSecretLinksRuntime(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		for _, name := range []string{".env", ".env.dev", "late.pem", "late.key", "token.pem", "late.jks", "late.pfx", "late.p12", ".env.local", ".env.test", "certs/server.key", "id_rsa", "id_ecdsa"} {
+		for _, name := range written {
 			_ = os.WriteFile(filepath.Join(repo, name), []byte("KEY=inert late secret\n"), 0600)
 		}
 		_ = os.WriteFile(filepath.Join(repo, "written"), nil, 0644)
@@ -490,7 +498,7 @@ func TestFilesystemLateSecretLinksRuntime(t *testing.T) {
 	var output bytes.Buffer
 	var report FilesystemReport
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
-	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script)}})
+	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script), string(cases)}})
 	t.Log(output.String())
 	if report.Backend != "bpf" {
 		t.Fatalf("launch used %q protection: %s (%v)", report.Backend, report.Reason, err)

@@ -1,0 +1,15 @@
+[
+  {"link": ".env", "target": "notes.txt", "allowed": false, "why": "a file the box reads"},
+  {"link": ".env.dev", "target": ".env.example", "allowed": false, "why": "a template the box reads"},
+  {"link": "late.pem", "target": "id_rsa.d/notes.txt", "allowed": false, "why": "through a folder the box can swap for a link"},
+  {"link": "late.key", "target": "İd_rsa", "allowed": false, "why": "non-ASCII: the filter reads U+0130 as i, a Mac folds it to i and a combining dot"},
+  {"link": "token.pem", "target": "keys.pem/", "allowed": false, "why": "an empty last name"},
+  {"link": "late.jks", "target": "..", "allowed": false, "why": "no name after the folders"},
+  {"link": "late.pfx", "target": "certs/x.pem", "allowed": false, "why": "through another folder"},
+  {"link": "late.p12", "target": "/home/node/x.pem", "allowed": false, "why": "absolute"},
+  {"link": "late.ovpn", "target": "..//.env", "allowed": false, "why": "an empty folder name"},
+  {"link": "late.kdbx", "target": ".../x.pem", "allowed": false, "why": "a folder named ..."},
+  {"link": ".env.local", "target": ".env.production", "allowed": true, "why": "a listed name in the link's folder"},
+  {"link": ".env.test", "target": "./.env.staging", "allowed": true, "why": "through ."},
+  {"link": "certs/server.key", "target": "../SERVER.PEM", "allowed": true, "why": "a listed name in the folder above, in capitals"}
+]

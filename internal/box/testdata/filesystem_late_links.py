@@ -1,6 +1,8 @@
 import errno
+import json
 import os
 import subprocess
+import sys
 import time
 
 # The box makes its links first. Then the host writes a late secret by each link's name, as
@@ -32,25 +34,17 @@ def read(path):
         return errno.errorcode.get(error.errno, str(error.errno))
 
 
-# A link named like a secret that points at a name the box can read would send the host's secret
-# there. The filter reads a capital I with a dot (U+0130) as i, but the Mac folds it into i and a
-# combining dot, so the box could read a file named \u0130d_rsa. A target through any folder other
-# than . and .. is refused too: the box could swap that folder for a link to a place it reads.
+# A link named like a secret may lead only to another listed name in its own folder or a folder
+# above it, reached through . and .. alone: the host's later write by the link's name follows it,
+# so any other target could send the secret somewhere the box reads, or through a folder the box
+# can swap for a link. The cases come from testdata/link_rule_cases.json, which the Go copy of the
+# rule (secretLinkTarget) checks too.
+CASES = json.loads(sys.argv[1])
 os.mkdir("id_rsa.d")
 os.mkdir("certs")
-step("symlink .env -> notes.txt", "EACCES", os.symlink, "notes.txt", ".env")
-step("symlink .env.dev -> .env.example", "EACCES", os.symlink, ".env.example", ".env.dev")
-step("symlink late.pem -> id_rsa.d/notes.txt", "EACCES", os.symlink, "id_rsa.d/notes.txt", "late.pem")
-step("symlink late.key -> \u0130d_rsa", "EACCES", os.symlink, "\u0130d_rsa", "late.key")
-step("symlink token.pem -> keys.pem/", "EACCES", os.symlink, "keys.pem/", "token.pem")
-step("symlink late.jks -> ..", "EACCES", os.symlink, "..", "late.jks")
-step("symlink late.pfx -> certs/x.pem", "EACCES", os.symlink, "certs/x.pem", "late.pfx")
-step("symlink late.p12 -> /home/node/x.pem", "EACCES", os.symlink, "/home/node/x.pem", "late.p12")
-# A link to a secret name in its own folder or a folder above it, and any link with a public name,
-# still works.
-step("symlink .env.local -> .env.production", "ok", os.symlink, ".env.production", ".env.local")
-step("symlink .env.test -> ./.env.staging", "ok", os.symlink, "./.env.staging", ".env.test")
-step("symlink certs/server.key -> ../SERVER.PEM", "ok", os.symlink, "../SERVER.PEM", "certs/server.key")
+for case in CASES:
+    step("symlink %s -> %s" % (case["link"], case["target"]), "ok" if case["allowed"] else "EACCES", os.symlink, case["target"], case["link"])
+# Any link with a public name still works.
 step("symlink notes-link -> notes.txt", "ok", os.symlink, "notes.txt", "notes-link")
 # A hardlink or a rename can't give a readable file or link a secret name either.
 open("staged.txt", "w").close()
@@ -81,8 +75,8 @@ while not os.path.exists("written"):
 
 for path in ["notes.txt", ".env.example", "id_rsa.d/notes.txt", "\u0130d_rsa", "staged.txt"]:
     record("read " + path, "empty" if path == "staged.txt" else "ENOENT", read(path))
-for path in [".env", ".env.dev", "late.pem", "late.key", ".env.local", ".env.production", ".env.test", ".env.staging",
-             "certs/server.key", "SERVER.PEM", "id_rsa", "id_ecdsa"]:
+allowed_targets = [os.path.normpath(os.path.join(os.path.dirname(c["link"]), c["target"])) for c in CASES if c["allowed"]]
+for path in [c["link"] for c in CASES] + allowed_targets + ["id_rsa", "id_ecdsa"]:
     record("read " + path, "EACCES", read(path))
 
 if mismatches:

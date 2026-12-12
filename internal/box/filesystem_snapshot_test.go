@@ -2,6 +2,7 @@ package box
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
@@ -279,17 +280,49 @@ func TestFilesystemSnapshotListsTheRefusedLinks(t *testing.T) {
 }
 
 // secretLinkTarget mirrors secret_target in filter.c, which TestFilesystemLateSecretLinksRuntime checks live.
+// The live test reads the same table, so a case added for one is checked by the other.
 func TestSecretLinkTargetMatchesTheFilter(t *testing.T) {
+	cases := linkRuleCases(t)
+	for _, known := range []string{".env", "late.key", "late.p12", "late.ovpn", ".env.local", "certs/server.key"} {
+		if !slices.ContainsFunc(cases, func(c linkRuleCase) bool { return c.Link == known }) {
+			t.Errorf("testdata/link_rule_cases.json lost its %s case", known)
+		}
+	}
+	for _, c := range cases {
+		if got := secretLinkTarget(c.Target); got != c.Allowed {
+			t.Errorf("secretLinkTarget(%q) for %s = %t, want %t (%s)", c.Target, c.Link, got, c.Allowed, c.Why)
+		}
+	}
+	// A host write through these would land outside the live test's folder, or a box cannot make one
+	// at all (an empty target), so only this copy checks them.
 	for target, want := range map[string]bool{
-		".env.production": true, "./.env.staging": true, "../SERVER.PEM": true, "../../.env": true, "./../id_rsa": true,
-		"notes.txt": false, ".env.example": false, "id_rsa.d/notes.txt": false, "\u0130d_rsa": false, "keys.pem/": false,
-		"..": false, "certs/x.pem": false, "/home/node/x.pem": false, "..//.env": false, "": false, ".../x.pem": false,
+		"../../.env": true, "./../id_rsa": true, "": false,
 		strings.Repeat("../", 83) + "a.pem": true, strings.Repeat("../", 83) + "ab.pem": false,
 	} {
 		if got := secretLinkTarget(target); got != want {
 			t.Errorf("secretLinkTarget(%q) = %t, want %t", target, got, want)
 		}
 	}
+}
+
+type linkRuleCase struct {
+	Link    string `json:"link"`
+	Target  string `json:"target"`
+	Allowed bool   `json:"allowed"`
+	Why     string `json:"why"`
+}
+
+func linkRuleCases(t *testing.T) []linkRuleCase {
+	t.Helper()
+	data, err := os.ReadFile("testdata/link_rule_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []linkRuleCase
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	return cases
 }
 
 func TestFilesystemMovedAliasDoesNotSuppressGoverningPolicyError(t *testing.T) {
